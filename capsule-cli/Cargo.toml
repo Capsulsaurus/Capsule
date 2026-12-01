@@ -110,7 +110,7 @@ url = "2.5.8"
 # `libmdns` (responder only). No default features: `logging` pulls the `log` facade and `async`
 # the flume async channel, neither of which the blocking browse needs. Peering's live LAN
 # discovery (`capsule-sdk::peering::Discovery`, a mocked seam today) will use this crate too.
-mdns-sd = { version = "0.21.7", default-features = false }
+mdns-sd = { version = "0.22.0", default-features = false }
 
 [dev-dependencies]
 # `tests/oidc_dex.rs` plays the person at the browser against dex: it follows the
