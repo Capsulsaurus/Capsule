@@ -33,6 +33,6 @@
         "@biomejs/biome": "^2.6.8",
         "micromatch": "^4.0.8",
         "vitest": "^5.1.1",
-        "wrangler": "^4.167.0"
+        "wrangler": "^4.168.0"
     }
 }
