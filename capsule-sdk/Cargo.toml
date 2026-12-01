@@ -146,7 +146,7 @@ webpki-roots = { version = "1.0.12", optional = true }
 # primitives. Single pinned uniffi (0.32.2, shared with capsule-core-ffi; do not add a
 # second). The `tokio` feature lets `#[uniffi::export(async_runtime = "tokio")]`
 # drive the async login/upload/sync flows on the tokio runtime reqwest needs.
-uniffi = { version = "0.32", features = ["tokio"], optional = true }
+uniffi = { version = "0.33", features = ["tokio"], optional = true }
 
 [build-dependencies]
 # spargen (in-house) generates the typed REST client from the committed OpenAPI 3.2 schema
