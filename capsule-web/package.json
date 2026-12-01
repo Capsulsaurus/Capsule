@@ -39,7 +39,7 @@
         "lucide-react": "^1.78.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
-        "react-intl": "^12.2.1",
+        "react-intl": "^12.2.2",
         "react-qr-code": "^2.2.0",
         "sonner": "^2.0.8",
         "tailwind-merge": "^3.7.1",
