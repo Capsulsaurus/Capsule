@@ -48,7 +48,7 @@
     "devDependencies": {
         "@biomejs/biome": "^2.6.8",
         "@formatjs/cli": "^6.23.0",
-        "@rsbuild/core": "^2.3.3",
+        "@rsbuild/core": "^2.3.4",
         "@rsbuild/plugin-react": "^2.1.1",
         "@rsdoctor/rspack-plugin": "^1.6.5",
         "@tanstack/react-router-devtools": "^1.167.4",
