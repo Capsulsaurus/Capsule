@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "По умолчанию выключено. Если включено, координаты фото, для которого вы открываете панель сведений, отправляются в Apple для определения названия места. Этот параметр действует только на этом устройстве и никогда не синхронизируется.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "Названия мест",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "Определять названия мест",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "Фото, которые вы просматриваете, превью и поисковые индексы хранятся на этом устройстве в незашифрованном виде — поэтому они быстро открываются. Ваш сервер получает только зашифрованные копии.",
     "origin": "machine",

@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "デフォルトではオフです。オンにすると、情報パネルを開いた写真の位置情報が地名の取得のために Apple に送信されます。この設定はこのデバイスにのみ適用され、同期されることはありません。",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "地名",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "地名を調べる",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "表示中の写真、プレビュー、検索インデックスは、このデバイス上では暗号化されない状態で存在します。そのため素早く開くことができます。サーバーが受け取るのは、常に暗号化されたコピーだけです。",
     "origin": "machine",

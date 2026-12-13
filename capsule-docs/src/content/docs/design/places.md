@@ -5,7 +5,7 @@ audit: none
 governs: none # nothing is built; the code will be in capsule-core and capsule-library
 ---
 
-**Nothing on this page is built** ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)). The Apple map shows mock data, Android has none, and the Apple viewer can still ask `CLGeocoder` for a place name, if the user opted in. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
+**Nothing on this page is built** ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)). The Apple map shows mock data, Android has none, and no client shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
 
 ## Threat
 
@@ -111,7 +111,7 @@ T3. A renderer whose tiles are on the device discloses nothing and skips the not
 
 ## Place Names
 
-A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an external offline geocoder ([ADR-0021](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0021-reverse-geocoding-is-an-external-offline-project-and-clgeocoder-is-dropped.md)).
+A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an offline geocoder, placewise ([ADR-0046](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0046-placewise-with-a-rust-core-is-the-offline-geocoder.md)).
 
 :::rules[Resolving names]{complete planned="#989"}
 
@@ -123,11 +123,11 @@ N3. A missing dataset leaves a name absent and never guessed. The client shows c
 
 N4. Every entry records its dataset version, and an update re-resolves lazily. Devices with one version and language show the same names. A device with only the small bundled dataset shows an ancestor of the full name and never a different place.
 
-N5. Names render in the app's language, falling back along its chain to the local name ([](/design/i18n/#language-and-region)).
+N5. Names render in the app's language, falling back along its chain ([](/design/i18n/#language-and-region)), then to the languages of the place's own region in the geocoder's order, then to English. In mainland China the local name is Simplified Chinese; in Hong Kong it is Traditional Chinese, then English; in Macau Traditional Chinese, then Portuguese.
 
 N6. `CLGeocoder` is not used, since it sends each coordinate to Apple and answers differently on each device. The offline geocoder is the only source of names on every platform.
 
-N7. A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup.
+N7. A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
 
 :::
 
@@ -153,7 +153,9 @@ H1. `near:` and free-text place words look in the cache, then in the geocoder's 
 
 ## The Geocoder
 
-The geocoder is a separate project with its own repository and releases, and does not exist yet. What it must do belongs there and in ADR-0021. This page holds only what Capsule relies on: [](#n1), [](#n4) and [](#n7).
+The geocoder is [placewise](https://github.com/amolvenkataraman/placewise): boundary-based offline naming from open data, with a Rust core that its Python package also runs on ([epic](https://github.com/amolvenkataraman/placewise/issues/19)). Capsule links its crates and reaches them through its own FFI. Its data packs are built in public CI from a reviewed lockfile of source hashes, carry Sigstore provenance, and are mirrored on several free hosts.
+
+What Capsule relies on is [](#n1), [](#n4), [](#n5) and [](#n7): an answer for a whole cell or a report that the cell straddles a boundary; a small bundled pack that only ever gives a broader name; names in the place's own languages; and lookups with no network.
 
 ## Validation
 

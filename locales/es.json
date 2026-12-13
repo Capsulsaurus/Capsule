@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "Desactivado de forma predeterminada. Si se activa, las coordenadas de una foto cuyo panel de información abras se envían a Apple para obtener su nombre. Este ajuste solo se aplica a este dispositivo y nunca se sincroniza.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "Nombres de lugares",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "Buscar nombres de lugares",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "Las fotos que estás viendo, las previsualizaciones y los índices de búsqueda existen sin sellar en este dispositivo: por eso se abren rápido. Tu servidor solo recibe copias selladas.",
     "origin": "machine",

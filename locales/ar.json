@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "متوقف افتراضيًا. عند تشغيله، تُرسل إحداثيات الصورة التي تفتح لوحة معلوماتها إلى Apple لتحديد اسم المكان. ينطبق هذا الإعداد على هذا الجهاز فقط ولا تتم مزامنته أبدًا.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "أسماء الأماكن",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "البحث عن أسماء الأماكن",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "الصور التي تشاهدها والمعاينات وفهارس البحث موجودة غير مختومة على هذا الجهاز — وهذا ما يجعل فتحها سريعًا. لا يتلقى الخادم إلا نسخًا مختومة.",
     "origin": "machine",
