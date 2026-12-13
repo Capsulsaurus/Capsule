@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "Desativado por padrão. Quando ativado, as coordenadas da foto cujo painel de informações você abrir são enviadas à Apple para identificar o local. Este ajuste vale só para este dispositivo e nunca é sincronizado.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "Nomes de locais",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "Buscar nomes de locais",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "As fotos que você está vendo, as prévias e os índices de busca ficam sem proteção criptográfica neste dispositivo — é isso que permite abri-los rapidamente. Seu servidor só recebe cópias criptografadas.",
     "origin": "machine",

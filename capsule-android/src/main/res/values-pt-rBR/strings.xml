@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">Como este dispositivo é desbloqueado</string>
     <string name="app_settings_security_method_label">Método de desbloqueio</string>
     <string name="app_settings_security_method_unavailable">Nada configurado — estas visualizações não podem ser bloqueadas</string>
-    <string name="app_settings_security_place_names_footer">Desativado por padrão. Quando ativado, as coordenadas da foto cujo painel de informações você abrir são enviadas à Apple para identificar o local. Este ajuste vale só para este dispositivo e nunca é sincronizado.</string>
-    <string name="app_settings_security_place_names_header">Nomes de locais</string>
-    <string name="app_settings_security_place_names_toggle">Buscar nomes de locais</string>
     <string name="app_settings_security_plaintext_body">As fotos que você está vendo, as prévias e os índices de busca ficam sem proteção criptográfica neste dispositivo — é isso que permite abri-los rapidamente. Seu servidor só recebe cópias criptografadas.</string>
     <string name="app_settings_security_plaintext_footer">Tudo o que sai deste dispositivo é criptografado antes.</string>
     <string name="app_settings_security_plaintext_header">O que é legível neste dispositivo</string>

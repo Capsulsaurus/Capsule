@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">Как разблокируется это устройство</string>
     <string name="app_settings_security_method_label">Способ разблокировки</string>
     <string name="app_settings_security_method_unavailable">Не задан — эти разделы нельзя заблокировать</string>
-    <string name="app_settings_security_place_names_footer">По умолчанию выключено. Если включено, координаты фото, для которого вы открываете панель сведений, отправляются в Apple для определения названия места. Этот параметр действует только на этом устройстве и никогда не синхронизируется.</string>
-    <string name="app_settings_security_place_names_header">Названия мест</string>
-    <string name="app_settings_security_place_names_toggle">Определять названия мест</string>
     <string name="app_settings_security_plaintext_body">Фото, которые вы просматриваете, превью и поисковые индексы хранятся на этом устройстве в незашифрованном виде — поэтому они быстро открываются. Ваш сервер получает только зашифрованные копии.</string>
     <string name="app_settings_security_plaintext_footer">Всё, что покидает это устройство, сначала шифруется.</string>
     <string name="app_settings_security_plaintext_header">Что доступно для чтения на этом устройстве</string>

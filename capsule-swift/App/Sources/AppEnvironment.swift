@@ -83,12 +83,8 @@ struct AppEnvironment {
     let captionStore: any CaptionStore
     /// Turns a photo's coordinates into a place name for the viewer's info panel.
     ///
-    /// Composed here rather than defaulted at the view, because the default is
-    /// `NoPlaceNameResolver` — deliberately, so a viewer built without an explicit
-    /// resolver cannot make a network call by accident. Somewhere has to make the
-    /// opposite choice explicitly, and a composition root is the only honest place
-    /// for it. The per-device opt-in is checked *inside* the resolver, so this stays
-    /// off until the user turns it on in Security & Privacy.
+    /// `NoPlaceNameResolver` until the core's offline geocoder is reachable over
+    /// the FFI (#989). No resolver may send a coordinate off the device (ADR-0046).
     let placeNames: any PlaceNameResolver
     let importer: LibraryImporter
     /// One sync of the managed lane with its server; `nil` for a lane with no
@@ -291,7 +287,7 @@ struct AppEnvironment {
             fallback: renderer,
             metadataSource: Self.composeMetadata(locations: library, managed: managed)
         )
-        placeNames = SystemPlaceNameResolver()
+        placeNames = NoPlaceNameResolver()
         importer = managed.importer
 
         serverDiscovery = PreviewServerDiscovery(environment: mock)

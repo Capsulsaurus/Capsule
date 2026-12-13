@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "Disattivato per impostazione predefinita. Se attivo, le coordinate di una foto di cui apri il pannello informazioni vengono inviate ad Apple per ottenere il nome del luogo. Questa impostazione vale solo per questo dispositivo e non viene mai sincronizzata.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "Nomi dei luoghi",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "Cerca nomi dei luoghi",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "Le foto che stai guardando, le anteprime e gli indici di ricerca esistono in chiaro su questo dispositivo: è ciò che le rende veloci da aprire. Il tuo server riceve sempre e solo copie sigillate.",
     "origin": "machine",

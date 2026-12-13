@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "기본적으로 꺼져 있습니다. 켜면 정보 패널을 연 사진의 좌표가 장소 이름을 찾기 위해 Apple로 전송됩니다. 이 설정은 이 기기에만 적용되며 동기화되지 않습니다.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "장소 이름",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "장소 이름 찾기",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "보고 있는 사진, 미리보기, 검색 색인은 빠르게 열 수 있도록 이 기기에 암호화되지 않은 상태로 존재합니다. 서버는 항상 암호화된 사본만 받습니다.",
     "origin": "machine",

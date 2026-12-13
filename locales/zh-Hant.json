@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "預設為關閉。開啟後，當您在照片上開啟資訊面板時，該照片的座標會傳送給 Apple 以取得地名。此設定僅適用於此裝置，且絕不會同步。",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "地名",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "查詢地名",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "您正在查看的照片、預覽和搜尋索引在此裝置上是未加密的狀態，這樣才能快速開啟。您的伺服器只會收到已加密的副本。",
     "origin": "machine",

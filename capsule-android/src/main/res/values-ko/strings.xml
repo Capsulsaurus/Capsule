@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">이 기기의 잠금 해제 방법</string>
     <string name="app_settings_security_method_label">잠금 해제 방법</string>
     <string name="app_settings_security_method_unavailable">설정된 방법 없음 — 이 보기를 잠글 수 없음</string>
-    <string name="app_settings_security_place_names_footer">기본적으로 꺼져 있습니다. 켜면 정보 패널을 연 사진의 좌표가 장소 이름을 찾기 위해 Apple로 전송됩니다. 이 설정은 이 기기에만 적용되며 동기화되지 않습니다.</string>
-    <string name="app_settings_security_place_names_header">장소 이름</string>
-    <string name="app_settings_security_place_names_toggle">장소 이름 찾기</string>
     <string name="app_settings_security_plaintext_body">보고 있는 사진, 미리보기, 검색 색인은 빠르게 열 수 있도록 이 기기에 암호화되지 않은 상태로 존재합니다. 서버는 항상 암호화된 사본만 받습니다.</string>
     <string name="app_settings_security_plaintext_footer">이 기기를 떠나는 모든 항목은 먼저 암호화됩니다.</string>
     <string name="app_settings_security_plaintext_header">이 기기에서 읽을 수 있는 항목</string>

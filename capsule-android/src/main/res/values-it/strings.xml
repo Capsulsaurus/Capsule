@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">Come si sblocca questo dispositivo</string>
     <string name="app_settings_security_method_label">Metodo di sblocco</string>
     <string name="app_settings_security_method_unavailable">Nessun codice impostato: queste viste non possono essere bloccate</string>
-    <string name="app_settings_security_place_names_footer">Disattivato per impostazione predefinita. Se attivo, le coordinate di una foto di cui apri il pannello informazioni vengono inviate ad Apple per ottenere il nome del luogo. Questa impostazione vale solo per questo dispositivo e non viene mai sincronizzata.</string>
-    <string name="app_settings_security_place_names_header">Nomi dei luoghi</string>
-    <string name="app_settings_security_place_names_toggle">Cerca nomi dei luoghi</string>
     <string name="app_settings_security_plaintext_body">Le foto che stai guardando, le anteprime e gli indici di ricerca esistono in chiaro su questo dispositivo: è ciò che le rende veloci da aprire. Il tuo server riceve sempre e solo copie sigillate.</string>
     <string name="app_settings_security_plaintext_footer">Tutto ciò che lascia questo dispositivo viene prima sigillato.</string>
     <string name="app_settings_security_plaintext_header">Cosa è leggibile su questo dispositivo</string>

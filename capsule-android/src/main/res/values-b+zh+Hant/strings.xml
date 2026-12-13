@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">此裝置的解鎖方式</string>
     <string name="app_settings_security_method_label">解鎖方式</string>
     <string name="app_settings_security_method_unavailable">未設定，因此無法鎖定這些視圖</string>
-    <string name="app_settings_security_place_names_footer">預設為關閉。開啟後，當您在照片上開啟資訊面板時，該照片的座標會傳送給 Apple 以取得地名。此設定僅適用於此裝置，且絕不會同步。</string>
-    <string name="app_settings_security_place_names_header">地名</string>
-    <string name="app_settings_security_place_names_toggle">查詢地名</string>
     <string name="app_settings_security_plaintext_body">您正在查看的照片、預覽和搜尋索引在此裝置上是未加密的狀態，這樣才能快速開啟。您的伺服器只會收到已加密的副本。</string>
     <string name="app_settings_security_plaintext_footer">所有離開此裝置的內容都會先加密。</string>
     <string name="app_settings_security_plaintext_header">此裝置上可讀取的內容</string>

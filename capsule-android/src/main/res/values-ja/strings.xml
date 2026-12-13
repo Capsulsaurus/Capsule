@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">このデバイスのロック解除方法</string>
     <string name="app_settings_security_method_label">ロック解除方法</string>
     <string name="app_settings_security_method_unavailable">未設定 — これらの表示はロックできません</string>
-    <string name="app_settings_security_place_names_footer">デフォルトではオフです。オンにすると、情報パネルを開いた写真の位置情報が地名の取得のために Apple に送信されます。この設定はこのデバイスにのみ適用され、同期されることはありません。</string>
-    <string name="app_settings_security_place_names_header">地名</string>
-    <string name="app_settings_security_place_names_toggle">地名を調べる</string>
     <string name="app_settings_security_plaintext_body">表示中の写真、プレビュー、検索インデックスは、このデバイス上では暗号化されない状態で存在します。そのため素早く開くことができます。サーバーが受け取るのは、常に暗号化されたコピーだけです。</string>
     <string name="app_settings_security_plaintext_footer">このデバイスから送信されるものは、すべて先に暗号化されます。</string>
     <string name="app_settings_security_plaintext_header">このデバイス上で読み取れるもの</string>

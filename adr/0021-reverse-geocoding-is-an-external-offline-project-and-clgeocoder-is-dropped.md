@@ -1,9 +1,9 @@
 # ADR-0021 — Reverse geocoding is an external offline project, cached per grid cell; CLGeocoder is dropped
 
-- **Status:** accepted
+- **Status:** superseded
 - **Date:** 2026-11-20
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** [ADR-0046](0046-placewise-with-a-rust-core-is-the-offline-geocoder.md)
 - **Contract:** [Places — Place Names](../capsule-docs/src/content/docs/design/places.md#place-names), [Places — The Geocoder](../capsule-docs/src/content/docs/design/places.md#the-geocoder)
 - **Issues:** #989, #325, #986
 

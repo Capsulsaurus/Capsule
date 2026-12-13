@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">So wird dieses Gerät entsperrt</string>
     <string name="app_settings_security_method_label">Entsperrmethode</string>
     <string name="app_settings_security_method_unavailable">Nichts festgelegt – diese Ansichten können nicht gesperrt werden</string>
-    <string name="app_settings_security_place_names_footer">Standardmäßig deaktiviert. Wenn aktiviert, werden die Koordinaten eines Fotos, dessen Infobereich du öffnest, zur Benennung an Apple gesendet. Diese Einstellung gilt nur für dieses Gerät und wird nie synchronisiert.</string>
-    <string name="app_settings_security_place_names_header">Ortsnamen</string>
-    <string name="app_settings_security_place_names_toggle">Ortsnamen abrufen</string>
     <string name="app_settings_security_plaintext_body">Fotos, die du ansiehst, Vorschauen und Suchindizes liegen unversiegelt auf diesem Gerät – deshalb öffnen sie sich so schnell. Dein Server erhält immer nur versiegelte Kopien.</string>
     <string name="app_settings_security_plaintext_footer">Alles, was dieses Gerät verlässt, wird zuerst versiegelt.</string>
     <string name="app_settings_security_plaintext_header">Was auf diesem Gerät lesbar ist</string>

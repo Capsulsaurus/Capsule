@@ -6394,21 +6394,6 @@
     "origin": "machine",
     "source": "28627d8ff89e43a8"
   },
-  "app.settings.security.place_names.footer": {
-    "message": "Désactivé par défaut. Une fois activé, les coordonnées d'une photo dont vous ouvrez le panneau d'informations sont envoyées à Apple pour obtenir le nom du lieu. Ce réglage s'applique uniquement à cet appareil et n'est jamais synchronisé.",
-    "origin": "machine",
-    "source": "2e4d73e432265c30"
-  },
-  "app.settings.security.place_names.header": {
-    "message": "Noms de lieux",
-    "origin": "machine",
-    "source": "2cf40e129bc25236"
-  },
-  "app.settings.security.place_names.toggle": {
-    "message": "Rechercher les noms de lieux",
-    "origin": "machine",
-    "source": "cc7644edfeded3b7"
-  },
   "app.settings.security.plaintext.body": {
     "message": "Les photos que vous regardez, les aperçus et les index de recherche existent en clair sur cet appareil : c'est ce qui permet de les ouvrir rapidement. Votre serveur ne reçoit jamais que des copies scellées.",
     "origin": "machine",

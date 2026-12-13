@@ -178,7 +178,7 @@ struct AssetInfoFormattingTests {
     }
 }
 
-@Suite("Place-name lookup is opt-in")
+@Suite("Place names never leave the device")
 struct PlaceNameResolverTests {
     private static let coordinate = AssetCoordinate(latitude: 43.75, longitude: -79.42)
 
@@ -192,45 +192,6 @@ struct PlaceNameResolverTests {
     func defaultResolverIsSilent() async {
         let name = await NoPlaceNameResolver().placeName(for: Self.coordinate)
         #expect(name == nil)
-    }
-
-    /// With the preference off, the system resolver returns before it builds a
-    /// request. The check is inside the resolver so a second call site cannot
-    /// skip it.
-    @Test("the system resolver answers nil while the preference is off")
-    func systemResolverRespectsThePreference() async {
-        let defaults = UserDefaults(suiteName: "capsule.tests.placenames.off")
-        defaults?.removePersistentDomain(forName: "capsule.tests.placenames.off")
-        let preference = PlaceNamePreference(defaults: defaults ?? .standard)
-        #expect(preference.isEnabled == false)
-
-        let name = await SystemPlaceNameResolver(preference: preference)
-            .placeName(for: Self.coordinate)
-        #expect(name == nil)
-    }
-
-    /// A fresh install has no stored value, and the absent case must read as
-    /// "not permitted" rather than as a default the user never chose.
-    @Test("an unset preference is off, not unset")
-    func absentPreferenceIsOff() {
-        let suite = "capsule.tests.placenames.fresh"
-        let defaults = UserDefaults(suiteName: suite)
-        defaults?.removePersistentDomain(forName: suite)
-        #expect(PlaceNamePreference(defaults: defaults ?? .standard).isEnabled == false)
-    }
-
-    @Test("the preference round-trips and stays per device")
-    func preferenceRoundTrips() {
-        let suite = "capsule.tests.placenames.roundtrip"
-        let defaults = UserDefaults(suiteName: suite)
-        defaults?.removePersistentDomain(forName: suite)
-        let preference = PlaceNamePreference(defaults: defaults ?? .standard)
-
-        preference.isEnabled = true
-        #expect(PlaceNamePreference(defaults: defaults ?? .standard).isEnabled)
-        preference.isEnabled = false
-        #expect(PlaceNamePreference(defaults: defaults ?? .standard).isEnabled == false)
-        defaults?.removePersistentDomain(forName: suite)
     }
 }
 

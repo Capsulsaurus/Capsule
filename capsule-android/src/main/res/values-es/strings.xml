@@ -1274,9 +1274,6 @@
     <string name="app_settings_security_method_header">Cómo se desbloquea este dispositivo</string>
     <string name="app_settings_security_method_label">Método de desbloqueo</string>
     <string name="app_settings_security_method_unavailable">Nada configurado: estas vistas no se pueden bloquear</string>
-    <string name="app_settings_security_place_names_footer">Desactivado de forma predeterminada. Si se activa, las coordenadas de una foto cuyo panel de información abras se envían a Apple para obtener su nombre. Este ajuste solo se aplica a este dispositivo y nunca se sincroniza.</string>
-    <string name="app_settings_security_place_names_header">Nombres de lugares</string>
-    <string name="app_settings_security_place_names_toggle">Buscar nombres de lugares</string>
     <string name="app_settings_security_plaintext_body">Las fotos que estás viendo, las previsualizaciones y los índices de búsqueda existen sin sellar en este dispositivo: por eso se abren rápido. Tu servidor solo recibe copias selladas.</string>
     <string name="app_settings_security_plaintext_footer">Todo lo que sale de este dispositivo se sella antes.</string>
     <string name="app_settings_security_plaintext_header">Qué se puede leer en este dispositivo</string>
