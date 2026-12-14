@@ -14,12 +14,12 @@ A memory shown unasked can hurt, or can reveal a photo the user hid. Two devices
 
 ## Generators
 
-| Generator   | Members                                                                                                                              | Shown                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| On This Day | Assets captured on today's month and day in an earlier year                                                                          | That day and for 7 days                              |
-| Trip        | A run of consecutive days, at least 20 assets, more than 100 km from the home cluster, split by place clusters ([](/design/places/)) | On its anniversaries, and once 30 days after it ends |
-| Person      | A named person's assets, sampled evenly across the years                                                                             | At most once per person per quarter                  |
-| Birthday    | Assets of a named person with a birth date, spread evenly across years                                                               | From 3 days before through the day                   |
+| Generator   | Members                                                                                                                                                       | Shown                                                |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| On This Day | Assets captured on today's month and day in an earlier year                                                                                                   | That day and for 7 days                              |
+| Trip        | A run of consecutive days, at least 20 assets, far from where the library was in the weeks around it ([](#m5)), split by place clusters ([](/design/places/)) | On its anniversaries, and once 30 days after it ends |
+| Person      | A named person's assets, sampled evenly across the years                                                                                                      | At most once per person per quarter                  |
+| Birthday    | Assets of a named person with a birth date, spread evenly across years                                                                                        | From 3 days before through the day                   |
 
 :::rules[Generation]{complete planned="#1290"}
 
@@ -31,7 +31,7 @@ M3. A generator evaluates every day since it last ran, so a week without opening
 
 M4. Members are in order of effective capture time. Rejected assets and non-primary stack members are left out, and a set is trimmed to 60 with picks and high ratings preferred.
 
-M5. Home is the place cluster with the most assets over the last 365 days, unless the user set one.
+M5. No home is stored or inferred. A trip's days are those whose place clusters are all more than 100 km from every cluster with assets in the 8 weeks before the run and the 8 weeks after it, so a move or a second home needs no setting and no location is kept as "home".
 
 M6 (planned #1287). Person and birthday memories need named people.
 
@@ -53,7 +53,7 @@ X3. A user may exclude a person, a place or a date range. Exclusions apply befor
 
 :::rules[State]{complete planned="#1290, #1454"}
 
-S1. The library-settings document ([](/design/metadata/settings/)) holds a register per memory id: whether it was seen, whether it was dismissed and is never shown again, and, if saved, the list of its assets. Exclusions and the home override are in the same section.
+S1. The library-settings document ([](/design/metadata/settings/)) holds a register per memory id: whether it was seen, whether it was dismissed and is never shown again, and, if saved, the list of its assets. Exclusions are registers in the same section, which the schema does not hold yet.
 
 S2. A saved memory is a snapshot. It keeps its members when a later run would choose others, and is never regenerated away.
 
