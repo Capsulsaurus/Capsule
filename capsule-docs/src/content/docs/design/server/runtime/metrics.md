@@ -128,7 +128,7 @@ Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_:
 | `quarantine_objects`                 | G    | 1     | `reason`                                     | Rising                                                                       |
 | `ledger_faults`                      | G    | 1     | `kind`                                       | > 0: page                                                                    |
 | `ledger_append_errors_total`         | C    | 1     | —                                            | Any                                                                          |
-| `ledger_unsigned_entries`            | G    | 1     | —                                            | > 64 or older than 5 s (checkpoint rule)                                     |
+| `ledger_unsigned_entries`            | G    | 1     | —                                            | > 64 or older than 5 s ([](/design/filesystem/ledger/#l2))                   |
 | `receipts_issued_total`              | C    | 1     | —                                            | —                                                                            |
 | `receipts_missing`                   | G    | 1     | —                                            | Indexed blob without one: > 0: page                                          |
 | `receipt_signing_duration_seconds`   | H    | s     | —                                            | tm                                                                           |

@@ -43,7 +43,7 @@ The sequence numbers and the receipt are minted inside the index transaction, so
 
 L1. Every entry carries its owner, its position from 1 without gaps and its predecessor's hash, and is signed by the attestation key. An edited, removed, reordered or moved entry, a dropped head and a torn tail are all detected from the chain alone.
 
-L2 (planned #1479). A signed checkpoint entry covers the entries before it and replaces a signature on each. No checkpoint exists today.
+L2 (planned #1695). A signed checkpoint entry covers the entries before it and replaces a signature on each. One is written within 64 unsigned entries or 5 seconds, whichever comes first, so a crash loses at most that much unsigned history. No checkpoint exists today.
 
 L3. An entry is appended and fsynced after the blobs it names are committed and before the index row commits. A crash leaves an entry without a row, never a row without an entry. A failed append fails the write.
 
@@ -160,4 +160,4 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 
 ## Gaps
 
-Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), root lock during rebuild [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243).
+Checkpoints [#1695](https://github.com/Capsulsaurus/Capsule/issues/1695), root lock during rebuild [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243).
