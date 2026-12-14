@@ -55,7 +55,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 <!-- inventory:start -->
 
-189 rows: 35 built, 96 partial, 58 planned.
+190 rows: 35 built, 96 partial, 59 planned.
 
 ### Library and timeline
 
@@ -96,6 +96,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | ------------------------ | ------------------ | ------ | --------- | ------------------------------------------------------------ | --------- | --------- | ------- |
 | RGB and luma histogram   | `histogram`        | widget | planned   | Show tonal distribution                                      | `SFFFS-`  | macos     | planned |
 | Clipping overlay         | `clipping`         | widget | planned   | Mark crushed and blown samples                               | `-FFFS-`  | macos     | planned |
+| Zebra stripes            | `zebra`            | widget | planned   | Stripe the regions brighter than a chosen level              | `-FFFS-`  | macos     | planned |
 | Focus peaking and map    | `focus-map`        | widget | planned   | Show local sharpness                                         | `-FFF--`  | macos     | planned |
 | Loupe                    | `loupe`            | widget | planned   | Magnify at 1:1 or more and read the sample under the pointer | `-FFFS-`  | macos     | planned |
 | AF point overlay         | `af-points`        | widget | planned   | Show recorded focus areas                                    | `SFFF--`  | macos     | planned |
