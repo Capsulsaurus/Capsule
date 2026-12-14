@@ -75,7 +75,7 @@ The scrub compares the database with the blob store on a code path separate from
 
 :::rules[Scrub]{complete}
 
-K1. The scrub is read-only. It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
+K1. The scrub is read-only, except for the quarantine of [](#k6). It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
 
 K2. Every committed reference resolves to a blob, except the original of an asset still awaiting it, and every blob is referenced by something the collector counts.
 

@@ -128,7 +128,7 @@ C12. A session finalizes when the committed set is exactly the declared size.
 
 H1. A session never wedges. A failed or partial write releases its claim and commits nothing, so a retry of the same range succeeds, except after a failed flush ([](/design/transfer/#f1)).
 
-H2. Creation and chunk writes are rate-limited per account, then per source address, and live sessions per account are capped ([](/design/authorization/#rate-limits)). A request the account budget refuses spends nothing of the address's. The source address is the one trusted proxies resolve.
+H2. Creation and chunk writes are rate-limited per account, then per source address, and live sessions per account are capped ([](/design/rate-limits/)). A request the account budget refuses spends nothing of the address's. The source address is the one trusted proxies resolve.
 
 H3 (planned #1635). A chunk body is cut when it stalls or falls below a minimum sustained rate, never for its total duration, and commits nothing. A body is never buffered past the chunk maximum, and a connection that sends headers too slowly or idles is closed. Today a body is buffered to the 32 MiB transport cap before this check.
 

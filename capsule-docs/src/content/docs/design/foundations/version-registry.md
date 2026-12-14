@@ -266,7 +266,7 @@ No test covers the refusal of another library layout, the library config, or the
 
 ## Gaps
 
-- Receipt versions are not compared, and no issue tracks it yet ([](#v2)).
+- Receipt versions are not compared ([#1609](https://github.com/Capsulsaurus/Capsule/issues/1609), [](#v2)).
 - `--json` output is unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
 - No row yet for peering adverts, MLS exporter labels and benchmark results.
 - The MLS group state carries no format version at all ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).

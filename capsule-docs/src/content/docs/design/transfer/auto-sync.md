@@ -53,7 +53,7 @@ sequenceDiagram
 
 B1. A background request is complete in its URL, headers and a body already in a file, so a daemon can run it while the core is suspended.
 
-B2. No queued request depends on an access token. The credential that replaces it is specified with background transfer ([](/design/authentication/)).
+B2. No queued request depends on an access token. The credential that replaces it is specified with background transfer ([](/design/apps/platform/background-transfer/#upload-capability)).
 
 B3. Rust builds the request and the operating system ships it. Native code hands over the specification, and never builds a request, holds a key or sees plaintext.
 

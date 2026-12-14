@@ -51,7 +51,8 @@ CLI reference ([](/reference/cli/)) lists them all.
   `capsule edit capture-time` correct one asset.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance
-history, and concurrent edits from two devices merge deterministically.
+history. An edit made on one device against an older version than the server holds is refused, and stays on
+that device until it is made again.
 
 ## Delete safely
 

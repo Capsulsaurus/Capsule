@@ -221,7 +221,7 @@ R9 (planned #1480). A purge pass does not run when the two disagree by more than
 
 :::
 
-**Status.** Open: no skew detection. **Owner:** [](/design/filesystem/server/#server-clock).
+**Status.** Open: no skew detection. **Owner:** [](/design/filesystem/operations/#server-clock).
 
 ### What fsync means
 

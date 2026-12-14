@@ -112,7 +112,7 @@ S1. A suspended account opens no upload session, issues no share or upload link,
 
 S2. A suspended account publishes only rosters that grant nothing. Withdrawing access is never refused for standing. The owner's standing and what the roster grants are decided inside the roster's transaction, under the lock a suspension is written under, so no granting roster commits after the suspension.
 
-S3. A suspended account still deletes, restores, edits metadata and reads, and still signs out everywhere, which is gated by proof of the master key and not by standing. Its data is untouched and the suspension can be lifted.
+S3. A suspended account still deletes, restores, edits metadata and reads, and still signs out everywhere, which is gated by an identity-key signature ([](/design/sessions/#r2)) and not by standing. Its data is untouched and the suspension can be lifted.
 
 S4 (planned #1455). The operator suspends, reinstates, holds and releases with commands that record what they did.
 

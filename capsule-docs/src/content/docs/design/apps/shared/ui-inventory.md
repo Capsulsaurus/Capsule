@@ -45,7 +45,7 @@ P2. A `full` row passes [](/design/clients/#platform-parity), and a `subset` row
 
 P3. The CLI carries a row as a `--json` subcommand where it is a function. There, `subset` means data without drawing.
 
-P4. The web never carries library writes, device keys or an offline mode ([](/design/clients/#web-client)). tvOS never carries import, editing, deletion or keys, and opens share links only. It has no target in the tree.
+P4. The web never carries library writes, device keys or an offline mode ([](/design/clients/#web-client)). tvOS never carries import, editing, deletion or keys, and views and shares only. It has no target in the tree.
 
 :::
 

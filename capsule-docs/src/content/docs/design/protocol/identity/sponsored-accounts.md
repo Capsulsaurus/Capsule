@@ -115,7 +115,7 @@ stateDiagram-v2
     Provisioned --> Expired: 7 days unclaimed
     Active --> Suspended: sponsor suspends
     Suspended --> Active: sponsor resumes
-    Active --> Graduating: sponsoree starts, sponsor consents
+    Active --> Graduating: sponsoree requests (F4)
     Graduating --> Independent: re-key completes
     Graduating --> Active: cancelled
     Active --> Closed: export window ends

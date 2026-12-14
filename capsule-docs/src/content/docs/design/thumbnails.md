@@ -82,7 +82,7 @@ B4. A DNG compressed with Deflate is deferred, because the reader inflates it wi
 
 B5. An AVIF that the host has no hardware decoder for, or whose decoder refuses its profile, is deferred. Upstream decodes AV1 in hardware only and does not bound the coded frame ([rawshift#78](https://github.com/visualcommons/rawshift/issues/78), [#79](https://github.com/visualcommons/rawshift/issues/79)).
 
-B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0 ([](/design/licensing/#linkage)).
+B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static artifact may not link ([](/design/licensing/#l1)).
 
 :::
 

@@ -41,7 +41,7 @@ M3. Stage times come from an injected monotonic clock, so tests replay them.
 M4. A result names its harness, build, hardware profile and library size. Results from different profiles are not
 compared.
 
-M5. No client uploads a metric, and none carries an analytics or crash-reporting service.
+M5 (planned #1392). No client uploads a metric, and none carries an analytics or crash-reporting service.
 
 M6. The system allocator stays until a profile and a soak show another one winning. An arena or pool needs a hot path
 named by a profile.

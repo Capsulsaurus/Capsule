@@ -135,13 +135,13 @@ it synchronized with NTP (chrony, or systemd-timesyncd) on the host. A container
 clock, so synchronize the host. The offset SHOULD stay within one second, and MUST stay within 30
 seconds. Past those bounds:
 
-| Offset       | What breaks                                                                                                                                                                                  |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Over 30 s    | Second-factor codes start failing: a code is accepted only within one 30 s step of the server's clock ([](/design/authentication/))                                                          |
-| Over 5 min   | Federation stops in both directions: peers refuse this server's signed requests, hints and reports, and it refuses theirs ([](/design/federation/))                                          |
-| Clock ahead  | Trash is purged before its retention window ends, and a restore made in time is refused ([](/design/organization/#retention-window)). Sessions, share links and upload sessions expire early |
-| Clock behind | Expired sessions, share links and counters stay valid for longer than configured                                                                                                             |
-| Gross        | Clients refuse custody receipts whose `received_at` is implausible ([](/design/transfer/durability/))                                                                                        |
+| Offset       | What breaks                                                                                                                                                                                    |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Over 30 s    | Second-factor codes start failing: a code is accepted only within one 30 s step of the server's clock ([](/design/authentication/))                                                            |
+| Over 5 min   | Federation stops in both directions: peers refuse this server's signed requests, hints and reports, and it refuses theirs ([](/design/federation/))                                            |
+| Clock ahead  | Trash is purged before its retention window ends, and a restore made in time is refused ([](/design/organization/deletion/#retention)). Sessions, share links and upload sessions expire early |
+| Clock behind | Expired sessions, share links and counters stay valid for longer than configured                                                                                                               |
+| Gross        | Clients refuse custody receipts whose `received_at` is implausible ([](/design/transfer/durability/))                                                                                          |
 
 Start `serve` only once the clock is synchronized. Under systemd, order it after
 `time-sync.target` with `chrony-wait.service` or `systemd-time-wait-sync.service` enabled. A virtual
@@ -184,7 +184,7 @@ is never buffered beyond one chunk, so memory does not grow with file size.
   answers a stalled chunk before the proxy cuts it.
 - **Size the disks for originals, not derivatives.** Derivatives are a small fraction of a
   library of RAW files and video. The server keeps each blob once, as the client encrypted it.
-- **Users add bandwidth, not compute.** Search, thumbnails and organization run on the clients.
+- **Users add bandwidth, not compute.** Thumbnails and organization run on the clients, and search will too.
   More people browsing means more bytes served, but little more CPU or RAM.
 
 `capsule-server/compose.yaml` runs Postgres with the right settings for local use

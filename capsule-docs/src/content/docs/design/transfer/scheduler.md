@@ -16,14 +16,14 @@ It is not a security boundary. Whether bytes may be sent at all on the current p
 
 ## Design
 
-| Class                | What                                                            | Typical source                                                      |
-| -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `visible`            | A representation a surface is showing now                       | Grid cells and the open asset                                       |
-| `near_view`          | A representation just outside the viewport, in scroll direction | Viewport lookahead                                                  |
-| `requested_original` | An original the user asked for                                  | Full-fidelity view, export, share                                   |
-| `prefetch`           | A predicted need                                                | The likely next preview                                             |
-| `sync`               | Keeping devices converged                                       | Feed metadata, eager-scope fetches, index- and preview-tier uploads |
-| `backup`             | Moving custody to the server                                    | Original uploads, backup artifacts, delegated hand-offs             |
+| Class                | What                                                            | Typical source                                                                    |
+| -------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `visible`            | A representation a surface is showing now                       | Grid cells and the open asset                                                     |
+| `near_view`          | A representation just outside the viewport, in scroll direction | Viewport lookahead                                                                |
+| `requested_original` | An original the user asked for                                  | Full-fidelity view, export, share                                                 |
+| `prefetch`           | A predicted need                                                | The likely next preview                                                           |
+| `sync`               | Keeping devices converged                                       | Feed metadata, eager-scope fetches, index- and preview-tier uploads               |
+| `backup`             | Moving custody to the server                                    | Original uploads, backup artifacts, delegated hand-offs, re-optimised derivatives |
 
 The classes are closed and listed highest first.
 

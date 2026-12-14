@@ -18,14 +18,14 @@ A weak device tempts a client into cutting corners where it must not: skipping a
 
 ## Supported Floor
 
-| Platform    | OS floor                           | Build                            |
-| ----------- | ---------------------------------- | -------------------------------- |
-| CLI         | The targets the release publishes  | x86-64 and arm64                 |
-| macOS       | 26.0                               | Apple silicon only               |
-| iOS, iPadOS | 26.0                               | Whatever runs that version       |
-| Android     | API 26 (Android 8.0)               | arm64; x86-64 for emulator tests |
-| Web         | Current and previous major browser | WebAssembly                      |
-| tvOS        | No target in the tree              | —                                |
+| Platform    | OS floor                           | Build                                            |
+| ----------- | ---------------------------------- | ------------------------------------------------ |
+| CLI         | The targets the release publishes  | x86-64 and arm64                                 |
+| macOS       | 26.0                               | Apple silicon only (planned #1619)               |
+| iOS, iPadOS | 26.0                               | Whatever runs that version                       |
+| Android     | API 26 (Android 8.0)               | arm64; x86-64 for emulator tests (planned #1432) |
+| Web         | Current and previous major browser | WebAssembly                                      |
+| tvOS        | No target in the tree              | —                                                |
 
 :::rules[The floor]{complete}
 

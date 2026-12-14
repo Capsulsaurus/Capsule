@@ -150,6 +150,6 @@ review. `NOTICE` is in the repository; a gate that it ships with every artifact 
 
 - No CLA signature is recorded beyond the pull-request checkbox; a bot comes before outside contributions ([#1450](https://github.com/Capsulsaurus/Capsule/issues/1450)).
 - `capsule-web` has no AGPL section 13 source link, so self-hosters carry that duty ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
-- No SBOM; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
-- No gate reads the weight registry ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
+- No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
+- No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
 - The OpenAPI document states no licence.

@@ -49,7 +49,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 40 |
 | API & Networking | 57 | 23 |
-| Identity | 81 | 70 |
+| Identity | 82 | 70 |
 | Transfer & Sync | 174 | 116 |
 | Sharing | 42 | 20 |
 | Federation | 60 | 7 |

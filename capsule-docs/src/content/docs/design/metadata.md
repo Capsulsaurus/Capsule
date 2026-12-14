@@ -791,7 +791,7 @@ leave:
 
 :::rules[Crossing a boundary]{complete}
 
-X1 (planned #1606, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
+X1 (planned #1608, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
 federated peer outside the owner's home server), the fields the privacy table lists are stripped unless the user opts in
 for that one export. A share link does this today. A federated pull does not, and plaintext export is not built.
 
@@ -832,7 +832,7 @@ L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving a
 :::rules[Displaced captions]{complete}
 
 L6. The losing value of a concurrent caption edit is kept in the `superseded` log of the `caption` register with its
-author and time (16 at most, oldest evicted), so a client can offer it back. A client never strips that log
+author and time (16 at most, the earliest to arrive evicted), so a client can offer it back. A client never strips that log
 ([](/design/threat-model/schema-rules/#f5)).
 
 :::

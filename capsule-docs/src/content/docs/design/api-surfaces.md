@@ -52,7 +52,7 @@ A6. Every operation declares the protocol handshake except a listed few, and eve
 
 K1. The sync feed carries opaque envelopes, encrypted metadata and references. Content is fetched separately, by range.
 
-K2. Timeline, albums and search have no server surface, because a server without keys cannot evaluate them. The web client's signed-in view is built from the same key-free feed.
+K2. Timeline, album contents and search have no server surface, because a server without keys cannot evaluate them. The web client's signed-in view is built from the same key-free feed.
 
 K3. A signed manifest travels as opaque canonical CBOR and is never modelled as fields, which would detach its signatures.
 

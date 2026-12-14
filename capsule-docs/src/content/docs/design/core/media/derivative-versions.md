@@ -114,7 +114,7 @@ R4. If two devices race, the chain decides: both name one predecessor and the se
 
 R5. The old manifest stays in the chain. The old blob is released once the replacement is finalized, and swept after the grace window ([](/design/filesystem/server/#deletion-and-garbage-collection)). Both count in quota until then.
 
-R6. The key has a fresh prefix ([](/design/cryptography/encryption/#re-keying-on-rewrite)). Uploads run in the lowest scheduler class ([](/design/transfer/download/#transfer-scheduler)).
+R6. The key has a fresh prefix ([](/design/cryptography/encryption/#re-keying-on-rewrite)). Uploads run in the `backup` class, the lowest ([](/design/transfer/scheduler/)).
 
 R7. A federated peer receives the replacement as a new manifest, inside its pull budget ([](/design/quota/#federated-blobs)).
 

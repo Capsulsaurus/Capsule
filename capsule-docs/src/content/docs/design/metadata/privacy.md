@@ -18,7 +18,7 @@ The reader here is the person the asset is given to, who may be anyone a link re
 The server is not the adversary of this page: it cannot read metadata in any case. Nor can it enforce any of this, so
 the whole duty falls on the client that issues the share.
 
-Three limits first. Only share links cross a boundary today: plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382))
+Three limits first. Share links and federated pulls cross a boundary today, and only share links strip: plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382))
 does not exist. The strip covers the sidecar and not the file: an original that is shared carries its own EXIF. And a
 location that has been coarsened still says roughly where.
 
@@ -101,7 +101,7 @@ lon'     = 0                                  if lat' = ±90 or lon_step >= 360
                                               one nearer 0 if |k * lon_step| > 180
 ```
 
-G2. The longitude step uses the snapped latitude. `P` is stored and sent in metres, and only its display follows the
+G2 (planned #1502). The longitude step uses the snapped latitude. `P` is stored and sent in metres, and only its display follows the
 user's region ([](/design/i18n/#language-and-region)).
 
 G3. The snap matches fixed vectors at the equator, 60°, 89.9°, both poles and the antimeridian. It moves no axis more

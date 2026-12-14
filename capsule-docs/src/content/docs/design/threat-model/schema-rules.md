@@ -74,7 +74,7 @@ T1 (planned #1533, #1483). A `timestamp` or `ts` field is RFC 3339, asserted by 
 authorizes nothing and orders nothing. Today the server and the client both compare one with a device's enrolment time,
 and registers order by one.
 
-T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs ([](/design/authorization/#d4)).
+T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs ([](/design/authorization/#d2)).
 
 T3. A drift bound on writes (30 days either way by default) surfaces a broken clock. It is not a security control.
 
