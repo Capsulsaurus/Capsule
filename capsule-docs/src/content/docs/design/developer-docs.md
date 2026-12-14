@@ -1,7 +1,10 @@
 ---
 title: Developer Documentation
 description: How a design page is written, checked and audited, and how Capsule's developer surfaces become published reference pages
-audit: none
+audit:
+  commit: e6706b4ecd43c2fac2203599c9af2510ff8195ab
+  date: 2026-12-14
+  digest: sha256:b4f5070650b486e02a3d0731cebf1bf0b0328d61bd508d7cd57604c9275140ea
 governs:
   - capsule-docs/scripts/**
   - capsule-docs/src/lib/**
