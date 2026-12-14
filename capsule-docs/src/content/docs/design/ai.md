@@ -44,7 +44,7 @@ O4 (planned #1287, #1289). AI grouping is a pure function of the input assets an
 
 ## The Engine
 
-Capsule links Ocelia's crates and calls them through the `ModelRunner` seam. It relies on four things:
+Capsule links the crates of [Ocelia](https://github.com/visualcommons/ocelia) and calls them through the `ModelRunner` seam. It relies on four things:
 
 - one forward pass per photo returns every enabled head's output;
 - a deterministic CPU mode whose known answers match byte for byte on a conforming device;

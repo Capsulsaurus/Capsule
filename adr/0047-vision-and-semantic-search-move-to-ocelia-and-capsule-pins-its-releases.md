@@ -26,7 +26,7 @@ names to placewise ([ADR-0046](0046-placewise-with-a-rust-core-is-the-offline-ge
 
 ## Decision
 
-On-device vision and semantic search are **Ocelia** (`visualcommons/ocelia`), a separate open-source engine. Capsule is
+On-device vision and semantic search are **Ocelia** ([visualcommons/ocelia](https://github.com/visualcommons/ocelia)), a separate open-source engine. Capsule is
 its first adopter, and the engine is built to be adopted by photo apps with other security and storage models.
 
 **One model, several heads.** Ocelia is one shared backbone with heads for the image–text embedding (with a
