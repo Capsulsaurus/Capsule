@@ -50,7 +50,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Intelligence & Alerts | 27 | 40 |
 | API & Networking | 57 | 23 |
 | Identity | 82 | 70 |
-| Transfer & Sync | 174 | 116 |
+| Transfer & Sync | 174 | 113 |
 | Sharing | 42 | 20 |
 | Federation | 60 | 7 |
 | Local Storage | 33 | 28 |

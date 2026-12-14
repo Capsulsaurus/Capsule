@@ -818,7 +818,7 @@ design/core/crypto/single-shot-encryption.md	X1	prose	payloads Small records: wh
 design/core/crypto/single-shot-encryption.md	X2	prose	payloads Small records: where authorship and order come from
 design/core/crypto/single-shot-encryption.md	X3	prose	encryption Threat: a length reveals a length
 design/core/crypto/streaming-encryption.md	A1	kept	design/core/crypto/payloads.md#A1
-design/core/crypto/streaming-encryption.md	A2	kept	design/core/crypto/payloads.md#A4
+design/core/crypto/streaming-encryption.md	A2	merged	design/core/crypto/payloads.md#L1
 design/core/crypto/streaming-encryption.md	A3	kept	design/core/crypto/payloads.md#A2
 design/core/crypto/streaming-encryption.md	A4	kept	design/core/crypto/payloads.md#A3
 design/core/crypto/streaming-encryption.md	I1	code	the functions are in encryption/mod.rs, which payloads governs
@@ -3834,3 +3834,14 @@ design/library/lifecycle/search-quality.md	P1	dropped	moved to Ocelia's search-q
 design/library/lifecycle/search-quality.md	P2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
 design/library/lifecycle/search-quality.md	P3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
 design/library/lifecycle/search-quality.md	P4	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/protocol/transfer/image-latency.md	K1	dropped	a signed root over every chunk replaces signed cuts (#1693)
+design/protocol/transfer/image-latency.md	K2	merged	design/protocol/transfer/image-latency.md#D1
+design/protocol/transfer/image-latency.md	K3	merged	design/protocol/transfer/image-latency.md#D2
+design/protocol/transfer/image-latency.md	K4	merged	design/core/crypto/payloads.md#L6
+design/protocol/transfer/image-latency.md	K5	dropped	with a signed chunk root a verified chunk may be drawn wherever a decoder can start (#1693)
+design/protocol/transfer/image-latency.md	K6	merged	design/protocol/transfer/image-latency.md#D3
+design/core/crypto/payloads.md	A4	merged	design/core/crypto/payloads.md#L1
+design/organization.md	I1	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I2	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I3	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I4	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)

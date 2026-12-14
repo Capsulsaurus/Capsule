@@ -137,7 +137,7 @@ V11. Plaintext lands under its final name only after the whole blob verified.
 
 V12 (planned #1594). Hashing and decrypting are one streaming read, with no ciphertext staged on disk and read again. An interrupted restore resumes by re-sealing the held plaintext prefix, or starts over. Today restore stages the ciphertext.
 
-V13 (planned #1388, #1508). A representation that is only displayed may stream into the decoder as each STREAM tag verifies. Nothing decoded this way is cached, exported or promoted before V6 passes: a tag proves that a holder of the key sealed the chunk, not that the signer did. Today nothing is decoded before V6. Rendering an incomplete image is a separate proposal ([](/design/protocol/transfer/image-latency/#may-a-prefix-be-rendered)).
+V13 (planned #1388, #1693). A representation that is only displayed may stream into the decoder as each chunk verifies against the manifest's signed root of chunk hashes ([](/design/core/crypto/payloads/#l1)). A STREAM tag alone is not enough: it proves that a holder of the key sealed the chunk, not that the signer did. Nothing decoded this way is cached, exported or promoted before V6 passes. Today nothing is decoded before V6.
 
 V14. Discarding the only local copy of a local-origin asset is gated by [](/design/transfer/durability/#verify-before-destroy). Re-fetchable blobs are always safe to drop.
 
