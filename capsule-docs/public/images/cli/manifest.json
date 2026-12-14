@@ -1,0 +1,45 @@
+{
+  "commit": "19e7561d6ddd23b02aede352c52725295b5046bf",
+  "screens": [
+    {
+      "name": "home",
+      "file": "home.svg",
+      "caption": "The home screen, signed out: every other screen is one key away."
+    },
+    {
+      "name": "help",
+      "file": "help.svg",
+      "caption": "The key bindings, drawn from the same table the keys are read with."
+    },
+    {
+      "name": "library",
+      "file": "library.svg",
+      "caption": "The library browser on its timeline, with the selected asset's metadata and provenance history."
+    },
+    {
+      "name": "labels",
+      "file": "labels.svg",
+      "caption": "The label editor: the asset's labels and labelled regions, drawn over its preview in half blocks."
+    },
+    {
+      "name": "import",
+      "file": "import.svg",
+      "caption": "An import run over two sources: what was imported, what the library already held, and what failed."
+    },
+    {
+      "name": "sync",
+      "file": "sync.svg",
+      "caption": "A sync that drained the server's feed into the local store."
+    },
+    {
+      "name": "transfers",
+      "file": "transfers.svg",
+      "caption": "Uploads and a fetch in real time: each blob's chunks, a refused chunk resent, and custody receipts."
+    },
+    {
+      "name": "share",
+      "file": "share.svg",
+      "caption": "A passphrase-protected share link issued over an album, with the id that revokes it."
+    }
+  ]
+}
