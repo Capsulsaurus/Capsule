@@ -1,7 +1,7 @@
 //! Build-time generation of the egress pull worker's client: the server's **own copy** of the
 //! generated calls a peer pull makes (#1116).
 //!
-//! A federated pull speaks exactly the primitives a client speaks (design/federation.md, "No new
+//! A federated pull speaks exactly the primitives a client speaks (design/federation/index.md, "No new
 //! data protocol"), so the calls it makes are the ones `capsule-sdk` generates from the same
 //! committed `openapi.json`. The SDK cannot be linked here: it pulls in `capsule-library` and
 //! `capsule-core`'s `native` feature, and the key-free server links neither outside its

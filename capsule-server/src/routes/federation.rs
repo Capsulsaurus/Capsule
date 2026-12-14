@@ -1,6 +1,6 @@
 //! The federation capability's lifecycle: minting, revoking and refreshing.
 //!
-//! Not the pull path. design/federation.md is explicit that federation adds **no new data
+//! Not the pull path. design/federation/index.md is explicit that federation adds **no new data
 //! protocol** — a peer pulls through `GET /v1/sync?album_id=` and `GET /v1/blob/{hash}`, which
 //! is [`crate::routes::sync`] and [`crate::routes::blob`]. What is here is the credential those
 //! two reads accept and the three operations that manage it.
@@ -55,7 +55,7 @@
 //!
 //! # Who mints, and against what
 //!
-//! **The album's owner, through its own client.** design/federation.md puts minting on the home
+//! **The album's owner, through its own client.** design/federation/index.md puts minting on the home
 //! server at the moment the owner shares, so the credential is `Auth<AccessToken>` and the album
 //! must be the caller's — answered `404` when it is not, the album ceremonies' "not yours is not
 //! found", so a member holding somebody else's album id learns nothing.
@@ -103,7 +103,7 @@
 //!
 //! # Refresh, and why it is idempotent by construction
 //!
-//! The **previous capability** is the credential (design/federation.md: "refresh authenticated
+//! The **previous capability** is the credential (design/federation/index.md: "refresh authenticated
 //! by the previous token"), so this operation takes `Auth<ReadBearer>` and refuses a session
 //! principal: an account has nothing to refresh here. The store issues the successor, links the
 //! predecessor to it and revokes the predecessor in one critical section, so a replayed refresh
@@ -1209,7 +1209,7 @@ impl ReportRejection {
 /// pulling it — so there is nothing to present. What it does hold is a key an operator has
 /// **pinned**, and the report carries its own Ed25519 signature over the canonical CBOR of every
 /// other field. A report from a server nobody has pinned is `403`: intake is not the moment a
-/// peer becomes trusted (design/federation.md's TOFU is explicitly not done here).
+/// peer becomes trusted (design/federation/index.md's TOFU is explicitly not done here).
 ///
 /// # The order the checks run in
 ///
@@ -1393,7 +1393,7 @@ pub async fn submit_federated_report(
     };
 
     // The claim is built from the body's fields with **surrounding whitespace trimmed and
-    // nothing else** — the one normalization rule, written into design/federation.md so a peer
+    // nothing else** — the one normalization rule, written into design/federation/index.md so a peer
     // implementing from the doc signs the bytes this verifies. In particular the peer's own
     // `reporting_server` string is signed as sent, not folded to the canonical `PeerId` form
     // used for the lookup, and `reported_at` is the RFC 3339 text and not a re-rendered instant.

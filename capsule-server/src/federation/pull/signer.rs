@@ -1,4 +1,4 @@
-//! The puller's half of design/federation.md's Request Signatures: every capability this server
+//! The puller's half of design/federation/index.md's Request Signatures: every capability this server
 //! presents to a peer is signed with this server's operational key.
 //!
 //! The claim is [`RequestClaim`], the **same** type the verifying half in

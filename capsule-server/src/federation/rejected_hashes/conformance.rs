@@ -4,7 +4,7 @@
 //!
 //! - **A refusal reads back as recorded**, and presenting it again is a reference: its last
 //!   reference moves forward, never back, its count grows, and its first attribution stays.
-//! - **The table evicts at its cap** (design/federation.md, testing: "the rejected-hash table
+//! - **The table evicts at its cap** (design/federation/pull.md, testing: "the rejected-hash table
 //!   evicts at its cap"): past [`BOUNDS`]' capacity the row referenced longest ago goes first,
 //!   ties broken by the smaller hash, and a lookup is no reference.
 //! - **A row is forgotten at its age**: a lookup at or past its last reference plus the TTL

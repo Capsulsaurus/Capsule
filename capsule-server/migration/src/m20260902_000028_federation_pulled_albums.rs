@@ -1,4 +1,4 @@
-//! What the federation pull worker has accepted from each peer's album (design/federation.md,
+//! What the federation pull worker has accepted from each peer's album (design/federation/pull.md,
 //! Egress Pull Worker): the position each job's next pull resumes from, every asset's chain head
 //! with the heads it superseded, the entries that passed re-validation, and the metadata blobs
 //! a job holds. The blobs' bytes live in the blob store at their content addresses; these rows

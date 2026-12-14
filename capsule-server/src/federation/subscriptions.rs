@@ -1,5 +1,5 @@
 //! Local album subscriptions: "this server pulls album A from peer P for local user U, under
-//! capability C" (design/federation.md, Token Lifecycle step 1; #1035).
+//! capability C" (design/federation/index.md, Token Lifecycle step 1; #1035).
 //!
 //! # Where a subscription comes from
 //!

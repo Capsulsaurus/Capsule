@@ -1,4 +1,4 @@
-//! The federation soft-fail table and the breadcrumb index's read path (design/federation.md,
+//! The federation soft-fail table and the breadcrumb index's read path (design/federation/pull.md,
 //! Soft-Fail Semantics and Federated Breadcrumb Index).
 //!
 //! `federation_rejected_hashes` remembers each federated event this server refused, by its

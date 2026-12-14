@@ -1,6 +1,6 @@
 //! The pull hint: the one thing a peer may push, and what verifies one.
 //!
-//! design/federation.md, Pull-Only Federation: "The one thing a peer may push is an advisory
+//! design/federation/index.md, Pull-Only Federation: "The one thing a peer may push is an advisory
 //! hint ... Capsule then fetches and validates on its own terms", and hints "ride a separate
 //! low-trust channel and never feed validation". This module is that channel's contract; the
 //! route is [`crate::routes::hints::submit_pull_hint`] and what acts on a hint is

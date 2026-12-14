@@ -33,7 +33,7 @@ flowchart LR
 
 ## Rules
 
-:::rules[The assertion]{complete}
+:::rules[Protocol — The assertion]{complete}
 
 A1. An assertion carries the group's id, its name and hints about where sibling albums live. It does not store its album's id but signs over it, so an assertion copied into another album does not verify.
 
@@ -47,9 +47,13 @@ A4 (planned #1516). A reader verifies the signature both when it opens the opera
 
 ::source{file="capsule-core/src/federation/mod.rs" symbol="AlbumGroupAssertion"}
 
-:::rules[Membership and rendering]{complete}
+:::rules[Protocol — Membership]{complete}
 
 M1. An album joins the view only if the viewer holds its key and it asserts the group's id. A hint says where to ask and admits nothing, so a stranger's album cannot inject itself.
+
+:::
+
+:::rules[Capsule policy — Rendering]{complete}
 
 M2. The view is computed, ordered by capture time and then asset id. Nothing is stored, it holds no keys and it is no boundary of access, like every view album ([](/design/organization/)).
 

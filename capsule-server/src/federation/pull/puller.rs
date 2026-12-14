@@ -19,7 +19,7 @@
 //!    committed as one act. A page that fails writes nothing; pages before it stay written.
 //!    A page refused for a stale revival — a manifest the album already moved past, served
 //!    again — has the revived record's hash remembered in the [`RejectedHashes`] table
-//!    (design/federation.md, Soft-Fail Semantics) before the failure is returned.
+//!    (design/federation/pull.md, Soft-Fail Semantics) before the failure is returned.
 //! 4. **The report.** The time spent validating — screening, blob checks, the successor's
 //!    verification — is what [`PullReport::validation`] carries, so the worker charges the
 //!    peer's CPU budget for exactly the work its input cost.

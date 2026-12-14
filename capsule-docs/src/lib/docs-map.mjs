@@ -519,13 +519,13 @@ export const PAGES = [
         ],
     ),
     page(
-        D('federation-pull'),
+        D('federation/pull'),
         'protocol/federation',
         ['Egress pull'],
         ['design/federation'],
     ),
     page(
-        D('federation-albums'),
+        D('federation/albums'),
         'protocol/federation',
         ['Aggregated albums'],
         ['design/federation'],
@@ -958,6 +958,8 @@ export const REDIRECTS = {
     '/reference/crates/': '/reference/sdk/rust/',
     '/design/ai-weight-registry/': '/design/ai/#pinned-releases',
     '/design/library/lifecycle/search-quality/': '/design/ai/#the-engine',
+    '/design/federation-pull/': '/design/federation/pull/',
+    '/design/federation-albums/': '/design/federation/albums/',
 };
 
 /**

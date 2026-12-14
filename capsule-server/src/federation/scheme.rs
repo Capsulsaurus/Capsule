@@ -35,7 +35,7 @@
 //! token itself ([`RequestClaim`]). A signature is fresh for [`REQUEST_FRESHNESS`] either side
 //! of this server's clock and is accepted **once**: its nonce is remembered per peer for
 //! [`REQUEST_NONCE_WINDOW`] through the counter port, the same one-hit budget the federated
-//! report's replay check uses, so no second store exists for it. design/federation.md
+//! report's replay check uses, so no second store exists for it. design/federation/index.md
 //! ("Request Signatures") is the normative format; this module is one implementation of it and
 //! `capsule-sdk`'s `FederationPull` the other, and both pin the same vector.
 //!
@@ -84,7 +84,7 @@ use crate::counter::{CounterKey, Verdict, budgets};
 
 /// The header a peer signs each capability presentation in.
 ///
-/// Lower case because that is how a header map stores it; design/federation.md spells it
+/// Lower case because that is how a header map stores it; design/federation/index.md spells it
 /// `X-Capsule-Request-Signature`, and header names are case-insensitive.
 pub const REQUEST_SIGNATURE_HEADER: &str = "x-capsule-request-signature";
 
@@ -118,7 +118,7 @@ pub const MAX_NONCE_CHARS: usize = 128;
 ///
 /// Canonical CBOR sorts a map's keys, so the encoding depends on the field *names* and values
 /// and not on their order here — which is what lets a peer implement the format from
-/// design/federation.md rather than from this file. `tests::the_signing_bytes_are_stable` pins
+/// design/federation/index.md rather than from this file. `tests::the_signing_bytes_are_stable` pins
 /// the encoding, and `capsule-sdk` pins the same vector, so neither side can drift alone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RequestClaim {
@@ -127,7 +127,7 @@ pub struct RequestClaim {
     /// The request method, upper case.
     pub method: String,
     /// The operation's path as this server routes it, without the query: a prefix in the
-    /// peer's base URL is not part of it (design/federation.md, "Request Signatures").
+    /// peer's base URL is not part of it (design/federation/index.md, "Request Signatures").
     pub path: String,
     /// Lowercase hex SHA-256 of the presented capability.
     pub token_sha256: String,
@@ -273,7 +273,7 @@ impl RequestSignature {
         })
     }
 
-    /// The header value, in the member order design/federation.md shows.
+    /// The header value, in the member order design/federation/index.md shows.
     pub fn to_header_value(&self) -> String {
         format!(
             "t={}, n={}, s={}",
@@ -319,7 +319,7 @@ impl RequestSignature {
 pub struct RequestSignatureHeader {
     /// `t=<Unix seconds>, n=<nonce>, s=<base64url Ed25519 signature>`, made by the peer a
     /// presented federation capability names, over the request's method, path and capability
-    /// (design/federation.md, "Request Signatures"). Required with a capability; ignored with a
+    /// (design/federation/index.md, "Request Signatures"). Required with a capability; ignored with a
     /// session token.
     #[header(rename = "X-Capsule-Request-Signature")]
     pub request_signature: Option<String>,
@@ -423,7 +423,7 @@ impl Carries for ReadBearer {
             method: parts.method.as_str().to_owned(),
             // The path this server routed, which is the operation's own: a deployment served
             // under a prefix has it stripped before the request gets here, and the peer signs
-            // the operation's path for the same reason (design/federation.md, `path`).
+            // the operation's path for the same reason (design/federation/index.md, `path`).
             path: parts.uri.path().to_owned(),
         }))
     }

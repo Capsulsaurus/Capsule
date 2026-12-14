@@ -16,7 +16,7 @@
 //! for the upgrade ceremony — and then holds it as a *transport control*: who may fetch which
 //! bytes. It is **not** a confidentiality control. A former member who kept the AMK for an
 //! epoch can still decrypt what they already downloaded; what the roster does is stop the
-//! server handing them anything further, exactly as design/federation.md says an unshare cuts
+//! server handing them anything further, exactly as design/federation/index.md says an unshare cuts
 //! read access to the historical photos at the transport level.
 //!
 //! # A full document, versioned, and the owner is implicit

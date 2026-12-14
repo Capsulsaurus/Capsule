@@ -1,5 +1,5 @@
 //! `capsule federation subscribe|list|unsubscribe|assets|metadata` — this account's
-//! subscriptions to albums whose home is another server (design/federation.md, Token Lifecycle
+//! subscriptions to albums whose home is another server (design/federation/index.md, Token Lifecycle
 //! step 1; #1117), and what its server pulled for them (#1160).
 //!
 //! A member who is shared into an album on another server receives, in the share invite, a

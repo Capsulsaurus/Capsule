@@ -1,4 +1,4 @@
-//! [`RejectedHashes`]: the bounded soft-fail table (design/federation.md, Soft-Fail Semantics).
+//! [`RejectedHashes`]: the bounded soft-fail table (design/federation/pull.md, Soft-Fail Semantics).
 //!
 //! # What it remembers, and why
 //!

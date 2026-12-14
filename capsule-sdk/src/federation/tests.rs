@@ -49,7 +49,7 @@ fn signer(seed: u8) -> SeedSigner {
 fn the_signing_bytes_match_the_servers_vector() {
     // The same inputs, the same canonical CBOR and the same header the server's
     // `federation::scheme::tests::the_signing_bytes_are_stable` pins: the two implementations of
-    // design/federation.md's format cannot drift apart without one of them failing.
+    // design/federation/index.md's format cannot drift apart without one of them failing.
     const TOKEN: &str = "eyJhbGciOiJFZERTQSJ9.e30.c2lnbmF0dXJl";
     const NONCE: &str = "AZQ3hW1ae6qB2vX9k0cR0w";
     let claim = RequestClaim {

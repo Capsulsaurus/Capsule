@@ -2,7 +2,7 @@
 //!
 //! # Two halves of one rule
 //!
-//! design/federation.md gives revocation a shape that only works if both ends implement it:
+//! design/federation/index.md gives revocation a shape that only works if both ends implement it:
 //! the issuer publishes revoked `jti`s at `/.well-known/capsule/revoked-jti`, and a verifier
 //! caches that list with a **maximum staleness of 15 minutes**. A token revoked one minute ago
 //! is still honored by a peer that fetched the list two minutes ago — that latency is the
@@ -42,7 +42,7 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::store::{StoreError, StoreFuture};
 
-/// The ceiling design/federation.md puts on a capability token's lifetime.
+/// The ceiling design/federation/index.md puts on a capability token's lifetime.
 pub const MAX_TOKEN_TTL: SignedDuration = SignedDuration::from_hours(24);
 
 /// How stale a cached copy of a peer's list may be before it stops being usable.

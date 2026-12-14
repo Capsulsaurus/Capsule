@@ -102,7 +102,7 @@ O6. No viewing history is synced or sent. Anything a "recently viewed" list need
 
 ### System & Smart Albums (Views)
 
-System albums are All, every visible asset, and Trash ([](#recycling)). A smart album is a saved predicate, not built yet ([](/design/organization/smart-albums/)). The aggregated album of a federated group is a view as well ([](/design/federation-albums/)).
+System albums are All, every visible asset, and Trash ([](#recycling)). A smart album is a saved predicate, not built yet ([](/design/organization/smart-albums/)). The aggregated album of a federated group is a view as well ([](/design/federation/albums/)).
 
 :::rules[Views]{complete}
 

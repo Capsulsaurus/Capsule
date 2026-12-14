@@ -128,8 +128,8 @@ restating the choice ("we use SHA-256") is not.
 | Share links                                                                       | [](/design/share-links/)                      |
 | Upload links, Guest drops                                                         | [](/design/web-upload/)                       |
 | Federation trust, Capability tokens                                               | [](/design/federation/)                       |
-| Egress pull                                                                       | [](/design/federation-pull/)                  |
-| Aggregated albums                                                                 | [](/design/federation-albums/)                |
+| Egress pull                                                                       | [](/design/federation/pull/)                  |
+| Aggregated albums                                                                 | [](/design/federation/albums/)                |
 | Client filesystem, Local index                                                    | [](/design/filesystem/client/)                |
 | Library self-maintenance, Atomic-write granularity                                | [](/design/filesystem/maintenance/)           |
 | Offline-first requirements                                                        | [](/design/local-gallery/)                    |

@@ -19,7 +19,7 @@ A notification written by a server would need plaintext, or leak who did what an
 
 ## Vocabulary
 
-An **alert** goes from a device to its own user. A **wake** goes from a server to a client and carries nothing. A **hint** goes between servers or peers, is advisory and has no authority ([](/design/federation-pull/#pull-hints), [](/design/peering/#sync)).
+An **alert** goes from a device to its own user. A **wake** goes from a server to a client and carries nothing. A **hint** goes between servers or peers, is advisory and has no authority ([](/design/federation/pull/#pull-hints), [](/design/peering/#sync)).
 
 ## Tier 0 — Local Alerts
 

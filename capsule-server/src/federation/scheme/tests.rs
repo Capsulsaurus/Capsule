@@ -12,7 +12,7 @@ fn the_two_schemes_describe_one_component() {
     assert_eq!(ReadBearer::challenge(), AccessToken::challenge());
 }
 
-/// The vector design/federation.md's format is pinned to, and `capsule-sdk` pins too.
+/// The vector design/federation/index.md's format is pinned to, and `capsule-sdk` pins too.
 const TOKEN: &str = "eyJhbGciOiJFZERTQSJ9.e30.c2lnbmF0dXJl";
 const SIGNED_AT: i64 = 1_767_225_600;
 const NONCE: &str = "AZQ3hW1ae6qB2vX9k0cR0w";

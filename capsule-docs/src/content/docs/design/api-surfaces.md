@@ -78,7 +78,7 @@ Each surface's operations are its generated reference page, and its design is th
 | Guest drops                       | [](/reference/api/drops/)      | [](/design/web-upload/)                                                                               |
 | Quota                             | [](/reference/api/quota/)      | [](/design/quota/)                                                                                    |
 | Moderation                        | [](/reference/api/moderation/) | [](/design/moderation/)                                                                               |
-| Federation                        | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation-pull/)                                                 |
+| Federation                        | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation/pull/)                                                 |
 
 ## Validation
 

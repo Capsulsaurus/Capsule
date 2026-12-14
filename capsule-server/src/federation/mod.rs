@@ -4,7 +4,7 @@
 //!
 //! # No new data protocol
 //!
-//! design/federation.md is explicit: a peer fetches *exactly* the primitives a client fetches —
+//! design/federation/index.md is explicit: a peer fetches *exactly* the primitives a client fetches —
 //! `GET /v1/sync?album_id=…` and `GET /v1/blob/{hash}` — and what federation adds is the
 //! **capability token** those two reads accept in the `Authorization: Bearer` slot, plus the
 //! per-peer budget behind it. So there is no `/v1/federation/pull` here and never will be: the
@@ -353,7 +353,7 @@ pub enum Presentation {
     Refresh,
 }
 
-/// Which budgets a peer is held to: design/federation.md's probation tier, on the serving side.
+/// Which budgets a peer is held to: design/federation/index.md's probation tier, on the serving side.
 ///
 /// Decided from [`PeerRecord::first_seen_at`] against [`budgets::PEER_PROBATION`], at the
 /// instant of the request, by [`PeerTier::of`] — the one place both the authenticator (which
@@ -417,7 +417,7 @@ impl PeerTier {
 
     /// Whether a hint from a peer in this tier may move a pull earlier.
     ///
-    /// A peer on probation has its hints ignored (design/federation.md, Per-Peer
+    /// A peer on probation has its hints ignored (design/federation/index.md, Per-Peer
     /// Compartmentalization): its jobs run on the schedule alone.
     pub fn honours_hints(self) -> bool {
         matches!(self, Self::Established)

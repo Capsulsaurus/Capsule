@@ -321,7 +321,7 @@ pub enum CounterKey {
     PeerBytes(String),
     /// Validation failures of input pulled from one source peer by the egress pull worker (#964).
     ///
-    /// The **error budget** design/federation.md's circuit breaker spends: one unit per pull
+    /// The **error budget** design/federation/pull.md's circuit breaker spends: one unit per pull
     /// whose input failed validation, keyed on the source peer's origin. A transport failure
     /// never charges it — an unreachable peer is backed off, not distrusted. A spent budget
     /// opens the peer's circuit ([`crate::federation::pull`]).
