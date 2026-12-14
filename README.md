@@ -47,7 +47,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Cryptography | 156 | 142 |
 | Metadata | 49 | 64 |
 | Media | 20 | 40 |
-| Intelligence & Alerts | 27 | 40 |
+| Intelligence & Alerts | 28 | 40 |
 | API & Networking | 57 | 23 |
 | Identity | 82 | 70 |
 | Transfer & Sync | 174 | 113 |

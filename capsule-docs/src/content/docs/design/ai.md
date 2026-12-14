@@ -34,7 +34,7 @@ S2 (planned #1276). Nothing runs before the user opts in. Each feature is offere
 
 O1. AI outputs live in a namespace of their own, by structure and not by policy ([](/design/metadata/#tag-provenance-and-namespacing)). An AI output never overwrites a user field; a user's correction writes a user field, and a re-run leaves it alone. C3 is the one exception.
 
-O2. Every AI output carries `(model_id, model_version)`. Outputs of a superseded generation are stale and excluded from queries until regenerated.
+O2. Every AI output carries `(model_id, model_version)` and the head that produced it. Outputs of a superseded generation are stale and excluded from queries until regenerated.
 
 O3. Promoting an AI tag to a user tag is an explicit, signed lifecycle operation, never automatic ([](/design/authorization/#the-closed-action-set)). It makes a new user entry and leaves the AI entry separate.
 
@@ -151,13 +151,15 @@ Y6 (planned #1287). Face boxes and face embeddings are published the same way on
 
 ### Database Indexing and View Generation
 
-Embeddings live in the local catalog, through `sqlite-vec`, in one table per task and release.
+Embeddings live in the local catalog, through `sqlite-vec`, in one table per head and model, partitioned by platform and version.
 
 :::rules[Index]{complete}
 
 V1. The index is derived state. It is refilled by inference over originals.
 
 V2 (planned #1286). It is refilled from the synced embeddings first.
+
+V3. An embedding from another model, or from an older version of the current one, is stale, so pinning a release of a new lineage never mixes two vector spaces.
 
 :::
 

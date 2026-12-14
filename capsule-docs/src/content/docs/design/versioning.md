@@ -94,6 +94,8 @@ C3. A catalog stamped above the binary's version is refused with an error naming
 
 C4. The CLI's own database (the sync store, and peering's directory floor and tombstones) follows C1 and C3 with its own version. A copy an earlier build wrote is adopted in place in one transaction, and one that lists an unknown migration is refused untouched, so peering state is never discarded.
 
+C5. A step may drop derived state that inference or generation refills, such as the vector index ([](/design/ai/#v1)), and nothing a sidecar or the user wrote.
+
 :::
 
 ## Album Protocol Version Pinning
