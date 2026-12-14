@@ -33,16 +33,15 @@ The library is where Capsule meets the user’s own disk, and the photos on it a
 
 ## Organization & Recovery
 
-| Page                                          | Owns                                     |
-| --------------------------------------------- | ---------------------------------------- |
-| [](/design/backup-recovery/)                  | Backup container; Escrow; Recovery paths |
-| [](/design/organization/)                     | Stacking                                 |
-| [](/design/organization/deletion/)            | Trash retention                          |
-| [](/design/organization/smart-albums/)        | Smart-album predicate                    |
-| [](/design/search/)                           | Search grammar; Search index             |
-| [](/design/library/lifecycle/search-quality/) | Search success metrics                   |
-| [](/design/places/)                           | Places; Map clustering; Place names      |
-| [](/design/people/)                           | Face clustering; People corrections      |
-| [](/design/memories/)                         | Memory generators; Memory state          |
+| Page                                   | Owns                                     |
+| -------------------------------------- | ---------------------------------------- |
+| [](/design/backup-recovery/)           | Backup container; Escrow; Recovery paths |
+| [](/design/organization/)              | Stacking                                 |
+| [](/design/organization/deletion/)     | Trash retention                          |
+| [](/design/organization/smart-albums/) | Smart-album predicate                    |
+| [](/design/search/)                    | Search grammar; Search index             |
+| [](/design/places/)                    | Places; Map clustering; Place names      |
+| [](/design/people/)                    | Face clustering; People corrections      |
+| [](/design/memories/)                  | Memory generators; Memory state          |
 
 <!-- map:end -->

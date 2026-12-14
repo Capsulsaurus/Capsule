@@ -1,10 +1,10 @@
 # ADR-0016 — ML weights are released through an append-only registry, not client builds
 
-- **Status:** accepted
+- **Status:** superseded
 - **Date:** 2026-11-18
 - **Supersedes:** —
-- **Superseded by:** —
-- **Contract:** [AI/ML Integrations — Pipelines and Versioning](../capsule-docs/src/content/docs/design/ai.md#pipelines-and-versioning), [Licensing — Model Weights and Datasets](../capsule-docs/src/content/docs/design/licensing.md#model-weights-and-datasets), [Keys — Project Release Keys](../capsule-docs/src/content/docs/design/cryptography/keys.md#project-release-keys)
+- **Superseded by:** [ADR-0047](0047-vision-and-semantic-search-move-to-ocelia-and-capsule-pins-its-releases.md)
+- **Contract:** [AI/ML Integrations — Pinned Releases](../capsule-docs/src/content/docs/design/ai.md#pinned-releases), which replaced it, [Licensing — Model Weights and Datasets](../capsule-docs/src/content/docs/design/licensing.md#model-weights-and-datasets), [Keys — Project Release Keys](../capsule-docs/src/content/docs/design/cryptography/keys.md#project-release-keys)
 - **Issues:** #1276
 
 ## Context

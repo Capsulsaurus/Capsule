@@ -47,7 +47,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Cryptography | 156 | 142 |
 | Metadata | 48 | 65 |
 | Media | 20 | 40 |
-| Intelligence & Alerts | 27 | 65 |
+| Intelligence & Alerts | 27 | 40 |
 | API & Networking | 57 | 23 |
 | Identity | 81 | 70 |
 | Transfer & Sync | 174 | 116 |
@@ -55,7 +55,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Federation | 60 | 7 |
 | Local Storage | 33 | 28 |
 | Import & Export | 40 | 58 |
-| Organization & Recovery | 91 | 180 |
+| Organization & Recovery | 91 | 170 |
 | Server Storage | 85 | 41 |
 | Server Access | 48 | 26 |
 | Moderation | 18 | 9 |

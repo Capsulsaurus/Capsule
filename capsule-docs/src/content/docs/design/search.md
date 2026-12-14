@@ -220,7 +220,7 @@ Semantic search is a ranking mode and not a term ([](/design/ai/#semantic-search
 
 Y1. The free text of a query is embedded on the device and matched against the local index, with no network. Structured terms filter both result lists alike. A device without the model runs lexical search and says so.
 
-Y2. The two rankings merge by reciprocal rank fusion with k = 60, ties broken by asset id. A hit that only the embedding found says which scope matched.
+Y2. The two rankings merge by Ocelia's reciprocal rank fusion, at the constant the pinned release fixes, with ties broken by asset id. A hit that only the embedding found says which scope matched.
 
 Y3. A semantic search cannot be saved as one. Embeddings computed on different platforms are not bit-exact, and they move with every model, so saving keeps the structured and lexical part and says so. Zero-shot AI tags are the savable form.
 

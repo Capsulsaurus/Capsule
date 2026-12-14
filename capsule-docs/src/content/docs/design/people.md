@@ -12,7 +12,7 @@ governs:
 
 A clustering model is wrong often, and is replaced from time to time. Work the user did, a name, a merge, "not this person", must survive both, and every device must show the same people.
 
-People are therefore a function of two inputs: faces, and the user's corrections, the only stored people state. **Identical results rest on the synced embedding.** Two platforms that run one model do not produce bit-identical vectors, so each asset has one published embedding, sealed and synced, and every device clusters that one and never its own ([](/design/search/#y3)). A device that has not yet received some embeddings can show other clusters until it does.
+People are therefore a function of two inputs: faces, and the user's corrections, the only stored people state. **Identical results rest on the synced embedding.** Two platforms that run one model do not produce bit-identical vectors, so each asset has one published embedding, sealed and synced, and every device clusters that one and never its own ([](/design/ai/#y3)). A device that has not yet received some embeddings can show other clusters until it does.
 
 ## Model
 
@@ -32,11 +32,11 @@ M3. People are a pure function of the synced faces and the corrections, in `asse
 
 C1. A new import never re-clusters the library. A detection that overlaps a face on the same asset at IoU above 0.5 is that face.
 
-C2. A face with at least `min_faces` neighbours within cosine distance `max_distance` is core, and neighbouring core faces form one cluster. Any other face joins the cluster of its nearest core face within that distance after the core pass, or stays unassigned. A low-quality face has a stricter distance and is never core.
+C2. Faces are grouped by Ocelia's constrained clustering over the synced faces, with every `Is` and `IsNot` as a must-link or cannot-link constraint. It is deterministic for the same inputs in `asset_id` order, so every device computes the same groups. A low-quality face is never a cluster's seed.
 
 C3. Corrections apply after clustering and always win.
 
-C4. Both constants come with the model's release record and are never user settings ([](/design/ai/#weight-registry)).
+C4. The clustering constants come with the release's manifest and are never user settings ([](/design/ai/#i1)).
 
 :::
 

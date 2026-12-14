@@ -246,7 +246,7 @@ A later design must keep the single root (the key is reachable from each co-owne
 
 ### Project Release Keys
 
-Keys that sign releases belong to the project and no user holds them. The only ones designed are the weight registry's, in [](/design/ai-weight-registry/). They are unbuilt.
+Capsule holds no project signing key. A model release is accepted by the hash a client build pins ([](/design/ai/#pinned-releases)), and a place-name data pack the same way ([](/design/places/#n7)), so no key exists whose theft would let someone ship weights or data to every client.
 
 ## Failure Modes
 

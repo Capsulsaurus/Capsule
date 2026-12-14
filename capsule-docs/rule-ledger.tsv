@@ -99,64 +99,64 @@ design/ai.md	I7	merged	design/ai.md#I1
 design/ai.md	K1	dropped	an algorithm sketch for post-v1 video search, with no contract and no issue; designed when that feature is
 design/ai.md	K2	dropped	an algorithm sketch for post-v1 person re-identification, with no contract and no issue; designed when that feature is
 design/ai.md	K3	prose	Database Indexing names sqlite-vec; the metric and scan are in the code and the escalation is a plan
-design/ai.md	M1	kept	design/ai.md#M1
-design/ai.md	M10	kept	design/ai.md#M3
+design/ai.md	M1	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	M10	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	M11	merged	design/ai.md#I1
 design/ai.md	M12	prose	Image Categorization & Tagging: no separate scene or object classifier
-design/ai.md	M13	kept	design/ai.md#M4
+design/ai.md	M13	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	M2	prose	Feature Map paragraph; the rule is licensing W2
-design/ai.md	M3	kept	design/ai.md#M2
-design/ai.md	M4	kept	design/ai-weight-registry.md#R6
-design/ai.md	M5	merged	design/ai-weight-registry.md#R6
-design/ai.md	M6	merged	design/ai.md#M2
+design/ai.md	M3	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	M4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	M5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	M6	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	M7	prose	Dense Tagging paragraph: blocked by licence, plan to train in-project
 design/ai.md	M8	prose	Image Categorization & Tagging: no expression model
-design/ai.md	M9	merged	design/ai.md#M3
+design/ai.md	M9	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	O1	kept	design/ai.md#O1
 design/ai.md	O2	merged	design/ai.md#O1
 design/ai.md	O3	kept	design/ai.md#O2
 design/ai.md	O4	kept	design/ai.md#O3
 design/ai.md	O5	kept	design/ai.md#O4
-design/ai.md	P1	kept	design/ai.md#P1
+design/ai.md	P1	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	P2	prose	the Pipelines paragraph and the weight registry page: weights are released without a client build
-design/ai.md	P3	kept	design/ai.md#P3
-design/ai.md	P4	kept	design/ai.md#P2
-design/ai.md	P5	merged	design/ai.md#P2
-design/ai.md	P6	merged	design/ai.md#P3
+design/ai.md	P3	merged	design/ai.md#L1
+design/ai.md	P4	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	P5	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	P6	merged	design/ai.md#L1
 design/ai.md	Q1	kept	design/ai.md#Q1
 design/ai.md	Q2	kept	design/ai.md#Q2
 design/ai.md	Q3	kept	design/ai.md#Q3
 design/ai.md	Q4	kept	design/ai.md#Q4
 design/ai.md	Q5	merged	design/ai.md#Q4
 design/ai.md	Q6	prose	Image Categorization & Tagging states that embeddings are reused
-design/ai.md	R1	kept	design/ai.md#R1
-design/ai.md	R2	merged	design/ai.md#R1
-design/ai.md	R3	kept	design/ai.md#R2
-design/ai.md	R4	kept	design/ai.md#R3
+design/ai.md	R1	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	R2	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	R3	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	R4	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	S1	kept	design/ai.md#S1
 design/ai.md	S2	merged	design/ai.md#S1
 design/ai.md	S3	merged	design/ai.md#S1
-design/ai.md	T1	kept	design/ai-weight-registry.md#R1
+design/ai.md	T1	merged	design/ai.md#L1
 design/ai.md	T10	merged	design/ai.md#O3
-design/ai.md	T11	merged	design/ai.md#R2
+design/ai.md	T11	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	T12	merged	design/ai.md#Y3
 design/ai.md	T13	dropped	tests the dropped algorithm sketches K1 and K2
 design/ai.md	T14	merged	design/ai.md#B1
-design/ai.md	T2	merged	design/ai-weight-registry.md#R4
+design/ai.md	T2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/ai.md	T3	merged	design/ai.md#D2
-design/ai.md	T4	merged	design/ai-weight-registry.md#K5
-design/ai.md	T5	merged	design/ai-weight-registry.md#R6
-design/ai.md	T6	merged	design/ai-weight-registry.md#F1
+design/ai.md	T4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	T5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	T6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/ai.md	T7	merged	design/ai.md#D3
 design/ai.md	T8	merged	design/ai.md#G3
 design/ai.md	T9	merged	design/ai.md#E1
 design/ai.md	V1	kept	design/ai.md#V1
-design/ai.md	W1	kept	design/ai-weight-registry.md#R1
-design/ai.md	W2	kept	design/ai-weight-registry.md#R3
-design/ai.md	W3	merged	design/ai-weight-registry.md#R1
-design/ai.md	W4	kept	design/ai-weight-registry.md#R4
-design/ai.md	W5	kept	design/ai-weight-registry.md#K5
-design/ai.md	W6	kept	design/ai-weight-registry.md#R5
+design/ai.md	W1	merged	design/ai.md#L1
+design/ai.md	W2	merged	design/ai.md#L3
+design/ai.md	W3	merged	design/ai.md#L1
+design/ai.md	W4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	W5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	W6	merged	design/ai.md#L2
 design/ai.md	X1	kept	design/ai.md#X1
 design/ai.md	X2	merged	design/ai.md#X1
 design/ai.md	X3	kept	design/ai.md#X2
@@ -996,20 +996,20 @@ design/cryptography/keys.md	O2	prose	keys Deferred: a sketch of a later design, 
 design/cryptography/keys.md	O3	prose	keys Deferred: what it would seal and add
 design/cryptography/keys.md	O4	prose	keys Deferred: a later design must rotate on every change of owners
 design/cryptography/keys.md	P1	prose	ai-weight-registry opening and Project Release Keys paragraphs
-design/cryptography/keys.md	P10	kept	design/ai-weight-registry.md#K8
-design/cryptography/keys.md	P11	kept	design/ai-weight-registry.md#F4
-design/cryptography/keys.md	P12	kept	design/ai-weight-registry.md#F3
-design/cryptography/keys.md	P13	kept	design/ai-weight-registry.md#F1
-design/cryptography/keys.md	P14	merged	design/ai-weight-registry.md#F1
-design/cryptography/keys.md	P15	kept	design/ai-weight-registry.md#F2
-design/cryptography/keys.md	P2	merged	design/ai-weight-registry.md#K4
-design/cryptography/keys.md	P3	kept	design/ai-weight-registry.md#K1
-design/cryptography/keys.md	P4	kept	design/ai-weight-registry.md#K2
-design/cryptography/keys.md	P5	kept	design/ai-weight-registry.md#K3
-design/cryptography/keys.md	P6	merged	design/ai-weight-registry.md#K3
-design/cryptography/keys.md	P7	kept	design/ai-weight-registry.md#K5
-design/cryptography/keys.md	P8	kept	design/ai-weight-registry.md#K6
-design/cryptography/keys.md	P9	kept	design/ai-weight-registry.md#K7
+design/cryptography/keys.md	P10	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P11	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P12	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P13	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P14	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P15	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P3	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P7	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P8	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P9	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/cryptography/keys.md	R1	kept	design/cryptography/keys.md#R1
 design/cryptography/keys.md	R2	kept	design/cryptography/keys.md#R2
 design/cryptography/keys.md	R3	kept	design/cryptography/keys.md#R3
@@ -1052,7 +1052,7 @@ design/cryptography/keys.md	V5	prose	keys Validation: master-key rotation is unt
 design/cryptography/keys.md	V6	prose	write-authorization Validation names each rejection test
 design/cryptography/keys.md	V7	prose	write-authorization Validation names the pending and schema tests
 design/cryptography/keys.md	V8	prose	devices Validation names the rollback test in peering; D4 says where it is missing
-design/cryptography/keys.md	V9	merged	design/ai-weight-registry.md#K5
+design/cryptography/keys.md	V9	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/cryptography/keys.md	W1	kept	design/cryptography/write-authorization.md#W1
 design/cryptography/keys.md	W10	kept	design/cryptography/write-authorization.md#W8
 design/cryptography/keys.md	W11	kept	design/cryptography/write-authorization.md#W7
@@ -3806,3 +3806,31 @@ design/web-upload.md	V6	merged	design/web-upload.md#A6
 design/web-upload.md	V7	prose	Validation says no test crosses browser and server; W2 and W4 are planned
 design/web-upload.md	V8	prose	Validation names the canonical-form test; the memory bound is A2
 design/web-upload.md	W1	prose	Why Adopt-in-Place paragraph
+design/ai-weight-registry.md	F1	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	F2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	F3	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	F4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K1	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K3	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K7	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K8	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	R1	merged	design/ai.md#L1
+design/ai-weight-registry.md	R2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	R3	merged	design/ai.md#L3
+design/ai-weight-registry.md	R4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	R5	merged	design/ai.md#L2
+design/ai-weight-registry.md	R6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/library/lifecycle/search-quality.md	G1	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	G2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	G3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	M1	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	M2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	M3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P1	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P4	dropped	moved to Ocelia's search-quality harness (ADR-0047)

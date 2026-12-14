@@ -303,18 +303,17 @@ export const PAGES = [
     page(
         D('ai'),
         'core/intelligence',
-        ['ML pipelines', 'Model identities', 'Embedding provenance'],
+        [
+            'Engine integration',
+            'Pinned model releases',
+            'Model identities',
+            'Embedding provenance',
+        ],
         [
             'design/metadata',
             'design/cryptography/provenance',
             'design/licensing',
         ],
-    ),
-    page(
-        D('ai-weight-registry'),
-        'core/intelligence',
-        ['Weight registry', 'Project release keys'],
-        null,
     ),
     page(
         D('notifications'),
@@ -665,9 +664,6 @@ export const PAGES = [
             'design/filesystem/client',
         ],
     ),
-    page(D('library/lifecycle/search-quality'), 'library/lifecycle', [
-        'Search success metrics',
-    ]),
     page(
         D('places'),
         'library/lifecycle',
@@ -960,6 +956,8 @@ export const REDIRECTS = {
         '/design/backup-recovery/#recovery-paths',
     '/development/architecture/': '/development/components/',
     '/reference/crates/': '/reference/sdk/rust/',
+    '/design/ai-weight-registry/': '/design/ai/#pinned-releases',
+    '/design/library/lifecycle/search-quality/': '/design/ai/#the-engine',
 };
 
 /**
@@ -972,8 +970,6 @@ export const WHY = {
     'design/cryptography/encryption': 'blog/the-blob-format-part-by-part',
     'design/transfer': 'blog/transfers-on-bad-networks',
     'design/transfer/upload': 'blog/transfers-on-bad-networks',
-    'design/library/lifecycle/search-quality': 'blog/measuring-semantic-search',
-    'design/search': 'blog/measuring-semantic-search',
     'design/thumbnails': 'blog/thumbnails-previews-and-jxl',
     'design/apps/platform/push-relay': 'blog/why-no-relay-became-a-relay',
     'design/principles': 'blog/docs-you-can-audit',
