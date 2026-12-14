@@ -104,11 +104,19 @@ C5. A capability and a session token cannot be read as each other, and a capabil
 
 ### Token Lifecycle and Chain of Trust
 
-:::rules[Capsule policy — Minting and subscribing]{complete}
+:::rules[Protocol — Minting and subscribing]{complete}
 
-L1. Only the album's owner mints, within a budget, for a peer named by host and a member on the roster. A grant ends at most 90 days after its first token.
+L1. Only the album's owner mints, for a peer named by host and a member on the roster. The token's grant has an absolute end that the issuer fixes at mint.
 
-L2. The member's server records a subscription only after the token verifies under the issuer's pinned key and names that server as `sub`. An account holds at most 1,000 subscriptions, live or lapsed. Renewing one it holds is never refused.
+L2. The member's server records a subscription only after the token verifies under the issuer's pinned key and names that server as `sub`.
+
+:::
+
+:::rules[Capsule policy — Grant limits]{complete}
+
+G1. An owner mints within a budget, and a grant ends at most 90 days after its first token.
+
+G2. An account holds at most 1,000 subscriptions, live or lapsed. Renewing one it holds is never refused.
 
 :::
 
@@ -177,6 +185,10 @@ K1. A peer's operational key is pinned by the operator from a value read out of 
 K2. Blocking a peer refuses it at every boundary and revokes and publishes every live grant it holds. Unblocking keeps the key and restores no grant.
 
 K3. A client pins the first attestation history it sees, or the one a backup restores. A history that drops a pinned key is refused.
+
+:::
+
+:::rules[Protocol — Key succession]{complete}
 
 K4 (planned #1376). Each attestation key after the first carries a hybrid signature by its predecessor over the server's origin, the new key's id and public key and its start time. A client extends its pin one verified link at a time. A key without a valid succession is not pinned, receipts under it are reported unverified, and the user may pin it explicitly. A server that has lost its key cannot rotate in silence.
 

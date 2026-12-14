@@ -52,7 +52,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Identity | 82 | 70 |
 | Transfer & Sync | 174 | 113 |
 | Sharing | 42 | 20 |
-| Federation | 60 | 7 |
+| Federation | 63 | 7 |
 | Local Storage | 33 | 28 |
 | Import & Export | 40 | 58 |
 | Organization & Recovery | 91 | 166 |

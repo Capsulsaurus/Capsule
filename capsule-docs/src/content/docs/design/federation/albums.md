@@ -57,11 +57,21 @@ M1. An album joins the view only if the viewer holds its key and it asserts the 
 
 M2. The view is computed, ordered by capture time and then asset id. Nothing is stored, it holds no keys and it is no boundary of access, like every view album ([](/design/organization/)).
 
-M3. The name converges by last write. The cover is the viewer's own setting and is honoured only when it names an included asset.
+:::
+
+:::rules[Protocol — Name]{complete}
+
+M3. The name converges by last write.
+
+:::
+
+:::rules[Capsule policy — Partial views]{complete}
 
 M4. An unreachable server degrades only its own part of the view, visibly, and removes nothing.
 
 M5. Blocking a server or a user drops their part from the viewer's view.
+
+M6. The cover is the viewer's own setting and is honoured only when it names an included asset.
 
 :::
 
