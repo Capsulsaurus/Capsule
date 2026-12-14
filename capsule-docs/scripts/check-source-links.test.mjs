@@ -24,6 +24,21 @@ afterEach(() => {
 });
 
 describe('checkSourceLinks', () => {
+    it('skips an applied server migration, whose source is checksummed', () => {
+        const { findings, checked } = checkSourceLinks(
+            repo({
+                [PAGE]: '# Transfer\n',
+                'capsule-server/migration/src/m20260902_000025_federation_subscriptions.rs':
+                    '//! Local album subscriptions (design/gone.md, step 1)\n',
+                'capsule-server/migration/src/lib.rs':
+                    '// see design/gone.md\n',
+            }),
+        );
+        expect(checked).toBe(1);
+        expect(findings).toHaveLength(1);
+        expect(findings[0]).toContain('capsule-server/migration/src/lib.rs:1');
+    });
+
     it('accepts a relative Markdown link and its anchor', () => {
         const { findings, checked } = checkSourceLinks(
             repo({

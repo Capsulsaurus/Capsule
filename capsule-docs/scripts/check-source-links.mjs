@@ -10,6 +10,9 @@
  *   - a bare site path in prose: `design/filesystem/server.md#sessions`
  *
  * Both must name an existing page, and an anchor must name a heading on it.
+ *
+ * An applied server migration is exempt: the server checksums its source and
+ * refuses to start if it changed, so a doc rename must never edit one.
  */
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -21,6 +24,10 @@ const SITE_CONTENT = 'capsule-docs/src/content/docs';
 
 /** Source languages whose comments cite the docs. */
 const SOURCE_EXTENSIONS = ['.rs', '.swift', '.kt', '.kts', '.ts', '.tsx'];
+
+/** A server migration: its source is checksummed once applied, so it is frozen. */
+const FROZEN_MIGRATION =
+    /^capsule-server\/migration\/src\/m\d{8}_\d{6}_[\w]+\.rs$/;
 
 /** `](target.md#anchor)` — a Markdown link to a doc page. */
 const MARKDOWN_LINK = /\]\(\s*<?([^)\s>]+\.mdx?)(?:#([^)\s>]+))?>?\s*\)/g;
@@ -60,8 +67,11 @@ export function checkSourceLinks(root) {
         }
     };
 
-    const sources = walkFiles(root, (rel) =>
-        SOURCE_EXTENSIONS.some((ext) => rel.endsWith(ext)),
+    const sources = walkFiles(
+        root,
+        (rel) =>
+            SOURCE_EXTENSIONS.some((ext) => rel.endsWith(ext)) &&
+            !FROZEN_MIGRATION.test(rel),
     );
 
     for (const source of sources) {

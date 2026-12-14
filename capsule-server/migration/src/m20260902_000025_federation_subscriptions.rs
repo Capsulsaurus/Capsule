@@ -1,4 +1,4 @@
-//! Local album subscriptions (design/federation/index.md, Token Lifecycle step 1): which album this
+//! Local album subscriptions (design/federation.md, Token Lifecycle step 1): which album this
 //! server pulls from which peer for which local member, under the capability that member's
 //! client posted.
 
