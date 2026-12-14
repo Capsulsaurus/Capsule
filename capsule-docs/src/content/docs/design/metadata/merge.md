@@ -54,7 +54,7 @@ remove of the first removes the second.
 
 :::rules[Add ids]{complete}
 
-O1 (planned #1595). A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
+O1. A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
 sidecar.
 
 O2 (planned #1595). After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds

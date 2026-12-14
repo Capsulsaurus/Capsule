@@ -86,7 +86,7 @@ K2 (planned #1298). The locator is, on iOS, the smart album's subtype name, or a
 
 :::rules[Album order]{complete}
 
-O1. Every native client lists container albums in one order, computed in the library and never by the app.
+O1 (planned #1391, #1341). Every native client lists container albums in one order, computed in the library and never by the app. The library computes it today; the apps do not read it yet.
 
 O2. An album ranks by the latest effective capture time ([](/design/metadata/#as-imported-and-user-values)) among its assets that are neither hidden nor trashed. With none, it ranks by its creation time, and with no readable creation time, last. Ties break by ascending `album_id`.
 
@@ -130,7 +130,7 @@ S4 (planned #1596). An edit of several members is staged and committed as one ([
 
 S5. Import detects a RAW with the JPEG of the same name, and attaches an XMP sidecar. Every type can be stacked by hand.
 
-S6 (planned #1299). Import also detects a Live Photo, by the platform's pairing identifier or a motion photo's embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)).
+S6 (planned #1299). Import also detects a Live Photo, by the platform's pairing identifier or a motion photo's embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)). Today only the Google Takeout importer stacks an edited copy, as a custom stack.
 
 :::
 

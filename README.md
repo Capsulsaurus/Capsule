@@ -45,7 +45,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Part | Rules built | Rules planned |
 | --- | ---: | ---: |
 | Cryptography | 156 | 142 |
-| Metadata | 48 | 65 |
+| Metadata | 49 | 64 |
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 40 |
 | API & Networking | 57 | 23 |
@@ -55,7 +55,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Federation | 63 | 7 |
 | Local Storage | 33 | 28 |
 | Import & Export | 40 | 58 |
-| Organization & Recovery | 91 | 166 |
+| Organization & Recovery | 90 | 167 |
 | Server Storage | 85 | 41 |
 | Server Access | 48 | 26 |
 | Moderation | 18 | 9 |

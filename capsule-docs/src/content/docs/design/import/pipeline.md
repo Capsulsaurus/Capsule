@@ -49,7 +49,7 @@ S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar trave
 
 S3 (planned #1299). A motion photo is imported byte for byte as one original. Its clip, a pure slice of the original, becomes a second asset, and the two are stacked as a Live Photo. Detection is Rawshift's.
 
-S4 (planned #1299). An edited file the platform links to its original, or an `-edited` or `_edited` sibling with the same capture time, is stacked over the original.
+S4 (planned #1299). An edited file the platform links to its original, or an `-edited` or `_edited` sibling with the same capture time, is stacked over the original. Today only the Google Takeout importer does this, for Google's `-edited` copies, as a custom stack.
 
 S5. The server enforces its own closed set of content types. A file outside it uploads as opaque bytes.
 
