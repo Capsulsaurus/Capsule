@@ -32,8 +32,8 @@ A `capsule` invocation reads at most two pieces of durable state.
 
 - **A library:** a directory named by `--library`, holding the original files and their sidecar
   metadata in plaintext, and a SQLite index migrated forward in place. `capsule library rebuild` repairs
-  it from the sidecars, which restores the asset facts but not index-only state such as cache
-  bookkeeping or importer-formed stack placement. Every offline command operates on one.
+  it from the sidecars, which restores the asset facts and stacks but not index-only state such as cache
+  bookkeeping. Every offline command operates on one.
 - **A session:** the token pair `capsule auth login` persists, owner-readable, under the user's
   configuration directory. Every networked command reads it, and `capsule reset` removes it.
 
