@@ -18,7 +18,7 @@ governs:
 
 People sort photos all the time: into albums, into stacks, by label, by rating. Those edits arrive from several devices at once, and some of them, such as the name on a face, are more private than the photo. This page says how an edit is recorded so that devices agree and nothing is lost. Deleting has its own page, [](/design/organization/deletion/).
 
-## Failure it answers
+## Risk
 
 An organizing edit must not be able to damage a photo, so stacks, labels, culling and hiding are metadata only. Two devices editing offline must end in the same state, so every such field is a register or a set that merges ([](/design/metadata/merge/)). The server must learn none of it, so all of it is inside the sealed metadata.
 

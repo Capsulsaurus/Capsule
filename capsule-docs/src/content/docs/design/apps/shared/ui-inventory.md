@@ -12,7 +12,7 @@ governs:
 
 A client that silently lacks a function looks complete. One that draws it over mock data looks finished. This inventory is the list of functions a complete client offers, so that parity is counted and not felt. It fixes what exists, not how it looks, and the apps it describes wait for the core.
 
-## Failure it answers
+## Risk
 
 A key ceremony, a custody receipt or a quarantine that exists in the core and on no screen protects nobody. The inventory makes such a gap a row.
 

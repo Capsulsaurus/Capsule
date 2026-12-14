@@ -13,7 +13,7 @@ governs:
 
 A self-hosted server is run by someone who is not watching it. It must refuse to start when it would be unsafe, tell the operator what is wrong without guessing who is to blame, and not fill a disk by itself.
 
-## Failure it answers
+## Risk
 
 A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. Two limits matter. The deep scrub starts from the first blob on every run, so blobs past its budget are never re-read ([](#k5)). And nothing checks the server's clock yet ([](#ck3)).
 

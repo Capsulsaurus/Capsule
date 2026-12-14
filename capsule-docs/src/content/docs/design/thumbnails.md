@@ -169,6 +169,6 @@ D3 (planned #1429). A derivative sealed bad at its source is replaced by a new `
 - Embedded previews: `capsule-sdk/src/fetch/ladder/tests.rs::an_encoded_tier_replaces_the_embedded_preview_on_its_rung`.
 - Not tested: the fallback from AVIF to WebP, which no build encodes, and any video path.
 
-## Known Gaps
+## Gaps
 
 Rawshift adoption [#702](https://github.com/Capsulsaurus/Capsule/issues/702), video derivatives [#907](https://github.com/Capsulsaurus/Capsule/issues/907), renditions [#1300](https://github.com/Capsulsaurus/Capsule/issues/1300), the rung ladder [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), regeneration and repair [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), WebP on Android [#1432](https://github.com/Capsulsaurus/Capsule/issues/1432), app-build tiers [#1464](https://github.com/Capsulsaurus/Capsule/issues/1464), the original marker [#1499](https://github.com/Capsulsaurus/Capsule/issues/1499), video formats [#1500](https://github.com/Capsulsaurus/Capsule/issues/1500).

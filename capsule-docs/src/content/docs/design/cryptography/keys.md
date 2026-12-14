@@ -272,7 +272,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 
 Not tested, because unbuilt: master-key rotation, identity rotation and its lock, and the stored default album id.
 
-## Known Gaps
+## Gaps
 
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.

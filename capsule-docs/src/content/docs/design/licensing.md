@@ -14,7 +14,7 @@ Capsule is AGPL software that its owner also wants to ship through app stores, w
 requires. Both are possible only while one holder owns the whole copyright and nothing copyleft is linked in. This page
 fixes what keeps that true, and is where a licence not yet permitted is argued for before `deny.toml` admits it.
 
-## Failure it answers
+## Risk
 
 A merged dependency bump could end app-store distribution without anyone noticing: one LGPL crate, statically linked
 into a signed iOS binary that no user can relink. The same loss can arrive as a contribution without an assignment, a

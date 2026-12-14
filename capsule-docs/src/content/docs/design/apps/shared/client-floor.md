@@ -12,7 +12,7 @@ governs:
 
 A library kept for decades outlives the device it was made on, so what a client needs to run is a promise. Capsule promises an operating-system version and **no minimum hardware**. Hardware floors will be measured once v1 is stable. Until then no page, store listing or gate states one.
 
-## Failure it answers
+## Risk
 
 A weak device tempts a client into cutting corners where it must not: skipping a check to save memory, or releasing an original to save space. The rule here is that weakness costs speed and rendering and nothing else.
 

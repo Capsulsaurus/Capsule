@@ -20,7 +20,7 @@ change breaks unless every one has a known owner, a rule for when it moves, and 
 too old. This page is that list. [](/design/versioning/) owns the invariants behind it, and each scheme's own page owns
 what the version means.
 
-## Failure it answers
+## Risk
 
 A version that nothing compares protects nothing: the custody receipt and the library config each carry one that no
 reader checks. A version bumped in one place and not in another splits the system in two. And a table of values kept by

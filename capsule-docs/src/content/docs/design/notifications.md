@@ -11,7 +11,7 @@ governs:
 
 A server that holds only ciphertext can tell a client that something changed, never what. So it cannot write a notification, and every alert a user reads is composed on their own device. The hard case is the alert that matters most: "your photos have not synced for two weeks" is true exactly when the system has given the app no time to say so.
 
-## Failure it answers
+## Risk
 
 A notification written by a server would need plaintext, or leak who did what and when. Push through a platform vendor would tell that vendor when a library changes, and would depend on credentials a self-hosting operator cannot obtain. An alert that needs background time fails silently when there is none.
 

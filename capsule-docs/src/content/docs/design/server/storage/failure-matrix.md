@@ -14,7 +14,7 @@ governs:
 
 When something is wrong with a library, three questions matter: does it heal by itself, who has to act, and what do they run? Today the answers are spread over half a dozen commands that each report their own way. This page is the one table that answers them. It classifies only: behaviour belongs to the pages it links.
 
-## Failure it answers
+## Risk
 
 An operator who cannot tell a self-healing finding from lost data ignores both. A repair command that guesses wrong destroys the last copy. And a check that stopped half-way but reported success is worse than none.
 

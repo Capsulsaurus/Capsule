@@ -8,7 +8,7 @@ governs: none # Nothing is built; #1387 tracks it
 
 Today each lane and each fetch orders itself. A backup of ten thousand originals and the thumbnail under the user's thumb compete for one link, and a request whose photo has scrolled away still finishes. The scheduler is the one place that decides what goes next. None of it exists yet.
 
-## Failure it answers
+## Risk
 
 Two failures: a visible photo waits behind bulk work, and work nobody wants any more consumes the link, the battery and the disk. A naive fix creates a third, a backup that never finishes because something is always more urgent, so the order below is strict but leaves one slot for the lowest class.
 

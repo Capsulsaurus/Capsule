@@ -25,7 +25,7 @@ The path a semantic query takes is in the code: embed the text, refuse a non-can
 vector index. It runs against a fixture runner that hashes its input, so its answers mean nothing, and no
 app or command calls it. The runner for real models is planned for after v1
 ([](/design/ai/#implementation-status)). The lexical search engine is designed and not built
-([](/design/search/#known-gaps)). Neither is the evaluation harness.
+([](/design/search/#gaps)). Neither is the evaluation harness.
 
 ## Decisions that shape the measurement
 

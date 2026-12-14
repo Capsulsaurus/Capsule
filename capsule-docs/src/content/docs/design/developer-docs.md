@@ -15,7 +15,7 @@ are written by hand and bind the code. Reference pages are generated from the co
 each is made. Which developer surfaces exist is [](/design/api-surfaces/#surfaces); the rules server code follows are
 [](/development/api-practices/).
 
-## Failure it answers
+## Risk
 
 A stale page is worse than a missing one, because it is confidently wrong and a reader has no way to tell. A design
 page goes stale when it copies the code, when it says a planned thing in the present tense, or when an edit slips past
@@ -24,7 +24,7 @@ those ways.
 
 ## Writing a Page
 
-A design page argues, then binds: the problem, the threat or failure it answers, the design with a diagram where there
+A design page argues, then binds: the problem, the threat (an adversary) or risk (an accident) it answers, the design with a diagram where there
 is a protocol or lifecycle, the rules, failure handling, validation, and gaps. The decision behind a rule goes to
 [`adr/`](https://github.com/Capsulsaurus/Capsule/blob/master/adr/README.md) and the story to a blog post, so a page
 gives a reason in a sentence or two and moves on.

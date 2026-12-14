@@ -19,7 +19,7 @@ database. A library can then be rebuilt from its files, and a device that holds 
 The sidecar is the canonical record for every asset. On the device it is plaintext, like the original it describes
 ([](/design/filesystem/client/)). The server holds it only sealed.
 
-## Failure it answers
+## Risk
 
 Four things go wrong with metadata. An older client drops a field it does not know and signs the rest. Two devices
 encode the same values differently, and signatures break on one of them. Two people edit at once, and one edit vanishes.
@@ -936,7 +936,7 @@ as-imported fix only, never a pin the user set.
 `an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
 changes with A7. Nothing tests a round trip between readers of two schemas, because there is one.
 
-## Known Gaps
+## Gaps
 
 - A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
 - Nested unknown keys, `gps_capture` included, and the rating register's log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).

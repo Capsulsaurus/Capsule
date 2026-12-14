@@ -18,7 +18,7 @@ governs:
 
 Import takes files someone else arranged, a folder, a card, another service's export, and makes them signed, encrypted assets in one library. It runs entirely on the device. A server is involved only when the bytes are uploaded ([](/design/transfer/upload/)).
 
-## Failure it answers
+## Risk
 
 An import can lose a photo in quiet ways. It can skip a format it does not know, stop half way and not resume, or delete a source it only believed was copied. It can fill the disk. And it can write another service's guess over what the camera recorded.
 

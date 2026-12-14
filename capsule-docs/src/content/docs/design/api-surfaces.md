@@ -12,7 +12,7 @@ governs:
 
 A server with several transports has several parsers, several sets of errors and several places to forget a check. Capsule has one public transport, plain HTTP with a checked-in OpenAPI document, and every client is generated from it. This page fixes the shape of that surface. The wire itself, its headers, statuses and errors, is published as [](/reference/api/conventions/).
 
-## Failure it answers
+## Risk
 
 A contract written twice drifts. A client that reads a document the server does not honour fails in the field. A server that could evaluate queries over content would need keys.
 

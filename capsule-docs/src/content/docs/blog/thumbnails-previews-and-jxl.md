@@ -59,7 +59,7 @@ reverts to AVIF. No result is recorded in this repository yet.
 
 The encoder is the practical problem. Decoding JXL is in every build. The only encoder for it is libjxl,
 which is native code, so it sits behind a feature that only the command-line client enables. Today the
-builds produce this ([](/design/thumbnails/#known-gaps)):
+builds produce this ([](/design/thumbnails/#gaps)):
 
 | Build                        | Thumbnail    | Preview      |
 | ---------------------------- | ------------ | ------------ |

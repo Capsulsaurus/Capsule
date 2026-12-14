@@ -13,7 +13,7 @@ governs:
 Fields are owned by the pages that define them. This page owns what all of them have in common: how a structure may
 grow without breaking a reader that has not grown with it.
 
-## Failure it answers
+## Risk
 
 Two opposite mistakes lose data here. A reader too liberal accepts a structure it half understands, drops the rest and
 writes it back. A reader too strict refuses a record it could have kept, and quarantines a user's photo over a field

@@ -8,7 +8,7 @@ governs:
 
 **Nothing on this page is built** ([#1290](https://github.com/Capsulsaurus/Capsule/issues/1290)). A memory is a titled, ordered set of assets the app offers without being asked: this day in past years, a trip, a person over time, a birthday. It is generated on the client, and the server cannot tell that one exists.
 
-## Failure it answers
+## Risk
 
 A memory shown unasked can hurt, or can reveal a photo the user hid. Two devices that generate different memories cannot share what was seen or dismissed. So generation is a function every device computes alike, exclusions apply before it, and only the user's reaction to a memory syncs.
 

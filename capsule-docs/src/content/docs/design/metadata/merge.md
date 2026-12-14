@@ -13,7 +13,7 @@ Two devices edit one photo while neither can see the other. Later they meet, dir
 read either edit. Nobody is there to ask which one was meant. The merge has to give both devices the same answer, and
 must not quietly throw a person's words away to get it.
 
-## Failure it answers
+## Risk
 
 The failure is a lost edit that nobody notices: a caption overwritten by an older one, a removed tag that comes back, a
 rename that wins because its device's clock was wrong. A divergence is the milder version: both devices keep an answer,

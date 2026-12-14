@@ -8,7 +8,7 @@ governs: none # nothing is built; the harness will be an xtask
 
 **Nothing on this page is built, no model is chosen, and nothing has been measured** ([#1394](https://github.com/Capsulsaurus/Capsule/issues/1394)). A search model or ranking change is chosen by these measurements, so they are fixed before the first run. Search itself is [](/design/search/), the runtime and weights are [](/design/ai/).
 
-## Failure it answers
+## Risk
 
 A multilingual search can look good on average and be useless in one language. A public caption set flatters a model that real, short queries defeat. And tuning against one set until it passes measures nothing. Every language is therefore measured apart, with native queries, a held-out set and a log that keeps the runs that lost. No user's query or photo is ever collected for it.
 

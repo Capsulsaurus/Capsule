@@ -8,7 +8,7 @@ governs:
 
 **Nothing on this page is built** ([#1287](https://github.com/Capsulsaurus/Capsule/issues/1287)). No code clusters faces, and a person is named today only by labelling a region ([](/design/organization/#labels)). Grouping photos by who is in them needs face embeddings, which are biometric data, so it happens on the user's devices and the server sees neither the embeddings nor the names ([](/design/ai/#synced-embeddings)).
 
-## Failure it answers
+## Risk
 
 A clustering model is wrong often, and is replaced from time to time. Work the user did, a name, a merge, "not this person", must survive both, and every device must show the same people.
 

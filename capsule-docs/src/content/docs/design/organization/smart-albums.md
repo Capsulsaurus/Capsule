@@ -9,7 +9,7 @@ governs:
 
 Nothing on this page is built, apart from the evaluation of one term, a label match. A smart album is a predicate the user saves, such as "rated 4 or more, taken in 2024". Its members are computed on every device and stored on none. The grammar is written now because search compiles into it ([](/design/search/#compiling-to-a-predicate)).
 
-## Failure it answers
+## Risk
 
 A definition syncs to every device and cannot be reviewed there. If two devices evaluate it differently, the user sees two albums under one name. If it carried code, a regular expression or unbounded input, a compromised device could run it on all the others. So the grammar is closed, and every term reads only synced data with pinned arithmetic.
 

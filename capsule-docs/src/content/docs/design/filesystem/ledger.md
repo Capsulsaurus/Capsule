@@ -11,7 +11,7 @@ governs:
 
 A blob names everything about a photo except two facts: who owns it, and in what order the server accepted it. If those lived only in PostgreSQL, losing the database would turn a library into a heap of anonymous files. The owner ledger writes them beside the blobs, so the index is a projection that can be rebuilt rather than the only copy.
 
-## Failure it answers
+## Risk
 
 The database is lost, corrupt, or restored from an old backup. The disk under the ledger lost its last writes. Someone with disk access edited history. A rebuild must recover what is provable, must never invent what is not, and must tell the two apart.
 

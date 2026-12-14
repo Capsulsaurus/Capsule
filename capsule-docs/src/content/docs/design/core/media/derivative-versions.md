@@ -12,7 +12,7 @@ governs:
 
 Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. Almost none of it is built.
 
-## Failure it answers
+## Risk
 
 An update that silently re-uploads a whole library. A re-encode of a re-encode that looks worse than what it replaced. Two app versions that each consider the other's work outdated and replace it forever. Two devices that fork a chain, so a later link can no longer be accepted.
 

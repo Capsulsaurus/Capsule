@@ -9,7 +9,7 @@ governs:
 
 A photo that has not left the phone is one dropped phone away from lost, but a backup that spends the user's data plan gets turned off. Auto sync is the policy between the two: what may run by itself, on which connection, and what a user is told when it has not run for too long. What sync moves is [](/design/sync/).
 
-## Failure it answers
+## Risk
 
 Two opposite failures: bytes spent that the user did not agree to, and a library that quietly stops being backed up. A third belongs to the platform. When an operating system runs a transfer while the app is suspended, the app's keys, tokens and logic are not there, so a request it queued may outlive everything it depended on.
 

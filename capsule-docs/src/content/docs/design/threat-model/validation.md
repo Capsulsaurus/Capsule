@@ -20,7 +20,7 @@ A write that should not have been accepted is worse than one that was lost, beca
 receiver, server and client alike, refuses by default: a write is persisted only after every check that applies to it
 has passed. This page is the list of those checks.
 
-## Failure it answers
+## Risk
 
 The checks answer every client class of [](/design/threat-model/#client-class-taxonomy). The two sides see different
 halves. The server holds no key, so its checks are structural: sizes, hashes, versions, positions in a chain, and
@@ -345,7 +345,7 @@ The index names one test for each server check. For the rest:
 
 B1 has no test of its own, and no test compares the idempotency table with the surfaces.
 
-## Known Gaps
+## Gaps
 
 - **7** reads `added_at` instead of the directory version in force at receipt ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
 - **14** has no independent counterpart ([#1484](https://github.com/Capsulsaurus/Capsule/issues/1484)).

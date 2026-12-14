@@ -14,7 +14,7 @@ governs:
 
 Every client, the command line and the native apps alike, reaches a server through `capsule-sdk`. It is the one place where a property of the network path can be promised once and hold for all of them. This page states those promises. The protocols it speaks are on their own pages.
 
-## Failure it answers
+## Risk
 
 Without one path, each client would hold tokens, refresh them, negotiate versions, retry and report progress in its own way. The bugs would differ per platform, and a token would cross into code that logs it.
 
