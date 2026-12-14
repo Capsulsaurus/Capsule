@@ -142,7 +142,7 @@ S2 (planned #1503). `regions`, `media_subtype`, `original_filename`, `capture_se
 `sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
 preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on.
 
-S3 (planned #1606). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
+S3 (planned #1621). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
 it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
 ([](#l2)).
 

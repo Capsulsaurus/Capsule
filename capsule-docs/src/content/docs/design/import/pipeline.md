@@ -152,4 +152,4 @@ O2 (planned #1625). Recently modified files start first, then those in shallower
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452). An exporter's sidecar that pairs with no file, or cannot be parsed, is skipped without a report, against S1 [#1694](https://github.com/Capsulsaurus/Capsule/issues/1694).

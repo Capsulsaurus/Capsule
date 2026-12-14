@@ -29,7 +29,7 @@ S2. Each state port has exactly two adapters, PostgreSQL and in-memory, held to 
 
 S3. Each expiring port keeps its own typed table, and a read treats a row at or past its expiry as absent, so deleting expired rows is housekeeping and never correctness. No generic expiry or compare-and-set layer is introduced.
 
-S4 (planned #1639). There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. Today the upload routes do; most others answer `500` without it.
+S4 (planned #1439, #1699). There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. Today the upload routes do; most others answer `500` without it.
 
 :::
 
@@ -41,7 +41,7 @@ The server's clock is the trusted one. It stamps receipts and ledger entries and
 
 :::rules[Clock]{complete}
 
-CK1 (planned #1639). No deadline crosses the wire as an instant; each is a duration judged on the server's clock. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)). Today problem bodies, share issuing and enrollment replies carry instants.
+CK1 (planned #1696). No deadline crosses the wire as an instant; each is a duration judged on the server's clock. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)). Today problem bodies, share issuing and enrollment replies carry instants.
 
 CK2. Receipts and ledger entries keep the clock's value. The server never invents a time to keep them monotonic, and durations it measures within one process use the monotonic clock. The collector's grace window is measured on the wall clock against a stored mark.
 
@@ -133,4 +133,4 @@ By estimate, not measurement: a finalized blob costs about 4 KB for its receipt 
 
 ## Gaps
 
-Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), migration lock [#1520](https://github.com/Capsulsaurus/Capsule/issues/1520), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), migration lock [#1520](https://github.com/Capsulsaurus/Capsule/issues/1520), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

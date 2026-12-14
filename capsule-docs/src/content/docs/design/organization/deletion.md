@@ -55,7 +55,7 @@ The server holds no keys, so the deadline travels in the part of the manifest it
 
 T1. `retention_until` is signed into the `delete` manifest, in its server-visible envelope. Each delete states its own window, 30 days by default.
 
-T2 (planned #1620). An album's policy can set a longer default.
+T2 (planned #1697). An album's policy can set a longer default.
 
 T3. The server refuses a hard purge before `retention_until`, whatever its configuration, and never purges a delete that carries none.
 
@@ -103,7 +103,7 @@ A photo can be deleted while it is still uploading, or before any device has upl
 
 R1. Deleting an asset whose upload has not finished aborts this device's open sessions for it. While it is in the trash no tier of it is planned, and since each server's queue is rebuilt from the library it leaves all of them ([](/design/transfer/upload-client/#queueing-across-servers)). A restore puts it back. The command-line client does this.
 
-R2 (planned #1620). The native apps abort open sessions in the same way.
+R2 (planned #1698). The native apps abort open sessions in the same way.
 
 R3. A device that learns of the delete over peering holds the asset trashed, so it uploads no create of it either.
 
