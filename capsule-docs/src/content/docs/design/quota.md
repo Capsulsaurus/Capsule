@@ -69,7 +69,7 @@ stateDiagram-v2
 
 :::rules[States]{complete}
 
-T1. A hard-exceeded account is refused new upload sessions and new share-link metadata; every other write works. Past the grace window it is also refused metadata growth.
+T1. A hard-exceeded account is refused new upload sessions; every other write works. Past the grace window it is also refused metadata growth.
 
 T2. The writes of a delete, a restore or emptying the trash are always admitted, in every state. Reads are never refused.
 

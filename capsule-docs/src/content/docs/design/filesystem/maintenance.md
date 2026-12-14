@@ -13,7 +13,7 @@ governs:
 
 A photo library lives for decades on disks that fail, under apps that are killed mid-write. A client must never leave a half-written photo behind, must find damage it did not cause, and must not "repair" its way into deleting the last good copy. One rule governs all of it: **ephemeral data is rebuilt silently; irreplaceable data is never destroyed to resolve an inconsistency.**
 
-## Failure it answers
+## Risk
 
 A crash between two files of one photo. A row for a file that is gone, or a file with no row. A sidecar nobody can parse. An original whose bytes silently changed.
 

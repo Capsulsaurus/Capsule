@@ -1,5 +1,5 @@
 //! [`BreadcrumbIndex`]: the lightweight per-asset breadcrumb of each pulled album
-//! (design/federation.md, Federated Breadcrumb Index).
+//! (design/federation/pull.md, Federated Breadcrumb Index).
 //!
 //! # What a breadcrumb is
 //!

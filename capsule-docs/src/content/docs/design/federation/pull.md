@@ -47,7 +47,7 @@ flowchart TD
 
 Federation never loosens a rule. Every invariant the feed carries enough to check is checked again, and the list of what is and is not re-applied is kept with the code.
 
-:::rules[What a pull accepts]{complete}
+:::rules[Protocol — What a pull accepts]{complete}
 
 V1. Everything a peer sends is validated before anything of it is written (invariants 20 and 25 of [](/design/threat-model/validation/)). A page that fails leaves no trace but its refusal.
 
@@ -59,6 +59,10 @@ V4. A manifest the asset has already moved past, and a second create, are refuse
 
 V5. An asset's epoch never regresses along its chain. A record that binds no metadata blob cannot replace or roll back the one the asset holds.
 
+:::
+
+:::rules[Capsule policy — Untrusted media]{complete}
+
 V6 (planned #1611). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
 
 V7. The server never decodes media.
@@ -69,7 +73,7 @@ A peer on probation is read in smaller steps, must carry a manifest on every ent
 
 ## Budgets on the receiving side
 
-:::rules[Cost]{complete}
+:::rules[Capsule policy — Receiving budgets]{complete}
 
 B1. Cached blobs are charged to the receiving user's quota and to a caching budget per user and source peer, 25% of the user's hard limit by default. Every subscriber of an album is charged its blobs in full, once per blob and peer ([](/design/quota/)).
 
@@ -83,9 +87,13 @@ B4. A pull is abandoned at a deadline that is half of its lease, so a live holde
 
 ## Egress Pull Worker
 
-:::rules[Schedule]{complete}
+:::rules[Protocol — Transport]{complete}
 
 E1. The worker runs only when the deployment federates. Every request goes to the peer's pinned origin over `https`, signed anew.
+
+:::
+
+:::rules[Capsule policy — Schedule]{complete}
 
 E2. A job is claimed under a lease in the database beside its schedule. A holder whose lease lapsed and was claimed by another records nothing. Losing a schedule only makes a job due.
 
@@ -107,13 +115,21 @@ A home server may say that an album has news. The hint can only move a schedule,
 
 ::source{file="capsule-server/src/federation/hints.rs" symbol="HintClaim"}
 
-:::rules[Hints]{complete}
+:::rules[Protocol — Hints]{complete}
 
 H1. A hint names the job by the album and the signer, so a peer can hint only about albums pulled from it. It adds no job and changes nothing about what is pulled.
 
 H2. The signature is the home server's operational key over canonical CBOR of the other fields and a context label that no other signature shares. It verifies in this order: bounds, addressed to this server and within 5 minutes, the pinned key and no block, the signature, the per-peer budget, and only then the nonce. Nothing is charged before the signature verifies.
 
+:::
+
+:::rules[Capsule policy — Acting on a hint]{complete}
+
 H3. A hint brings a pull no closer than 1 minute after the last, never shortens a back-off or an open circuit, and is ignored from a peer on probation.
+
+:::
+
+:::rules[Protocol — Answering and sending hints]{complete}
 
 H4. A verified and admitted hint gets one answer whether it moved a job, found it due, named a job this server does not hold or came from a peer on probation, and the store does the same work for each.
 
@@ -125,7 +141,7 @@ H5 (planned #1611). A home server sends a hint when an album with remote subscri
 
 An event that fails validation is not applied, not shown and grants no authority. Forgetting it would let this server's view diverge from a peer that accepted it without anyone noticing.
 
-:::rules[Refusals]{complete}
+:::rules[Capsule policy — Refusals]{complete}
 
 F1. A refused stale revival's hash is remembered, in a table bounded by a count and an age that the operator can set. The row that was presented least recently goes first.
 
@@ -137,7 +153,7 @@ F3. Every refusal is also logged with the peer, album and hash, and counted agai
 
 ## Robustness Against Connectivity Loss
 
-:::rules[Unreachable peers]{complete}
+:::rules[Capsule policy — Unreachable peers]{complete}
 
 F4. An unreachable peer never removes an index entry. The job stays and is retried.
 
@@ -149,7 +165,7 @@ F5 (planned #1611). The asset is shown as unavailable, and after 30 days of fail
 
 For each pulled album the server keeps one small row per asset: hash, time, author, size and album. A client can list a remote album without fetching it.
 
-:::rules[Breadcrumbs]{complete}
+:::rules[Capsule policy — Breadcrumbs]{complete}
 
 I1. A breadcrumb is read from the asset's latest committed entry, so it is built only from validated input. An asset whose latest entry is a delete has none. Reads are paged.
 

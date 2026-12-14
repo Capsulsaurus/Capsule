@@ -21,7 +21,7 @@ An attacker may hold a device's keys and sign valid records. A server may drop, 
 
 ## Asset Manifest
 
-The manifest is one signed record per change. It is not a Merkle tree: STREAM already detects damage inside a file, and the manifest only has to name the whole.
+The manifest is one signed record per change. It names the whole blob by its address and, planned, signs a root over the hashes of its ciphertext chunks ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). STREAM detects damage inside a file, but a tag proves only that a holder of the key sealed a chunk, and every album member holds the key. The signed root lets a reader trust each chunk as it arrives.
 
 ::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="ManifestCore"}
 

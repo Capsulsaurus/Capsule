@@ -12,7 +12,7 @@ governs:
 
 Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. Almost none of it is built.
 
-## Failure it answers
+## Risk
 
 An update that silently re-uploads a whole library. A re-encode of a re-encode that looks worse than what it replaced. Two app versions that each consider the other's work outdated and replace it forever. Two devices that fork a chain, so a later link can no longer be accepted.
 
@@ -114,7 +114,7 @@ R4. If two devices race, the chain decides: both name one predecessor and the se
 
 R5. The old manifest stays in the chain. The old blob is released once the replacement is finalized, and swept after the grace window ([](/design/filesystem/server/#deletion-and-garbage-collection)). Both count in quota until then.
 
-R6. The key has a fresh prefix ([](/design/cryptography/encryption/#re-keying-on-rewrite)). Uploads run in the lowest scheduler class ([](/design/transfer/download/#transfer-scheduler)).
+R6. The key has a fresh prefix ([](/design/cryptography/encryption/#re-keying-on-rewrite)). Uploads run in the `backup` class, the lowest ([](/design/transfer/scheduler/)).
 
 R7. A federated peer receives the replacement as a new manifest, inside its pull budget ([](/design/quota/#federated-blobs)).
 

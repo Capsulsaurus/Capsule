@@ -130,6 +130,7 @@ non-zero on a non-empty report, including a `--deep` pass that ran out of budget
 ```bash
 cargo nextest run -p capsule-server   # in-process, via kynos::test::TestClient
 mise run openapi-kynos                # regenerate capsule-server/openapi.json
+mise run screenshot-cli                # redraw the TUI screenshots in the CLI reference (clean tree)
 ```
 
 ### The container tiers

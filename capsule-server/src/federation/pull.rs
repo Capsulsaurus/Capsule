@@ -1,5 +1,5 @@
 //! The egress pull worker's engine: jobs, their schedule, their lease, and what a failure costs
-//! the source peer (design/federation.md, Egress Pull Worker; #964).
+//! the source peer (design/federation/pull.md, Egress Pull Worker; #964).
 //!
 //! # The unit of work is a job
 //!
@@ -58,7 +58,7 @@ pub use self::worker::{
     PullWorkerParts, Puller, TickReport,
 };
 
-/// How often every job is pulled, before jitter (design/federation.md).
+/// How often every job is pulled, before jitter (design/federation/pull.md).
 ///
 /// Fifteen minutes, the revocation list's cache bound: a pull that ran less often than the list
 /// may be relied on would carry no fresher news of a revocation than the list already does.

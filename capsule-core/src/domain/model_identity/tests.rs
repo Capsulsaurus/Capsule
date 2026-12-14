@@ -11,10 +11,7 @@ fn task_kind_all_lists_every_variant_once() {
     // The exhaustive match below fails to compile if a variant is added without listing it.
     for task in TaskKind::ALL {
         let listed = match task {
-            TaskKind::SemanticSearch
-            | TaskKind::ObjectDetection
-            | TaskKind::FaceDetection
-            | TaskKind::FaceRecognition => true,
+            TaskKind::SemanticSearch | TaskKind::FaceDetection | TaskKind::FaceRecognition => true,
         };
         assert!(listed);
     }
@@ -32,15 +29,30 @@ fn task_kind_serializes_as_its_kebab_wire_string() {
     );
     // Closed enum: an unknown value is a structural error, not a future value to ignore.
     assert!(serde_json::from_str::<TaskKind>("\"telepathy\"").is_err());
+    // There is no object-detection head: zero-shot tags come from the semantic embedding.
+    assert!(serde_json::from_str::<TaskKind>("\"object-detection\"").is_err());
+}
+
+#[test]
+fn wire_name_is_the_serde_string_and_round_trips() {
+    for task in TaskKind::ALL {
+        assert_eq!(
+            serde_json::to_string(&task).unwrap(),
+            format!("\"{}\"", task.wire_name()),
+            "wire_name drifted from serde for {task:?}"
+        );
+        assert_eq!(TaskKind::from_wire_name(task.wire_name()), Some(task));
+    }
+    assert_eq!(TaskKind::from_wire_name("object-detection"), None);
 }
 
 #[test]
 fn model_newtypes_are_transparent_strings() {
-    let id = ModelId::from("mobileclip-b");
-    assert_eq!(id.as_str(), "mobileclip-b");
-    assert_eq!(id.to_string(), "mobileclip-b");
-    assert_eq!(serde_json::to_string(&id).unwrap(), "\"mobileclip-b\"");
-    assert_eq!(ModelId::from("mobileclip-b".to_string()), id);
+    let id = ModelId::from("ocelia-dev");
+    assert_eq!(id.as_str(), "ocelia-dev");
+    assert_eq!(id.to_string(), "ocelia-dev");
+    assert_eq!(serde_json::to_string(&id).unwrap(), "\"ocelia-dev\"");
+    assert_eq!(ModelId::from("ocelia-dev".to_string()), id);
 
     let ver = ModelVersion::from("1");
     assert_eq!(ver.as_str(), "1");
@@ -72,17 +84,17 @@ fn distance_metric_serializes_as_its_kebab_wire_string() {
 fn registry_error_messages_name_the_task_and_model() {
     let unknown = RegistryError::NonCanonical {
         task: TaskKind::SemanticSearch,
-        model_id: ModelId::from("siglip-tiny"),
+        model_id: ModelId::from("not-a-real-model"),
     };
     assert_eq!(
         unknown.to_string(),
-        "model `siglip-tiny` is not known for task SemanticSearch"
+        "model `not-a-real-model` is not known for task SemanticSearch"
     );
     let not_embedding = RegistryError::NotAnEmbeddingTask {
-        task: TaskKind::ObjectDetection,
+        task: TaskKind::FaceDetection,
     };
     assert_eq!(
         not_embedding.to_string(),
-        "task ObjectDetection does not produce stored embeddings"
+        "task FaceDetection does not produce stored embeddings"
     );
 }

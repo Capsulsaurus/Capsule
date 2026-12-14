@@ -54,10 +54,9 @@ Every client links it. The server links it without the MLS and media features, a
 
 ## Intelligence & Alerts
 
-| Page                            | Owns                                                 |
-| ------------------------------- | ---------------------------------------------------- |
-| [](/design/ai/)                 | ML pipelines; Model identities; Embedding provenance |
-| [](/design/ai-weight-registry/) | Weight registry; Project release keys                |
-| [](/design/notifications/)      | Alerts; Delivery; Wake tier                          |
+| Page                       | Owns                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| [](/design/ai/)            | Engine integration; Pinned model releases; Model identities; Embedding provenance |
+| [](/design/notifications/) | Alerts; Delivery; Wake tier                                                       |
 
 <!-- map:end -->

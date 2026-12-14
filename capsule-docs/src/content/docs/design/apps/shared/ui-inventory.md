@@ -12,7 +12,7 @@ governs:
 
 A client that silently lacks a function looks complete. One that draws it over mock data looks finished. This inventory is the list of functions a complete client offers, so that parity is counted and not felt. It fixes what exists, not how it looks, and the apps it describes wait for the core.
 
-## Failure it answers
+## Risk
 
 A key ceremony, a custody receipt or a quarantine that exists in the core and on no screen protects nobody. The inventory makes such a gap a row.
 
@@ -45,7 +45,7 @@ P2. A `full` row passes [](/design/clients/#platform-parity), and a `subset` row
 
 P3. The CLI carries a row as a `--json` subcommand where it is a function. There, `subset` means data without drawing.
 
-P4. The web never carries library writes, device keys or an offline mode ([](/design/clients/#web-client)). tvOS never carries import, editing, deletion or keys, and opens share links only. It has no target in the tree.
+P4. The web never carries library writes, device keys or an offline mode ([](/design/clients/#web-client)). tvOS never carries import, editing, deletion or keys, and views and shares only. It has no target in the tree.
 
 :::
 
@@ -96,6 +96,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | ------------------------ | ------------------ | ------ | --------- | ------------------------------------------------------------ | --------- | --------- | ------- |
 | RGB and luma histogram   | `histogram`        | widget | planned   | Show tonal distribution                                      | `SFFFS-`  | macos     | planned |
 | Clipping overlay         | `clipping`         | widget | planned   | Mark crushed and blown samples                               | `-FFFS-`  | macos     | planned |
+| Zebra stripes            | `zebra`            | widget | planned   | Stripe the regions brighter than a chosen level              | `-FFFS-`  | macos     | planned |
 | Focus peaking and map    | `focus-map`        | widget | planned   | Show local sharpness                                         | `-FFF--`  | macos     | planned |
 | Loupe                    | `loupe`            | widget | planned   | Magnify at 1:1 or more and read the sample under the pointer | `-FFFS-`  | macos     | planned |
 | AF point overlay         | `af-points`        | widget | planned   | Show recorded focus areas                                    | `SFFF--`  | macos     | planned |
@@ -155,7 +156,6 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | Culling pass                 | `cull-pass`     | page   | `capsule-sdk::ffi::culling`            | Flag and filter assets and stacks from the keyboard         | `FFFF--`  | mvp       | built   |
 | Reject sweep                 | `cull-sweep`    | flow   | `capsule-sdk::ffi::culling`            | Preview and trash every reject                              | `FFFF--`  | mvp       | built   |
 | Duplicate review             | `duplicates`    | page   | planned                                | Review near-duplicates and choose what stays                | `SFFF--`  | v1        | planned |
-| Import rules                 | `import-rules`  | page   | planned                                | Edit triggers, filters and actions with a dry run           | `SFFF--`  | later     | planned |
 | Undo and redo                | `undo`          | button | planned                                | Reverse the last local edit as a new signed edit            | `SFFF--`  | macos     | planned |
 | Keyboard shortcut list       | `keyboard-map`  | panel  | `capsule-cli::tui::keymap`             | Show every binding on this screen                           | `FFFF--`  | mvp       | built   |
 

@@ -13,7 +13,7 @@ Two devices edit one photo while neither can see the other. Later they meet, dir
 read either edit. Nobody is there to ask which one was meant. The merge has to give both devices the same answer, and
 must not quietly throw a person's words away to get it.
 
-## Failure it answers
+## Risk
 
 The failure is a lost edit that nobody notices: a caption overwritten by an older one, a removed tag that comes back, a
 rename that wins because its device's clock was wrong. A divergence is the milder version: both devices keep an answer,
@@ -54,13 +54,13 @@ remove of the first removes the second.
 
 :::rules[Add ids]{complete}
 
-O1 (planned #1595). A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
+O1. A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
 sidecar.
 
 O2 (planned #1595). After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
 included. It starts at zero only when none bears the device id, which in practice means a new device id. Today a sidecar that does not read is skipped, which can lower the start and repeat a counter.
 
-O3 (planned #1606). A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op.
+O3 (planned #1534). A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op.
 The operation refuses it; merging another replica's set takes the union of its removes without that check.
 
 :::
@@ -171,7 +171,7 @@ is [](/design/metadata/#f1); this is how each structure meets it, and the list i
 | Tags                                            | OR-set                                          | Union of adds and of removes                                                | Holds, given unique add ids                                                   |
 | Regions                                         | Map of registers, each with a set of labels     | A delete is final; live writes keep the later shape and the union of labels | Holds over the code's register order                                          |
 | Single values                                   | Register                                        | Depends on [](#register-order)                                              | Converges by clock, and a wrong clock wins                                    |
-| Smart albums, unnamed people, aggregated albums | Computed views                                  | Nothing is stored: membership is a function of the inputs                   | Not built, aggregated albums excepted                                         |
+| Smart albums, unnamed people, aggregated albums | Computed views                                  | Nothing is stored: membership is a function of the inputs                   | Smart albums: label term only. Aggregated albums built. People not built      |
 | People corrections                              | Registers in the settings document              | People are a function of faces and corrections                              | Not built                                                                     |
 | Album membership                                | One home album and ordered lifecycle operations | A replayed move does nothing; concurrent moves are ordered by MLS commits   | Not on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) |
 
@@ -221,4 +221,4 @@ devices through a server to one sidecar.
 
 - Nested unknown keys and the rating log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Album membership on MLS ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
-- The register order, the re-sign of a stale write, and a merged remove of an unobserved add have no issue yet.
+- The register order and the re-sign of a stale write ([#1534](https://github.com/Capsulsaurus/Capsule/issues/1534)); a merged remove of an unobserved add has no issue yet.

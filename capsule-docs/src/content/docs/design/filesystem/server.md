@@ -16,7 +16,7 @@ The server holds ciphertext blobs and a key-free index that maps assets to them.
 | [](/design/filesystem/ledger/)     | The owner ledger, rebuilding the index from it, and recovering what it cannot prove |
 | [](/design/filesystem/operations/) | Required services, the clock, migrations, the integrity scrub, growth               |
 
-## Failure it answers
+## Risk
 
 Two systems must agree, a filesystem and a database, and no transaction spans them. A crash, a full disk or a race can leave them apart in two ways, and only one is dangerous. A blob with no row wastes space. A row with no blob is a lost photo. Every rule below is arranged so that a fault produces the first and never the second, and so that a doubt keeps bytes rather than removing them.
 

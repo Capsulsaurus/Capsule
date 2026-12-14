@@ -16,6 +16,8 @@ governs:
 
 Two people whose accounts live on different servers want to share an album. Federation lets the receiving person's server read that album from its home server. It is server to server only. Syncing one's own devices over a local network is [](/design/peering/).
 
+The federation protocol is meant to be adoptable by other photo and asset collection software, so a server that is not Capsule can share an album with one that is. Within this section each rule block is one of two kinds. A **protocol** block is wire behaviour any implementer must follow. A **Capsule policy** block is a choice Capsule makes on top, such as a budget, a schedule or how a key is trusted, and another implementation may choose differently. This page holds trust, capabilities and signatures, [](/design/federation/pull/) the receiving server's pull, and [](/design/federation/albums/) aggregated albums.
+
 ## Status
 
 Federation is off by default and not part of v1's supported surface. The serving side, the pull worker and subscriptions are built. A deployment that does not enable it answers every federation operation as not configured, honours no capability and publishes no federation address. Refusing to start without an address when it is enabled is part of the same switch. No client can yet create the shared album, so the paths here run only in tests.
@@ -60,9 +62,9 @@ sequenceDiagram
 
 ## Pull-Only Federation
 
-:::rules[Pull]{complete}
+:::rules[Protocol — Pull only]{complete}
 
-P1. Peers pull and never push into another server's database. A server fetches on its own schedule, runs everything through its own validation and writes only what passes ([](/design/federation-pull/)).
+P1. Peers pull and never push into another server's database. A server fetches on its own schedule, runs everything through its own validation and writes only what passes ([](/design/federation/pull/)).
 
 P2. The one thing a peer may push is a hint that an album has news. It carries no data and never reaches validation.
 
@@ -72,11 +74,11 @@ P3. The receiver recomputes every blob's hash on arrival, so a peer cannot lie a
 
 ## Album Ownership (v1: Single Home Server)
 
-:::rules[Home server]{complete}
+:::rules[Protocol — Home server]{complete}
 
 H1. Each album has exactly one home server, the authoritative origin for every blob in it. Other servers hold caches.
 
-H2. Only the home server serves an asset's current manifest. Albums with writers on several servers are out of scope, and aggregated albums stand in for them ([](/design/federation-albums/)).
+H2. Only the home server serves an asset's current manifest. Albums with writers on several servers are out of scope, and aggregated albums stand in for them ([](/design/federation/albums/)).
 
 :::
 
@@ -84,7 +86,7 @@ H2. Only the home server serves an asset's current manifest. Albums with writers
 
 A capability is a signed, expiring and revocable token for one album and one peer. The word never means a share link or an upload link.
 
-:::rules[The token]{complete}
+:::rules[Protocol — Capability token]{complete}
 
 C1. The token is an EdDSA JWT under the issuing server's operational key. `iss` is the issuer, `sub` the peer, `aud` the album, `jti` a UUIDv7 and the key of revocation, and `min_protocol_version` the album's pinned date. Times are RFC 3339 strings in whole seconds. Every peer parses this form.
 
@@ -102,11 +104,23 @@ C5. A capability and a session token cannot be read as each other, and a capabil
 
 ### Token Lifecycle and Chain of Trust
 
-:::rules[Lifecycle]{complete}
+:::rules[Protocol — Minting and subscribing]{complete}
 
-L1. Only the album's owner mints, within a budget, for a peer named by host and a member on the roster. A grant ends at most 90 days after its first token.
+L1. Only the album's owner mints, for a peer named by host and a member on the roster. The token's grant has an absolute end that the issuer fixes at mint.
 
-L2. The member's server records a subscription only after the token verifies under the issuer's pinned key and names that server as `sub`. An account holds at most 1,000 subscriptions, live or lapsed. Renewing one it holds is never refused.
+L2. The member's server records a subscription only after the token verifies under the issuer's pinned key and names that server as `sub`.
+
+:::
+
+:::rules[Capsule policy — Grant limits]{complete}
+
+G1. An owner mints within a budget, and a grant ends at most 90 days after its first token.
+
+G2. An account holds at most 1,000 subscriptions, live or lapsed. Renewing one it holds is never refused.
+
+:::
+
+:::rules[Protocol — Refresh and revocation]{complete}
 
 L3. A refresh presents the previous token, is idempotent on peer and `jti`, and revokes the predecessor. It never outlives the grant: the issuer fixes an absolute deadline on its own record at mint. By default that is the first token's expiry, so a grant is single-shot unless the owner asked otherwise.
 
@@ -115,6 +129,10 @@ L4. A grant is bound to the epoch its member was admitted at. A removal always a
 L5. Revoking a token revokes every successor refreshed from it, as [ADR-0007](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0007-revoking-a-capability-revokes-every-successor-refreshed-from-it.md) decides. Revoked ids are published in the same step and drop out when they expire, so the list covers at most 24 hours.
 
 L6. A holder of the list caches it for at most 15 minutes. Past that without a fresh one it refuses any token it cannot confirm.
+
+:::
+
+:::rules[Capsule policy — What cuts a grant]{complete}
 
 L7. Removing a member from the roster cuts that member's grants, and blocking a peer cuts all of its grants. An epoch change that keeps the member and a takedown cut none.
 
@@ -128,7 +146,7 @@ A bearer token that leaks is usable by whoever finds it. Each presentation there
 
 The header carries three comma-separated members in any order, each once: `t`, the signing time in Unix seconds, `n`, the nonce in 22 to 128 base64url characters, and `s`, the unpadded base64url signature.
 
-:::rules[Presentation]{complete}
+:::rules[Protocol — Request signatures]{complete}
 
 S1. A capability is admitted only with a signature by the peer in its `sub`, verified under the key this server's operator pinned for that peer. The signature covers a context label, the method, the path as routed, the hash of the presented token, the time and the nonce.
 
@@ -146,7 +164,7 @@ S5. The two ways a request can be refused are kept apart. A failed signature is 
 
 Each peer is its own blast radius. Budgets are counted by peer and not by token, because a budget per token is one a peer widens by asking for more tokens. The numbers are in [](/design/rate-limits/).
 
-:::rules[Serving a peer]{complete}
+:::rules[Capsule policy — Serving a peer]{complete}
 
 B1. A peer's requests are charged per presentation, and its bytes per delivery by the blob's whole size in one charge before the body is sent. A delivery that does not fit is refused whole. A revalidation is not charged.
 
@@ -154,13 +172,13 @@ B2. A peer is on probation for 7 days from when this server first recorded it, a
 
 :::
 
-What a pulled album may store is bounded on the receiving side ([](/design/federation-pull/#b1)).
+What a pulled album may store is bounded on the receiving side ([](/design/federation/pull/#b1)).
 
 ## Server Identity and Key Rotation
 
 A server has two published keys. The **operational key** signs traffic between servers and capabilities. The **attestation key**, a hybrid pair, signs custody receipts, and its history is append-only so that old receipts still verify.
 
-:::rules[Keys]{complete}
+:::rules[Capsule policy — Key trust]{complete}
 
 K1. A peer's operational key is pinned by the operator from a value read out of band, and never on first contact. A rotated key takes effect only when the operator pins it, and until then the peer is refused.
 
@@ -168,17 +186,21 @@ K2. Blocking a peer refuses it at every boundary and revokes and publishes every
 
 K3. A client pins the first attestation history it sees, or the one a backup restores. A history that drops a pinned key is refused.
 
+:::
+
+:::rules[Protocol — Key succession]{complete}
+
 K4 (planned #1376). Each attestation key after the first carries a hybrid signature by its predecessor over the server's origin, the new key's id and public key and its start time. A client extends its pin one verified link at a time. A key without a valid succession is not pinned, receipts under it are reported unverified, and the user may pin it explicitly. A server that has lost its key cannot rotate in silence.
 
 :::
 
 ## Federated Shared Albums (Aggregated Albums)
 
-Several people's albums shown as one. The model, the rules and the limits are on [](/design/federation-albums/).
+Several people's albums shown as one. The model, the rules and the limits are on [](/design/federation/albums/).
 
 ### The Album-Group Assertion
 
-The schema and its signature are on [](/design/federation-albums/#a1).
+The schema and its signature are on [](/design/federation/albums/#a1).
 
 ## Failure handling
 
@@ -198,4 +220,4 @@ Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reaso
 
 ## Gaps
 
-[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376) and [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439).
+[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), and the standalone protocol specification [#1691](https://github.com/Capsulsaurus/Capsule/issues/1691).

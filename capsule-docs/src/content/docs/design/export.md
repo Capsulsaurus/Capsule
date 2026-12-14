@@ -90,7 +90,7 @@ O5 (planned #1291). Where the library has edits, `current` renders them and `ori
 
 O6 (planned #907). Video can be exported as a rendition. Until then it is exported as the original.
 
-O7. HEIC output is not offered, because its encoders are excluded ([](/design/licensing/)).
+O7. HEIC output is not offered, because its encoders are LGPL-3.0, which a static artifact may not link ([](/design/licensing/#l1)).
 
 :::
 

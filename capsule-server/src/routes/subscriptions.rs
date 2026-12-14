@@ -52,7 +52,7 @@
 //!
 //! # The receiving half of Token Lifecycle step 1
 //!
-//! design/federation.md: the owner mints on the album's home server, "the token travels in the
+//! design/federation/index.md: the owner mints on the album's home server, "the token travels in the
 //! share invite to Alice's client, which posts it to `other.tld`". This is `other.tld`'s side of
 //! that post. The credential is the member's own session (`Auth<AccessToken>`): the capability in
 //! the body is the album's, not the caller's, and this server never presents it as the caller.

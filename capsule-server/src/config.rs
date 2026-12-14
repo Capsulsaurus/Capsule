@@ -360,7 +360,7 @@ pub struct Config {
     /// How many refused federated hashes the soft-fail table keeps
     /// (`FEDERATION_REJECTED_HASH_CAPACITY`, at least 1, default 100,000), and for how many days
     /// after their last reference (`FEDERATION_REJECTED_HASH_TTL_DAYS`, at least 1, default 90).
-    /// design/federation.md, Soft-Fail Semantics.
+    /// design/federation/pull.md, Soft-Fail Semantics.
     pub rejected_hash_bounds: crate::federation::rejected_hashes::RejectedHashBounds,
     /// The filesystem tree ciphertext blobs are written to. There is no object store.
     pub blob_root: Option<PathBuf>,
@@ -709,7 +709,7 @@ impl Config {
             .var("API_BASE_URL")
             .unwrap_or_else(|| format!("http://{server_domain}:{}/v1", listen.port()));
         // Opt-in, and the value is the URL peers pull from: the federation surface is the
-        // versioned API itself (design/federation.md, "no new data protocol"), so a deployment
+        // versioned API itself (design/federation/index.md, "no new data protocol"), so a deployment
         // that federates publishes its API base here.
         let federation_url = env.var("FEDERATION_URL");
         // Off unless asked for (#509): federation is deferred (#476), and its surface answers

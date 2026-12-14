@@ -11,7 +11,7 @@ governs:
 
 A photo library can spend a month's mobile data in an evening. The client has to know what the current network costs and decide, before a byte leaves, whether this request is worth it. The decision belongs in one place, so that no code path can spend data by forgetting to ask.
 
-## Failure it answers
+## Risk
 
 A client that plans bulk transfer on a metered link costs the user money. A client that refuses everything on one is useless outside the home. **Today the first happens.** A session that has had no report plans as unmetered, and neither native app reports its path, so a phone plans every transfer as if it were on Wi-Fi ([#1379](https://github.com/Capsulsaurus/Capsule/issues/1379)). The per-request layer described below does not exist ([#1458](https://github.com/Capsulsaurus/Capsule/issues/1458)). What exists is the path monitor, the plan and the tier gates of uploads.
 

@@ -276,7 +276,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // Federation's lifecycle: minting, revoking and refreshing the capability a peer pulls
         // with, the signed report intake, and the receiving half — a member's subscriptions to
         // albums other servers host (#1035). The pull itself is `sync_feed` and `get_blob` in
-        // the read group below — federation adds no new data protocol (design/federation.md).
+        // the read group below — federation adds no new data protocol (design/federation/index.md).
         //
         // Its own group rather than a fifth `mount` on the one above, for two reasons: these
         // are one surface and the sixteen-operation tuple ceiling is close, and they carry a

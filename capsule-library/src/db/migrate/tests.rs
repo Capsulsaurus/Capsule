@@ -22,6 +22,9 @@
 //!   - `v3_rows_default_to_not_hidden`
 //!   - `v4_rows_gain_no_caption_and_no_location`
 //!   - `v5_catalog_gains_the_album_recency_index_and_keeps_its_rows`
+//!   - `v6_catalog_gains_an_empty_upload_guards_table_and_keeps_its_rows`
+//!   - `v7_catalog_drops_its_per_task_vector_tables_and_keeps_every_other_row` — derived
+//!     vector state only.
 //!   - `an_unstamped_catalog_is_adopted_at_the_baseline_version`
 //!
 //! Acceptance (the "done when")
@@ -225,6 +228,23 @@ CREATE INDEX IF NOT EXISTS idx_assets_album_recency
     ON assets(album_id, is_deleted, is_hidden, capture_utc, capture_timestamp);
 ";
 
+/// The v7 addition over v6: the `upload_guards` table.
+const UPLOAD_GUARDS_BLOCK_V7: &str = "
+CREATE TABLE IF NOT EXISTS upload_guards (
+    asset_id        TEXT    PRIMARY KEY,
+    nonce_prefix    BLOB    NOT NULL,
+    plaintext_size  INTEGER NOT NULL,
+    source_len      INTEGER NOT NULL,
+    modified_ns     INTEGER,
+    file_dev        INTEGER,
+    file_ino        INTEGER,
+    ctime_secs      INTEGER,
+    ctime_nanos     INTEGER,
+    chunk_tags      BLOB    NOT NULL,
+    recorded_at     INTEGER NOT NULL
+);
+";
+
 /// A historical catalog shape: the DDL a build of that era created, and the stamp it wrote.
 #[derive(Clone, Copy)]
 struct Fixture {
@@ -276,6 +296,11 @@ const FIXTURES: &[Fixture] = &[
         stamp: 6,
         hash_column: "hash_sha256",
     },
+    Fixture {
+        label: "v7",
+        stamp: 7,
+        hash_column: "hash_sha256",
+    },
 ];
 
 fn fixture_ddl(f: &Fixture) -> String {
@@ -300,6 +325,9 @@ fn fixture_ddl(f: &Fixture) -> String {
         ),
         ("v6", _) => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}"
+        ),
+        ("v7", _) => format!(
+            "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}"
         ),
         _ => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}"
@@ -737,12 +765,12 @@ fn v6_catalog_gains_an_empty_upload_guards_table_and_keeps_its_rows() {
         .unwrap();
     let outcome = migrate(&conn).unwrap();
     assert_eq!(
-        outcome.applied,
-        vec![Applied {
+        outcome.applied.first(),
+        Some(&Applied {
             from: 6,
             to: 7,
             name: "v6_to_v7_upload_guards"
-        }]
+        })
     );
     assert!(table_exists(&conn, "upload_guards"));
     let guards: i64 = conn
@@ -767,6 +795,73 @@ fn v6_catalog_gains_an_empty_upload_guards_table_and_keeps_its_rows() {
         [],
     )
     .unwrap();
+}
+
+/// The v8 step drops the per-task `vec0` tables and the `embeddings` rows pointing into them —
+/// derived state, rebuilt per `(task, model)` — and touches nothing else: assets, sidecar
+/// projections and upload guards survive byte-for-byte.
+#[test]
+fn v7_catalog_drops_its_per_task_vector_tables_and_keeps_every_other_row() {
+    // The old tables are `vec0` virtual tables; dropping one needs the module registered, as
+    // `DatabaseDriver::open_typed` does before it migrates.
+    crate::db::vector::ensure_vec_extension();
+    let f = FIXTURES[8];
+    assert_eq!(f.stamp, 7);
+    let conn = historical_conn(&f);
+    insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
+    conn.execute_batch(
+        "UPDATE assets SET caption = 'kept' WHERE uuid = 'uuid-1';
+         INSERT INTO upload_guards (asset_id, nonce_prefix, plaintext_size, source_len,
+             chunk_tags, recorded_at) VALUES ('uuid-1', x'00', 1, 1, x'00', 0);
+         CREATE VIRTUAL TABLE embeddings_vec_semantic_search USING vec0(
+             embedding float[2] distance_metric=cosine,
+             platform text partition key, model_version text partition key,
+             +asset_id text, +model_id text);
+         CREATE VIRTUAL TABLE embeddings_vec_face_recognition USING vec0(
+             embedding float[2] distance_metric=cosine,
+             platform text partition key, model_version text partition key,
+             +asset_id text, +model_id text);
+         INSERT INTO embeddings_vec_semantic_search(rowid, embedding, platform, model_version,
+             asset_id, model_id) VALUES (1, '[1.0, 0.0]', 'cpu', '1', 'uuid-1', 'old-model');
+         INSERT INTO embeddings (asset_id, task, platform, model_id, model_version, vec_rowid,
+             created_at) VALUES ('uuid-1', 'semantic-search', 'cpu', 'old-model', '1', 1, 0);",
+    )
+    .unwrap();
+
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(
+        outcome.applied,
+        vec![Applied {
+            from: 7,
+            to: 8,
+            name: "v7_to_v8_vector_tables_by_task_and_model"
+        }]
+    );
+    for table in [
+        "embeddings_vec_semantic_search",
+        "embeddings_vec_face_recognition",
+        "embeddings_vec_semantic_search_chunks",
+    ] {
+        assert!(!table_exists(&conn, table), "{table} must be dropped");
+    }
+    let companions: i64 = conn
+        .query_row("SELECT COUNT(*) FROM embeddings", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(companions, 0, "companion rows pointed into a dropped table");
+
+    let caption: Option<String> = conn
+        .query_row(
+            "SELECT caption FROM assets WHERE uuid = 'uuid-1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(caption.as_deref(), Some("kept"), "an asset row was touched");
+    let guards: i64 = conn
+        .query_row("SELECT COUNT(*) FROM upload_guards", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(guards, 1, "an upload guard was touched");
+    assert_eq!(schema_shape(&conn), current_shape());
 }
 
 #[test]

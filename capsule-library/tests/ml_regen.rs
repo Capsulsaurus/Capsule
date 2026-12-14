@@ -55,7 +55,7 @@ fn deterministic_embedder_is_reproducible_and_version_sensitive() {
     assert!((norm - 1.0).abs() < 1e-5);
     // Version-sensitive: a bumped registry produces a different vector for the same asset.
     let mut bumped = Registry::canonical();
-    bumped.bump_version(sem());
+    bumped.bump_version();
     let emb2 = DeterministicEmbedder::with_registry(PLATFORM, bumped);
     assert_ne!(a1, emb2.embed("asset-a", sem()).unwrap());
     // Query side reproduces the stored vector exactly.
@@ -86,7 +86,7 @@ fn regenerate_refuses_a_non_canonical_embedder() {
     let reg = Registry::canonical(); // canonical is version "1"
     // The embedder declares version "2" — not the live registry canonical.
     let mut bumped = Registry::canonical();
-    bumped.bump_version(sem());
+    bumped.bump_version();
     let emb = DeterministicEmbedder::with_registry(PLATFORM, bumped);
 
     let err = regenerate_stale(&db, &reg, &emb, sem(), None).unwrap_err();
@@ -100,7 +100,7 @@ fn regenerate_rejects_a_detection_task() {
     let db = db();
     let reg = Registry::canonical();
     let emb = DeterministicEmbedder::new(PLATFORM);
-    let err = regenerate_stale(&db, &reg, &emb, TaskKind::ObjectDetection, None).unwrap_err();
+    let err = regenerate_stale(&db, &reg, &emb, TaskKind::FaceDetection, None).unwrap_err();
     assert!(matches!(err, RegenError::NotAnEmbeddingTask { .. }));
 }
 
@@ -127,7 +127,7 @@ fn e2e_model_regen_after_version_bump_serves_only_current() {
 
     // ── Swap the model: bump the canonical version. Both v1 embeddings are now stale. ──
     let mut reg2 = Registry::canonical();
-    assert_eq!(reg2.bump_version(sem()).unwrap(), ModelVersion::from("2"));
+    assert_eq!(reg2.bump_version().unwrap(), ModelVersion::from("2"));
     let emb2 = DeterministicEmbedder::with_registry(PLATFORM, reg2.clone());
 
     // Pre-regen: the v1 embeddings are the regeneration work-list and are excluded from v2
@@ -192,7 +192,7 @@ fn regeneration_is_resumable_by_rederiving_the_worklist() {
     }
 
     let mut reg2 = Registry::canonical();
-    reg2.bump_version(sem());
+    reg2.bump_version();
     let emb2 = DeterministicEmbedder::with_registry(PLATFORM, reg2.clone());
 
     // All three are stale after the swap.
@@ -250,7 +250,7 @@ fn regenerate_running_the_whole_list_again_is_idempotent() {
     index(&db, &reg1, &emb1, "a", sem());
 
     let mut reg2 = Registry::canonical();
-    reg2.bump_version(sem());
+    reg2.bump_version();
     let emb2 = DeterministicEmbedder::with_registry(PLATFORM, reg2.clone());
 
     assert_eq!(
@@ -374,7 +374,7 @@ fn regeneration_fails_loudly_when_the_original_is_gone() {
     };
 
     let mut reg2 = Registry::canonical();
-    reg2.bump_version(sem());
+    reg2.bump_version();
     let runner2 = FixtureRunner::with_registry(PLATFORM, reg2.clone());
     let emb = RunnerEmbedder::new(&store, &runner2, CANONICAL_PARTITION);
 

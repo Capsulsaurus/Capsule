@@ -2,7 +2,7 @@
 //!
 //! # There is no federation protocol to speak
 //!
-//! design/federation.md introduces **no new data protocol**: a peer pulls through exactly the
+//! design/federation/index.md introduces **no new data protocol**: a peer pulls through exactly the
 //! primitives a client pulls through, `GET /v1/sync?album_id=` and `GET /v1/blob/{hash}`, with a
 //! capability token in the `Authorization: Bearer` slot instead of a session access token. So
 //! this module is *orchestration over generated calls* and contains no parser: the page comes
@@ -34,7 +34,7 @@
 //!
 //! A capability alone is a bearer token, so the home server admits one only with an
 //! `X-Capsule-Request-Signature` made by the peer its `sub` names, over the request's method,
-//! path and the token itself (design/federation.md, "Request Signatures"). The puller's
+//! path and the token itself (design/federation/index.md, "Request Signatures"). The puller's
 //! operational key signs through a [`RequestSigner`] it is handed rather than one this crate
 //! holds: the key is the peer server's, and where it lives (memory, a file, an HSM) is the
 //! server's business. Every request is signed afresh — a new nonce, the current time — retries
@@ -52,11 +52,11 @@ use crate::fetch::{BlobSource, RangeOutcome};
 use crate::sync::{SyncConsumer, SyncCursor, SyncError, SyncPage};
 use crate::{net, rest};
 
-/// The domain separator a request signature's claim opens with (design/federation.md).
+/// The domain separator a request signature's claim opens with (design/federation/index.md).
 pub const REQUEST_CONTEXT: &str = "capsule-federation-request-v1";
 
 /// The path the capability refresh is signed over: the operation's own, whatever prefix the
-/// base URL has (design/federation.md, `path`).
+/// base URL has (design/federation/index.md, `path`).
 const REFRESH_PATH: &str = "/v1/federation/capabilities/refresh";
 
 /// What signs a puller's capability presentations: its operational Ed25519 key, the one the

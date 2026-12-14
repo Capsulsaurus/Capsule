@@ -8,7 +8,7 @@ governs:
 
 **No search is built** ([#1381](https://github.com/Capsulsaurus/Capsule/issues/1381)). The Apple app filters a list in memory, and semantic ranking runs against a test fixture only. The server holds ciphertext and cannot evaluate a query, so search must run on the device over the device's own catalog, and the server must never see one. This page is the contract for that: one grammar, one index, and one predicate tree.
 
-## Failure it answers
+## Risk
 
 Search is where hidden photos leak: a suggestion that completes a label used only on hidden assets says they exist. It is also where devices disagree, since a fuzzy match or an embedding differs between them while a saved search must not. And a query is raw user input next to SQL.
 
@@ -220,7 +220,7 @@ Semantic search is a ranking mode and not a term ([](/design/ai/#semantic-search
 
 Y1. The free text of a query is embedded on the device and matched against the local index, with no network. Structured terms filter both result lists alike. A device without the model runs lexical search and says so.
 
-Y2. The two rankings merge by reciprocal rank fusion with k = 60, ties broken by asset id. A hit that only the embedding found says which scope matched.
+Y2. The two rankings merge by Ocelia's reciprocal rank fusion, at the constant the pinned release fixes, with ties broken by asset id. A hit that only the embedding found says which scope matched.
 
 Y3. A semantic search cannot be saved as one. Embeddings computed on different platforms are not bit-exact, and they move with every model, so saving keeps the structured and lexical part and says so. Zero-shot AI tags are the savable form.
 
@@ -238,6 +238,6 @@ H1. At most 20 are kept, on the device only, never synced or backed up. Searches
 
 Nothing is tested. The tests to write: the parser fuzzed and round-tripped, with caps and precedence; every qualifier lowered to its term, and a saved search equal to the live one; an incremental index equal to a rebuild; a corrupt map never mapped; hostile text matched literally; a two-character word found and its scan capped; a distance-0 key that sorts late still first; no result or suggestion revealing a hidden or trashed asset; and the same order on every target.
 
-## Known Gaps
+## Gaps
 
 Lexical search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), camera facts [#1447](https://github.com/Capsulsaurus/Capsule/issues/1447), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), text recognition [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), a real model runner [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

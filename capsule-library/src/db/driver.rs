@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use capsule_core::domain::model_identity::TaskKind;
+use capsule_core::domain::model_identity::{ModelId, TaskKind};
 use rusqlite::{Connection, params};
 
 use crate::db::album_order::AlbumRecency;
@@ -11,10 +11,11 @@ use crate::db::rows::{AlbumRow, AssetRow, AssetStackRow, CachedRepresentationRow
 
 pub struct DatabaseDriver {
     pub(in crate::db) conn: Connection,
-    /// Tasks whose `vec0` partition table this driver has already created. The DDL is idempotent,
-    /// so this is purely a hot-path memo — see [`crate::db::VectorTableSpec`] for why the
-    /// tables are created by their writer rather than at open time.
-    pub(in crate::db) vector_tables: RefCell<BTreeSet<TaskKind>>,
+    /// `(task, model_id)` spaces whose `vec0` partition table this driver has already created.
+    /// The DDL is idempotent, so this is purely a hot-path memo — see
+    /// [`crate::db::VectorTableSpec`] for why the tables are created by their writer rather than
+    /// at open time.
+    pub(in crate::db) vector_tables: RefCell<BTreeSet<(TaskKind, ModelId)>>,
     /// How many [`with_transaction`](Self::with_transaction) scopes are open right now. Each
     /// scope names its `SAVEPOINT` after its depth, so a nested scope's `ROLLBACK TO` can never
     /// reach past its own savepoint into the enclosing one's writes.
@@ -191,10 +192,10 @@ impl DatabaseDriver {
     /// this signature is consumed by `capsule-core-ffi` and `library::open`; callers that want
     /// the typed error (and the list of steps applied) call [`Self::migrate`] instead.
     pub fn init_schema(&self) -> Result<(), rusqlite::Error> {
-        // The per-task `vec0` tables are deliberately NOT created here: their column width and
-        // metric come from the model that writes them, which this layer knows nothing about.
-        // Each is created on first insert/query from the spec its writer declares, or eagerly via
-        // [`DatabaseDriver::create_vector_tables`].
+        // The per-(task, model) `vec0` tables are deliberately NOT created here: their column
+        // width and metric come from the model that writes them, which this layer knows nothing
+        // about. Each is created on first insert/query from the spec its writer declares, or
+        // eagerly via [`DatabaseDriver::create_vector_tables`].
         self.migrate()?;
         Ok(())
     }

@@ -1,4 +1,4 @@
-//! Inference orchestration — the deterministic execution path for the v1-committed slots (SSoT:
+//! Inference orchestration — the deterministic execution path for the engine's heads (SSoT:
 //! [AI/ML Integrations]).
 //!
 //! Ties a [`ModelRunner`] to an asset store: run the canonical model over an asset's decoded
@@ -207,7 +207,7 @@ pub fn resolve_partition<R: ModelRunner>(
 
 /// Embed `asset_id` under `task`'s canonical model over its decoded pixels and store the vector in
 /// the task's `vec0` partition under `partition` (resolve it with [`resolve_partition`]). Serves
-/// both embedding slots — [`SemanticSearch`](TaskKind::SemanticSearch) and
+/// both embedding heads — [`SemanticSearch`](TaskKind::SemanticSearch) and
 /// [`FaceRecognition`](TaskKind::FaceRecognition). Refuses a non-canonical runner before touching
 /// the index. The index is derived state, so no signed manifest is minted (recovery-first: it is
 /// rebuilt by re-running inference).

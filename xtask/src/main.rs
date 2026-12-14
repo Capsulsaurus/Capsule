@@ -37,6 +37,8 @@
 //!   [`bench_apps`]).
 //! - `screenshot-seed` / `screenshot-compose` are the platform-independent halves of the
 //!   README hero screenshot pipeline driven by `mise run screenshot-ios` (see [`screenshot`]).
+//! - `screenshot-tui` renders the TUI screens `capsule-cli` draws to the SVGs the CLI reference
+//!   embeds, pinned to the commit captured; `mise run screenshot-cli` (see [`screenshot_tui`]).
 
 mod architecture;
 mod bench_apps;
@@ -46,6 +48,7 @@ mod i18n;
 mod i18n_guard;
 mod metadata_schema;
 mod screenshot;
+mod screenshot_tui;
 mod share_kat;
 mod test_layout;
 mod translate_readme;
@@ -59,7 +62,7 @@ use regex::{Captures, Regex};
 use semver::Version;
 use toml_edit::Item;
 
-const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png>>";
+const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
 
 /// Default output path (repo-relative) for the share-link KAT fixture the bun test consumes.
 const SHARE_KAT_OUT: &str = "capsule-web/src/generated/share-kat.json";
@@ -113,6 +116,7 @@ fn main() -> Result<()> {
         Some("bench-apps") => bench_apps::run(args),
         Some("screenshot-seed") => screenshot::run_seed(&repo_root(), args),
         Some("screenshot-compose") => screenshot::run_compose(args),
+        Some("screenshot-tui") => screenshot_tui::run(&repo_root(), args),
         Some(other) => bail!("unknown command `{other}`; {USAGE}"),
         None => bail!("{USAGE}"),
     }

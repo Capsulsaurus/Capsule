@@ -14,7 +14,7 @@ governs:
 
 When something is wrong with a library, three questions matter: does it heal by itself, who has to act, and what do they run? Today the answers are spread over half a dozen commands that each report their own way. This page is the one table that answers them. It classifies only: behaviour belongs to the pages it links.
 
-## Failure it answers
+## Risk
 
 An operator who cannot tell a self-healing finding from lost data ignores both. A repair command that guesses wrong destroys the last copy. And a check that stopped half-way but reported success is worse than none.
 
@@ -139,7 +139,7 @@ Jobs run from the operator's timer, not inside `serve` ([](/guides/self-hosting/
 | Job             | Cadence     | Alert                         | State                                                                                                      |
 | --------------- | ----------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                                                                      |
-| `scrub --deep`  | Daily slice | Any blob unread for 45 days   | [](/design/filesystem/operations/#k5): every run starts at the first blob                                  |
+| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | [](/design/filesystem/operations/#k5): every run starts at the first blob                                  |
 | `gc --apply`    | Daily       | 72 h without success          | Built. **Not before [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366) where guests can upload** |
 | `purge --apply` | Daily       | Non-zero                      | Built                                                                                                      |
 | `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384)                                               |

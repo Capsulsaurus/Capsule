@@ -9,7 +9,7 @@ governs:
 
 A photo that has not left the phone is one dropped phone away from lost, but a backup that spends the user's data plan gets turned off. Auto sync is the policy between the two: what may run by itself, on which connection, and what a user is told when it has not run for too long. What sync moves is [](/design/sync/).
 
-## Failure it answers
+## Risk
 
 Two opposite failures: bytes spent that the user did not agree to, and a library that quietly stops being backed up. A third belongs to the platform. When an operating system runs a transfer while the app is suspended, the app's keys, tokens and logic are not there, so a request it queued may outlive everything it depended on.
 
@@ -53,7 +53,7 @@ sequenceDiagram
 
 B1. A background request is complete in its URL, headers and a body already in a file, so a daemon can run it while the core is suspended.
 
-B2. No queued request depends on an access token. The credential that replaces it is specified with background transfer ([](/design/authentication/)).
+B2. No queued request depends on an access token. The credential that replaces it is specified with background transfer ([](/design/apps/platform/background-transfer/#upload-capability)).
 
 B3. Rust builds the request and the operating system ships it. Native code hands over the specification, and never builds a request, holds a key or sees plaintext.
 

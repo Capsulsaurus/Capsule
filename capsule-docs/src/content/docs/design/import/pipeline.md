@@ -18,7 +18,7 @@ governs:
 
 Import takes files someone else arranged, a folder, a card, another service's export, and makes them signed, encrypted assets in one library. It runs entirely on the device. A server is involved only when the bytes are uploaded ([](/design/transfer/upload/)).
 
-## Failure it answers
+## Risk
 
 An import can lose a photo in quiet ways. It can skip a format it does not know, stop half way and not resume, or delete a source it only believed was copied. It can fill the disk. And it can write another service's guess over what the camera recorded.
 
@@ -49,7 +49,7 @@ S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar trave
 
 S3 (planned #1299). A motion photo is imported byte for byte as one original. Its clip, a pure slice of the original, becomes a second asset, and the two are stacked as a Live Photo. Detection is Rawshift's.
 
-S4 (planned #1299). An edited file the platform links to its original, or an `-edited` or `_edited` sibling with the same capture time, is stacked over the original.
+S4 (planned #1299). An edited file the platform links to its original, or an `-edited` or `_edited` sibling with the same capture time, is stacked over the original. Today only the Google Takeout importer does this, for Google's `-edited` copies, as a custom stack.
 
 S5. The server enforces its own closed set of content types. A file outside it uploads as opaque bytes.
 
@@ -152,4 +152,4 @@ O2 (planned #1625). Recently modified files start first, then those in shallower
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452). An exporter's sidecar that pairs with no file, or cannot be parsed, is skipped without a report, against S1 [#1694](https://github.com/Capsulsaurus/Capsule/issues/1694).

@@ -1,6 +1,6 @@
 ---
 title: Library Settings Document
-description: The encrypted per-owner document that syncs smart albums, import rules, people and memories between the owner's devices
+description: The encrypted per-owner document that syncs smart albums, people and memories between the owner's devices
 maturity: tentative
 audit: none
 governs:
@@ -80,8 +80,8 @@ M3. A master-key rotation re-seals every live operation under the new settings k
 master key is dropped. An operation sealed under the old key and delivered later is opened with it, re-sealed on
 receipt, and the old key is kept until every device has acknowledged the new one.
 
-M4. A sponsored account holds no settings document until sponsored accounts are redesigned
-([#1386](https://github.com/Capsulsaurus/Capsule/issues/1386)).
+M4. A sponsored account holds no settings document until sponsored accounts are built
+([#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)).
 
 :::
 

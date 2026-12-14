@@ -19,7 +19,7 @@ database. A library can then be rebuilt from its files, and a device that holds 
 The sidecar is the canonical record for every asset. On the device it is plaintext, like the original it describes
 ([](/design/filesystem/client/)). The server holds it only sealed.
 
-## Failure it answers
+## Risk
 
 Four things go wrong with metadata. An older client drops a field it does not know and signs the rest. Two devices
 encode the same values differently, and signatures break on one of them. Two people edit at once, and one edit vanishes.
@@ -142,7 +142,7 @@ S2 (planned #1503). `regions`, `media_subtype`, `original_filename`, `capture_se
 `sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
 preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on.
 
-S3 (planned #1606). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
+S3 (planned #1621). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
 it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
 ([](#l2)).
 
@@ -791,7 +791,7 @@ leave:
 
 :::rules[Crossing a boundary]{complete}
 
-X1 (planned #1606, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
+X1 (planned #1608, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
 federated peer outside the owner's home server), the fields the privacy table lists are stripped unless the user opts in
 for that one export. A share link does this today. A federated pull does not, and plaintext export is not built.
 
@@ -832,7 +832,7 @@ L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving a
 :::rules[Displaced captions]{complete}
 
 L6. The losing value of a concurrent caption edit is kept in the `superseded` log of the `caption` register with its
-author and time (16 at most, oldest evicted), so a client can offer it back. A client never strips that log
+author and time (16 at most, the earliest to arrive evicted), so a client can offer it back. A client never strips that log
 ([](/design/threat-model/schema-rules/#f5)).
 
 :::
@@ -936,7 +936,7 @@ as-imported fix only, never a pin the user set.
 `an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
 changes with A7. Nothing tests a round trip between readers of two schemas, because there is one.
 
-## Known Gaps
+## Gaps
 
 - A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
 - Nested unknown keys, `gps_capture` included, and the rating register's log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).

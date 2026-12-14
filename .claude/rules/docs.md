@@ -14,7 +14,7 @@ paths:
 
 ### What a page is
 
-- A design page argues, then binds. Order: the problem, the threat or failure it answers, the design in prose (with a diagram where there is a protocol or lifecycle), the rules, failure handling, validation (named tests, or what is untested), gaps (issue links only). Aim for 60 to 200 lines, and split a page that has two subjects.
+- A design page argues, then binds. Order: the problem, its threat (an adversary, under `## Threat`) or risk (an accident, under `## Risk`), the design in prose (with a diagram where there is a protocol or lifecycle), the rules, failure handling, validation (named tests, or what is untested), gaps (issue links only). Aim for 60 to 200 lines, and split a page that has two subjects.
 - Write for a security-minded reader who has never seen the project. Short sentences, one idea each. A reason sits beside the rule it supports, in a sentence or two; the options rejected go to [`adr/`](../../adr/README.md), the story to a blog post.
 - A list is one of three things: a rule block, a procedure in order, or a closed enumeration that says it is closed. Do not append a bullet to a list that says none of these: find the rule or sentence it changes.
 - No module lists, copied constants, structs or tables of code values, `file:line` citations, slice ids, issue archaeology, dated status notes or competitor comparisons. Show code with `::source{file="…" symbol="…"}`, data with a generated block, everything else with a link.

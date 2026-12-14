@@ -8,7 +8,7 @@ governs: none # Nothing is built; #1387 tracks it
 
 Today each lane and each fetch orders itself. A backup of ten thousand originals and the thumbnail under the user's thumb compete for one link, and a request whose photo has scrolled away still finishes. The scheduler is the one place that decides what goes next. None of it exists yet.
 
-## Failure it answers
+## Risk
 
 Two failures: a visible photo waits behind bulk work, and work nobody wants any more consumes the link, the battery and the disk. A naive fix creates a third, a backup that never finishes because something is always more urgent, so the order below is strict but leaves one slot for the lowest class.
 
@@ -16,14 +16,14 @@ It is not a security boundary. Whether bytes may be sent at all on the current p
 
 ## Design
 
-| Class                | What                                                            | Typical source                                                      |
-| -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `visible`            | A representation a surface is showing now                       | Grid cells and the open asset                                       |
-| `near_view`          | A representation just outside the viewport, in scroll direction | Viewport lookahead                                                  |
-| `requested_original` | An original the user asked for                                  | Full-fidelity view, export, share                                   |
-| `prefetch`           | A predicted need                                                | The likely next preview                                             |
-| `sync`               | Keeping devices converged                                       | Feed metadata, eager-scope fetches, index- and preview-tier uploads |
-| `backup`             | Moving custody to the server                                    | Original uploads, backup artifacts, delegated hand-offs             |
+| Class                | What                                                            | Typical source                                                                    |
+| -------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `visible`            | A representation a surface is showing now                       | Grid cells and the open asset                                                     |
+| `near_view`          | A representation just outside the viewport, in scroll direction | Viewport lookahead                                                                |
+| `requested_original` | An original the user asked for                                  | Full-fidelity view, export, share                                                 |
+| `prefetch`           | A predicted need                                                | The likely next preview                                                           |
+| `sync`               | Keeping devices converged                                       | Feed metadata, eager-scope fetches, index- and preview-tier uploads               |
+| `backup`             | Moving custody to the server                                    | Original uploads, backup artifacts, delegated hand-offs, re-optimised derivatives |
 
 The classes are closed and listed highest first.
 

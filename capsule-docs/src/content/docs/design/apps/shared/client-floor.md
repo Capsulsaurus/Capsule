@@ -12,20 +12,20 @@ governs:
 
 A library kept for decades outlives the device it was made on, so what a client needs to run is a promise. Capsule promises an operating-system version and **no minimum hardware**. Hardware floors will be measured once v1 is stable. Until then no page, store listing or gate states one.
 
-## Failure it answers
+## Risk
 
 A weak device tempts a client into cutting corners where it must not: skipping a check to save memory, or releasing an original to save space. The rule here is that weakness costs speed and rendering and nothing else.
 
 ## Supported Floor
 
-| Platform    | OS floor                           | Build                            |
-| ----------- | ---------------------------------- | -------------------------------- |
-| CLI         | The targets the release publishes  | x86-64 and arm64                 |
-| macOS       | 26.0                               | Apple silicon only               |
-| iOS, iPadOS | 26.0                               | Whatever runs that version       |
-| Android     | API 26 (Android 8.0)               | arm64; x86-64 for emulator tests |
-| Web         | Current and previous major browser | WebAssembly                      |
-| tvOS        | No target in the tree              | —                                |
+| Platform    | OS floor                           | Build                                            |
+| ----------- | ---------------------------------- | ------------------------------------------------ |
+| CLI         | The targets the release publishes  | x86-64 and arm64                                 |
+| macOS       | 26.0                               | Apple silicon only (planned #1619)               |
+| iOS, iPadOS | 26.0                               | Whatever runs that version                       |
+| Android     | API 26 (Android 8.0)               | arm64; x86-64 for emulator tests (planned #1432) |
+| Web         | Current and previous major browser | WebAssembly                                      |
+| tvOS        | No target in the tree              | —                                                |
 
 :::rules[The floor]{complete}
 

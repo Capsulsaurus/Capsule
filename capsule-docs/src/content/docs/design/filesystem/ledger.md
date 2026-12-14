@@ -11,7 +11,7 @@ governs:
 
 A blob names everything about a photo except two facts: who owns it, and in what order the server accepted it. If those lived only in PostgreSQL, losing the database would turn a library into a heap of anonymous files. The owner ledger writes them beside the blobs, so the index is a projection that can be rebuilt rather than the only copy.
 
-## Failure it answers
+## Risk
 
 The database is lost, corrupt, or restored from an old backup. The disk under the ledger lost its last writes. Someone with disk access edited history. A rebuild must recover what is provable, must never invent what is not, and must tell the two apart.
 
@@ -43,7 +43,7 @@ The sequence numbers and the receipt are minted inside the index transaction, so
 
 L1. Every entry carries its owner, its position from 1 without gaps and its predecessor's hash, and is signed by the attestation key. An edited, removed, reordered or moved entry, a dropped head and a torn tail are all detected from the chain alone.
 
-L2 (planned #1479). A signed checkpoint entry covers the entries before it and replaces a signature on each. No checkpoint exists today.
+L2 (planned #1695). A signed checkpoint entry covers the entries before it and replaces a signature on each. One is written within 64 unsigned entries or 5 seconds, whichever comes first, so a crash loses at most that much unsigned history. No checkpoint exists today.
 
 L3. An entry is appended and fsynced after the blobs it names are committed and before the index row commits. A crash leaves an entry without a row, never a row without an entry. A failed append fails the write.
 
@@ -160,4 +160,4 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 
 ## Gaps
 
-Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), root lock during rebuild [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243).
+Checkpoints [#1695](https://github.com/Capsulsaurus/Capsule/issues/1695), root lock during rebuild [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243).

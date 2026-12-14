@@ -12,7 +12,7 @@ governs:
 
 A server with several transports has several parsers, several sets of errors and several places to forget a check. Capsule has one public transport, plain HTTP with a checked-in OpenAPI document, and every client is generated from it. This page fixes the shape of that surface. The wire itself, its headers, statuses and errors, is published as [](/reference/api/conventions/).
 
-## Failure it answers
+## Risk
 
 A contract written twice drifts. A client that reads a document the server does not honour fails in the field. A server that could evaluate queries over content would need keys.
 
@@ -52,7 +52,7 @@ A6. Every operation declares the protocol handshake except a listed few, and eve
 
 K1. The sync feed carries opaque envelopes, encrypted metadata and references. Content is fetched separately, by range.
 
-K2. Timeline, albums and search have no server surface, because a server without keys cannot evaluate them. The web client's signed-in view is built from the same key-free feed.
+K2. Timeline, album contents and search have no server surface, because a server without keys cannot evaluate them. The web client's signed-in view is built from the same key-free feed.
 
 K3. A signed manifest travels as opaque canonical CBOR and is never modelled as fields, which would detach its signatures.
 
@@ -78,7 +78,7 @@ Each surface's operations are its generated reference page, and its design is th
 | Guest drops                       | [](/reference/api/drops/)      | [](/design/web-upload/)                                                                               |
 | Quota                             | [](/reference/api/quota/)      | [](/design/quota/)                                                                                    |
 | Moderation                        | [](/reference/api/moderation/) | [](/design/moderation/)                                                                               |
-| Federation                        | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation-pull/)                                                 |
+| Federation                        | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation/pull/)                                                 |
 
 ## Validation
 

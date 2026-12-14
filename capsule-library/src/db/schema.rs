@@ -11,8 +11,8 @@
 ///     (The rename actually shipped *inside* v1 and `albums` arrived from a branch that had
 ///     independently stamped 2 — see [`crate::db::migrate`]; both steps are conditional
 ///     because of it.)
-/// v3: added the `embeddings` provenance companion table — the per-task
-///     `sqlite-vec` `vec0` tables are created at runtime from the model registry
+/// v3: added the `embeddings` provenance companion table — the per-task (since v8,
+///     per-`(task, model)`) `sqlite-vec` `vec0` tables are created at runtime from the model registry
 ///     (their vector dimension is registry-declared), so they are not in this DDL.
 /// v4: added `assets.is_hidden` — the index projection of the sidecar `hidden`
 ///     LWW register. Hidden assets are excluded from every default view and are reachable
@@ -28,10 +28,13 @@
 ///     STREAM chunk's authentication tag), recorded by the upload bundle's hashing pass and kept
 ///     until the bundle's every blob is custody-confirmed or the asset is purged (SSoT:
 ///     design/cryptography/encryption § Encryption Workflow).
+/// v8: dropped the per-task `vec0` tables and their `embeddings` rows — the vector index is now
+///     one table per `(task, model_id)`, since the heads of one engine lineage share a model id.
+///     Derived state only: the index is rebuilt by re-running inference over the originals.
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
-pub(crate) const SCHEMA_VERSION: u32 = 7;
+pub(crate) const SCHEMA_VERSION: u32 = 8;
 
 pub(crate) const DDL: &str = r"
 PRAGMA journal_mode = WAL;

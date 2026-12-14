@@ -75,7 +75,7 @@ I3 (planned #1581). Contacts compare identity keys by safety numbers. The enroll
 
 I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
 
-I5 (planned #1591). The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof and an account revocation certificate, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it ([](/design/cryptography/devices/)). A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation. Today the identity key signs sidecars and documents too.
+I5 (planned #1591). The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it ([](/design/cryptography/devices/)). A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation. Today the identity key signs sidecars and documents too.
 
 :::
 
@@ -246,7 +246,7 @@ A later design must keep the single root (the key is reachable from each co-owne
 
 ### Project Release Keys
 
-Keys that sign releases belong to the project and no user holds them. The only ones designed are the weight registry's, in [](/design/ai-weight-registry/). They are unbuilt.
+Capsule holds no project signing key. A model release is accepted by the hash a client build pins ([](/design/ai/#pinned-releases)), and a place-name data pack the same way ([](/design/places/#n7)), so no key exists whose theft would let someone ship weights or data to every client.
 
 ## Failure Modes
 
@@ -272,7 +272,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 
 Not tested, because unbuilt: master-key rotation, identity rotation and its lock, and the stored default album id.
 
-## Known Gaps
+## Gaps
 
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.

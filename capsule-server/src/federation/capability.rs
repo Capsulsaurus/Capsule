@@ -2,7 +2,7 @@
 //!
 //! # The format is the contract
 //!
-//! design/federation.md makes the claim set normative — it is what every federated peer parses
+//! design/federation/index.md makes the claim set normative — it is what every federated peer parses
 //! and what this server signs — so the shape here is that table verbatim and nothing more:
 //!
 //! ```text
@@ -419,7 +419,7 @@ impl CapabilityCodec {
 }
 
 /// Read a capability **another** server issued **to this one**: the half a receiving server
-/// runs when a member's client hands it a grant to pull with (design/federation.md, Token
+/// runs when a member's client hands it a grant to pull with (design/federation/index.md, Token
 /// Lifecycle step 1).
 ///
 /// The same claim rules as [`CapabilityCodec::verify`], in the same order, against the

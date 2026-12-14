@@ -17,26 +17,26 @@ Drawing early means handing bytes to an image decoder, the most attacked code in
 
 ### May a Prefix Be Rendered?
 
-| Check passed                   | Proves                                                        | Does not prove                                                                                            |
-| ------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| The STREAM tag of a chunk      | Someone holding the file key sealed this chunk, at this index | That the signer did: a read-only member colluding with the server can seal other bytes under the same key |
-| The content address            | These are the signed bytes                                    | Nothing more, but it is known only at the end                                                             |
-| A signed cut digest (proposed) | The prefix is the signed bytes                                | Anything past the cut                                                                                     |
+| Check passed                    | Proves                                                        | Does not prove                                                                                            |
+| ------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| The STREAM tag of a chunk       | Someone holding the file key sealed this chunk, at this index | That the signer did: a read-only member colluding with the server can seal other bytes under the same key |
+| The content address             | These are the signed bytes                                    | Nothing more, but it is known only at the end                                                             |
+| The signed chunk root (planned) | This chunk is the signed bytes at this index                  | Nothing more: with the signed length, every chunk verified is the whole file                              |
 
-The current contract is [](/design/transfer/download/#v13), and it stands. The proposal below would tighten it: no prefix reaches a decoder on STREAM tags alone.
+The contract is [](/design/core/crypto/payloads/#l1): no chunk reaches a decoder on its STREAM tag alone, only once it verifies against the root the manifest signs ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). The display rule is [](/design/transfer/download/#v13).
 
 ## Budget
 
 Goals, all **to measure**: p95, on the device a run names, with the rung held by the server.
 
-| Stage                         | Grid thumbnail | Viewer preview, first cut | Viewer preview, full | Zoom        |
-| ----------------------------- | -------------- | ------------------------- | -------------------- | ----------- |
-| LQIP or held rung drawn       | 1 frame        | 1 frame                   | —                    | 1 frame     |
-| First byte, if fetched        | RTT + 30 ms    | RTT + 30 ms               | —                    | RTT + 30 ms |
-| Check and decrypt             | 1 ms           | 2 ms                      | 5 ms                 | 10 ms       |
-| Decode                        | 8 ms           | 30 ms                     | 80 ms                | 150 ms      |
-| **Held: total**               | **30 ms**      | **60 ms**                 | **120 ms**           | **200 ms**  |
-| **Fetched, 50 ms RTT: total** | **120 ms**     | **180 ms**                | **600 ms**           | to measure  |
+| Stage                         | Grid thumbnail | Viewer preview, first pass | Viewer preview, full | Zoom        |
+| ----------------------------- | -------------- | -------------------------- | -------------------- | ----------- |
+| LQIP or held rung drawn       | 1 frame        | 1 frame                    | —                    | 1 frame     |
+| First byte, if fetched        | RTT + 30 ms    | RTT + 30 ms                | —                    | RTT + 30 ms |
+| Check and decrypt             | 1 ms           | 2 ms                       | 5 ms                 | 10 ms       |
+| Decode                        | 8 ms           | 30 ms                      | 80 ms                | 150 ms      |
+| **Held: total**               | **30 ms**      | **60 ms**                  | **120 ms**           | **200 ms**  |
+| **Fetched, 50 ms RTT: total** | **120 ms**     | **180 ms**                 | **600 ms**           | to measure  |
 
 ## Ladder
 
@@ -62,30 +62,24 @@ L3. A thumbnail is the smallest that passes a fixed quality floor, aims at one S
 
 ## Progressive Preview
 
-A JXL preview can be encoded so that a decoder shows a coarse image from its first part and refines it ([libjxl](https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/decode.h)). A **cut** is a signed digest of such a first part.
+A JXL preview can be encoded so that a decoder shows a coarse image from its first part and refines it ([libjxl](https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/decode.h)). With a signed root over the chunks, every chunk that verifies can go to the decoder as it arrives, so no separate signed prefix is needed.
 
-```mermaid title="Drawing a verified prefix (proposed)"
+```mermaid title="Drawing verified chunks (planned)"
 flowchart LR
-    manifest["Verify the manifest<br/>and its cuts"]:::client --> fetch["Fetch to<br/>cut 0"]:::server
-    fetch --> check{"Digest equals<br/>the signed cut?"}:::accent
+    manifest["Verify the manifest<br/>and its chunk root"]:::client --> fetch["Fetch the<br/>next chunk"]:::server
+    fetch --> check{"Chunk hash<br/>under the root?"}:::accent
     check -->|yes| draw["Decrypt, draw as<br/>provisional"]:::client
-    check -->|no| whole["Fetch whole, check<br/>the address"]:::store
-    draw --> next["Next cut, then<br/>the whole address"]:::client
+    check -->|no| whole["Stop decoding,<br/>fetch again"]:::store
+    draw --> next["Last chunk: the file<br/>is complete"]:::client
 ```
 
-:::rules[Verified prefixes]{complete planned="#1388"}
+:::rules[Progressive display]{complete planned="#1693"}
 
-K1. A derivative manifest gains an optional signed `cuts`: at most four pairs of an end offset and the SHA-256 of the blob's bytes up to it, at whole-chunk ends, strictly increasing and short of the blob's size.
+D1. A chunk of a preview reaches the decoder only after it verifies against the manifest's signed chunk root ([](/design/core/crypto/payloads/#l1)). After a chunk fails, the decoder gets nothing more and the blob is fetched again.
 
-K2. A prefix is decrypted and decoded only when its running digest equals the signed cut. Otherwise the decoder gets nothing and the blob is fetched whole: if its address verifies, the cuts were sealed bad at source and are ignored; if not, the blob is corrupt.
+D2. An image drawn from part of a blob is provisional. It is displayed only, and never exported, shared, edited, indexed or counted as held until every chunk has verified ([](/design/core/crypto/payloads/#l6)).
 
-K3. An image from a cut is provisional. It is displayed only: never exported, shared, edited, indexed or counted as held.
-
-K4. Only the whole content address makes a blob complete. If it fails after good cuts, the last cut's image stays, the tail is fetched once more, and a second failure is corrupt.
-
-K5. A range in the middle of a file is never drawn. No signed digest covers it.
-
-K6. A prefix is decoded under the decoder sandbox ([](/design/clients/#sandboxed-decoder)).
+D3. Partial input is decoded under the decoder sandbox ([](/design/clients/#sandboxed-decoder)).
 
 :::
 
@@ -107,12 +101,12 @@ W4. Decodes are bounded by cores and heat, one per address and size, with the vi
 
 ## Failure handling
 
-A decoder without JXL gets the AVIF rung ([](/design/thumbnails/#thumbnail-and-preview-formats)). One that cannot flush shows the LQIP or thumbnail until the blob is whole, and cuts are skipped.
+A decoder without JXL gets the AVIF rung ([](/design/thumbnails/#thumbnail-and-preview-formats)). One that cannot flush shows the LQIP or thumbnail until the blob is whole.
 
 ## Validation
 
-Nothing to test yet. It needs: a prefix altered by a key holder, with valid tags, that never reaches the decoder; every cut boundary one byte either side; truncated JXL under a fuzzer; and simulated fling, settle and reverse traces.
+Nothing to test yet. It needs: a chunk altered by a key holder, with a valid tag, that never reaches the decoder; truncation at every chunk boundary; truncated JXL under a fuzzer; and simulated fling, settle and reverse traces.
 
 ## Gaps
 
-Rung sizes and budgets are unmeasured: [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395). Ranged decryption, the cuts and the amendment to the download contract, which must land before the format freeze ([](/design/foundations/version-registry/#the-freeze)): [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508). Scheduler: [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387). Whether the decoder exposes flush and poll is open, and without flush cuts give nothing.
+Rung sizes and budgets are unmeasured: [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395). Ranged decryption and the signed chunk root, which must land before the format freeze ([](/design/foundations/version-registry/#the-freeze)): [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693). Scheduler: [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387). Whether the decoder exposes flush and poll is open; without flush, progressive display gives nothing.

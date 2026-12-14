@@ -18,10 +18,9 @@ Every Capsule client talks to a server over networks it does not control, and ev
 
 The path may be hostile. It can drop, delay, throttle, reset, replay and observe. A proxy may compress or rewrite. The server may return bodies that are far larger than they claim. Content is encrypted before it leaves the client ([](/design/cryptography/encryption/)), so what transport security protects is tokens, metadata about activity, and the plaintext control traffic.
 
-Four limits apply today:
+Three limits apply today:
 
 - **No response is bounded after decoding**, so a hostile server can exhaust a client's memory ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
-- The server does not refuse early data a proxy forwards, so a proxy that accepts 0-RTT can replay a write (H4).
 - Several calls are still hand-written beside the generated client ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
 - TLS to the server ends at the operator's proxy. Its version and key exchange are the operator's configuration, which Capsule documents and cannot enforce.
 

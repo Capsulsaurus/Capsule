@@ -318,7 +318,7 @@ Q4 (planned #1409). The server refuses at finalize a manifest that repeats an ea
 
 Not tested, because unbuilt: the header, the commitment (a ciphertext that opens under two keys), the six states and header agreement.
 
-## Known Gaps
+## Gaps
 
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header, commitment, associated data, reading states, agreement.
 - [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal, and refusal of every spent nonce.

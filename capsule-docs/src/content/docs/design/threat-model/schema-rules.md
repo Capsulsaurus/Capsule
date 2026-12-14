@@ -13,7 +13,7 @@ governs:
 Fields are owned by the pages that define them. This page owns what all of them have in common: how a structure may
 grow without breaking a reader that has not grown with it.
 
-## Failure it answers
+## Risk
 
 Two opposite mistakes lose data here. A reader too liberal accepts a structure it half understands, drops the rest and
 writes it back. A reader too strict refuses a record it could have kept, and quarantines a user's photo over a field
@@ -74,7 +74,7 @@ T1 (planned #1533, #1483). A `timestamp` or `ts` field is RFC 3339, asserted by 
 authorizes nothing and orders nothing. Today the server and the client both compare one with a device's enrolment time,
 and registers order by one.
 
-T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs ([](/design/authorization/#d4)).
+T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs ([](/design/authorization/#d2)).
 
 T3. A drift bound on writes (30 days either way by default) surfaces a broken clock. It is not a security control.
 

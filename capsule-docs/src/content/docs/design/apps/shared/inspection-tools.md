@@ -9,7 +9,7 @@ governs:
 
 A photographer deletes a frame because the histogram says it is blown or the loupe says it is soft. If two clients measure differently, or one measures a preview and does not say so, a photo is lost to a rendering detail. So every tool measures the same pixels with the same Rust code, and says what it measured. **None of it is built**, and the tools wait for the core.
 
-## Failure it answers
+## Risk
 
 A measurement can mislead in three ways: by reading the screen instead of the photo, by reading a preview instead of the original, and by judging a RAW file by one rendering of it. The rules below are about what a result may claim. Exact formulas, thresholds and table constants belong with the code and its golden vectors, and are fixed when it is written.
 

@@ -58,7 +58,7 @@ Read it in this order. [](/design/networking/) says what a request may depend on
 | Page                           | Owns                                |
 | ------------------------------ | ----------------------------------- |
 | [](/design/federation/)        | Federation trust; Capability tokens |
-| [](/design/federation-pull/)   | Egress pull                         |
-| [](/design/federation-albums/) | Aggregated albums                   |
+| [](/design/federation/pull/)   | Egress pull                         |
+| [](/design/federation/albums/) | Aggregated albums                   |
 
 <!-- map:end -->

@@ -14,7 +14,7 @@ Capsule is AGPL software that its owner also wants to ship through app stores, w
 requires. Both are possible only while one holder owns the whole copyright and nothing copyleft is linked in. This page
 fixes what keeps that true, and is where a licence not yet permitted is argued for before `deny.toml` admits it.
 
-## Failure it answers
+## Risk
 
 A merged dependency bump could end app-store distribution without anyone noticing: one LGPL crate, statically linked
 into a signed iOS binary that no user can relink. The same loss can arrive as a contribution without an assignment, a
@@ -108,29 +108,33 @@ T3. Lifting T1 or T2 means editing this page and `deny.toml` first.
 
 ## Model Weights and Datasets
 
-Weights are data a client fetches at runtime, never linked or bundled. Their licences matter all the same, because a
-released weight is something Capsule publishes and a user runs.
+Weights are data a client fetches at runtime, never linked or bundled. They come from Ocelia, a separate project
+([](/design/ai/#the-engine)). Their licences matter all the same, because a release Capsule pins is something every user
+runs.
 
 :::rules[Weights and datasets]{complete}
 
-W1. Weights are fetched at runtime ([](/design/ai/#distribution-and-readiness)). They are never linked, bundled into
+W1. Weights are fetched at runtime ([](/design/ai/#fetching-and-readiness)). They are never linked, bundled into
 an app-store binary or server image, or listed in `NOTICE`.
 
-W2 (planned #1453). Each release's weight licence and training-data licences are in its registry record
-([](/design/ai/#weight-registry)). A model named in a design page is not thereby admitted: it counts as chosen only
-when that record carries a verified licence and an evaluation.
+W2 (planned #1453). Each release's weight licence, training-data licences and teacher models are in its release
+manifest, and `license-check` reads them from the manifests a build pins ([](/design/ai/#l3)). A model named in a design
+page is not thereby admitted: it counts as chosen only when a pinned manifest carries a verified licence and an
+evaluation.
 
 W3. Permitted: the inbound allowlist, and open-data licences that ask only for attribution (`CC-BY-4.0`,
 `CDLA-Permissive-2.0`, `ODC-By-1.0`).
 
 W4. Forbidden, for weights and for what they were trained on: non-commercial, research-only, no-derivatives and
-use-restricted licences, whether or not a build is commercial, because the app-store grant must stay available.
+use-restricted licences, whether or not a build is commercial, because the app-store grant must stay available. A
+teacher model distilled into a release is judged by its weight licence. The teacher's own training data is recorded in
+the manifest and not judged, since the release never contains it.
 
 W5. Hard copyleft (`GPL-*`, `AGPL-*`, `CC-BY-SA-*`, `ODbL-1.0` and the like) is forbidden unless the closest permitted
 alternative is much worse on the release's own evaluation. The comparison is recorded and re-examined at every later
 release of that lineage.
 
-W6. Where nothing admissible exists, the remedy is training in-project on permitted data and releasing the result
+W6. Where nothing admissible exists, the remedy is training in Ocelia on permitted data and releasing the result
 under a permitted licence.
 
 :::
@@ -146,6 +150,6 @@ review. `NOTICE` is in the repository; a gate that it ships with every artifact 
 
 - No CLA signature is recorded beyond the pull-request checkbox; a bot comes before outside contributions ([#1450](https://github.com/Capsulsaurus/Capsule/issues/1450)).
 - `capsule-web` has no AGPL section 13 source link, so self-hosters carry that duty ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
-- No SBOM; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
-- No gate reads the weight registry ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
+- No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
+- No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
 - The OpenAPI document states no licence.

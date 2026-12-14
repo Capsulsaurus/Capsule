@@ -10,7 +10,7 @@ governs:
 
 Some networks work badly in ways that look like failure: hotel portals, congested carriers, trains, national firewalls. A client on such a path must become slower and must not become wrong. It must also not become part of the problem by retrying in step with every other client of a struggling server.
 
-## Failure it answers
+## Risk
 
 A transfer that only succeeds when a connection lives long enough never succeeds on a path that resets every minute. A client that cuts on total time cuts a slow and steady transfer. A queue that retries each item independently turns one failing server into thousands of requests. Capsule does not try to circumvent blocking. On a persistently bad link the remedies are a server in the region or handing originals to a better-connected device ([](/design/peering/#delegation)).
 

@@ -100,7 +100,7 @@ flowchart TB
   sdk -- ciphertext only --> api
 ```
 
-Timeline, search, tag, face and memory queries run against the client's local SQLite catalog. The
+Timeline and tag queries run against the client's local SQLite catalog, and search, face and memory queries will. The
 server stores opaque ciphertext plus the minimum key-free index needed for authorization, ordering,
 quota, lifecycle and retrieval.
 

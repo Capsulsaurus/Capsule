@@ -18,7 +18,7 @@ Opening a file is easy to get wrong in a way that no cipher prevents. A 4 GB vid
 The server serves a truncated, swapped or old blob. A member seals a hostile file. An image decoder has a bug that such a file reaches. A process is killed between writing plaintext and checking it. The limits:
 
 - **Plaintext reaches the caller before the last check.** The decryptor writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then ([#1508](https://github.com/Capsulsaurus/Capsule/issues/1508)).
-- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names.
+- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. A signed root over the chunks closes this ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)).
 - **Adopting a drop holds the whole file in memory** ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
 
 ## Payloads
@@ -64,9 +64,7 @@ A1 (planned #1388). The chunk index, its length and the last flag come from sign
 
 A2 (planned #1388). A chunk is opened only at the index it was asked for. A reader never retries another index or the other last flag.
 
-A3 (planned #1508). A range serves the repair of a download and reads into the spool. It is never rendered and never handed to a consumer.
-
-A4 (planned #1508). A derivative is opened whole. A signed cut, which would let a prefix be shown, is only a proposal ([](/design/protocol/transfer/image-latency/#may-a-prefix-be-rendered)).
+A3 (planned #1508). A range serves the repair of a download and reads into the spool. It reaches a consumer only as [](#l1) allows.
 
 :::
 
@@ -83,7 +81,7 @@ flowchart LR
 
 :::rules[Release]{complete planned="#1508"}
 
-L1. Plaintext leaves the decryptor's own spool only after the last chunk's tag and the whole blob's address have verified.
+L1 (planned #1693). A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
 
 L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after L1.
 
@@ -93,6 +91,8 @@ L4. A release requires an accepted manifest. A pending or rejected one releases 
 
 L5. The code that gives the decryptor a writer keeps L2 and L3 for it, because the decryptor writes each chunk as it opens.
 
+L6. A sink that keeps or passes on a file takes it only after every chunk has verified and their number matches the signed length, so a truncated file is refused.
+
 :::
 
 Every place a plaintext can go, and the earliest point at which it may:
@@ -101,13 +101,13 @@ Every place a plaintext can go, and the earliest point at which it may:
 | --------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | The decryptor's own spool                     | A chunk's tag                                                                                |
 | The screen, in the sandboxed decoder          | L1                                                                                           |
-| A final file name, catalog row or media store | L1                                                                                           |
-| Export, share, edit, another app, clipboard   | L1                                                                                           |
-| Derivative, LQIP or embedding generation      | L1                                                                                           |
-| Preview or adoption of a drop                 | L1, then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user) |
+| A final file name, catalog row or media store | L6                                                                                           |
+| Export, share, edit, another app, clipboard   | L6                                                                                           |
+| Derivative, LQIP or embedding generation      | L6                                                                                           |
+| Preview or adoption of a drop                 | L6, then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user) |
 | Release of a local original                   | Only [](/design/transfer/durability/#verify-before-destroy)                                  |
 
-If a signed cut is ever adopted, it would move the second row only, and what is shown would be marked provisional.
+Only the screen may take a chunk before the whole file has verified, and what it shows stays provisional until then ([](/design/transfer/download/#v13)).
 
 ### Small records
 
@@ -154,6 +154,7 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 ## Gaps
 
 - [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508): release only after the check.
+- [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693): the signed root of chunk hashes.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
 - [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): unsigned share records, stale documents, unresolved authors.

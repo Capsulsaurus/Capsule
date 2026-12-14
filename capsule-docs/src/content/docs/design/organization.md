@@ -18,7 +18,7 @@ governs:
 
 People sort photos all the time: into albums, into stacks, by label, by rating. Those edits arrive from several devices at once, and some of them, such as the name on a face, are more private than the photo. This page says how an edit is recorded so that devices agree and nothing is lost. Deleting has its own page, [](/design/organization/deletion/).
 
-## Failure it answers
+## Risk
 
 An organizing edit must not be able to damage a photo, so stacks, labels, culling and hiding are metadata only. Two devices editing offline must end in the same state, so every such field is a register or a set that merges ([](/design/metadata/merge/)). The server must learn none of it, so all of it is inside the sealed metadata.
 
@@ -86,7 +86,7 @@ K2 (planned #1298). The locator is, on iOS, the smart album's subtype name, or a
 
 :::rules[Album order]{complete}
 
-O1. Every native client lists container albums in one order, computed in the library and never by the app.
+O1 (planned #1391, #1341). Every native client lists container albums in one order, computed in the library and never by the app. The library computes it today; the apps do not read it yet.
 
 O2. An album ranks by the latest effective capture time ([](/design/metadata/#as-imported-and-user-values)) among its assets that are neither hidden nor trashed. With none, it ranks by its creation time, and with no readable creation time, last. Ties break by ascending `album_id`.
 
@@ -102,7 +102,7 @@ O6. No viewing history is synced or sent. Anything a "recently viewed" list need
 
 ### System & Smart Albums (Views)
 
-System albums are All, every visible asset, and Trash ([](#recycling)). A smart album is a saved predicate, not built yet ([](/design/organization/smart-albums/)). The aggregated album of a federated group is a view as well ([](/design/federation-albums/)).
+System albums are All, every visible asset, and Trash ([](#recycling)). A smart album is a saved predicate, not built yet ([](/design/organization/smart-albums/)). The aggregated album of a federated group is a view as well ([](/design/federation/albums/)).
 
 :::rules[Views]{complete}
 
@@ -130,7 +130,7 @@ S4 (planned #1596). An edit of several members is staged and committed as one ([
 
 S5. Import detects a RAW with the JPEG of the same name, and attaches an XMP sidecar. Every type can be stacked by hand.
 
-S6 (planned #1299). Import also detects a Live Photo, by the platform's pairing identifier or a motion photo's embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)).
+S6 (planned #1299). Import also detects a Live Photo, by the platform's pairing identifier or a motion photo's embedded clip, and an edited copy ([](/design/import/pipeline/#scan--extract)). Today only the Google Takeout importer stacks an edited copy, as a custom stack.
 
 :::
 
@@ -224,22 +224,6 @@ V3. The surface passes the platform's automated accessibility audit with no excl
 
 :::
 
-## Import Rules
-
-A user-written rule could organize assets as they arrive: a trigger, a filter, actions. Nothing is built ([#1292](https://github.com/Capsulsaurus/Capsule/issues/1292)).
-
-:::rules[Import rules]{complete planned="#1292"}
-
-I1. A rule runs on a client and never on the server. It fires when an asset is imported, its embeddings arrive or its recognised text arrives, and its filter is a smart-album predicate.
-
-I2. An action adds a label, moves the asset to a container album, hides it or sets its cull flag, as the ordinary signed operation the user could have made. No action deletes, trashes or replaces bytes.
-
-I3. Creating or editing a rule previews its effect as a dry run, and touches existing assets only when the user confirms. A run that would act on more than 500 assets pauses and asks.
-
-I4. A rule acts on an asset once, recorded per rule and asset in the local index, and its actions are idempotent, so two devices running it converge. Rules are registers in the library-settings document ([](/design/metadata/settings/)).
-
-:::
-
 ## Hidden Assets
 
 :::rules[Hiding]{complete}
@@ -270,7 +254,7 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/organize/tests.rs::remote_regions_converge_in_either_order`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_an_edit_stamped_after_it`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
-- Not tested: an interruption between the members of a stack edit. Near-duplicate review and import rules have no code. Theirs must show the merge applied before any trash, no purge, and one action per asset however many devices run a rule.
+- Not tested: an interruption between the members of a stack edit. Near-duplicate review has no code. Its tests must show the merge applied before any trash, and no purge.
 
 ## Gaps
 

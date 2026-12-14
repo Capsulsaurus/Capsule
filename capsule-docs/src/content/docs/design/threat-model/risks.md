@@ -221,7 +221,7 @@ R9 (planned #1480). A purge pass does not run when the two disagree by more than
 
 :::
 
-**Status.** Open: no skew detection. **Owner:** [](/design/filesystem/server/#server-clock).
+**Status.** Open: no skew detection. **Owner:** [](/design/filesystem/operations/#server-clock).
 
 ### What fsync means
 
@@ -343,7 +343,7 @@ R17 (planned #1382). The matrix runs in CI, and every finished part is read back
 
 :::rules[Mitigation]{complete}
 
-R18 (planned #1481). Deadlines are the server's, sent as durations, and T5 skews the device clocks.
+R18 (planned #1696). Deadlines are the server's, sent as durations, and T5 skews the device clocks.
 
 :::
 

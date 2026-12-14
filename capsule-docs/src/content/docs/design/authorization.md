@@ -89,7 +89,7 @@ W5. The provenance append and the owner and album sequence numbers are one trans
 
 W6. The server carries out deletes and replaces. It never permits one that a manifest does not authorize.
 
-W7. Operations from a federated peer pass the same checks as local ones. A peer's order and times are never trusted ([](/design/federation-pull/)).
+W7. Operations from a federated peer pass the same checks as local ones. A peer's order and times are never trusted ([](/design/federation/pull/)).
 
 :::
 

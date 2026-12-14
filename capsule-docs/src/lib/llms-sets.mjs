@@ -55,6 +55,12 @@ export const LLMS_SETS = [
         paths: ['design/**'],
     },
     {
+        label: 'Federation',
+        description:
+            'the server-to-server federation protocol: capabilities, request signatures, pulling from a peer, hints and aggregated albums, with Capsule policy marked apart from the protocol',
+        paths: ['design/federation/**'],
+    },
+    {
         label: 'API and SDKs',
         description:
             'the REST API and the Rust, Swift, Kotlin and browser SDK references, for building a client or integration',

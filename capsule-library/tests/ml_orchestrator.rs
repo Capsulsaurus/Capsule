@@ -114,7 +114,7 @@ fn embed_and_store_refuses_a_non_canonical_runner() {
     let (ws, id) = MemStore::with_asset(b"x");
     // The runner declares model version 2, but the live registry's canonical is version 1.
     let mut bumped = Registry::canonical();
-    bumped.set_canonical_version(TaskKind::SemanticSearch, ModelVersion::from("2"));
+    bumped.set_canonical_version(ModelVersion::from("2"));
     let runner = FixtureRunner::with_registry(PLATFORM, bumped);
     let reg = Registry::canonical();
 
@@ -184,12 +184,12 @@ fn semantic_and_face_vectors_land_in_separate_partitions() {
         .iter()
         .find(|r| r.task == TaskKind::SemanticSearch)
         .unwrap();
-    assert_eq!(sem.model_id, ModelId::from("mobileclip-b"));
+    assert_eq!(sem.model_id, ModelId::from("ocelia-dev"));
     let face = recs
         .iter()
         .find(|r| r.task == TaskKind::FaceRecognition)
         .unwrap();
-    assert_eq!(face.model_id, ModelId::from("adaface"));
+    assert_eq!(face.model_id, ModelId::from("ocelia-dev"));
     // A face query never draws from the semantic partition and vice versa.
     let face_q = runner
         .embed_image(
@@ -286,7 +286,7 @@ fn auto_tag_lands_matching_labels_in_the_ai_namespace_only() {
     let ai = ws.ai_tags(&id);
     assert_eq!(ai.len(), 1);
     assert_eq!(ai[0].tag, "beach");
-    assert_eq!(ai[0].model_id, "mobileclip-b");
+    assert_eq!(ai[0].model_id, "ocelia-dev");
     assert_eq!(ai[0].model_version, "1");
 }
 

@@ -250,7 +250,7 @@ pub enum Command {
 
     /// Pin, block, unblock or show a federated peer server.
     ///
-    /// Peer keys are operator-pinned (design/federation.md): a peer's capability presentations
+    /// Peer keys are operator-pinned (design/federation/index.md): a peer's capability presentations
     /// and its federated reports verify only against a key pinned here. Blocking refuses every
     /// federated request from the peer and revokes and publishes every live grant it holds.
     Peer {

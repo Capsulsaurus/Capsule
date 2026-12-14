@@ -3,7 +3,7 @@
 //!
 //! # Operator-pinned, not fetched
 //!
-//! design/federation.md describes peers caching each other's keys TOFU-style with a perspective
+//! design/federation/index.md describes peers caching each other's keys TOFU-style with a perspective
 //! check on rotation. This server has no outbound HTTP client at all — nothing in
 //! `capsule-server` reaches out to another server — so in v1 a peer's key arrives the way a
 //! deployment's own key does: an operator puts it there. That is stated rather than worked

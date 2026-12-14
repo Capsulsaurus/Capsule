@@ -83,16 +83,22 @@ pub enum VectorIndexError {
     Store(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
-/// The shape of one task's `vec0` partition table: which task it serves, and the `(dim, metric)`
-/// its vectors are sized and ranked by.
+/// The shape of one `vec0` partition table: which `(task, model_id)` vector space it holds, and the
+/// `(dim, metric)` its vectors are sized and ranked by.
+///
+/// Keyed by task **and** model: two heads of one lineage (semantic, face) are two vector spaces,
+/// and a new lineage may change the dimension, so neither the task nor the model alone names a
+/// table.
 ///
 /// A vector table cannot be created before something declares that shape, and the shape is a
 /// property of the *model* that writes into it — so the index takes it from the writer rather than
 /// guessing at open time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VectorTableSpec {
-    /// The task whose partition table this describes.
+    /// The task (head) whose vectors the table holds.
     pub task: TaskKind,
+    /// The lineage that produced them.
+    pub model_id: ModelId,
     /// Vector dimensionality (the `vec0` `float[N]` column width).
     pub dim: EmbeddingDim,
     /// The metric the partition ranks by.
@@ -105,7 +111,7 @@ pub struct VectorTableSpec {
 ///
 /// Implemented by the ML layer's `Registry`, which owns the canonical rows and the version-bump
 /// swap primitive. The index only ever asks the three questions below, so the rest of the
-/// inventory (display names, fallbacks, swap history) stays out of that layer entirely.
+/// inventory (output kinds, swap history) stays out of that layer entirely.
 pub trait EmbeddingProvenance {
     /// The gate on every insert: accept any version of a **known** model for an embedding task,
     /// returning the `(dim, metric)` its vectors must match. An **unknown** model or a
@@ -121,21 +127,28 @@ pub trait EmbeddingProvenance {
     /// The `(dim, metric)` of `task`'s vector space, or `None` if `task` stores no embeddings.
     fn embedding_spec(&self, task: TaskKind) -> Option<(EmbeddingDim, DistanceMetric)>;
 
-    /// The **current** canonical `model_version` for `task` — the partition queries are answered
-    /// from — or `None` if the task has no canonical model.
-    fn canonical_version(&self, task: TaskKind) -> Option<ModelVersion>;
+    /// The **current** canonical `(model_id, model_version)` for `task` — the table and partition
+    /// queries are answered from — or `None` if the task has no canonical model.
+    fn canonical_model(&self, task: TaskKind) -> Option<(ModelId, ModelVersion)>;
 
-    /// The partition table shape for `task`, if it stores embeddings.
+    /// The current partition table shape for `task`, if it stores embeddings.
     fn vector_table(&self, task: TaskKind) -> Option<VectorTableSpec> {
         let (dim, metric) = self.embedding_spec(task)?;
-        Some(VectorTableSpec { task, dim, metric })
+        let (model_id, _) = self.canonical_model(task)?;
+        Some(VectorTableSpec {
+            task,
+            model_id,
+            dim,
+            metric,
+        })
     }
 }
 
 /// The store port the ML layer writes embeddings into and ranks them from.
 ///
-/// Partitioned by `(platform, model_version)`: a query answers from the **current** canonical
-/// version only, so a stale embedding (an older version, left over after a model swap) is excluded
+/// One table per `(task, model_id)`, partitioned by `(platform, model_version)`: a query answers
+/// from the **current** canonical model and version only, so a stale embedding (an older version
+/// or another lineage, left over after a model swap) is excluded
 /// structurally until [`regenerate_stale`](crate::ml::regenerate_stale) replaces it. The production
 /// implementor is the library catalog; an implementation must honour these laws:
 ///
@@ -143,9 +156,9 @@ pub trait EmbeddingProvenance {
 ///   [`EmbeddingProvenance::check_insert`] refuses and a vector whose length is not the declared
 ///   dimension, and **replaces** any prior embedding for the same `(asset, task, platform)`;
 /// - [`knn`](Self::knn) returns hits nearest-first from the `platform` partition at the
-///   registry's current canonical version only;
+///   registry's current canonical `(model_id, model_version)` only;
 /// - [`stale_embedding_assets`](Self::stale_embedding_assets) lists, sorted, the assets in the
-///   `platform` partition whose stored version trails the canonical one.
+///   `platform` partition whose stored `(model_id, model_version)` is not the canonical pair.
 pub trait VectorIndex {
     /// Insert (or replace) one provenanced embedding.
     fn insert_embedding<P: EmbeddingProvenance>(

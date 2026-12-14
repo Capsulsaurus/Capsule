@@ -123,7 +123,7 @@ impl fmt::Display for DerivativeFormat {
 ///
 /// Returns the parsed format for a `thumbnail` or `preview` manifest whose `format` is in the
 /// closed set. An embedding-role manifest is **not** rejected: its `format` is
-/// `embedding/{model_id}`, which this set deliberately does not model, so it is reported as
+/// `embedding/{model_id}/{task}`, which this set deliberately does not model, so it is reported as
 /// [`None`] rather than as a violation.
 ///
 /// # Errors

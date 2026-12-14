@@ -18,7 +18,7 @@ governs:
 
 Any server may meet any client: an app months older than its server, a server older than a freshly updated app, a federated peer on code Capsule never shipped. Both sides hold data the other cannot recreate: the client its keys and unsynced edits, the server the only copy of uploaded ciphertext. This page fixes the rules that keep every pairing safe: **reads stay compatible forever, writes fail closed, and nothing is ever dropped to resolve a mismatch.**
 
-## Failure it answers
+## Risk
 
 The dangerous mismatch is not the one that fails. It is the one that half succeeds: an old client reads a newer record, drops the field it does not know, signs what is left and uploads it. Every signature verifies and a user's data is gone. The other direction is as bad: a migration that resets what it cannot read. So the rules below prefer a refused write to a clever one, everywhere.
 
@@ -93,6 +93,8 @@ C2. Rebuilding from sidecars repairs an index known to be wrong ([](/design/file
 C3. A catalog stamped above the binary's version is refused with an error naming both versions, and left byte for byte untouched (invariant 5). An older binary writing to it would fill columns it does not know are authoritative.
 
 C4. The CLI's own database (the sync store, and peering's directory floor and tombstones) follows C1 and C3 with its own version. A copy an earlier build wrote is adopted in place in one transaction, and one that lists an unknown migration is refused untouched, so peering state is never discarded.
+
+C5. A step may drop derived state that inference or generation refills, such as the vector index ([](/design/ai/#v1)), and nothing a sidecar or the user wrote.
 
 :::
 
@@ -174,7 +176,7 @@ Not every invariant has a test that could prove it. These are the ones that exis
 
 Not tested: the header each client sends against the constant, on every platform, and the deadline bound.
 
-## Known Gaps
+## Gaps
 
 - The web client and the Android app type the protocol date, the FFI constructor takes it as an argument, and no gate compares them ([#1471](https://github.com/Capsulsaurus/Capsule/issues/1471)).
 - The upgrade deadline is unbounded ([#1472](https://github.com/Capsulsaurus/Capsule/issues/1472)).

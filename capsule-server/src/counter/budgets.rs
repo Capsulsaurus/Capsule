@@ -216,7 +216,7 @@ pub const PEER_KIBIBYTES: Budget = Budget::new(20 * 1024 * 1024, SignedDuration:
 
 /// How long a peer is on probation, from when this server first recorded it (#476).
 ///
-/// Seven days. design/federation.md's probation tier gives a new peer "tighter quotas … until
+/// Seven days. design/federation/index.md's probation tier gives a new peer "tighter quotas … until
 /// it has behaved", and the serving side has one fact to measure that by: how long the operator
 /// has known the peer ([`PeerRecord::first_seen_at`](crate::federation::PeerRecord)). A week is
 /// long enough that a peer pinned in a hurry and misbehaving is noticed while its budget is still
@@ -236,7 +236,7 @@ pub const PEER_KIBIBYTES_PROBATION: Budget =
 
 /// Pulls from one source peer whose input failed validation, before its circuit opens (#964).
 ///
-/// Ten an hour — the egress pull worker's **error budget** (design/federation.md, Egress Pull
+/// Ten an hour — the egress pull worker's **error budget** (design/federation/pull.md, Egress Pull
 /// Worker). Every job of a peer pulls every fifteen minutes, so an honest peer with a dozen
 /// subscribed albums and one bad manifest spends a unit an hour; a peer whose every page is
 /// malformed spends the budget inside its first few rounds and has its circuit opened.

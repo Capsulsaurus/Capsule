@@ -99,64 +99,64 @@ design/ai.md	I7	merged	design/ai.md#I1
 design/ai.md	K1	dropped	an algorithm sketch for post-v1 video search, with no contract and no issue; designed when that feature is
 design/ai.md	K2	dropped	an algorithm sketch for post-v1 person re-identification, with no contract and no issue; designed when that feature is
 design/ai.md	K3	prose	Database Indexing names sqlite-vec; the metric and scan are in the code and the escalation is a plan
-design/ai.md	M1	kept	design/ai.md#M1
-design/ai.md	M10	kept	design/ai.md#M3
+design/ai.md	M1	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	M10	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	M11	merged	design/ai.md#I1
 design/ai.md	M12	prose	Image Categorization & Tagging: no separate scene or object classifier
-design/ai.md	M13	kept	design/ai.md#M4
+design/ai.md	M13	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	M2	prose	Feature Map paragraph; the rule is licensing W2
-design/ai.md	M3	kept	design/ai.md#M2
-design/ai.md	M4	kept	design/ai-weight-registry.md#R6
-design/ai.md	M5	merged	design/ai-weight-registry.md#R6
-design/ai.md	M6	merged	design/ai.md#M2
+design/ai.md	M3	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	M4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	M5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	M6	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	M7	prose	Dense Tagging paragraph: blocked by licence, plan to train in-project
 design/ai.md	M8	prose	Image Categorization & Tagging: no expression model
-design/ai.md	M9	merged	design/ai.md#M3
+design/ai.md	M9	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	O1	kept	design/ai.md#O1
 design/ai.md	O2	merged	design/ai.md#O1
 design/ai.md	O3	kept	design/ai.md#O2
 design/ai.md	O4	kept	design/ai.md#O3
 design/ai.md	O5	kept	design/ai.md#O4
-design/ai.md	P1	kept	design/ai.md#P1
+design/ai.md	P1	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	P2	prose	the Pipelines paragraph and the weight registry page: weights are released without a client build
-design/ai.md	P3	kept	design/ai.md#P3
-design/ai.md	P4	kept	design/ai.md#P2
-design/ai.md	P5	merged	design/ai.md#P2
-design/ai.md	P6	merged	design/ai.md#P3
+design/ai.md	P3	merged	design/ai.md#L1
+design/ai.md	P4	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	P5	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	P6	merged	design/ai.md#L1
 design/ai.md	Q1	kept	design/ai.md#Q1
 design/ai.md	Q2	kept	design/ai.md#Q2
 design/ai.md	Q3	kept	design/ai.md#Q3
 design/ai.md	Q4	kept	design/ai.md#Q4
 design/ai.md	Q5	merged	design/ai.md#Q4
 design/ai.md	Q6	prose	Image Categorization & Tagging states that embeddings are reused
-design/ai.md	R1	kept	design/ai.md#R1
-design/ai.md	R2	merged	design/ai.md#R1
-design/ai.md	R3	kept	design/ai.md#R2
-design/ai.md	R4	kept	design/ai.md#R3
+design/ai.md	R1	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	R2	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	R3	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
+design/ai.md	R4	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	S1	kept	design/ai.md#S1
 design/ai.md	S2	merged	design/ai.md#S1
 design/ai.md	S3	merged	design/ai.md#S1
-design/ai.md	T1	kept	design/ai-weight-registry.md#R1
+design/ai.md	T1	merged	design/ai.md#L1
 design/ai.md	T10	merged	design/ai.md#O3
-design/ai.md	T11	merged	design/ai.md#R2
+design/ai.md	T11	dropped	moved to Ocelia's runtime, pipelines and tiers (ADR-0047)
 design/ai.md	T12	merged	design/ai.md#Y3
 design/ai.md	T13	dropped	tests the dropped algorithm sketches K1 and K2
 design/ai.md	T14	merged	design/ai.md#B1
-design/ai.md	T2	merged	design/ai-weight-registry.md#R4
+design/ai.md	T2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/ai.md	T3	merged	design/ai.md#D2
-design/ai.md	T4	merged	design/ai-weight-registry.md#K5
-design/ai.md	T5	merged	design/ai-weight-registry.md#R6
-design/ai.md	T6	merged	design/ai-weight-registry.md#F1
+design/ai.md	T4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	T5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	T6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/ai.md	T7	merged	design/ai.md#D3
 design/ai.md	T8	merged	design/ai.md#G3
 design/ai.md	T9	merged	design/ai.md#E1
 design/ai.md	V1	kept	design/ai.md#V1
-design/ai.md	W1	kept	design/ai-weight-registry.md#R1
-design/ai.md	W2	kept	design/ai-weight-registry.md#R3
-design/ai.md	W3	merged	design/ai-weight-registry.md#R1
-design/ai.md	W4	kept	design/ai-weight-registry.md#R4
-design/ai.md	W5	kept	design/ai-weight-registry.md#K5
-design/ai.md	W6	kept	design/ai-weight-registry.md#R5
+design/ai.md	W1	merged	design/ai.md#L1
+design/ai.md	W2	merged	design/ai.md#L3
+design/ai.md	W3	merged	design/ai.md#L1
+design/ai.md	W4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	W5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai.md	W6	merged	design/ai.md#L2
 design/ai.md	X1	kept	design/ai.md#X1
 design/ai.md	X2	merged	design/ai.md#X1
 design/ai.md	X3	kept	design/ai.md#X2
@@ -818,7 +818,7 @@ design/core/crypto/single-shot-encryption.md	X1	prose	payloads Small records: wh
 design/core/crypto/single-shot-encryption.md	X2	prose	payloads Small records: where authorship and order come from
 design/core/crypto/single-shot-encryption.md	X3	prose	encryption Threat: a length reveals a length
 design/core/crypto/streaming-encryption.md	A1	kept	design/core/crypto/payloads.md#A1
-design/core/crypto/streaming-encryption.md	A2	kept	design/core/crypto/payloads.md#A4
+design/core/crypto/streaming-encryption.md	A2	merged	design/core/crypto/payloads.md#L1
 design/core/crypto/streaming-encryption.md	A3	kept	design/core/crypto/payloads.md#A2
 design/core/crypto/streaming-encryption.md	A4	kept	design/core/crypto/payloads.md#A3
 design/core/crypto/streaming-encryption.md	I1	code	the functions are in encryption/mod.rs, which payloads governs
@@ -996,20 +996,20 @@ design/cryptography/keys.md	O2	prose	keys Deferred: a sketch of a later design, 
 design/cryptography/keys.md	O3	prose	keys Deferred: what it would seal and add
 design/cryptography/keys.md	O4	prose	keys Deferred: a later design must rotate on every change of owners
 design/cryptography/keys.md	P1	prose	ai-weight-registry opening and Project Release Keys paragraphs
-design/cryptography/keys.md	P10	kept	design/ai-weight-registry.md#K8
-design/cryptography/keys.md	P11	kept	design/ai-weight-registry.md#F4
-design/cryptography/keys.md	P12	kept	design/ai-weight-registry.md#F3
-design/cryptography/keys.md	P13	kept	design/ai-weight-registry.md#F1
-design/cryptography/keys.md	P14	merged	design/ai-weight-registry.md#F1
-design/cryptography/keys.md	P15	kept	design/ai-weight-registry.md#F2
-design/cryptography/keys.md	P2	merged	design/ai-weight-registry.md#K4
-design/cryptography/keys.md	P3	kept	design/ai-weight-registry.md#K1
-design/cryptography/keys.md	P4	kept	design/ai-weight-registry.md#K2
-design/cryptography/keys.md	P5	kept	design/ai-weight-registry.md#K3
-design/cryptography/keys.md	P6	merged	design/ai-weight-registry.md#K3
-design/cryptography/keys.md	P7	kept	design/ai-weight-registry.md#K5
-design/cryptography/keys.md	P8	kept	design/ai-weight-registry.md#K6
-design/cryptography/keys.md	P9	kept	design/ai-weight-registry.md#K7
+design/cryptography/keys.md	P10	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P11	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P12	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P13	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P14	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P15	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P3	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P7	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P8	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/cryptography/keys.md	P9	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/cryptography/keys.md	R1	kept	design/cryptography/keys.md#R1
 design/cryptography/keys.md	R2	kept	design/cryptography/keys.md#R2
 design/cryptography/keys.md	R3	kept	design/cryptography/keys.md#R3
@@ -1052,7 +1052,7 @@ design/cryptography/keys.md	V5	prose	keys Validation: master-key rotation is unt
 design/cryptography/keys.md	V6	prose	write-authorization Validation names each rejection test
 design/cryptography/keys.md	V7	prose	write-authorization Validation names the pending and schema tests
 design/cryptography/keys.md	V8	prose	devices Validation names the rollback test in peering; D4 says where it is missing
-design/cryptography/keys.md	V9	merged	design/ai-weight-registry.md#K5
+design/cryptography/keys.md	V9	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
 design/cryptography/keys.md	W1	kept	design/cryptography/write-authorization.md#W1
 design/cryptography/keys.md	W10	kept	design/cryptography/write-authorization.md#W8
 design/cryptography/keys.md	W11	kept	design/cryptography/write-authorization.md#W7
@@ -1370,169 +1370,169 @@ design/export.md	Z6.3	merged	design/export.md#Z4
 design/export.md	Z6.4	merged	design/export.md#Z4
 design/export.md	Z7	kept	design/export.md#Z5
 design/export.md	Z8	merged	design/export.md#Z5
-design/federation.md	AA1	kept	design/federation-albums.md#A1
-design/federation.md	AA2	prose	federation-albums Design paragraph
-design/federation.md	AA3	prose	federation-albums Design paragraph: no shared object
-design/federation.md	AA4	kept	design/federation-albums.md#A4
-design/federation.md	AG1	prose	federation-albums opening and Design paragraphs
-design/federation.md	AG2	prose	federation-albums Design paragraph
-design/federation.md	AO1	kept	design/federation.md#H1
-design/federation.md	AO2	kept	design/federation.md#H2
-design/federation.md	AO3	merged	design/federation.md#H2
-design/federation.md	BI1	prose	federation-pull, Breadcrumb paragraph; local search belongs to the search page
-design/federation.md	BI2	kept	design/federation-pull.md#I1
-design/federation.md	BI3	kept	design/federation-pull.md#I3
-design/federation.md	CL1	kept	design/federation-pull.md#F5
-design/federation.md	EP1	kept	design/federation-pull.md#E1
-design/federation.md	EP10	merged	design/federation-pull.md#H3
-design/federation.md	EP11	merged	design/federation-pull.md#H3
-design/federation.md	EP12	kept	design/federation-pull.md#E4
-design/federation.md	EP13	merged	design/federation-pull.md#E4
-design/federation.md	EP14	merged	design/federation-pull.md#E5
-design/federation.md	EP15	merged	design/federation-pull.md#V1
-design/federation.md	EP16	merged	design/federation-pull.md#B2
-design/federation.md	EP2	code	the worker's tick, in pull.rs
-design/federation.md	EP3	merged	design/federation-pull.md#E1
-design/federation.md	EP4	kept	design/federation-pull.md#E2
-design/federation.md	EP5	merged	design/federation-pull.md#B4
-design/federation.md	EP6	kept	design/federation-pull.md#E3
-design/federation.md	EP7	merged	design/federation-pull.md#E2
-design/federation.md	EP8	merged	design/federation-pull.md#E3
-design/federation.md	EP9	kept	design/federation-pull.md#H3
-design/federation.md	FC1	kept	design/federation.md#C1
-design/federation.md	FC2	prose	Federation Capabilities paragraph: what the word means
-design/federation.md	FC3	prose	Threat paragraph: a transport control
-design/federation.md	KR1	prose	Server Identity paragraph
-design/federation.md	KR10	merged	design/federation.md#K1
-design/federation.md	KR11	code	operator command, in the self-hosting guide
-design/federation.md	KR12	kept	design/federation.md#K2
-design/federation.md	KR2	prose	Server Identity paragraph
-design/federation.md	KR3	prose	Server Identity paragraph
-design/federation.md	KR4	kept	design/federation.md#K4
-design/federation.md	KR5	merged	design/federation.md#K4
-design/federation.md	KR6	kept	design/federation.md#K3
-design/federation.md	KR7	merged	design/federation.md#K4
-design/federation.md	KR8	merged	design/federation.md#K4
-design/federation.md	KR9	merged	design/federation.md#K1
-design/federation.md	LV1	prose	federation-albums, leaving paragraph
-design/federation.md	LV2	prose	federation-albums Threat: no kick from the group
-design/federation.md	LV3	kept	design/federation-albums.md#M5
-design/federation.md	MH1	dropped	says which page owns moderation policy
-design/federation.md	MR1	kept	design/federation-albums.md#M1
-design/federation.md	MR2	merged	design/federation-albums.md#M1
-design/federation.md	MR3	kept	design/federation-albums.md#M2
-design/federation.md	MR4	kept	design/federation-albums.md#M3
-design/federation.md	MR5	kept	design/federation-albums.md#M4
-design/federation.md	PC1	prose	Per-Peer Compartmentalization paragraph
-design/federation.md	PC10	kept	design/federation-pull.md#B4
-design/federation.md	PC11	merged	design/federation-pull.md#B3
-design/federation.md	PC12	kept	design/federation-pull.md#B1
-design/federation.md	PC13	merged	design/federation-pull.md#B1
-design/federation.md	PC14	kept	design/federation-pull.md#B2
-design/federation.md	PC15	kept	design/federation-pull.md#E5
-design/federation.md	PC16	kept	design/federation.md#B2
-design/federation.md	PC17	merged	design/federation.md#B2
-design/federation.md	PC2	kept	design/federation.md#B1
-design/federation.md	PC3	prose	Per-Peer Compartmentalization paragraph links the numbers
-design/federation.md	PC4	merged	design/federation.md#B1
-design/federation.md	PC5	merged	design/federation.md#B1
-design/federation.md	PC6	merged	design/federation.md#B1
-design/federation.md	PC7	kept	design/federation-pull.md#B3
-design/federation.md	PC8	merged	design/federation-pull.md#B3
-design/federation.md	PC9	merged	design/federation-pull.md#B3
-design/federation.md	PH1	prose	federation-pull, Pull Hints paragraph
-design/federation.md	PH10	merged	design/federation-pull.md#H2
-design/federation.md	PH11	merged	design/federation-pull.md#H2
-design/federation.md	PH12	merged	design/federation-pull.md#H2
-design/federation.md	PH13	kept	design/federation-pull.md#H4
-design/federation.md	PH14	prose	federation-pull Threat: without hints an album is one interval behind
-design/federation.md	PH2	merged	design/federation.md#P2
-design/federation.md	PH3	kept	design/federation-pull.md#H1
-design/federation.md	PH4	merged	design/federation-pull.md#H1
-design/federation.md	PH5	code	HintClaim is embedded from source
-design/federation.md	PH6	kept	design/federation-pull.md#H2
-design/federation.md	PH7	code	nonce bounds in hints.rs
-design/federation.md	PH8	merged	design/federation-pull.md#H2
-design/federation.md	PH9	merged	design/federation-pull.md#H2
-design/federation.md	PL1	kept	design/federation.md#P1
-design/federation.md	PL2	merged	design/federation.md#P1
-design/federation.md	PL3	merged	design/federation.md#P2
-design/federation.md	PR1	prose	Design paragraph: no new data protocol
-design/federation.md	PR2	code	error conventions in the API reference
-design/federation.md	PR3	kept	design/federation.md#P2
-design/federation.md	PR4	kept	design/federation.md#P3
-design/federation.md	RC1	merged	design/federation.md#P3
-design/federation.md	RC2	merged	design/federation.md#P3
-design/federation.md	RC3	dropped	a permission to diff two servers, with no mechanism behind it
-design/federation.md	RS1	merged	design/federation.md#S1
-design/federation.md	RS10	prose	Threat: what a request signature does not cover
-design/federation.md	RS11	prose	Threat: what a request signature does not cover
-design/federation.md	RS2	prose	Request Signatures paragraph: both implementations pin one vector
-design/federation.md	RS3	kept	design/federation.md#C5
-design/federation.md	RS4	prose	Request Signatures paragraph on the header's members
-design/federation.md	RS5	merged	design/federation.md#S1
-design/federation.md	RS6	kept	design/federation.md#S2
-design/federation.md	RS7	kept	design/federation.md#S3
-design/federation.md	RS8	merged	design/federation.md#S3
-design/federation.md	RS9	kept	design/federation.md#S4
-design/federation.md	SC1	prose	Threat: a scope hides bytes and not identifiers
-design/federation.md	SC2	kept	design/federation.md#C4
-design/federation.md	SC3	prose	Threat: a scope hides bytes and not identifiers
-design/federation.md	SC4	merged	design/federation.md#C4
-design/federation.md	SF1	prose	federation-pull, Soft-Fail paragraph
-design/federation.md	SF2	kept	design/federation-pull.md#F1
-design/federation.md	SF3	merged	design/federation-pull.md#F1
-design/federation.md	SF4	kept	design/federation-pull.md#F2
-design/federation.md	SF5	merged	design/federation-pull.md#F2
-design/federation.md	SF6	kept	design/federation-pull.md#F3
-design/federation.md	SM1	kept	design/federation-pull.md#V6
-design/federation.md	SM2	kept	design/federation-pull.md#V7
-design/federation.md	SR1	merged	design/federation.md#H2
-design/federation.md	SR2	kept	design/federation-pull.md#V4
-design/federation.md	SR3	dropped	names the owner page of the chain rule
-design/federation.md	ST1	prose	Status paragraph: off by default, not part of v1's supported surface
-design/federation.md	ST2	prose	Status paragraph: not configured, and no start without an address
-design/federation.md	ST3	prose	Status paragraph
-design/federation.md	ST4	code	a fact of the generated API description
-design/federation.md	ST5	kept	design/federation.md#K1
-design/federation.md	ST6	dropped	a release condition; the unbuilt rules carry their planned marks instead
-design/federation.md	TC1	merged	design/federation.md#C1
-design/federation.md	TC2	merged	design/federation.md#C1
-design/federation.md	TL1	kept	design/federation.md#L1
-design/federation.md	TL10	kept	design/federation.md#L6
-design/federation.md	TL11	kept	design/federation.md#L7
-design/federation.md	TL12	kept	design/federation.md#C3
-design/federation.md	TL13	kept	design/federation.md#L4
-design/federation.md	TL14	merged	design/federation.md#L4
-design/federation.md	TL2	merged	design/federation.md#L1
-design/federation.md	TL3	kept	design/federation.md#L2
-design/federation.md	TL4	merged	design/federation.md#L2
-design/federation.md	TL5	kept	design/federation.md#S1
-design/federation.md	TL6	kept	design/federation.md#L3
-design/federation.md	TL7	merged	design/federation.md#L3
-design/federation.md	TL8	kept	design/federation.md#L5
-design/federation.md	TL9	merged	design/federation.md#L5
-design/federation.md	TM1	prose	Threat paragraph
-design/federation.md	TM2	prose	Threat paragraph
-design/federation.md	V1	prose	Validation names the claim mutation test
-design/federation.md	V10	prose	Validation says what pins today's behaviour; succession is K4
-design/federation.md	V11	prose	Validation names the E2E case
-design/federation.md	V2	prose	Validation names the signature vector tests
-design/federation.md	V3	prose	Validation names the staleness test
-design/federation.md	V4	prose	Validation names the revocation tests; the conformance suite covers the chain
-design/federation.md	V5	prose	federation-pull Validation names the screening tests
-design/federation.md	V6	prose	federation-pull Validation names the circuit tests
-design/federation.md	V7	prose	federation-pull Validation names the storage test
-design/federation.md	V8	prose	rate-limits Validation names the counter contract tests
-design/federation.md	V9	prose	federation-pull Validation names the eviction test
-design/federation.md	VB1	kept	design/federation-pull.md#V1
-design/federation.md	VB2	prose	federation-pull, Validation at the Boundary paragraph
-design/federation.md	VB3	kept	design/federation-pull.md#V2
-design/federation.md	VB4	merged	design/federation-pull.md#V2
-design/federation.md	VB5	kept	design/federation-pull.md#V3
-design/federation.md	VB6	merged	design/federation-pull.md#V2
-design/federation.md	VB7	merged	design/federation-pull.md#V1
-design/federation.md	VB8	prose	federation-pull Validation states the fuzz coverage
+design/federation/index.md	AA1	kept	design/federation/albums.md#A1
+design/federation/index.md	AA2	prose	federation/albums Design paragraph
+design/federation/index.md	AA3	prose	federation/albums Design paragraph: no shared object
+design/federation/index.md	AA4	kept	design/federation/albums.md#A4
+design/federation/index.md	AG1	prose	federation/albums opening and Design paragraphs
+design/federation/index.md	AG2	prose	federation/albums Design paragraph
+design/federation/index.md	AO1	kept	design/federation/index.md#H1
+design/federation/index.md	AO2	kept	design/federation/index.md#H2
+design/federation/index.md	AO3	merged	design/federation/index.md#H2
+design/federation/index.md	BI1	prose	federation/pull, Breadcrumb paragraph; local search belongs to the search page
+design/federation/index.md	BI2	kept	design/federation/pull.md#I1
+design/federation/index.md	BI3	kept	design/federation/pull.md#I3
+design/federation/index.md	CL1	kept	design/federation/pull.md#F5
+design/federation/index.md	EP1	kept	design/federation/pull.md#E1
+design/federation/index.md	EP10	merged	design/federation/pull.md#H3
+design/federation/index.md	EP11	merged	design/federation/pull.md#H3
+design/federation/index.md	EP12	kept	design/federation/pull.md#E4
+design/federation/index.md	EP13	merged	design/federation/pull.md#E4
+design/federation/index.md	EP14	merged	design/federation/pull.md#E5
+design/federation/index.md	EP15	merged	design/federation/pull.md#V1
+design/federation/index.md	EP16	merged	design/federation/pull.md#B2
+design/federation/index.md	EP2	code	the worker's tick, in pull.rs
+design/federation/index.md	EP3	merged	design/federation/pull.md#E1
+design/federation/index.md	EP4	kept	design/federation/pull.md#E2
+design/federation/index.md	EP5	merged	design/federation/pull.md#B4
+design/federation/index.md	EP6	kept	design/federation/pull.md#E3
+design/federation/index.md	EP7	merged	design/federation/pull.md#E2
+design/federation/index.md	EP8	merged	design/federation/pull.md#E3
+design/federation/index.md	EP9	kept	design/federation/pull.md#H3
+design/federation/index.md	FC1	kept	design/federation/index.md#C1
+design/federation/index.md	FC2	prose	Federation Capabilities paragraph: what the word means
+design/federation/index.md	FC3	prose	Threat paragraph: a transport control
+design/federation/index.md	KR1	prose	Server Identity paragraph
+design/federation/index.md	KR10	merged	design/federation/index.md#K1
+design/federation/index.md	KR11	code	operator command, in the self-hosting guide
+design/federation/index.md	KR12	kept	design/federation/index.md#K2
+design/federation/index.md	KR2	prose	Server Identity paragraph
+design/federation/index.md	KR3	prose	Server Identity paragraph
+design/federation/index.md	KR4	kept	design/federation/index.md#K4
+design/federation/index.md	KR5	merged	design/federation/index.md#K4
+design/federation/index.md	KR6	kept	design/federation/index.md#K3
+design/federation/index.md	KR7	merged	design/federation/index.md#K4
+design/federation/index.md	KR8	merged	design/federation/index.md#K4
+design/federation/index.md	KR9	merged	design/federation/index.md#K1
+design/federation/index.md	LV1	prose	federation/albums, leaving paragraph
+design/federation/index.md	LV2	prose	federation/albums Threat: no kick from the group
+design/federation/index.md	LV3	kept	design/federation/albums.md#M5
+design/federation/index.md	MH1	dropped	says which page owns moderation policy
+design/federation/index.md	MR1	kept	design/federation/albums.md#M1
+design/federation/index.md	MR2	merged	design/federation/albums.md#M1
+design/federation/index.md	MR3	kept	design/federation/albums.md#M2
+design/federation/index.md	MR4	kept	design/federation/albums.md#M3
+design/federation/index.md	MR5	kept	design/federation/albums.md#M4
+design/federation/index.md	PC1	prose	Per-Peer Compartmentalization paragraph
+design/federation/index.md	PC10	kept	design/federation/pull.md#B4
+design/federation/index.md	PC11	merged	design/federation/pull.md#B3
+design/federation/index.md	PC12	kept	design/federation/pull.md#B1
+design/federation/index.md	PC13	merged	design/federation/pull.md#B1
+design/federation/index.md	PC14	kept	design/federation/pull.md#B2
+design/federation/index.md	PC15	kept	design/federation/pull.md#E5
+design/federation/index.md	PC16	kept	design/federation/index.md#B2
+design/federation/index.md	PC17	merged	design/federation/index.md#B2
+design/federation/index.md	PC2	kept	design/federation/index.md#B1
+design/federation/index.md	PC3	prose	Per-Peer Compartmentalization paragraph links the numbers
+design/federation/index.md	PC4	merged	design/federation/index.md#B1
+design/federation/index.md	PC5	merged	design/federation/index.md#B1
+design/federation/index.md	PC6	merged	design/federation/index.md#B1
+design/federation/index.md	PC7	kept	design/federation/pull.md#B3
+design/federation/index.md	PC8	merged	design/federation/pull.md#B3
+design/federation/index.md	PC9	merged	design/federation/pull.md#B3
+design/federation/index.md	PH1	prose	federation/pull, Pull Hints paragraph
+design/federation/index.md	PH10	merged	design/federation/pull.md#H2
+design/federation/index.md	PH11	merged	design/federation/pull.md#H2
+design/federation/index.md	PH12	merged	design/federation/pull.md#H2
+design/federation/index.md	PH13	kept	design/federation/pull.md#H4
+design/federation/index.md	PH14	prose	federation/pull Threat: without hints an album is one interval behind
+design/federation/index.md	PH2	merged	design/federation/index.md#P2
+design/federation/index.md	PH3	kept	design/federation/pull.md#H1
+design/federation/index.md	PH4	merged	design/federation/pull.md#H1
+design/federation/index.md	PH5	code	HintClaim is embedded from source
+design/federation/index.md	PH6	kept	design/federation/pull.md#H2
+design/federation/index.md	PH7	code	nonce bounds in hints.rs
+design/federation/index.md	PH8	merged	design/federation/pull.md#H2
+design/federation/index.md	PH9	merged	design/federation/pull.md#H2
+design/federation/index.md	PL1	kept	design/federation/index.md#P1
+design/federation/index.md	PL2	merged	design/federation/index.md#P1
+design/federation/index.md	PL3	merged	design/federation/index.md#P2
+design/federation/index.md	PR1	prose	Design paragraph: no new data protocol
+design/federation/index.md	PR2	code	error conventions in the API reference
+design/federation/index.md	PR3	kept	design/federation/index.md#P2
+design/federation/index.md	PR4	kept	design/federation/index.md#P3
+design/federation/index.md	RC1	merged	design/federation/index.md#P3
+design/federation/index.md	RC2	merged	design/federation/index.md#P3
+design/federation/index.md	RC3	dropped	a permission to diff two servers, with no mechanism behind it
+design/federation/index.md	RS1	merged	design/federation/index.md#S1
+design/federation/index.md	RS10	prose	Threat: what a request signature does not cover
+design/federation/index.md	RS11	prose	Threat: what a request signature does not cover
+design/federation/index.md	RS2	prose	Request Signatures paragraph: both implementations pin one vector
+design/federation/index.md	RS3	kept	design/federation/index.md#C5
+design/federation/index.md	RS4	prose	Request Signatures paragraph on the header's members
+design/federation/index.md	RS5	merged	design/federation/index.md#S1
+design/federation/index.md	RS6	kept	design/federation/index.md#S2
+design/federation/index.md	RS7	kept	design/federation/index.md#S3
+design/federation/index.md	RS8	merged	design/federation/index.md#S3
+design/federation/index.md	RS9	kept	design/federation/index.md#S4
+design/federation/index.md	SC1	prose	Threat: a scope hides bytes and not identifiers
+design/federation/index.md	SC2	kept	design/federation/index.md#C4
+design/federation/index.md	SC3	prose	Threat: a scope hides bytes and not identifiers
+design/federation/index.md	SC4	merged	design/federation/index.md#C4
+design/federation/index.md	SF1	prose	federation/pull, Soft-Fail paragraph
+design/federation/index.md	SF2	kept	design/federation/pull.md#F1
+design/federation/index.md	SF3	merged	design/federation/pull.md#F1
+design/federation/index.md	SF4	kept	design/federation/pull.md#F2
+design/federation/index.md	SF5	merged	design/federation/pull.md#F2
+design/federation/index.md	SF6	kept	design/federation/pull.md#F3
+design/federation/index.md	SM1	kept	design/federation/pull.md#V6
+design/federation/index.md	SM2	kept	design/federation/pull.md#V7
+design/federation/index.md	SR1	merged	design/federation/index.md#H2
+design/federation/index.md	SR2	kept	design/federation/pull.md#V4
+design/federation/index.md	SR3	dropped	names the owner page of the chain rule
+design/federation/index.md	ST1	prose	Status paragraph: off by default, not part of v1's supported surface
+design/federation/index.md	ST2	prose	Status paragraph: not configured, and no start without an address
+design/federation/index.md	ST3	prose	Status paragraph
+design/federation/index.md	ST4	code	a fact of the generated API description
+design/federation/index.md	ST5	kept	design/federation/index.md#K1
+design/federation/index.md	ST6	dropped	a release condition; the unbuilt rules carry their planned marks instead
+design/federation/index.md	TC1	merged	design/federation/index.md#C1
+design/federation/index.md	TC2	merged	design/federation/index.md#C1
+design/federation/index.md	TL1	kept	design/federation/index.md#L1
+design/federation/index.md	TL10	kept	design/federation/index.md#L6
+design/federation/index.md	TL11	kept	design/federation/index.md#L7
+design/federation/index.md	TL12	kept	design/federation/index.md#C3
+design/federation/index.md	TL13	kept	design/federation/index.md#L4
+design/federation/index.md	TL14	merged	design/federation/index.md#L4
+design/federation/index.md	TL2	merged	design/federation/index.md#L1
+design/federation/index.md	TL3	kept	design/federation/index.md#L2
+design/federation/index.md	TL4	merged	design/federation/index.md#L2
+design/federation/index.md	TL5	kept	design/federation/index.md#S1
+design/federation/index.md	TL6	kept	design/federation/index.md#L3
+design/federation/index.md	TL7	merged	design/federation/index.md#L3
+design/federation/index.md	TL8	kept	design/federation/index.md#L5
+design/federation/index.md	TL9	merged	design/federation/index.md#L5
+design/federation/index.md	TM1	prose	Threat paragraph
+design/federation/index.md	TM2	prose	Threat paragraph
+design/federation/index.md	V1	prose	Validation names the claim mutation test
+design/federation/index.md	V10	prose	Validation says what pins today's behaviour; succession is K4
+design/federation/index.md	V11	prose	Validation names the E2E case
+design/federation/index.md	V2	prose	Validation names the signature vector tests
+design/federation/index.md	V3	prose	Validation names the staleness test
+design/federation/index.md	V4	prose	Validation names the revocation tests; the conformance suite covers the chain
+design/federation/index.md	V5	prose	federation/pull Validation names the screening tests
+design/federation/index.md	V6	prose	federation/pull Validation names the circuit tests
+design/federation/index.md	V7	prose	federation/pull Validation names the storage test
+design/federation/index.md	V8	prose	rate-limits Validation names the counter contract tests
+design/federation/index.md	V9	prose	federation/pull Validation names the eviction test
+design/federation/index.md	VB1	kept	design/federation/pull.md#V1
+design/federation/index.md	VB2	prose	federation/pull, Validation at the Boundary paragraph
+design/federation/index.md	VB3	kept	design/federation/pull.md#V2
+design/federation/index.md	VB4	merged	design/federation/pull.md#V2
+design/federation/index.md	VB5	kept	design/federation/pull.md#V3
+design/federation/index.md	VB6	merged	design/federation/pull.md#V2
+design/federation/index.md	VB7	merged	design/federation/pull.md#V1
+design/federation/index.md	VB8	prose	federation/pull Validation states the fuzz coverage
 design/filesystem/client.md	C1	merged	design/filesystem/client.md#C3
 design/filesystem/client.md	C1.1	merged	design/filesystem/client.md#C2
 design/filesystem/client.md	C1.2	merged	design/filesystem/client.md#C2
@@ -2264,7 +2264,7 @@ design/moderation.md	V4	prose	Validation names the hold tests
 design/moderation.md	V5	prose	Validation names the hold tests; share links and the listing are planned
 design/moderation.md	V6	prose	Validation says planned rules are untested
 design/moderation.md	V7	prose	Validation says planned rules are untested
-design/moderation.md	W1	kept	design/federation-pull.md#V6
+design/moderation.md	W1	kept	design/federation/pull.md#V6
 design/moderation.md	W2	dropped	promises a trust policy that no text or code defines
 design/networking.md	AD1	prose	networking-admission, Admission paragraph
 design/networking.md	AD10	kept	design/networking-admission.md#A4
@@ -2431,17 +2431,17 @@ design/organization.md	G1	prose	Opening and Failure it answers state metadata on
 design/organization.md	G2	kept	design/organization/deletion.md#T1
 design/organization.md	H1	kept	design/organization.md#H1
 design/organization.md	H2	kept	design/organization.md#H2
-design/organization.md	I1	kept	design/organization.md#I1
-design/organization.md	I10	merged	design/organization.md#I4
-design/organization.md	I11	merged	design/organization.md#I4
-design/organization.md	I2	merged	design/organization.md#I1
-design/organization.md	I3	merged	design/organization.md#I1
-design/organization.md	I4	kept	design/organization.md#I2
-design/organization.md	I5	merged	design/organization.md#I2
-design/organization.md	I6	merged	design/organization.md#I2
-design/organization.md	I7	kept	design/organization.md#I3
-design/organization.md	I8	merged	design/organization.md#I3
-design/organization.md	I9	kept	design/organization.md#I4
+design/organization.md	I1	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I10	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I11	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I2	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I3	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I4	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I5	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I6	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I7	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I8	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I9	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
 design/organization.md	L1	kept	design/organization.md#L2
 design/organization.md	L10	merged	design/organization.md#L6
 design/organization.md	L11	prose	Labels paragraph states plaintext at rest; filesystem/client owns it
@@ -3806,3 +3806,42 @@ design/web-upload.md	V6	merged	design/web-upload.md#A6
 design/web-upload.md	V7	prose	Validation says no test crosses browser and server; W2 and W4 are planned
 design/web-upload.md	V8	prose	Validation names the canonical-form test; the memory bound is A2
 design/web-upload.md	W1	prose	Why Adopt-in-Place paragraph
+design/ai-weight-registry.md	F1	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	F2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	F3	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	F4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K1	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K3	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K5	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K7	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	K8	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	R1	merged	design/ai.md#L1
+design/ai-weight-registry.md	R2	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	R3	merged	design/ai.md#L3
+design/ai-weight-registry.md	R4	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/ai-weight-registry.md	R5	merged	design/ai.md#L2
+design/ai-weight-registry.md	R6	dropped	the project-signed weight registry was dropped; each build pins Ocelia releases (ADR-0047)
+design/library/lifecycle/search-quality.md	G1	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	G2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	G3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	M1	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	M2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	M3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P1	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P2	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P3	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/library/lifecycle/search-quality.md	P4	dropped	moved to Ocelia's search-quality harness (ADR-0047)
+design/protocol/transfer/image-latency.md	K1	dropped	a signed root over every chunk replaces signed cuts (#1693)
+design/protocol/transfer/image-latency.md	K2	merged	design/protocol/transfer/image-latency.md#D1
+design/protocol/transfer/image-latency.md	K3	merged	design/protocol/transfer/image-latency.md#D2
+design/protocol/transfer/image-latency.md	K4	merged	design/core/crypto/payloads.md#L6
+design/protocol/transfer/image-latency.md	K5	dropped	with a signed chunk root a verified chunk may be drawn wherever a decoder can start (#1693)
+design/protocol/transfer/image-latency.md	K6	merged	design/protocol/transfer/image-latency.md#D3
+design/core/crypto/payloads.md	A4	merged	design/core/crypto/payloads.md#L1
+design/organization.md	I1	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I2	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I3	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I4	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)

@@ -75,7 +75,7 @@ The recovery secret is never persisted. Until the user types it back, nobody is 
 
 U1. While unconfirmed, a resumed setup generates a new recovery secret and key, republishes the directory under the identity key and stores a new escrow. The server accepts that at once, without the 7-day lock.
 
-U2. Confirmation is one-way. From then on every change of recovery key or escrow follows the time lock ([](/design/cryptography/keys/#identity-rotation)).
+U2. Confirmation is one-way. From then on every change of recovery key or escrow follows the rule of [](/design/cryptography/keys/#z4): at once when the current recovery key signs it, after the time lock otherwise.
 
 U3. Lock-free replacement ends 7 days after the first publish. After that the server applies the lock anyway and the client keeps prompting, so an abandoned setup does not stay open.
 
@@ -111,7 +111,7 @@ sequenceDiagram
 
 :::rules[Finding each other]{complete}
 
-C1 (planned #1582). Issuing a code requires a fresh credential ([](/design/authorization/#f1)). A session token alone does not suffice. The initiating client also asks for local authorization.
+C1. Issuing a code requires a fresh credential ([](/design/authorization/#f1)). A session token alone does not suffice.
 
 C2. A code is single-use, expires after 10 minutes and has two spellings that burn together: a QR form with 122 random bits, and an 8-digit fallback that a person can type. An expired code is indistinguishable from one that never existed.
 
@@ -124,6 +124,8 @@ C5 (planned #1542). Redemption is charged per source before the shared bucket, a
 C6. The relay stores opaque payloads up to a fixed size, delivers each once, in order and only in its direction, and closes with the ceremony's window or when A says so. Anyone who holds the channel handle may post. The integrity of the ceremony never rests on the code or on the relay.
 
 C7 (planned #1542). A mailbox holds at most 16 payloads, so a leaked handle cannot fill the server's storage.
+
+C8 (planned #1582). The client that asks for a code first asks for local authorization on that device.
 
 :::
 
