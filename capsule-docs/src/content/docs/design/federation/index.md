@@ -208,4 +208,4 @@ Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reaso
 
 ## Gaps
 
-[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), and the standalone protocol specification <!-- epic issue number -->.
+[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439),, and the standalone protocol specification [#1691](https://github.com/Capsulsaurus/Capsule/issues/1691).
