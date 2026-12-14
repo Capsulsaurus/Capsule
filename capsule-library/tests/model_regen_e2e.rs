@@ -148,7 +148,7 @@ fn e2e_case_10_model_regen_after_version_bump() {
     for (_, id) in &assets {
         assert_eq!(
             provenance_of(&ws, *id),
-            (ModelId::from("mobileclip-b"), v1.clone()),
+            (ModelId::from("ocelia-dev"), v1.clone()),
             "an embedding must record which model version produced it"
         );
     }
@@ -158,7 +158,7 @@ fn e2e_case_10_model_regen_after_version_bump() {
 
     // ── The swap: bump the canonical model version to N+1. ────────────────────────────────────
     let mut reg_v2 = Registry::canonical();
-    assert_eq!(reg_v2.bump_version(TASK).unwrap(), ModelVersion::from("2"));
+    assert_eq!(reg_v2.bump_version().unwrap(), ModelVersion::from("2"));
     let runner_v2 = FixtureRunner::with_registry(DEVICE, reg_v2.clone());
 
     // Invalidation is exactly "the recorded tuple no longer matches the canonical row": every
@@ -209,7 +209,7 @@ fn e2e_case_10_model_regen_after_version_bump() {
     for (_, id) in &assets {
         assert_eq!(
             provenance_of(&ws, *id),
-            (ModelId::from("mobileclip-b"), ModelVersion::from("2"))
+            (ModelId::from("ocelia-dev"), ModelVersion::from("2"))
         );
     }
     assert_eq!(ws.db().embedding_count(TASK).unwrap(), 3);
@@ -271,7 +271,7 @@ fn e2e_case_10_regeneration_is_resumable_and_serves_partial_progress() {
     index_all(&ws, &runner_v1, &reg_v1, &assets, &partition);
 
     let mut reg_v2 = Registry::canonical();
-    reg_v2.bump_version(TASK);
+    reg_v2.bump_version();
     let runner_v2 = FixtureRunner::with_registry(DEVICE, reg_v2.clone());
     let embedder = RunnerEmbedder::new(&ws, &runner_v2, &partition);
 
@@ -351,7 +351,7 @@ fn e2e_case_10_stale_ai_tags_are_excluded_until_regenerated() {
 
     // The bump supersedes the suggestion's model version: it is no longer current.
     let mut reg_v2 = Registry::canonical();
-    reg_v2.bump_version(TASK);
+    reg_v2.bump_version();
     let runner_v2 = FixtureRunner::with_registry(DEVICE, reg_v2.clone());
     assert!(
         ws.current_ai_tags(&reg_v2, &beach).unwrap().is_empty(),

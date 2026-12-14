@@ -7,8 +7,8 @@ const PLATFORM: &str = "cpu-reference";
 /// `db` must not depend on `ml`, so its tests reach the index through the
 /// [`EmbeddingProvenance`] seam with a local fake rather than the real `ml::Registry` — which
 /// is exercised against this same index end-to-end in `ml::regen` and `ml::orchestrator`. The
-/// fake keeps the real inventory's *shape* (two embedding slots, two detection slots) at a
-/// small dimension.
+/// fake keeps the real inventory's *shape* (one lineage whose heads are two embedding tasks and
+/// one detection task) at a small dimension.
 #[derive(Debug, Clone)]
 struct FakeInventory {
     rows: Vec<FakeRow>,
@@ -25,6 +25,13 @@ struct FakeRow {
 
 const FAKE_DIM: EmbeddingDim = EmbeddingDim(8);
 
+/// The fake's one lineage — every head shares it, as with the real inventory.
+const LINEAGE: &str = "lineage-a";
+
+fn lineage() -> ModelId {
+    ModelId::from(LINEAGE)
+}
+
 impl FakeInventory {
     fn canonical() -> Self {
         let embedding = Some((FAKE_DIM, DistanceMetric::Cosine));
@@ -36,10 +43,9 @@ impl FakeInventory {
         };
         Self {
             rows: vec![
-                row(TaskKind::SemanticSearch, "mobileclip-b", embedding),
-                row(TaskKind::FaceRecognition, "adaface", embedding),
-                row(TaskKind::ObjectDetection, "yolov10", None),
-                row(TaskKind::FaceDetection, "scrfd", None),
+                row(TaskKind::SemanticSearch, LINEAGE, embedding),
+                row(TaskKind::FaceRecognition, LINEAGE, embedding),
+                row(TaskKind::FaceDetection, LINEAGE, None),
             ],
         }
     }
@@ -48,9 +54,18 @@ impl FakeInventory {
         self.rows.iter().find(|r| r.task == task)
     }
 
-    fn set_canonical_version(&mut self, task: TaskKind, version: ModelVersion) {
-        if let Some(row) = self.rows.iter_mut().find(|r| r.task == task) {
-            row.canonical_version = version;
+    /// Pin the lineage at `version` — every head moves together, as with the real registry.
+    fn set_canonical_version(&mut self, version: ModelVersion) {
+        for row in &mut self.rows {
+            row.canonical_version = version.clone();
+        }
+    }
+
+    /// Swap every head to another lineage (a new engine release), at version `1`.
+    fn set_lineage(&mut self, model_id: &str) {
+        for row in &mut self.rows {
+            row.model_id = ModelId::from(model_id);
+            row.canonical_version = ModelVersion::from("1");
         }
     }
 
@@ -81,8 +96,9 @@ impl EmbeddingProvenance for FakeInventory {
         self.row(task)?.spec
     }
 
-    fn canonical_version(&self, task: TaskKind) -> Option<ModelVersion> {
-        self.row(task).map(|r| r.canonical_version.clone())
+    fn canonical_model(&self, task: TaskKind) -> Option<(ModelId, ModelVersion)> {
+        self.row(task)
+            .map(|r| (r.model_id.clone(), r.canonical_version.clone()))
     }
 }
 
@@ -127,7 +143,7 @@ fn ins(
         EmbeddingInsert {
             asset_id: asset,
             task: sem(),
-            model_id: &ModelId::from("mobileclip-b"),
+            model_id: &lineage(),
             model_version: &ModelVersion::from(version),
             platform,
             vector,
@@ -162,7 +178,7 @@ fn insert_refuses_unknown_model() {
             EmbeddingInsert {
                 asset_id: "a",
                 task: sem(),
-                model_id: &ModelId::from("siglip-tiny"),
+                model_id: &ModelId::from("not-a-real-model"),
                 model_version: &ModelVersion::from("1"),
                 platform: PLATFORM,
                 vector: &unit(0, dim),
@@ -221,7 +237,7 @@ fn provenance_tuple_is_preserved() {
     let recs = db.embeddings_for("a").unwrap();
     assert_eq!(recs.len(), 1);
     assert_eq!(recs[0].task, sem());
-    assert_eq!(recs[0].model_id, ModelId::from("mobileclip-b"));
+    assert_eq!(recs[0].model_id, lineage());
     assert_eq!(recs[0].model_version, ModelVersion::from("1"));
     assert_eq!(recs[0].platform, PLATFORM);
 }
@@ -246,7 +262,7 @@ fn version_bump_flags_stale_excludes_from_queries_and_regenerates_per_asset() {
     );
 
     // Swap the model: bump the canonical version. The v1 embedding is now stale.
-    reg.set_canonical_version(sem(), ModelVersion::from("2"));
+    reg.set_canonical_version(ModelVersion::from("2"));
     assert_eq!(
         db.stale_embedding_assets(&reg, sem(), PLATFORM).unwrap(),
         vec!["a".to_string()]
@@ -333,7 +349,7 @@ fn a_partition_table_is_created_by_the_writer_that_declares_its_shape() {
     // Opening the DB cannot know a vec0 column width — that is the model's property, and this
     // layer has no model inventory. So `open` creates no partition table…
     let db = db();
-    let table = vec_table(sem());
+    let table = vec_table(sem(), &lineage());
     assert!(
         !table_exists(&db, &table),
         "open must not guess a vector-table shape"
@@ -361,7 +377,10 @@ fn a_query_against_a_never_written_task_creates_its_table_and_returns_nothing() 
         .knn(&reg, TaskKind::FaceRecognition, &unit(0, dim), 5, PLATFORM)
         .unwrap();
     assert!(hits.is_empty());
-    assert!(table_exists(&db, &vec_table(TaskKind::FaceRecognition)));
+    assert!(table_exists(
+        &db,
+        &vec_table(TaskKind::FaceRecognition, &lineage())
+    ));
 }
 
 #[test]
@@ -376,13 +395,182 @@ fn create_vector_tables_materializes_the_whole_schema_up_front() {
         .collect();
     assert_eq!(specs.len(), 2);
     db.create_vector_tables(&specs).unwrap();
-    assert!(table_exists(&db, &vec_table(TaskKind::SemanticSearch)));
-    assert!(table_exists(&db, &vec_table(TaskKind::FaceRecognition)));
-    assert!(reg.vector_table(TaskKind::ObjectDetection).is_none());
-    assert!(!table_exists(&db, &vec_table(TaskKind::ObjectDetection)));
+    assert!(table_exists(
+        &db,
+        &vec_table(TaskKind::SemanticSearch, &lineage())
+    ));
+    assert!(table_exists(
+        &db,
+        &vec_table(TaskKind::FaceRecognition, &lineage())
+    ));
+    assert!(reg.vector_table(TaskKind::FaceDetection).is_none());
+    assert!(!table_exists(
+        &db,
+        &vec_table(TaskKind::FaceDetection, &lineage())
+    ));
     // Idempotent: calling again neither fails nor drops the stored vectors.
     let dim = reg.dim_for(sem()).unwrap().get();
     ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
     db.create_vector_tables(&specs).unwrap();
     assert_eq!(db.embedding_count(sem()).unwrap(), 1);
+}
+
+// ── Tables are keyed by (task, model): heads share a lineage, lineages may change ──────────
+
+/// Rows stored in `table`, the `vec0` count (not the companion table's).
+fn vec_rows(db: &DatabaseDriver, table: &str) -> i64 {
+    db.conn
+        .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn table_names_are_keyed_by_task_and_escaped_model() {
+    assert_eq!(
+        vec_table(TaskKind::SemanticSearch, &ModelId::from("ocelia-dev")),
+        "embeddings_vec_semantic_search__ocelia_2ddev"
+    );
+    // Two heads of one lineage get two tables.
+    assert_ne!(
+        vec_table(TaskKind::SemanticSearch, &lineage()),
+        vec_table(TaskKind::FaceRecognition, &lineage())
+    );
+    // The escaping is injective: ids that a naive `-`→`_` or case-fold would merge stay apart.
+    let names: std::collections::BTreeSet<String> = ["a-b", "a_b", "A-b", "a_2db", "ab"]
+        .into_iter()
+        .map(|id| vec_table(sem(), &ModelId::from(id)))
+        .collect();
+    assert_eq!(names.len(), 5, "escaped model ids collided: {names:?}");
+    // Only identifier-safe characters reach SQL.
+    let hostile = vec_table(sem(), &ModelId::from("x; DROP TABLE assets; --"));
+    assert!(
+        hostile
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'),
+        "{hostile}"
+    );
+}
+
+#[test]
+fn two_heads_of_one_lineage_do_not_share_a_table_or_a_ranking() {
+    let db = db();
+    let reg = FakeInventory::canonical();
+    let dim = FAKE_DIM.get();
+    // The same asset, same lineage, same version, same direction — on two heads.
+    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
+    db.insert_embedding(
+        &reg,
+        EmbeddingInsert {
+            asset_id: "b",
+            task: TaskKind::FaceRecognition,
+            model_id: &lineage(),
+            model_version: &ModelVersion::from("1"),
+            platform: PLATFORM,
+            vector: &unit(0, dim),
+        },
+    )
+    .unwrap();
+    assert_eq!(vec_rows(&db, &vec_table(sem(), &lineage())), 1);
+    assert_eq!(
+        vec_rows(&db, &vec_table(TaskKind::FaceRecognition, &lineage())),
+        1
+    );
+    // Each head's query sees only its own space.
+    let sem_hits = db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM).unwrap();
+    assert_eq!(
+        sem_hits
+            .iter()
+            .map(|h| h.asset_id.as_str())
+            .collect::<Vec<_>>(),
+        ["a"]
+    );
+    let face_hits = db
+        .knn(&reg, TaskKind::FaceRecognition, &unit(0, dim), 5, PLATFORM)
+        .unwrap();
+    assert_eq!(
+        face_hits
+            .iter()
+            .map(|h| h.asset_id.as_str())
+            .collect::<Vec<_>>(),
+        ["b"]
+    );
+}
+
+#[test]
+fn a_lineage_swap_flags_stale_excludes_from_queries_and_regenerates_into_the_new_table() {
+    let db = db();
+    let mut reg = FakeInventory::canonical();
+    let dim = FAKE_DIM.get();
+    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
+
+    // A new lineage at the *same* version string: comparing across it would be comparing two
+    // vector spaces, so the old vector must be stale and invisible.
+    reg.set_lineage("lineage-b");
+    let new = ModelId::from("lineage-b");
+    assert_eq!(
+        db.stale_embedding_assets(&reg, sem(), PLATFORM).unwrap(),
+        vec!["a".to_string()]
+    );
+    assert!(
+        db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM)
+            .unwrap()
+            .is_empty(),
+        "a retired lineage's vector must not answer a query"
+    );
+
+    // Regeneration under the new lineage replaces the vector across tables.
+    db.insert_embedding(
+        &reg,
+        EmbeddingInsert {
+            asset_id: "a",
+            task: sem(),
+            model_id: &new,
+            model_version: &ModelVersion::from("1"),
+            platform: PLATFORM,
+            vector: &unit(0, dim),
+        },
+    )
+    .unwrap();
+    assert_eq!(vec_rows(&db, &vec_table(sem(), &lineage())), 0);
+    assert_eq!(vec_rows(&db, &vec_table(sem(), &new)), 1);
+    assert!(
+        db.stale_embedding_assets(&reg, sem(), PLATFORM)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(db.embeddings_for("a").unwrap()[0].model_id, new);
+    assert_eq!(
+        db.knn(&reg, sem(), &unit(0, dim), 5, PLATFORM).unwrap()[0].asset_id,
+        "a"
+    );
+}
+
+#[test]
+fn delete_reaches_every_head_and_tolerates_a_dropped_table() {
+    let db = db();
+    let reg = FakeInventory::canonical();
+    let dim = FAKE_DIM.get();
+    ins(&db, &reg, "a", "1", PLATFORM, &unit(0, dim)).unwrap();
+    db.insert_embedding(
+        &reg,
+        EmbeddingInsert {
+            asset_id: "a",
+            task: TaskKind::FaceRecognition,
+            model_id: &lineage(),
+            model_version: &ModelVersion::from("1"),
+            platform: PLATFORM,
+            vector: &unit(1, dim),
+        },
+    )
+    .unwrap();
+    // The face table is derived state and may be gone (dropped by a migration, say).
+    db.conn
+        .execute_batch(&format!(
+            "DROP TABLE {}",
+            vec_table(TaskKind::FaceRecognition, &lineage())
+        ))
+        .unwrap();
+    db.delete_embeddings_for("a").unwrap();
+    assert!(db.embeddings_for("a").unwrap().is_empty());
+    assert_eq!(vec_rows(&db, &vec_table(sem(), &lineage())), 0);
 }

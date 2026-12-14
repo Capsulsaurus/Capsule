@@ -1,8 +1,8 @@
 //! Version-bump regeneration — the background work-loop that rebuilds stale embeddings (SSoT:
 //! [AI/ML — Embedding Provenance]).
 //!
-//! A model swap [increments](crate::ml::Registry::bump_version) a task's canonical `model_version`;
-//! every embedding stored at the prior version is left **stale-flagged** and excluded from queries
+//! Pinning a new engine release [increments](crate::ml::Registry::bump_version) the lineage's
+//! canonical `model_version` for every head at once; every embedding stored at the prior version is left **stale-flagged** and excluded from queries
 //! ([`stale_embedding_assets`](crate::ml::VectorIndex::stale_embedding_assets) is the resulting
 //! work-list). This module walks that list and re-embeds each asset at the new canonical version,
 //! **replacing** the old vector per-asset — never a global truncate-and-rebuild — so

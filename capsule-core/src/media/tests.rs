@@ -4140,7 +4140,7 @@ fn the_closed_format_set_round_trips_and_admits_nothing_else() {
         "IMAGE/WEBP",
         "original ",
         "",
-        "embedding/mobileclip-b",
+        "embedding/ocelia-dev/semantic-search",
     ] {
         assert!(
             !DerivativeFormat::is_recognized(rejected),
@@ -4173,8 +4173,8 @@ fn the_generated_tiers_follow_the_linked_codecs() {
 }
 
 /// A signed still-role manifest whose `format` is outside the closed set is rejected at
-/// verification, and an embedding-role manifest — which writes `embedding/{model_id}` into the
-/// same field — is not caught in the crossfire.
+/// verification, and an embedding-role manifest — which writes `embedding/{model_id}/{task}` into
+/// the same field — is not caught in the crossfire.
 #[test]
 fn verification_rejects_an_unrecognised_still_format() {
     let (device, write_tier) = signers();
@@ -4215,7 +4215,10 @@ fn verification_rejects_an_unrecognised_still_format() {
         "an unrecognised still format is a structural rejection"
     );
     assert_eq!(
-        verify_still_format(&sign(DerivativeRole::Embedding, "embedding/mobileclip-b")),
+        verify_still_format(&sign(
+            DerivativeRole::Embedding,
+            "embedding/ocelia-dev/semantic-search"
+        )),
         Ok(None),
         "the embedding-role grammar is not this set's business"
     );

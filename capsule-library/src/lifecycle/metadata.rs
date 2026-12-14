@@ -338,10 +338,11 @@ impl Workspace {
         })
     }
 
-    /// The asset's AI tags that are **current** under `registry` — their `(model_id,
-    /// model_version)` is the canonical pair for the model's task. Stale suggestions (a superseded
-    /// model version) are excluded until regenerated, mirroring the vector-index stale rule; the
-    /// sidecar retains every AI tag regardless (it is the source of truth).
+    /// The asset's AI tags that are **current** under `registry` — their `model_id` is a known
+    /// lineage and their `model_version` is that lineage's canonical version (every head of a
+    /// lineage shares one version, so a tag needs no task). Stale suggestions (a superseded
+    /// version or a retired lineage) are excluded until regenerated, mirroring the vector-index
+    /// stale rule; the sidecar retains every AI tag regardless (it is the source of truth).
     pub fn current_ai_tags(&self, registry: &Registry, asset_id: &Uuid) -> Result<Vec<AiTag>> {
         let sidecar = &self
             .assets
@@ -354,8 +355,8 @@ impl Workspace {
             .into_iter()
             .filter(|t| {
                 registry
-                    .row_for_id(&ModelId::from(t.model_id.as_str()))
-                    .is_some_and(|row| row.canonical_version.as_str() == t.model_version)
+                    .version_of(&ModelId::from(t.model_id.as_str()))
+                    .is_some_and(|v| v.as_str() == t.model_version)
             })
             .collect())
     }

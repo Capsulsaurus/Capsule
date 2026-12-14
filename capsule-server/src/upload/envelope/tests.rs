@@ -428,7 +428,7 @@ fn a_derivative_manifest_is_opaque_and_fits_the_feed() {
 
 #[test]
 fn an_embedding_derivative_is_outside_the_still_set_not_a_violation_of_it() {
-    let unknown = "embedding/mobileclip-b";
+    let unknown = "embedding/ocelia-dev/semantic-search";
     let policy = policy_admitting(unknown);
     let envelope = derivative_envelope("embedding", unknown);
     let mut view = declared(&envelope, BlobRole::Derivative);

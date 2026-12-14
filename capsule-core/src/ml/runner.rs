@@ -2,8 +2,9 @@
 //! [`FixtureRunner`] for tests (SSoT: [AI/ML Integrations]).
 //!
 //! Real per-platform runners (ONNX Runtime / CoreML / NNAPI) implement this trait behind the
-//! **default-off, weight-fetching `inference` feature** (the real CLIP runner is a feature-gated
-//! follow-up — it downloads weights at runtime, so it is never part of the default gate). Until
+//! **default-off, weight-fetching `inference` feature** (the real runner over the pinned engine
+//! release is a feature-gated follow-up — it downloads weights at runtime, so it is never part of
+//! the default gate). Until
 //! then [`FixtureRunner`] stands in — exactly as
 //! [`ReferenceAuthority`](crate::crypto::authority::ReferenceAuthority) stands in for live MLS
 //! behind [`AlbumAuthority`](crate::crypto::authority::AlbumAuthority). The fixture maps an input's
@@ -13,9 +14,9 @@
 //! The runner works over **decoded pixels** conceptually (a real runner decodes + resizes the
 //! frame bytes and runs the model); the fixture hashes the bytes. Two embedding tasks produce
 //! stored vectors ([`SemanticSearch`](TaskKind::SemanticSearch),
-//! [`FaceRecognition`](TaskKind::FaceRecognition)); the two detection tasks
-//! ([`ObjectDetection`](TaskKind::ObjectDetection), [`FaceDetection`](TaskKind::FaceDetection))
-//! produce boxes/landmarks that feed downstream stages.
+//! [`FaceRecognition`](TaskKind::FaceRecognition)); the detection head
+//! ([`FaceDetection`](TaskKind::FaceDetection)) produces boxes/landmarks that feed downstream
+//! stages.
 //!
 //! [AI/ML Integrations]: https://docs/design/ai/
 
@@ -99,8 +100,7 @@ pub trait ModelRunner {
     /// tagging that reuses the semantic embedder.
     fn embed_text(&self, texts: &[&str]) -> Result<Vec<Embedding>, RunnerError>;
 
-    /// Detect objects / faces for a detection task (`ObjectDetection`, `FaceDetection`). One list
-    /// per frame, in order.
+    /// Detect faces for the detection head (`FaceDetection`). One list per frame, in order.
     fn detect(
         &self,
         task: TaskKind,
@@ -186,14 +186,20 @@ impl FixtureRunner {
             .ok_or(RunnerError::Unsupported(task))
     }
 
-    /// The digest-domain tag for `task`'s canonical pair — what makes the fixture's output
-    /// version-sensitive (see [`deterministic_embedding`]).
+    /// The digest-domain tag for `task`'s canonical head — what makes the fixture's output
+    /// version-sensitive (see [`deterministic_embedding`]). The task is part of the tag because
+    /// two heads of one lineage embed into two distinct spaces.
     fn model_tag(&self, task: TaskKind) -> Result<String, RunnerError> {
         let row = self
             .registry
             .canonical_for(task)
             .ok_or(RunnerError::Unsupported(task))?;
-        Ok(format!("{}@{}", row.model_id, row.canonical_version))
+        Ok(format!(
+            "{}/{}@{}",
+            row.model_id,
+            task.wire_name(),
+            row.canonical_version
+        ))
     }
 }
 
@@ -238,7 +244,7 @@ impl ModelRunner for FixtureRunner {
         frames: &[Frame<'_>],
     ) -> Result<Vec<Vec<Detection>>, RunnerError> {
         match task {
-            TaskKind::ObjectDetection | TaskKind::FaceDetection => {
+            TaskKind::FaceDetection => {
                 // The fixture has no real detector; it reports no detections deterministically.
                 Ok(frames.iter().map(|_| Vec::new()).collect())
             }

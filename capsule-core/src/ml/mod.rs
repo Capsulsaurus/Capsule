@@ -3,7 +3,8 @@
 //! This module owns the *structure* the AI design fixes — independent of which model actually
 //! runs:
 //!
-//! - the `registry` — the **canonical model inventory** (one v1-committed row per task) and the
+//! - the `registry` — the **canonical model inventory** (one row per task, each a head of the one
+//!   pinned engine lineage) and the
 //!   **embedding-provenance invariant** (every embedding carries `(model_id, model_version)`;
 //!   the [vector index](crate::ml::EmbeddingInsert) refuses inserts from **unknown** models, while a
 //!   *superseded-but-known* version is admitted as a stale-flagged row and excluded from
@@ -21,10 +22,10 @@
 //!
 //! - the `runner` seam — the [`ModelRunner`] trait every consumer routes
 //!   per-task inference over decoded pixels through, and the deterministic
-//!   [`FixtureRunner`] double. Real per-platform runners (ONNX/CoreML/NNAPI,
-//!   the CLIP runner) ride the **default-off, weight-fetching `inference` feature** — a follow-up,
+//!   [`FixtureRunner`] double. The real runner (the pinned engine release on ONNX/CoreML/NNAPI)
+//!   rides the **default-off, weight-fetching `inference` feature** — a follow-up,
 //!   never part of the default gate;
-//! - the `orchestrator` — the deterministic execution path for the v1-committed slots: run the
+//! - the `orchestrator` — the deterministic execution path for the engine's heads: run the
 //!   canonical model over an asset, land semantic + face vectors in the right `vec0` partition
 //!   ([platform-partition fallback](orchestrator::resolve_partition)), and write zero-shot
 //!   [AI tags](orchestrator::auto_tag) into `tags_ai` as a signed metadata update through the
@@ -62,7 +63,7 @@ pub use regen::{
     regenerate_stale,
 };
 pub use registry::{
-    DistanceMetric, EmbeddingDim, ModelId, ModelRow, ModelVersion, Registry, RegistryError,
-    TaskKind, TaskOutput,
+    DistanceMetric, EmbeddingDim, FIXTURE_LINEAGE, ModelId, ModelRow, ModelVersion, Registry,
+    RegistryError, TaskKind, TaskOutput,
 };
 pub use runner::{BBox, Detection, Embedding, FixtureRunner, Frame, ModelRunner, RunnerError};

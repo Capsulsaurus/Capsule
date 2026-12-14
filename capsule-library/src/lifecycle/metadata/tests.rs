@@ -34,7 +34,7 @@ fn ai_tags_land_in_the_signed_sidecar_and_stay_namespace_separate() {
 
     let ai = |tag: &str, ver: &str| AiTag {
         tag: tag.to_string(),
-        model_id: "mobileclip-b".to_string(),
+        model_id: "ocelia-dev".to_string(),
         model_version: ver.to_string(),
     };
 
@@ -107,13 +107,13 @@ fn current_ai_tags_excludes_a_superseded_model_version() {
 
     let tag = |ver: &str| AiTag {
         tag: format!("t{ver}"),
-        model_id: "mobileclip-b".to_string(),
+        model_id: "ocelia-dev".to_string(),
         model_version: ver.to_string(),
     };
     // One current-version suggestion ("1") and one at a superseded version ("0").
     ws.add_ai_tags(&id, vec![tag("1"), tag("0")]).unwrap();
 
-    let reg = Registry::canonical(); // canonical mobileclip-b version is "1"
+    let reg = Registry::canonical(); // canonical ocelia-dev version is "1"
     let current: Vec<String> = ws
         .current_ai_tags(&reg, &id)
         .unwrap()
@@ -484,7 +484,7 @@ fn the_ai_tag_sink_impl_round_trips_tags_into_the_signed_sidecar() {
 
     let tag = |t: &str| AiTag {
         tag: t.to_string(),
-        model_id: "mobileclip-b".to_string(),
+        model_id: "ocelia-dev".to_string(),
         model_version: "1".to_string(),
     };
     // Written through the seam, not the inherent method.
@@ -694,7 +694,7 @@ fn promote_ai_tag_applies_the_label_rule() {
 
     let ai = |tag: &str| AiTag {
         tag: tag.to_string(),
-        model_id: "mobileclip-b".to_string(),
+        model_id: "ocelia-dev".to_string(),
         model_version: "1".to_string(),
     };
     let too_long = "y".repeat(257);

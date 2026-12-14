@@ -23,46 +23,66 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// A canonical ML task — the v1-committed launch pipeline ([AI/ML — Pipeline Slots]).
+/// A canonical ML task — one head of the pinned on-device vision engine release ([AI/ML — The
+/// Engine]; ADR-0047).
+///
+/// The engine is one model lineage with several heads, released together and pinned by hash in
+/// each Capsule build; a task names a head, never a model. There is no object-detection head:
+/// zero-shot tags are scored against the [semantic embedding](TaskKind::SemanticSearch).
 ///
 /// Closed enum per protocol version: an unknown value is a **structural error**, never a
-/// "future value to ignore". Post-v1 candidate tasks each commit to a full inventory row (and a
-/// new variant here) when they ship.
+/// "future value to ignore". A post-v1 head commits to a full inventory row (and a new variant
+/// here) when it ships.
 ///
-/// [AI/ML — Pipeline Slots]: https://docs/design/ai/#pipeline-slots
+/// [AI/ML — The Engine]: https://docs/design/ai/#the-engine
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TaskKind {
-    /// Global image embedding for natural-language + similarity search (MobileCLIP-B).
+    /// The semantic image embedding: natural-language and similarity search, and the space
+    /// zero-shot tags are scored in.
     SemanticSearch,
-    /// Object/background detection feeding dense tagging (YOLOv10).
-    ObjectDetection,
-    /// Face bounding-box + landmark detection (SCRFD).
+    /// The face-detection head: face bounding boxes and landmarks.
     FaceDetection,
-    /// Face embedding for matching/clustering (InsightFace AdaFace).
+    /// The face-embedding head: per-face vectors for matching and clustering.
     FaceRecognition,
 }
 
 impl TaskKind {
     /// Every committed task, in inventory order.
-    pub const ALL: [TaskKind; 4] = [
+    pub const ALL: [TaskKind; 3] = [
         TaskKind::SemanticSearch,
-        TaskKind::ObjectDetection,
         TaskKind::FaceDetection,
         TaskKind::FaceRecognition,
     ];
+
+    /// The task's kebab-case wire name — the string its serde form carries, and the segment it
+    /// contributes to an embedding derivative format (`embedding/{model_id}/{task}`) and to the
+    /// vector index's companion rows.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            TaskKind::SemanticSearch => "semantic-search",
+            TaskKind::FaceDetection => "face-detection",
+            TaskKind::FaceRecognition => "face-recognition",
+        }
+    }
+
+    /// The task whose [`wire_name`](Self::wire_name) is `s`, if any.
+    pub fn from_wire_name(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.wire_name() == s)
+    }
 }
 
-/// A model identifier (stable across versions; e.g. `mobileclip-b`). Declared in exactly one
-/// [`ModelRow`](crate::ml::ModelRow). Serializes transparently as its string so it interoperates
+/// A model lineage identifier (stable across versions; e.g. `ocelia-dev`). One lineage serves
+/// several tasks — one [`ModelRow`](crate::ml::ModelRow) per head — so `(model_id, task)`, not the
+/// id alone, names a vector space. Serializes transparently as its string so it interoperates
 /// with the `model_id` fields on [`AiTag`](crate::sidecar::AiTag) and
 /// [`DerivativeCore`](crate::crypto::provenance::DerivativeCore).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ModelId(pub String);
 
-/// A model version. Bumped on every model swap for a task; old embeddings at a prior version are
-/// flagged stale. Serializes transparently as its string (see [`ModelId`]).
+/// A lineage version. Bumped for every head at once when a new engine release is pinned; old
+/// embeddings at a prior version are flagged stale. Serializes transparently as its string (see [`ModelId`]).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ModelVersion(pub String);

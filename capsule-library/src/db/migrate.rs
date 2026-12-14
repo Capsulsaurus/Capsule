@@ -48,6 +48,7 @@
 //! | v5    | + `assets.caption`, `assets.latitude`, `assets.longitude` |
 //! | v6    | + `idx_assets_album_recency` |
 //! | v7    | + `upload_guards` |
+//! | v8    | − the per-task `vec0` tables and their `embeddings` rows (derived; rebuilt per `(task, model)`) |
 //!
 //! Two consequences the original plan did not anticipate, both handled below:
 //!
@@ -347,6 +348,37 @@ const STEP_6_TO_7: Step = Step {
     )],
 };
 
+/// v7 → v8. Drops the per-task `vec0` vector tables, and the `embeddings` companion rows that
+/// point into them, so the index is rebuilt under per-`(task, model)` tables.
+///
+/// The vector index used to keep one `vec0` table per task (`embeddings_vec_{task}`). The heads
+/// of one engine lineage now share a `model_id`, and a new lineage may change the dimension, so
+/// a table is keyed by task **and** model (`embeddings_vec_{task}__{model}`, created at runtime
+/// by its writer). The old tables cannot be renamed into the new scheme — their model is a
+/// per-row column, not a property of the table — so they are dropped.
+///
+/// **Only derived state is touched.** The vectors and their companion rows are the vector index,
+/// which is rebuilt by re-running inference over the originals and is never restored from a
+/// backup; every `embeddings` row named a `vec_rowid` in a table this step drops, so keeping the
+/// rows would leave them pointing at nothing. No original, sidecar, or other catalog table is
+/// read or written. The `object_detection` table is dropped too: no build ever had a head that
+/// wrote it, but a catalog may carry an empty one created eagerly from an older inventory.
+///
+/// `DROP TABLE` on a `vec0` table needs `sqlite-vec` registered on the connection, which
+/// `DatabaseDriver::open_typed` does before it migrates.
+const STEP_7_TO_8: Step = Step {
+    from: 7,
+    to: 8,
+    name: "v7_to_v8_vector_tables_by_task_and_model",
+    ddl: &[Ddl::Always(
+        "DROP TABLE IF EXISTS embeddings_vec_semantic_search;
+         DROP TABLE IF EXISTS embeddings_vec_object_detection;
+         DROP TABLE IF EXISTS embeddings_vec_face_detection;
+         DROP TABLE IF EXISTS embeddings_vec_face_recognition;
+         DELETE FROM embeddings;",
+    )],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_1_TO_2,
@@ -355,6 +387,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_4_TO_5,
     STEP_5_TO_6,
     STEP_6_TO_7,
+    STEP_7_TO_8,
 ];
 
 /// SHA-256 (hex) of each shipped step's canonical rendering, parallel to [`STEPS`].
@@ -376,6 +409,8 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "249e75f76146b3efea9bb2b371937f45132872edade608b72272cd415f4ab747",
     // v6 -> v7  v6_to_v7_upload_guards
     "def046c476a8ce231351c0f2feb2dbba3bb3cf547675e11b01a576d317f28caf",
+    // v7 -> v8  v7_to_v8_vector_tables_by_task_and_model
+    "5a4f36c0563e92b50afec0af49aef9ae4d11da92985ac73d150c75c1d321bbf8",
 ];
 
 // ── Errors ──────────────────────────────────────────────────────────────────

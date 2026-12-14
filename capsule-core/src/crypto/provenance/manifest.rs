@@ -354,13 +354,13 @@ pub struct DerivativeCore {
     pub source_asset_id: Uuid,
     /// Which kind of derivative.
     pub role: DerivativeRole,
-    /// MIME/format string, e.g. `image/avif` or `embedding/mobileclip-b`.
+    /// MIME/format string, e.g. `image/avif` or `embedding/ocelia-dev/semantic-search`.
     ///
     /// **A `String`, and deliberately so, even though the still formats are a closed set.**
     /// Two reasons, and both are about keeping a *policy* rejection from becoming a *parse*
     /// failure:
     ///
-    /// - the same field carries the embedding-role grammar `embedding/{model_id}`
+    /// - the same field carries the embedding-role grammar `embedding/{model_id}/{task}`
     ///   (`crate::ml`), which no still-format enum can model, so a single typed field would
     ///   have to be an enum over both grammars;
     /// - a `#[serde(try_from = "String")]` newtype would make an *older* manifest naming a

@@ -882,7 +882,7 @@ impl Workspace {
     /// photo; the encryption doc admits no exception for it.
     ///
     /// **Still roles only.** An embedding-role manifest is skipped at `debug!` and named as out
-    /// of scope: its `embedding/{model_id}` grammar is not in the still format set, and
+    /// of scope: its `embedding/{model_id}/{task}` grammar is not in the still format set, and
     /// `capsule_core::ml` produces no derivative manifest for this reader to have an opinion about.
     ///
     /// Five reasons a manifest is skipped rather than shipped, and two of them are quiet:
@@ -930,8 +930,8 @@ impl Workspace {
             let role_name = derivative_role_name(manifest.core.role);
 
             // The closed-format check the tier table calls a structural rejection. It answers
-            // `Ok(None)` for an embedding-role manifest, whose `embedding/{model_id}` grammar
-            // this set deliberately does not model, so those pass through untouched.
+            // `Ok(None)` for an embedding-role manifest, whose `embedding/{model_id}/{task}`
+            // grammar this set deliberately does not model, so those pass through untouched.
             match verify_still_format(&manifest) {
                 Ok(Some(DerivativeFormat::Original)) => {
                     // A reference to the original blob, not a missing file: the receiver
@@ -951,11 +951,11 @@ impl Workspace {
                     continue;
                 }
                 Ok(None) => {
-                    // An embedding-role manifest. Its `embedding/{model_id}` grammar is not in
-                    // the still format set, and nothing produces one yet: `capsule_core::ml` writes no
-                    // derivative manifest at all. Rather than invent a reader for an artefact
-                    // with no writer, this reader says plainly that embeddings are out of its
-                    // scope — at `debug!`, because encountering one is not a fault.
+                    // An embedding-role manifest. Its `embedding/{model_id}/{task}` grammar is not
+                    // in the still format set, and nothing produces one yet: `capsule_core::ml`
+                    // writes no derivative manifest at all. Rather than invent a reader for an
+                    // artefact with no writer, this reader says plainly that embeddings are out of
+                    // its scope — at `debug!`, because encountering one is not a fault.
                     tracing::debug!(
                         asset_id = %asset.asset_id,
                         role = role_name,

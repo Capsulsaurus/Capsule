@@ -38,15 +38,15 @@ fn fixture_declares_canonical_models_for_both_embedding_and_detection_slots() {
     let r = FixtureRunner::new("cpu-reference");
     assert_eq!(
         r.model(TaskKind::SemanticSearch),
-        Some((ModelId::from("mobileclip-b"), ModelVersion::from("1")))
+        Some((ModelId::from("ocelia-dev"), ModelVersion::from("1")))
     );
     assert_eq!(
         r.model(TaskKind::FaceRecognition),
-        Some((ModelId::from("adaface"), ModelVersion::from("1")))
+        Some((ModelId::from("ocelia-dev"), ModelVersion::from("1")))
     );
     assert_eq!(
         r.model(TaskKind::FaceDetection),
-        Some((ModelId::from("scrfd"), ModelVersion::from("1")))
+        Some((ModelId::from("ocelia-dev"), ModelVersion::from("1")))
     );
 }
 
@@ -63,16 +63,32 @@ fn face_recognition_is_an_embedding_task_the_fixture_serves() {
 }
 
 #[test]
+fn two_heads_of_one_lineage_embed_into_distinct_spaces() {
+    // Semantic and face embeddings share a model_id; the fixture must still keep them apart.
+    let r = FixtureRunner::new("cpu-reference");
+    let pixels = [Frame::new(b"a face at the beach")];
+    assert_ne!(
+        r.embed_image(TaskKind::SemanticSearch, &pixels).unwrap(),
+        r.embed_image(TaskKind::FaceRecognition, &pixels).unwrap()
+    );
+}
+
+#[test]
 fn embedding_a_detection_task_is_unsupported() {
     let r = FixtureRunner::new("cpu-reference");
     assert_eq!(
-        r.embed_image(TaskKind::ObjectDetection, &[Frame::new(b"x")]),
-        Err(RunnerError::Unsupported(TaskKind::ObjectDetection))
+        r.embed_image(TaskKind::FaceDetection, &[Frame::new(b"x")]),
+        Err(RunnerError::Unsupported(TaskKind::FaceDetection))
     );
-    // ...but detection on a detection task is fine (empty, deterministically).
+    // ...but detection on the detection head is fine (empty, deterministically).
     assert_eq!(
-        r.detect(TaskKind::ObjectDetection, &[Frame::new(b"x")]),
+        r.detect(TaskKind::FaceDetection, &[Frame::new(b"x")]),
         Ok(vec![vec![]])
+    );
+    // ...and detection on an embedding head is not.
+    assert_eq!(
+        r.detect(TaskKind::SemanticSearch, &[Frame::new(b"x")]),
+        Err(RunnerError::Unsupported(TaskKind::SemanticSearch))
     );
 }
 
@@ -84,7 +100,7 @@ fn embedding_a_detection_task_is_unsupported() {
 fn a_version_bump_changes_the_vectors_for_unchanged_pixels() {
     let v1 = FixtureRunner::new("cpu-reference");
     let mut reg = Registry::canonical();
-    reg.set_canonical_version(TaskKind::SemanticSearch, ModelVersion::from("2"));
+    reg.set_canonical_version(ModelVersion::from("2"));
     let v2 = FixtureRunner::with_registry("cpu-reference", reg);
 
     let pixels = Frame::new(b"a beach at sunset");
@@ -98,8 +114,8 @@ fn a_version_bump_changes_the_vectors_for_unchanged_pixels() {
     assert_eq!(b[0], v2.embed_text(&["a beach at sunset"]).unwrap()[0]);
     // …and across versions the two spaces are not comparable.
     assert_ne!(b[0], v1.embed_text(&["a beach at sunset"]).unwrap()[0]);
-    // Untouched slots keep their own space: a bump on semantic search does not move faces.
-    assert_eq!(
+    // One release ships every head, so the bump moves the face space too.
+    assert_ne!(
         v1.embed_image(TaskKind::FaceRecognition, &[pixels])
             .unwrap(),
         v2.embed_image(TaskKind::FaceRecognition, &[pixels])
@@ -110,10 +126,10 @@ fn a_version_bump_changes_the_vectors_for_unchanged_pixels() {
 #[test]
 fn a_bumped_registry_makes_the_fixture_declare_the_new_version() {
     let mut reg = Registry::canonical();
-    reg.set_canonical_version(TaskKind::SemanticSearch, ModelVersion::from("2"));
+    reg.set_canonical_version(ModelVersion::from("2"));
     let r = FixtureRunner::with_registry("cpu-reference", reg);
     assert_eq!(
         r.model(TaskKind::SemanticSearch),
-        Some((ModelId::from("mobileclip-b"), ModelVersion::from("2")))
+        Some((ModelId::from("ocelia-dev"), ModelVersion::from("2")))
     );
 }

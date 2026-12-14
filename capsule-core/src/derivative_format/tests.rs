@@ -18,7 +18,9 @@ fn the_closed_set_is_evaluable_without_the_media_feature() {
         assert_eq!(DerivativeFormat::parse(format.mime()), Some(format));
     }
     assert!(!DerivativeFormat::is_recognized("image/future-codec"));
-    assert!(!DerivativeFormat::is_recognized("embedding/mobileclip-b"));
+    assert!(!DerivativeFormat::is_recognized(
+        "embedding/ocelia-dev/semantic-search"
+    ));
 }
 
 /// The key-free pair check is the closed set itself: every still role accepts exactly the
@@ -47,7 +49,10 @@ fn the_key_free_pair_check_accepts_the_closed_set_and_names_the_rest() {
         }
     }
     assert_eq!(
-        verify_still_role_format(DerivativeRole::Embedding, "embedding/mobileclip-b"),
+        verify_still_role_format(
+            DerivativeRole::Embedding,
+            "embedding/ocelia-dev/semantic-search"
+        ),
         Ok(None)
     );
     assert_eq!(

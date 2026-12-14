@@ -610,7 +610,7 @@ fn signed_derivative_at_epoch(
 /// format outside the committed set is a structural rejection, so its bytes never reach the
 /// network — even though they are sitting on disk and hash correctly.
 ///
-/// The embedding role is deliberately exempt: it writes `embedding/{model_id}` into the same
+/// The embedding role is deliberately exempt: it writes `embedding/{model_id}/{task}` into the same
 /// field, a grammar this set does not model, so it must not be caught in the crossfire.
 #[test]
 fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
@@ -881,10 +881,10 @@ fn a_derivative_naming_an_unheld_epoch_is_skipped_rather_than_panicking() {
 
 /// An embedding-role manifest is **out of this reader's scope**, and says so quietly.
 ///
-/// Its `embedding/{model_id}` grammar is not in the still format set and `capsule_core::ml` produces no
-/// derivative manifest at all, so the reader neither ships it nor complains about it — the
-/// previous behaviour logged "no bytes on disk" for a manifest it had already decided not to
-/// handle, which is a misleading warning for an artefact with no writer.
+/// Its `embedding/{model_id}/{task}` grammar is not in the still format set and
+/// `capsule_core::ml` produces no derivative manifest at all, so the reader neither ships it nor
+/// complains about it — the previous behaviour logged "no bytes on disk" for a manifest it had
+/// already decided not to handle, which is a misleading warning for an artefact with no writer.
 #[test]
 fn an_embedding_role_manifest_is_out_of_scope_and_skipped() {
     let lib = TempDir::new().unwrap();
@@ -899,7 +899,7 @@ fn an_embedding_role_manifest_is_out_of_scope_and_skipped() {
         &[signed_derivative(
             asset_id,
             DerivativeRole::Embedding,
-            "embedding/mobileclip-b",
+            "embedding/ocelia-dev/semantic-search",
             hash::hash_bytes(b"an embedding"),
         )],
     );
@@ -913,7 +913,7 @@ fn an_embedding_role_manifest_is_out_of_scope_and_skipped() {
         verify_still_format(&signed_derivative(
             asset_id,
             DerivativeRole::Embedding,
-            "embedding/mobileclip-b",
+            "embedding/ocelia-dev/semantic-search",
             hash::hash_bytes(b"an embedding"),
         )),
         Ok(None),
@@ -1034,7 +1034,7 @@ fn the_original_sentinel_ships_its_manifest_and_no_blob() {
             signed_derivative(
                 asset_id,
                 DerivativeRole::Embedding,
-                "embedding/mobileclip-b",
+                "embedding/ocelia-dev/semantic-search",
                 hash::hash_bytes(b"an embedding"),
             ),
             signed_derivative(
