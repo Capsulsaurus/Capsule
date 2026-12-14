@@ -13,6 +13,21 @@ governs:
   - capsule-sdk/src/peering/channel.rs
   - capsule-library/src/db/schema.rs
   - capsule-cli/src/db/migrate.rs
+  - capsule-core/src/crypto/authority/openmls_authority/mod.rs
+  - capsule-core/src/crypto/keys/albumstore.rs
+  - capsule-core/src/crypto/provenance/manifest.rs
+  - capsule-core/src/crypto/provenance/record.rs
+  - capsule-core/src/crypto/storage_attestation.rs
+  - capsule-core/src/enrollment.rs
+  - capsule-core/src/lqip/mod.rs
+  - capsule-core/src/sharing/mod.rs
+  - capsule-core/src/sidecar/sidecar_v1.rs
+  - capsule-library/src/account.rs
+  - capsule-library/src/library/key_pins.rs
+  - capsule-sdk/src/peering/delegation.rs
+  - capsule-server/src/attestation/mod.rs
+  - capsule-server/src/ledger/directory.rs
+  - capsule-server/src/ledger/mod.rs
 ---
 
 A release, a peer and a stored file each carry version numbers, and there are dozens of them. Nobody can say what a
@@ -55,6 +70,7 @@ The classes are closed. Whatever the class, an object a reader does not understa
 | Minimum client build   | `DEFAULT_MIN_CLIENT_BUILD`               | Deprecation policy                              | W     |
 | Sync cursor            | `CURSOR_VERSION`, `EPOCH_CURSOR_VERSION` | Layout change; old cursors answer as malformed  | R     |
 | Peering protocol       | `PEERING_PROTOCOL` and `_MIN`            | Frame or order change                           | W     |
+| Offer exchange         | `OFFER_EXCHANGE_PROTOCOL`                | Offer or answer frame change                    | W     |
 | Hand-off container     | `HAND_OFF_FORMAT`                        | Layout change                                   | R     |
 | Enrollment payload     | `ENROLLMENT_PAYLOAD_VERSION`             | Payload change                                  | R     |
 | Federation contexts    | `REQUEST_CONTEXT`, `HINT_CONTEXT`        | Signed bytes change                             | R     |
