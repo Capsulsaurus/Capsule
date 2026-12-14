@@ -221,7 +221,7 @@ X1. The platform recogniser comes first, each pinned as a lineage. An offline re
 
 X2. Recognised text is never a caption or a label. It carries its pair and travels as a model-tagged derivative.
 
-X3. It is indexed for free-text search ([](/design/search/#indexed-axes)). The smart-album `text` term reads only the published derivative, and its arrival triggers import rules ([](/design/organization/#import-rules)).
+X3. It is indexed for free-text search ([](/design/search/#indexed-axes)). The smart-album `text` term reads only the published derivative.
 
 :::
 

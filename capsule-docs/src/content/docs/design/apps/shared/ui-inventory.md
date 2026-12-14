@@ -55,7 +55,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 <!-- inventory:start -->
 
-190 rows: 35 built, 96 partial, 59 planned.
+189 rows: 35 built, 96 partial, 58 planned.
 
 ### Library and timeline
 
@@ -155,7 +155,6 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | Culling pass                 | `cull-pass`     | page   | `capsule-sdk::ffi::culling`            | Flag and filter assets and stacks from the keyboard         | `FFFF--`  | mvp       | built   |
 | Reject sweep                 | `cull-sweep`    | flow   | `capsule-sdk::ffi::culling`            | Preview and trash every reject                              | `FFFF--`  | mvp       | built   |
 | Duplicate review             | `duplicates`    | page   | planned                                | Review near-duplicates and choose what stays                | `SFFF--`  | v1        | planned |
-| Import rules                 | `import-rules`  | page   | planned                                | Edit triggers, filters and actions with a dry run           | `SFFF--`  | later     | planned |
 | Undo and redo                | `undo`          | button | planned                                | Reverse the last local edit as a new signed edit            | `SFFF--`  | macos     | planned |
 | Keyboard shortcut list       | `keyboard-map`  | panel  | `capsule-cli::tui::keymap`             | Show every binding on this screen                           | `FFFF--`  | mvp       | built   |
 

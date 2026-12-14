@@ -2431,17 +2431,17 @@ design/organization.md	G1	prose	Opening and Failure it answers state metadata on
 design/organization.md	G2	kept	design/organization/deletion.md#T1
 design/organization.md	H1	kept	design/organization.md#H1
 design/organization.md	H2	kept	design/organization.md#H2
-design/organization.md	I1	kept	design/organization.md#I1
-design/organization.md	I10	merged	design/organization.md#I4
-design/organization.md	I11	merged	design/organization.md#I4
-design/organization.md	I2	merged	design/organization.md#I1
-design/organization.md	I3	merged	design/organization.md#I1
-design/organization.md	I4	kept	design/organization.md#I2
-design/organization.md	I5	merged	design/organization.md#I2
-design/organization.md	I6	merged	design/organization.md#I2
-design/organization.md	I7	kept	design/organization.md#I3
-design/organization.md	I8	merged	design/organization.md#I3
-design/organization.md	I9	kept	design/organization.md#I4
+design/organization.md	I1	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I10	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I11	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I2	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I3	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I4	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I5	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I6	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I7	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I8	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
+design/organization.md	I9	dropped	dropped by the owner: source-to-album mapping and smart albums cover it; no model-driven mutation (#1292 closed)
 design/organization.md	L1	kept	design/organization.md#L2
 design/organization.md	L10	merged	design/organization.md#L6
 design/organization.md	L11	prose	Labels paragraph states plaintext at rest; filesystem/client owns it

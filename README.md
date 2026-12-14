@@ -55,7 +55,7 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Federation | 60 | 7 |
 | Local Storage | 33 | 28 |
 | Import & Export | 40 | 58 |
-| Organization & Recovery | 91 | 170 |
+| Organization & Recovery | 91 | 166 |
 | Server Storage | 85 | 41 |
 | Server Access | 48 | 26 |
 | Moderation | 18 | 9 |

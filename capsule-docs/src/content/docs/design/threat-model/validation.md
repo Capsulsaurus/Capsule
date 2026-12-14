@@ -222,7 +222,7 @@ and never overwrites a held key ([](/design/cryptography/keys/#key-delivery-and-
 ### Bulk and Automatic Changes
 
 An operation that changes many assets at once, or runs without a decision per asset, can do in a second what no one
-would do by hand: a scan, a watched folder, an import rule, a duplicate review, a migration.
+would do by hand: a scan, a watched folder, a duplicate review, a migration.
 
 :::rules[Bulk and automatic changes]{complete}
 

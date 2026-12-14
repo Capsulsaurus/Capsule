@@ -1,6 +1,6 @@
 ---
 title: Library Settings Document
-description: The encrypted per-owner document that syncs smart albums, import rules, people and memories between the owner's devices
+description: The encrypted per-owner document that syncs smart albums, people and memories between the owner's devices
 maturity: tentative
 audit: none
 governs:

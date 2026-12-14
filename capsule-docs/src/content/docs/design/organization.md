@@ -224,22 +224,6 @@ V3. The surface passes the platform's automated accessibility audit with no excl
 
 :::
 
-## Import Rules
-
-A user-written rule could organize assets as they arrive: a trigger, a filter, actions. Nothing is built ([#1292](https://github.com/Capsulsaurus/Capsule/issues/1292)).
-
-:::rules[Import rules]{complete planned="#1292"}
-
-I1. A rule runs on a client and never on the server. It fires when an asset is imported, its embeddings arrive or its recognised text arrives, and its filter is a smart-album predicate.
-
-I2. An action adds a label, moves the asset to a container album, hides it or sets its cull flag, as the ordinary signed operation the user could have made. No action deletes, trashes or replaces bytes.
-
-I3. Creating or editing a rule previews its effect as a dry run, and touches existing assets only when the user confirms. A run that would act on more than 500 assets pauses and asks.
-
-I4. A rule acts on an asset once, recorded per rule and asset in the local index, and its actions are idempotent, so two devices running it converge. Rules are registers in the library-settings document ([](/design/metadata/settings/)).
-
-:::
-
 ## Hidden Assets
 
 :::rules[Hiding]{complete}
@@ -270,7 +254,7 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
 - Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/organize/tests.rs::remote_regions_converge_in_either_order`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_an_edit_stamped_after_it`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
-- Not tested: an interruption between the members of a stack edit. Near-duplicate review and import rules have no code. Theirs must show the merge applied before any trash, no purge, and one action per asset however many devices run a rule.
+- Not tested: an interruption between the members of a stack edit. Near-duplicate review has no code. Its tests must show the merge applied before any trash, and no purge.
 
 ## Gaps
 
