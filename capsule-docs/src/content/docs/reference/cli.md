@@ -1,6 +1,6 @@
 ---
 title: CLI
-description: What the capsule command line is for, how to install it, and where its contract lives
+description: What the capsule command line is for, how to install it, and what its terminal UI looks like
 audit: none
 ---
 
@@ -46,40 +46,8 @@ sign-in that needs an authenticator code. Not every command has `--json`.
 
 ## Bare `capsule`
 
-- **Terminal or not.** With no command while stdin and stdout are both terminals, `capsule` opens a
-  full-screen TUI; `q` or Ctrl-C leaves it and `?` lists its keys. Anywhere else (a pipe, a
-  redirect, a CI runner) bare `capsule` prints the help on stderr and exits 2, as a missing command
-  always has, so a script never blocks on a screen.
-- **Logging.** While the TUI holds the terminal, log output goes to `tui.log` in the CLI's cache
-  directory instead of stderr, replaced each time the TUI opens. A password, passphrase or
-  authenticator code typed into the TUI is masked on screen, and neither it nor an issued share URL
-  is written to that log.
-- **Confirmation.** Signing out and revoking a share link ask `y` or `n` first in the TUI. The
-  subcommands do not ask, so scripts keep working.
-- **Subcommand twins.** Every flow the TUI offers stays reachable as a subcommand. The library browser's twins are
-  `capsule library list --library PATH [--view timeline|albums|stacks]`, which lists the same
-  timeline, albums and stacks from the same snapshot, and `capsule show ASSET --library PATH`,
-  whose `--json` document carries the asset's provenance history record by record.
-- **Previews.** The library browser asks the terminal once, at start-up, whether it draws Kitty,
-  Sixel or iTerm2 graphics. Where it draws none, the preview pane says so in text and no original
-  is decoded for it. Regions are drawn over the preview in half blocks, which every colour terminal
-  shows.
-- **Editing.** From the browser, the label editor (`e`) and the time-and-place screen (`m`) write
-  to the open library with the passphrase it was opened with, kept in memory only while it stays
-  open. Each edit unlocks the library, writes and closes it again, through the same code as
-  `capsule label`, `capsule region` and `capsule edit`.
+With no command while stdin and stdout are both terminals, `capsule` opens a full-screen TUI
+(`q` or Ctrl-C leaves it, `?` lists its keys); anywhere else it prints the help on stderr and exits 2.
 
-## Where the contract lives
-
-- The import pipeline's behaviour is [](/design/import/pipeline/). `capsule push` speaks
-  [](/design/transfer/upload/) and `capsule sync` drains [](/design/sync/).
-- `capsule restore` fetches originals over [](/design/transfer/download/) and opens them with the
-  library's album keys. It writes an original only once its ciphertext matches the signed manifest
-  and its plaintext matches the signed metadata's digest. An interrupted run resumes from the part
-  files it left in `OUT/.capsule-restore/`.
-- The server endpoints behind the networked commands are the [](/reference/api/)
-  reference.
-- The CLI and TUI are English-only. The shared `error.*` codes render through the English catalog
-  described in [](/design/i18n/), and no locale is negotiated. The command
-  tree this reference is generated from is English, so the artifact cannot vary with the machine
-  that emits it.
+<!-- screenshots:start -->
+<!-- screenshots:end -->

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+#MISE description="Capture the TUI screenshots the CLI reference embeds, pinned to HEAD (needs a clean tree)"
+# Drives the real TUI to a fixed set of screens over fixed data (capsule-cli's
+# gen_tui_screens), renders each frame to capsule-docs/public/images/cli/<screen>.svg, and
+# writes manifest.json beside them and the generated block of reference/cli.md, all naming
+# HEAD. Refuses a dirty tree so the recorded commit is what was drawn. Two runs on one commit
+# write the same bytes. Commit the outputs as a follow-up whose message names the captured
+# commit. See xtask/src/screenshot_tui.rs.
+set -euo pipefail
+exec cargo run -q -p xtask -- screenshot-tui "$@"

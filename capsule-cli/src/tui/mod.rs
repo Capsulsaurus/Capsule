@@ -19,6 +19,8 @@
 //! - [`log`] — routes log events to a file while the TUI owns the terminal.
 //! - [`form`] — the text forms the feature screens collect input with, with secrets kept out
 //!   of the log.
+//! - [`screenshots`] — the fixed screens the CLI reference shows, driven through [`driver`]
+//!   over a port that answers with fixed data.
 //!
 //! The feature screens, one module each: [`auth`] (sign in with a password or through the
 //! identity provider, in a browser or on another device, and sign out), [`sync`], [`restore`]
@@ -55,6 +57,7 @@ pub mod ports;
 pub mod push;
 pub mod restore;
 pub mod runtime;
+pub mod screenshots;
 pub mod share;
 pub mod state;
 pub mod sync;

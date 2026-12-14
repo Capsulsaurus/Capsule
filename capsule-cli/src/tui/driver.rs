@@ -107,7 +107,13 @@ impl<P: Ports> Driver<P> {
     /// The last drawn frame as plain text: one line per row, trailing blanks trimmed.
     #[must_use]
     pub fn frame(&self) -> String {
-        frame_text(self.terminal.backend().buffer())
+        frame_text(self.buffer())
+    }
+
+    /// The last drawn frame, styles included: what [`super::screenshots`] captures.
+    #[must_use]
+    pub fn buffer(&self) -> &Buffer {
+        self.terminal.backend().buffer()
     }
 
     fn apply(&mut self, action: Action) {
