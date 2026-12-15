@@ -47,7 +47,7 @@
     },
     "devDependencies": {
         "@biomejs/biome": "^2.6.8",
-        "@formatjs/cli": "^6.23.0",
+        "@formatjs/cli": "^6.23.1",
         "@rsbuild/core": "^2.3.3",
         "@rsbuild/plugin-react": "^2.1.1",
         "@rsdoctor/rspack-plugin": "^1.6.5",
