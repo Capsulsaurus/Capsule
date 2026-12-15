@@ -30,7 +30,7 @@
         "unist-util-visit": "^5.2.0"
     },
     "devDependencies": {
-        "@biomejs/biome": "^2.6.8",
+        "@biomejs/biome": "^2.6.9",
         "micromatch": "^4.0.8",
         "vitest": "^5.1.1",
         "wrangler": "^4.167.0"
