@@ -36,7 +36,7 @@
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "filesize": "^11.0.35",
-        "lucide-react": "^1.78.0",
+        "lucide-react": "^1.79.0",
         "react": "^19.3.1",
         "react-dom": "^19.3.1",
         "react-intl": "^12.2.1",
