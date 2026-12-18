@@ -14,7 +14,7 @@
 ciphertext and holds no key that opens it.
 
 > [!WARNING]
-> **Pre-alpha. Do not keep your photos here yet.** Nothing is released, and stored formats will still change.
+> **Alpha. Do not keep your photos here yet.** Nothing is released, and stored formats will still change.
 > Work is limited to the cryptography and storage core until it survives repeated adversarial testing, upgrades
 > included. The native apps, image rendering and AI features are designed, partly built, and wait behind it.
 > Capsule has had no independent security audit.
@@ -34,37 +34,6 @@ ones being worked on now:
 - **Upgrades.** A version mismatch may refuse a write. It must never lose or corrupt data
   ([versioning](https://capsule.justinchung.net/design/versioning/)).
 
-## What works today
-
-The [design docs](https://capsule.justinchung.net/design/) state each contract as numbered rules, and mark every rule
-that is not built with the issue that tracks it. The table is generated from those marks. A rule is marked
-built by whoever wrote its page, and no check proves it: attacking those marks is what the current phase is for.
-
-<!-- status:begin -->
-
-| Part | Rules built | Rules planned |
-| --- | ---: | ---: |
-| Cryptography | 156 | 142 |
-| Metadata | 49 | 64 |
-| Media | 20 | 40 |
-| Intelligence & Alerts | 28 | 40 |
-| API & Networking | 57 | 23 |
-| Identity | 82 | 70 |
-| Transfer & Sync | 174 | 113 |
-| Sharing | 42 | 20 |
-| Federation | 63 | 7 |
-| Local Storage | 33 | 28 |
-| Import & Export | 40 | 58 |
-| Organization & Recovery | 90 | 167 |
-| Server Storage | 85 | 41 |
-| Server Access | 48 | 26 |
-| Moderation | 18 | 9 |
-| Server Runtime | 0 | 7 |
-| Network Path | 9 | 2 |
-| Peering | 44 | 10 |
-
-<!-- status:end -->
-
 ## Security model in brief
 
 - The server sees ciphertext, sizes, timing, account and album identifiers, and signed manifests in the clear.
@@ -79,12 +48,24 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 
 ## How it is built
 
-One person decides the design; LLM agents do most of the implementation, testing and review. That only works if the
-evidence does not depend on trusting either of them, so the project runs as a
-[cycle](https://capsule.justinchung.net/development/cycle/): refine the design, implement it with tests, then have
-agents use the real CLI and server as people would, and attack them, in a
-[sandbox](https://capsule.justinchung.net/development/sandbox/) of virtual machines with no real data in it.
-The sandbox is specified and not yet built. [AI.md](AI.md) states who answers for what.
+Capsule has one maintainer, who decides what the system promises, its threat model, its formats and which risks to
+accept, and answers for what is merged. Those decisions are recorded in [adr/](adr/README.md). LLM agents write most of
+the code and tests, under that direction, and nothing counts as done because its author says so:
+
+- **Contracts come first.** The [design docs](https://capsule.justinchung.net/design/) state what must hold as numbered
+  rules, settled before the code. A rule known to be unbuilt says so and names the issue that tracks it.
+- **Claims are cross-examined.** Design and code are reviewed against each other, and what does not hold is corrected in
+  the open. [One such review](https://github.com/Capsulsaurus/Capsule/pull/1640) traced about 620 rules marked as built
+  into the code, corrected the roughly 90 that were false or partial, and filed 13 issues.
+- **Tests have to be able to fail.** Unit and property tests, golden vectors and seeded kills of the real client and
+  server gate changes to the Rust code. Fuzzing and mutation testing run nightly
+  ([testing](https://capsule.justinchung.net/development/testing/)).
+- **Attack is the next step.** The [cycle](https://capsule.justinchung.net/development/cycle/) sets agents to use and
+  attack the real system in a [sandbox](https://capsule.justinchung.net/development/sandbox/) holding only synthetic
+  data, with a program rather than an agent as the judge. It is specified and not yet running.
+
+None of this replaces an independent audit. [AI.md](AI.md) states who answers for what, and what these checks do not
+establish.
 
 ## Find your way
 

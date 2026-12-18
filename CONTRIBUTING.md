@@ -1,6 +1,6 @@
 # Contributing to Capsule
 
-Capsule is pre-alpha and its formats still change, so open an issue or a discussion before a large change. The order
+Capsule is in alpha and its formats still change, so open an issue or a discussion before a large change. The order
 of work is in [ROADMAP.md](ROADMAP.md).
 
 ## Contribution workflow

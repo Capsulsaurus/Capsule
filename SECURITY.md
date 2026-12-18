@@ -1,6 +1,6 @@
 # Security Policy
 
-Capsule is pre-alpha. It has had no independent security audit, and nothing has been released. Do not rely on it to
+Capsule is in alpha. It has had no independent security audit, and nothing has been released. Do not rely on it to
 protect real data yet.
 
 ## Reporting a vulnerability

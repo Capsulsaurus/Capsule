@@ -734,10 +734,6 @@ run = "bun run astro"
 description = "Print the docs pages a change answers to (paths, or --diff [base])"
 run = "bun capsule-docs/scripts/docs-for.mjs"
 
-[tasks.readme-status]
-description = "Rewrite the README status table from the pages' rules"
-run = "bun capsule-docs/scripts/readme-status.mjs"
-
 [tasks.check-docs-truth]
 description = "Prove every file, route, and anchor the docs name actually exists"
 run = "bun capsule-docs/scripts/docs-truth.mjs"
