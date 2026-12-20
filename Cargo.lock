@@ -823,6 +823,7 @@ dependencies = [
  "insta",
  "jiff",
  "p256",
+ "placewise-world-admin",
  "proptest",
  "quinn",
  "rcgen",

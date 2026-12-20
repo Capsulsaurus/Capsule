@@ -33,6 +33,7 @@ pub mod federation;
 pub mod fetch;
 pub mod net;
 pub mod peering;
+pub mod places;
 pub mod push;
 pub mod recovery;
 pub mod share;
