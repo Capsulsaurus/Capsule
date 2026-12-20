@@ -409,6 +409,37 @@ jobs:
         if: always()
         run: df -h /
 
+  # The other half of "every device places a photo in the same cell" (Places, rule I3): the pinned
+  # cells `rust-test` checks on x86_64, executed on arm64. `rust-cross` only builds for arm64, and
+  # floating-point results are a property of running. One crate's location tests, so it is cheap.
+  rust-location-arm64:
+    name: Rust (location cells, arm64)
+    needs: changes
+    if: ${{ needs.changes.outputs.rust == 'true' }}
+    runs-on: ubuntu-24.04-arm
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Install nextest
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: nextest
+      - name: Set up mise (task runner)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install: false
+      - name: Test
+        env:
+          NEXTEST_PROFILE: ci
+        run: mise run test-location-cells
+
   # The container tier `rust-test` skips (#514). Every Postgres adapter conformance suite, the
   # migration round trip, and the durable boot arm and process cases are gated on
   # CAPSULE_TEST_POSTGRES and pass as skipped without it — so before this job none of them had
@@ -992,7 +1023,7 @@ jobs:
   # Single aggregated status check. Mark THIS ("CI / required") as the required
   # check in branch protection — path-filtered jobs report "skipped", which this
   # treats as a pass. Every job in `needs` is verified below: the loop covers the
-  # fourteen gates (`rust-test` included — see the
+  # gates (`rust-test` included — see the
   # note on that job — `rust-containers`, blocking from the start, #514, `rust-oidc`, #640, and
   # `rust-advisories`, unfiltered, #507), and `changes` is checked ahead of it under a stricter rule,
   # because "skipped" is only trustworthy when the filter that skipped it ran.
@@ -1008,7 +1039,7 @@ jobs:
     if: always()
     # TODO(track:deferred): re-add `kotlin` and `swift` here and to the loop below when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
-    needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
+    needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded
@@ -1029,6 +1060,7 @@ jobs:
           for r in "${{ needs.commit-lint.result }}" "${{ needs.rust.result }}" \
                    "${{ needs.rust-advisories.result }}" \
                    "${{ needs.rust-test.result }}" "${{ needs.rust-containers.result }}" \
+                   "${{ needs.rust-location-arm64.result }}" \
                    "${{ needs.rust-kill-anywhere.result }}" \
                    "${{ needs.rust-oidc.result }}" "${{ needs.rust-cross-check.result }}" "${{ needs.rust-cross.result }}" \
                    "${{ needs.web.result }}" \

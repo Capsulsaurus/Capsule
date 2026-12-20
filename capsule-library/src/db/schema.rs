@@ -31,10 +31,13 @@
 /// v8: dropped the per-task `vec0` tables and their `embeddings` rows — the vector index is now
 ///     one table per `(task, model_id)`, since the heads of one engine lineage share a model id.
 ///     Derived state only: the index is rebuilt by re-running inference over the originals.
+/// v9: added the `asset_locations` table — the location index: one row per live, not-hidden asset
+///     with an effective location, in WGS-84 with its leaf cell (SSoT: design/places § The
+///     Location Index). Derived state: filled when the workspace next opens, and by a rebuild.
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
-pub(crate) const SCHEMA_VERSION: u32 = 8;
+pub(crate) const SCHEMA_VERSION: u32 = 9;
 
 pub(crate) const DDL: &str = r"
 PRAGMA journal_mode = WAL;
@@ -183,4 +186,20 @@ CREATE TABLE IF NOT EXISTS upload_guards (
     chunk_tags      BLOB    NOT NULL,
     recorded_at     INTEGER NOT NULL
 );
+
+-- The location index: one row per asset that is live, not hidden and has an effective location,
+-- keyed by its 16-byte id. Unlike `assets.latitude`/`longitude`, which are verbatim in the
+-- sidecar's datum, the coordinates are WGS-84; `approximate` marks one converted from GCJ-02.
+-- `cell` is the leaf cell's Z-order integer. Derived state: rebuilt from the sidecars, never
+-- synced or sent. SSoT: design/places § The Location Index.
+CREATE TABLE IF NOT EXISTS asset_locations (
+    uuid        BLOB    PRIMARY KEY,
+    cell        INTEGER NOT NULL,
+    latitude    REAL    NOT NULL,
+    longitude   REAL    NOT NULL,
+    approximate INTEGER NOT NULL,
+    capture_utc INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_asset_locations_cell ON asset_locations(cell, capture_utc);
 ";

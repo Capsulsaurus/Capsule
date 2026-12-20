@@ -2,10 +2,13 @@
 title: Places
 description: The planned map of a library, with clusters and place names computed on the device and never sent anywhere
 audit: none
-governs: none # nothing is built; the code will be in capsule-core and capsule-library
+governs:
+  - capsule-core/src/domain/location.rs
+  - capsule-library/src/db/location.rs
+  - capsule-library/src/lifecycle/locate.rs
 ---
 
-**Nothing on this page is built** ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)). The Apple map shows mock data, Android has none, and no client shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
+**Only the location index is built**, and the CLI's `library list --near` and `--bbox` read it. The map ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)) and the place names ([#989](https://github.com/Capsulsaurus/Capsule/issues/989)) are not. The Apple map shows mock data, Android has none, and no client shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
 
 ## Threat
 
@@ -37,13 +40,17 @@ A2. All clients run the same Rust for clusters in a region at a zoom, a cluster'
 
 ## The Location Index
 
-:::rules[Location index]{complete planned="#987"}
+:::rules[Location index]{complete}
 
-I1. There is one row for each asset that is live, not hidden and has an effective location: its id, the location in WGS-84, whether that is approximate (a GCJ-02 location has no exact inverse), its leaf cell and its effective capture time. Hidden and trashed assets are absent, so a map never shows them.
+I1. There is one row for each asset that is live, not hidden and has an effective location: its id, the location in WGS-84, whether that is approximate (a GCJ-02 location has no exact inverse), its leaf cell and its effective capture time. Hidden and trashed assets are absent, so a map never shows them. A stored location that is out of range has no row either, because it has no place.
 
 I2. The leaf level is 18, about 153 m at the equator. A location beyond ±85.05112878° latitude takes the edge row and keeps its real coordinate everywhere else. It is never dropped.
 
 I3. Normalization and gridding use pure-Rust `libm`, so every target assigns a location to the same cell bit for bit.
+
+I4. A query reads the cells that can hold a match and then tests each candidate's coordinates, so its answer is exactly what reading every sidecar would give. Longitudes 180 and −180 are one meridian, and a pole is in a box at any longitude.
+
+I5. An index row changes in the transaction that writes the asset's catalog row, and a rebuild reproduces the same rows. When the workspace opens, every row is compared with its sidecar and repaired where they differ, because a crash can fall between writing a sidecar and writing the catalog. That is also how a catalog from before the index gains one.
 
 :::
 
@@ -85,7 +92,7 @@ U1. Clusters are computed in WGS-84 and placed in the datum the renderer declare
 
 ### Budgets
 
-These are targets that nobody has measured ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)).
+These are targets, and none has been benchmarked ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)). The location index alone took about 92 MiB for 1,000,000 synthetic rows, so the disk target is already missed.
 
 | Measure                                  | 1,000,000 geotagged assets | 5,000,000 geotagged assets |
 | ---------------------------------------- | -------------------------- | -------------------------- |
@@ -159,8 +166,15 @@ What Capsule relies on is [](#n1), [](#n4), [](#n5) and [](#n7): an answer for a
 
 ## Validation
 
-Nothing is tested. The tests to write: cells identical on every target, dense at edges, the antimeridian and both limits; the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; per-cell names equal to per-asset names outside straddles; a crash mid-pass resumed; and no network opened and no name in a sidecar, sync payload or backup.
+For the location index:
+
+- Cells, pinned and run on x86_64 and arm64: `capsule-core/src/domain/location/tests.rs::location_cells_are_identical_on_every_target`.
+- Answers equal to brute force, dense at the antimeridian, the poles and China: `capsule-library/src/lifecycle/locate/tests.rs::the_index_equals_brute_force`.
+- Edits, hiding, trash, purge and rebuild: `capsule-library/src/lifecycle/locate/tests.rs::every_edit_keeps_the_index_in_step_and_a_rebuild_reproduces_it`.
+- Rows a crash left stale, repaired when the workspace opens: `capsule-library/src/lifecycle/locate/tests.rs::reopening_repairs_rows_that_disagree_with_the_sidecars`.
+
+The rest is untested. The tests to write: the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; per-cell names equal to per-asset names outside straddles; a crash mid-pass resumed; and no network opened and no name in a sidecar, sync payload or backup.
 
 ## Gaps
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), the location index [#987](https://github.com/Capsulsaurus/Capsule/issues/987), place names [#989](https://github.com/Capsulsaurus/Capsule/issues/989), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), place names [#989](https://github.com/Capsulsaurus/Capsule/issues/989), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

@@ -211,6 +211,13 @@ run = [
   "cargo test --doc -p capsule-i18n",
 ]
 
+# The pinned location cells and the location geometry alone, for CI's native arm64 runner: the
+# same tests `test-rust` runs on x86_64. nextest fails when the filter matches nothing, so a
+# renamed module cannot turn this into a pass.
+[tasks.test-location-cells]
+description = "Location cell tests, to run on each architecture"
+run = "cargo nextest run -p capsule-core --lib domain::location"
+
 # `test-rust` builds every test in the test profile, where `debug_assertions` is on, so a
 # `#[cfg(not(debug_assertions))]` test is compiled out of it and never runs (`#428`). This task
 # runs those tests under the release profile. It is narrow on purpose — building the whole

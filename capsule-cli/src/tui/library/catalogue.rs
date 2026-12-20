@@ -12,7 +12,7 @@
 //! prints one of its views through [`listing`], so the subcommand and the screen list the same
 //! entries in the same order.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -431,6 +431,26 @@ pub enum Listing {
         /// member's id), whichever role that member holds.
         stacks: Vec<ListedStack>,
     },
+}
+
+impl Listing {
+    /// Keep only the timeline's assets in `assets`, in the order they were listed. An album or a
+    /// stack is not an asset, so those views are left as they are.
+    pub fn keep(&mut self, assets: &HashSet<Uuid>) {
+        if let Self::Timeline { assets: listed } = self {
+            listed.retain(|asset| assets.contains(&asset.asset_id));
+        }
+    }
+
+    /// Whether the view lists nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match self {
+            Self::Timeline { assets } => assets.is_empty(),
+            Self::Albums { albums } => albums.is_empty(),
+            Self::Stacks { stacks } => stacks.is_empty(),
+        }
+    }
 }
 
 /// A label record's outcome as the listing prints it: `(labels, error)`, one of them set.

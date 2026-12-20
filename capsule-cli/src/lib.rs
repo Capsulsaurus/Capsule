@@ -19,7 +19,7 @@ use capsule_library::import::{
     plan, scan_paths as scan_files,
 };
 use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
-use capsule_library::lifecycle::{DerivativeStatus, Workspace, unanchored_sidecars};
+use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, EditCommands, EditLibraryArgs,
@@ -52,6 +52,7 @@ pub mod import_run;
 pub mod oidc;
 pub mod peer;
 pub mod peering_state;
+pub mod place;
 pub mod reannounce;
 pub mod remote;
 pub mod repair;
@@ -354,17 +355,25 @@ async fn dispatch(command: Commands) -> Result<()> {
             LibraryCommands::List {
                 library,
                 view,
+                near,
+                bbox,
                 passphrase_stdin,
                 json,
             } => {
                 use tui::library::catalogue;
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                let listing = catalogue::listing(&catalogue::collect(&ws), view.into());
+                let mut listing = catalogue::listing(&catalogue::collect(&ws), view.into());
+                let place = LocationQuery::new(bbox, near);
+                if let Some(place) = place {
+                    listing.keep(&ws.assets_at(place)?);
+                }
                 // The workspace holds the library's lock; the listing is owned values.
                 drop(ws);
-                tracing::info!(library = %library.display(), ?view, json, "library list");
+                tracing::info!(library = %library.display(), ?view, placed = place.is_some(), json, "library list");
                 if json {
                     println!("{}", serde_json::to_string_pretty(&listing)?);
+                } else if place.is_some() && listing.is_empty() {
+                    println!("No assets in the timeline were taken there.");
                 } else {
                     print!("{}", catalogue::render_listing(&listing));
                 }

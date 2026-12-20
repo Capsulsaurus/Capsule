@@ -30,5 +30,5 @@ pub use sidecar_v1::{
     StackMembership, StackRole,
 };
 pub use signed_doc::DocError;
-pub use smart_album::{LabelContext, LabelLevel};
+pub use smart_album::{GpsTerm, LabelContext, LabelLevel};
 pub use stack_doc::{STACK_DOC_SCHEMA_V1, StackDocV1};

@@ -1,0 +1,20 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "library_list(&scratch, &[\"--near\", \"-33.86,151.21,5km\"])"
+---
+status: 0
+--- stdout ---
+{
+  "assets": [
+    {
+      "album_id": "[ALBUM_ID]",
+      "asset_id": "[ASSET_ID]",
+      "capture_timestamp": "[CAPTURE_TIMESTAMP]",
+      "ext": "jpg",
+      "labels": [],
+      "stack": null
+    }
+  ],
+  "view": "timeline"
+}
+--- stderr ---

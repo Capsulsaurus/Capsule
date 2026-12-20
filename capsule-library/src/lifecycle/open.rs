@@ -798,6 +798,7 @@ impl Workspace {
         // After the restore, which is what knows every bundle on disk: index the ones an
         // interrupted import left without a catalog row.
         ws.reconcile_index();
+        ws.reconcile_locations();
         tracing::info!(
             user_id = %user_id,
             albums = ws.albums.len(),

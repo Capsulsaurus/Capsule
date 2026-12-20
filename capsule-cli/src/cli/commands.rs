@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use capsule_core::domain::{GeoBox, GeoDisc};
 use clap::{Args, Subcommand, ValueEnum};
 use uuid::Uuid;
 
@@ -499,6 +500,24 @@ pub(crate) enum LibraryCommands {
         /// Which view to list
         #[arg(long, value_name = "VIEW", default_value = "timeline")]
         view: LibraryViewArg,
+        /// List only timeline assets taken within a distance of a WGS-84 point: metres, or with
+        /// an `m` or `km` suffix (e.g. `48.8584,2.2945,5km`). With `--bbox`, both must match
+        #[arg(
+            long,
+            value_name = "LAT,LON,DIST",
+            value_parser = crate::place::parse_near,
+            allow_hyphen_values = true
+        )]
+        near: Option<GeoDisc>,
+        /// List only timeline assets taken inside a box of WGS-84 degrees: south, west, north,
+        /// east. West greater than east crosses the antimeridian
+        #[arg(
+            long,
+            value_name = "S,W,N,E",
+            value_parser = crate::place::parse_bbox,
+            allow_hyphen_values = true
+        )]
+        bbox: Option<GeoBox>,
         /// Read the library passphrase from stdin instead of prompting, so the command
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]

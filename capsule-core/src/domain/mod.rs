@@ -2,6 +2,7 @@ pub(crate) mod capture_tz_source;
 pub(crate) mod detection_method;
 pub(crate) mod gps_datum;
 pub(crate) mod import_mode;
+pub(crate) mod location;
 pub(crate) mod member_role;
 pub mod model_identity;
 pub(crate) mod stack_type;
@@ -11,6 +12,7 @@ pub use detection_method::DetectionMethod;
 pub(crate) use gps_datum::storable;
 pub use gps_datum::{BD09_FOLD_BOUND_METRES, DatumFoldError, EntryDatum, GpsDatum, StorableFix};
 pub use import_mode::ImportMode;
+pub use location::{GeoBox, GeoDisc, LocationCell, LocationError, Wgs84Location};
 pub use member_role::MemberRole;
 pub use model_identity::{
     DistanceMetric, EmbeddingDim, ModelId, ModelVersion, RegistryError, TaskKind,
