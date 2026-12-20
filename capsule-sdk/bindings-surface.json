@@ -116,6 +116,93 @@
         },
         {
           "kind": "class",
+          "name": "FfiPlaces",
+          "signature": "open class FfiPlaces: FfiPlacesProtocol, @unchecked Sendable",
+          "doc": "The device's place-name datasets and the offline geocoder over them.",
+          "members": [
+            {
+              "kind": "init",
+              "name": "init",
+              "signature": "public convenience init(directory: String)",
+              "doc": "The datasets kept in `directory`, which need not exist yet. Keep it outside every library\nand out of the device's backup: anything in it can be fetched again.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "credits",
+              "signature": "func credits() throws -> [FfiPlaceCredit]",
+              "doc": "The credits to show for the data on this device (required by its licences).",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "fetch",
+              "signature": "func fetch(plan: FfiPlacesPlan, path: FfiPathSnapshot, meteredConfirmed: Bool, observer: FfiPlacesFetchObserver?) async throws",
+              "doc": "Fetch what `plan` is missing from the public mirrors. `path` is the link as the app sees\nit now: on one that counts bytes, or with the data saver on, the fetch is refused as\n[`FfiPlacesFailure::Metered`] until the user agrees and `metered_confirmed` is true.\nNames then change with the next [`FfiWorkspace::name_places`].",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "nameAt",
+              "signature": "func nameAt(latitude: Double, longitude: Double, languages: [String]) throws -> FfiPlaceName?",
+              "doc": "The name of a WGS-84 point in the first of `languages` that has one, then in the place's\nown, then in English; `None` where there is none. It reads memory-mapped files, so call it\noff the main thread.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "plan",
+              "signature": "func plan(regions: [String], languages: [String]) throws -> FfiPlacesPlan",
+              "doc": "What it takes to name the world's cities, with the countries `regions` (two-letter ISO\n3166-1 codes) in full detail and names in `languages`. It reads every file already here\nto check it, so call it off the main thread.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "protocol",
+          "name": "FfiPlacesFetchObserver",
+          "signature": "public protocol FfiPlacesFetchObserver: AnyObject, Sendable",
+          "doc": "Hears how far a fetch has come.",
+          "members": [
+            {
+              "kind": "func",
+              "name": "onProgress",
+              "signature": "func onProgress(received: UInt64, total: UInt64)",
+              "doc": "`received` of `total` bytes are on this device. Called from a background thread.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
+          "name": "FfiPlacesPlan",
+          "signature": "open class FfiPlacesPlan: FfiPlacesPlanProtocol, @unchecked Sendable",
+          "doc": "What a fetch would transfer, to show before it starts.",
+          "members": [
+            {
+              "kind": "func",
+              "name": "downloadBytes",
+              "signature": "func downloadBytes() -> UInt64",
+              "doc": "The bytes to transfer; zero when everything is here.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "files",
+              "signature": "func files() -> UInt32",
+              "doc": "How many files that is.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "gaps",
+              "signature": "func gaps() -> [String]",
+              "doc": "What was asked for that no dataset has, in English, for the log.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
           "name": "FfiSession",
           "signature": "open class FfiSession: FfiSessionProtocol, @unchecked Sendable",
           "doc": "An authenticated session handle. Owns the SDK token store internally (auto\npre-flight refresh, single-flight, `401`-retry-once); **no token ever crosses\nthe FFI boundary**. Every flow rides this handle.",
@@ -372,6 +459,20 @@
               "name": "purgedAssetIds",
               "signature": "func purgedAssetIds() throws -> [String]",
               "doc": "Every asset this workspace has purged (UUID strings), whose kept chain\n[`purged_record`](Self::purged_record) reads: the list a relaunch walks to deliver the\npurges whose delivery failed or was held, with [`FfiSession::deliver_purge`]. A purge\nthe server already applied answers as a replay, so walking it again is safe.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "assetPlace",
+              "signature": "func assetPlace(assetId: String, languages: [String]) throws -> FfiPlaceName?",
+              "doc": "The name of where an asset was taken, from this device's cache, in the `languages` given\nto [`name_places`](Self::name_places). `None` until that has reached it, and for a hidden\nor trashed asset.",
+              "members": []
+            },
+            {
+              "kind": "func",
+              "name": "namePlaces",
+              "signature": "func namePlaces(places: FfiPlaces, languages: [String]) throws -> FfiNamingProgress",
+              "doc": "Name the next batch of places with no current name in `languages`. One call is one batch,\nso that the app checks power, heat and the user between calls and no other workspace call\nwaits for long.",
               "members": []
             },
             {
@@ -1289,6 +1390,28 @@
         },
         {
           "kind": "struct",
+          "name": "FfiNamingProgress",
+          "signature": "public struct FfiNamingProgress: Equatable, Hashable",
+          "doc": "How far naming a library's places has come.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "named",
+              "signature": "public var named: UInt64",
+              "doc": "The places this call named.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "remaining",
+              "signature": "public var remaining: UInt64",
+              "doc": "The places still without a current name. Call again until it is zero.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
           "name": "FfiNotifyInput",
           "signature": "public struct FfiNotifyInput: Equatable, Hashable",
           "doc": "The device-held state the predicate decides from, flattened for the bindings.\n\nCounts and instants only — no album id, no title, no asset id. An all-default value (every\n`Option` `None`, every count `0`, an empty map) is the \"just installed, learned nothing\"\ninput, and yields no alerts and no deadline.",
@@ -1418,6 +1541,99 @@
               "name": "backgroundDeadlineMs",
               "signature": "public var backgroundDeadlineMs: UInt64?",
               "doc": "Milliseconds before the OS ends the background task the app runs in; `None` in the\nforeground.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiPlaceCredit",
+          "signature": "public struct FfiPlaceCredit: Equatable, Hashable",
+          "doc": "The credit a source of the data asks for.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "title",
+              "signature": "public var title: String",
+              "doc": "The source's name.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "url",
+              "signature": "public var url: String",
+              "doc": "Its page.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "licence",
+              "signature": "public var licence: String",
+              "doc": "Its licence, as an SPDX identifier.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "licenceUrl",
+              "signature": "public var licenceUrl: String?",
+              "doc": "The licence's page.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "credit",
+              "signature": "public var credit: String",
+              "doc": "The line to show, as the source words it.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "notice",
+              "signature": "public var notice: String?",
+              "doc": "What the licence wants shown besides the line.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "caveats",
+              "signature": "public var caveats: [String]",
+              "doc": "What users must know about the data taken from it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "FfiPlaceName",
+          "signature": "public struct FfiPlaceName: Equatable, Hashable",
+          "doc": "Where something is, in words.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "label",
+              "signature": "public var label: String",
+              "doc": "The whole name, to show as it is.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "country",
+              "signature": "public var country: String?",
+              "doc": "The country.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "admin1",
+              "signature": "public var admin1: String?",
+              "doc": "The state, province or region.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "city",
+              "signature": "public var city: String?",
+              "doc": "The city; absent on the water.",
               "members": []
             }
           ]
@@ -2555,6 +2771,78 @@
         },
         {
           "kind": "enum",
+          "name": "FfiPlacesError",
+          "signature": "public enum FfiPlacesError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError",
+          "doc": "A failed place-name call. It never carries a coordinate or a name.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "Failed",
+              "signature": "case Failed",
+              "doc": "The call failed for `failure`, which an app words for itself.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiPlacesFailure",
+          "signature": "public enum FfiPlacesFailure: Equatable, Hashable",
+          "doc": "Why a place-name call failed.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "argument",
+              "signature": "case argument",
+              "doc": "A language tag, country code or coordinate is not one.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "metered",
+              "signature": "case metered",
+              "doc": "The link is metered: ask the user, then call again with `metered_confirmed`.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "background",
+              "signature": "case background",
+              "doc": "The app is in the background. A fetch runs only while the user has the app open.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "offline",
+              "signature": "case offline",
+              "doc": "There is no connection.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "busy",
+              "signature": "case busy",
+              "doc": "Another fetch is running.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "unavailable",
+              "signature": "case unavailable",
+              "doc": "No mirror gave the data. What arrived is kept for the next fetch.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "storage",
+              "signature": "case storage",
+              "doc": "The data could not be read or written on this device.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
           "name": "FfiPowerState",
           "signature": "public enum FfiPowerState: Equatable, Hashable",
           "doc": "FFI mirror of [`PowerState`].",
@@ -3477,6 +3765,93 @@
         },
         {
           "kind": "class",
+          "name": "FfiPlaces",
+          "signature": "open class FfiPlaces: Disposable, AutoCloseable, FfiPlacesInterface",
+          "doc": "The device's place-name datasets and the offline geocoder over them.",
+          "members": [
+            {
+              "kind": "constructor",
+              "name": "constructor",
+              "signature": "constructor(directory: kotlin.String)",
+              "doc": "The datasets kept in `directory`, which need not exist yet. Keep it outside every library\nand out of the device's backup: anything in it can be fetched again.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "credits",
+              "signature": "fun credits(): List<FfiPlaceCredit>",
+              "doc": "The credits to show for the data on this device (required by its licences).",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "fetch",
+              "signature": "suspend fun fetch(plan: FfiPlacesPlan, path: FfiPathSnapshot, meteredConfirmed: kotlin.Boolean, observer: FfiPlacesFetchObserver?)",
+              "doc": "Fetch what `plan` is missing from the public mirrors. `path` is the link as the app sees\nit now: on one that counts bytes, or with the data saver on, the fetch is refused as\n[`FfiPlacesFailure::Metered`] until the user agrees and `metered_confirmed` is true.\nNames then change with the next [`FfiWorkspace::name_places`].",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "nameAt",
+              "signature": "fun nameAt(latitude: kotlin.Double, longitude: kotlin.Double, languages: List<kotlin.String>): FfiPlaceName?",
+              "doc": "The name of a WGS-84 point in the first of `languages` that has one, then in the place's\nown, then in English; `None` where there is none. It reads memory-mapped files, so call it\noff the main thread.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "plan",
+              "signature": "fun plan(regions: List<kotlin.String>, languages: List<kotlin.String>): FfiPlacesPlan",
+              "doc": "What it takes to name the world's cities, with the countries `regions` (two-letter ISO\n3166-1 codes) in full detail and names in `languages`. It reads every file already here\nto check it, so call it off the main thread.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "interface",
+          "name": "FfiPlacesFetchObserver",
+          "signature": "public interface FfiPlacesFetchObserver",
+          "doc": "Hears how far a fetch has come.",
+          "members": [
+            {
+              "kind": "fun",
+              "name": "onProgress",
+              "signature": "fun onProgress(received: kotlin.ULong, total: kotlin.ULong)",
+              "doc": "`received` of `total` bytes are on this device. Called from a background thread.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
+          "name": "FfiPlacesPlan",
+          "signature": "open class FfiPlacesPlan: Disposable, AutoCloseable, FfiPlacesPlanInterface",
+          "doc": "What a fetch would transfer, to show before it starts.",
+          "members": [
+            {
+              "kind": "fun",
+              "name": "downloadBytes",
+              "signature": "fun downloadBytes(): kotlin.ULong",
+              "doc": "The bytes to transfer; zero when everything is here.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "files",
+              "signature": "fun files(): kotlin.UInt",
+              "doc": "How many files that is.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "gaps",
+              "signature": "fun gaps(): List<kotlin.String>",
+              "doc": "What was asked for that no dataset has, in English, for the log.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "class",
           "name": "FfiSession",
           "signature": "open class FfiSession: Disposable, AutoCloseable, FfiSessionInterface",
           "doc": "An authenticated session handle. Owns the SDK token store internally (auto\npre-flight refresh, single-flight, `401`-retry-once); **no token ever crosses\nthe FFI boundary**. Every flow rides this handle.",
@@ -3733,6 +4108,20 @@
               "name": "purgedAssetIds",
               "signature": "fun purgedAssetIds(): List<kotlin.String>",
               "doc": "Every asset this workspace has purged (UUID strings), whose kept chain\n[`purged_record`](Self::purged_record) reads: the list a relaunch walks to deliver the\npurges whose delivery failed or was held, with [`FfiSession::deliver_purge`]. A purge\nthe server already applied answers as a replay, so walking it again is safe.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "assetPlace",
+              "signature": "fun assetPlace(assetId: kotlin.String, languages: List<kotlin.String>): FfiPlaceName?",
+              "doc": "The name of where an asset was taken, from this device's cache, in the `languages` given\nto [`name_places`](Self::name_places). `None` until that has reached it, and for a hidden\nor trashed asset.",
+              "members": []
+            },
+            {
+              "kind": "fun",
+              "name": "namePlaces",
+              "signature": "fun namePlaces(places: FfiPlaces, languages: List<kotlin.String>): FfiNamingProgress",
+              "doc": "Name the next batch of places with no current name in `languages`. One call is one batch,\nso that the app checks power, heat and the user between calls and no other workspace call\nwaits for long.",
               "members": []
             },
             {
@@ -4650,6 +5039,28 @@
         },
         {
           "kind": "data class",
+          "name": "FfiNamingProgress",
+          "signature": "data class FfiNamingProgress",
+          "doc": "How far naming a library's places has come.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "named",
+              "signature": "var named: kotlin.ULong",
+              "doc": "The places this call named.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "remaining",
+              "signature": "var remaining: kotlin.ULong",
+              "doc": "The places still without a current name. Call again until it is zero.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
           "name": "FfiNotifyInput",
           "signature": "data class FfiNotifyInput",
           "doc": "The device-held state the predicate decides from, flattened for the bindings.\n\nCounts and instants only — no album id, no title, no asset id. An all-default value (every\n`Option` `None`, every count `0`, an empty map) is the \"just installed, learned nothing\"\ninput, and yields no alerts and no deadline.",
@@ -4779,6 +5190,99 @@
               "name": "backgroundDeadlineMs",
               "signature": "var backgroundDeadlineMs: kotlin.ULong?",
               "doc": "Milliseconds before the OS ends the background task the app runs in; `None` in the\nforeground.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiPlaceCredit",
+          "signature": "data class FfiPlaceCredit",
+          "doc": "The credit a source of the data asks for.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "title",
+              "signature": "var title: kotlin.String",
+              "doc": "The source's name.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "url",
+              "signature": "var url: kotlin.String",
+              "doc": "Its page.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "licence",
+              "signature": "var licence: kotlin.String",
+              "doc": "Its licence, as an SPDX identifier.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "licenceUrl",
+              "signature": "var licenceUrl: kotlin.String?",
+              "doc": "The licence's page.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "credit",
+              "signature": "var credit: kotlin.String",
+              "doc": "The line to show, as the source words it.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "notice",
+              "signature": "var notice: kotlin.String?",
+              "doc": "What the licence wants shown besides the line.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "caveats",
+              "signature": "var caveats: List<kotlin.String>",
+              "doc": "What users must know about the data taken from it.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "data class",
+          "name": "FfiPlaceName",
+          "signature": "data class FfiPlaceName",
+          "doc": "Where something is, in words.",
+          "members": [
+            {
+              "kind": "field",
+              "name": "label",
+              "signature": "var label: kotlin.String",
+              "doc": "The whole name, to show as it is.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "country",
+              "signature": "var country: kotlin.String?",
+              "doc": "The country.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "admin1",
+              "signature": "var admin1: kotlin.String?",
+              "doc": "The state, province or region.",
+              "members": []
+            },
+            {
+              "kind": "field",
+              "name": "city",
+              "signature": "var city: kotlin.String?",
+              "doc": "The city; absent on the water.",
               "members": []
             }
           ]
@@ -5910,6 +6414,78 @@
               "name": "OTHER",
               "signature": "OTHER;",
               "doc": "Anything else, or unknown.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "sealed class",
+          "name": "FfiPlacesException",
+          "signature": "sealed class FfiPlacesException: kotlin.Exception()",
+          "doc": "A failed place-name call. It never carries a coordinate or a name.",
+          "members": [
+            {
+              "kind": "variant",
+              "name": "Failed",
+              "signature": "class Failed",
+              "doc": "The call failed for `failure`, which an app words for itself.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiPlacesFailure",
+          "signature": "enum class FfiPlacesFailure",
+          "doc": "Why a place-name call failed.",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "ARGUMENT",
+              "signature": "ARGUMENT,",
+              "doc": "A language tag, country code or coordinate is not one.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "METERED",
+              "signature": "METERED,",
+              "doc": "The link is metered: ask the user, then call again with `metered_confirmed`.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "BACKGROUND",
+              "signature": "BACKGROUND,",
+              "doc": "The app is in the background. A fetch runs only while the user has the app open.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "OFFLINE",
+              "signature": "OFFLINE,",
+              "doc": "There is no connection.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "BUSY",
+              "signature": "BUSY,",
+              "doc": "Another fetch is running.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "UNAVAILABLE",
+              "signature": "UNAVAILABLE,",
+              "doc": "No mirror gave the data. What arrived is kept for the next fetch.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "STORAGE",
+              "signature": "STORAGE;",
+              "doc": "The data could not be read or written on this device.",
               "members": []
             }
           ]

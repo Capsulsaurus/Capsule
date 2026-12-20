@@ -121,6 +121,15 @@ mod path;
 
 pub use path::{FfiPathCost, FfiPathInterface, FfiPathSnapshot, FfiPowerState, FfiThermalState};
 
+/// Place names: the offline geocoder and its datasets as one object, and the workspace verbs that
+/// name a library's places and read one back.
+mod places;
+
+pub use places::{
+    FfiNamingProgress, FfiPlaceCredit, FfiPlaceName, FfiPlaces, FfiPlacesError, FfiPlacesFailure,
+    FfiPlacesFetchObserver, FfiPlacesPlan,
+};
+
 /// The render ladder: the one order every app renders by, and the embedded-preview read that
 /// feeds it. Separated for the reason `notify` is: pure functions of caller-supplied state.
 mod ladder;

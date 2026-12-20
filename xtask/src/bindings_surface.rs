@@ -103,6 +103,7 @@ const NAMESPACE: &str = "capsule_sdk";
 /// - Alerts: the shared predicate and the per-class pre-arm deadlines a client schedules its
 ///   alarms from. The arm call must not go missing: without it a client can only ask "what is
 ///   true now?", which is the question pre-arming exists to stop it having to ask.
+/// - Place names: the lookup the Apple viewer draws, and the licence credits an app has to show.
 /// - The hardware seams `capsule-core-kotlin` and `capsule-core-swift` implement and drive.
 pub(crate) const REQUIRED: &[(&str, &str)] = &[
     ("FfiCapsuleClient", "FfiCapsuleClient"),
@@ -138,6 +139,9 @@ pub(crate) const REQUIRED: &[(&str, &str)] = &[
     ("p256HardwareDekRoundTrip", "p256HardwareDekRoundTrip"),
     ("verifyAsset", "verifyAsset"),
     ("syncPull", "syncPull"),
+    ("FfiPlaces", "FfiPlaces"),
+    ("nameAt", "nameAt"),
+    ("credits", "credits"),
     ("deliverPurge", "deliverPurge"),
     ("deliverPurgeAtHash", "deliverPurgeAtHash"),
     ("purgedRecord", "purgedRecord"),
