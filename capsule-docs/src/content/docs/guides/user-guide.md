@@ -60,6 +60,9 @@ Fix metadata such as geolocation before you delete, while the surrounding assets
 context. A photo with no location of its own is easy to place while its neighbours from the same
 walk are in the library; once they are gone, so is that context.
 
+- `capsule library list --library ./photos --near 48.8584,2.2945,5km` lists the timeline's photos
+  taken within 5 km of a point, and `--bbox S,W,N,E` those taken in a box of degrees. Both read the
+  library on this machine and ask no server.
 - `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag.
 - `capsule cull --sweep` moves rejects to the trash. Trashed assets stay recoverable for the
   retention window (`--retain-days`) before they are purged.

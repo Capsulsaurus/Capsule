@@ -5,9 +5,10 @@ maturity: tentative
 audit: none
 governs:
   - capsule-core/src/sidecar/smart_album.rs
+  - capsule-core/src/sidecar/smart_album/gps.rs
 ---
 
-Nothing on this page is built, apart from the evaluation of one term, a label match. A smart album is a predicate the user saves, such as "rated 4 or more, taken in 2024". Its members are computed on every device and stored on none. The grammar is written now because search compiles into it ([](/design/search/#compiling-to-a-predicate)).
+Nothing on this page is built, apart from the evaluation of a label match and of the `gps` and `gps.datum` terms. A smart album is a predicate the user saves, such as "rated 4 or more, taken in 2024". Its members are computed on every device and stored on none. The grammar is written now because search compiles into it ([](/design/search/#compiling-to-a-predicate)).
 
 ## Risk
 
@@ -51,17 +52,17 @@ D5. Extending the grammar needs a later `predicate_schema`, and a new sidecar fi
 
 :::
 
-:::rules[Evaluation]{complete planned="#1381"}
+:::rules[Evaluation]{complete}
 
-E1. Evaluation is a pure function of the definition and the decryptable assets, in `asset_id` order, and is byte-identical on every platform.
+E1 (planned #1381). Evaluation is a pure function of the definition and the decryptable assets, in `asset_id` order, and is byte-identical on every platform.
 
-E2. A term names only synced data: no place-name cache, suggester, embedding or semantic similarity. Search resolves those before it saves.
+E2 (planned #1381). A term names only synced data: no place-name cache, suggester, embedding or semantic similarity. Search resolves those before it saves.
 
-E3. Text compares after NFC, Unicode default case folding and the removal of diacritics, from the tables of the Unicode version the schema names, 16.0 for schema 1. A newer Unicode version is a new schema.
+E3 (planned #1381). Text compares after NFC, Unicode default case folding and the removal of diacritics, from the tables of the Unicode version the schema names, 16.0 for schema 1. A newer Unicode version is a new schema.
 
-E4 (planned #987). `within` and `near` use the location normalized to WGS-84 and geodesic distance on its ellipsoid, computed with pure-Rust `libm` everywhere. A GCJ-02 location normalizes approximately, and so may fall just across a boundary, but does so identically on every device.
+E4. `within` and `near` use the location normalized to WGS-84 and geodesic distance on its ellipsoid, computed with pure-Rust `libm` everywhere. A GCJ-02 location normalizes approximately, and so may fall just across a boundary, but does so identically on every device.
 
-E5. A definition that asks for hidden assets is evaluated only in a context that passed the Hidden view's gate ([](/design/local-gallery/#sr1)). Elsewhere it matches nothing.
+E5 (planned #1381). A definition that asks for hidden assets is evaluated only in a context that passed the Hidden view's gate ([](/design/local-gallery/#sr1)). Elsewhere it matches nothing.
 
 E6 (planned #1276). A `tags_ai` term reads the current generation of its task and never a pinned release, and results of a superseded generation do not match ([](/design/ai/#generation-cutover)).
 
@@ -69,13 +70,13 @@ E7 (planned #1287). A `people_cluster` term names a `person_id`, which survives 
 
 E8 (planned #1288). Recognised text is read from the synced derivative and never from a device's own unpublished result.
 
-E9. A saved search stores the predicate the live search ran, and opens in search as the same chips.
+E9 (planned #1381). A saved search stores the predicate the live search ran, and opens in search as the same chips.
 
 :::
 
 ## Validation
 
-The label term is tested in `capsule-core/src/sidecar/smart_album/tests.rs::matching_is_exact_and_case_sensitive`. It compares exactly today, so E3 will change it. The rest has no code; its test is one definition evaluated on every target, with identical bytes.
+The label term is tested in `capsule-core/src/sidecar/smart_album/tests.rs::matching_is_exact_and_case_sensitive`. It compares exactly today, so E3 will change it. The location terms are tested in `capsule-core/src/sidecar/smart_album/gps/tests.rs::spatial_terms_normalize_gcj02` and its neighbours, and against the location index ([](/design/places/#validation)). The rest has no code; its test is one definition evaluated on every target, with identical bytes.
 
 ## Open Decisions
 
@@ -83,4 +84,4 @@ The label term is tested in `capsule-core/src/sidecar/smart_album/tests.rs::matc
 
 ## Gaps
 
-Library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), predicates and search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), location filters [#987](https://github.com/Capsulsaurus/Capsule/issues/987).
+Library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), predicates and search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381).
