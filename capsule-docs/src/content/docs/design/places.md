@@ -1,14 +1,17 @@
 ---
 title: Places
-description: The planned map of a library, with clusters and place names computed on the device and never sent anywhere
+description: The map of a library and the names of its places, computed on the device and never sent anywhere
 audit: none
 governs:
   - capsule-core/src/domain/location.rs
   - capsule-library/src/db/location.rs
   - capsule-library/src/lifecycle/locate.rs
+  - capsule-library/src/db/place_name.rs
+  - capsule-library/src/lifecycle/places.rs
+  - capsule-library/src/places.rs
 ---
 
-**Only the location index is built**, and the CLI's `library list --near` and `--bbox` read it. The map ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)) and the place names ([#989](https://github.com/Capsulsaurus/Capsule/issues/989)) are not. The Apple map shows mock data, Android has none, and no client shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
+**The location index and the place names are built, and only the CLI uses them**: `library list --near` and `--bbox` read the index, `places names` resolves the names and `show` prints one. They come from the small bundled dataset, so they are a country and its region. The larger ones, which add the city, cannot be fetched yet ([#989](https://github.com/Capsulsaurus/Capsule/issues/989)). The map is not built ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)): the Apple map shows mock data, Android has none, and neither app shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
 
 ## Threat
 
@@ -120,9 +123,9 @@ T3. A renderer whose tiles are on the device discloses nothing and skips the not
 
 A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an offline geocoder, placewise ([ADR-0046](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0046-placewise-with-a-rust-core-is-the-offline-geocoder.md), [ADR-0048](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0048-place-names-are-fetched-in-the-foreground-and-split-only-on-the-fields-a-label-shows.md)).
 
-:::rules[Resolving names]{complete planned="#989"}
+:::rules[Resolving names]{complete}
 
-N1. The geocoder answers a level-16 cell as uniform, one place for the whole cell, or straddling. A straddling cell is resolved again at levels 17 and 18, and a straddling leaf per asset at its exact location, so a border town is named correctly. Only the fields a name is made of decide this: country, first-level region, city, locality and water. A postcode or a park that changes inside a cell does not split it.
+N1. The geocoder answers a level-16 cell as uniform, one place for the whole cell, or straddling. A straddling cell is resolved again at levels 17 and 18, and a straddling leaf per asset at its exact location, so a border town is named correctly. Only the fields a name is made of decide this: country, first-level region, city, locality and water. A postcode or a park that changes inside a cell does not split it. A cell in the grid's first or last row reaches to the pole ([](#i2)), so it always counts as straddling. On the water the name is the water's own, with no city.
 
 N2. The job runs over distinct occupied cells, in idempotent batches that resume at the first unresolved one, with typed progress, under the power and thermal gates of AI work ([](/design/ai/#model-batching)). New and moved locations enqueue their cells in the projection's transaction.
 
@@ -134,23 +137,23 @@ N5. Names render in the app's language, falling back along its chain ([](/design
 
 N6. `CLGeocoder` is not used, since it sends each coordinate to Apple and answers differently on each device. The offline geocoder is the only source of names on every platform.
 
-N7. A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Only the datasets a name is made from are offered, so no parks, postcodes or landmarks. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
+N7 (planned #989). A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Only the datasets a name is made from are offered, so no parks, postcodes or landmarks. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
 
-N8. A fetch runs in the foreground, and on a metered link only after the user confirms it. It carries no session or other credential, because a mirror belongs to someone else. The user's own server is not a mirror: it would learn which regions the user picked, which is close to where they have been.
+N8 (planned #989). A fetch runs in the foreground, and on a metered link only after the user confirms it. It carries no session or other credential, because a mirror belongs to someone else. The user's own server is not a mirror: it would learn which regions the user picked, which is close to where they have been.
 
-N9. Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused ([](/design/licensing/#w3)).
+N9 (planned #989). Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused ([](/design/licensing/#w3)).
 
 :::
 
 ### The Cache
 
-:::rules[Cache]{complete planned="#989"}
+:::rules[Cache]{complete}
 
 C1. Names are in a catalog table keyed by cell, or by asset for a straddling leaf, with the dataset, its version and tier, and the language.
 
 C2. They are never written to a sidecar, since a name is a function of location and dataset and not something the user said. They are never synced, backed up or sent, and dropping the table re-derives them offline.
 
-C3. Hidden assets are not cached, so a place word can miss one inside the Hidden view. This is accepted.
+C3. Hidden and trashed assets are not cached, and a cell's names go with the last visible asset in it, so a place word can miss one inside the Hidden view. This is accepted.
 
 :::
 
@@ -177,8 +180,19 @@ For the location index:
 - Edits, hiding, trash, purge and rebuild: `capsule-library/src/lifecycle/locate/tests.rs::every_edit_keeps_the_index_in_step_and_a_rebuild_reproduces_it`.
 - Rows a crash left stale, repaired when the workspace opens: `capsule-library/src/lifecycle/locate/tests.rs::reopening_repairs_rows_that_disagree_with_the_sidecars`.
 
-The rest is untested. The tests to write: the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; per-cell names equal to per-asset names outside straddles; a crash mid-pass resumed; and no network opened and no name in a sidecar, sync payload or backup.
+For the place names:
+
+- Cells, straddling and the edge rows: `capsule-library/src/lifecycle/places/tests.rs::a_straddling_cell_is_descended_to_the_asset`.
+- Per-cell names equal to per-asset names, along borders, coasts and the antimeridian: `capsule-library/src/lifecycle/places/tests.rs::per_cell_names_equal_per_asset_names`.
+- A pass stopped midway: `capsule-library/src/lifecycle/places/tests.rs::a_pass_stopped_midway_resumes_at_the_first_unresolved_cell`.
+- Edits, and hidden and trashed assets: `capsule-library/src/lifecycle/places/tests.rs::an_edit_forgets_the_old_place_and_queues_the_new_one` and `hidden_and_trashed_assets_are_not_cached`.
+- No name in a sidecar or a backup: `capsule-library/src/lifecycle/places/tests.rs::a_name_reaches_no_sidecar_and_no_backup`.
+- No network: `capsule-cli/tests/places_offline.rs` runs the CLI under a kernel filter that kills it when it asks for an internet socket. It runs on Linux only.
+
+The rest is untested. The tests to write: the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; and no name in a sync payload.
 
 ## Gaps
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), place names [#989](https://github.com/Capsulsaurus/Capsule/issues/989), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+No dataset can be fetched yet, which is all that [](#n7) lacks: a lookup already opens no connection. A pass runs only when the user starts it from the CLI, which applies no power or thermal gate ([](#n2)). No client runs one in the background yet, and the pass takes a callback where one would.
+
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), fetching datasets and showing names in the apps [#989](https://github.com/Capsulsaurus/Capsule/issues/989), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

@@ -43,6 +43,7 @@ mod locate;
 mod metadata;
 mod open;
 mod organize;
+mod places;
 mod provenance;
 mod reseal;
 mod sharing;
@@ -87,6 +88,7 @@ pub use self::enrollment::{
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};
+pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::sync_apply::{
     Adoption, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead, RemoteOriginal,
@@ -99,6 +101,7 @@ pub use self::upload::{
 };
 pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
+pub use crate::db::StoredPlace;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -110,6 +113,9 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
+    /// A place could not be named.
+    #[error(transparent)]
+    Place(crate::places::PlaceError),
     /// A restore or purge named an asset that is not in the trash. Nothing was written.
     #[error("asset {0} is not in the trash")]
     NotInTrash(Uuid),
