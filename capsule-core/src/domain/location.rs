@@ -18,7 +18,7 @@ use std::ops::RangeInclusive;
 use geocoordinates::china::Gcj02;
 use geocoordinates::geodesy::{GeoBounds, geodesic_distance};
 use geocoordinates::map::Tile;
-use geocoordinates::{Coordinate, Length};
+use geocoordinates::{Coordinate, Crs, Length};
 
 use super::GpsDatum;
 
@@ -119,6 +119,88 @@ impl LocationCell {
     }
 }
 
+impl LocationCell {
+    /// The tile at `level` this cell is in; `None` below the leaf level.
+    #[must_use]
+    pub const fn at_level(self, level: u8) -> Option<GridCell> {
+        if level > Self::LEVEL {
+            return None;
+        }
+        GridCell::new(level, self.0 >> (2 * (Self::LEVEL - level)))
+    }
+}
+
+/// A tile of the Places grid at any level down to the leaf, addressed by its Z-order integer at
+/// that level. Place names are resolved over these ([Places — Place Names]).
+///
+/// [Places — Place Names]: https://docs/design/places/#place-names
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GridCell {
+    level: u8,
+    id: u64,
+}
+
+/// The level and no id: a cell says where a photo was taken, and `Debug` output reaches logs.
+impl std::fmt::Debug for GridCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GridCell(level {}, redacted)", self.level)
+    }
+}
+
+impl GridCell {
+    /// The tile at `level` with this Z-order integer. `None` below the leaf level, or for an id
+    /// the level does not have.
+    #[must_use]
+    pub const fn new(level: u8, id: u64) -> Option<Self> {
+        if level > LocationCell::LEVEL || id >> (2 * level) != 0 {
+            return None;
+        }
+        Some(Self { level, id })
+    }
+
+    /// The level, 0 (the whole world) to [`LocationCell::LEVEL`].
+    #[must_use]
+    pub const fn level(self) -> u8 {
+        self.level
+    }
+
+    /// The Z-order integer at [`level`](Self::level).
+    #[must_use]
+    pub const fn id(self) -> u64 {
+        self.id
+    }
+
+    /// The four tiles one level down; `None` for a leaf.
+    #[must_use]
+    pub fn children(self) -> Option<[Self; 4]> {
+        (self.level < LocationCell::LEVEL).then(|| {
+            [0, 1, 2, 3].map(|quarter| Self {
+                level: self.level + 1,
+                id: self.id << 2 | quarter,
+            })
+        })
+    }
+
+    /// The [`LocationCell::id`]s inside this tile, one contiguous range.
+    #[must_use]
+    pub const fn leaves(self) -> RangeInclusive<u64> {
+        let shift = 2 * (LocationCell::LEVEL - self.level);
+        self.id << shift..=((self.id + 1) << shift) - 1
+    }
+
+    /// The WGS-84 box every location in this tile lies in, or `None` for a tile of the first or
+    /// last row: those also hold every location beyond the Mercator limit, up to the pole.
+    #[must_use]
+    pub fn bounds(self) -> Option<GeoBox> {
+        let (x, y) = deinterleave(self.id);
+        if y == 0 || y == (1 << self.level) - 1 {
+            return None;
+        }
+        let tile = Tile::new(self.level, x, y).expect("a Z-order id of the level names a tile");
+        Some(GeoBox(tile.bounds(Crs::Wgs84)))
+    }
+}
+
 /// The leaf column and row of `point`.
 fn column_row(point: Coordinate) -> (u32, u32) {
     let tile = Tile::from_coordinate(point, LocationCell::LEVEL)
@@ -129,6 +211,16 @@ fn column_row(point: Coordinate) -> (u32, u32) {
 fn interleave(x: u32, y: u32) -> u64 {
     (0..LocationCell::LEVEL).fold(0, |id, bit| {
         id | u64::from(x >> bit & 1) << (2 * bit) | u64::from(y >> bit & 1) << (2 * bit + 1)
+    })
+}
+
+/// The column and row a Z-order integer interleaves: [`interleave`]'s inverse.
+fn deinterleave(id: u64) -> (u32, u32) {
+    (0..LocationCell::LEVEL).fold((0, 0), |(x, y), bit| {
+        (
+            x | ((id >> (2 * bit) & 1) as u32) << bit,
+            y | ((id >> (2 * bit + 1) & 1) as u32) << bit,
+        )
     })
 }
 
@@ -155,6 +247,13 @@ impl GeoBox {
             Coordinate::wgs84(south, west)?,
             Coordinate::wgs84(north, east)?,
         )?))
+    }
+
+    /// The edges in degrees: south, west, north, east. They say where the user has been, so they
+    /// never reach a log.
+    #[must_use]
+    pub const fn edges(self) -> [f64; 4] {
+        [self.0.south(), self.0.west(), self.0.north(), self.0.east()]
     }
 
     /// Whether `location` is in the box. Longitudes 180 and -180 are one meridian, and a pole is
