@@ -430,12 +430,16 @@ impl DatabaseDriver {
         rows.collect()
     }
 
+    /// Flag an asset as trashed and drop its location index row. The workspace's signed path
+    /// re-projects the whole row instead, which is also what brings the location back.
     pub fn soft_delete(&self, uuid: &str, deleted_at: i64) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
-            "UPDATE assets SET is_deleted = 1, deleted_at = ?1 WHERE uuid = ?2",
-            params![deleted_at, uuid],
-        )?;
-        Ok(())
+        self.with_transaction(|| {
+            self.conn.execute(
+                "UPDATE assets SET is_deleted = 1, deleted_at = ?1 WHERE uuid = ?2",
+                params![deleted_at, uuid],
+            )?;
+            self.unplace_asset(uuid)
+        })
     }
 
     pub fn restore_asset(&self, uuid: &str) -> Result<(), rusqlite::Error> {
@@ -495,13 +499,19 @@ impl DatabaseDriver {
     }
 
     /// Set the index projection of an asset's sidecar `hidden` register. Hiding is
-    /// view-layer only — the asset keeps its album, its stack, and its sync state.
+    /// view-layer only — the asset keeps its album, its stack, and its sync state. Hiding also
+    /// drops the location index row; the next projection of an unhidden asset writes it again.
     pub fn update_asset_hidden(&self, uuid: &str, hidden: bool) -> Result<(), rusqlite::Error> {
-        self.conn.execute(
-            "UPDATE assets SET is_hidden = ?1 WHERE uuid = ?2",
-            params![hidden as i64, uuid],
-        )?;
-        Ok(())
+        self.with_transaction(|| {
+            self.conn.execute(
+                "UPDATE assets SET is_hidden = ?1 WHERE uuid = ?2",
+                params![hidden as i64, uuid],
+            )?;
+            if hidden {
+                self.unplace_asset(uuid)?;
+            }
+            Ok(())
+        })
     }
 
     /// Set (or, with `None` or an empty string, clear) the index projection of an asset's
@@ -519,8 +529,8 @@ impl DatabaseDriver {
         Ok(changed > 0)
     }
 
-    /// Permanently remove an asset's rows — its `assets` row, its indexed tags, its upload
-    /// source guard, its cached representations and its stack memberships — in one transaction, so no index row names
+    /// Permanently remove an asset's rows — its `assets` row, its indexed tags, its location,
+    /// its upload source guard, its cached representations and its stack memberships — in one transaction, so no index row names
     /// it afterwards. A stack whose primary or cover it was passes that role to its first
     /// remaining member (by sequence, then id), and a stack it leaves empty is removed. An
     /// album cover naming it is cleared. The on-disk files are the caller's concern
@@ -537,6 +547,7 @@ impl DatabaseDriver {
     fn purge_asset_rows(&self, uuid: &str) -> Result<(), rusqlite::Error> {
         let conn = &self.conn;
         conn.execute("DELETE FROM asset_tags WHERE uuid = ?1", params![uuid])?;
+        self.unplace_asset(uuid)?;
         // A purged asset's bundle is abandoned: its source guard goes with it.
         conn.execute(
             "DELETE FROM upload_guards WHERE asset_id = ?1",

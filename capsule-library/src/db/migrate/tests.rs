@@ -301,8 +301,15 @@ const FIXTURES: &[Fixture] = &[
         stamp: 7,
         hash_column: "hash_sha256",
     },
+    Fixture {
+        label: "v8",
+        stamp: 8,
+        hash_column: "hash_sha256",
+    },
 ];
 
+// v8 only dropped the per-task `vec0` tables, which are created at runtime and which no fixture
+// declares, so a v8 catalog's declared shape is v7's.
 fn fixture_ddl(f: &Fixture) -> String {
     match (f.label, f.stamp) {
         ("v1 (blake3, pre-rename)", _) => {
@@ -326,7 +333,7 @@ fn fixture_ddl(f: &Fixture) -> String {
         ("v6", _) => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}"
         ),
-        ("v7", _) => format!(
+        ("v7" | "v8", _) => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}"
         ),
         _ => format!(
@@ -830,12 +837,12 @@ fn v7_catalog_drops_its_per_task_vector_tables_and_keeps_every_other_row() {
 
     let outcome = migrate(&conn).unwrap();
     assert_eq!(
-        outcome.applied,
-        vec![Applied {
+        outcome.applied.first(),
+        Some(&Applied {
             from: 7,
             to: 8,
             name: "v7_to_v8_vector_tables_by_task_and_model"
-        }]
+        })
     );
     for table in [
         "embeddings_vec_semantic_search",
@@ -877,6 +884,38 @@ fn an_unstamped_catalog_is_adopted_at_the_baseline_version() {
     assert_eq!(outcome.from, BASELINE_VERSION);
     assert_eq!(outcome.to, SCHEMA_VERSION);
     assert_eq!(schema_shape(&conn), current_shape());
+}
+
+/// The v9 step adds an empty location index and leaves the verbatim coordinates alone: the index
+/// is filled from the sidecars when the workspace opens, never guessed from a column that does
+/// not say which datum it is in.
+#[test]
+fn v8_catalog_gains_an_empty_location_index_and_keeps_its_rows() {
+    let f = FIXTURES[9];
+    assert_eq!(f.stamp, 8);
+    let conn = historical_conn(&f);
+    insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
+    conn.execute_batch("UPDATE assets SET latitude = 1.5, longitude = 2.5;")
+        .unwrap();
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(
+        outcome.applied,
+        [Applied {
+            from: 8,
+            to: 9,
+            name: "v8_to_v9_location_index"
+        }]
+    );
+    let indexed: i64 = conn
+        .query_row("SELECT COUNT(*) FROM asset_locations", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(indexed, 0);
+    let kept: (f64, f64) = conn
+        .query_row("SELECT latitude, longitude FROM assets", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(kept, (1.5, 2.5));
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {

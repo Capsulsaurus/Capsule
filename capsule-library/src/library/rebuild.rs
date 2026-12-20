@@ -20,6 +20,7 @@
 //! | `rating` | the `rating` LWW register |
 //! | user tags (`asset_tags`) | the `tags_user` OR-set, replaced atomically with the row |
 //! | `caption`, `latitude`/`longitude` | the `caption` register; the effective GPS fix |
+//! | the location index (`asset_locations`) | the effective GPS fix in WGS-84, emptied first |
 //! | capture time | the effective capture timestamp (the user's correction, else as imported) |
 //! | trash (`is_deleted`/`deleted_at`) | the provenance chain's lifecycle actions |
 //! | `album_id` | the provenance chain head manifest |
@@ -65,6 +66,7 @@ use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1, StackMembe
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::db::LocationRow;
 use crate::db::rows::{AssetRow, AssetStackRow, StackMemberRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
@@ -128,6 +130,9 @@ pub fn rebuild_index(library: &Library) -> Result<(), LibraryError> {
             None => skipped += 1,
         }
     }
+
+    // A row whose sidecar is gone would otherwise keep answering location queries.
+    library.db.clear_locations()?;
 
     let mut hidden = 0usize;
     let mut trashed = 0usize;
@@ -227,7 +232,7 @@ fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
     }
 }
 
-/// Upsert `found`'s `assets` row and replace its user tags, atomically, returning the row.
+/// Upsert `found`'s `assets` row and replace its user tags and location, atomically, returning the row.
 fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, LibraryError> {
     let facts = chain_facts(&found.dir, &found.sidecar.uuid);
     // The row already in the index, if any. A rebuild normally runs against a lost index
@@ -239,6 +244,7 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
         .ok()
         .flatten();
     let row = signed_asset_row(&found.sidecar, &facts, prior.as_ref());
+    let location = LocationRow::project(&found.sidecar, facts.is_deleted);
     let tags: Vec<String> = found.sidecar.tags_user.value().into_iter().collect();
     tracing::trace!(
         asset_id = %row.uuid,
@@ -252,7 +258,8 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
     let db = &library.db;
     db.with_transaction(|| {
         db.upsert_asset(&row)?;
-        db.replace_asset_tags(&row.uuid, &tags)
+        db.replace_asset_tags(&row.uuid, &tags)?;
+        db.replace_location(&found.sidecar.uuid, location.as_ref())
     })?;
     Ok(row)
 }

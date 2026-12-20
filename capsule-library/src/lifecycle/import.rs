@@ -35,7 +35,7 @@ use super::{
     SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted, media_dir,
     media_file_path, now_rfc3339,
 };
-use crate::db::{AssetRow, CachedRepresentationRow};
+use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{ExifExtract, extract_exif, resolve_timezone};
 use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, release_move_source};
 use crate::utils::paths::{sync_dir, tmp_path};
@@ -684,13 +684,17 @@ impl Workspace {
         Ok(())
     }
 
-    /// The row + tag writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
+    /// The row, tag and location writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
     /// caller can fold them into a larger scope.
     fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
         let db = &self.library.db;
         db.upsert_asset(&asset_row_from_state(asset))?;
         let tags: Vec<String> = asset.sidecar.tags_user.value().into_iter().collect();
-        db.replace_asset_tags(&asset.asset_id.to_string(), &tags)
+        db.replace_asset_tags(&asset.asset_id.to_string(), &tags)?;
+        db.replace_location(
+            &asset.asset_id,
+            LocationRow::project(&asset.sidecar, asset_is_deleted(asset)).as_ref(),
+        )
     }
 
     /// Record the asset's own original as a device-owned cache representation — exempt from the

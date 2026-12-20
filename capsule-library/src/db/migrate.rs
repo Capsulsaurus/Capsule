@@ -49,6 +49,7 @@
 //! | v6    | + `idx_assets_album_recency` |
 //! | v7    | + `upload_guards` |
 //! | v8    | − the per-task `vec0` tables and their `embeddings` rows (derived; rebuilt per `(task, model)`) |
+//! | v9    | + `asset_locations` and its cell index (derived; filled when the workspace opens) |
 //!
 //! Two consequences the original plan did not anticipate, both handled below:
 //!
@@ -379,6 +380,28 @@ const STEP_7_TO_8: Step = Step {
     )],
 };
 
+/// v8 → v9. Adds the empty `asset_locations` table, the location index, and its cell index.
+///
+/// Additive: no row of an existing table is touched. SQL cannot fill it, because `assets` holds
+/// coordinates without the datum they are in and neither conversion nor gridding is SQL's to do.
+/// `Workspace::open` fills it from the sidecars, which stay the only copy of record.
+const STEP_8_TO_9: Step = Step {
+    from: 8,
+    to: 9,
+    name: "v8_to_v9_location_index",
+    ddl: &[Ddl::Always(
+        "CREATE TABLE IF NOT EXISTS asset_locations (
+             uuid        BLOB    PRIMARY KEY,
+             cell        INTEGER NOT NULL,
+             latitude    REAL    NOT NULL,
+             longitude   REAL    NOT NULL,
+             approximate INTEGER NOT NULL,
+             capture_utc INTEGER NOT NULL
+         ) WITHOUT ROWID;
+         CREATE INDEX IF NOT EXISTS idx_asset_locations_cell ON asset_locations(cell, capture_utc);",
+    )],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_1_TO_2,
@@ -388,6 +411,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_5_TO_6,
     STEP_6_TO_7,
     STEP_7_TO_8,
+    STEP_8_TO_9,
 ];
 
 /// SHA-256 (hex) of each shipped step's canonical rendering, parallel to [`STEPS`].
@@ -411,6 +435,8 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "def046c476a8ce231351c0f2feb2dbba3bb3cf547675e11b01a576d317f28caf",
     // v7 -> v8  v7_to_v8_vector_tables_by_task_and_model
     "5a4f36c0563e92b50afec0af49aef9ae4d11da92985ac73d150c75c1d321bbf8",
+    // v8 -> v9  v8_to_v9_location_index
+    "942b83bd1a31bbc8b49ed8d50bf97bd1cbad38dd17390cf036858610f02dfed0",
 ];
 
 // ── Errors ──────────────────────────────────────────────────────────────────

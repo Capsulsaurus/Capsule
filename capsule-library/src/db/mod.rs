@@ -1,5 +1,6 @@
 pub(crate) mod album_order;
 pub(crate) mod driver;
+pub(crate) mod location;
 pub(crate) mod migrate;
 pub(crate) mod rows;
 pub(crate) mod schema;
@@ -8,6 +9,7 @@ pub(crate) mod vector;
 
 pub use album_order::{AlbumRecency, album_creation_secs};
 pub use driver::DatabaseDriver;
+pub use location::LocationRow;
 pub use migrate::{Applied, MigrationError, Outcome as MigrationOutcome};
 pub use rows::{
     AlbumRow, AssetRow, AssetStackRow, AssetTagRow, CachedRepresentationRow, StackMemberRow,
