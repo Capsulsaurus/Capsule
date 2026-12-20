@@ -66,10 +66,11 @@ refused because they would close the app-store path.
 
 The exceptions are these, and no others:
 
-| Component         | Licence    | Why it is bounded                                                                                                                |
-| ----------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `tzf-dist`        | `ODbL-1.0` | Share-alike binds the database only; embedded unmodified, no derivative database.                                                |
-| Geist, Geist Mono | `OFL-1.1`  | Fonts the docs site vendors unmodified. The licence binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
+| Component               | Licence                        | Why it is bounded                                                                                                                |
+| ----------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `tzf-dist`              | `ODbL-1.0`                     | Share-alike binds the database only; embedded unmodified, no derivative database.                                                |
+| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0` | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                     |
+| Geist, Geist Mono       | `OFL-1.1`                      | Fonts the docs site vendors unmodified. The licence binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
 
 ## Linkage
 
@@ -139,8 +140,8 @@ release of that lineage.
 W6. Where nothing admissible exists, the remedy is training in Ocelia on permitted data and releasing the result
 under a permitted licence.
 
-W7 (planned #989). One dataset is linked into every client: the geocoder's small `world-admin` pack. It needs a named
-exception in `deny.toml` and an entry in `NOTICE`, like any dependency with an obligation of its own. Every other
+W7. One dataset is linked into every client: the geocoder's small `world-admin` pack. It has a named exception in
+`deny.toml` and an entry in `NOTICE`, like any dependency with an obligation of its own. Every other
 dataset is fetched, and is credited in the client from the attribution it carries rather than in `NOTICE`.
 
 :::

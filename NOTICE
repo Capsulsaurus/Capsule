@@ -62,6 +62,114 @@ Capsule's own source code. The unmodified database is available from the
 upstream sources above under the ODbL.
 
 --------------------------------------------------------------------------------
+placewise-world-admin — CC-BY-4.0, OGDL-Taiwan-1.0, Unicode-3.0 and CC0-1.0
+--------------------------------------------------------------------------------
+
+Capsule embeds this place-name dataset, unmodified, in the `capsule` CLI and the
+client libraries. It is built by placewise
+(https://github.com/amolvenkataraman/placewise-data), which selected,
+reprojected, simplified and combined data from the sources below. It is provided
+without warranty.
+
+  GeoNames
+    <https://www.geonames.org>
+    GeoNames (geonames.org), CC BY 4.0. UK postal codes: Contains Royal Mail
+    data Royal Mail copyright and database right 2022.
+
+  placewise curated datasets: names, airports, time zones and worldviews
+    <https://github.com/amolvenkataraman/placewise-data/tree/main/datasets>
+    placewise curated datasets, CC BY 4.0
+
+  Administrative boundaries of Taiwan (county, township and village), National
+    Land Surveying and Mapping Center, MOI
+    <https://data.gov.tw/dataset/7441>
+    內政部國土測繪中心 2025 直轄市、縣市界線(TWD97經緯度)、鄉鎮市區界線(TWD97經緯度)；2026 村里界圖(TWD97經緯度) /
+    National Land Surveying and Mapping Center, Ministry of the Interior, 2025
+    county and township boundaries, 2026 village boundaries. 此開放資料依政府資料開放授權條款
+    (Open Government Data License) 進行公眾釋出 / made available under the Open
+    Government Data License, version 1.0: https://data.gov.tw/license
+
+  地名譯寫資料 (place name romanization data), Department of Land Administration,
+    Ministry of the Interior (Taiwan)
+    <https://data.gov.tw/dataset/7064>
+    內政部地政司 2025 地名譯寫資料 / Department of Land Administration, Ministry of the
+    Interior, 2025, place name romanization data. 此開放資料依政府資料開放授權條款 (Open
+    Government Data License) 進行公眾釋出 / made available under the Open Government
+    Data License, version 1.0: https://data.gov.tw/license
+
+  National Land Numerical Information: Administrative Areas (N03), MLIT Japan
+    <https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html>
+    「国土数値情報（行政区域データ）」（国土交通省）を加工して作成 / Processed from National Land Numerical
+    Information (Administrative Areas, N03, 2026-01-01), Ministry of Land,
+    Infrastructure, Transport and Tourism, Japan, CC BY 4.0
+
+  전국 법정동 (legal-dong code list), Ministry of Land, Infrastructure and
+    Transport, Korea
+    <https://www.data.go.kr/data/15063424/fileData.do>
+    국토교통부_전국 법정동 / Ministry of Land, Infrastructure and Transport (Korea),
+    nationwide legal-dong codes, data.go.kr 15063424
+
+  Natural Earth 1:10m Cultural Vectors
+    <https://www.naturalearthdata.com>
+    Made with Natural Earth. Free vector and raster map data @
+    naturalearthdata.com.
+
+  OurAirports
+    <https://ourairports.com/data/>
+    OurAirports (ourairports.com), public domain
+
+  Wikidata
+    <https://www.wikidata.org>
+    Wikidata (wikidata.org), CC0
+
+  Unicode CLDR (Common Locale Data Repository), cldr-json 49.0.0
+    <https://cldr.unicode.org>
+    Unicode Common Locale Data Repository (CLDR), Copyright © 2001-2026
+    Unicode, Inc., Unicode License v3
+
+  <https://creativecommons.org/licenses/by/4.0/>
+  <https://data.gov.tw/license>
+
+The Unicode CLDR data is used under this licence:
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2001-2026 Unicode, Inc. (CLDR 49)
+Copyright © 2015-2024 Unicode, Inc. (cldr-json 49.0.0)
+
+NOTICE TO USER: Carefully read the following legal agreement. BY DOWNLOADING, INSTALLING, COPYING
+OR OTHERWISE USING DATA FILES, AND/OR SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND
+BY, ALL OF THE TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT DOWNLOAD,
+INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of data files and any
+associated documentation (the "Data Files") or software and any associated documentation (the
+"Software") to deal in the Data Files or Software without restriction, including without
+limitation the rights to use, copy, modify, merge, publish, distribute, and/or sell copies of the
+Data Files or Software, and to permit persons to whom the Data Files or Software are furnished to
+do so, provided that either (a) this copyright and permission notice appear with all copies of the
+Data Files or Software, or (b) this copyright and permission notice appear in associated
+Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE BE LIABLE FOR ANY CLAIM,
+OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF
+USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall not be used in
+advertising or otherwise to promote the sale, use or other dealings in these Data Files or
+Software without prior written authorization of the copyright holder.
+
+The datasets a client fetches on request are not part of any distributed
+artifact. Each carries its own attribution, which the client shows.
+
+--------------------------------------------------------------------------------
 webpki-roots — Community Data License Agreement, Permissive, v2.0
 --------------------------------------------------------------------------------
 
