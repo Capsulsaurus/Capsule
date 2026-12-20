@@ -1,4 +1,4 @@
-//! Smart-album label search (SSoT: [Organization — Labels] and
+//! Smart-album terms: label search here, location in [`gps`] (SSoT: [Organization — Labels] and
 //! [Organization — Smart-Album Definition Schema]).
 //!
 //! A smart-album `contains` term over `tags_user` matches a label at **any level attached to
@@ -7,9 +7,10 @@
 //! in its register) contributes nothing, and neither does a stack record the asset is not a
 //! current member of.
 //!
-//! This module evaluates that one term. The rest of the predicate grammar (`All`/`Any`/`Not`,
-//! the other fields and operators) is not built yet; when it is, its `tags_user` `contains`
-//! term delegates here so every level stays covered by one function.
+//! This module evaluates that one term, and [`GpsTerm`] the `gps` and `gps.datum` ones. The rest
+//! of the predicate grammar (`All`/`Any`/`Not`, the other fields and operators) is not built yet;
+//! when it is, its `tags_user` `contains` term delegates here so every level stays covered by one
+//! function, and its location terms delegate to [`GpsTerm::matches`].
 //!
 //! Evaluation is a pure function of its inputs: the operand is compared byte-for-byte against
 //! stored labels, which are already NFC-normalized and trimmed by
@@ -18,6 +19,10 @@
 //!
 //! [Organization — Labels]: https://docs/design/organization/#labels
 //! [Organization — Smart-Album Definition Schema]: https://docs/design/organization/#smart-album-definition-schema
+
+mod gps;
+
+pub use gps::GpsTerm;
 
 use super::album_doc::AlbumDocV1;
 use super::region::live_region;

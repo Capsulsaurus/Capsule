@@ -22,7 +22,7 @@ fn add(counter: u64) -> AddId {
     }
 }
 
-fn sidecar() -> SidecarV1 {
+pub(super) fn sidecar() -> SidecarV1 {
     SidecarV1 {
         sidecar_schema: SIDECAR_SCHEMA_V1,
         crypto_suite_id: CRYPTO_SUITE_ID,
