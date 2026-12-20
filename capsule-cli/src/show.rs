@@ -7,9 +7,10 @@
 //! until correcting it cost a signed `metadata-update` per asset — and the migration guide had
 //! to say so instead of instructing the check. This verb is that check.
 //!
-//! It reads the sidecar and the provenance chain off [`Workspace::asset`] and writes nothing of
+//! It reads the sidecar and the provenance chain off [`Workspace::asset`], the place name off the
+//! catalog's cache, and writes nothing of
 //! its own; the only write on its path is the default-album resolution every library verb
-//! shares when it opens the workspace. No index is queried. The shape mirrors `cull.rs` — a
+//! shares when it opens the workspace. No other index is queried. The shape mirrors `cull.rs` — a
 //! selector → [`resolve`] → [`collect`] into a plain [`AssetView`] → [`render`] — so the
 //! projection and the rendering are unit-testable without a `clap` round trip or a spawned
 //! binary.
@@ -50,6 +51,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::edit::FixReport;
+use crate::places::PlaceReport;
 
 /// The shortest hash prefix the selector accepts. Eight hex digits is 32 bits — ample against
 /// a personal library, and short enough to type from a `shasum` listing.
@@ -145,6 +147,9 @@ pub struct AssetView {
     /// What the camera recorded about the as-imported fix (altitude, accuracy, GPS time,
     /// direction, datum ambiguity), when it recorded any.
     pub gps_capture: Option<GpsCapture>,
+    /// The cached name of where it was taken. Not from the sidecar, so [`collect`] leaves it
+    /// unset: the caller chooses the languages.
+    pub place: Option<PlaceReport>,
     /// The culling flag (a never-written register reads as `Neutral`).
     pub cull: CullFlag,
     /// Whether the asset is hidden from default views.
@@ -258,6 +263,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
         location_edited: sidecar.gps_user.get().is_some(),
         gps_imported: sidecar.gps.as_ref().map(Fix::from),
         gps_capture: sidecar.gps_capture.clone(),
+        place: None,
         cull: sidecar.cull.get().copied().unwrap_or_default(),
         hidden: sidecar.hidden.get().copied().unwrap_or(false),
         in_trash: ws.is_trashed(asset_id),
@@ -442,6 +448,9 @@ pub struct ShowReport {
     /// as-imported fix only: `location` too while no user edit is recorded, never a pin the user
     /// set or cleared.
     pub location_imported_capture: Option<GpsCaptureReport>,
+    /// The name of the effective location, from this device's place-name cache; `null` until
+    /// `capsule places names` has run, and for a hidden or trashed asset.
+    pub place: Option<PlaceReport>,
     /// `pick`, `neutral` or `reject`.
     pub cull: &'static str,
     /// Hidden from default views.
@@ -479,6 +488,7 @@ impl ShowReport {
             location_edited: view.location_edited,
             location_imported: view.gps_imported.map(FixReport::from),
             location_imported_capture: view.gps_capture.as_ref().map(GpsCaptureReport::from),
+            place: view.place.clone(),
             cull: cull_name(view.cull),
             hidden: view.hidden,
             in_trash: view.in_trash,
@@ -489,18 +499,17 @@ impl ShowReport {
     }
 }
 
-/// The `--json` report for `asset_id` in `ws`: its view and its provenance chain. `None` for an
-/// id the workspace does not manage.
+/// The `--json` report for `view`, of an asset in `ws`, with its provenance chain. `None` for an
+/// asset the workspace does not manage.
 #[must_use]
-pub fn report(ws: &Workspace, asset_id: &Uuid) -> Option<ShowReport> {
-    let view = collect(ws, asset_id)?;
-    let history = history(ws.asset(asset_id)?);
+pub fn report(ws: &Workspace, view: &AssetView) -> Option<ShowReport> {
+    let history = history(ws.asset(&view.asset_id)?);
     tracing::debug!(
-        asset_id = %asset_id,
+        asset_id = %view.asset_id,
         records = history.len(),
         "show: report collected"
     );
-    Some(ShowReport::new(&view, history))
+    Some(ShowReport::new(view, history))
 }
 
 /// A human-readable reason for a [`ShowError`], for the failure line.
@@ -597,6 +606,8 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
         }))
     };
     let gps = fix(view.gps);
+    // A name is a cached lookup, not a fact of the sidecar: none is no "(unset)".
+    let place = view.place.clone().map(|place| ("Place:", place.label));
     let stack = or_unset(
         view.stack
             .map(|(stack_id, role)| format!("{stack_id} ({})", stack_role_name(role))),
@@ -667,6 +678,7 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
         Some(("User tags:", list(&view.tags_user))),
         Some(("AI tags:", list(&view.tags_ai))),
         Some(("GPS:", gps)),
+        place,
         original_gps,
         altitude,
         accuracy,

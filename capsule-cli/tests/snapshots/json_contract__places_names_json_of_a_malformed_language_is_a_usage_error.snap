@@ -1,0 +1,11 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"places\", \"names\", \"--library\", path(&scratch.library()), \"--language\",\n\"not a language\", \"--json\",],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+error: invalid value 'not a language' for '--language <TAG>': "not a language" is not a language tag, such as en or zh-Hans
+
+For more information, try '--help'.

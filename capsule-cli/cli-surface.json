@@ -1867,6 +1867,60 @@
       ]
     },
     {
+      "about": "Name the places a library's photos were taken, offline",
+      "name": "places",
+      "subcommands": [
+        {
+          "about": "Look up the name of every place that has none yet, on this device and without a network. `capsule show` then prints it. An interrupted run goes on where it stopped",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "A language to name places in, as a BCP-47 tag such as `en` or `zh-Hans`, or `local` for the place's own. Repeat it for fallbacks, most wanted first; a place with no name in any of them takes its local one. English when not given",
+              "id": "languages",
+              "long": "language",
+              "positional": false,
+              "repeatable": true,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "TAG"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the result as one JSON document on stdout; progress goes to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "names"
+        }
+      ]
+    },
+    {
       "about": "Upload a local Capsule library to the server. An asset handed to another device with `capsule peer delegate` is left to that device while its hand-off is open",
       "args": [
         {
@@ -2553,6 +2607,18 @@
           "repeatable": false,
           "required": false,
           "takes_value": false
+        },
+        {
+          "help": "Show the place name resolved for this language: the same `--language` options, in the same order, as `capsule places names` was given",
+          "id": "languages",
+          "long": "language",
+          "positional": false,
+          "repeatable": true,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "TAG"
+          ]
         },
         {
           "help": "Print the asset as one JSON document on stdout: every sidecar field, `null` where unset, and its provenance history record by record",
