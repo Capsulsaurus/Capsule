@@ -510,6 +510,36 @@ pub(crate) enum PlacesCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Fetch the data that names cities, from placewise's public mirrors. It covers the whole
+    /// world with its larger cities and its waters; `--region` adds a country in full detail.
+    /// The mirrors see this machine's address and the files it asks for, and nothing of yours.
+    /// An interrupted fetch goes on where it stopped
+    Fetch {
+        /// A country to have in full detail, as its two-letter ISO 3166-1 code, such as `CA`.
+        /// Repeat it for more
+        #[arg(long = "region", value_name = "CODE")]
+        regions: Vec<String>,
+        /// A language to have names in, besides English and each place's own. Repeat it for more
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        /// Fetch without asking. It is asked otherwise, with the size, because this machine
+        /// cannot tell whether its connection is metered
+        #[arg(long)]
+        yes: bool,
+        /// Print the result as one JSON document on stdout; needs `--yes`
+        #[arg(long, requires = "yes")]
+        json: bool,
+    },
+    /// List the sources of the place-name data on this machine, with the credit each asks for
+    Credits {
+        /// Print the list as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]

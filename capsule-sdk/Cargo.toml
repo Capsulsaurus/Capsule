@@ -160,6 +160,8 @@ uniffi = { version = "0.32", features = ["tokio"], optional = true }
 spargen = { version = "0.8.0", default-features = false }
 
 [dev-dependencies]
+# A real dataset for `places`' fetch tests to serve; see the workspace pins.
+placewise-world-admin = { workspace = true }
 # `test-util` gives `tests/upload_fault_schedules.rs` a paused clock, so the retry engine's real
 # backoff (500 ms doubling, full jitter) is skipped rather than waited out on every dropped request.
 tokio = { version = "1", features = ["full", "test-util"] }

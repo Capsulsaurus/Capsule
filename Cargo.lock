@@ -781,6 +781,7 @@ dependencies = [
  "p256",
  "placewise",
  "placewise-files",
+ "placewise-store",
  "placewise-world-admin",
  "proptest",
  "ptpip-rs",
@@ -822,6 +823,7 @@ dependencies = [
  "insta",
  "jiff",
  "p256",
+ "placewise-world-admin",
  "proptest",
  "quinn",
  "rcgen",
@@ -4893,6 +4895,15 @@ dependencies = [
  "sha2 0.11.1",
  "unicode-general-category",
  "unicode-normalization",
+]
+
+[[package]]
+name = "placewise-store"
+version = "0.3.0-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48cb0a39b4407ea753a578a97f004d2b3aa74a47c639533ee5d10b43b2325941"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

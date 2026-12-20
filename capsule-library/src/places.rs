@@ -8,6 +8,8 @@
 //! Which cells to ask about, and where the answers are kept, is
 //! [`Workspace::name_places`](crate::lifecycle::Workspace::name_places).
 
+pub mod datasets;
+
 use std::fmt;
 use std::path::Path;
 
@@ -33,6 +35,9 @@ pub enum PlaceError {
     /// Not a language tag.
     #[error("{0:?} is not a language tag, such as en or zh-Hans")]
     Language(String),
+    /// Not a country's code.
+    #[error("{0:?} is not a country code, such as CA")]
+    Region(String),
     /// A dataset could not be read.
     #[error("the place-name data cannot be read: {0}")]
     Dataset(String),

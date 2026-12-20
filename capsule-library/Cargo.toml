@@ -39,6 +39,7 @@ jiff = { workspace = true }
 # Place names, offline (`places`); see the workspace pins.
 placewise = { workspace = true }
 placewise-files = { workspace = true }
+placewise-store = { workspace = true }
 placewise-world-admin = { workspace = true }
 # The in-house PTP/IP initiator behind the camera import source adapter (`import::camera`).
 ptpip-rs = { path = "../ptpip-rs" }

@@ -42,7 +42,7 @@ S1. The SDK owns the tokens. No token crosses the interface to a native app.
 
 S2. A token is refreshed before it expires, and once more when the server says it was refused. Concurrent refreshes become one. A call is replayed at most once, and only if its body can be sent again whole.
 
-S3. Every request carries this build's protocol handshake. A server that advertises a window or a client floor that excludes this build is remembered per origin, and later writes to it are refused before they leave. Reads are never refused locally, and neither is session upkeep.
+S3. Every request to a Capsule server carries this build's protocol handshake. A request to a place-name mirror carries none, and no session ([](/design/places/#n8)). A server that advertises a window or a client floor that excludes this build is remembered per origin, and later writes to it are refused before they leave. Reads are never refused locally, and neither is session upkeep.
 
 S4. A write whose own answer first reveals that this build is too old has already landed and is reported as the server answered it. Reporting a landed write as failed would invite a duplicate.
 

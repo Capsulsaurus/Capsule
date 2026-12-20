@@ -20,7 +20,8 @@ use capsule_library::import::{
 };
 use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
 use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
-use capsule_library::places::{Languages, OfflineGeocoder};
+use capsule_library::places::Languages;
+use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, EditCommands, EditLibraryArgs,
@@ -718,7 +719,7 @@ async fn dispatch(command: Commands) -> Result<()> {
             } => {
                 let languages = Languages::new(languages)?;
                 let ws = open_workspace(&library, passphrase_stdin)?;
-                let geocoder = OfflineGeocoder::bundled()?;
+                let geocoder = dataset_store()?.geocoder()?;
                 let report = places::names(&ws, &geocoder, &languages, |line| {
                     progress(json, line);
                 })?;
@@ -726,6 +727,47 @@ async fn dispatch(command: Commands) -> Result<()> {
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 } else {
                     print!("{}", places::render_names(&report));
+                }
+            }
+            PlacesCommands::Fetch {
+                regions,
+                languages,
+                yes,
+                json,
+            } => {
+                let selection = Selection {
+                    regions,
+                    languages: Languages::new(languages)?,
+                };
+                let catalogue = Catalogue::pinned();
+                let store = dataset_store()?;
+                let plan = catalogue.plan(&selection, &store)?;
+                let confirmed = yes
+                    || plan.missing.is_empty()
+                    || Confirm::new()
+                        .with_prompt(places::fetch_prompt(&plan))
+                        .default(false)
+                        .interact()?;
+                if !confirmed {
+                    println!("Nothing fetched.");
+                    return Ok(());
+                }
+                let report = places::fetch(&plan, catalogue, &store, |line| {
+                    progress(json, line);
+                })
+                .await?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    print!("{}", places::render_fetch(&report));
+                }
+            }
+            PlacesCommands::Credits { json } => {
+                let credits = dataset_store()?.credits(Catalogue::pinned())?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&credits)?);
+                } else {
+                    print!("{}", places::render_credits(&credits));
                 }
             }
         },
@@ -1472,6 +1514,12 @@ struct SyncReport {
     sync: remote::SyncSummary,
     /// The re-announce report, when the drain met a rebuilt index and `--library` was given.
     reannounce: Option<reannounce::ReannounceSummary>,
+}
+
+/// Where this machine keeps the place-name datasets it has fetched. Every library shares them.
+fn dataset_store() -> Result<DatasetStore> {
+    let data = get_data_dir().ok_or_else(|| eyre!("Failed to get data directory"))?;
+    Ok(DatasetStore::new(data.join("places")))
 }
 
 /// A progress line for a person: on stdout normally, on stderr under `--json`, which owns

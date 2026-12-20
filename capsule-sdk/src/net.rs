@@ -1208,8 +1208,9 @@ pub fn protocol_headers() -> reqwest::header::HeaderMap {
 /// One builder rather than one client because [`dial_client`] adds a connect timeout on top
 /// and the auth, sync and typed clients do not; what they share is the handshake, and this is
 /// the one place it is installed. A transport built any other way sends no handshake and is
-/// refused by every gated route, which is why nothing in this crate calls
-/// `reqwest::Client::builder()` directly outside tests.
+/// refused by every gated route, which is why nothing in this crate that asks a Capsule server
+/// calls `reqwest::Client::builder()` directly outside tests. [`places`](crate::places) does,
+/// because its mirrors are nobody's Capsule server and must not be told who asks.
 ///
 /// **Parallelism is connections, not streams** (networking doc, HTTP Transport). Every
 /// transport is pinned to HTTP/1.1, so each request in flight at once rides its own pooled

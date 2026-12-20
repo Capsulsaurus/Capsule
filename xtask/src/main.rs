@@ -32,6 +32,8 @@
 //!   runs it after generating the sources.
 //! - `metadata-schema [--check]` writes the description of the sidecar types the docs render to
 //!   the committed `capsule-core/metadata-schema.json` (see [`metadata_schema`]).
+//! - `place-datasets <index-v3.json>` pins a placewise data release: it writes the index of
+//!   place-name datasets compiled into the clients (see [`place_datasets`]).
 //! - `bench-apps <import | compare | record>` normalizes the apps' responsiveness parity
 //!   benchmark reports, records per-device baselines and fails on a regression past one (see
 //!   [`bench_apps`]).
@@ -47,6 +49,7 @@ mod drop_kat;
 mod i18n;
 mod i18n_guard;
 mod metadata_schema;
+mod place_datasets;
 mod screenshot;
 mod screenshot_tui;
 mod share_kat;
@@ -62,7 +65,7 @@ use regex::{Captures, Regex};
 use semver::Version;
 use toml_edit::Item;
 
-const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
+const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | place-datasets <index-v3.json> | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
 
 /// Default output path (repo-relative) for the share-link KAT fixture the bun test consumes.
 const SHARE_KAT_OUT: &str = "capsule-web/src/generated/share-kat.json";
@@ -112,6 +115,10 @@ fn main() -> Result<()> {
         }
         Some("wasm-surface") => wasm_surface::run(&repo_root(), check_flag(args.next())?),
         Some("bindings-surface") => bindings_surface::run(&repo_root(), check_flag(args.next())?),
+        Some("place-datasets") => {
+            let source = args.next().ok_or_else(|| eyre::eyre!("{USAGE}"))?;
+            place_datasets::run(&repo_root(), Path::new(&source))
+        }
         Some("metadata-schema") => metadata_schema::run(&repo_root(), check_flag(args.next())?),
         Some("bench-apps") => bench_apps::run(args),
         Some("screenshot-seed") => screenshot::run_seed(&repo_root(), args),

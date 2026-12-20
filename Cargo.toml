@@ -217,9 +217,13 @@ geocoordinates = { version = "0.15", default-features = false, features = ["exif
 # The offline geocoder behind `capsule_library::places` (issue #989, ADR-0046): boundary lookups
 # over memory-mapped data packs, with no network code. Published by placewise's own CI
 # (https://github.com/amolvenkataraman/placewise). Pinned exactly, because a release can change a
-# name. `placewise-files` maps a pack file into memory.
+# name. `placewise-files` maps a pack file into memory. `placewise-store` says which packs a choice
+# of countries and languages needs; its `install` feature stays off, because it unpacks and locks
+# files in its own layout, which `capsule_library::places::datasets` and the SDK's fetcher do
+# (xz, tar and a second SHA-256 with it).
 placewise = "=0.3.0-rc.2"
 placewise-files = "=0.3.0-rc.2"
+placewise-store = { version = "=0.3.0-rc.2", default-features = false }
 # Its small dataset, linked into every client: countries and first-level regions, right to within
 # 40 m of a border. Data, not code: its licences are the named exception in `deny.toml`, and
 # its credits are in `NOTICE`.
