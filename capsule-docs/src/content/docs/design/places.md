@@ -9,9 +9,11 @@ governs:
   - capsule-library/src/db/place_name.rs
   - capsule-library/src/lifecycle/places.rs
   - capsule-library/src/places.rs
+  - capsule-library/src/places/datasets.rs
+  - capsule-sdk/src/places.rs
 ---
 
-**The location index and the place names are built, and only the CLI uses them**: `library list --near` and `--bbox` read the index, `places names` resolves the names and `show` prints one. They come from the small bundled dataset, so they are a country and its region. The larger ones, which add the city, cannot be fetched yet ([#989](https://github.com/Capsulsaurus/Capsule/issues/989)). The map is not built ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)): the Apple map shows mock data, Android has none, and neither app shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
+**The location index and the place names are built, and only the CLI uses them**: `library list --near` and `--bbox` read the index, `places names` resolves the names and `show` prints one. From the small bundled dataset a name is a country and its region; `places fetch` gets the larger ones, which add the city. The map is not built ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)): the Apple map shows mock data, Android has none, and neither app shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
 
 ## Threat
 
@@ -137,13 +139,19 @@ N5. Names render in the app's language, falling back along its chain ([](/design
 
 N6. `CLGeocoder` is not used, since it sends each coordinate to Apple and answers differently on each device. The offline geocoder is the only source of names on every platform.
 
-N7 (planned #989). A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Only the datasets a name is made from are offered, so no parks, postcodes or landmarks. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
+N7. A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Only the datasets a name is made from are offered, so no parks, postcodes or landmarks. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
 
-N8 (planned #989). A fetch runs in the foreground, and on a metered link only after the user confirms it. It carries no session or other credential, because a mirror belongs to someone else. The user's own server is not a mirror: it would learn which regions the user picked, which is close to where they have been.
+N8. A fetch runs in the foreground, and on a metered link only after the user confirms it. It carries no session or other credential, because a mirror belongs to someone else. The user's own server is not a mirror: it would learn which regions the user picked, which is close to where they have been.
 
-N9 (planned #989). Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused ([](/design/licensing/#w3)).
+N9. Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused ([](/design/licensing/#w3)).
 
 :::
+
+### The Datasets
+
+One data release is pinned in each build: `capsule-library/src/places/datasets.json` holds every file's size and SHA-256, the mirrors and the credits. `cargo run -p xtask -- place-datasets <index-v3.json>` writes it from the release's own index and leaves out what [](#n7) and [](#n9) refuse. Check the release's Sigstore attestation first, because the build trusts these hashes from then on.
+
+The files are kept in the device's data directory, outside every library, so all libraries share them. Each is written to a partial file, resumed after an interruption from any mirror, and renamed into place once its hash matches. When an app update pins a new release, the old files stay in use until the new world dataset is whole, and are then removed. A name's dataset version covers the release, the set of files and the geocoder's version, so fetching another file resolves the names again.
 
 ### The Cache
 
@@ -167,7 +175,7 @@ H1. `near:` and free-text place words look in the cache, then in the geocoder's 
 
 ## The Geocoder
 
-The geocoder is [placewise](https://github.com/amolvenkataraman/placewise): boundary-based offline naming from open data, with a Rust core that its Python package also runs on ([epic](https://github.com/amolvenkataraman/placewise/issues/19)). Capsule links its crates and reaches them through its own FFI. Its data packs are built in public CI from a reviewed lockfile of source hashes, carry Sigstore provenance, and are mirrored on several free hosts.
+The geocoder is [placewise](https://github.com/amolvenkataraman/placewise): boundary-based offline naming from open data, with a Rust core that its Python package also runs on ([epic](https://github.com/amolvenkataraman/placewise/issues/19)). Capsule links its crates and reaches them through its own FFI. Its data packs are built in public CI from a reviewed lockfile of source hashes, carry Sigstore provenance, and come from the mirrors its index lists.
 
 What Capsule relies on is [](#n1), [](#n4), [](#n5) and [](#n7): an answer for a whole cell or a report that the cell straddles a boundary; a small bundled pack that gives a broader name, right to within 40 m of a border; names in the place's own languages; and lookups with no network.
 
@@ -187,12 +195,16 @@ For the place names:
 - A pass stopped midway: `capsule-library/src/lifecycle/places/tests.rs::a_pass_stopped_midway_resumes_at_the_first_unresolved_cell`.
 - Edits, and hidden and trashed assets: `capsule-library/src/lifecycle/places/tests.rs::an_edit_forgets_the_old_place_and_queues_the_new_one` and `hidden_and_trashed_assets_are_not_cached`.
 - No name in a sidecar or a backup: `capsule-library/src/lifecycle/places/tests.rs::a_name_reaches_no_sidecar_and_no_backup`.
+- Fetching over a loopback mirror: the resume, a mirror that is down, wrong or without ranges, the metered refusal, and no header that names the user: `capsule-sdk/src/places/tests.rs`.
+- What is offered, held, in use and credited: `capsule-library/src/places/datasets/tests.rs`.
 - No network: `capsule-cli/tests/places_offline.rs` runs the CLI under a kernel filter that kills it when it asks for an internet socket. It runs on Linux only.
 
 The rest is untested. The tests to write: the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; and no name in a sync payload.
 
 ## Gaps
 
-No dataset can be fetched yet, which is all that [](#n7) lacks: a lookup already opens no connection. A pass runs only when the user starts it from the CLI, which applies no power or thermal gate ([](#n2)). No client runs one in the background yet, and the pass takes a callback where one would.
+The pinned release lists one mirror, GitHub, so a fetch depends on that host for now ([](#n7)). The client already tries several in order.
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), fetching datasets and showing names in the apps [#989](https://github.com/Capsulsaurus/Capsule/issues/989), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch ([](#n8)). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate ([](#n2)). No client runs one in the background yet, and the pass takes a callback where one would.
+
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#989](https://github.com/Capsulsaurus/Capsule/issues/989), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

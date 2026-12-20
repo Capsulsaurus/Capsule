@@ -1,0 +1,153 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&Scratch::new(), &[\"places\", \"credits\", \"--json\"])"
+---
+status: 0
+--- stdout ---
+[
+  {
+    "title": "Administrative boundaries of Taiwan (county, township and village), National Land Surveying and Mapping Center, MOI",
+    "url": "https://data.gov.tw/dataset/7441",
+    "licence": "OGDL-Taiwan-1.0",
+    "licence_url": "https://data.gov.tw/license",
+    "credit": "內政部國土測繪中心 2025 直轄市、縣市界線(TWD97經緯度)、鄉鎮市區界線(TWD97經緯度)；2026 村里界圖(TWD97經緯度) / National Land Surveying and Mapping Center, Ministry of the Interior, 2025 county and township boundaries, 2026 village boundaries. 此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出 / made available under the Open Government Data License, version 1.0: https://data.gov.tw/license",
+    "notice": "The Open Data is made available to the public under the Open Government Data License, User can make use of it when complying to the condition and obligation of its terms. (此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。)",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "GeoNames",
+    "url": "https://www.geonames.org",
+    "licence": "CC-BY-4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "GeoNames (geonames.org), CC BY 4.0. UK postal codes: Contains Royal Mail data Royal Mail copyright and database right 2022.",
+    "notice": "Changes: placewise selected, reprojected, simplified and combined this data with other sources; the original is at each source's website. Provided without warranty: see the licence's disclaimer and DISCLAIMER.md.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "National Land Numerical Information: Administrative Areas (N03), MLIT Japan",
+    "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2026.html",
+    "licence": "CC-BY-4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "「国土数値情報（行政区域データ）」（国土交通省）を加工して作成 / Processed from National Land Numerical Information (Administrative Areas, N03, 2026-01-01), Ministry of Land, Infrastructure, Transport and Tourism, Japan, CC BY 4.0",
+    "notice": "Changes: placewise selected, reprojected, simplified and combined this data with other sources; the original is at each source's website. Provided without warranty: see the licence's disclaimer and DISCLAIMER.md.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "Natural Earth 1:10m Cultural Vectors",
+    "url": "https://www.naturalearthdata.com",
+    "licence": "LicenseRef-public-domain",
+    "licence_url": null,
+    "credit": "Made with Natural Earth. Free vector and raster map data @ naturalearthdata.com.",
+    "notice": "No conditions. Each source's record in placewise-data (research/sources/) cites its basis: a statute (17 U.S.C. 105 for US federal works) or the publisher's dedication.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "OurAirports",
+    "url": "https://ourairports.com/data/",
+    "licence": "LicenseRef-public-domain",
+    "licence_url": null,
+    "credit": "OurAirports (ourairports.com), public domain",
+    "notice": "No conditions. Each source's record in placewise-data (research/sources/) cites its basis: a statute (17 U.S.C. 105 for US federal works) or the publisher's dedication.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "Unicode CLDR (Common Locale Data Repository), cldr-json 49.0.0",
+    "url": "https://cldr.unicode.org",
+    "licence": "Unicode-3.0",
+    "licence_url": "https://www.unicode.org/license.txt",
+    "credit": "Unicode Common Locale Data Repository (CLDR), Copyright © 2001-2026 Unicode, Inc., Unicode License v3",
+    "notice": "UNICODE LICENSE V3\n\nCOPYRIGHT AND PERMISSION NOTICE\n\nCopyright © 2001-2026 Unicode, Inc. (CLDR 49)\nCopyright © 2015-2024 Unicode, Inc. (cldr-json 49.0.0)\n\nNOTICE TO USER: Carefully read the following legal agreement. BY DOWNLOADING, INSTALLING, COPYING\nOR OTHERWISE USING DATA FILES, AND/OR SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND\nBY, ALL OF THE TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT DOWNLOAD,\nINSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of data files and any\nassociated documentation (the \"Data Files\") or software and any associated documentation (the\n\"Software\") to deal in the Data Files or Software without restriction, including without\nlimitation the rights to use, copy, modify, merge, publish, distribute, and/or sell copies of the\nData Files or Software, and to permit persons to whom the Data Files or Software are furnished to\ndo so, provided that either (a) this copyright and permission notice appear with all copies of the\nData Files or Software, or (b) this copyright and permission notice appear in associated\nDocumentation.\n\nTHE DATA FILES AND SOFTWARE ARE PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR\nPURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS.\n\nIN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE BE LIABLE FOR ANY CLAIM,\nOR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF\nUSE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,\nARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA FILES OR SOFTWARE.\n\nExcept as contained in this notice, the name of a copyright holder shall not be used in\nadvertising or otherwise to promote the sale, use or other dealings in these Data Files or\nSoftware without prior written authorization of the copyright holder.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "Wikidata",
+    "url": "https://www.wikidata.org",
+    "licence": "CC0-1.0",
+    "licence_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "credit": "Wikidata (wikidata.org), CC0",
+    "notice": null,
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "placewise curated datasets: names and airports (datasets/names, datasets/airports)",
+    "url": "https://github.com/amolvenkataraman/placewise-data/tree/main/datasets",
+    "licence": "CC-BY-4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "placewise curated datasets, CC BY 4.0",
+    "notice": "Changes: placewise selected, reprojected, simplified and combined this data with other sources; the original is at each source's website. Provided without warranty: see the licence's disclaimer and DISCLAIMER.md.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "placewise curated datasets: time zones (datasets/timezones)",
+    "url": "https://github.com/amolvenkataraman/placewise-data/tree/main/datasets",
+    "licence": "CC-BY-4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "placewise curated datasets, CC BY 4.0",
+    "notice": "Changes: placewise selected, reprojected, simplified and combined this data with other sources; the original is at each source's website. Provided without warranty: see the licence's disclaimer and DISCLAIMER.md.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "placewise curated datasets: worldviews (datasets/worldviews)",
+    "url": "https://github.com/amolvenkataraman/placewise-data/tree/main/datasets",
+    "licence": "CC-BY-4.0",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "credit": "placewise curated datasets, CC BY 4.0",
+    "notice": "Changes: placewise selected, reprojected, simplified and combined this data with other sources; the original is at each source's website. Provided without warranty: see the licence's disclaimer and DISCLAIMER.md.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "地名譯寫資料 (place name romanization data), Department of Land Administration, Ministry of the Interior (Taiwan)",
+    "url": "https://data.gov.tw/dataset/7064",
+    "licence": "OGDL-Taiwan-1.0",
+    "licence_url": "https://data.gov.tw/license",
+    "credit": "內政部地政司 2025 地名譯寫資料 / Department of Land Administration, Ministry of the Interior, 2025, place name romanization data. 此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出 / made available under the Open Government Data License, version 1.0: https://data.gov.tw/license",
+    "notice": "The Open Data is made available to the public under the Open Government Data License, User can make use of it when complying to the condition and obligation of its terms. (此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。)",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  },
+  {
+    "title": "전국 법정동 (legal-dong code list), Ministry of Land, Infrastructure and Transport, Korea",
+    "url": "https://www.data.go.kr/data/15063424/fileData.do",
+    "licence": "LicenseRef-public-domain",
+    "licence_url": null,
+    "credit": "국토교통부_전국 법정동 / Ministry of Land, Infrastructure and Transport (Korea), nationwide legal-dong codes, data.go.kr 15063424",
+    "notice": "No conditions. Each source's record in placewise-data (research/sources/) cites its basis: a statute (17 U.S.C. 105 for US federal works) or the publisher's dedication.",
+    "caveats": [],
+    "datasets": [
+      "world-admin"
+    ]
+  }
+]
+--- stderr ---

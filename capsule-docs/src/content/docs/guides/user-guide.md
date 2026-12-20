@@ -48,7 +48,10 @@ CLI reference ([](/reference/cli/)) lists them all.
   labels, location, capture time.
 - `capsule places names --library ./photos` names the places your photos were taken, on this machine
   and without a network, and `capsule show` then prints the name. `--language zh-Hans` picks the
-  language, for both commands. The built-in data knows countries and their regions, not cities.
+  language, for both commands. The built-in data knows countries and their regions. For cities,
+  `capsule places fetch` downloads more data after asking, and `--region CA` adds a country in full
+  detail. It asks public mirrors for those files, which tells them this machine's address and the
+  countries you picked, and sends nothing of yours. `capsule places credits` lists the data's sources.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. `capsule edit location` and
   `capsule edit capture-time` correct one asset.

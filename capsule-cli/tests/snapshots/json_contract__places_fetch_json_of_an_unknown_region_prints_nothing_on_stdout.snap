@@ -1,0 +1,10 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&Scratch::new(),\n&[\"places\", \"fetch\", \"--region\", \"Canada\", \"--yes\", \"--json\"],)"
+---
+status: 1
+--- stdout ---
+
+--- stderr ---
+Error: 
+   0: "Canada" is not a country code, such as CA

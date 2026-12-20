@@ -13,7 +13,7 @@
 //! `cache sweep`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
 //! `auth logout`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
-//! `library list`, `camera import`,
+//! `places fetch`, `places credits`, `library list`, `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
 //! `server-info` and `docs`; each has its offline cases
 //! here, and every `--json`
@@ -121,6 +121,13 @@
 //!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
 //!   languages asked for only, and a second run finds nothing left.
 //! - `places_names_json_of_a_malformed_language_is_a_usage_error` — the parser's exit status 2.
+//! - `places_fetch_json_without_yes_is_a_usage_error` — the parser's exit status 2: a script has
+//!   to agree to the download.
+//! - `places_fetch_json_of_an_unknown_region_prints_nothing_on_stdout` — refused before any
+//!   request: non-zero exit, empty stdout, the reason on stderr. A fetch that reaches a mirror is
+//!   the SDK's own tests' to cover, over a loopback mirror.
+//! - `places_credits_json_lists_the_bundled_sources` — exit 0, one JSON document: the credit each
+//!   source of the built-in dataset asks for.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
 //!   newest first, with their labels.
 //! - `library_list_json_lists_the_albums` — `--view albums`: every album with its labels and
@@ -1529,6 +1536,24 @@ fn places_names_json_names_every_place_and_show_prints_one() {
         "show_json_place",
         serde_json::to_string_pretty(&shown).expect("render")
     );
+}
+
+#[test]
+fn places_fetch_json_without_yes_is_a_usage_error() {
+    insta::assert_snapshot!(run(&Scratch::new(), &["places", "fetch", "--json"]));
+}
+
+#[test]
+fn places_fetch_json_of_an_unknown_region_prints_nothing_on_stdout() {
+    insta::assert_snapshot!(run(
+        &Scratch::new(),
+        &["places", "fetch", "--region", "Canada", "--yes", "--json"],
+    ));
+}
+
+#[test]
+fn places_credits_json_lists_the_bundled_sources() {
+    insta::assert_snapshot!(run(&Scratch::new(), &["places", "credits", "--json"]));
 }
 
 #[test]
