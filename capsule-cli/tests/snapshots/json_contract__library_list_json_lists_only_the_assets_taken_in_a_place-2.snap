@@ -1,0 +1,11 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "library_list(&scratch, &[\"--near\", \"0,0,1m\"])"
+---
+status: 0
+--- stdout ---
+{
+  "assets": [],
+  "view": "timeline"
+}
+--- stderr ---

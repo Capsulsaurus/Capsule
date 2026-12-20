@@ -1305,6 +1305,30 @@
               ]
             },
             {
+              "help": "List only timeline assets taken within a distance of a WGS-84 point: metres, or with an `m` or `km` suffix (e.g. `48.8584,2.2945,5km`). With `--bbox`, both must match",
+              "id": "near",
+              "long": "near",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "LAT,LON,DIST"
+              ]
+            },
+            {
+              "help": "List only timeline assets taken inside a box of WGS-84 degrees: south, west, north, east. West greater than east crosses the antimeridian",
+              "id": "bbox",
+              "long": "bbox",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "S,W,N,E"
+              ]
+            },
+            {
               "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
               "id": "passphrase_stdin",
               "long": "passphrase-stdin",

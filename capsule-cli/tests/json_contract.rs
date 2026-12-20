@@ -122,6 +122,11 @@
 //!   its assets.
 //! - `library_list_json_lists_a_stack_primary_first` — `--view stacks`: the stack's labels and
 //!   its members, the primary first; the timeline lists only the primary.
+//! - `library_list_json_lists_only_the_assets_taken_in_a_place` — `--near` and `--bbox`: the
+//!   timeline's document with only the assets taken there, or none.
+//! - `library_list_json_of_a_malformed_place_is_a_usage_error` — the parser's exit status 2.
+//! - `library_list_json_of_the_albums_in_a_place_is_a_usage_error` — exit status 2: the filters
+//!   take the timeline view only.
 //! - `library_list_json_without_a_library_is_a_usage_error` — the parser's exit status 2.
 //! - `library_list_json_of_an_unknown_view_is_a_usage_error` — the parser's exit status 2.
 //! - `camera_identity_json_reports_a_renamed_identity_and_keeps_it` — exit 0, one JSON
@@ -1533,6 +1538,88 @@ fn library_list_json_lists_a_stack_primary_first() {
         "only the primary stands for its stack"
     );
     insta::assert_snapshot!(library_list(&scratch, &["--view", "stacks"]));
+}
+
+/// `--near` and `--bbox` narrow the timeline and change nothing else about the document.
+#[test]
+fn library_list_json_lists_only_the_assets_taken_in_a_place() {
+    let scratch = Scratch::new();
+    library(&scratch, 4);
+    let ids: Vec<String> = {
+        let mut ws = Workspace::open(&scratch.library(), PASSPHRASE.as_bytes(), FAST_KDF)
+            .expect("open the library");
+        let mut ids = ws.asset_ids();
+        ids.sort();
+        // Sydney, then Fiji on either side of the antimeridian; the fourth has no location.
+        for (id, (lat, lon)) in
+            ids.iter()
+                .zip([(-33.8568, 151.2153), (-17.0, 179.9), (-17.0, -179.9)])
+        {
+            ws.set_location(id, lat, lon, capsule_core::domain::GpsDatum::Wgs84)
+                .expect("place the asset");
+        }
+        ids.iter().map(ToString::to_string).collect()
+    };
+    let listed = |filter: &[&str]| -> Vec<String> {
+        let document = run_json(&scratch, &[&["library", "list"], filter].concat());
+        assert_eq!(document["view"], "timeline");
+        let mut found: Vec<String> = document["assets"]
+            .as_array()
+            .expect("an asset list")
+            .iter()
+            .map(|asset| asset["asset_id"].as_str().expect("an id").to_owned())
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(listed(&[]), ids);
+    assert_eq!(listed(&["--near", "-33.86,151.21,5km"]), ids[..1]);
+    assert_eq!(listed(&["--near", "-17,180,11000"]), ids[1..3]);
+    assert_eq!(listed(&["--bbox", "-20,170,-10,-170"]), ids[1..3]);
+    assert_eq!(
+        listed(&[
+            "--bbox",
+            "-20,170,-10,-170",
+            "--near",
+            "-17,179.9,1km",
+            "--view",
+            "timeline"
+        ]),
+        ids[1..2],
+        "both filters must match"
+    );
+    insta::assert_snapshot!(library_list(&scratch, &["--near", "-33.86,151.21,5km"]));
+    insta::assert_snapshot!(library_list(&scratch, &["--near", "0,0,1m"]));
+}
+
+#[test]
+fn library_list_json_of_a_malformed_place_is_a_usage_error() {
+    let scratch = Scratch::new();
+    for (flag, value) in [("--near", "48.85,2.35"), ("--bbox", "10,0,5,1")] {
+        insta::assert_snapshot!(run(
+            &scratch,
+            &["library", "list", "--library", "lib", flag, value, "--json"],
+        ));
+    }
+}
+
+#[test]
+fn library_list_json_of_the_albums_in_a_place_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "library",
+            "list",
+            "--library",
+            "lib",
+            "--view",
+            "albums",
+            "--near",
+            "0,0,5km",
+            "--json",
+        ],
+    ));
 }
 
 #[test]

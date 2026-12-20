@@ -83,7 +83,29 @@ where
     let matches = Cli::command()
         .arg_required_else_help(!interactive)
         .try_get_matches_from(args)?;
-    Cli::from_arg_matches(&matches)
+    let cli = Cli::from_arg_matches(&matches)?;
+    refuse_placed_groups(&cli)?;
+    Ok(cli)
+}
+
+/// `library list --near` and `--bbox` choose assets, so only the timeline view takes them. The
+/// conflict is with a value of `--view`, which clap's attributes cannot express.
+fn refuse_placed_groups(cli: &Cli) -> Result<(), clap::Error> {
+    match &cli.command {
+        Some(Commands::Library {
+            command:
+                LibraryCommands::List {
+                    view: LibraryViewArg::Albums | LibraryViewArg::Stacks,
+                    near,
+                    bbox,
+                    ..
+                },
+        }) if near.is_some() || bbox.is_some() => Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--near and --bbox filter the timeline view only",
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// [`command_tree`] exactly as `capsule-cli/cli-surface.json` holds it: pretty-printed with a

@@ -1,0 +1,13 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch,\n&[\"library\", \"list\", \"--library\", \"lib\", \"--view\", \"albums\", \"--near\",\n\"0,0,5km\", \"--json\",],)"
+---
+status: 2
+--- stdout ---
+
+--- stderr ---
+error: --near and --bbox filter the timeline view only
+
+Usage: capsule [COMMAND]
+
+For more information, try '--help'.
