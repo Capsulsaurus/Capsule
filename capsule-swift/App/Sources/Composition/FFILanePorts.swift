@@ -6,6 +6,8 @@
     import CapsuleFoundation
     import CapsuleMock
     import CapsulePorts
+    import FeatureViewer
+    import Foundation
     import ManagedStore
 
     // The FFI lane's half of the composition root: the Rust-backed adapters
@@ -70,8 +72,28 @@
                 renderLadder: .ffi,
                 embeddedPreviews: FFIEmbeddedPreviewReader(),
                 openManagedSync: managedSync(workspace: workspace, session: session, apiBaseURL: apiBaseURL),
-                cull: FFICullPort(workspace: workspace)
+                cull: FFICullPort(workspace: workspace),
+                placeNames: OfflinePlaceNames(names: FFIPlaceNames(directory: placeDatasets()))
             )
+        }
+
+        /// Where the place-name datasets are kept: beside the libraries, which
+        /// all share them, and out of the device's backup, since every file can
+        /// be fetched again.
+        static func placeDatasets() -> URL {
+            var directory = URL.applicationSupportDirectory
+                .appending(path: "CapsulePlaces", directoryHint: .isDirectory)
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try directory.setResourceValues(values)
+            } catch {
+                CapsuleLog.app.error(
+                    "place datasets directory not prepared: \(String(describing: error), privacy: .public)"
+                )
+            }
+            return directory
         }
 
         /// The managed store's sync over `session`, against the server at
@@ -124,6 +146,15 @@
         /// for the rest. `apiBaseURL` is the root `session` signed in against.
         init(mock: MockEnvironment, workspace: FfiWorkspace, session: FfiSession?, apiBaseURL: String? = nil) {
             self.init(mock: mock, lane: .ffi(workspace: workspace, session: session, apiBaseURL: apiBaseURL))
+        }
+    }
+
+    /// The viewer's place names, from the core's offline geocoder.
+    struct OfflinePlaceNames: PlaceNameResolver {
+        let names: FFIPlaceNames
+
+        func placeName(for coordinate: AssetCoordinate) async -> String? {
+            await names.name(latitude: coordinate.latitude, longitude: coordinate.longitude)
         }
     }
 
