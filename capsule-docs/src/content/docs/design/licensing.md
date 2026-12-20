@@ -122,7 +122,10 @@ page is not thereby admitted: it counts as chosen only when a pinned manifest ca
 evaluation.
 
 W3. Permitted: the inbound allowlist, and open-data licences that ask only for attribution (`CC-BY-4.0`,
-`CDLA-Permissive-2.0`, `ODC-By-1.0`).
+`CDLA-Permissive-2.0`, `ODC-By-1.0`). The offline geocoder's datasets ([](/design/places/#the-geocoder)) may also use
+the ones in the table below. A dataset under any other licence is refused until this page lists it, and so is one
+marked share-alike (placewise names those `-sa`; they are `ODbL-1.0`), because the cached names would be derived from
+it.
 
 W4. Forbidden, for weights and for what they were trained on: non-commercial, research-only, no-derivatives and
 use-restricted licences, whether or not a build is commercial, because the app-store grant must stay available. A
@@ -136,7 +139,26 @@ release of that lineage.
 W6. Where nothing admissible exists, the remedy is training in Ocelia on permitted data and releasing the result
 under a permitted licence.
 
+W7 (planned #989). One dataset is linked into every client: the geocoder's small `world-admin` pack. It needs a named
+exception in `deny.toml` and an entry in `NOTICE`, like any dependency with an obligation of its own. Every other
+dataset is fetched, and is credited in the client from the attribution it carries rather than in `NOTICE`.
+
 :::
+
+What the geocoder's attribution-only datasets are licensed under, besides the public domain and `CC0-1.0`:
+
+| Licence                           | From                                                                                         |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| `CC-BY-4.0`                       | GeoNames, placewise's curated data, HydroLAKES, GHSL, and Japan's and Australia's boundaries |
+| `CC-BY-3.0-IGO`                   | OCHA and geoBoundaries administrative boundaries                                             |
+| `Unicode-3.0`                     | CLDR country names                                                                           |
+| `OGL-Canada-2.0`                  | Canadian place names                                                                         |
+| `LicenseRef-StatCan-Open-Licence` | Canadian census boundaries                                                                   |
+| `LicenseRef-GODL-India`           | Indian postal boundaries                                                                     |
+| `OGDL-Taiwan-1.0`                 | Taiwanese boundaries and romanised names                                                     |
+| `OGL-UK-3.0`                      | British districts                                                                            |
+| `DL-DE-BY-2.0`                    | German boundaries                                                                            |
+| `etalab-2.0`                      | French boundaries                                                                            |
 
 ## Validation
 

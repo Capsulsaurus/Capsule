@@ -118,23 +118,27 @@ T3. A renderer whose tiles are on the device discloses nothing and skips the not
 
 ## Place Names
 
-A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an offline geocoder, placewise ([ADR-0046](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0046-placewise-with-a-rust-core-is-the-offline-geocoder.md)).
+A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an offline geocoder, placewise ([ADR-0046](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0046-placewise-with-a-rust-core-is-the-offline-geocoder.md), [ADR-0048](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0048-place-names-are-fetched-in-the-foreground-and-split-only-on-the-fields-a-label-shows.md)).
 
 :::rules[Resolving names]{complete planned="#989"}
 
-N1. The geocoder answers a level-16 cell as uniform, one place for the whole cell, or straddling. A straddling cell is resolved again at levels 17 and 18, and a straddling leaf per asset at its exact location, so a border town is named correctly.
+N1. The geocoder answers a level-16 cell as uniform, one place for the whole cell, or straddling. A straddling cell is resolved again at levels 17 and 18, and a straddling leaf per asset at its exact location, so a border town is named correctly. Only the fields a name is made of decide this: country, first-level region, city, locality and water. A postcode or a park that changes inside a cell does not split it.
 
 N2. The job runs over distinct occupied cells, in idempotent batches that resume at the first unresolved one, with typed progress, under the power and thermal gates of AI work ([](/design/ai/#model-batching)). New and moved locations enqueue their cells in the projection's transaction.
 
 N3. A missing dataset leaves a name absent and never guessed. The client shows coordinates, and the job retries when a dataset appears.
 
-N4. Every entry records its dataset version, and an update re-resolves lazily. Devices with one version and language show the same names. A device with only the small bundled dataset shows an ancestor of the full name and never a different place.
+N4. Every entry records its dataset version, and an update re-resolves lazily. Devices with one version and language show the same names. A device with only the small bundled dataset shows an ancestor of the full name, with one exception: its outlines are simplified, so within 40 m of a border it can name the neighbour.
 
-N5. Names render in the app's language, falling back along its chain ([](/design/i18n/#language-and-region)), then to the languages of the place's own region in the geocoder's order, then to English. In mainland China the local name is Simplified Chinese; in Hong Kong it is Traditional Chinese, then English; in Macau Traditional Chinese, then Portuguese.
+N5. Names render in the app's language, falling back along its chain ([](/design/i18n/#language-and-region)), then to the languages of the place's own region in the geocoder's order, then to English. The CLI has no app language: it takes the languages in order as options, and uses English when given none. In mainland China the local name is Simplified Chinese; in Hong Kong it is Traditional Chinese, then English; in Macau Traditional Chinese, then Portuguese.
 
 N6. `CLGeocoder` is not used, since it sends each coordinate to Apple and answers differently on each device. The offline geocoder is the only source of names on every platform.
 
-N7. A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
+N7. A lookup never opens a network connection. A dataset is accepted only under a hash pinned in the build, and is fetched whole or as regions the user picks, never in response to a lookup. Only the datasets a name is made from are offered, so no parks, postcodes or landmarks. Capsule fetches it itself, trying the mirrors the geocoder's index lists in order, so no single host is needed.
+
+N8. A fetch runs in the foreground, and on a metered link only after the user confirms it. It carries no session or other credential, because a mirror belongs to someone else. The user's own server is not a mirror: it would learn which regions the user picked, which is close to where they have been.
+
+N9. Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused ([](/design/licensing/#w3)).
 
 :::
 
@@ -152,7 +156,7 @@ C3. Hidden assets are not cached, so a place word can miss one inside the Hidden
 
 ### Place Search
 
-:::rules[Place search]{complete planned="#989"}
+:::rules[Place search]{complete planned="#1381"}
 
 H1. `near:` and free-text place words look in the cache, then in the geocoder's offline forward index. The place becomes a centre and a radius of 1 km to 500 km from its extent, which search freezes into the predicate, so a saved search does not depend on the dataset.
 
@@ -162,7 +166,7 @@ H1. `near:` and free-text place words look in the cache, then in the geocoder's 
 
 The geocoder is [placewise](https://github.com/amolvenkataraman/placewise): boundary-based offline naming from open data, with a Rust core that its Python package also runs on ([epic](https://github.com/amolvenkataraman/placewise/issues/19)). Capsule links its crates and reaches them through its own FFI. Its data packs are built in public CI from a reviewed lockfile of source hashes, carry Sigstore provenance, and are mirrored on several free hosts.
 
-What Capsule relies on is [](#n1), [](#n4), [](#n5) and [](#n7): an answer for a whole cell or a report that the cell straddles a boundary; a small bundled pack that only ever gives a broader name; names in the place's own languages; and lookups with no network.
+What Capsule relies on is [](#n1), [](#n4), [](#n5) and [](#n7): an answer for a whole cell or a report that the cell straddles a boundary; a small bundled pack that gives a broader name, right to within 40 m of a border; names in the place's own languages; and lookups with no network.
 
 ## Validation
 
@@ -177,4 +181,4 @@ The rest is untested. The tests to write: the pyramid equal to a rebuild after a
 
 ## Gaps
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), place names [#989](https://github.com/Capsulsaurus/Capsule/issues/989), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), place names [#989](https://github.com/Capsulsaurus/Capsule/issues/989), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
