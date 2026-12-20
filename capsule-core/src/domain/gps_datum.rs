@@ -155,9 +155,8 @@ pub enum DatumFoldError {
 ///   [`GpsDatum`], so it is shifted to WGS-84 with its published Helmert accuracy as the
 ///   bound, never stored under a datum it is not in.
 ///
-/// Any height is dropped first. A sidecar stores height beside the fix rather than in it, and
-/// geocoordinates refuses a Helmert shift of a coordinate with an orthometric height
-/// (justin13888/geocoordinates-rs#381), which a horizontal shift does not need.
+/// Any height is dropped first: a sidecar stores height beside the fix rather than in it, and the
+/// stored position must not depend on whether the file recorded one.
 pub(crate) fn storable(coord: Coordinate) -> Result<StorableFix, DatumFoldError> {
     let invalid = |source| DatumFoldError::Invalid { source };
     let horizontal = Coordinate::new(coord.lat(), coord.lon(), coord.crs()).map_err(invalid)?;

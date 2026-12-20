@@ -66,11 +66,10 @@ refused because they would close the app-store path.
 
 The exceptions are these, and no others:
 
-| Component         | Licence                             | Why it is bounded                                                                                                                                 |
-| ----------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tzf-dist`        | `ODbL-1.0`                          | Share-alike binds the database only; embedded unmodified, no derivative database.                                                                 |
-| `geocoordinates`  | `(MIT OR Apache-2.0) AND CC-BY-4.0` | The CC-BY part is a gazetteer compiled in only by a feature Capsule does not enable, so none of it reaches a binary. The code is taken under MIT. |
-| Geist, Geist Mono | `OFL-1.1`                           | Fonts the docs site vendors unmodified. The licence binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it.                  |
+| Component         | Licence    | Why it is bounded                                                                                                                |
+| ----------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `tzf-dist`        | `ODbL-1.0` | Share-alike binds the database only; embedded unmodified, no derivative database.                                                |
+| Geist, Geist Mono | `OFL-1.1`  | Fonts the docs site vendors unmodified. The licence binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
 
 ## Linkage
 

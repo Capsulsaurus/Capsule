@@ -62,18 +62,6 @@ Capsule's own source code. The unmodified database is available from the
 upstream sources above under the ODbL.
 
 --------------------------------------------------------------------------------
-geocoordinates — (MIT OR Apache-2.0) AND CC-BY-4.0
---------------------------------------------------------------------------------
-
-Capsule links the `geocoordinates` crate for EXIF GPS conversion and the China
-datum transforms, and elects the MIT license for its code. The crate's CC-BY-4.0
-component is its bundled GeoNames gazetteer, compiled in only by the crate's
-`reverse-bundled` feature. Capsule does not enable that feature, so no
-distributed binary contains GeoNames data.
-
-  Upstream: <https://github.com/justin13888/geocoordinates-rs>
-
---------------------------------------------------------------------------------
 webpki-roots — Community Data License Agreement, Permissive, v2.0
 --------------------------------------------------------------------------------
 

@@ -143,9 +143,8 @@ repository.
 C2. Every value both sides must agree on (a content address, a seal, a derived key, a signed encoding) is computed by
 `capsule-core` and by nothing else ([](/design/threat-model/risks/#l1)).
 
-C3. Every crate comes from crates.io, except the two named in `deny.toml` `[sources]` and pinned to a commit in the
-root `Cargo.toml`: Rawshift, whose codecs are unreleased, and geocoordinates, whose EXIF adapter is. Each returns to a
-release once there is one.
+C3. Every crate comes from crates.io, except the one named in `deny.toml` `[sources]` and pinned to a commit in the
+root `Cargo.toml`: Rawshift, whose codecs are unreleased. It returns to a release once there is one.
 
 C4. No reusable infrastructure library is extracted until a stable, product-neutral contract has at least two real
 consumers.

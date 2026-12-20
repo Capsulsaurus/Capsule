@@ -92,9 +92,10 @@ pub(crate) fn location_from_tags(tags: &ExifGps) -> Option<ExifLocation> {
     };
     let source = capture.fix.source.as_ref();
     for note in source.iter().flat_map(|source| &source.notes) {
-        // Prose notes only: geocoordinates reports dropped tags as text for now
-        // (justin13888/geocoordinates-rs#382).
         debug!(note = %note, "EXIF GPS conversion note");
+    }
+    for dropped in &capture.dropped {
+        debug!(tag = ?dropped.tag, reason = ?dropped.reason, "EXIF GPS auxiliary tag dropped");
     }
     let coord = capture.fix.coord;
     let fix = match storable(coord) {

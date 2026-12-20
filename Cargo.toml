@@ -208,12 +208,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "2b508669855cfeced8344f3ec54e6948146c283a", default-features = false }
 # Geolocation primitives behind `capsule_core::exif::gps` and `capsule_core::domain::gps_datum`:
 # EXIF GPS tag values to a validated fix (`exif` feature), and the China datum transforms
-# (GCJ-02 / BD-09) a BD-09 input is folded through (issue #986). Taken from geocoordinates'
-# git `master`, pinned to a commit, rather than crates.io: the published 0.14 has no `exif`
-# feature, and the API Capsule needs is being settled upstream before its next release. Return to
-# a crates.io version when geocoordinates publishes one carrying `exif`; `deny.toml` `[sources]`
-# admits this repository. Pure Rust, no system library, wasm-clean.
-geocoordinates = { git = "https://github.com/justin13888/geocoordinates-rs", rev = "ce22467856f92b553f88bf3241250d76027f96c0", default-features = false, features = ["exif"] }
+# (GCJ-02 / BD-09) a BD-09 input is folded through (issue #986). Pure Rust, no
+# system library, wasm-clean.
+geocoordinates = { version = "0.15", default-features = false, features = ["exif"] }
 
 # `panic` stays at its default, `unwind`, in every profile: `capsule-core::media::decode::guarded`
 # catches a panicking third-party codec with `catch_unwind` so the original still imports. Under

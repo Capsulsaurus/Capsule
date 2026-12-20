@@ -2468,20 +2468,12 @@ dependencies = [
 
 [[package]]
 name = "geocoordinates"
-version = "0.14.2"
-source = "git+https://github.com/justin13888/geocoordinates-rs?rev=ce22467856f92b553f88bf3241250d76027f96c0#ce22467856f92b553f88bf3241250d76027f96c0"
-dependencies = [
- "geographiclib-rs",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "geographiclib-rs"
-version = "0.2.7"
+version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5a7f08910fd98737a6eda7568e7c5e645093e073328eeef49758cfe8b0489c7"
+checksum = "414c8c006f924c7eab64242dda127bfde5b0ba4081635b5ea2706ab604ae4fc8"
 dependencies = [
  "libm",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

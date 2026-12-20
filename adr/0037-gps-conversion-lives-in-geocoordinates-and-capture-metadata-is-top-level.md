@@ -43,8 +43,8 @@ refuses it, and #1503 changes that.
 ## Consequences
 
 - Datum arithmetic lives in no Capsule crate. A conversion bug is fixed upstream and pinned here.
-- Until geocoordinates publishes a release carrying `exif`, the dependency is a reviewed git pin
-  (`deny.toml` `[sources]`).
+- The dependency was a reviewed git pin until geocoordinates released `exif`. Since 0.15 it comes
+  from crates.io (#1650).
 - A Tokyo-datum photo now moves by about 450 m to where it was actually taken. Before this change,
   it was stored there as WGS-84.
 - `gps_capture` leaves an export only with full-precision GPS. Altitude, time and direction locate

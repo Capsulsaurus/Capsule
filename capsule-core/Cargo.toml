@@ -120,8 +120,7 @@ jiff = { workspace = true }
 # GPS and orientation (design/thumbnails.md, "Media Is Rawshift's").
 kamadak-exif = "0.6"
 # GPS tag values to a validated fix, and the BD-09 → GCJ-02 fold on entry (issue #986). The tags
-# are still read by kamadak-exif (later Rawshift); geocoordinates does only the conversion. Pin
-# and source rationale beside the root `[workspace.dependencies]` entry.
+# are still read by kamadak-exif (later Rawshift); geocoordinates does only the conversion.
 geocoordinates = { workspace = true }
 # Still-image decode/encode for `capsule_core::media` (`media` feature). The pin itself (a git
 # revision of rawshift's master, and why) is the root `[workspace.dependencies]` entry; never

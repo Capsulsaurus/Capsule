@@ -4,7 +4,7 @@
   "sources": {
     "capsule-core/src/content_type.rs": "e095199a232d68dd868b6fa0b6b411a9a266c604a15f350972eb5e74ca01f07a",
     "capsule-core/src/crypto/keys/hybrid_sig.rs": "4ffc875ff75fb55e6d321e74137aa94adecd70b48353c74ae4c7b2e0b7b4de89",
-    "capsule-core/src/domain/gps_datum.rs": "e4a213b51b92a7c787b6861469ec9e86120f09ac69a05003c8818f80313e42e2",
+    "capsule-core/src/domain/gps_datum.rs": "a616340cdd2a6e435180bcbbccb20c1549b564db15ad7952fcf950beefd2e0ff",
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "519b577e2b068afbd38578220847c0c77522c21d6d1c60ba40138a4b78c11903",
     "capsule-core/src/metadata/crdt/or_set.rs": "b56c1cfce316e1cdedc963f2dc23738c677d1cf72d203b3829379029dcdee090",

@@ -70,15 +70,6 @@ private = { ignore = true }
 name = "tzf-dist"
 allow = ["ODbL-1.0"]
 
-[[licenses.exceptions]]
-# geocoordinates declares `(MIT OR Apache-2.0) AND CC-BY-4.0`. The CC-BY-4.0 part is
-# its bundled GeoNames gazetteer, compiled in only by its `reverse-bundled` feature,
-# which Capsule does not enable (`exif` only), so no CC-BY data reaches a binary.
-# Capsule elects MIT for the code (NOTICE). Remove once the crate's licence expression no
-# longer carries the data (justin13888/geocoordinates-rs#383).
-name = "geocoordinates"
-allow = ["CC-BY-4.0"]
-
 [advisories]
 # Every RustSec advisory against the graph fails the build: vulnerabilities, unmaintained
 # crates at any depth, and unsound ones. The remedy is a patched version in Cargo.lock.
@@ -158,11 +149,9 @@ deny = [
 # decision that needs a reviewed entry here first.
 unknown-registry = "deny"
 unknown-git = "deny"
-# The reviewed exceptions, each taken from its git master at a pinned `rev` in the root
-# Cargo.toml, and each removed once its pin returns to crates.io:
+# The reviewed exception, taken from its git master at a pinned `rev` in the root
+# Cargo.toml, and removed once its pin returns to crates.io:
 # - rawshift: its gamut codecs (no system libdav1d) are unreleased; see `rawshift-image`.
-# - geocoordinates: its `exif` feature is unreleased while its API is settled (issue #986).
 allow-git = [
   "https://github.com/visualcommons/rawshift",
-  "https://github.com/justin13888/geocoordinates-rs",
 ]
