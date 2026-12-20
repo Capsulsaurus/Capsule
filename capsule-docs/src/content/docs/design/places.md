@@ -13,7 +13,7 @@ governs:
   - capsule-sdk/src/places.rs
 ---
 
-**The location index and the place names are built, and only the CLI uses them**: `library list --near` and `--bbox` read the index, `places names` resolves the names and `show` prints one. From the small bundled dataset a name is a country and its region; `places fetch` gets the larger ones, which add the city. The map is not built ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)): the Apple map shows mock data, Android has none, and neither app shows a place name. Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
+**The location index and the place names are built, and the CLI is the only client that uses all of it**: `library list --near` and `--bbox` read the index, `places names` resolves the names and `show` prints one. From the small bundled dataset a name is a country and its region; `places fetch` gets the larger ones, which add the city. The map is not built ([#988](https://github.com/Capsulsaurus/Capsule/issues/988)): the Apple map shows mock data, and Android has none. The Apple viewer names a photo's place when it is built with the Rust core, from the bundled dataset until the app can fetch more; Android shows no name ([#1703](https://github.com/Capsulsaurus/Capsule/issues/1703)). Places is the map of a library and the names of where its photos were taken. Coordinates are encrypted metadata, so the server cannot compute either, and everything here is derived on the device.
 
 ## Threat
 
@@ -197,6 +197,7 @@ For the place names:
 - No name in a sidecar or a backup: `capsule-library/src/lifecycle/places/tests.rs::a_name_reaches_no_sidecar_and_no_backup`.
 - Fetching over a loopback mirror: the resume, a mirror that is down, wrong or without ranges, the metered refusal, and no header that names the user: `capsule-sdk/src/places/tests.rs`.
 - What is offered, held, in use and credited: `capsule-library/src/places/datasets/tests.rs`.
+- The bindings the apps use, with every refusal an app has to word: `capsule-sdk/src/ffi/places/tests.rs`.
 - No network: `capsule-cli/tests/places_offline.rs` runs the CLI under a kernel filter that kills it when it asks for an internet socket. It runs on Linux only.
 
 The rest is untested. The tests to write: the pyramid equal to a rebuild after any sequence of changes; golden clusters at three zooms, and pans that change no kept block; no hidden or trashed asset in a cluster, count or list; and no name in a sync payload.
@@ -205,6 +206,6 @@ The rest is untested. The tests to write: the pyramid equal to a rebuild after a
 
 The pinned release lists one mirror, GitHub, so a fetch depends on that host for now ([](#n7)). The client already tries several in order.
 
-The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch ([](#n8)). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate ([](#n2)). No client runs one in the background yet, and the pass takes a callback where one would.
+The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch ([](#n8)). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate ([](#n2)). No client runs one in the background yet: the pass takes a callback where one would, and the bindings do one batch per call. Over the bindings the app reports the link and whether it is in the foreground, and a fetch is refused from that report.
 
-Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#989](https://github.com/Capsulsaurus/Capsule/issues/989), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
+Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#1703](https://github.com/Capsulsaurus/Capsule/issues/1703), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

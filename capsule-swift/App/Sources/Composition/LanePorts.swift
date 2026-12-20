@@ -1,6 +1,7 @@
 import CapsuleDomain
 import CapsuleMock
 import CapsulePorts
+import FeatureViewer
 import ManagedStore
 
 /// The ports a lane supplies in place of the mock world's.
@@ -33,6 +34,9 @@ struct LanePorts {
     /// What the cull pass reads and writes: the workspace's cull verbs in the
     /// FFI lane, the mock world's library, organize and stack ports otherwise.
     let cull: any CullPort
+    /// What names a photo's coordinate: the core's offline geocoder in the FFI
+    /// lane, nothing otherwise.
+    var placeNames: any PlaceNameResolver = NoPlaceNameResolver()
 
     /// The mock world's own adapters.
     static func mock(_ mock: MockEnvironment) -> LanePorts {

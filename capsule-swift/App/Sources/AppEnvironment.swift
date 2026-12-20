@@ -83,8 +83,9 @@ struct AppEnvironment {
     let captionStore: any CaptionStore
     /// Turns a photo's coordinates into a place name for the viewer's info panel.
     ///
-    /// `NoPlaceNameResolver` until the core's offline geocoder is reachable over
-    /// the FFI (#989). No resolver may send a coordinate off the device (ADR-0046).
+    /// The lane's: the core's offline geocoder in the FFI lane, and
+    /// `NoPlaceNameResolver` in the mock lane. No resolver may send a coordinate
+    /// off the device (ADR-0046).
     let placeNames: any PlaceNameResolver
     let importer: LibraryImporter
     /// One sync of the managed lane with its server; `nil` for a lane with no
@@ -287,7 +288,7 @@ struct AppEnvironment {
             fallback: renderer,
             metadataSource: Self.composeMetadata(locations: library, managed: managed)
         )
-        placeNames = NoPlaceNameResolver()
+        placeNames = lane.placeNames
         importer = managed.importer
 
         serverDiscovery = PreviewServerDiscovery(environment: mock)
