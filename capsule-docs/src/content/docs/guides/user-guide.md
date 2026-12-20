@@ -46,6 +46,9 @@ CLI reference ([](/reference/cli/)) lists them all.
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
   labels, location, capture time.
+- `capsule places names --library ./photos` names the places your photos were taken, on this machine
+  and without a network, and `capsule show` then prints the name. `--language zh-Hans` picks the
+  language, for both commands. The built-in data knows countries and their regions, not cities.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
   EXIF and, with `--apply`, corrects them. `capsule edit location` and
   `capsule edit capture-time` correct one asset.

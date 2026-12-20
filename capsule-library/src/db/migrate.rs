@@ -50,6 +50,7 @@
 //! | v7    | + `upload_guards` |
 //! | v8    | − the per-task `vec0` tables and their `embeddings` rows (derived; rebuilt per `(task, model)`) |
 //! | v9    | + `asset_locations` and its cell index (derived; filled when the workspace opens) |
+//! | v10   | + `place_names` (derived; filled by the naming pass) |
 //!
 //! Two consequences the original plan did not anticipate, both handled below:
 //!
@@ -402,6 +403,33 @@ const STEP_8_TO_9: Step = Step {
     )],
 };
 
+/// v9 → v10. Adds the empty `place_names` table, the place-name cache.
+///
+/// Additive: no row of an existing table is touched. The naming pass fills it from the location
+/// index, so an upgraded catalog shows no name until the next pass.
+const STEP_9_TO_10: Step = Step {
+    from: 9,
+    to: 10,
+    name: "v9_to_v10_place_names",
+    ddl: &[Ddl::Always(
+        "CREATE TABLE IF NOT EXISTS place_names (
+             level     INTEGER NOT NULL,
+             cell      INTEGER NOT NULL,
+             asset     BLOB    NOT NULL,
+             language  TEXT    NOT NULL,
+             straddles INTEGER NOT NULL,
+             label     TEXT,
+             country   TEXT,
+             admin1    TEXT,
+             city      TEXT,
+             dataset   TEXT    NOT NULL,
+             version   TEXT    NOT NULL,
+             tier      TEXT    NOT NULL,
+             PRIMARY KEY (level, cell, asset, language)
+         ) WITHOUT ROWID;",
+    )],
+};
+
 /// Every shipped step, in ascending order. Append only.
 pub(crate) const STEPS: &[Step] = &[
     STEP_1_TO_2,
@@ -412,6 +440,7 @@ pub(crate) const STEPS: &[Step] = &[
     STEP_6_TO_7,
     STEP_7_TO_8,
     STEP_8_TO_9,
+    STEP_9_TO_10,
 ];
 
 /// SHA-256 (hex) of each shipped step's canonical rendering, parallel to [`STEPS`].
@@ -437,6 +466,8 @@ const STEP_FINGERPRINTS: &[&str] = &[
     "5a4f36c0563e92b50afec0af49aef9ae4d11da92985ac73d150c75c1d321bbf8",
     // v8 -> v9  v8_to_v9_location_index
     "942b83bd1a31bbc8b49ed8d50bf97bd1cbad38dd17390cf036858610f02dfed0",
+    // v9 -> v10  v9_to_v10_place_names
+    "da1348960c11d7e6ae13be64448f21d952afd4e95412893def24f81d9673410a",
 ];
 
 // ── Errors ──────────────────────────────────────────────────────────────────

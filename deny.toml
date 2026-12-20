@@ -70,6 +70,14 @@ private = { ignore = true }
 name = "tzf-dist"
 allow = ["ODbL-1.0"]
 
+[[licenses.exceptions]]
+# The offline geocoder's bundled dataset: data, not code, under licences that ask only for
+# attribution, which the root NOTICE gives. They are exceptions and not on the allowlist because
+# they suit data: a crate of code under one is still refused. The datasets a client fetches are
+# not crates, so this file does not see them; licensing W3 and W7 govern them.
+name = "placewise-world-admin"
+allow = ["CC-BY-4.0", "OGDL-Taiwan-1.0"]
+
 [advisories]
 # Every RustSec advisory against the graph fails the build: vulnerabilities, unmaintained
 # crates at any depth, and unsound ones. The remedy is a patched version in Cargo.lock.

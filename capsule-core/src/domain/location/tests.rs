@@ -217,3 +217,57 @@ fn a_search_area_never_prints_where_it_is() {
         "GeoBox(redacted) GeoDisc(redacted)"
     );
 }
+
+/// A grid cell's box and its leaf range are two views of the same square.
+#[test]
+fn a_grid_cell_bounds_the_locations_in_its_leaves() {
+    for (lat, lon) in [
+        (0.5, 0.5),
+        (-33.8568, 151.2153),
+        (51.4779, -0.0015),
+        (-16.8, 179.999),
+    ] {
+        let at = wgs(lat, lon);
+        for level in [4, 16, 17, 18] {
+            let cell = at.cell().at_level(level).unwrap();
+            assert_eq!(GridCell::new(level, cell.id()), Some(cell));
+            assert!(
+                cell.leaves().contains(&at.cell().id()),
+                "{lat}, {lon} at {level}"
+            );
+            assert!(
+                cell.bounds().unwrap().contains(at),
+                "{lat}, {lon} at {level}"
+            );
+        }
+        let cell = at.cell().at_level(16).unwrap();
+        let children = cell.children().unwrap();
+        assert_eq!(children[0].leaves().start(), cell.leaves().start());
+        assert_eq!(children[3].leaves().end(), cell.leaves().end());
+        assert!(
+            children
+                .windows(2)
+                .all(|w| *w[0].leaves().end() + 1 == *w[1].leaves().start())
+        );
+        // The neighbour to the east holds none of it.
+        let [_, _, _, east] = cell.bounds().unwrap().edges();
+        assert!(
+            wgs(lat, (east + 1e-4).min(180.0)).cell().at_level(16) != Some(cell)
+                || east >= 179.9999
+        );
+    }
+}
+
+#[test]
+fn an_edge_row_has_no_bounds_and_a_leaf_no_children() {
+    for lat in [89.0, -90.0, 85.06] {
+        let cell = wgs(lat, 10.0).cell().at_level(16).unwrap();
+        assert_eq!(cell.bounds(), None, "{lat}");
+    }
+    let leaf = wgs(1.0, 1.0).cell().at_level(18).unwrap();
+    assert_eq!(leaf.children(), None);
+    assert_eq!(leaf.leaves().count(), 1);
+    assert_eq!(GridCell::new(19, 0), None);
+    assert_eq!(GridCell::new(1, 4), None);
+    assert_eq!(format!("{leaf:?}"), "GridCell(level 18, redacted)");
+}

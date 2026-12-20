@@ -255,6 +255,7 @@ fn sample_view() -> AssetView {
             datum: GpsDatum::Wgs84,
         }),
         gps_capture: None,
+        place: None,
         cull: CullFlag::Neutral,
         hidden: false,
         in_trash: false,
@@ -550,7 +551,7 @@ fn report_lists_the_provenance_history_record_by_record() {
     let id = fx.ids[0];
     fx.ws.set_cull(&id, CullFlag::Reject).expect("cull");
     fx.ws.reject_sweep(30).expect("sweep");
-    let shown = report(&fx.ws, &id).expect("managed");
+    let shown = report(&fx.ws, &collect(&fx.ws, &id).expect("managed")).expect("managed");
     let actions: Vec<&str> = shown.history.iter().map(|h| h.action).collect();
     assert_eq!(actions, ["create", "metadata-update", "delete"]);
     let chain = fx.ws.asset(&id).expect("asset").chain.records();
@@ -565,7 +566,7 @@ fn report_lists_the_provenance_history_record_by_record() {
     assert!(shown.history[2].retention_until.is_some());
     assert!(shown.in_trash);
     assert_eq!(shown.cull, "reject");
-    assert!(report(&fx.ws, &Uuid::now_v7()).is_none());
+    assert!(report(&fx.ws, &sample_view()).is_none());
 }
 
 /// Every view field is in the document, an absent one as `null` rather than left out.

@@ -1,0 +1,18 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run_on(args(&[\"places\", \"names\", \"--json\"], &[]))"
+---
+status: 0
+--- stdout ---
+{
+  "dataset": "placewise",
+  "version": "2026.12-8fbd215c",
+  "tier": "bundled",
+  "language": "en",
+  "cells": 1,
+  "resolved": 1,
+  "straddling": 0,
+  "assets": 0
+}
+--- stderr ---
+Named 1 of 1 places

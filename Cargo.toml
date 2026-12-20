@@ -214,6 +214,17 @@ rawshift-image = { git = "https://github.com/visualcommons/rawshift", rev = "2b5
 # library, wasm-clean.
 geocoordinates = { version = "0.15", default-features = false, features = ["exif", "map"] }
 
+# The offline geocoder behind `capsule_library::places` (issue #989, ADR-0046): boundary lookups
+# over memory-mapped data packs, with no network code. Published by placewise's own CI
+# (https://github.com/amolvenkataraman/placewise). Pinned exactly, because a release can change a
+# name. `placewise-files` maps a pack file into memory.
+placewise = "=0.3.0-rc.2"
+placewise-files = "=0.3.0-rc.2"
+# Its small dataset, linked into every client: countries and first-level regions, right to within
+# 40 m of a border. Data, not code: its licences are the named exception in `deny.toml`, and
+# its credits are in `NOTICE`.
+placewise-world-admin = "=2026.12.0-rc.1"
+
 # `panic` stays at its default, `unwind`, in every profile: `capsule-core::media::decode::guarded`
 # catches a panicking third-party codec with `catch_unwind` so the original still imports. Under
 # `abort` that panic would take down the whole server or app instead.

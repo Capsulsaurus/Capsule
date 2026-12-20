@@ -8,10 +8,10 @@
 use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
-use capsule_core::domain::Wgs84Location;
+use capsule_core::domain::{GpsDatum, Wgs84Location};
 use capsule_core::sidecar::sidecar_v1::SidecarV1;
 use jiff::Timestamp;
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 use uuid::Uuid;
 
 use crate::db::DatabaseDriver;
@@ -59,8 +59,39 @@ impl LocationRow {
 }
 
 impl DatabaseDriver {
-    /// Write `asset`'s row in the location index, or remove it with `None`.
+    /// Write `asset`'s row in the location index, or remove it with `None`. When that changes
+    /// where the asset is, what the place-name cache knew of the old place is forgotten and the
+    /// new place's cell is queued, in the same transaction.
     pub fn replace_location(
+        &self,
+        asset: &Uuid,
+        row: Option<&LocationRow>,
+    ) -> Result<(), rusqlite::Error> {
+        self.with_transaction(|| {
+            let before = self.place_coordinates(asset)?;
+            self.write_location(asset, row)?;
+            let after = row.map(|r| (r.location.lat(), r.location.lon()));
+            if before == after {
+                return Ok(());
+            }
+            // Stored coordinates are WGS-84 and were valid when written.
+            if let Some((lat, lon)) = before
+                && let Ok(left) = Wgs84Location::normalize(lat, lon, GpsDatum::Wgs84)
+            {
+                self.forget_place(asset, left.cell())?;
+            }
+            row.map_or(Ok(()), |r| self.enqueue_place(r.location.cell()))
+        })
+    }
+
+    fn place_coordinates(&self, asset: &Uuid) -> Result<Option<(f64, f64)>, rusqlite::Error> {
+        self.conn
+            .prepare_cached("SELECT latitude, longitude FROM asset_locations WHERE uuid = ?1")?
+            .query_row(params![asset.as_bytes()], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+    }
+
+    fn write_location(
         &self,
         asset: &Uuid,
         row: Option<&LocationRow>,
@@ -98,11 +129,11 @@ impl DatabaseDriver {
         }
     }
 
-    /// Empty the location index.
+    /// Empty the location index, and with it the place-name cache, which is derived from it.
     pub fn clear_locations(&self) -> Result<(), rusqlite::Error> {
         let removed = self.conn.execute("DELETE FROM asset_locations", [])?;
         tracing::debug!(removed, "catalog: location index emptied");
-        Ok(())
+        self.clear_place_names()
     }
 
     /// Every row, by asset.

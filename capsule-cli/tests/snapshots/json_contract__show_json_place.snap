@@ -1,0 +1,33 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "serde_json::to_string_pretty(&shown).expect(\"render\")"
+---
+[
+  {
+    "admin1": "Ontario",
+    "city": null,
+    "country": "Canada",
+    "dataset": "placewise",
+    "label": "Ontario, Canada",
+    "language": "en",
+    "version": "2026.12-8fbd215c"
+  },
+  {
+    "admin1": "安大略省",
+    "city": null,
+    "country": "加拿大",
+    "dataset": "placewise",
+    "label": "安大略省, 加拿大",
+    "language": "zh-Hans",
+    "version": "2026.12-8fbd215c"
+  },
+  {
+    "admin1": "安大略省",
+    "city": null,
+    "country": "加拿大",
+    "dataset": "placewise",
+    "label": "安大略省, 加拿大",
+    "language": "zh-Hant",
+    "version": "2026.12-8fbd215c"
+  }
+]

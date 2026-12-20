@@ -12,7 +12,7 @@ pub use detection_method::DetectionMethod;
 pub(crate) use gps_datum::storable;
 pub use gps_datum::{BD09_FOLD_BOUND_METRES, DatumFoldError, EntryDatum, GpsDatum, StorableFix};
 pub use import_mode::ImportMode;
-pub use location::{GeoBox, GeoDisc, LocationCell, LocationError, Wgs84Location};
+pub use location::{GeoBox, GeoDisc, GridCell, LocationCell, LocationError, Wgs84Location};
 pub use member_role::MemberRole;
 pub use model_identity::{
     DistanceMetric, EmbeddingDim, ModelId, ModelVersion, RegistryError, TaskKind,

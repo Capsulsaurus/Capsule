@@ -20,11 +20,13 @@ use capsule_library::import::{
 };
 use capsule_library::library::{Library, LibraryError, init_library, open_library, rebuild_index};
 use capsule_library::lifecycle::{DerivativeStatus, LocationQuery, Workspace, unanchored_sidecars};
+use capsule_library::places::{Languages, OfflineGeocoder};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
 use cli::{
     AuthCommands, CacheCommands, CameraCommands, Cli, Commands, EditCommands, EditLibraryArgs,
     FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands, PathArgs,
-    PeerCommands, RegionCommands, RepairCommands, ShareCommands, SyncCommands, TrashCommands,
+    PeerCommands, PlacesCommands, RegionCommands, RepairCommands, ShareCommands, SyncCommands,
+    TrashCommands,
 };
 use colored::*;
 use dialoguer::{Confirm, Input, Password};
@@ -53,6 +55,7 @@ pub mod oidc;
 pub mod peer;
 pub mod peering_state;
 pub mod place;
+pub mod places;
 pub mod reannounce;
 pub mod remote;
 pub mod repair;
@@ -686,21 +689,46 @@ async fn dispatch(command: Commands) -> Result<()> {
             asset,
             library,
             passphrase_stdin,
+            languages,
             json,
         } => {
+            let languages = Languages::new(languages)?;
             let ws = open_workspace(&library, passphrase_stdin)?;
             let failed =
                 |error: &show::ShowError| eyre!("Show failed: {}", show::describe_error(error));
             let id = show::resolve(&ws, &asset).map_err(|error| failed(&error))?;
             let missing = || failed(&show::ShowError::UnknownAsset(id.to_string()));
+            let mut view = show::collect(&ws, &id).ok_or_else(missing)?;
+            view.place = ws.place_of(&id, &languages)?.map(Into::into);
             if json {
-                let report = show::report(&ws, &id).ok_or_else(missing)?;
+                let report = show::report(&ws, &view).ok_or_else(missing)?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
-                let view = show::collect(&ws, &id).ok_or_else(missing)?;
                 print!("{}", show::render(&view));
             }
         }
+
+        // ── Places ────────────────────────────────────────────────────────
+        Commands::Places { command } => match command {
+            PlacesCommands::Names {
+                library,
+                languages,
+                passphrase_stdin,
+                json,
+            } => {
+                let languages = Languages::new(languages)?;
+                let ws = open_workspace(&library, passphrase_stdin)?;
+                let geocoder = OfflineGeocoder::bundled()?;
+                let report = places::names(&ws, &geocoder, &languages, |line| {
+                    progress(json, line);
+                })?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    print!("{}", places::render_names(&report));
+                }
+            }
+        },
 
         // ── Repair ────────────────────────────────────────────────────────
         Commands::Repair { command } => match command {

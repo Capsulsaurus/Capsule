@@ -12,7 +12,8 @@
 //! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
 //! `cache sweep`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
 //! `auth logout`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
-//! `edit capture-time`, `edit location`, `show`, `library list`, `camera import`,
+//! `edit capture-time`, `edit location`, `show`, `places names`,
+//! `library list`, `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
 //! `server-info` and `docs`; each has its offline cases
 //! here, and every `--json`
@@ -116,6 +117,10 @@
 //!   field (`null` where unset) and the provenance history record by record.
 //! - `show_json_of_an_unknown_asset_prints_nothing_on_stdout` — the selector's refusal:
 //!   non-zero exit, empty stdout, the reason on stderr.
+//! - `places_names_json_names_every_place_and_show_prints_one` — exit 0, one JSON document with the
+//!   counts and the dataset, progress on stderr; `show --json` then carries the name, in the
+//!   languages asked for only, and a second run finds nothing left.
+//! - `places_names_json_of_a_malformed_language_is_a_usage_error` — the parser's exit status 2.
 //! - `library_list_json_lists_the_timeline` — exit 0, one JSON document: the timeline's assets,
 //!   newest first, with their labels.
 //! - `library_list_json_lists_the_albums` — `--view albums`: every album with its labels and
@@ -1455,6 +1460,89 @@ fn show_json_of_an_unknown_asset_prints_nothing_on_stdout() {
             "--library",
             path(&scratch.library()),
             "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+/// Golden names: the data release decides them, so a new one shows up here.
+#[test]
+fn places_names_json_names_every_place_and_show_prints_one() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    let library = scratch.library();
+    let on = ["--library", path(&library), "--passphrase-stdin"];
+    let args = |head: &[&'static str], tail: &[&'static str]| -> Vec<String> {
+        [head, tail]
+            .concat()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let run_on = |words: Vec<String>| {
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words.extend(on);
+        run(&scratch, &words).replace(&asset, "[ASSET]")
+    };
+    let mut edit = args(
+        &["edit", "location", "--lat", "43.6426", "--lon", "-79.3871"],
+        &[],
+    );
+    edit.extend(["--asset".to_owned(), asset.clone()]);
+    let edited = run_on(edit);
+    assert!(edited.starts_with("status: 0"), "{edited}");
+    let place = |tail: &[&'static str]| -> Value {
+        let mut show = args(&["show", "--json"], tail);
+        show.push(asset.clone());
+        let shown = run_on(show);
+        let document = shown
+            .split("--- stdout ---\n")
+            .nth(1)
+            .expect("a stdout section");
+        let document = document.split("\n--- stderr").next().expect("its end");
+        let document: Value = serde_json::from_str(document).expect("one JSON document");
+        document["place"].clone()
+    };
+    assert_eq!(place(&[]), Value::Null);
+
+    insta::assert_snapshot!(
+        "places_names_json",
+        run_on(args(&["places", "names", "--json"], &[]))
+    );
+    insta::assert_snapshot!(
+        "places_names_json_again",
+        run_on(args(&["places", "names", "--json"], &[]))
+    );
+    assert_eq!(
+        place(&["--language", "zh-Hant"]),
+        Value::Null,
+        "not asked for yet"
+    );
+    let mut shown = vec![place(&[])];
+    for language in ["zh-Hans", "zh-Hant"] {
+        let named = run_on(args(&["places", "names", "--language"], &[language]));
+        assert!(named.starts_with("status: 0"), "{named}");
+        shown.push(place(&["--language", language]));
+    }
+    insta::assert_snapshot!(
+        "show_json_place",
+        serde_json::to_string_pretty(&shown).expect("render")
+    );
+}
+
+#[test]
+fn places_names_json_of_a_malformed_language_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "places",
+            "names",
+            "--library",
+            path(&scratch.library()),
+            "--language",
+            "not a language",
             "--json",
         ],
     ));

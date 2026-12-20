@@ -34,10 +34,13 @@
 /// v9: added the `asset_locations` table — the location index: one row per live, not-hidden asset
 ///     with an effective location, in WGS-84 with its leaf cell (SSoT: design/places § The
 ///     Location Index). Derived state: filled when the workspace next opens, and by a rebuild.
+/// v10: added the `place_names` table — the place-name cache: one row per cell, or per asset where a
+///     leaf cell straddles a boundary (SSoT: design/places § The Cache). Derived state: filled by
+///     the naming pass, from the location index and the offline geocoder.
 ///
 /// **Bumping this constant requires appending a step to `db::migrate::STEPS`** —
 /// `steps_form_a_contiguous_chain` fails otherwise. Never edit a step that has shipped.
-pub(crate) const SCHEMA_VERSION: u32 = 9;
+pub(crate) const SCHEMA_VERSION: u32 = 10;
 
 pub(crate) const DDL: &str = r"
 PRAGMA journal_mode = WAL;
@@ -202,4 +205,25 @@ CREATE TABLE IF NOT EXISTS asset_locations (
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_asset_locations_cell ON asset_locations(cell, capture_utc);
+
+-- The place-name cache. `level` 16 to 18 is a cell of the Places grid with its Z-order integer at
+-- that level and an empty `asset`; 19 is one asset, with its leaf cell and 16-byte id. A cell that
+-- `straddles` has no name of its own: a finer row decides. A NULL label is a place with no name.
+-- `language` is the languages asked for, comma-separated. Derived state: never in a sidecar, synced,
+-- backed up or sent. SSoT: design/places § The Cache.
+CREATE TABLE IF NOT EXISTS place_names (
+    level     INTEGER NOT NULL,
+    cell      INTEGER NOT NULL,
+    asset     BLOB    NOT NULL,
+    language  TEXT    NOT NULL,
+    straddles INTEGER NOT NULL,
+    label     TEXT,
+    country   TEXT,
+    admin1    TEXT,
+    city      TEXT,
+    dataset   TEXT    NOT NULL,
+    version   TEXT    NOT NULL,
+    tier      TEXT    NOT NULL,
+    PRIMARY KEY (level, cell, asset, language)
+) WITHOUT ROWID;
 ";

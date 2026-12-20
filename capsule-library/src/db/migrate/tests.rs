@@ -306,7 +306,24 @@ const FIXTURES: &[Fixture] = &[
         stamp: 8,
         hash_column: "hash_sha256",
     },
+    Fixture {
+        label: "v9",
+        stamp: 9,
+        hash_column: "hash_sha256",
+    },
 ];
+
+/// The location index v9 added.
+const LOCATIONS_BLOCK_V9: &str = "
+CREATE TABLE asset_locations (
+    uuid        BLOB    PRIMARY KEY,
+    cell        INTEGER NOT NULL,
+    latitude    REAL    NOT NULL,
+    longitude   REAL    NOT NULL,
+    approximate INTEGER NOT NULL,
+    capture_utc INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX idx_asset_locations_cell ON asset_locations(cell, capture_utc);";
 
 // v8 only dropped the per-task `vec0` tables, which are created at runtime and which no fixture
 // declares, so a v8 catalog's declared shape is v7's.
@@ -335,6 +352,9 @@ fn fixture_ddl(f: &Fixture) -> String {
         ),
         ("v7" | "v8", _) => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}"
+        ),
+        ("v9", _) => format!(
+            "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}{HIDDEN_BLOCK_V4}{CAPTION_BLOCK_V5}{RECENCY_BLOCK_V6}{UPLOAD_GUARDS_BLOCK_V7}{LOCATIONS_BLOCK_V9}"
         ),
         _ => format!(
             "{ASSETS_V1_SHA256}{CORE_TABLES_V1}{INDEXES_V1_SHA256}{CACHE_BLOCK}{ALBUMS_BLOCK}{EMBEDDINGS_BLOCK}"
@@ -899,12 +919,12 @@ fn v8_catalog_gains_an_empty_location_index_and_keeps_its_rows() {
         .unwrap();
     let outcome = migrate(&conn).unwrap();
     assert_eq!(
-        outcome.applied,
-        [Applied {
+        outcome.applied[0],
+        Applied {
             from: 8,
             to: 9,
             name: "v8_to_v9_location_index"
-        }]
+        }
     );
     let indexed: i64 = conn
         .query_row("SELECT COUNT(*) FROM asset_locations", [], |r| r.get(0))
@@ -916,6 +936,34 @@ fn v8_catalog_gains_an_empty_location_index_and_keeps_its_rows() {
         })
         .unwrap();
     assert_eq!(kept, (1.5, 2.5));
+}
+
+/// The v10 step adds an empty place-name cache and keeps the location index it is derived from.
+#[test]
+fn v9_catalog_gains_an_empty_place_name_cache_and_keeps_its_rows() {
+    let f = FIXTURES[10];
+    assert_eq!(f.stamp, 9);
+    let conn = historical_conn(&f);
+    insert_historical_asset(&conn, &f, "uuid-1", &"f".repeat(64), Some("album-1"));
+    conn.execute_batch("INSERT INTO asset_locations VALUES (zeroblob(16), 7, 1.5, 2.5, 0, 3);")
+        .unwrap();
+    let outcome = migrate(&conn).unwrap();
+    assert_eq!(
+        outcome.applied,
+        [Applied {
+            from: 9,
+            to: 10,
+            name: "v9_to_v10_place_names"
+        }]
+    );
+    let count = |table: &str| -> i64 {
+        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(
+        ["place_names", "asset_locations", "assets"].map(count),
+        [0, 1, 1]
+    );
 }
 
 fn table_exists(conn: &Connection, name: &str) -> bool {

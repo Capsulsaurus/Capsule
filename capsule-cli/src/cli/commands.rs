@@ -221,6 +221,14 @@ pub(crate) enum Commands {
         /// works in scripts and CI where there is no terminal.
         #[arg(long)]
         passphrase_stdin: bool,
+        /// Show the place name resolved for this language: the same `--language` options, in the
+        /// same order, as `capsule places names` was given
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
         /// Print the asset as one JSON document on stdout: every sidecar field, `null` where
         /// unset, and its provenance history record by record
         #[arg(long)]
@@ -230,6 +238,11 @@ pub(crate) enum Commands {
     Library {
         #[command(subcommand)]
         command: LibraryCommands,
+    },
+    /// Name the places a library's photos were taken, offline
+    Places {
+        #[command(subcommand)]
+        command: PlacesCommands,
     },
     /// Keep a library's cache within the budget the current connection class allows
     Cache {
@@ -467,6 +480,33 @@ pub(crate) enum CameraCommands {
         name: Option<String>,
         /// Print the identity as one JSON document on stdout: its GUID and name, and whether
         /// this run created it
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub(crate) enum PlacesCommands {
+    /// Look up the name of every place that has none yet, on this device and without a network.
+    /// `capsule show` then prints it. An interrupted run goes on where it stopped
+    Names {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// A language to name places in, as a BCP-47 tag such as `en` or `zh-Hans`, or `local`
+        /// for the place's own. Repeat it for fallbacks, most wanted first; a place with no name
+        /// in any of them takes its local one. English when not given
+        #[arg(
+            long = "language",
+            value_name = "TAG",
+            value_parser = crate::places::parse_language
+        )]
+        languages: Vec<String>,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the result as one JSON document on stdout; progress goes to stderr
         #[arg(long)]
         json: bool,
     },

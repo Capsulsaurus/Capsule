@@ -3,7 +3,7 @@
 //! This crate owns what `capsule-core` may not: the SQLite index ([`db`]), the on-disk library
 //! and its lock ([`library`]), the [`Workspace`](lifecycle::Workspace) and its persistence
 //! ([`lifecycle`]), import scanning and execution ([`import`]), sidecar and album-store file I/O,
-//! backup file I/O, file-path EXIF reading ([`exif`]), the desktop TPM signers ([`signers`]), the
+//! backup file I/O, file-path EXIF reading ([`exif`]), offline place names ([`places`]), the desktop TPM signers ([`signers`]), the
 //! record that rebinds a hardware-held device signing key on reopen ([`account`]) and
 //! the system clock and random source core's identifiers are minted from ([`ambient`]).
 //! Every cryptographic, codec and planning decision stays in `capsule-core`; the code here reads
@@ -19,6 +19,7 @@ pub mod file_metadata;
 pub mod import;
 pub mod library;
 pub mod lifecycle;
+pub mod places;
 pub mod sidecar_io;
 pub mod signers;
 pub mod utils;
