@@ -282,7 +282,7 @@ fn become_second_device(ws: &mut Workspace) -> Uuid {
     });
     ws.directory = core.sign(&ws.account.user_ik);
     ws.account.device.device_id = second;
-    ws.device_signer = Box::new(dsk);
+    ws.device_signer = std::sync::Arc::new(dsk);
     second
 }
 

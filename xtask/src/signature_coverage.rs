@@ -151,14 +151,25 @@ const CLIENT: &[Row<5>] = &[
         ],
     },
     Row {
-        object: "MLS leaf binding",
-        kinds: &[SignedKind::LeafBinding],
+        object: "MLS leaf",
+        kinds: &[SignedKind::LeafNode],
+        cells: &[
+            "Device, beside the message that brings the leaf",
+            "The whole leaf node",
+            "Every member at the commit and every joiner at the Welcome, under a verified directory",
+            "",
+            "Built in core",
+        ],
+    },
+    Row {
+        object: "MLS KeyPackage",
+        kinds: &[SignedKind::KeyPackage],
         cells: &[
             "Device",
-            "User, device and leaf key",
-            "By the adding device only",
+            "The whole KeyPackage",
+            "The device that adds it, before it uses a key in it",
             "",
-            "Missing for others",
+            "Built in core",
         ],
     },
     Row {

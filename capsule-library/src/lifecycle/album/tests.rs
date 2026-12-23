@@ -586,7 +586,7 @@ fn sign_as_an_earlier_build(ws: &Workspace, album: Uuid) -> PersistedAlbum {
         entry.admin_sig = admin.sign(SignedKind::AlbumDoc, b"other bytes");
     }
     assert!(matches!(
-        ledger_of(&persisted).restore(album, &persisted.held_epochs()),
+        ledger_of(&persisted).restore(album, &persisted.held_epochs(), &ws.device_signer),
         Err(AlbumStoreError::LedgerRejected(_))
     ));
     store.upsert(persisted.clone());

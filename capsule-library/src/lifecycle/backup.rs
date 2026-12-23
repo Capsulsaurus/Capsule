@@ -15,7 +15,7 @@ use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
-use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyingKey, Signer};
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
@@ -1007,8 +1007,14 @@ impl Workspace {
                 .get(&album_id)
                 .map(|ledger| PersistedAuthority::Reference(Box::new(ledger.clone())));
             let carried_authority = carried.is_some();
-            let (added, authority_adopted) =
-                merge_album(&mut store, album_id, &name, rows, carried)?;
+            let (added, authority_adopted) = merge_album(
+                &mut store,
+                album_id,
+                &name,
+                rows,
+                carried,
+                &self.device_signer,
+            )?;
             recovered_epochs += added;
             tracing::info!(
                 album_id = %album_id,
@@ -1207,6 +1213,7 @@ fn merge_album(
     name: &str,
     rows: Vec<AmkRow>,
     carried: Option<PersistedAuthority>,
+    dsk: &Arc<dyn Signer>,
 ) -> Result<(usize, bool)> {
     let had_authority = store.get(&album_id).is_some_and(|a| a.authority.is_some());
     let carried_authority = carried.is_some();
@@ -1217,7 +1224,7 @@ fn merge_album(
             .get(&album_id)
             .expect("merge_amks leaves the album in the store");
         if let Some(authority) = &persisted.authority {
-            authority.restore(album_id, &persisted.held_epochs())?;
+            authority.restore(album_id, &persisted.held_epochs(), dsk)?;
         }
     }
     Ok((added, adopted))

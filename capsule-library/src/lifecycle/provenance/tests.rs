@@ -147,7 +147,7 @@ fn become_device(
         }
     };
     ws.account.device.device_id = device_id;
-    ws.device_signer = Box::new(dsk);
+    ws.device_signer = std::sync::Arc::new(dsk);
 }
 
 fn imported(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid) {

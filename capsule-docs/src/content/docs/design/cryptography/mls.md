@@ -24,7 +24,7 @@ In MLS a **group** has a tree of **leaves**, one per device. A **commit** change
 The server may reorder, withhold and replay. A member may send any message the protocol lets a member send. A quantum attacker may later forge an Ed25519 signature. Limits, the important ones first:
 
 - **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
-- **The binding itself is too narrow** against an attacker who can forge Ed25519 ([](#identity-binding)).
+- **Commits, messages and the GroupInfo are signed with Ed25519 alone.** A member who can forge it can send as another member ([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783)). Someone outside the group cannot, because those messages are encrypted to it.
 - **Nothing checks that a committer was entitled to commit** ([](/design/cryptography/album-keys/#who-may-commit)), or that a key delivery came from the committer ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 - **The history policy is told to the joiner, not bound into the group.**
 - **MLS secrecy does not extend to photos** ([](#forward-secrecy--post-compromise-security)).
@@ -41,28 +41,30 @@ S1. A group runs the suite of [](/design/cryptography/primitives/#mls-ciphersuit
 
 ## Identity Binding
 
-The suite signs with Ed25519 alone, so MLS by itself says nothing post-quantum about who is in the group. Capsule puts that in the leaf's credential: the device's DSK signs the leaf key with both halves, and the DSK is in the user's directory, which the identity key signs. Adding a device whose key was never bound then needs both algorithms broken.
+The suite signs with Ed25519 alone, so MLS by itself says nothing post-quantum about who is in the group. Capsule adds that beside MLS: the device's DSK signs the whole leaf with both halves, and the DSK is in the user's directory, which the identity key signs. Adding a device that never made the leaf then needs both algorithms broken.
 
-**The binding does not cover the keys a Welcome is encrypted to.** A KeyPackage carries an init key and an encryption key, and only the leaf's Ed25519 key signs those. An attacker who breaks Ed25519 can copy a genuine binding out of a published KeyPackage, put their own encryption keys beside it, and be sent the next epoch's secrets. Before any production album is a group, the device's hybrid key will therefore sign the whole KeyPackage and leaf, encryption keys included ([#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), :adr[0051]).
+**The signature covers the encryption keys, and not only the leaf's name.** A KeyPackage carries an init key and an encryption key, which the next epoch's secrets are encrypted to. If the device signed the leaf's signature key alone, an attacker who breaks Ed25519 could copy that binding out of a published KeyPackage, put their own encryption keys beside it, and be sent the album. So the device signs every byte of the KeyPackage and of the leaf (:adr[0051]).
+
+MLS draws a leaf's new keys while it builds a commit, so the signature cannot be inside the leaf. It travels beside the message, under the hash of the leaf it covers. A signature proves itself or it is refused, so its place needs no protection.
 
 ```mermaid title="From a user's identity to a leaf"
 flowchart LR
     IK["User IK"]:::accent -->|"hybrid, signs directory"| DSK["Device signing key"]:::client
-    DSK -->|"hybrid, signs the binding"| LEAF["MLS leaf key<br/>Ed25519"]:::client
+    DSK -->|"hybrid, signs whole"| LEAF["MLS leaf and KeyPackage<br/>names the device, holds its keys"]:::client
     LEAF -->|"Ed25519, signs"| COMMIT["Commits and messages"]:::server
 ```
 
-::source{file="capsule-core/src/crypto/authority/openmls_authority/identity.rs" symbol="LeafBindingCore"}
+::source{file="capsule-core/src/crypto/authority/openmls_authority/identity.rs" symbol="LeafIdentity"}
 
 :::rules[Leaf binding]{complete}
 
-B1. A binding names the user, the device and the leaf's own signature key, so it cannot be moved to another leaf.
+B1. A leaf's credential names its user and device. That device's DSK signs the leaf's whole encoding, and for a published KeyPackage the whole package as well. Each is a kind of its own, so neither signature stands in for the other.
 
-B2. The device that adds a leaf verifies its binding against the user's directory first: the same key, the same user, a listed device, and both halves of the DSK's signature. Otherwise nothing changes in the group.
+B2. The device that adds a leaf verifies both signatures against the user's directory before it uses any key in the package: a listed device, and both halves of each signature. Otherwise nothing changes in the group.
 
-B3. Every member that processes a commit, and every joiner, verifies the binding of every leaf it has not verified before, as :rule[B2] says. On a failure it refuses the commit or the Welcome and stays on the epoch it had.
+B3. Every member that processes a commit, and every joiner, verifies the device signature of every leaf it has not verified before. A leaf that comes without one is refused. On a failure it refuses the commit or the Welcome and stays on the epoch it had.
 
-B4. The directory a binding is verified against is itself verified under its user's identity key, and a device it marks revoked is refused. A leaf whose user's directory the device does not hold is refused until it does.
+B4. The directory a leaf is verified against is itself verified under its user's identity key, and a device it marks revoked is refused. A leaf whose user's directory the device does not hold is refused until it does.
 
 :::
 
@@ -78,12 +80,12 @@ sequenceDiagram
     participant B as Bob's device
     O->>S: list Bob on the album's roster
     O->>S: fetch Bob's KeyPackages and directory
-    O->>O: verify Bob's leaf bindings
+    O->>O: verify Bob's KeyPackages
     O->>S: Add + Commit, all of his devices, attesting the new write key
     S->>M: commit
-    M->>M: verify bindings, process, export the AMK
+    M->>M: verify leaves, process, export the AMK
     S->>B: Welcome
-    B->>B: verify bindings, join, export the AMK
+    B->>B: verify leaves, join, export the AMK
     O->>B: earlier AMKs the policy allows, and the write key if he writes
 ```
 
@@ -175,6 +177,7 @@ All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 - History: `welcome_full_history_delivers_every_prior_amk`, `welcome_capped_history_delivers_only_last_n_epochs`, `history_policy_is_consistent_across_adds`.
 - Ceiling: `joiner_adopts_epoch_ceiling_from_chain_and_rejects_beyond`.
 - Replay: `replaying_a_commit_is_rejected_and_state_is_unchanged`.
+- Encryption keys under the signature: `openmls_authority/identity/tests.rs::a_genuine_key_package_with_swapped_encryption_keys_is_refused`, `every_byte_of_a_key_package_is_signed`, `a_leaf_signature_is_no_package_signature`.
 - Binding, at the adder: `leaf_binding_is_enforced_against_the_device_directory`, `a_revoked_device_is_not_added`.
 - Binding, at a member and at a joiner: `a_member_refuses_a_commit_that_adds_an_unverified_leaf`, `a_joiner_refuses_a_welcome_into_a_group_with_an_unverified_leaf`, `a_leaf_without_a_binding_is_refused_on_both_paths`.
 - Removal: `removed_member_cannot_obtain_subsequent_amks`, `per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tier`.
@@ -184,6 +187,7 @@ Not tested: a delivery from another leaf, and a commit its sender was not entitl
 
 ## Gaps
 
+- [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): commits, messages and the GroupInfo under a hybrid signature.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums in production.
 - [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
 - [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles.

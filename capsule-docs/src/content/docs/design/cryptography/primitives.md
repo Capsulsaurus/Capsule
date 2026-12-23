@@ -200,11 +200,12 @@ ChaCha20-Poly1305 comes with the [](#mls-ciphersuite). It protects MLS messages 
 
 A hybrid signature is two signatures over the same bytes, one classical and one post-quantum, and it is valid only if both are. What decides today whether a signature is hybrid is how long it must hold, not who makes it. Hybrid for everything is decided and not built (:adr[0051], [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711)).
 
-| Signature                                               | Must hold for   | Scheme today                                       |
-| ------------------------------------------------------- | --------------- | -------------------------------------------------- |
-| Identity, devices, manifests, albums, backups, receipts | Decades         | Ed25519 or P-256, **and** ML-DSA-65                |
-| Access tokens, federation requests and capabilities     | Minutes to days | Ed25519                                            |
-| MLS leaves                                              | One membership  | Ed25519, bound to the device by a hybrid signature |
+| Signature                                               | Must hold for   | Scheme today                                                                |
+| ------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
+| Identity, devices, manifests, albums, backups, receipts | Decades         | Ed25519 or P-256, **and** ML-DSA-65                                         |
+| Access tokens, federation requests and capabilities     | Minutes to days | Ed25519                                                                     |
+| MLS leaves and KeyPackages                              | One membership  | Ed25519 as the suite says, and the device's hybrid signature over the whole |
+| MLS commits, messages and GroupInfo                     | One epoch       | Ed25519 ([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783))      |
 
 **In code:** :source[HybridSigningKey]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}, :source[HybridVerifyingKey]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"} and, with a secure element, :source[P256HybridSigningKey]{file="capsule-core/src/crypto/keys/p256.rs"}. **Main callers:** the :source[DeviceDirectory]{file="capsule-core/src/crypto/keys/directory.rs"}, manifests through :source[verify_asset]{file="capsule-core/src/crypto/verify_asset.rs"}, and album epochs in :source[Authority]{file="capsule-core/src/crypto/authority/mod.rs"}.
 

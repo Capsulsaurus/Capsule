@@ -401,13 +401,13 @@ R21 (planned #1296). The notice period is measured in database time in the trans
 
 ### An MLS receiver that admits an unverified leaf
 
-**High.** A leaf's Ed25519 key is tied to its device by a hybrid-signed binding. The device that adds a member checks it. A member that processes someone else's commit, or a device that joins by a welcome, would admit the leaf on Ed25519 alone if it did not check too, and post-quantum authentication of membership rests on that.
+**High.** A leaf is tied to its device by the device's hybrid signature over the whole leaf. The device that adds a member checks it. A member that processes someone else's commit, or a device that joins by a welcome, would admit the leaf on Ed25519 alone if it did not check too, and post-quantum authentication of membership rests on that.
 
 **Why the checks miss it.** A test that drives the ceremony through an honest committer passes for everyone, because the committer's own check does. **What would show it:** a group whose leaf does not resolve in its user's signed device directory.
 
 :::rules[Mitigation]{complete}
 
-R22. Processing a commit and joining by a welcome verify every new leaf's binding, and refuse the commit or the welcome when one does not verify. A test presents each with a leaf whose binding is absent, forged or for another device.
+R22. Processing a commit and joining by a welcome verify the device signature over every new leaf, and refuse the commit or the welcome when one does not verify. A test presents each with a leaf whose signature is absent, forged or for another device.
 
 :::
 

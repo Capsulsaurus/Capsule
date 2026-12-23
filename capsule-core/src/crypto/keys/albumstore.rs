@@ -39,6 +39,7 @@
 //! attests nothing and no peer trusts. The ledger re-verifies on every load, like any other.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -48,6 +49,7 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::hybrid_sig::HybridSigningKey;
 use super::master::{MasterKey, SealPurpose};
+use super::signer::Signer;
 use crate::cbor;
 use crate::crypto::CryptoError;
 use crate::crypto::authority::{AlbumAuthority, Authority, ReferenceAuthority, SignedEpochLedger};
@@ -178,27 +180,34 @@ impl PersistedAuthority {
 
     /// Rebuild the live [`Authority`]. `held_epochs` are the epochs whose AMK this device
     /// actually holds — the reference backend's `amk_present` flags are local-only state and are
-    /// restored from the AMK rows, never from the signed ledger.
+    /// restored from the AMK rows, never from the signed ledger. `dsk` is this device's signing
+    /// key, which an MLS group commits with and which its persisted state does not hold.
     ///
     /// A reference ledger whose admin chain does not re-verify is [`LedgerRejected`], and an MLS
     /// state blob on a build without the `mls` feature is [`MlsUnavailable`]. Neither panics.
     ///
     /// [`LedgerRejected`]: AlbumStoreError::LedgerRejected
     /// [`MlsUnavailable`]: AlbumStoreError::MlsUnavailable
-    pub fn restore(&self, album_id: Uuid, held_epochs: &BTreeSet<u32>) -> Result<Authority> {
+    pub fn restore(
+        &self,
+        album_id: Uuid,
+        held_epochs: &BTreeSet<u32>,
+        #[cfg_attr(not(feature = "mls"), expect(unused_variables))] dsk: &Arc<dyn Signer>,
+    ) -> Result<Authority> {
         match self {
             Self::Reference(ledger) => ReferenceAuthority::from_ledger(ledger, held_epochs)
                 .map(|a| Authority::Reference(Box::new(a)))
                 .ok_or(AlbumStoreError::LedgerRejected(album_id)),
             #[cfg(feature = "mls")]
-            Self::OpenMls(bytes) => {
-                crate::crypto::authority::OpenMlsAuthority::import_state(bytes.as_ref())
-                    .map(|a| Authority::OpenMls(Box::new(a)))
-                    .map_err(|e| AlbumStoreError::MlsState {
-                        album: album_id,
-                        detail: e.to_string(),
-                    })
-            }
+            Self::OpenMls(bytes) => crate::crypto::authority::OpenMlsAuthority::import_state(
+                bytes.as_ref(),
+                dsk.clone(),
+            )
+            .map(|a| Authority::OpenMls(Box::new(a)))
+            .map_err(|e| AlbumStoreError::MlsState {
+                album: album_id,
+                detail: e.to_string(),
+            }),
             #[cfg(not(feature = "mls"))]
             Self::OpenMls(_) => Err(AlbumStoreError::MlsUnavailable(album_id)),
         }

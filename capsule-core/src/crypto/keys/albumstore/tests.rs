@@ -3,6 +3,11 @@ use crate::crypto::keys::AmkVersion;
 
 const DEVICE: Uuid = Uuid::from_u128(0xD1);
 
+/// The device key a reference authority ignores.
+fn any_dsk() -> Arc<dyn Signer> {
+    Arc::new(HybridSigningKey::from_seed_bytes(&[1; 32], &[1; 32]))
+}
+
 fn signing_key(a: u8, b: u8) -> HybridSigningKey {
     HybridSigningKey::from_seed_bytes(&[a; 32], &[b; 32])
 }
@@ -75,7 +80,7 @@ fn album_store_round_trips_under_master_key() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(writable, &a.held_epochs())
+        .restore(writable, &a.held_epochs(), &any_dsk())
         .unwrap();
     assert!(authority.admin_chain_verifies());
     assert_eq!(authority.epoch_ceiling(), AmkVersion(1));
@@ -253,7 +258,7 @@ fn merge_amks_adopts_an_authority_only_where_none_is_held() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(fresh, &f.held_epochs())
+        .restore(fresh, &f.held_epochs(), &any_dsk())
         .unwrap();
     assert!(authority.admin_chain_verifies());
     assert!(authority.has_amk(AmkVersion(1)));
@@ -269,7 +274,11 @@ fn a_tampered_reference_ledger_is_rejected_on_restore() {
     // Swap the attested write-tier key with no matching admin re-signature.
     let mut forged = ledger.as_ref().clone();
     forged.entries[0].write_tier_pub = signing_key(9, 9).verifying_key();
-    match PersistedAuthority::Reference(Box::new(forged)).restore(writable, &album.held_epochs()) {
+    match PersistedAuthority::Reference(Box::new(forged)).restore(
+        writable,
+        &album.held_epochs(),
+        &any_dsk(),
+    ) {
         Err(AlbumStoreError::LedgerRejected(id)) => assert_eq!(id, writable),
         other => panic!("a forged ledger must be rejected, got {:?}", other.err()),
     }
@@ -299,7 +308,7 @@ fn mls_authority_state_on_a_non_mls_build_is_a_typed_error() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(album_id, &album.held_epochs())
+        .restore(album_id, &album.held_epochs(), &any_dsk())
     {
         Err(AlbumStoreError::MlsUnavailable(id)) => assert_eq!(id, album_id),
         other => panic!(
@@ -349,7 +358,7 @@ fn an_album_key_escrow_round_trips_the_whole_album_under_the_master_key() {
         .authority
         .as_ref()
         .unwrap()
-        .restore(writable, &back.held_epochs())
+        .restore(writable, &back.held_epochs(), &any_dsk())
         .unwrap();
     assert!(authority.admin_chain_verifies());
     assert!(back.escrow_matches(&blob, &master));

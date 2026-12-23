@@ -1,6 +1,6 @@
 //! The one registry of what a hybrid signature can be over (SSoT: [Signature Coverage]).
 //!
-//! A key signs several kinds of object: a device key signs manifests, rosters, leaf bindings,
+//! A key signs several kinds of object: a device key signs manifests, rosters, MLS leaves,
 //! backups and peering hellos. Two kinds that happen to share an encoding would share
 //! signatures too, and different fields are an accident that nothing enforces for the next
 //! kind. So the kind is part of the message. Signing and verifying both take a [`SignedKind`],
@@ -81,8 +81,10 @@ signed_kinds! {
         AlbumRoster = "capsule/album-roster/v1",
         /// A proposal to move an album to another protocol version or suite.
         UpgradeIntent = "capsule/upgrade-intent/v1",
-        /// The binding of an MLS leaf key to a device.
-        LeafBinding = "capsule/mls-leaf-binding/v1",
+        /// A whole MLS leaf node, by the device it names.
+        LeafNode = "capsule/mls-leaf-node/v1",
+        /// A whole MLS KeyPackage, by the device its leaf names.
+        KeyPackage = "capsule/mls-key-package/v1",
         /// An album admin key's attestation of one epoch's write key.
         EpochAttestation = "capsule/epoch-attestation/v1",
         /// The manifest of a backup artifact.

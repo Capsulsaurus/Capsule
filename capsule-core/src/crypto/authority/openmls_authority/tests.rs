@@ -9,8 +9,8 @@
 //! exchange real MLS messages by value (the server-side delivery-service transport is out of
 //! scope for this change).
 
-use openmls::prelude::KeyPackage;
 use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::{KeyPackage, MlsMessageIn};
 
 use super::*;
 use crate::ambient::testing::TestIds;
@@ -114,15 +114,38 @@ impl Device {
     }
 
     fn identity(&self) -> MlsDeviceIdentity {
-        MlsDeviceIdentity::with_dsk(self.user_id, self.device_id, self.dsk.clone()).unwrap()
+        MlsDeviceIdentity::with_dsk(self.user_id, self.device_id, Arc::new(self.dsk.clone()))
+            .unwrap()
     }
 }
 
-/// Convert an outgoing MLS message into an incoming one over the real wire codec (in-process
-/// delivery; the `From<MlsMessageOut>` shortcut is `test-utils`-gated upstream).
-fn to_in(m: MlsMessageOut) -> MlsMessageIn {
-    let bytes = m.to_bytes().expect("serialize MLS message");
-    MlsMessageIn::tls_deserialize_exact(bytes.as_slice()).expect("deserialize MLS message")
+/// A message that crosses the wire between two devices of a test.
+trait Relayed {
+    /// What the receiver takes.
+    type In;
+    fn relay(self) -> Self::In;
+}
+
+impl Relayed for MlsMessageOut {
+    type In = MlsMessageIn;
+
+    fn relay(self) -> MlsMessageIn {
+        let bytes = self.to_bytes().expect("serialize MLS message");
+        MlsMessageIn::tls_deserialize_exact(bytes.as_slice()).expect("deserialize MLS message")
+    }
+}
+
+impl Relayed for SignedHandshake {
+    type In = Self;
+
+    fn relay(self) -> Self {
+        Self::from_bytes(&self.to_bytes().unwrap()).unwrap()
+    }
+}
+
+/// Deliver a message over its real wire form.
+fn to_in<M: Relayed>(m: M) -> M::In {
+    m.relay()
 }
 
 /// Drive an `add_member` + `join_via_welcome` handshake between `admin` and a fresh joiner,
@@ -134,10 +157,10 @@ fn add_and_join(
     policy: HistoryPolicy,
 ) -> OpenMlsAuthority {
     let identity = joiner.identity();
-    let key_package: KeyPackage = identity.key_package().unwrap();
-    let outcome = admin.add_member(key_package, &known()).unwrap();
+    let key_package = identity.key_package().unwrap();
+    let outcome = admin.add_member(&key_package, &known()).unwrap();
     let history: Vec<MlsMessageIn> = outcome.key_delivery.into_iter().map(to_in).collect();
-    OpenMlsAuthority::join_via_welcome(identity, to_in(outcome.welcome), history, policy, &known())
+    OpenMlsAuthority::join_via_welcome(identity, &to_in(outcome.welcome), history, policy, &known())
         .unwrap()
 }
 
@@ -233,7 +256,11 @@ fn hpke_keys_are_derived_as_the_hpke_pq_draft_says() {
 /// capabilities nobody set to whatever the leaf uses, and would then not refuse a wrong leaf.
 #[test]
 fn key_package_leaf_advertises_only_the_pinned_suite() {
-    let key_package = Device::new(0xB1, 0xB2, 3).identity().key_package().unwrap();
+    let published = Device::new(0xB1, 0xB2, 3).identity().key_package().unwrap();
+    let key_package =
+        identity::verify_key_package(&published, &CapsuleMlsProvider::new().unwrap(), &known())
+            .unwrap()
+            .key_package;
     let advertised: Vec<u16> = key_package
         .leaf_node()
         .capabilities()
@@ -386,9 +413,9 @@ fn four_ceremony_round_trip_converges_all_member_views() {
     let carol_dev = Device::new(0x3, 0x33, 3);
     let carol_identity = carol_dev.identity();
     let carol_kp = carol_identity.key_package().unwrap();
-    let add = admin.add_member(carol_kp, &known()).unwrap();
+    let add = admin.add_member(&carol_kp, &known()).unwrap();
     // Existing member Bob applies the commit, then the AMK broadcast.
-    bob.process_commit(to_in(add.commit.clone()), &known())
+    bob.process_commit(&to_in(add.commit.clone()), &known())
         .unwrap();
     for m in &add.key_delivery {
         bob.process_key_delivery(to_in(m.clone())).unwrap();
@@ -396,7 +423,7 @@ fn four_ceremony_round_trip_converges_all_member_views() {
     let history: Vec<MlsMessageIn> = add.key_delivery.into_iter().map(to_in).collect();
     let carol = OpenMlsAuthority::join_via_welcome(
         carol_identity,
-        to_in(add.welcome),
+        &to_in(add.welcome),
         history,
         HistoryPolicy::Full,
         &known(),
@@ -407,14 +434,14 @@ fn four_ceremony_round_trip_converges_all_member_views() {
 
     // Ceremony 3 — scheduled rotation (self-update) by the admin.
     let rot = admin.rotate_epoch().unwrap();
-    bob.process_commit(to_in(rot.commit.clone()), &known())
+    bob.process_commit(&to_in(rot.commit.clone()), &known())
         .unwrap();
     for m in &rot.key_delivery {
         bob.process_key_delivery(to_in(m.clone())).unwrap();
     }
     let mut carol = carol;
     carol
-        .process_commit(to_in(rot.commit.clone()), &known())
+        .process_commit(&to_in(rot.commit.clone()), &known())
         .unwrap();
     for m in &rot.key_delivery {
         carol.process_key_delivery(to_in(m.clone())).unwrap();
@@ -425,7 +452,7 @@ fn four_ceremony_round_trip_converges_all_member_views() {
     // Ceremony 4 — remove Carol; the remaining members re-key and converge.
     let carol_leaf = admin.leaf_index_of_device(carol_dev.device_id).unwrap();
     let rem = admin.remove_member(carol_leaf).unwrap();
-    bob.process_commit(to_in(rem.commit.clone()), &known())
+    bob.process_commit(&to_in(rem.commit.clone()), &known())
         .unwrap();
     for m in &rem.key_delivery {
         bob.process_key_delivery(to_in(m.clone())).unwrap();
@@ -433,7 +460,7 @@ fn four_ceremony_round_trip_converges_all_member_views() {
     assert_eq!(admin.epoch_ceiling(), AmkVersion(5));
     assert_converged(&[&admin, &bob]);
     // Carol is evicted by the removal commit and cannot advance.
-    assert!(carol.process_commit(to_in(rem.commit), &known()).is_err());
+    assert!(carol.process_commit(&to_in(rem.commit), &known()).is_err());
     assert!(!carol.admin_chain_verifies());
 }
 
@@ -629,12 +656,12 @@ fn replaying_a_commit_is_rejected_and_state_is_unchanged() {
     let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
 
     let rot = admin.rotate_epoch().unwrap();
-    bob.process_commit(to_in(rot.commit.clone()), &known())
+    bob.process_commit(&to_in(rot.commit.clone()), &known())
         .unwrap();
     let epoch_after_first = bob.mls_epoch();
 
     // Replaying the same commit is rejected (stale/duplicate epoch), state unchanged.
-    assert!(bob.process_commit(to_in(rot.commit), &known()).is_err());
+    assert!(bob.process_commit(&to_in(rot.commit), &known()).is_err());
     assert_eq!(bob.mls_epoch(), epoch_after_first);
 }
 
@@ -669,7 +696,7 @@ fn own_message_echoed_back_is_an_unexpected_message_and_changes_nothing() {
     // An echoed staged commit is refused on the commit path, before any merge.
     let mls_epoch = admin.mls_epoch();
     let commit = admin.stage_self_update().unwrap();
-    let echoed = admin.process_commit(to_in(commit), &known());
+    let echoed = admin.process_commit(&to_in(commit), &known());
     assert!(
         matches!(
             &echoed,
@@ -728,7 +755,7 @@ fn leaf_binding_is_enforced_against_the_device_directory() {
             ..bob.entry()
         }],
     );
-    let rejected = admin.add_member(kp, &tampered_dir);
+    let rejected = admin.add_member(&kp, &tampered_dir);
     assert!(
         matches!(rejected, Err(OpenMlsAuthorityError::Binding(_))),
         "a leaf not bound to the directory's device DSK must be rejected"
@@ -789,9 +816,9 @@ fn a_member_refuses_a_commit_that_adds_an_unverified_leaf() {
         let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
         let before = (bob.mls_epoch(), bob.epoch_ceiling(), bob.member_count());
         let add = admin
-            .add_member(mallory.identity().key_package().unwrap(), &known())
+            .add_member(&mallory.identity().key_package().unwrap(), &known())
             .unwrap();
-        let refused = bob.process_commit(to_in(add.commit), &directories);
+        let refused = bob.process_commit(&to_in(add.commit), &directories);
         assert!(
             matches!(
                 refused,
@@ -823,11 +850,11 @@ fn a_joiner_refuses_a_welcome_into_a_group_with_an_unverified_leaf() {
         add_and_join(&mut admin, &mallory, HistoryPolicy::Full);
         let bob = bob_dev.identity();
         let add = admin
-            .add_member(bob.key_package().unwrap(), &known())
+            .add_member(&bob.key_package().unwrap(), &known())
             .unwrap();
         let refused = OpenMlsAuthority::join_via_welcome(
             bob,
-            to_in(add.welcome),
+            &to_in(add.welcome),
             Vec::new(),
             HistoryPolicy::Full,
             &directories,
@@ -874,26 +901,26 @@ fn a_leaf_without_a_binding_is_refused_on_both_paths() {
             credential,
         )
         .unwrap();
-    // The admin is dishonest: it adds the leaf without the check `add_member` makes.
-    admin
-        .set_write_tier_aad(&HybridSigningKey::generate())
-        .unwrap();
-    let (commit, welcome, _) = admin
-        .group
-        .add_members(
-            &admin.identity.provider,
-            &admin.identity.mls_signer,
-            &[bundle.key_package().clone()],
-        )
+    // The admin is dishonest: it stages the leaf without the check `add_member` makes.
+    let key_package = bundle.key_package().clone();
+    let messages = admin
+        .stage(CommitPlan {
+            adds: vec![identity::VerifiedKeyPackage {
+                leaf_sig: bare.sign_leaf(key_package.leaf_node()).unwrap(),
+                who: bare.leaf_identity(),
+                key_package,
+            }],
+            ..CommitPlan::default()
+        })
         .unwrap();
 
     assert!(matches!(
-        bob.process_commit(to_in(commit), &known()),
+        bob.process_commit(&to_in(messages.commit), &known()),
         Err(OpenMlsAuthorityError::Binding(_))
     ));
     let joined = OpenMlsAuthority::join_via_welcome(
         bare,
-        to_in(welcome),
+        &to_in(messages.welcome.unwrap()),
         Vec::new(),
         HistoryPolicy::Full,
         &known(),
@@ -918,7 +945,7 @@ fn a_revoked_device_is_not_added() {
         entry.revoked_at = Some("2026-06-01T00:00:00Z".into());
         Some(entry)
     });
-    let refused = admin.add_member(bob.identity().key_package().unwrap(), &revoked);
+    let refused = admin.add_member(&bob.identity().key_package().unwrap(), &revoked);
     assert!(
         matches!(refused.err(), Some(OpenMlsAuthorityError::RevokedDevice(id)) if id == bob.device_id)
     );
@@ -944,7 +971,7 @@ fn concurrent_commits_converge_without_divergence() {
 
     // Delivery service picks the admin's commit as the winner.
     admin.merge_pending().unwrap();
-    bob.discard_pending_and_process(to_in(admin_commit.clone()), &known())
+    bob.discard_pending_and_process(&to_in(admin_commit.clone()), &known())
         .unwrap();
     // Bob rebased: no signing capability for the winner's epoch until its distribution arrives
     // (his own staged epoch — and its minted write-tier key — never existed on the chain).
@@ -990,7 +1017,7 @@ fn removed_member_cannot_obtain_subsequent_amks() {
     );
 
     // Bob is evicted: he can neither process the removal commit nor the post-removal AMK broadcast.
-    assert!(bob.process_commit(to_in(rem.commit), &known()).is_err());
+    assert!(bob.process_commit(&to_in(rem.commit), &known()).is_err());
     for m in rem.key_delivery {
         assert!(bob.process_key_delivery(to_in(m)).is_err());
     }
@@ -1027,7 +1054,7 @@ fn write_tier_signing_requires_explicit_distribution() {
 
     // Admin rotates; Bob processes ONLY the commit (key delivery still in flight).
     let rot = admin.rotate_epoch().unwrap();
-    let new_epoch = bob.process_commit(to_in(rot.commit), &known()).unwrap();
+    let new_epoch = bob.process_commit(&to_in(rot.commit), &known()).unwrap();
     assert_eq!(new_epoch, admin.epoch_ceiling());
 
     // Bob holds full group state for the epoch (he processed the commit and can export its
@@ -1081,7 +1108,7 @@ fn write_tier_distribution_must_match_the_chain_attestation() {
     let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
 
     let rot = admin.rotate_epoch().unwrap();
-    let new_epoch = bob.process_commit(to_in(rot.commit), &known()).unwrap();
+    let new_epoch = bob.process_commit(&to_in(rot.commit), &known()).unwrap();
 
     // A forged distribution for the attested epoch, carrying a different (attacker) key's seed.
     // Sign it as a real group application message from the admin's channel to isolate the
@@ -1120,7 +1147,8 @@ fn export_import_state_round_trips_and_can_continue() {
     let ceiling = admin.epoch_ceiling();
 
     let blob = admin.export_state().unwrap();
-    let mut restored = OpenMlsAuthority::import_state(&blob).unwrap();
+    let mut restored =
+        OpenMlsAuthority::import_state(&blob, Arc::new(admin_dev.dsk.clone())).unwrap();
 
     assert_eq!(restored.album_id(), admin.album_id());
     assert_eq!(restored.epoch_ceiling(), ceiling);
@@ -1228,13 +1256,15 @@ fn upgrade_idempotency_no_second_fork_after_resume() {
     let sm = summary(0x11);
     let tomb = admin.commit_tombstone(&sm).unwrap();
     assert_eq!(tomb.intent_id, intent_id);
-    bob.process_tombstone(to_in(tomb.commit.clone()), &sm, &known())
+    bob.process_tombstone(&to_in(tomb.commit.clone()), &sm, &known())
         .unwrap();
     assert_eq!(admin.is_tombstoned(), Some(intent_id));
     assert_eq!(bob.is_tombstoned(), Some(intent_id));
 
     // Crash after step 4: export/reload the admin. It comes back already tombstoned.
-    let restored = OpenMlsAuthority::import_state(&admin.export_state().unwrap()).unwrap();
+    let restored =
+        OpenMlsAuthority::import_state(&admin.export_state().unwrap(), admin.identity.dsk.clone())
+            .unwrap();
     assert_eq!(restored.is_tombstoned(), Some(intent_id));
     assert!(restored.has_completed_intent(intent_id));
     let mut restored = restored;
@@ -1245,7 +1275,7 @@ fn upgrade_idempotency_no_second_fork_after_resume() {
     ));
     // A duplicate AlbumTombstone re-delivered to bob is rejected at the MLS layer (stale epoch).
     assert!(
-        bob.process_tombstone(to_in(tomb.commit), &sm, &known())
+        bob.process_tombstone(&to_in(tomb.commit), &sm, &known())
             .is_err()
     );
     assert_eq!(bob.epoch_ceiling(), admin.epoch_ceiling());
@@ -1277,7 +1307,7 @@ fn upgrade_aborts_on_divergent_frozen_state() {
 
     // Admin commits over summary A; bob's view diverges (summary B) → hash mismatch → abort.
     let tomb = admin.commit_tombstone(&summary(0xA1)).unwrap();
-    let err = bob.process_tombstone(to_in(tomb.commit), &summary(0xB2), &known());
+    let err = bob.process_tombstone(&to_in(tomb.commit), &summary(0xB2), &known());
     assert!(matches!(
         err,
         Err(OpenMlsAuthorityError::FrozenStateMismatch)
@@ -1329,7 +1359,7 @@ fn upgrade_forks_and_replays_stranded_writes() {
     // Step 4: tombstone (both agree).
     let sm = summary(0x33);
     let tomb = admin.commit_tombstone(&sm).unwrap();
-    bob.process_tombstone(to_in(tomb.commit), &sm, &known())
+    bob.process_tombstone(&to_in(tomb.commit), &sm, &known())
         .unwrap();
 
     // Step 5: fork — a fresh album group at the target version.
@@ -1687,7 +1717,9 @@ fn lost_commit_recovery_is_idempotent_and_converges() {
     let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
 
     // A second, independent view of bob at the same epoch (via persistence round-trip).
-    let mut bob2 = OpenMlsAuthority::import_state(&bob.export_state().unwrap()).unwrap();
+    let mut bob2 =
+        OpenMlsAuthority::import_state(&bob.export_state().unwrap(), bob.identity.dsk.clone())
+            .unwrap();
 
     // Admin commits; the commit is "lost" to both bob views.
     let rot = admin.rotate_epoch().unwrap();
@@ -1710,7 +1742,7 @@ fn lost_commit_recovery_is_idempotent_and_converges() {
     }
     // Idempotency: re-delivering the same commit that already landed is rejected, epoch unchanged.
     let epoch = bob.mls_epoch();
-    assert!(bob.process_commit(to_in(rot.commit), &known()).is_err());
+    assert!(bob.process_commit(&to_in(rot.commit), &known()).is_err());
     assert_eq!(
         bob.mls_epoch(),
         epoch,
@@ -1761,7 +1793,7 @@ fn concurrent_rotation_serializes_and_loser_replays() {
     let admin_commit = admin.stage_self_update().unwrap();
     let _bob_commit = bob.stage_self_update().unwrap();
     admin.merge_pending().unwrap();
-    bob.discard_pending_and_process(to_in(admin_commit.clone()), &known())
+    bob.discard_pending_and_process(&to_in(admin_commit.clone()), &known())
         .unwrap();
 
     // Deliver the winner's key material so bob's ledger is complete for the converged epoch.
@@ -1803,7 +1835,8 @@ fn rekey_group_makes_precompromise_keys_useless() {
     let outcome = admin
         .rekey_group(TestIds::new(142).ids(), RekeyReason::SuspectedCompromise)
         .unwrap();
-    bob.process_commit(to_in(outcome.commit), &known()).unwrap();
+    bob.process_commit(&to_in(outcome.commit), &known())
+        .unwrap();
     for m in outcome.key_delivery {
         bob.process_key_delivery(to_in(m)).unwrap();
     }
@@ -1843,7 +1876,9 @@ fn rekey_atomicity_resumes_after_a_mid_ceremony_crash() {
     assert!(admin.rekey_in_progress());
 
     // Crash + restart: the resume state is durable.
-    let mut restored = OpenMlsAuthority::import_state(&admin.export_state().unwrap()).unwrap();
+    let mut restored =
+        OpenMlsAuthority::import_state(&admin.export_state().unwrap(), admin.identity.dsk.clone())
+            .unwrap();
     assert!(restored.rekey_in_progress());
     assert_eq!(restored.mls_epoch(), epoch_after_commit);
 
@@ -1883,9 +1918,9 @@ fn e2e_case_8_album_upgrade_ceremony() {
     // Add Carol; existing member Bob processes the commit + deliveries.
     let carol_identity = carol_dev.identity();
     let add = admin
-        .add_member(carol_identity.key_package().unwrap(), &known())
+        .add_member(&carol_identity.key_package().unwrap(), &known())
         .unwrap();
-    bob.process_commit(to_in(add.commit.clone()), &known())
+    bob.process_commit(&to_in(add.commit.clone()), &known())
         .unwrap();
     for m in &add.key_delivery {
         bob.process_key_delivery(to_in(m.clone())).unwrap();
@@ -1893,7 +1928,7 @@ fn e2e_case_8_album_upgrade_ceremony() {
     let history: Vec<MlsMessageIn> = add.key_delivery.into_iter().map(to_in).collect();
     let mut carol = OpenMlsAuthority::join_via_welcome(
         carol_identity,
-        to_in(add.welcome),
+        &to_in(add.welcome),
         history,
         HistoryPolicy::Full,
         &known(),
@@ -1933,16 +1968,18 @@ fn e2e_case_8_album_upgrade_ceremony() {
     // Inject a crash on Bob right after the tombstone commit is broadcast but before he processes
     // it: he exports, reloads, and resumes processing the tombstone — the ceremony is resumable.
     let tomb_bytes = tomb.commit.to_bytes().unwrap();
-    let mut bob = OpenMlsAuthority::import_state(&bob.export_state().unwrap()).unwrap();
+    let mut bob =
+        OpenMlsAuthority::import_state(&bob.export_state().unwrap(), bob.identity.dsk.clone())
+            .unwrap();
     bob.process_tombstone(
-        MlsMessageIn::tls_deserialize_exact(tomb_bytes.as_slice()).unwrap(),
+        &SignedHandshake::from_bytes(&tomb_bytes).unwrap(),
         &sm,
         &known(),
     )
     .unwrap();
     carol
         .process_tombstone(
-            MlsMessageIn::tls_deserialize_exact(tomb_bytes.as_slice()).unwrap(),
+            &SignedHandshake::from_bytes(&tomb_bytes).unwrap(),
             &sm,
             &known(),
         )
@@ -2001,18 +2038,18 @@ fn add_and_join_relaying(
     policy: HistoryPolicy,
 ) -> OpenMlsAuthority {
     let identity = joiner.identity();
-    let key_package: KeyPackage = identity.key_package().unwrap();
-    let outcome = admin.add_member(key_package, &known()).unwrap();
+    let key_package = identity.key_package().unwrap();
+    let outcome = admin.add_member(&key_package, &known()).unwrap();
     for other in others.iter_mut() {
         other
-            .process_commit(to_in(outcome.commit.clone()), &known())
+            .process_commit(&to_in(outcome.commit.clone()), &known())
             .unwrap();
         for m in &outcome.key_delivery {
             other.process_key_delivery(to_in(m.clone())).unwrap();
         }
     }
     let history: Vec<MlsMessageIn> = outcome.key_delivery.into_iter().map(to_in).collect();
-    OpenMlsAuthority::join_via_welcome(identity, to_in(outcome.welcome), history, policy, &known())
+    OpenMlsAuthority::join_via_welcome(identity, &to_in(outcome.welcome), history, policy, &known())
         .unwrap()
 }
 
@@ -2089,7 +2126,7 @@ fn per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tie
     let mut bob_b = bob_b;
     for bob in [&mut bob_a, &mut bob_b] {
         assert!(
-            bob.process_commit(to_in(removal.commit.clone()), &known())
+            bob.process_commit(&to_in(removal.commit.clone()), &known())
                 .is_err(),
             "a removed device is evicted and cannot advance past its removal epoch"
         );
@@ -2182,7 +2219,7 @@ fn after_a_block_only_the_rotated_write_tier_authorizes_new_writes() {
     let outcome = admin.block_user(bob_dev.user_id).unwrap();
     let removal = outcome.removal.unwrap();
     carol
-        .process_commit(to_in(removal.commit.clone()), &known())
+        .process_commit(&to_in(removal.commit.clone()), &known())
         .unwrap();
     for m in &removal.key_delivery {
         carol.process_key_delivery(to_in(m.clone())).unwrap();

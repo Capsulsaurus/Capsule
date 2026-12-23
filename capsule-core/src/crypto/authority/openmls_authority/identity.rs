@@ -1,202 +1,177 @@
-//! A device's MLS participation identity, and the **hybrid identity binding** that ties an MLS
+//! A device's MLS participation identity, and the **hybrid leaf signatures** that tie an MLS
 //! LeafNode to Capsule's device identity layer.
 //!
 //! SSoT: [Cryptography — MLS](https://docs/design/cryptography/mls/) (leaf/identity binding) and
 //! [Devices — Device Directory](https://docs/design/cryptography/devices/#device-directory).
 //!
-//! MLS binds LeafNode signatures to **Ed25519** in the X-Wing suite, so the post-quantum ML-DSA
-//! half of Capsule's [hybrid signature scheme](https://docs/design/cryptography/primitives/#signature-scheme)
-//! lives at the **identity layer**: a device's identity key (its DSK, published in the signed
-//! [device directory](crate::crypto::keys::DeviceDirectory)) signs the device's MLS Ed25519 leaf
-//! key with **both** Ed25519 and ML-DSA. Peers verify both halves before accepting the leaf into a
-//! group — so a leaf whose Ed25519 key is not covered by a valid hybrid identity signature is
-//! rejected, preserving PQ authentication end-to-end while MLS itself stays pure Ed25519.
+//! The X-Wing suite signs leaves and KeyPackages with **Ed25519** alone, so the post-quantum half
+//! of Capsule's [hybrid signature scheme](https://docs/design/cryptography/primitives/#signature-scheme)
+//! lives at the **identity layer**: a device's DSK, published in the signed
+//! [device directory](crate::crypto::keys::DeviceDirectory), signs the *whole encoded* LeafNode and
+//! the *whole encoded* KeyPackage, encryption and init keys included. Signing the leaf's signature
+//! key alone would not do: whoever breaks Ed25519 could reuse a genuine binding beside encryption
+//! keys of their own and be sent the album's next secrets.
 //!
-//! The binding rides the LeafNode's `BasicCredential` identity bytes as a canonical-CBOR
-//! [`LeafBinding`]; [`verify_leaf_binding`] is the gate every membership ceremony runs before
-//! admitting a KeyPackage or trusting a joiner.
+//! A leaf's keys are drawn inside OpenMLS while it builds a commit, so the hybrid signature cannot
+//! be part of the leaf. It travels beside the MLS message, in a [`SignedHandshake`] or a
+//! [`SignedKeyPackage`], keyed by the hash of the leaf it covers, and [`verify_leaf`] is the gate
+//! every ceremony runs before a leaf enters the group.
 
-use std::collections::BTreeMap;
+use std::sync::Arc;
 
-use ciborium::Value;
+use openmls::prelude::tls_codec::{Deserialize as _, Serialize as _};
 use openmls::prelude::{
     BasicCredential, Credential, CredentialType, CredentialWithKey, KeyPackage, KeyPackageBundle,
-    LeafNode,
+    KeyPackageIn, LeafNode, ProtocolVersion,
 };
 use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::OpenMlsProvider as _;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::messages::{LeafSignatures, SignedKeyPackage};
 use super::provider::CapsuleMlsProvider;
 use super::{OpenMlsAuthorityError, PINNED_CIPHERSUITE, pinned_capabilities};
-use crate::cbor::OpenMap;
+use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::{
-    DeviceDirectory, HybridSignature, HybridSigningKey, VerifiedDirectories,
+    DeviceDirectory, HybridSignature, HybridSigningKey, Signer, VerifiedDirectories,
 };
 use crate::crypto::signed_kind::SignedKind;
 
-/// The signed core of a [`LeafBinding`] — the bytes the device DSK's hybrid signature covers.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct LeafBindingCore {
-    /// The account the device belongs to (must equal the device directory's `user_id`).
+/// The device a leaf says it is: the identity bytes of the leaf's `BasicCredential`, in canonical
+/// CBOR. It is inside the leaf, so the leaf's signatures cover it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct LeafIdentity {
+    /// The account the device belongs to.
     pub user_id: Uuid,
-    /// The device whose DSK signs this binding (looked up in the directory).
+    /// The device whose DSK signs the leaf.
     pub device_id: Uuid,
-    /// The device's MLS **Ed25519** leaf signature public key, as bound into the group.
-    #[serde(with = "serde_bytes")]
-    pub mls_signature_key: Vec<u8>,
-    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
-    /// over. Empty (and so wire-absent) on everything this build writes.
-    #[serde(flatten)]
-    pub unknown: BTreeMap<String, Value>,
 }
 
-// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
-impl Eq for LeafBindingCore {}
+impl LeafIdentity {
+    /// The credential that names this device.
+    fn to_credential(self) -> Result<Credential, OpenMlsAuthorityError> {
+        let bytes = crate::cbor::to_canonical_vec(&self)
+            .map_err(|e| OpenMlsAuthorityError::Binding(format!("encode: {e}")))?;
+        Ok(BasicCredential::new(bytes).into())
+    }
 
-impl<'de> Deserialize<'de> for LeafBindingCore {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        let mut m = OpenMap::deserialize("leaf binding core", d)?;
-        Ok(Self {
-            user_id: m.take("user_id")?,
-            device_id: m.take("device_id")?,
-            mls_signature_key: m
-                .take::<serde_bytes::ByteBuf, _>("mls_signature_key")?
-                .into_vec(),
-            unknown: m.into_unknown(),
-        })
+    /// The device `credential` names. Nothing is verified here.
+    pub(super) fn of(credential: &Credential) -> Result<Self, OpenMlsAuthorityError> {
+        if credential.credential_type() != CredentialType::Basic {
+            return Err(OpenMlsAuthorityError::Binding(
+                "leaf credential does not name a Capsule device".into(),
+            ));
+        }
+        crate::cbor::from_slice(credential.serialized_content())
+            .map_err(|e| OpenMlsAuthorityError::Binding(format!("credential: {e}")))
     }
 }
 
-impl LeafBindingCore {
-    fn signing_bytes(&self) -> Result<Vec<u8>, OpenMlsAuthorityError> {
-        crate::cbor::to_canonical_vec(self)
-            .map_err(|e| OpenMlsAuthorityError::Binding(format!("encode: {e}")))
-    }
+/// The bytes a device signs for a leaf: its whole TLS encoding, Ed25519 signature included.
+fn leaf_bytes(leaf: &LeafNode) -> Result<Vec<u8>, OpenMlsAuthorityError> {
+    leaf.tls_serialize_detached()
+        .map_err(|e| OpenMlsAuthorityError::Binding(format!("encode leaf: {e}")))
 }
 
-/// The hybrid identity binding carried in an MLS LeafNode's `BasicCredential`: the device's DSK
-/// (Ed25519 + ML-DSA) signature over its MLS Ed25519 leaf key. This is what makes a Capsule leaf
-/// post-quantum-authenticated even though MLS signs leaves with Ed25519 alone.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct LeafBinding {
-    /// The bound facts.
-    pub core: LeafBindingCore,
-    /// The device DSK's hybrid signature over [`LeafBindingCore::signing_bytes`].
-    pub identity_sig: HybridSignature,
+/// The name a leaf's signature travels under: the hash of the bytes it covers.
+pub(super) fn leaf_hash(leaf: &LeafNode) -> Result<Hash32, OpenMlsAuthorityError> {
+    leaf_bytes(leaf).map(|bytes| hash::hash_bytes(&bytes))
 }
 
-impl LeafBinding {
-    /// Build a binding: sign `(user_id, device_id, mls_signature_key)` with the device DSK.
-    fn create(
-        user_id: Uuid,
-        device_id: Uuid,
-        mls_signature_key: Vec<u8>,
-        dsk: &HybridSigningKey,
-    ) -> Result<Self, OpenMlsAuthorityError> {
-        let core = LeafBindingCore {
-            user_id,
-            device_id,
-            mls_signature_key,
-            unknown: Default::default(),
-        };
-        let identity_sig = dsk.sign(SignedKind::LeafBinding, &core.signing_bytes()?);
-        Ok(Self { core, identity_sig })
+/// Verify the hybrid signature of the device `who` names over `signed`, under its account's entry
+/// in `directories`. Refused, each as its own error where the caller can act on it: an account with
+/// no directory in the set, a device the directory does not list or marks revoked, and a signature
+/// of which either half fails.
+fn verify_device_signature(
+    who: LeafIdentity,
+    kind: SignedKind,
+    signed: &[u8],
+    signature: &HybridSignature,
+    directories: &VerifiedDirectories,
+) -> Result<(), OpenMlsAuthorityError> {
+    let directory = directories
+        .get(&who.user_id)
+        .ok_or(OpenMlsAuthorityError::NoDirectory(who.user_id))?;
+    let entry = directory.device(&who.device_id).ok_or_else(|| {
+        OpenMlsAuthorityError::Binding(format!(
+            "device {} is not in its account's directory",
+            who.device_id
+        ))
+    })?;
+    if entry.revoked_at.is_some() {
+        return Err(OpenMlsAuthorityError::RevokedDevice(who.device_id));
     }
-
-    /// Canonical-CBOR encoding — the bytes placed in the LeafNode's `BasicCredential` identity.
-    fn to_credential_bytes(&self) -> Result<Vec<u8>, OpenMlsAuthorityError> {
-        crate::cbor::to_canonical_vec(self)
-            .map_err(|e| OpenMlsAuthorityError::Binding(format!("encode: {e}")))
+    if !entry.dsk_public.verify(kind, signed, signature) {
+        return Err(OpenMlsAuthorityError::Binding(format!(
+            "the hybrid signature of device {} does not verify",
+            who.device_id
+        )));
     }
-
-    pub(super) fn from_credential_bytes(bytes: &[u8]) -> Result<Self, OpenMlsAuthorityError> {
-        crate::cbor::from_slice(bytes)
-            .map_err(|e| OpenMlsAuthorityError::Binding(format!("decode: {e}")))
-    }
+    Ok(())
 }
 
-/// Verify one leaf against the directories the caller verified: its account's directory is in the
-/// set, and [`verify_leaf_binding`] accepts it.
+/// Verify one leaf: the device its credential names signed exactly this leaf, both halves, and is
+/// listed and not revoked in `directories`. Returns the device.
 pub(super) fn verify_leaf(
     leaf: &LeafNode,
+    signatures: &LeafSignatures,
     directories: &VerifiedDirectories,
-) -> Result<(Uuid, Uuid), OpenMlsAuthorityError> {
-    let user_id = LeafBinding::from_credential_bytes(leaf.credential().serialized_content())?
-        .core
-        .user_id;
-    let directory = directories
-        .get(&user_id)
-        .ok_or(OpenMlsAuthorityError::NoDirectory(user_id))?;
-    verify_leaf_binding(
-        leaf.credential(),
-        leaf.signature_key().as_slice(),
-        directory,
-    )
+) -> Result<LeafIdentity, OpenMlsAuthorityError> {
+    let who = LeafIdentity::of(leaf.credential())?;
+    let bytes = leaf_bytes(leaf)?;
+    let signature = signatures.get(&hash::hash_bytes(&bytes)).ok_or_else(|| {
+        OpenMlsAuthorityError::Binding(format!(
+            "the leaf of device {} came with no hybrid signature",
+            who.device_id
+        ))
+    })?;
+    verify_device_signature(who, SignedKind::LeafNode, &bytes, signature, directories)?;
+    Ok(who)
 }
 
-/// Verify a LeafNode's hybrid identity binding against a user's device directory.
-///
-/// Returns the bound `(user_id, device_id)` on success, or a [`OpenMlsAuthorityError::Binding`] if
-/// **any** of the following fails — every one is a leaf that must not be admitted to the group:
-/// 1. the credential is not a Capsule `BasicCredential` binding;
-/// 2. the bound MLS key is not the LeafNode's actual signature key (transplant / substitution);
-/// 3. the directory speaks for a different user than the binding claims;
-/// 4. the claimed device is not in the directory;
-/// 5. the directory marks the device revoked;
-/// 6. the device DSK's **hybrid** signature (Ed25519 **and** ML-DSA — both halves) does not verify.
-///
-/// `leaf_signature_key` is the LeafNode's own signature public key
-/// (`key_package.leaf_node().signature_key().as_slice()`).
-pub(crate) fn verify_leaf_binding(
-    credential: &Credential,
-    leaf_signature_key: &[u8],
-    directory: &DeviceDirectory,
-) -> Result<(Uuid, Uuid), OpenMlsAuthorityError> {
-    if credential.credential_type() != CredentialType::Basic {
-        return Err(OpenMlsAuthorityError::Binding(
-            "leaf credential is not a Capsule basic-credential binding".into(),
-        ));
-    }
-    let binding = LeafBinding::from_credential_bytes(credential.serialized_content())?;
+/// A KeyPackage whose hybrid and MLS signatures both verified, ready to be added.
+#[derive(Debug, Clone)]
+pub(super) struct VerifiedKeyPackage {
+    pub key_package: KeyPackage,
+    pub who: LeafIdentity,
+    pub leaf_sig: (Hash32, HybridSignature),
+}
 
-    // The binding must cover *this* leaf's key, not some other key transplanted in.
-    if binding.core.mls_signature_key != leaf_signature_key {
-        return Err(OpenMlsAuthorityError::Binding(
-            "leaf signature key is not the key covered by the identity binding".into(),
-        ));
-    }
-    if directory.core.user_id != binding.core.user_id {
-        return Err(OpenMlsAuthorityError::Binding(
-            "binding user_id does not match the device directory".into(),
-        ));
-    }
-    let Some(entry) = directory.device(&binding.core.device_id) else {
-        return Err(OpenMlsAuthorityError::Binding(
-            "binding device_id is not present in the device directory".into(),
-        ));
-    };
-    if entry.revoked_at.is_some() {
-        return Err(OpenMlsAuthorityError::RevokedDevice(binding.core.device_id));
-    }
-    // The load-bearing check: the device DSK's hybrid signature (both Ed25519 and ML-DSA halves,
-    // enforced inside `HybridVerifyingKey::verify`) must cover the MLS leaf key.
-    if !entry.dsk_public.verify(
-        SignedKind::LeafBinding,
-        &binding.core.signing_bytes()?,
-        &binding.identity_sig,
-    ) {
-        return Err(OpenMlsAuthorityError::Binding(
-            "device DSK hybrid signature over the MLS leaf key did not verify".into(),
-        ));
-    }
-    Ok((binding.core.user_id, binding.core.device_id))
+/// Verify a published KeyPackage. The hybrid signature over the whole package is checked first, so
+/// no key in it is used before a listed device has vouched for all of them.
+pub(super) fn verify_key_package(
+    published: &SignedKeyPackage,
+    provider: &CapsuleMlsProvider,
+    directories: &VerifiedDirectories,
+) -> Result<VerifiedKeyPackage, OpenMlsAuthorityError> {
+    let unverified = KeyPackageIn::tls_deserialize_exact(published.key_package.as_slice())
+        .map_err(|e| OpenMlsAuthorityError::KeyPackage(format!("decode: {e}")))?;
+    let who = LeafIdentity::of(&unverified.unverified_credential().credential)?;
+    verify_device_signature(
+        who,
+        SignedKind::KeyPackage,
+        &published.key_package,
+        &published.package_sig,
+        directories,
+    )?;
+    let key_package = unverified
+        .validate(provider.crypto(), ProtocolVersion::Mls10)
+        .map_err(|e| OpenMlsAuthorityError::KeyPackage(format!("validate: {e:?}")))?;
+    let leaf_hash = leaf_hash(key_package.leaf_node())?;
+    let signatures = LeafSignatures::from([(leaf_hash, published.leaf_sig.clone())]);
+    verify_leaf(key_package.leaf_node(), &signatures, directories)?;
+    Ok(VerifiedKeyPackage {
+        key_package,
+        who,
+        leaf_sig: (leaf_hash, published.leaf_sig.clone()),
+    })
 }
 
 /// One device's MLS participation identity: the owned OpenMLS provider (`CapsuleMlsProvider`)
 /// (crypto + rand + serializable storage), the device's **MLS Ed25519 leaf signer**, and the
-/// device's **hybrid DSK identity key** used to attest the leaf binding.
+/// device's **DSK**, which signs every leaf and KeyPackage this device makes.
 ///
 /// This is the unit that founds an album ([`OpenMlsAuthority::create_album`](super::OpenMlsAuthority::create_album))
 /// or joins one ([`OpenMlsAuthority::join_via_welcome`](super::OpenMlsAuthority::join_via_welcome));
@@ -204,8 +179,9 @@ pub(crate) fn verify_leaf_binding(
 pub struct MlsDeviceIdentity {
     pub(super) user_id: Uuid,
     pub(super) device_id: Uuid,
-    /// The device identity key (published in the device directory); attests the MLS leaf binding.
-    pub(super) dsk: HybridSigningKey,
+    /// The device signing key, published in the device directory. A handle and never the key's
+    /// bytes, since a hardware element will not give them up.
+    pub(super) dsk: Arc<dyn Signer>,
     /// The MLS Ed25519 leaf signature keypair that authors this device's commits.
     pub(super) mls_signer: SignatureKeyPair,
     /// The owned crypto/rand/storage provider (its storage is the durable group state).
@@ -215,7 +191,7 @@ pub struct MlsDeviceIdentity {
 impl MlsDeviceIdentity {
     /// Create a device identity with a freshly-generated DSK (software Ed25519 + ML-DSA-65).
     pub fn generate(user_id: Uuid, device_id: Uuid) -> Result<Self, OpenMlsAuthorityError> {
-        Self::with_dsk(user_id, device_id, HybridSigningKey::generate())
+        Self::with_dsk(user_id, device_id, Arc::new(HybridSigningKey::generate()))
     }
 
     /// Create a device identity around a caller-supplied DSK — the device identity key that is (or
@@ -224,7 +200,7 @@ impl MlsDeviceIdentity {
     pub fn with_dsk(
         user_id: Uuid,
         device_id: Uuid,
-        dsk: HybridSigningKey,
+        dsk: Arc<dyn Signer>,
     ) -> Result<Self, OpenMlsAuthorityError> {
         let provider = CapsuleMlsProvider::new()?;
         let mls_signer = SignatureKeyPair::new(PINNED_CIPHERSUITE.signature_algorithm())
@@ -255,30 +231,65 @@ impl MlsDeviceIdentity {
             .map_err(|e| OpenMlsAuthorityError::Signature(format!("store: {e:?}")))
     }
 
-    /// The MLS [`CredentialWithKey`] for this device — a `BasicCredential` carrying the hybrid
-    /// [`LeafBinding`] over this device's MLS Ed25519 leaf key.
+    /// The MLS [`CredentialWithKey`] for this device: the credential that names it, with its MLS
+    /// Ed25519 leaf key.
     pub(super) fn credential_with_key(&self) -> Result<CredentialWithKey, OpenMlsAuthorityError> {
-        let mls_pub = self.mls_signer.to_public_vec();
-        let binding =
-            LeafBinding::create(self.user_id, self.device_id, mls_pub.clone(), &self.dsk)?;
-        let credential = BasicCredential::new(binding.to_credential_bytes()?);
         Ok(CredentialWithKey {
-            credential: credential.into(),
-            signature_key: mls_pub.into(),
+            credential: self.leaf_identity().to_credential()?,
+            signature_key: self.mls_signer.to_public_vec().into(),
         })
     }
 
-    /// Publish a [`KeyPackage`] for this device so an admin can add it to an album. The bundle
-    /// (with its private init/encryption keys) is stored in the provider for later Welcome
-    /// processing; the returned public [`KeyPackage`] is what the admin consumes.
-    pub fn key_package(&self) -> Result<KeyPackage, OpenMlsAuthorityError> {
+    /// What this device's leaves name.
+    pub(super) fn leaf_identity(&self) -> LeafIdentity {
+        LeafIdentity {
+            user_id: self.user_id,
+            device_id: self.device_id,
+        }
+    }
+
+    /// Sign `signed` with the DSK, as an object of `kind`.
+    pub(super) fn sign(
+        &self,
+        kind: SignedKind,
+        signed: &[u8],
+    ) -> Result<HybridSignature, OpenMlsAuthorityError> {
+        self.dsk
+            .sign(kind, signed)
+            .map_err(|e| OpenMlsAuthorityError::Signature(format!("device key: {e}")))
+    }
+
+    /// Sign one of this device's own leaves, whole.
+    pub(super) fn sign_leaf(
+        &self,
+        leaf: &LeafNode,
+    ) -> Result<(Hash32, HybridSignature), OpenMlsAuthorityError> {
+        let bytes = leaf_bytes(leaf)?;
+        let signature = self.sign(SignedKind::LeafNode, &bytes)?;
+        Ok((hash::hash_bytes(&bytes), signature))
+    }
+
+    /// Make a fresh [`SignedKeyPackage`] for this device so an admin can add it to an album. The
+    /// bundle (with its private init/encryption keys) is stored in the provider for later Welcome
+    /// processing; what is returned is public and is what the admin consumes.
+    pub fn key_package(&self) -> Result<SignedKeyPackage, OpenMlsAuthorityError> {
         self.store_signer()?;
         let cwk = self.credential_with_key()?;
         let bundle: KeyPackageBundle = KeyPackage::builder()
             .leaf_node_capabilities(pinned_capabilities())
             .build(PINNED_CIPHERSUITE, &self.provider, &self.mls_signer, cwk)
             .map_err(|e| OpenMlsAuthorityError::KeyPackage(format!("{e:?}")))?;
-        Ok(bundle.key_package().clone())
+        let key_package = bundle
+            .key_package()
+            .tls_serialize_detached()
+            .map_err(|e| OpenMlsAuthorityError::KeyPackage(format!("encode: {e}")))?;
+        let (_, leaf_sig) = self.sign_leaf(bundle.key_package().leaf_node())?;
+        let package_sig = self.sign(SignedKind::KeyPackage, &key_package)?;
+        Ok(SignedKeyPackage {
+            key_package,
+            leaf_sig,
+            package_sig,
+        })
     }
 
     /// This device's [`DeviceEntry`] (its DSK public half) for inclusion in a directory.
@@ -294,7 +305,7 @@ impl MlsDeviceIdentity {
     }
 
     /// A single-device [`DeviceDirectory`] for this device, signed by the user IK `ik` — the trust
-    /// anchor `verify_leaf_binding` (and `verify_asset`) resolve the device's DSK through.
+    /// anchor `verify_leaf` (and `verify_asset`) resolve the device's DSK through.
     pub fn signed_directory(
         &self,
         ik: &HybridSigningKey,

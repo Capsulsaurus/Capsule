@@ -21,17 +21,17 @@
 //! [`ServerChainView`] — the classification (behind / ahead / forked) that the real delivery
 //! service would compute by comparing commit hashes against its persisted chain.
 
-use openmls::group::CommitMessageBundle;
-use openmls::prelude::tls_codec::Deserialize as _;
-use openmls::prelude::{LeafNodeParameters, MlsMessageIn, MlsMessageOut};
+use openmls::prelude::MlsMessageOut;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::super::AlbumAuthority;
-use super::{OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest};
+use super::commit::CommitPlan;
+use super::messages::SignedHandshake;
+use super::{OpenMlsAuthority, OpenMlsAuthorityError, Result};
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
-use crate::crypto::keys::{HybridSigningKey, VerifiedDirectories};
+use crate::crypto::keys::VerifiedDirectories;
 
 /// The content hash of an MLS commit message — its identity on the server-authoritative chain.
 /// Suite-fixed SHA-256 over the commit's wire bytes; two applications of the same commit share a
@@ -120,7 +120,7 @@ pub struct RekeyOutcome {
     /// Why the re-key was triggered.
     pub reason: RekeyReason,
     /// The re-key commit (phase 1), for delivery to the other members.
-    pub commit: MlsMessageOut,
+    pub commit: SignedHandshake,
     /// The fresh epoch's [`AlbumKeyDistribution`](super::AlbumKeyDistribution) (all members) and
     /// [`WriteTierDistribution`](super::WriteTierDistribution) (writers) — phase 2.
     pub key_delivery: Vec<MlsMessageOut>,
@@ -222,13 +222,12 @@ impl OpenMlsAuthority {
                 let mut applied = Vec::with_capacity(missed_commits.len());
                 for bytes in missed_commits {
                     let commit_hash = CommitHash(hash::hash_bytes(&bytes));
-                    let message =
-                        MlsMessageIn::tls_deserialize_exact(bytes.as_slice()).map_err(|e| {
-                            OpenMlsAuthorityError::Resilience(format!(
-                                "missed commit failed to deserialize: {e:?}"
-                            ))
-                        })?;
-                    match self.process_commit(message, directories) {
+                    let message = SignedHandshake::from_bytes(&bytes).map_err(|e| {
+                        OpenMlsAuthorityError::Resilience(format!(
+                            "missed commit failed to deserialize: {e}"
+                        ))
+                    })?;
+                    match self.process_commit(&message, directories) {
                         Ok(_) => applied.push(commit_hash),
                         // The caller's to fetch, and no fault of the chain.
                         Err(e @ OpenMlsAuthorityError::NoDirectory(_)) => return Err(e),
@@ -295,24 +294,11 @@ impl OpenMlsAuthority {
         &mut self,
         ids: IdSource<'_>,
         reason: RekeyReason,
-    ) -> Result<(Uuid, MlsMessageOut)> {
+    ) -> Result<(Uuid, SignedHandshake)> {
         self.ensure_not_tombstoned()?;
         let intent_id = ids.uuid_v7();
-        let minted = HybridSigningKey::generate();
-        self.set_write_tier_aad(&minted)?;
-        let commit = self
-            .group
-            .self_update(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                LeafNodeParameters::default(),
-            )
-            .map(CommitMessageBundle::into_commit)
-            .map_err(|e| OpenMlsAuthorityError::Resilience(format!("re-key commit: {e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::Resilience(format!("re-key merge: {e:?}")))?;
-        self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)?;
+        let commit = self.stage(CommitPlan::default())?.commit;
+        self.merge_staged()?;
         self.rekey_pending = Some(RekeyState { intent_id, reason });
         tracing::info!(album_id = %self.album_id, %intent_id, epoch = self.ceiling, "re-key phase 1 committed (fresh AMK + write-tier)");
         Ok((intent_id, commit))

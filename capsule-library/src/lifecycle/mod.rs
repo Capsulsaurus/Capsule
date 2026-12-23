@@ -59,6 +59,7 @@ mod upload;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
@@ -526,7 +527,7 @@ pub struct Workspace {
     /// by default; a [hardware-backed signer](capsule_core::crypto::keys::HardwareBackedSigner) when
     /// the device key lives in a secure element. The account's own software DSK is retained
     /// (sealed) but unused for signing when a hardware signer is supplied.
-    device_signer: Box<dyn Signer>,
+    device_signer: Arc<dyn Signer>,
     directory: DeviceDirectory,
     /// The `client_version` / `generated_by_client` this workspace stamps on every manifest and
     /// derivative it authors. Defaults to the bare-core

@@ -560,7 +560,11 @@ impl Workspace {
                 &mut refused.admin_seed,
             );
             if let Some(persisted_authority) = &persisted.authority {
-                match persisted_authority.restore(album_id, &persisted.held_epochs()) {
+                match persisted_authority.restore(
+                    album_id,
+                    &persisted.held_epochs(),
+                    &self.device_signer,
+                ) {
                     Ok(authority) => {
                         authorities.insert(album_id, authority);
                     }

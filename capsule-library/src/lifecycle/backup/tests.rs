@@ -14,6 +14,11 @@ use tempfile::TempDir;
 use super::*;
 use crate::lifecycle::{FAST_PARAMS, fast_workspace};
 
+/// The device key a ledger authority ignores.
+fn any_dsk() -> Arc<dyn Signer> {
+    Arc::new(HybridSigningKey::from_seed_bytes(&[1; 32], &[1; 32]))
+}
+
 /// #468: a backup restored on a new device of the same account carries the album's public
 /// authority, so the restored asset **verifies** — and still cannot be written, and the
 /// authority survives a reopen (it is persisted and re-verified on load, not session state).
@@ -582,6 +587,7 @@ fn an_adopted_drop_round_trips_through_backup() {
 fn a_held_tampered_authority_does_not_block_key_recovery() {
     let album = Uuid::from_u128(0xA1);
     let admin = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let dsk = any_dsk();
     let write_tier = HybridSigningKey::from_seed_bytes(&[3; 32], &[4; 32]);
     let mut tampered = ReferenceAuthority::new(album, admin.verifying_key())
         .with_epoch(&admin, AmkVersion(1), &write_tier.verifying_key(), true)
@@ -593,7 +599,7 @@ fn a_held_tampered_authority_does_not_block_key_recovery() {
             .with_epoch(&admin, AmkVersion(1), &write_tier.verifying_key(), true)
             .to_ledger(),
     ));
-    assert!(tampered.restore(album, &BTreeSet::from([1])).is_err());
+    assert!(tampered.restore(album, &BTreeSet::from([1]), &dsk).is_err());
 
     // Held and tampered: the import proceeds and adds the missing epoch.
     let mut store = AlbumStore::new();
@@ -609,6 +615,7 @@ fn a_held_tampered_authority_does_not_block_key_recovery() {
         "Trip",
         vec![(album, 1, [1; 32]), (album, 2, [2; 32])],
         Some(valid),
+        &dsk,
     )
     .unwrap();
     assert_eq!((added, adopted), (1, false));
@@ -624,7 +631,7 @@ fn a_held_tampered_authority_does_not_block_key_recovery() {
     // Adopted and tampered: refused.
     let mut store = AlbumStore::new();
     assert!(matches!(
-        merge_album(&mut store, album, "Trip", vec![(album, 1, [1; 32])], Some(tampered)),
+        merge_album(&mut store, album, "Trip", vec![(album, 1, [1; 32])], Some(tampered), &dsk),
         Err(LifecycleError::AlbumStore(AlbumStoreError::LedgerRejected(id))) if id == album
     ));
 }
@@ -1477,7 +1484,7 @@ fn hold_only(ws: &mut Workspace, album: Uuid, epochs: &[u32]) {
     let store = ws.album_store_snapshot().unwrap();
     let persisted = store.get(&album).unwrap().authority.as_ref().unwrap();
     let authority = persisted
-        .restore(album, &epochs.iter().copied().collect())
+        .restore(album, &epochs.iter().copied().collect(), &any_dsk())
         .unwrap();
     ws.authorities.insert(album, authority);
 }

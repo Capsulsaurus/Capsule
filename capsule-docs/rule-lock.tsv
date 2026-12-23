@@ -563,10 +563,10 @@ design/cryptography/keys	Z5	00469968fc22839d
 design/cryptography/keys	Z6	18614c49f802cd88
 design/cryptography/keys	Z7	d2bb8f29e59e2de8
 design/cryptography/keys	Z8	13feef5c2b2cdf32
-design/cryptography/mls	B1	f6b4261ea671c0fc
-design/cryptography/mls	B2	bc4d3ba85c055738
-design/cryptography/mls	B3	27376bdbd54e6348
-design/cryptography/mls	B4	47b4a89ada20eb84
+design/cryptography/mls	B1	f8554ec54c17a9c9
+design/cryptography/mls	B2	91bd0d1ea78b4744
+design/cryptography/mls	B3	f25faf848195057c
+design/cryptography/mls	B4	9fe659e05f3613f8
 design/cryptography/mls	H1	82e7d6592743e710
 design/cryptography/mls	H2	da0e3b6fadb20fd6
 design/cryptography/mls	H3	9b5cc1f324e2c37a
@@ -1931,7 +1931,7 @@ design/threat-model/risks	R18	4f1ca5bdcaa0ea8a
 design/threat-model/risks	R19	86f7d0d618c1c7e1
 design/threat-model/risks	R20	902f9a7dde14217b
 design/threat-model/risks	R21	a976b1e7fe2811f6
-design/threat-model/risks	R22	5ef50869b23881b8
+design/threat-model/risks	R22	e997576c4ef71720
 design/threat-model/risks	R23	356edd2c4da831af
 design/threat-model/risks	R24	af62330d25f8c85b
 design/threat-model/risks	T1	4e81deec182385e2

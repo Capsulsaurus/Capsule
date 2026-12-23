@@ -21,22 +21,20 @@
 //! are re-exported here so this module reads as it did. What stays is everything that touches a
 //! group.
 
-use openmls::group::CommitMessageBundle;
-use openmls::prelude::{
-    LeafNodeParameters, MlsMessageIn, MlsMessageOut, ProcessedMessageContent, Sender,
-};
+use openmls::prelude::{MlsMessageIn, MlsMessageOut, ProcessedMessageContent, Sender};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::identity::{LeafBinding, LeafBindingCore, verify_leaf_binding};
-use super::messages::MlsAppPayload;
+use super::commit::CommitPlan;
+use super::identity::LeafIdentity;
+use super::messages::{MlsAppPayload, SignedHandshake};
 use super::{
     CommitAad, OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest, describe_content,
     parse_commit_aad, protocol_message,
 };
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
-use crate::crypto::keys::{DeviceDirectory, HybridSigningKey, VerifiedDirectories};
+use crate::crypto::keys::VerifiedDirectories;
 use crate::crypto::signed_kind::SignedKind;
 pub use crate::crypto::upgrade::{
     DEFAULT_UPGRADE_DEADLINE, SignedUpgradeIntent, UpgradeIntent, UpgradeLineage,
@@ -95,7 +93,16 @@ pub struct TombstoneOutcome {
     /// The `frozen_state_hash` the tombstone committed to.
     pub frozen_state_hash: Hash32,
     /// The `AlbumTombstone` commit, for delivery to the other members (they verify + freeze).
-    pub commit: MlsMessageOut,
+    pub commit: SignedHandshake,
+}
+
+/// One member device in the [`FrozenState`].
+#[derive(Serialize)]
+struct FrozenMember {
+    user_id: Uuid,
+    device_id: Uuid,
+    #[serde(with = "serde_bytes")]
+    mls_signature_key: Vec<u8>,
 }
 
 /// The canonical-CBOR pre-image of an album's `frozen_state_hash`: the album id, the sorted member
@@ -103,7 +110,7 @@ pub struct TombstoneOutcome {
 #[derive(Serialize)]
 struct FrozenState {
     album_id: Uuid,
-    members: Vec<LeafBindingCore>,
+    members: Vec<FrozenMember>,
     manifest_hashes: Vec<Hash32>,
     provenance_head: Option<Hash32>,
 }
@@ -147,8 +154,7 @@ impl OpenMlsAuthority {
         };
         let proposer_sig = self
             .identity
-            .dsk
-            .sign(SignedKind::UpgradeIntent, &intent.signing_bytes()?);
+            .sign(SignedKind::UpgradeIntent, &intent.signing_bytes()?)?;
         let signed = SignedUpgradeIntent {
             intent: intent.clone(),
             proposer_sig,
@@ -202,7 +208,7 @@ impl OpenMlsAuthority {
             .get(&proposer)
             .ok_or(OpenMlsAuthorityError::NoDirectory(proposer))?;
         signed.verify(directory, self.album_id)?;
-        self.require_sent_by_proposer(&sender, &signed.intent, directory)?;
+        self.require_sent_by_proposer(&sender, &signed.intent)?;
         if let Some(q) = &self.quiescence {
             if q.intent_id != signed.intent.intent_id {
                 return Err(OpenMlsAuthorityError::Upgrade(format!(
@@ -243,7 +249,7 @@ impl OpenMlsAuthority {
     /// The album's `frozen_state_hash` over its full state: the album id, the sorted member list
     /// (from live MLS group state), and the caller's [`AlbumStateSummary`]. Suite-fixed SHA-256.
     pub fn frozen_state_hash(&self, summary: &AlbumStateSummary) -> Result<Hash32> {
-        let members = self.sorted_member_bindings()?;
+        let members = self.sorted_members()?;
         let mut manifest_hashes = summary.manifest_hashes.clone();
         manifest_hashes.sort();
         let frozen = FrozenState {
@@ -270,29 +276,16 @@ impl OpenMlsAuthority {
             )
         })?;
         let frozen_state_hash = self.frozen_state_hash(summary)?;
-        let minted = HybridSigningKey::generate();
-        let write_tier = self.next_write_tier_attestation(&minted)?;
-        let mark = TombstoneMark {
-            intent_id: quiescence.intent_id,
-            frozen_state_hash,
-        };
-        self.set_commit_aad(&CommitAad::Tombstone {
-            write_tier,
-            mark: mark.clone(),
-        })?;
         let commit = self
-            .group
-            .self_update(
-                &self.identity.provider,
-                &self.identity.mls_signer,
-                LeafNodeParameters::default(),
-            )
-            .map(CommitMessageBundle::into_commit)
-            .map_err(|e| OpenMlsAuthorityError::Upgrade(format!("tombstone commit: {e:?}")))?;
-        self.group
-            .merge_pending_commit(&self.identity.provider)
-            .map_err(|e| OpenMlsAuthorityError::Upgrade(format!("tombstone merge: {e:?}")))?;
-        self.ingest_current_epoch(WriteTierIngest::Minted(minted), true)?;
+            .stage(CommitPlan {
+                tombstone: Some(TombstoneMark {
+                    intent_id: quiescence.intent_id,
+                    frozen_state_hash,
+                }),
+                ..CommitPlan::default()
+            })?
+            .commit;
+        self.merge_staged()?;
         self.tombstoned = Some(quiescence.intent_id);
         self.completed_intents.insert(quiescence.intent_id);
         tracing::info!(album_id = %self.album_id, intent_id = %quiescence.intent_id, %frozen_state_hash, "album tombstoned (frozen for upgrade)");
@@ -312,11 +305,11 @@ impl OpenMlsAuthority {
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
     pub fn process_tombstone(
         &mut self,
-        message: MlsMessageIn,
+        handshake: &SignedHandshake,
         summary: &AlbumStateSummary,
         directories: &VerifiedDirectories,
     ) -> Result<()> {
-        let protocol = protocol_message(message)?;
+        let protocol = protocol_message(handshake.message()?)?;
         let processed = self
             .group
             .process_message(&self.identity.provider, protocol)
@@ -332,7 +325,7 @@ impl OpenMlsAuthority {
                         ));
                     }
                 };
-                self.verify_new_leaves(&staged, directories)?;
+                self.verify_new_leaves(&staged, &handshake.leaves, directories)?;
                 // Verify BEFORE merging: a self-update tombstone leaves the member list unchanged,
                 // so the local hash is stable across the merge. On mismatch we drop the staged
                 // commit (never merge) — the album stays at its prior epoch.
@@ -346,6 +339,7 @@ impl OpenMlsAuthority {
                     .map_err(|e| {
                         OpenMlsAuthorityError::Upgrade(format!("tombstone merge: {e:?}"))
                     })?;
+                self.keep_leaf_signatures(handshake.leaves.clone())?;
                 let version = self.ingest_current_epoch(
                     WriteTierIngest::Attested(write_tier.write_tier_pub),
                     false,
@@ -413,29 +407,28 @@ impl OpenMlsAuthority {
 
     // ── Internals ────────────────────────────────────────────────────────────
 
-    /// The live group's members as sorted [`LeafBindingCore`]s (by `user_id` then `device_id`) —
-    /// the deterministic member list the `frozen_state_hash` folds in.
-    fn sorted_member_bindings(&self) -> Result<Vec<LeafBindingCore>> {
-        let mut members: Vec<LeafBindingCore> = self
+    /// The live group's members sorted by `user_id` then `device_id`: the deterministic member list
+    /// the `frozen_state_hash` folds in.
+    fn sorted_members(&self) -> Result<Vec<FrozenMember>> {
+        let mut members = self
             .group
             .members()
             .map(|m| {
-                LeafBinding::from_credential_bytes(m.credential.serialized_content())
-                    .map(|b| b.core)
+                let who = LeafIdentity::of(&m.credential)?;
+                Ok(FrozenMember {
+                    user_id: who.user_id,
+                    device_id: who.device_id,
+                    mls_signature_key: m.signature_key,
+                })
             })
-            .collect::<Result<_>>()?;
+            .collect::<Result<Vec<_>>>()?;
         members.sort_by_key(|m| (m.user_id, m.device_id));
         Ok(members)
     }
 
-    /// Refuse an intent relayed by anyone but its proposer: the sender's current leaf must be
-    /// bound, under `directory`, to the proposing device.
-    fn require_sent_by_proposer(
-        &self,
-        sender: &Sender,
-        intent: &UpgradeIntent,
-        directory: &DeviceDirectory,
-    ) -> Result<()> {
+    /// Refuse an intent relayed by anyone but its proposer: the sender's leaf, verified when it
+    /// entered the group, must be the proposing device's.
+    fn require_sent_by_proposer(&self, sender: &Sender, intent: &UpgradeIntent) -> Result<()> {
         let leaf = match sender {
             Sender::Member(index) => self.group.member_at(*index),
             _ => None,
@@ -443,8 +436,8 @@ impl OpenMlsAuthority {
         .ok_or_else(|| {
             OpenMlsAuthorityError::Upgrade("the upgrade intent's sender is not a member".into())
         })?;
-        let sent_by = verify_leaf_binding(&leaf.credential, &leaf.signature_key, directory)?;
-        if sent_by != (intent.proposer_user, intent.proposer_device) {
+        let sent_by = LeafIdentity::of(&leaf.credential)?;
+        if (sent_by.user_id, sent_by.device_id) != (intent.proposer_user, intent.proposer_device) {
             tracing::warn!(album_id = %self.album_id, intent_id = %intent.intent_id, "upgrade intent sent by another leaf than its proposer's; refused");
             return Err(OpenMlsAuthorityError::Upgrade(
                 "the upgrade intent was not sent by its proposer's leaf".into(),

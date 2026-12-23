@@ -30,12 +30,17 @@
 //! [Album Keys — AMKs](https://docs/design/cryptography/album-keys/#album-master-keys-amks); this module owns
 //! only the *delivery envelope*.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use openmls::prelude::tls_codec::Deserialize as _;
+use openmls::prelude::{MlsMessageIn, MlsMessageOut};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::upgrade::SignedUpgradeIntent;
 use super::{AMK_LEN, WRITE_TIER_SEED_LEN};
-use crate::crypto::keys::HybridVerifyingKey;
+use crate::crypto::hash::Hash32;
+use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
 
 /// How much history a new joiner may decrypt, fixed **per album** at creation and read from the
 /// album's MLS metadata on every add — never chosen per-add, so a member's history visibility
@@ -142,6 +147,129 @@ pub struct AlbumHistoryBundle {
     /// One entry per entitled prior epoch, ascending by `amk_version`.
     pub entries: Vec<AmkHistoryEntry>,
 }
+
+/// The device signatures over leaves, each under the hash of the leaf it covers. A signature
+/// verifies by itself or not at all, so the set needs no protection of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LeafSignatures(BTreeMap<Hash32, HybridSignature>);
+
+/// One [`LeafSignatures`] entry on the wire.
+#[derive(Serialize, Deserialize)]
+struct LeafSignatureRow {
+    leaf: Hash32,
+    sig: HybridSignature,
+}
+
+impl<const N: usize> From<[(Hash32, HybridSignature); N]> for LeafSignatures {
+    fn from(entries: [(Hash32, HybridSignature); N]) -> Self {
+        Self(entries.into())
+    }
+}
+
+impl Extend<(Hash32, HybridSignature)> for LeafSignatures {
+    fn extend<T: IntoIterator<Item = (Hash32, HybridSignature)>>(&mut self, entries: T) {
+        self.0.extend(entries);
+    }
+}
+
+impl LeafSignatures {
+    /// The signature over the leaf with this hash.
+    pub(super) fn get(&self, leaf: &Hash32) -> Option<&HybridSignature> {
+        self.0.get(leaf)
+    }
+
+    /// The entries of `leaves` alone.
+    pub(super) fn of(&self, leaves: &BTreeSet<Hash32>) -> Self {
+        Self(
+            self.0
+                .iter()
+                .filter(|(leaf, _)| leaves.contains(leaf))
+                .map(|(leaf, sig)| (*leaf, sig.clone()))
+                .collect(),
+        )
+    }
+
+    /// Every entry, by leaf hash.
+    pub(super) fn into_entries(self) -> impl Iterator<Item = (Hash32, HybridSignature)> {
+        self.0.into_iter()
+    }
+}
+
+impl Serialize for LeafSignatures {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(|(leaf, sig)| LeafSignatureRow {
+            leaf: *leaf,
+            sig: sig.clone(),
+        }))
+    }
+}
+
+impl<'de> Deserialize<'de> for LeafSignatures {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let rows = Vec::<LeafSignatureRow>::deserialize(deserializer)?;
+        Ok(Self(rows.into_iter().map(|r| (r.leaf, r.sig)).collect()))
+    }
+}
+
+/// A KeyPackage as a device publishes it: its TLS encoding, the device's hybrid signature over
+/// every byte of it, and the one over its leaf, which outlives the package. The leaf signature
+/// goes on to the other members, who never see the package itself signed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedKeyPackage {
+    #[serde(with = "serde_bytes")]
+    pub(super) key_package: Vec<u8>,
+    pub(super) leaf_sig: HybridSignature,
+    pub(super) package_sig: HybridSignature,
+}
+
+/// An MLS commit or Welcome with the hybrid signature of every leaf it brings to its reader: the
+/// leaves a commit adds or replaces, and for a Welcome every leaf of the group. This is what the
+/// delivery service carries.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedHandshake {
+    #[serde(with = "serde_bytes")]
+    pub(super) mls: Vec<u8>,
+    pub(super) leaves: LeafSignatures,
+}
+
+impl SignedHandshake {
+    pub(super) fn new(
+        message: &MlsMessageOut,
+        leaves: LeafSignatures,
+    ) -> Result<Self, super::OpenMlsAuthorityError> {
+        let mls = message
+            .to_bytes()
+            .map_err(|e| super::OpenMlsAuthorityError::Message(format!("encode: {e:?}")))?;
+        Ok(Self { mls, leaves })
+    }
+
+    /// The MLS message inside.
+    pub(super) fn message(&self) -> Result<MlsMessageIn, super::OpenMlsAuthorityError> {
+        MlsMessageIn::tls_deserialize_exact(self.mls.as_slice())
+            .map_err(|e| super::OpenMlsAuthorityError::Message(format!("decode: {e:?}")))
+    }
+}
+
+/// Implements the canonical CBOR wire form of a message another device reads.
+macro_rules! wire_form {
+    ($($message:ty),+) => {$(
+        impl $message {
+            /// The canonical CBOR bytes to deliver.
+            pub fn to_bytes(&self) -> Result<Vec<u8>, super::OpenMlsAuthorityError> {
+                crate::cbor::to_canonical_vec(self)
+                    .map_err(|e| super::OpenMlsAuthorityError::Message(format!("encode: {e}")))
+            }
+
+            /// Decode delivered bytes. Nothing is verified here.
+            pub fn from_bytes(bytes: &[u8]) -> Result<Self, super::OpenMlsAuthorityError> {
+                crate::cbor::from_slice(bytes)
+                    .map_err(|e| super::OpenMlsAuthorityError::Message(format!("decode: {e}")))
+            }
+        }
+    )+};
+}
+
+wire_form!(SignedKeyPackage, SignedHandshake);
 
 /// The self-describing wrapper for every Capsule application message on the group channel, so a
 /// deprotected message names which key-delivery kind it carries.
