@@ -1464,6 +1464,7 @@ fn compose(
         index.clone(),
         authority.clone(),
         quota.clone(),
+        drops.clone(),
         clock.clone(),
         policy,
     );

@@ -280,6 +280,7 @@ fn racing_harness(arrival: Arrival) -> Harness {
         Arc::new(InMemoryAssetIndex::new()),
         Arc::new(Unasked),
         QuotaContext::new(racing.clone(), clock.clone(), QuotaLimits::unlimited()),
+        Arc::new(InMemoryDrops::new()),
         clock.clone(),
         UploadPolicy::default(),
     );
@@ -321,6 +322,7 @@ fn limited_harness(limits: QuotaLimits) -> Harness {
         Arc::new(InMemoryAssetIndex::new()),
         Arc::new(Unasked),
         QuotaContext::new(quotas.clone(), clock.clone(), limits),
+        Arc::new(InMemoryDrops::new()),
         clock.clone(),
         UploadPolicy::default(),
     );
@@ -1236,7 +1238,7 @@ async fn a_pressure_discard_leaves_a_claimed_session_to_its_finalizer() {
 
 /// A one-file link whose only slot a guest's admission spent on `record`, held as a pending
 /// deposit, as the drop create route leaves it. Returns the link's opaque id.
-async fn spent_link(drops: &InMemoryDrops, record: &UploadSessionRecord) -> String {
+async fn spent_link(drops: &dyn DropStore, record: &UploadSessionRecord) -> String {
     let opaque_id = "0123456789abcdef0123456789abcdef".to_owned();
     let provisioned = drops
         .provision(UploadLinkRecord {
@@ -1281,6 +1283,45 @@ async fn spent_link(drops: &InMemoryDrops, record: &UploadSessionRecord) -> Stri
         .await
         .expect("reserved");
     opaque_id
+}
+
+/// A suspended account's guest drop, failed when the holder of its address lets go, gives its
+/// link the slot back with the quota: its stage goes, so no later pass would find it.
+#[tokio::test]
+async fn a_suspended_owners_guest_drop_gives_its_link_the_slot_back() {
+    let h = harness();
+    let other = UserId::new("reservation-other".to_owned());
+    h.charge(&uploader()).await;
+    h.suspend(&other).await;
+    let mut theirs = session_of(&other, "their-drop", UploadSessionStatus::Uploading);
+    theirs.manifest_envelope = String::new();
+    h.open(theirs.clone()).await;
+    let link = spent_link(h.context.drops(), &theirs).await;
+
+    release(
+        &h.context,
+        &session("cancelled", UploadSessionStatus::Pending),
+    )
+    .await
+    .expect("answers");
+
+    assert_eq!(
+        h.status(&theirs.upload_id).await.0,
+        UploadSessionStatus::FailedProcessing
+    );
+    assert!(h.unstaged(&theirs.upload_id).await);
+    let at = Timestamp::from_second(1_800_000_000).expect("in range");
+    assert!(
+        matches!(
+            h.context
+                .drops()
+                .charge(&link, 1, at)
+                .await
+                .expect("answers"),
+            Admission::Admitted { .. }
+        ),
+        "the link's one slot is usable again"
+    );
 }
 
 #[tokio::test]

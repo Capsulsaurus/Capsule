@@ -9,7 +9,8 @@
 //!
 //! - **A stage with no session** is an orphan: creation began the stage and died before it
 //!   opened the record, or an end dropped the record and died before the stage. Nothing can
-//!   ever write to it again, so it is abandoned. A stage is kept whenever the store **holds**
+//!   ever write to it again, so it is abandoned. A guest drop that expired left its link's caps
+//!   spent, and its stage is the last thing that names it, so the link is refunded first. A stage is kept whenever the store **holds**
 //!   its session, in any status: a claimed one is finalization's, a terminal one is left to its
 //!   cap, and an evictable one is somebody's transfer.
 //! - **An evictable session with no stage** cannot take another byte: every write would answer
@@ -52,8 +53,8 @@ pub struct StartupScrub {
     pub discarded: Vec<UploadId>,
 }
 
-/// Run the startup scrub over `context`'s stores, refunding a discarded guest drop's link
-/// through `drops`.
+/// Run the startup scrub over `context`'s stores, refunding the link of a guest drop that was
+/// discarded or had expired through `drops`.
 ///
 /// Call it before boot recovery and before the listener accepts a request: it reads every
 /// stage and every evictable session once and assumes nothing creates or ends one meanwhile.
@@ -73,7 +74,7 @@ pub async fn startup(context: &UploadContext, drops: &dyn DropStore) -> StartupS
     };
     tracing::debug!(staged = staged.len(), "listed the staged uploads");
 
-    abandon_orphans(context, &staged, &mut report).await;
+    abandon_orphans(context, drops, &staged, &mut report).await;
     discard_unstaged(context, drops, &staged, &mut report).await;
 
     tracing::info!(
@@ -85,9 +86,11 @@ pub async fn startup(context: &UploadContext, drops: &dyn DropStore) -> StartupS
     report
 }
 
-/// Abandon every stage in `staged` whose session the store does not hold.
+/// Abandon every stage in `staged` whose session the store does not hold, giving a guest drop's
+/// link its caps back first.
 async fn abandon_orphans(
     context: &UploadContext,
+    drops: &dyn DropStore,
     staged: &BTreeSet<UploadId>,
     report: &mut StartupScrub,
 ) {
@@ -100,19 +103,22 @@ async fn abandon_orphans(
                     "a stage's session is held; kept"
                 );
             }
-            Ok(None) => match context.blobs().abandon(upload).await {
-                Ok(_) => {
-                    tracing::info!(upload_id = %upload, "abandoned a stage no session holds");
-                    report.abandoned.push(upload.clone());
+            Ok(None) => {
+                reservation::refund_link_logged(drops, upload).await;
+                match context.blobs().abandon(upload).await {
+                    Ok(_) => {
+                        tracing::info!(upload_id = %upload, "abandoned a stage no session holds");
+                        report.abandoned.push(upload.clone());
+                    }
+                    Err(error) => {
+                        tracing::error!(
+                            %error,
+                            upload_id = %upload,
+                            "an orphaned stage could not be abandoned; it waits for the next boot"
+                        );
+                    }
                 }
-                Err(error) => {
-                    tracing::error!(
-                        %error,
-                        upload_id = %upload,
-                        "an orphaned stage could not be abandoned; it waits for the next boot"
-                    );
-                }
-            },
+            }
             Err(error) => {
                 tracing::error!(
                     %error,

@@ -201,7 +201,8 @@ pub async fn release(
 /// whose account is suspended is failed with the quota code instead, by compare-and-set
 /// ([`crate::store::UploadSessionStore::fail_unclaimed`]), so a session whose finalization is
 /// already under way is never ended out from under its finalizer; see [`charge_past_check`]. The
-/// next live session for the address is then tried, and `false` says so.
+/// next live session for the address is then tried, and `false` says so. A guest drop failed so
+/// gives its link its caps back ([`refund_drop_logged`]).
 async fn recharge(
     context: &UploadContext,
     address: &ContentAddress,
@@ -240,7 +241,9 @@ async fn recharge(
     match failed? {
         UnclaimedFail::Failed(_) => {
             // The record first, so a finalizer can no longer claim the session; a stage left by
-            // a failed drop is an orphan the sweep deletes.
+            // a failed drop is an orphan the sweep deletes. A guest drop's link before the stage:
+            // once the stage is gone nothing names the session again.
+            refund_drop_logged(context.drops(), holder).await;
             if let Err(error) = context.blobs().abandon(other).await {
                 tracing::error!(%error, %other, "a refused session's stage could not be dropped");
             }
@@ -485,10 +488,10 @@ pub async fn discard_under_pressure(
             return Ok(None);
         }
     };
+    refund_drop_logged(drops, &record).await;
     if let Err(error) = context.blobs().abandon(upload).await {
         tracing::error!(%error, "a pressure-discarded session's stage could not be dropped");
     }
-    refund_drop_logged(drops, &record).await;
     let released = release(context, &record).await?;
     tracing::info!(
         uploader = %record.upload_user_id,

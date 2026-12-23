@@ -1043,6 +1043,7 @@ async fn an_escrow_write_outside_the_servers_window_is_a_426_the_sdk_reports_wit
                 fixture.clock.clone(),
                 QuotaLimits::unlimited(),
             ),
+            fixture.dropstore.clone(),
             fixture.clock.clone(),
             UploadPolicy::default().with_protocol_window("2000-01-01", "2000-01-01"),
         ),
