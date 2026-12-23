@@ -544,7 +544,10 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
                         }
                     }
                 }
-                Attempt::StartOver(failure) if restarted => return Err(failure),
+                Attempt::StartOver(failure) if restarted => {
+                    discard_staged(&staged);
+                    return Err(failure);
+                }
                 Attempt::StartOver(failure) => {
                     tracing::warn!(asset = %head.asset, error = %failure.message, "restore: starting the original over once");
                 }
@@ -600,7 +603,6 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             );
         }
         outcome.resumed_bytes = prefix.len();
-        let resumed = !prefix.is_empty();
         let mut sink = Counted {
             inner: &mut opening,
             bytes: 0,
@@ -614,12 +616,9 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             Ok(_signals) => {}
             // Bytes that do not hash to their address are no prefix to resume from.
             Err(error @ FetchError::IntegrityFailed { .. }) => {
-                let failure = AssetRestoreFailure::fetch("original", &error);
-                if resumed {
-                    return Ok(Attempt::StartOver(failure));
-                }
-                discard_staged(staged);
-                return Err(failure);
+                return Ok(Attempt::StartOver(AssetRestoreFailure::fetch(
+                    "original", &error,
+                )));
             }
             Err(FetchError::Sink(error)) if is_failed_flush(&error) => {
                 return Ok(Attempt::StartOver(storage_fault(&error)));

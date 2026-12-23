@@ -868,6 +868,11 @@ async fn a_corrupt_blob_is_refused_and_its_staging_file_discarded() {
         present_stems(out.path()).expect("the output reads").len(),
         0
     );
+    assert_eq!(
+        source.requests_for(&original.ciphertext_hash),
+        [0, 0],
+        "it is fetched once more, whole, before it is given up"
+    );
 }
 
 /// An original the server does not hold yet is a failure that names the remedy.

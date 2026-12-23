@@ -20,7 +20,7 @@ Opening a file is easy to get wrong in a way that no cipher prevents. A 4 GB vid
 
 The server serves a truncated, swapped or old blob. A member seals a hostile file. An image decoder has a bug that such a file reaches. A process is killed between writing plaintext and checking it. The limits:
 
-- **Plaintext reaches the caller before the last check.** The decryptor writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then ([#1508](https://github.com/Capsulsaurus/Capsule/issues/1508)).
+- **The decryptor cannot hold plaintext back by itself.** It writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then. The code that supplies the writer has to keep them private.
 - **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. A signed root over the chunks closes this ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)).
 
 ## Payloads
@@ -66,7 +66,7 @@ A1 (planned #1388). The chunk index, its length and the last flag come from sign
 
 A2 (planned #1388). A chunk is opened only at the index it was asked for. A reader never retries another index or the other last flag.
 
-A3 (planned #1508). A range serves the repair of a download and reads into the spool. It reaches a consumer only as :rule[L1] allows.
+A3. A range serves the repair of a download and reads into the spool. It reaches a consumer only as :rule[L1] allows.
 
 :::
 
@@ -81,13 +81,13 @@ flowchart LR
     OK --> V["Screen, catalog, export, derivative"]:::client
 ```
 
-:::rules[Release]{complete planned="#1508"}
+:::rules[Release]{complete}
 
 L1 (planned #1693). A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
 
 L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after :rule[L1].
 
-L3. The spool is discarded on any failure.
+L3. The spool is discarded when any check fails, or when the open ends for any reason but a break in the download. A download that was interrupted may keep its private spool, to go on from the chunks that verified (:rule[design/transfer/download#V12]).
 
 L4. A release requires an accepted manifest. A pending or rejected one releases nothing.
 
@@ -151,11 +151,11 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 - Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`.
 - Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
 
-Not tested: that bytes which fail the address reach no sink but the spool, and that a late failure leaves neither a spool nor a final name.
+- Bytes that fail the address: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_whole_file_sealed_by_another_member_is_refused_though_every_tag_verifies`, `capsule-sdk/src/fetch/tests.rs::a_mismatch_is_fetched_once_more_and_a_second_one_stands`.
+- Neither a spool nor a final name is left: `capsule-sdk/src/ffi/tests.rs::ffi_a_tampered_ciphertext_file_quarantines_and_places_nothing`, `ffi_an_open_that_cannot_lock_the_workspace_leaves_no_staging_file`, `capsule-cli/src/restore/tests.rs::a_corrupt_blob_is_refused_and_its_staging_file_discarded`.
 
 ## Gaps
 
-- [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508): release only after the check.
 - [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693): the signed root of chunk hashes.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.

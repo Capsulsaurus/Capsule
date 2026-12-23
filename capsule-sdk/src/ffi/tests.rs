@@ -2110,6 +2110,29 @@ fn ffi_a_tampered_ciphertext_file_quarantines_and_places_nothing() {
     );
 }
 
+/// An open that ends before the workspace even looks at the original leaves no staging file.
+#[test]
+fn ffi_an_open_that_cannot_lock_the_workspace_leaves_no_staging_file() {
+    let lib = tempfile::TempDir::new().unwrap();
+    let blobs = tempfile::TempDir::new().unwrap();
+    let out = tempfile::TempDir::new().unwrap();
+    let workspace = enroll(lib.path());
+    let album = workspace.create_album("Trip".into()).unwrap();
+    let synced = synced_original(&workspace, &album, original_plaintext(1024), blobs.path());
+    std::thread::scope(|scope| {
+        let poisoned = scope.spawn(|| workspace.with::<()>(|_| panic!("poisons the lock")));
+        assert!(poisoned.join().is_err());
+    });
+
+    let opened = workspace.open_synced_original(
+        synced.head,
+        path_string(&synced.ciphertext_path),
+        path_string(&out.path().join("photo.jpg")),
+    );
+    assert!(matches!(opened, Err(FfiError::Workspace { .. })));
+    assert_eq!(dir_names(out.path()), Vec::<String>::new());
+}
+
 /// The verbs refuse what they cannot act on as typed errors: a missing ciphertext file, a
 /// destination that names no file, and a malformed provenance head.
 #[test]
