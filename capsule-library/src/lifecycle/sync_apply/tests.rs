@@ -1192,6 +1192,31 @@ fn a_remote_replacement_holds_the_original_it_displaces() {
     let held = pair.a.superseded_originals();
     assert_eq!(held.len(), 1);
     assert_eq!(std::fs::read(&held[0].path).unwrap(), pair.original);
+    // The asset is still one this device made, so the sweep may not take its new original.
+    let swept = crate::library::cache_sweep(pair.a.db(), pair.a.root(), 0).unwrap();
+    assert!(swept.evicted.is_empty(), "{swept:?}");
+}
+
+/// A device that lost the records of an asset it made adopts the asset again from the feed, and
+/// its original is still its own: the sweep may not take it.
+#[test]
+fn an_asset_this_device_made_is_its_own_when_adopted_again() {
+    let mut pair = pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let create = head_wire(&pair.a, asset);
+    let state = pair.a.assets.remove(&asset).unwrap();
+    std::fs::remove_file(pair.a.sidecar_path(&state)).unwrap();
+    std::fs::remove_file(pair.a.provenance_path(&state)).unwrap();
+    let plaintext = pair.staging.path().join("again");
+    std::fs::write(&plaintext, &pair.original).unwrap();
+    let (_, adoption) = pair
+        .a
+        .adopt_remote_original(entry(album, &create, None).head(), &plaintext)
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Adopted));
+    let swept = crate::library::cache_sweep(pair.a.db(), pair.a.root(), 0).unwrap();
+    assert!(swept.evicted.is_empty(), "{swept:?}");
+    assert_eq!(pair.a.read_plaintext(&asset).unwrap(), pair.original);
 }
 
 /// A backup that carries a newer original than the one held here replaces it the same way: the

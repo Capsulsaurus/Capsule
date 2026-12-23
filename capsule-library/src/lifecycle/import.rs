@@ -520,7 +520,7 @@ pub(super) struct CreateRequest<'a> {
 pub(super) enum OriginalOwner {
     /// This device is the source: only the release gate gives it up.
     Device,
-    /// Fetched from the server, which listed it in the feed: it can be fetched again.
+    /// Fetched from the server for an asset another device made: it can be fetched again.
     Server,
 }
 
@@ -807,13 +807,32 @@ impl Workspace {
     /// Whether `asset_id`'s original was fetched from the server rather than made here. An
     /// original with no row is taken for this device's own.
     pub(super) fn original_is_fetched(&self, asset_id: &Uuid) -> bool {
-        self.library
+        self.recorded_owner(asset_id) == Some(OriginalOwner::Server)
+    }
+
+    /// The owner the cache row of `asset_id`'s original names, or `None` without a row.
+    pub(super) fn recorded_owner(&self, asset_id: &Uuid) -> Option<OriginalOwner> {
+        let rows = self
+            .library
             .db
             .representations_for(&asset_id.to_string())
-            .is_ok_and(|rows| {
-                rows.iter()
-                    .any(|row| row.tier == "original" && !row.is_owned_original)
-            })
+            .ok()?;
+        let row = rows.iter().find(|row| row.tier == "original")?;
+        Some(if row.is_owned_original {
+            OriginalOwner::Device
+        } else {
+            OriginalOwner::Server
+        })
+    }
+
+    /// Whose an original of `asset` is when its bytes came from the server: this device's when it
+    /// made the asset, whatever receipt it holds, and the server's otherwise.
+    pub(super) fn owner_once_fetched(&self, asset: &AssetState) -> OriginalOwner {
+        if asset.sidecar.device_id == self.account.device.device_id {
+            OriginalOwner::Device
+        } else {
+            OriginalOwner::Server
+        }
     }
 
     fn original_representation_row(

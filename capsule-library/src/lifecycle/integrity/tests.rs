@@ -81,8 +81,9 @@ fn a_rotten_original_is_quarantined_and_put_back() {
     assert!(ws.quarantined().is_empty());
 }
 
-/// An original this device imported stays its own through a repair, damaged or missing and with
-/// or without its cache row, so the sweep still may not take it.
+/// An original this device imported stays its own through a repair, damaged or missing, with or
+/// without its cache row, and whether or not the server gave a receipt for it, so the sweep still
+/// may not take it. Absent with a receipt and no row is what a gated release leaves.
 #[test]
 fn a_repaired_import_is_never_the_sweeps_to_take() {
     let lib = TempDir::new().unwrap();
@@ -90,7 +91,13 @@ fn a_repaired_import_is_never_the_sweeps_to_take() {
     let path = ws.original_path(&id).unwrap();
     let fetched = lib.path().join("fetched");
     fs::write(&fetched, ORIGINAL).unwrap();
-    for (missing, rowless) in [(false, false), (false, true), (true, false), (true, true)] {
+    let cases = [(false, false), (false, true), (true, false), (true, true)];
+    let cases =
+        [false, true].map(|receipt| cases.map(|(missing, rowless)| (receipt, missing, rowless)));
+    for (receipt, missing, rowless) in cases.into_iter().flatten() {
+        if receipt {
+            crate::lifecycle::reseal::tests::record_receipt(&ws, id);
+        }
         fs::write(&path, b"rot").unwrap();
         if missing {
             fs::remove_file(&path).unwrap();
@@ -102,9 +109,30 @@ fn a_repaired_import_is_never_the_sweeps_to_take() {
         let swept = crate::library::cache_sweep(ws.db(), ws.root(), 0).unwrap();
         assert!(
             swept.evicted.is_empty(),
-            "missing {missing}, rowless {rowless}"
+            "receipt {receipt}, missing {missing}, rowless {rowless}"
         );
         assert_eq!(fs::read(&path).unwrap(), ORIGINAL);
+    }
+}
+
+/// Another device's original with no cache row is the server's once it is fetched back, whether a
+/// damaged copy was here or none.
+#[test]
+fn another_devices_original_put_back_without_a_row_is_the_sweeps_to_take() {
+    let (pair, _) = crate::lifecycle::sync_apply::tests::adopted_pair();
+    let (ws, id) = (pair.b, pair.asset);
+    let path = ws.original_path(&id).unwrap();
+    let fetched = pair.staging.path().join("fetched");
+    fs::write(&fetched, &pair.original).unwrap();
+    for missing in [false, true] {
+        fs::write(&path, b"rot").unwrap();
+        if missing {
+            fs::remove_file(&path).unwrap();
+        }
+        ws.db().remove_representations(&id.to_string()).unwrap();
+        assert!(ws.put_back_original(&id, &fetched).unwrap());
+        let swept = crate::library::cache_sweep(ws.db(), ws.root(), 0).unwrap();
+        assert_eq!(swept.evicted.len(), 1, "missing {missing}");
     }
 }
 

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use super::import::{OriginalOwner, create_dir_durable, sync_dir_entries};
+use super::import::{create_dir_durable, sync_dir_entries};
 use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::library::load_receipts;
@@ -373,8 +373,8 @@ impl Workspace {
     /// quarantine first. `false` when the original here is sound after all, which leaves it.
     ///
     /// The original keeps the owner its cache row names. With no row it is this device's own,
-    /// which the sweep never takes, unless it was absent and did not belong here: such an
-    /// original was fetched, and is the sweep's to take again.
+    /// which the sweep never takes, when this device made the asset, and otherwise the sweep's to
+    /// take again.
     ///
     /// # Errors
     ///
@@ -395,13 +395,9 @@ impl Workspace {
         if hash_file(src).map_err(|e| io("read", src, &e))? != signed {
             return Err(LifecycleError::OriginalMismatch(*asset_id));
         }
-        let fetched = self.original_is_fetched(asset_id)
-            || !(path.exists() || self.should_hold_original(asset));
-        let owner = if fetched {
-            OriginalOwner::Server
-        } else {
-            OriginalOwner::Device
-        };
+        let owner = self
+            .recorded_owner(asset_id)
+            .unwrap_or_else(|| self.owner_once_fetched(asset));
         if path.exists() {
             self.quarantine(&path, *asset_id, Damage::OriginalCorrupt)?;
         }
