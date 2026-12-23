@@ -595,6 +595,7 @@ async fn scrub_classes(server: &Server) -> Vec<&'static str> {
         ),
         server.blobs.clone(),
         server.clock.clone(),
+        Arc::new(crate::scrub::position::InMemoryScrubPositions::default()),
     );
     scrub(&context, Depth::Structural)
         .await

@@ -35,6 +35,8 @@
 //! copy of a derivable fact and a counter that drifts low deletes a live blob. Superseded
 //! manifests count, or the collector reclaims the server's own rebuttal evidence.
 
+use std::collections::BTreeSet;
+
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
@@ -46,9 +48,9 @@ use sea_orm::{
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, BlobRef, BlobReference, Custody,
-    FeedEntry, FeedPosition, HoldOutcome, IndexFuture, LifecycleOp, NamedBlobs, OpAction,
-    OpOutcome, PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, Sequence,
-    ServingHold, SizeRepair, create_epoch, entry_for, is_singular, set_singular,
+    FeedEntry, FeedPosition, HoldOutcome, IndexFuture, LifecycleOp, Loss, LossRecord, NamedBlobs,
+    OpAction, OpOutcome, PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome,
+    Sequence, ServingHold, SizeRepair, create_epoch, entry_for, is_singular, set_singular,
 };
 use crate::attestation;
 use crate::blob::ContentAddress;
@@ -384,6 +386,100 @@ async fn load_all_collections<C: ConnectionTrait>(
 // -------------------------------------------------------------------------------------------
 // Writing a row back
 // -------------------------------------------------------------------------------------------
+
+/// Which of the blobs `rows` name are lost and not repaired.
+async fn lost_among<C: ConnectionTrait>(
+    connection: &C,
+    rows: &[AssetRow],
+) -> Result<BTreeSet<ContentAddress>, StoreError> {
+    let named: Vec<String> = rows
+        .iter()
+        .flat_map(|row| &row.blobs)
+        .map(|blob| blob.address.as_str().to_owned())
+        .collect();
+    if named.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    connection
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT address FROM lost_blobs WHERE repaired_at IS NULL AND address = ANY($1)",
+            [Value::from(named)],
+        ))
+        .await
+        .map_err(PORT.failing("reading which blobs are lost"))?
+        .iter()
+        .map(|row| {
+            let address: String = row
+                .try_get("", "address")
+                .map_err(PORT.failing("reading which blobs are lost"))?;
+            address_from(&address)
+        })
+        .collect()
+}
+
+/// How long a replayed manifest is answered from its own row, with the numbers it was given.
+const REPLAY_ROW: jiff::SignedDuration = jiff::SignedDuration::from_hours(30 * 24);
+
+/// A replay older than [`REPLAY_ROW`]: the manifest is the asset's chain head, or one the chain
+/// moved past. Its own numbers are gone with its row, so the answer is where the asset stands
+/// now, which a client that catches up to it has passed the manifest on the way to.
+fn chain_holds(row: &AssetRow, op: &LifecycleOp) -> Option<OpOutcome> {
+    if row.chain_head != Some(op.manifest_hash) && !row.superseded.contains(&op.provenance.address)
+    {
+        return None;
+    }
+    let position = row.position()?;
+    tracing::info!(
+        asset = %op.asset_id,
+        action = op.action.as_str(),
+        "an old lifecycle write was replayed; its chain already holds it"
+    );
+    Some(OpOutcome::Replayed {
+        sync_seq: position.owner,
+        album_seq: position.album,
+    })
+}
+
+/// Move every published row that names `address` to the head of its feeds.
+///
+/// It locks as every other writer does, rows before albums before counters, and each kind in
+/// order, because this one takes more than one of each.
+async fn publish_again(
+    transaction: &DatabaseTransaction,
+    address: &ContentAddress,
+) -> Result<usize, StoreError> {
+    let holders = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT DISTINCT asset_id FROM asset_blobs WHERE address = $1 ORDER BY asset_id",
+            [Value::from(address.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("listing the assets that name a blob"))?;
+    let mut rows = Vec::with_capacity(holders.len());
+    for holder in &holders {
+        let asset: String = holder
+            .try_get("", "asset_id")
+            .map_err(PORT.failing("listing the assets that name a blob"))?;
+        let Some(row) = hydrate_locked(transaction, &AssetId::new(asset)).await? else {
+            continue;
+        };
+        if row.sync_seq.is_some() && row.blobs.iter().any(|blob| &blob.address == address) {
+            rows.push(row);
+        }
+    }
+    let albums: BTreeSet<&AlbumId> = rows.iter().map(|row| &row.album_id).collect();
+    for album in albums {
+        lock_album(transaction, album).await?;
+    }
+    for row in &mut rows {
+        let minted = mint(transaction, row).await?;
+        row.move_to(minted);
+        persist(transaction, row).await?;
+    }
+    Ok(rows.len())
+}
 
 /// Allocate the next number of `row`'s album and of its owner, inside the caller's transaction.
 ///
@@ -894,6 +990,9 @@ async fn apply_in(
         );
         return Ok(OpOutcome::NotFound);
     }
+    if let Some(replayed) = chain_holds(&row, op) {
+        return Ok(replayed);
+    }
     // A row nothing can see yet has no chain to extend.
     if row.state == AssetState::Pending {
         return Ok(OpOutcome::NotFound);
@@ -990,13 +1089,14 @@ async fn apply_in(
     let recorded = transaction
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq) \
-             VALUES ($1, $2, $3) \
+            "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq, answered_until) \
+             VALUES ($1, $2, $3, $4) \
              ON CONFLICT (manifest_hash) DO NOTHING",
             [
                 Value::from(op.manifest_hash.as_bytes().to_vec()),
                 Value::from(sync_seq as i64),
                 Value::from(minted.album as i64),
+                Value::from(to_micros(op.at.saturating_add(REPLAY_ROW).unwrap_or(op.at))),
             ],
         ))
         .await
@@ -1562,6 +1662,109 @@ impl AssetIndex for PostgresAssetIndex {
         })
     }
 
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, LossRecord> {
+        Box::pin(async move {
+            if self.reference_count(address).await? == 0 {
+                return Ok(LossRecord::Unreferenced);
+            }
+            let transaction = begin(&self.connection).await?;
+            let recorded = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO lost_blobs AS held (address, found_at) VALUES ($1, $2) \
+                     ON CONFLICT (address) DO UPDATE \
+                       SET found_at = excluded.found_at, repaired_at = NULL \
+                       WHERE held.repaired_at IS NOT NULL",
+                    [
+                        Value::from(address.as_str().to_owned()),
+                        Value::from(to_micros(at)),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("recording a lost blob"))?;
+            if recorded.rows_affected() == 0 {
+                return Ok(LossRecord::Known);
+            }
+            let entries = publish_again(&transaction, address).await?;
+            commit(transaction).await?;
+            Ok(LossRecord::Recorded { entries })
+        })
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, bool> {
+        Box::pin(async move {
+            let transaction = begin(&self.connection).await?;
+            let repaired = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE lost_blobs SET repaired_at = $2 \
+                     WHERE address = $1 AND repaired_at IS NULL",
+                    [
+                        Value::from(address.as_str().to_owned()),
+                        Value::from(to_micros(at)),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("recording a repaired blob"))?;
+            if repaired.rows_affected() == 0 {
+                return Ok(false);
+            }
+            publish_again(&transaction, address).await?;
+            commit(transaction).await?;
+            Ok(true)
+        })
+    }
+
+    fn forget_loss<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        Box::pin(async move {
+            let forgotten = self
+                .connection
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "DELETE FROM lost_blobs WHERE address = $1",
+                    [Value::from(address.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("forgetting a lost blob"))?;
+            Ok(forgotten.rows_affected() > 0)
+        })
+    }
+
+    fn losses(&self) -> IndexFuture<'_, Vec<Loss>> {
+        Box::pin(async move {
+            let failed = PORT.failing("reading the lost blobs");
+            self.connection
+                .query_all_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT address, found_at, repaired_at FROM lost_blobs \
+                     ORDER BY address COLLATE \"C\"",
+                ))
+                .await
+                .map_err(&failed)?
+                .iter()
+                .map(|row| {
+                    let address: String = row.try_get("", "address").map_err(&failed)?;
+                    let found_at: i64 = row.try_get("", "found_at").map_err(&failed)?;
+                    let repaired_at: Option<i64> =
+                        row.try_get("", "repaired_at").map_err(&failed)?;
+                    Ok(Loss {
+                        address: address_from(&address)?,
+                        found_at: instant_from(found_at)?,
+                        repaired_at: repaired_at.map(instant_from).transpose()?,
+                    })
+                })
+                .collect()
+        })
+    }
+
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64> {
         Box::pin(async move {
             // A **query**, never a stored counter. A manifest the chain has moved past is still
@@ -1733,13 +1936,14 @@ impl AssetIndex for PostgresAssetIndex {
                 .map(asset_without_collections)
                 .collect::<Result<Vec<_>, _>>()?;
             load_all_collections(&snapshot, &mut rows).await?;
+            let lost = lost_among(&snapshot, &rows).await?;
             commit(snapshot).await?;
             // `entry_for` is shared with the in-memory adapter so both render an entry
             // identically — the `ChangeKind` rule in particular is the kind of thing two
             // adapters drift on.
             Ok(rows
                 .iter()
-                .filter_map(|row| entry_for(row, after, Sequence::Owner))
+                .filter_map(|row| entry_for(row, after, Sequence::Owner, &lost))
                 .collect())
         })
     }
@@ -2045,10 +2249,11 @@ impl AssetIndex for PostgresAssetIndex {
                 .map(asset_without_collections)
                 .collect::<Result<Vec<_>, _>>()?;
             load_all_collections(&snapshot, &mut rows).await?;
+            let lost = lost_among(&snapshot, &rows).await?;
             commit(snapshot).await?;
             Ok(rows
                 .iter()
-                .filter_map(|row| entry_for(row, after, Sequence::Album))
+                .filter_map(|row| entry_for(row, after, Sequence::Album, &lost))
                 .collect())
         })
     }

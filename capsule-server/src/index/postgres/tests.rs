@@ -483,8 +483,8 @@ mod postgres_conformance {
         winner
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq) \
-                 VALUES ($1, 999, 998)",
+                "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq, \
+                   answered_until) VALUES ($1, 999, 998, 0)",
                 [Value::from(hash.as_bytes().to_vec())],
             ))
             .await
@@ -603,5 +603,65 @@ mod postgres_conformance {
         // And the statement still finds the one holder among them.
         let found = conformance::ok(index.find_references(&address).await, "find the holder");
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    /// Once the row that answered a replay is swept, the chain answers it: the head, or a manifest
+    /// it moved past, is where the asset stands now and never a stale chain (#1598).
+    #[tokio::test]
+    async fn a_replay_older_than_its_row_is_answered_from_the_chain() {
+        use std::sync::Arc;
+
+        use capsule_core::crypto::hash::Hash32;
+
+        use crate::blob::ContentAddress;
+        use crate::index::{AssetIndex as _, OpAction, OpBlob, OpOutcome};
+
+        let Some(database) = testing::start("old replays").await else {
+            return;
+        };
+        let index = PostgresAssetIndex::new(database.connection().clone());
+        let case = "op-old";
+        let (asset, _) = conformance::publish(&index, case, 3).await;
+        let created = conformance::head_of(&index, &asset).await;
+        let op = |prior, hash: Hash32| crate::index::LifecycleOp {
+            provenance: OpBlob {
+                address: ContentAddress::parse(&hash.to_hex()).expect("an address"),
+                size: 8,
+            },
+            ..conformance::op(case, 3, OpAction::MetadataUpdate, prior, hash)
+        };
+        let (first, second) = (Hash32([0x31; 32]), Hash32([0x32; 32]));
+        let ops = [op(created, first), op(Some(first), second)];
+        let mut last = 0;
+        for op in &ops {
+            match conformance::ok(index.apply_op(op.clone()).await, "apply") {
+                OpOutcome::Applied { sync_seq, .. } => last = sync_seq,
+                other => panic!("{other:?}"),
+            }
+        }
+        let clock = Arc::new(crate::store::memory::ManualClock::new(
+            ops[1].at + super::super::REPLAY_ROW - jiff::SignedDuration::from_secs(1),
+        ));
+        let sweeper =
+            crate::store::sweep::ExpirySweeper::new(database.connection().clone(), clock.clone());
+        let swept = async || {
+            sweeper
+                .sweep()
+                .await
+                .expect("a sweep")
+                .removed
+                .get("applied_manifests")
+                .copied()
+                .unwrap_or(0)
+        };
+        assert_eq!(swept().await, 0, "a row answers for 30 days");
+        clock.advance(jiff::SignedDuration::from_secs(1));
+        assert_eq!(swept().await, 2);
+        for op in ops {
+            assert!(matches!(
+                conformance::ok(index.apply_op(op).await, "replay"),
+                OpOutcome::Replayed { sync_seq, .. } if sync_seq == last
+            ));
+        }
     }
 }

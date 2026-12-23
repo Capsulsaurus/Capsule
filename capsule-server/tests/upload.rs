@@ -836,6 +836,64 @@ async fn the_same_bytes_in_the_same_album_are_refused_as_a_duplicate() {
     );
 }
 
+/// The whole repair (#1370): a deep verdict condemns the bytes, the feed stops listing them, the
+/// create that was a duplicate a moment ago opens a session, and its finalization lists them again.
+#[tokio::test]
+async fn a_corrupt_blob_is_uploaded_again_like_any_other() {
+    use capsule_server::attestation::ReceiptLog as _;
+    use capsule_server::blob::ContentAddress;
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::store::Clock as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    finalize_original(&fixture, &bearer, &first, &second).await;
+    let address = ContentAddress::parse(&checksum(&whole)).expect("an address");
+    let receipts = || async {
+        fixture
+            .receipts
+            .page(&support::owner(), None, 100)
+            .await
+            .expect("receipts")
+            .len()
+    };
+    let before = receipts().await;
+
+    fixture.blobs.corrupt(&address).await;
+    let found = capsule_server::loss::recheck(
+        fixture.index.as_ref(),
+        fixture.blobs.as_ref(),
+        &address,
+        fixture.clock.now(),
+    )
+    .await
+    .expect("a recheck");
+    assert!(matches!(
+        found,
+        capsule_server::blob::Recheck::Corrupt { .. }
+    ));
+    let open = |losses: Vec<capsule_server::index::Loss>| {
+        losses
+            .iter()
+            .filter(|loss| loss.repaired_at.is_none())
+            .count()
+    };
+    assert_eq!(open(fixture.index.losses().await.expect("losses")), 1);
+
+    finalize_original(&fixture, &bearer, &first, &second).await;
+    assert_eq!(open(fixture.index.losses().await.expect("losses")), 0);
+    assert_eq!(
+        fixture.blobs.blob_for_test(&checksum(&whole)).await,
+        Some(whole)
+    );
+    assert_eq!(
+        receipts().await,
+        before + 1,
+        "a repair is attested by a receipt of its own"
+    );
+}
+
 /// The asset every adoption case asks on behalf of: same owner and album as the default
 /// fixture asset, a different id.
 const ADOPTER: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e62";

@@ -48,7 +48,7 @@ use super::address::{
 };
 use super::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, FreeSpaceReserve, Placement,
-    QuarantineReason, QuarantinedBlob, RootFaults, check_upload_id, window,
+    QuarantineReason, QuarantinedBlob, Recheck, RootFaults, check_upload_id, window,
 };
 use crate::store::UploadId;
 
@@ -138,6 +138,34 @@ async fn read_dir_sorted(path: &Path) -> Result<Vec<Entry>, BlobError> {
     Ok(entries)
 }
 
+/// The error number of a failed device read.
+const EIO: i32 = 5;
+
+/// How much of a blob a recheck holds in memory.
+const RECHECK_WINDOW: usize = 1024 * 1024;
+
+/// Whether two looks at a path saw the same file rather than one that replaced it.
+#[cfg(unix)]
+fn same_file(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    (left.dev(), left.ino()) == (right.dev(), right.ino())
+}
+
+/// Nothing stable to compare on this target.
+#[cfg(not(unix))]
+fn same_file(_left: &std::fs::Metadata, _right: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// Remove the file at `path`. `true` if there was one.
+async fn remove_if_present(path: &Path) -> std::io::Result<bool> {
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// The one blob store a Capsule deployment runs on.
 #[derive(Debug)]
 pub struct FilesystemBlobStore {
@@ -150,6 +178,9 @@ pub struct FilesystemBlobStore {
     /// The next flush at this site fails.
     #[cfg(test)]
     fail_flush: std::sync::Mutex<Option<FlushSite>>,
+    /// The next recheck's read fails as a bad sector does.
+    #[cfg(test)]
+    fail_read: std::sync::Mutex<bool>,
     /// Shared with the owner ledgers under this root.
     faults: RootFaults,
     /// The shard directories whose entry in their parent this process has flushed.
@@ -188,6 +219,8 @@ impl FilesystemBlobStore {
             short_write: std::sync::Mutex::new(None),
             #[cfg(test)]
             fail_flush: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            fail_read: std::sync::Mutex::new(false),
             faults: RootFaults::default(),
             flushed_shards: std::sync::Mutex::default(),
             reserve: FreeSpaceReserve::Bytes(0),
@@ -253,6 +286,101 @@ impl FilesystemBlobStore {
             return Err(BlobError::Degraded);
         }
         Ok(())
+    }
+
+    /// What `file`, read from its start, hashes to.
+    async fn digest(&self, file: &mut tokio::fs::File) -> std::io::Result<String> {
+        #[cfg(test)]
+        if std::mem::take(
+            &mut *self
+                .fail_read
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        ) {
+            return Err(std::io::Error::from_raw_os_error(EIO));
+        }
+        let mut hasher = capsule_core::crypto::hash::Sha256Hasher::new();
+        let mut window = vec![0_u8; RECHECK_WINDOW];
+        loop {
+            window.resize(RECHECK_WINDOW, 0);
+            let read = file.read(&mut window).await?;
+            if read == 0 {
+                return Ok(hasher.finalize().to_hex());
+            }
+            window.truncate(read);
+            (hasher, window) = crate::hashing::update(hasher, window).await;
+        }
+    }
+
+    /// Move the blob at `address` into quarantine for `reason`. With `only`, move that very file:
+    /// one that replaced it is left where it is. `true` if a blob was moved.
+    async fn hold(
+        &self,
+        address: &ContentAddress,
+        reason: QuarantineReason,
+        only: Option<&std::fs::Metadata>,
+    ) -> Result<bool, BlobError> {
+        let held = quarantine_dir(&self.root);
+        let destination = held.join(address.file_name());
+        let source = blob_path(&self.root, address);
+        // Nothing to move: an earlier quarantine's reason is left as it was.
+        match tokio::fs::metadata(&source).await {
+            Ok(found) if only.is_none_or(|only| same_file(only, &found)) => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(backend("find a blob to quarantine", &error)),
+        }
+
+        // The encoding is the adapter's, not the record's: `.reason.json` is what
+        // design/filesystem/server.md names, and it is written here rather than derived on
+        // the port's type.
+        //
+        // It is made durable before the blob moves. A crash between the two then leaves a
+        // reason with no blob, which the listing never reads and the next attempt replaces;
+        // the other order leaves a blob with no reason, which fails the whole listing.
+        let record = serde_json::json!({
+            "code": reason.code,
+            "detail": reason.detail,
+            "quarantined_at": reason.at.to_string(),
+        });
+        let path = held.join(format!("{address}{QUARANTINE_REASON_SUFFIX}"));
+        let mut file = tokio::fs::File::create(&path)
+            .await
+            .map_err(|error| backend("create a quarantine record", &error))?;
+        write_all(&mut file, record.to_string().as_bytes())
+            .await
+            .map_err(|error| backend("write a quarantine record", &error))?;
+        self.sync_file(&file, "sync a quarantine record").await?;
+        drop(file);
+        self.sync_dir(&held).await?;
+        match tokio::fs::rename(&source, &destination).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(backend("move a blob into quarantine", &error)),
+        }
+        // A commit can have renamed its own file onto the address since the look above. Its bytes
+        // were hashed and are about to be attested, so they go back, unless yet another is there.
+        if let Some(only) = only {
+            let moved = tokio::fs::metadata(&destination)
+                .await
+                .map_err(|error| backend("stat a quarantined blob", &error))?;
+            if !same_file(only, &moved) {
+                match tokio::fs::hard_link(&destination, &source).await {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(backend("put a replaced blob back", &error)),
+                }
+                self.sync_dir(&shard_dir(&self.root, address)).await?;
+                self.discard_quarantined(address).await?;
+                tracing::info!(%address, "a blob was replaced while its old bytes were condemned; the new one stays");
+                return Ok(false);
+            }
+        }
+        self.sync_dir(&held).await?;
+        self.prune_shard(address).await;
+
+        tracing::warn!(%address, code = %reason.code, detail = %reason.detail, "quarantined a blob");
+        Ok(true)
     }
 
     /// Fsync a directory, committing the entries a rename or a create left in it.
@@ -817,49 +945,80 @@ impl BlobStore for FilesystemBlobStore {
         address: &'a ContentAddress,
         reason: QuarantineReason,
     ) -> BlobFuture<'a, bool> {
+        Box::pin(self.hold(address, reason, None))
+    }
+
+    fn recheck<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> BlobFuture<'a, Recheck> {
+        Box::pin(async move {
+            let path = blob_path(&self.root, address);
+            // The point is what the disk holds, and a blob written a moment ago is in memory.
+            match crate::page_cache::evict(&path).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Recheck::Absent),
+                Err(error) => {
+                    tracing::warn!(%error, %address, "a blob's cached pages could not be dropped");
+                }
+            }
+            let mut file = match tokio::fs::File::open(&path).await {
+                Ok(file) => file,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Recheck::Absent),
+                Err(error) => return Err(backend("open a blob to recheck it", &error)),
+            };
+            let opened = file
+                .metadata()
+                .await
+                .map_err(|error| backend("stat a blob to recheck it", &error))?;
+            let size = opened.len();
+            let (verdict, reason) = match self.digest(&mut file).await {
+                Ok(found) if found == address.as_str() => return Ok(Recheck::Intact { size }),
+                Ok(found) => {
+                    let reason = super::corrupt(&found, at);
+                    (Recheck::Corrupt { found, size }, reason)
+                }
+                // The device answered that it cannot read these bytes. Anything else says
+                // something about this process or this moment, not about the blob.
+                Err(error) if error.raw_os_error() == Some(EIO) => {
+                    let detail = error.to_string();
+                    let reason = QuarantineReason {
+                        code: super::UNREADABLE.to_owned(),
+                        detail: detail.clone(),
+                        at,
+                    };
+                    (Recheck::Unreadable { detail }, reason)
+                }
+                Err(error) => return Err(backend("read a blob to recheck it", &error)),
+            };
+            if self.hold(address, reason, Some(&opened)).await? {
+                return Ok(verdict);
+            }
+            // Replaced while it was read, by a commit of bytes that were hashed, or removed.
+            Ok(match self.stat(address).await? {
+                Some(BlobStat { size, .. }) => Recheck::Intact { size },
+                None => Recheck::Absent,
+            })
+        })
+    }
+
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
         Box::pin(async move {
             let held = quarantine_dir(&self.root);
-            let destination = held.join(address.file_name());
-            let source = blob_path(&self.root, address);
-            // Nothing to move: an earlier quarantine's reason is left as it was.
-            match tokio::fs::metadata(&source).await {
-                Ok(_) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(backend("find a blob to quarantine", &error)),
-            }
-
-            // The encoding is the adapter's, not the record's: `.reason.json` is what
-            // design/filesystem/server.md names, and it is written here rather than derived on
-            // the port's type.
-            //
-            // It is made durable before the blob moves. A crash between the two then leaves a
-            // reason with no blob, which the listing never reads and the next attempt replaces;
-            // the other order leaves a blob with no reason, which fails the whole listing.
-            let record = serde_json::json!({
-                "code": reason.code,
-                "detail": reason.detail,
-                "quarantined_at": reason.at.to_string(),
-            });
-            let path = held.join(format!("{address}{QUARANTINE_REASON_SUFFIX}"));
-            let mut file = tokio::fs::File::create(&path)
+            let removed = remove_if_present(&held.join(address.file_name()))
                 .await
-                .map_err(|error| backend("create a quarantine record", &error))?;
-            write_all(&mut file, record.to_string().as_bytes())
+                .map_err(|error| backend("delete a quarantined blob", &error))?;
+            // After the blob: a reason without a blob is never listed, and a blob without a
+            // reason fails the whole listing.
+            self.sync_dir(&held).await?;
+            remove_if_present(&held.join(format!("{address}{QUARANTINE_REASON_SUFFIX}")))
                 .await
-                .map_err(|error| backend("write a quarantine record", &error))?;
-            self.sync_file(&file, "sync a quarantine record").await?;
-            drop(file);
-            self.sync_dir(&held).await?;
-            match tokio::fs::rename(&source, &destination).await {
-                Ok(()) => {}
-                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(backend("move a blob into quarantine", &error)),
+                .map_err(|error| backend("delete a quarantine record", &error))?;
+            if removed {
+                tracing::info!(%address, "deleted a quarantined blob");
             }
-            self.sync_dir(&held).await?;
-            self.prune_shard(address).await;
-
-            tracing::warn!(%address, code = %reason.code, detail = %reason.detail, "quarantined a blob");
-            Ok(true)
+            Ok(removed)
         })
     }
 
@@ -896,8 +1055,13 @@ impl BlobStore for FilesystemBlobStore {
                     .parse::<Timestamp>()
                     .unwrap_or(Timestamp::UNIX_EPOCH);
 
+                let size = tokio::fs::metadata(held.join(&entry.name))
+                    .await
+                    .map_err(|error| backend("stat a quarantined blob", &error))?
+                    .len();
                 blobs.push(QuarantinedBlob {
                     address,
+                    size,
                     reason: QuarantineReason {
                         code: field("code"),
                         detail: field("detail"),

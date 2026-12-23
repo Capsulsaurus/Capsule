@@ -120,6 +120,8 @@ use crate::moderation::postgres::PostgresModeration;
 use crate::moderation::{ModerationContext, ModerationStore};
 use crate::quota::{InMemoryQuota, PostgresQuota, QuotaContext, QuotaLimits, QuotaStore};
 use crate::scrub::ScrubContext;
+use crate::scrub::position::postgres::PostgresScrubPositions;
+use crate::scrub::position::{InMemoryScrubPositions, ScrubPositions};
 use crate::serve::ServeContext;
 use crate::share::postgres::PostgresShares;
 use crate::share::{InMemoryShares, ShareContext, ShareStore};
@@ -587,6 +589,8 @@ struct Stores {
     receipts: Arc<dyn ReceiptLog>,
     uploads: Arc<dyn UploadSessionStore>,
     marks: Arc<dyn CollectionStore>,
+    /// Where the deep scrub stopped.
+    positions: Arc<dyn ScrubPositions>,
     quotas: Arc<dyn QuotaStore>,
     /// The share links: read by the application, and by the collector, which must not sweep a
     /// blob a live link serves (#653). Here rather than in [`Ports`] so both are one store.
@@ -683,11 +687,16 @@ impl Stores {
         Maintenance {
             collection,
             // Check 6 reads the owner ledgers under the same blob root the server appends to.
-            scrub: ScrubContext::new(references, self.blobs.clone(), self.clock.clone())
-                .with_ledger(self.ledger.clone(), keys.clone())
-                .with_receipts(self.receipts.clone(), purge_signer)
-                // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
-                .with_quotas(self.quotas.clone()),
+            scrub: ScrubContext::new(
+                references,
+                self.blobs.clone(),
+                self.clock.clone(),
+                self.positions.clone(),
+            )
+            .with_ledger(self.ledger.clone(), keys.clone())
+            .with_receipts(self.receipts.clone(), purge_signer)
+            // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
+            .with_quotas(self.quotas.clone()),
             rebuild: RebuildContext::new(
                 self.index.clone(),
                 self.blobs.clone(),
@@ -794,6 +803,7 @@ impl Base {
             ),
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
+            positions: Arc::new(InMemoryScrubPositions::default()),
             // Over the same pulled albums the pull worker writes, so `quota_used` counts what a
             // pull holds for an account as the durable ledger's usage statement does.
             quotas: Arc::new(InMemoryQuota::new().with_pulled(pulled.clone())),
@@ -828,6 +838,7 @@ impl Base {
             index: Arc::new(PostgresAssetIndex::new(connection.clone())),
             uploads: state.uploads(),
             marks: Arc::new(PostgresCollection::new(connection.clone())),
+            positions: Arc::new(PostgresScrubPositions::new(connection.clone())),
             quotas: Arc::new(PostgresQuota::new(connection.clone())),
             shares: Arc::new(PostgresShares::new(connection.clone())),
             drops: Arc::new(PostgresDrops::new(connection.clone())),

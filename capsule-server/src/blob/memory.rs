@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::address::ContentAddress;
 use super::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, Placement, QuarantineReason,
-    QuarantinedBlob, check_upload_id, window,
+    QuarantinedBlob, Recheck, check_upload_id, window,
 };
 use crate::store::UploadId;
 
@@ -42,7 +42,7 @@ struct State {
     /// Finalized blobs, keyed and therefore ordered by content address.
     blobs: BTreeMap<ContentAddress, Vec<u8>>,
     /// Blobs pulled for an operator, and why.
-    held: BTreeMap<ContentAddress, QuarantineReason>,
+    held: BTreeMap<ContentAddress, (QuarantineReason, u64)>,
     /// Names that are not blobs, as [`InMemoryBlobStore::plant_debris`] planted them.
     debris: BTreeSet<String>,
 }
@@ -292,11 +292,13 @@ impl BlobStore for InMemoryBlobStore {
     ) -> BlobFuture<'a, bool> {
         Box::pin(async move {
             let mut state = lock(&self.state);
-            if state.blobs.remove(address).is_none() {
+            let Some(bytes) = state.blobs.remove(address) else {
                 return Ok(false);
-            }
+            };
             tracing::warn!(%address, code = %reason.code, detail = %reason.detail, "quarantined a blob");
-            state.held.insert(address.clone(), reason);
+            state
+                .held
+                .insert(address.clone(), (reason, bytes.len() as u64));
             Ok(true)
         })
     }
@@ -306,12 +308,41 @@ impl BlobStore for InMemoryBlobStore {
             Ok(lock(&self.state)
                 .held
                 .iter()
-                .map(|(address, reason)| QuarantinedBlob {
+                .map(|(address, (reason, size))| QuarantinedBlob {
                     address: address.clone(),
                     reason: reason.clone(),
+                    size: *size,
                 })
                 .collect())
         })
+    }
+
+    fn recheck<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: jiff::Timestamp,
+    ) -> BlobFuture<'a, Recheck> {
+        Box::pin(async move {
+            let mut state = lock(&self.state);
+            let Some(bytes) = state.blobs.get(address) else {
+                return Ok(Recheck::Absent);
+            };
+            let size = bytes.len() as u64;
+            let found = capsule_core::crypto::hash::hash_bytes(bytes).to_hex();
+            if found == address.as_str() {
+                return Ok(Recheck::Intact { size });
+            }
+            tracing::warn!(%address, %found, "quarantined a corrupt blob");
+            state.blobs.remove(address);
+            state
+                .held
+                .insert(address.clone(), (super::corrupt(&found, at), size));
+            Ok(Recheck::Corrupt { found, size })
+        })
+    }
+
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
+        Box::pin(async move { Ok(lock(&self.state).held.remove(address).is_some()) })
     }
 }
 

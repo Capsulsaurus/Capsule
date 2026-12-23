@@ -513,7 +513,11 @@ async fn a_quarantined_blob_keeps_a_sibling_reason_record() {
 
     assert_eq!(
         temp.store.quarantined().await.expect("quarantined"),
-        vec![QuarantinedBlob { address, reason }],
+        vec![QuarantinedBlob {
+            address,
+            reason,
+            size: 20,
+        }],
         "and the record round-trips back through the port"
     );
 }
@@ -566,7 +570,11 @@ async fn a_quarantine_that_cannot_write_its_reason_leaves_the_blob_in_place() {
     );
     assert_eq!(
         temp.store.quarantined().await.expect("listing"),
-        vec![QuarantinedBlob { address, reason }]
+        vec![QuarantinedBlob {
+            address,
+            reason,
+            size: 4,
+        }]
     );
 }
 
@@ -621,4 +629,70 @@ async fn the_staged_listing_ignores_names_this_port_would_never_have_written() {
         .expect("plant a suffixless name");
 
     assert_eq!(temp.store.staged().await.expect("staged"), vec![upload]);
+}
+
+/// The address `bytes` hash to.
+fn address_of(bytes: &[u8]) -> ContentAddress {
+    ContentAddress::parse(&capsule_core::crypto::hash::hash_bytes(bytes).to_hex())
+        .expect("a digest is an address")
+}
+
+/// A blob the device cannot read is held like one that reads wrong, and the listing says why
+/// (#1370).
+#[tokio::test]
+async fn a_blob_the_device_cannot_read_is_quarantined() {
+    let temp = TempStore::open().await;
+    let address = address_of(b"on a bad sector");
+    temp.store
+        .put(&address, b"on a bad sector")
+        .await
+        .expect("put");
+    *temp
+        .store
+        .fail_read
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+
+    let found = temp
+        .store
+        .recheck(&address, Timestamp::UNIX_EPOCH)
+        .await
+        .expect("recheck");
+    assert!(
+        matches!(found, crate::blob::Recheck::Unreadable { .. }),
+        "{found:?}"
+    );
+    assert_eq!(temp.store.stat(&address).await.expect("stat"), None);
+    let held = temp.store.quarantined().await.expect("listing");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].reason.code, crate::blob::UNREADABLE);
+}
+
+/// Bytes stored while the old ones were being condemned were hashed on the way in and may already
+/// be attested, so however the two interleave they are what the address holds afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn condemning_old_bytes_never_takes_the_ones_that_replaced_them() {
+    let temp = TempStore::open().await;
+    let address = address_of(b"good");
+    for round in 0..200 {
+        std::fs::write(blob_path(&temp.root, &address), b"rot").unwrap_or_else(|_| {
+            // The last round's shard was pruned.
+            std::fs::create_dir_all(shard_dir(&temp.root, &address)).expect("a shard");
+            std::fs::write(blob_path(&temp.root, &address), b"rot").expect("damage");
+        });
+        let (condemned, stored) = tokio::join!(
+            temp.store.recheck(&address, Timestamp::UNIX_EPOCH),
+            temp.store.put(&address, b"good"),
+        );
+        // A shard pruned under a write fails the write, which its caller retries.
+        if stored.is_err() {
+            continue;
+        }
+        condemned.expect("recheck");
+        assert_eq!(
+            temp.store.read_at(&address, 0, 8).await.expect("read"),
+            Some(b"good".to_vec()),
+            "round {round}"
+        );
+    }
 }

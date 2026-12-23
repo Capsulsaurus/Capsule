@@ -67,17 +67,17 @@ B6. Blob reads stream through a bounded buffer by positional reads. A blob is ne
 
 ### Quarantine Retention
 
-Quarantine is operator evidence, not user data. Today only an index rebuild fills it, with manifests that fail structural validation.
+Quarantine is operator evidence, not user data. Two things fill it: an index rebuild, with manifests that fail structural validation, and a re-hash, with blobs whose bytes are not their address's.
 
 :::rules[Quarantine]{complete}
 
 Q1. A quarantined object is moved, never deleted, with its reason beside it. The reason is made durable first, so a crash leaves a reason with no object and never an object with no reason. The address then reads as bytes that are gone.
 
-Q2 (planned #1370). A blob that fails its re-hash or cannot be read is quarantined and recorded lost ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)). Today it is only reported.
+Q2. A blob that fails its re-hash or cannot be read is quarantined and recorded lost ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)). Only the very file that was read is moved, so bytes that a commit put there meanwhile stay.
 
-Q3 (planned #1370). A quarantined blob whose address has been repaired is deleted 30 days after the repair.
+Q3. A quarantined blob whose address has been repaired is deleted by the first `gc --apply` 30 days or more after the repair.
 
-Q4 (planned #1598). Everything else stays until an operator deletes it with a command that lists first and removes nothing without `--apply`. The server never decides that unrepaired bytes are worthless.
+Q4. Everything else stays until an operator deletes it with `capsule-server quarantine`, which lists each object with its age and whether an asset still needs it, and removes nothing without `--apply`. The server never decides that unrepaired bytes are worthless.
 
 :::
 
@@ -239,8 +239,9 @@ Every write is structurally validated before any state is persisted ([](/design/
 - Purge: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`.
 - One process, and the filesystem probe: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`, `capsule-server/src/blob/root/tests.rs::a_lock_that_can_be_taken_twice_is_refused`, `capsule-server/src/blob/root/tests.rs::the_filesystems_the_guide_rules_out_are_refused_and_the_supported_ones_are_not`.
 - Sweep against write: `capsule-server/src/gc/conformance.rs::an_unmark_waits_for_the_sweep`, `capsule-server/src/gc/tests.rs::a_write_claims_a_marked_address_from_the_collector`, `capsule-server/tests/drops.rs::a_drop_nobody_reviewed_outlives_every_collection`, and `capsule-e2e/tests/kill_anywhere.rs`, which collects without a window beside every killed phase.
+- Quarantine: `capsule-server/src/blob/fs/tests.rs::condemning_old_bytes_never_takes_the_ones_that_replaced_them`, `capsule-server/src/gc/quarantine/tests.rs::a_repaired_address_gives_up_its_damaged_bytes_after_30_days_and_no_other_does`, `capsule-server/src/gc/quarantine/tests.rs::a_prune_lists_first_and_deletes_only_what_is_old_enough`.
 - Not tested: a hostile filesystem.
 
 ## Gaps
 
-Loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).
+Checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).

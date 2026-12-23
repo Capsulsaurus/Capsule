@@ -33,7 +33,7 @@ const PORT: Port = Port {
 ///
 /// One list, so a new state table that is not added here shows up as a test failure
 /// (`every_state_table_is_swept`) rather than as a table that grows forever.
-pub const SWEPT_TABLES: [(&str, &str); 10] = [
+pub const SWEPT_TABLES: [(&str, &str); 11] = [
     ("auth_sessions", "expires_at"),
     ("revoke_all_challenges", "expires_at"),
     ("enrollment_codes", "expires_at"),
@@ -45,6 +45,8 @@ pub const SWEPT_TABLES: [(&str, &str); 10] = [
     ("rate_counters", "expires_at"),
     ("federation_pull_schedules", "expires_at"),
     ("federation_pull_circuits", "open_until"),
+    // An older replay is answered from the asset's chain (#1598).
+    ("applied_manifests", "answered_until"),
 ];
 
 /// The default batch: large enough to drain a day's backlog in a few hundred statements, small

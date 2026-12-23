@@ -35,8 +35,8 @@ use uuid::Uuid;
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, FeedPosition,
-    HoldOutcome, LifecycleOp, NamedBlobs, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome,
-    Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
+    HoldOutcome, LifecycleOp, Loss, LossRecord, NamedBlobs, OpAction, OpBlob, OpOutcome,
+    PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
 };
 use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptPlace, ReceiptSigner};
@@ -371,6 +371,77 @@ pub async fn original_held_follows_the_original_blob(index: &dyn AssetIndex) {
         ChangeKind::Updated,
         "a reader that had already seen the asset saw it created a second time"
     );
+}
+
+/// A lost blob leaves every entry that names it, which is published again, and comes back the same
+/// way when it is repaired; one nothing names is not recorded (#1370).
+pub async fn a_lost_blob_leaves_the_feed_until_it_is_repaired(index: &dyn AssetIndex) {
+    let owner = OwnerId::new("lost-owner");
+    let (asset, _) = publish(index, "lost", 1).await;
+    let seq = record(index, &asset, blob(BlobRole::Original, "lost-o"))
+        .await
+        .expect("published");
+    let whole = ok(index.feed_page(&owner, 0, 10).await, "page the feed").remove(0);
+    let original = whole.blobs[0].address.clone();
+    let at = |seconds| Timestamp::from_second(seconds).expect("an instant");
+    let mine = || async {
+        ok(index.losses().await, "losses")
+            .into_iter()
+            .find(|loss| loss.address == original)
+    };
+
+    assert!(!ok(index.record_repair(&original, at(1)).await, "repair"));
+    assert_eq!(
+        ok(index.record_loss(&original, at(2)).await, "lose"),
+        LossRecord::Recorded { entries: 1 }
+    );
+    assert_eq!(
+        ok(index.record_loss(&original, at(3)).await, "lose again"),
+        LossRecord::Known
+    );
+    assert_eq!(
+        mine().await,
+        Some(Loss {
+            address: original.clone(),
+            found_at: at(2),
+            repaired_at: None
+        })
+    );
+    let entry = ok(index.feed_page(&owner, seq, 10).await, "page the feed").remove(0);
+    assert_eq!(entry.asset_id, asset);
+    assert!(!entry.original_held);
+    assert!(entry.blobs.is_empty());
+    assert_eq!(entry.metadata, whole.metadata);
+    let album = ok(
+        index.album_feed_page(&owner, &entry.album_id, 0, 10).await,
+        "page the album",
+    );
+    assert!(!album[0].original_held, "the album's page says the same");
+
+    assert!(ok(index.record_repair(&original, at(4)).await, "repair"));
+    let back = ok(
+        index.feed_page(&owner, entry.sync_seq, 10).await,
+        "page the feed",
+    )
+    .remove(0);
+    assert!(back.original_held);
+    assert_eq!(back.blobs, whole.blobs);
+
+    // Lost a second time, it is a new loss.
+    assert_eq!(
+        ok(index.record_loss(&original, at(5)).await, "lose"),
+        LossRecord::Recorded { entries: 1 }
+    );
+    assert_eq!(mine().await.map(|loss| loss.found_at), Some(at(5)));
+    assert!(ok(index.forget_loss(&original).await, "forget"));
+    assert_eq!(mine().await, None);
+
+    let stray = blob(BlobRole::Original, "lost-stray").address;
+    assert_eq!(
+        ok(index.record_loss(&stray, at(6)).await, "lose"),
+        LossRecord::Unreferenced
+    );
+    assert!(!ok(index.forget_loss(&stray).await, "forget"));
 }
 
 /// A derivative's signed manifest is a plural role that reaches the feed on its own list (#556):
@@ -3885,6 +3956,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_singular_role_cannot_be_repointed(index).await;
     recording_against_an_unreserved_asset_is_not_found(index).await;
     original_held_follows_the_original_blob(index).await;
+    a_lost_blob_leaves_the_feed_until_it_is_repaired(index).await;
     derivative_manifests_are_plural_and_reach_the_feed_apart(index).await;
     the_change_kind_is_relative_to_the_reader(index).await;
     paging_is_ordered_bounded_and_resumable(index).await;

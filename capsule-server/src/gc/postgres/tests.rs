@@ -87,6 +87,11 @@ mod postgres_conformance {
             "hash",
             Some("refused, so never stored"),
         ),
+        (
+            "lost_blobs",
+            "address",
+            Some("what is missing, not what is kept"),
+        ),
         ("owner_ledger_heads", "ledger_hash", Some("not a blob")),
         (
             "quota_attributions",
@@ -97,6 +102,11 @@ mod postgres_conformance {
             "quota_pulled_holdings",
             "address",
             Some("who pays; follows the claims"),
+        ),
+        (
+            "scrub_position",
+            "after_address",
+            Some("where a walk stopped"),
         ),
         (
             "sealed_identities",

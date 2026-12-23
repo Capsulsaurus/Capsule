@@ -123,6 +123,7 @@ deleting can remove the context you need to recover.
 1. `capsule verify --library <path>` asks the server whether it durably holds each original.
    `--deep` has the server re-hash the stored bytes instead of only checking they are present, and
    `--signed` keeps the server's signed verdict in the library.
+   If the server lost or damaged a photo this library still holds, `capsule push` uploads it again.
 2. Trashed assets stay recoverable for their retention window:
    `capsule trash restore --library <path> --asset <id>` brings one back
    ([](/guides/user-guide/#delete-safely)).

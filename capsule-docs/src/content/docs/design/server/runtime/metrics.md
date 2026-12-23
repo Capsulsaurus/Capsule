@@ -97,7 +97,7 @@ Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_:
 
 ## Server: Storage and Efficiency
 
-`blob_root_degraded` and `blobs_lost` measure states the server does not have yet (:rule[design/transfer#F4], :rule[design/transfer#R2]).
+`blob_root_degraded` and `blobs_lost` measure the states of :rule[design/transfer#F4] and :rule[design/transfer#R2].
 
 | Name                            | Type | Unit  | Labels                                     | SLI or alert                                                       |
 | ------------------------------- | ---- | ----- | ------------------------------------------ | ------------------------------------------------------------------ |

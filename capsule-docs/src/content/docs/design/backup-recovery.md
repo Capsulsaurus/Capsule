@@ -139,7 +139,7 @@ V5. A kit records the generation of the escrow it holds. The recovery check read
 | 3   | Another owner of the album                                            | Lost membership                   | Not in v1                                                                               |
 | 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
 | 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index           | Built                                                                                   |
-| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Manual; repair is [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)          |
+| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Built: `capsule push` sends again what the server lost                                  |
 | 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                 | Built                                                                                   |
 | 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act       | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
 

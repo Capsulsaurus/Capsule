@@ -224,6 +224,33 @@ impl AssetIndex for CrashBeforeCommit {
         self.inner.repair_blob_size(asset, role, address, size)
     }
 
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+        at: Timestamp,
+    ) -> capsule_server::index::IndexFuture<'a, capsule_server::index::LossRecord> {
+        self.inner.record_loss(address, at)
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+        at: Timestamp,
+    ) -> capsule_server::index::IndexFuture<'a, bool> {
+        self.inner.record_repair(address, at)
+    }
+
+    fn forget_loss<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+    ) -> capsule_server::index::IndexFuture<'a, bool> {
+        self.inner.forget_loss(address)
+    }
+
+    fn losses(&self) -> capsule_server::index::IndexFuture<'_, Vec<capsule_server::index::Loss>> {
+        self.inner.losses()
+    }
+
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64> {
         self.inner.reference_count(address)
     }

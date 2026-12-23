@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::CollectionStore;
 use crate::blob::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, ContentAddress, Placement,
-    QuarantineReason, QuarantinedBlob,
+    QuarantineReason, QuarantinedBlob, Recheck,
 };
 use crate::store::UploadId;
 
@@ -144,6 +144,18 @@ impl BlobStore for ClaimedBlobs {
         reason: QuarantineReason,
     ) -> BlobFuture<'a, bool> {
         self.inner.quarantine(address, reason)
+    }
+
+    fn recheck<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: jiff::Timestamp,
+    ) -> BlobFuture<'a, Recheck> {
+        self.inner.recheck(address, at)
+    }
+
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
+        self.inner.discard_quarantined(address)
     }
 
     fn quarantined(&self) -> BlobFuture<'_, Vec<QuarantinedBlob>> {

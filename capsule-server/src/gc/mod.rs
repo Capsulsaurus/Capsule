@@ -204,6 +204,9 @@ pub struct CollectionReport {
     /// A count rather than a list: the events are the owners' records, and their ids name
     /// nothing an operator acts on. Zero when the collector carries no activity store.
     pub expired_activity: u64,
+    /// Quarantined blobs deleted, or that a dry run would delete, because their addresses were
+    /// repaired [`quarantine::KEEP_REPAIRED`] ago ([`quarantine`]).
+    pub released: Vec<ContentAddress>,
 }
 
 /// What one purge pass found.
@@ -464,6 +467,7 @@ pub async fn collect(
 
     sweep_progress(context, now, mode).await?;
     report.expired_activity = sweep_activity(context, now, mode).await?;
+    report.released = quarantine::release_repaired(context, now, mode).await?;
 
     tracing::info!(
         marked = report.marked.len(),
@@ -472,6 +476,7 @@ pub async fn collect(
         reprieved = report.reprieved.len(),
         dangling = report.dangling.len(),
         expired_activity = report.expired_activity,
+        released = report.released.len(),
         "a collection pass finished"
     );
     Ok(report)
@@ -914,6 +919,7 @@ pub mod claimed;
 pub mod conformance;
 pub mod memory;
 pub mod postgres;
+pub mod quarantine;
 pub mod references;
 
 pub use self::claimed::ClaimedBlobs;

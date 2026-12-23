@@ -63,7 +63,7 @@ V5. `verify_asset` accepts the asset ([](/design/cryptography/write-authorizatio
 
 V6. Every other outcome retains the bytes: a transport failure, a non-durable verdict, an unverified receipt. The client retries with backoff, so a server that withholds receipts never becomes the sole holder of an only copy.
 
-V7 (planned #1370). A `corrupt` deep result also re-uploads the original ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
+V7. A `corrupt` deep result also has the original uploaded again: the server has quarantined it and dropped it from the feed, and the next push sends what the feed does not list ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
 
 V8 (planned #1631). A verdict is point-in-time. The client asks again when a bounded interval passes before release, and the collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease. Today only one path keeps the window, and the one that ships resolves custody once per batch.
 
@@ -107,9 +107,9 @@ E6. `deep` is absent when no scan ran, which a client distinguishes from `intact
 
 E7 (planned #1442). A deep check spends the account's budget by bytes re-read ([](/design/authorization/#rate-limits)). Today it counts requests.
 
-E8 (planned #1598). A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
+E8. A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
 
-E9 (planned #1370). A `corrupt` result quarantines the blob and records the loss before the server answers, so the same response already reports it not stored. Today `corrupt` does not make an asset non-durable.
+E9. A `corrupt` result quarantines the blob and records the loss before the server answers, so the same response already reports it not stored.
 
 :::
 
@@ -185,4 +185,4 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 
 ## Gaps
 
-Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

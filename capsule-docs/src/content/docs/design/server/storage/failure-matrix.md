@@ -43,24 +43,26 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 
 ::source{file="capsule-server/src/scrub/mod.rs" symbol="Finding"}
 
-| Finding                   | Class | Automatic response                           | Command                              | State                                                                          |
-| ------------------------- | ----- | -------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------ |
-| `dangling_reference`      | A     | Row kept                                     | Restore the blob                     | Built; re-upload [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)  |
-| `orphan`                  | S     | Collected after the grace window             | `capsule-server gc --apply`          | Built                                                                          |
-| `byte_mismatch`           | A     | Reported; the bytes stay and stay servable   | Restore the blob from backup         | Built; quarantine [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
-| `chain_head_unresolvable` | A     | None                                         | Restore the blob; client re-announce | Built                                                                          |
-| `manifest_unreadable`     | A     | Kept; it may be a newer client's record      | Upgrade the server, else restore     | Built                                                                          |
-| `chain_broken`            | A     | None                                         | Restore; investigate first           | Built                                                                          |
-| `mirrored_fact_mismatch`  | A     | None; neither side is trusted                | Investigate; restore the database    | Built                                                                          |
-| `ledger_broken`           | A     | The owner's writes are refused               | `rebuild`, then `rebuild --apply`    | Built                                                                          |
-| `ledger_entry_unindexed`  | A     | None                                         | `rebuild --apply`                    | Built                                                                          |
-| `receipt_unledgered`      | S     | Appended at boot, or by a scrub with the key | —                                    | Built                                                                          |
-| `receipt_lost`            | A     | None                                         | Restore the ledger from backup       | Built                                                                          |
-| `receipt_chain_broken`    | A     | None                                         | Investigate; restore the ledger      | Built                                                                          |
-| `pulled_quota_drift`      | A     | None                                         | `rebuild --apply`                    | Built                                                                          |
-| `stale_stage`             | S     | Removed at next boot                         | —                                    | Built                                                                          |
-| `debris`                  | A     | None                                         | Inspect by hand                      | Built                                                                          |
-| `quarantined`             | A     | None                                         | Inspect by hand                      | Built; retention :rule[design/filesystem/server#Q3]                            |
+| Finding                   | Class | Automatic response                                 | Command                               | State                                               |
+| ------------------------- | ----- | -------------------------------------------------- | ------------------------------------- | --------------------------------------------------- |
+| `dangling_reference`      | A     | Row kept                                           | `capsule push`, else restore the blob | Built                                               |
+| `orphan`                  | S     | Collected after the grace window                   | `capsule-server gc --apply`           | Built                                               |
+| `byte_mismatch`           | A     | Quarantined and recorded lost                      | `capsule push`, else restore the blob | Built                                               |
+| `blob_unreadable`         | A     | The same                                           | The same; check the disk              | Built                                               |
+| `blob_lost`               | S→X   | Reported with its age until a client re-uploads it | `capsule push`, else restore the blob | Built                                               |
+| `chain_head_unresolvable` | A     | None                                               | Restore the blob; client re-announce  | Built                                               |
+| `manifest_unreadable`     | A     | Kept; it may be a newer client's record            | Upgrade the server, else restore      | Built                                               |
+| `chain_broken`            | A     | None                                               | Restore; investigate first            | Built                                               |
+| `mirrored_fact_mismatch`  | A     | None; neither side is trusted                      | Investigate; restore the database     | Built                                               |
+| `ledger_broken`           | A     | The owner's writes are refused                     | `rebuild`, then `rebuild --apply`     | Built                                               |
+| `ledger_entry_unindexed`  | A     | None                                               | `rebuild --apply`                     | Built                                               |
+| `receipt_unledgered`      | S     | Appended at boot, or by a scrub with the key       | —                                     | Built                                               |
+| `receipt_lost`            | A     | None                                               | Restore the ledger from backup        | Built                                               |
+| `receipt_chain_broken`    | A     | None                                               | Investigate; restore the ledger       | Built                                               |
+| `pulled_quota_drift`      | A     | None                                               | `rebuild --apply`                     | Built                                               |
+| `stale_stage`             | S     | Removed at next boot                               | —                                     | Built                                               |
+| `debris`                  | A     | None                                               | Inspect by hand                       | Built                                               |
+| `quarantined`             | A     | None                                               | `capsule-server quarantine`           | Built; retention :rule[design/filesystem/server#Q3] |
 
 ## Server: Other
 
@@ -70,7 +72,7 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 | `fsync_failed`, commit or directory | Finalization           | A     | No row written; no new writes               | The same                                  | Built; :rule[design/transfer#F2]                             |
 | `fsync_failed`, ledger              | Append                 | A     | The owner's ledger is sealed; no new writes | Replace the disk; restart, then `rebuild` | Built; :rule[design/transfer#F3]                             |
 | `storage_full`                      | Any write              | A     | `507`                                       | Add space; `gc --apply`                   | Built; reserve :rule[design/quota#E6]                        |
-| `blob_lost`                         | Scrub, verify, read    | S→X   | None yet                                    | Restore                                   | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
+| `blob_lost`                         | Scrub, verify, read    | S→X   | Quarantined, and dropped from the feed      | `capsule push`, else restore              | Built                                                        |
 | `ledger_behind_anchor`              | Append, rebuild, scrub | A     | The owner's writes are refused              | `rebuild --apply`                         | Built                                                        |
 | `ledger_anchor_mismatch`            | Append, rebuild, scrub | A     | The same; never accepted by itself          | `rebuild --apply --accept-rewrites`       | Built                                                        |
 | `ledger_torn_tail`                  | Append                 | S     | Tail cut                                    | —                                         | Built                                                        |
@@ -100,26 +102,26 @@ Each row is a finding of [](/design/filesystem/maintenance/#repair).
 
 ## Client: Transfer, Keys, Sync, Backup
 
-| Finding                                                 | Found by             | Class | Automatic response            | Command                          | State                                                        |
-| ------------------------------------------------------- | -------------------- | ----- | ----------------------------- | -------------------------------- | ------------------------------------------------------------ |
-| `transfer_stalled`                                      | Stall bound          | S     | Resume from server truth      | —                                | Built                                                        |
-| `session_lost`                                          | `404` on resume      | S     | New session, bounded          | —                                | Built                                                        |
-| `source_changed`                                        | Identity, chunk tags | U     | Nothing more sent             | Re-import, `capsule push`        | Built                                                        |
-| `hash_mismatch`                                         | Address check        | S     | Bytes discarded               | —                                | Built; retry :rule[design/transfer/download#V8]              |
-| `blob_unsupported`, `key_wrong`, `sealed_bad_at_source` | Opening a blob       | U     | —                             | Per state                        | :rule[design/transfer/download#V9]                           |
-| `key_pending`                                           | Epoch not held       | S     | Held and retried              | —                                | Built                                                        |
-| `custody_lost`                                          | Verdict, feed        | S→X   | None yet                      | `capsule verify`, `capsule push` | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
-| `not_durable`                                           | `capsule verify`     | U     | Release refused               | `capsule push`                   | Built                                                        |
-| `cursor_stale`                                          | `409`                | S     | Resync from zero, re-announce | `capsule sync reannounce`        | Built                                                        |
-| `cursor_rewind`                                         | High-water mark      | A     | Page refused                  | Contact the operator             | Built in the CLI; :rule[design/sync#C8]                      |
-| `stale_revival`                                         | Chain                | U     | Quarantined                   | Review                           | Built                                                        |
-| `album_version_newer`                                   | Entry version        | U     | Page kept, not applied        | Upgrade                          | Built                                                        |
-| `quota_exceeded`                                        | Create               | U     | Queue paused                  | Free space or raise the limit    | Built                                                        |
-| `disk_full`                                             | Write                | U     | Partial kept                  | Free space                       | :rule[design/transfer#F12]                                   |
-| `recovery_check_due`                                    | Cadence              | U     | None yet                      | Recovery check                   | :rule[design/backup-recovery#Q2]                             |
-| `backup_amk_missing`                                    | Verification         | U     | Restore refused               | Export again                     | Built                                                        |
-| `backup_signature_broken`                               | Verification         | X     | That artifact is refused      | Another artifact                 | Built                                                        |
-| `restore_conflict`                                      | Commit               | U     | Set aside                     | Review                           | :rule[design/backup-recovery#B9]                             |
+| Finding                                                 | Found by             | Class | Automatic response            | Command                          | State                                           |
+| ------------------------------------------------------- | -------------------- | ----- | ----------------------------- | -------------------------------- | ----------------------------------------------- |
+| `transfer_stalled`                                      | Stall bound          | S     | Resume from server truth      | —                                | Built                                           |
+| `session_lost`                                          | `404` on resume      | S     | New session, bounded          | —                                | Built                                           |
+| `source_changed`                                        | Identity, chunk tags | U     | Nothing more sent             | Re-import, `capsule push`        | Built                                           |
+| `hash_mismatch`                                         | Address check        | S     | Bytes discarded               | —                                | Built; retry :rule[design/transfer/download#V8] |
+| `blob_unsupported`, `key_wrong`, `sealed_bad_at_source` | Opening a blob       | U     | —                             | Per state                        | :rule[design/transfer/download#V9]              |
+| `key_pending`                                           | Epoch not held       | S     | Held and retried              | —                                | Built                                           |
+| `custody_lost`                                          | Verdict, feed        | S→X   | The next push re-uploads it   | `capsule verify`, `capsule push` | Built                                           |
+| `not_durable`                                           | `capsule verify`     | U     | Release refused               | `capsule push`                   | Built                                           |
+| `cursor_stale`                                          | `409`                | S     | Resync from zero, re-announce | `capsule sync reannounce`        | Built                                           |
+| `cursor_rewind`                                         | High-water mark      | A     | Page refused                  | Contact the operator             | Built in the CLI; :rule[design/sync#C8]         |
+| `stale_revival`                                         | Chain                | U     | Quarantined                   | Review                           | Built                                           |
+| `album_version_newer`                                   | Entry version        | U     | Page kept, not applied        | Upgrade                          | Built                                           |
+| `quota_exceeded`                                        | Create               | U     | Queue paused                  | Free space or raise the limit    | Built                                           |
+| `disk_full`                                             | Write                | U     | Partial kept                  | Free space                       | :rule[design/transfer#F12]                      |
+| `recovery_check_due`                                    | Cadence              | U     | None yet                      | Recovery check                   | :rule[design/backup-recovery#Q2]                |
+| `backup_amk_missing`                                    | Verification         | U     | Restore refused               | Export again                     | Built                                           |
+| `backup_signature_broken`                               | Verification         | X     | That artifact is refused      | Another artifact                 | Built                                           |
+| `restore_conflict`                                      | Commit               | U     | Set aside                     | Review                           | :rule[design/backup-recovery#B9]                |
 
 ## Doctor
 
@@ -141,18 +143,18 @@ D5. No key, token, caption, file name or plaintext hash appears in the output.
 
 Jobs run from the operator's timer, not inside `serve` ([](/guides/self-hosting/#maintenance)).
 
-| Job             | Cadence     | Alert                         | State                                                                      |
-| --------------- | ----------- | ----------------------------- | -------------------------------------------------------------------------- |
-| `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                                      |
-| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | :rule[design/filesystem/operations#K5]: every run starts at the first blob |
-| `gc --apply`    | Daily       | 72 h without success          | Built.                                                                     |
-| `purge --apply` | Daily       | Non-zero                      | Built                                                                      |
-| `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384)               |
+| Job             | Cadence     | Alert                         | State                                                        |
+| --------------- | ----------- | ----------------------------- | ------------------------------------------------------------ |
+| `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                        |
+| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | Built: :rule[design/filesystem/operations#K5]                |
+| `gc --apply`    | Daily       | 72 h without success          | Built                                                        |
+| `purge --apply` | Daily       | Non-zero                      | Built                                                        |
+| `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384) |
 
 ## Validation
 
-Scrub classes are covered by `capsule-server/src/scrub/tests.rs::the_report_counts_by_class` and the corruption cases beside it. The single table, the doctor commands and deep coverage are not built and not tested.
+Scrub classes are covered by `capsule-server/src/scrub/tests.rs::the_report_counts_by_class` and the corruption cases beside it. The single table and the doctor commands are not built and not tested.
 
 ## Gaps
 
-Doctor and the single table, with two open decisions (exit 3, and where the deep cursor lives): [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384). Deep coverage: [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407). Loss record: [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370).
+Doctor and the single table, with one open decision (exit 3): [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384).

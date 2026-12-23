@@ -209,6 +209,14 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         name: "m20260902_000043_inbox_by_address",
         checksum: "ccf331701d16b15b4687f5c08bf14f4ba0b76e4195b46dfe536a2fed9020e142",
     },
+    ExpectedMigration {
+        name: "m20260902_000044_lost_blobs",
+        checksum: "e435d72891e1389d9905e027f1082b77e77700bb65614bcbf53971a41000ebc2",
+    },
+    ExpectedMigration {
+        name: "m20260902_000045_applied_manifest_age",
+        checksum: "968078b96780d823eec2e8a1f6f527171734f06148becdbc0b1ca07dad82cc9a",
+    },
 ];
 
 /// The command an operator runs to apply them.

@@ -19,7 +19,7 @@ A self-hosted server is run by someone who is not watching it. It must refuse to
 
 ## Risk
 
-A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. Two limits matter. The deep scrub starts from the first blob on every run, so blobs past its budget are never re-read (:rule[K5]). And nothing checks the server's clock yet (:rule[CK3]).
+A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. One limit matters: a clock that is behind is refused, and one that ran ahead is not detected (:rule[CK3]).
 
 ## Required Services
 
@@ -73,13 +73,13 @@ M4. Concurrent migration runs are serialized by a PostgreSQL advisory lock held 
 
 ## Integrity Scrub
 
-The scrub compares the database with the blob store on a code path separate from every write, so one bug cannot hide another. It cannot know which side of a disagreement is wrong: a dangling reference looks the same whether the blob was lost or the row was written in error, and the two call for opposite actions.
+The scrub compares the database with the blob store on a code path separate from every write, so one bug cannot hide another. It cannot know which side of a disagreement is wrong: a dangling reference looks the same whether the blob was lost or the row was written in error, and the two call for opposite actions. A blob whose bytes are not its address's is the exception, because the address itself says which side is wrong.
 
 ::source{file="capsule-server/src/scrub/mod.rs" symbol="Finding"}
 
 :::rules[Scrub]{complete}
 
-K1. The scrub is read-only, except for the quarantine of :rule[K6] and for a receipt it finds missing from an unbroken owner ledger, which it appends when the host holds the attestation key (:rule[design/transfer/durability#R8]). It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
+K1. The scrub is read-only, except for the quarantine and the loss records of :rule[K6] and for a receipt it finds missing from an unbroken owner ledger, which it appends when the host holds the attestation key (:rule[design/transfer/durability#R8]). It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
 
 K2. Every committed reference resolves to a blob, except the original of an asset still awaiting it, and every blob is referenced by something the collector counts.
 
@@ -87,15 +87,15 @@ K3. Each asset's chain walks back to a `create` through retained manifests, its 
 
 K4. Every owner ledger verifies against its anchor and every entry has its row ([](/design/filesystem/ledger/)). The scrub reads the anchor and never moves it.
 
-K5 (planned #1407). A deep pass re-hashes blobs under a byte budget and resumes from a durable position, so every blob is re-read at least every 30 days. Today every pass restarts at the first blob, and a blob larger than the budget is never read.
+K5. A deep pass re-hashes blobs under a byte budget and resumes from a durable position. Run daily, it re-reads every blob at least every 30 days: a pass that is behind that pace reads past its budget and logs that it did. A pass reads at least one blob, so one larger than the budget is not passed over.
 
-K6 (planned #1370). A blob that fails its re-hash, or cannot be read, is quarantined and recorded lost, the one finding the scrub acts on. Today it is reported. An address already lost is reported with its age.
+K6. A blob that fails its re-hash, or cannot be read, is quarantined and recorded lost, and one a row names and the store does not hold is recorded lost. These are the only findings the scrub acts on. An address already lost is reported with its age, and one whose bytes are back is cleared.
 
-K7 (planned #1598). The re-hash reads past the page cache, so it checks the disk rather than memory.
+K7. The re-hash reads past the page cache, so it checks the disk rather than memory.
 
-K8. Debris and everything in quarantine are listed.
+K8. Debris is listed, and everything in quarantine whose address was not repaired.
 
-K9 (planned #1598). The quarantine's count, bytes and oldest entry are reported on every run.
+K9. The quarantine's count, bytes and oldest entry are reported on every run.
 
 K10. Every account's stored pulled quota total equals what its subscriptions derive. A drift is reported here and repaired by `rebuild --apply`.
 
@@ -111,7 +111,7 @@ K11. Findings are logged structured, and a non-zero count is the exit signal.
 
 G1. Every table and directory that grows with traffic has a stated bound, in the page that owns the data.
 
-G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_manifests`) are kept 30 days, and an older replay is answered from the chain. Nothing sweeps them today.
+G2. Rows that only answer a replayed lifecycle write (`applied_manifests`) are kept 30 days, and an older replay is answered from the chain. The chain gives the asset's present position, not the one the write was given.
 
 :::
 
@@ -135,10 +135,12 @@ By estimate, not measurement: a finalized blob costs about 5 KB in its owner's l
 - Services: `capsule-server/src/boot/tests.rs::a_durable_backend_without_a_database_url_refuses_by_name`, `capsule-server/src/boot/tests.rs::an_unmigrated_database_refuses_and_names_the_migration_command`.
 - Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`, `capsule-server/src/postgres/tests.rs::concurrent_migration_runs_are_serialized`.
 - Scrub: `capsule-server/src/boot/tests.rs::the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits` and the corruption matrix in `capsule-server/src/scrub/tests.rs`.
+- Deep pass: `capsule-server/src/scrub/tests.rs::a_daily_deep_pass_reads_every_blob_within_30_days`, `capsule-server/src/scrub/tests.rs::deep_passes_go_on_from_each_other_and_read_a_blob_past_the_budget`, `capsule-server/src/scrub/tests.rs::a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back`.
+- Old replays: `capsule-server/src/index/postgres/tests.rs::a_replay_older_than_its_row_is_answered_from_the_chain`.
 - Receipts: `capsule-server/src/scrub/tests/ledger_check.rs::a_receipt_the_ledger_lacks_is_appended_or_reported`.
 - Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`.
 - Not tested: a disk that returns different bytes from its cache.
 
 ## Gaps
 
-Deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

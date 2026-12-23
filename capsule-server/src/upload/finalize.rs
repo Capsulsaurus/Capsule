@@ -692,6 +692,14 @@ async fn run_claimed(
     )
     .await;
 
+    // The bytes just hashed are at their address, so if they were lost they no longer are. Not a
+    // failure of this upload when it cannot be written: the next scrub finds the blob back.
+    if let Err(error) =
+        crate::loss::repaired(context.index(), &address, context.clock().now()).await
+    {
+        tracing::error!(%error, %address, "a repaired blob is still on record as lost");
+    }
+
     Ok((placement, position.map(|position| position.owner)))
 }
 

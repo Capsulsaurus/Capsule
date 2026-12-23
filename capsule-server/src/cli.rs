@@ -42,6 +42,7 @@ use crate::federation::{
     BlockOutcome, Blocked, PeerId, PeerRecord, PeerTier, PinOutcome, UnblockOutcome,
     parse_signing_key,
 };
+use crate::gc::quarantine::PruneReport;
 use crate::gc::{CollectionReport, Mode, PurgeReport};
 use crate::ledger::ChainFault;
 use crate::ledger::rebuild::RebuildReport;
@@ -173,10 +174,30 @@ pub enum Command {
         backend: BackendArgs,
     },
 
+    /// List what the quarantine holds, and delete it with `--apply`.
+    ///
+    /// A quarantined blob failed its check, but nothing proves its bytes worthless, so the server
+    /// deletes one by itself only 30 days after a client uploaded the address again (`gc` does).
+    /// Read the list first: `lost` marks an address an asset still names and nobody has restored.
+    Quarantine {
+        /// Delete what is listed. Without it nothing is touched.
+        #[arg(long)]
+        apply: bool,
+
+        /// Only blobs quarantined at least this many days ago.
+        #[arg(long, value_name = "DAYS", default_value_t = 0)]
+        older_than_days: u32,
+
+        /// Which stores to read, and where the blobs are.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
     /// Compare the index against the store and report every disagreement.
     ///
-    /// Mutates nothing, by construction, and exits non-zero on a non-empty report — which is
-    /// what makes it usable as a monitoring probe.
+    /// Exits non-zero on a non-empty report, which is what makes it usable as a monitoring probe.
+    /// It changes one thing: a blob that is damaged or gone is recorded as lost, and damaged bytes
+    /// are quarantined, so that a client uploads them again.
     Scrub {
         /// Also re-hash every blob's bytes: the bit-rot check.
         #[arg(long)]
@@ -476,6 +497,7 @@ impl Command {
             // and refuses without it (#767).
             Self::Gc { .. }
             | Self::Purge { .. }
+            | Self::Quarantine { .. }
             | Self::Scrub { .. }
             | Self::Rebuild { .. }
             | Self::RepairSizes { .. }
@@ -508,6 +530,7 @@ impl Command {
                 overrides.memory = backend.memory;
             }
             Self::Purge { backend, .. }
+            | Self::Quarantine { backend, .. }
             | Self::Scrub { backend, .. }
             | Self::Rebuild { backend, .. }
             | Self::RepairSizes { backend, .. } => {
@@ -565,6 +588,11 @@ pub async fn run() -> Result<ExitCode> {
         Command::Serve { .. } => serve(&config).await,
         Command::Gc { apply, .. } => collect(&config, mode(apply)).await,
         Command::Purge { apply, limit, .. } => purge(&config, mode(apply), limit).await,
+        Command::Quarantine {
+            apply,
+            older_than_days,
+            ..
+        } => quarantine(&config, mode(apply), older_than_days).await,
         Command::Scrub { deep, budget, .. } => {
             let depth = if deep {
                 Depth::Deep { budget }
@@ -953,6 +981,17 @@ async fn purge(config: &Config, mode: Mode, limit: usize) -> Result<ExitCode> {
     } else {
         Ok(ExitCode::FAILURE)
     }
+}
+
+/// List the quarantine, or delete what is listed.
+async fn quarantine(config: &Config, mode: Mode, older_than_days: u32) -> Result<ExitCode> {
+    let maintenance = maintenance(config).await?;
+    let older_than = jiff::SignedDuration::from_hours(i64::from(older_than_days) * 24);
+    let report = crate::gc::quarantine::prune(&maintenance.collection, older_than, mode)
+        .await
+        .map_err(|error| eyre!("the quarantine could not be read or pruned: {error}"))?;
+    print!("{}", Rendered(&report, mode));
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Compare the index against the store.
@@ -1356,6 +1395,7 @@ impl std::fmt::Display for Rendered<'_, CollectionReport> {
             ("swept", &report.swept),
             ("reprieved", &report.reprieved),
             ("dangling", &report.dangling),
+            ("quarantined copies of repaired blobs", &report.released),
         ] {
             if addresses.is_empty() {
                 continue;
@@ -1392,6 +1432,35 @@ impl std::fmt::Display for Rendered<'_, CollectionReport> {
         }
         if quiet {
             writeln!(f, "  nothing to do")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Rendered<'_, PruneReport> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self(report, mode) = *self;
+        writeln!(f, "quarantine ({})", posture(mode))?;
+        let verb = match mode {
+            Mode::Apply => "deleted",
+            Mode::DryRun => "would delete",
+        };
+        let bytes: u64 = report.chosen.iter().map(|(blob, _)| blob.size).sum();
+        writeln!(f, "  {verb} ({}, {bytes} bytes)", report.chosen.len())?;
+        for (blob, standing) in &report.chosen {
+            writeln!(
+                f,
+                "    {} {} bytes, since {}, {}, {}: {}",
+                blob.address,
+                blob.size,
+                blob.reason.at,
+                standing.as_str(),
+                blob.reason.code,
+                blob.reason.detail
+            )?;
+        }
+        if report.younger > 0 {
+            writeln!(f, "  too recent ({})", report.younger)?;
         }
         Ok(())
     }
@@ -1686,7 +1755,7 @@ impl std::fmt::Display for Rendered<'_, ScrubReport> {
             if report.findings.len() == 1 { "" } else { "s" },
             report.bytes_hashed,
             if report.budget_exhausted {
-                ", budget exhausted — the pass did not finish looking"
+                ", the next deep pass goes on from here"
             } else {
                 ""
             }
@@ -1715,7 +1784,15 @@ impl std::fmt::Display for Rendered<'_, ScrubReport> {
                 report.receipts_ledgered
             )?;
         }
-        if report.is_clean() {
+        let held = &report.quarantine;
+        if let Some(oldest) = held.oldest {
+            writeln!(
+                f,
+                "  quarantine: {} blob(s), {} bytes, oldest since {oldest}",
+                held.blobs, held.bytes
+            )?;
+        }
+        if report.is_clean() && !report.budget_exhausted {
             writeln!(f, "  the index and the store agree")?;
         }
         Ok(())

@@ -7,6 +7,7 @@
 //! Every case also asserts the store and index are unchanged afterwards. That is the one
 //! property this module's whole design rests on, so it is checked rather than assumed.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
@@ -27,6 +28,7 @@ struct Harness {
     blobs: Arc<InMemoryBlobStore>,
     shares: Arc<InMemoryShares>,
     clock: Arc<ManualClock>,
+    positions: Arc<crate::scrub::position::InMemoryScrubPositions>,
 }
 
 /// The album every scrub fixture files under, as the manifest's `album_id` must be a UUID.
@@ -131,6 +133,7 @@ impl Harness {
         ));
         let shares = Arc::new(InMemoryShares::new());
         let clock = Arc::new(ManualClock::default());
+        let positions = Arc::new(crate::scrub::position::InMemoryScrubPositions::default());
         let context = ScrubContext::new(
             References::new(
                 index.clone(),
@@ -140,6 +143,7 @@ impl Harness {
             ),
             blobs.clone(),
             clock.clone(),
+            positions.clone(),
         );
         Self {
             context,
@@ -147,6 +151,7 @@ impl Harness {
             blobs,
             shares,
             clock,
+            positions,
         }
     }
 
@@ -320,7 +325,13 @@ async fn a_missing_blob_is_a_dangling_reference_and_the_row_survives() {
         })
     ));
 
-    let (rows, _) = h.snapshot().await;
+    let (mut rows, _) = h.snapshot().await;
+    for (row, before) in rows.iter_mut().zip(&before.0) {
+        // The loss was published, which moves the row in its feeds and changes nothing else.
+        assert!(row.sync_seq > before.sync_seq);
+        row.sync_seq = before.sync_seq;
+        row.album_seq = before.album_seq;
+    }
     assert_eq!(
         rows, before.0,
         "erasing the row would destroy the only record that the asset should exist, which is \
@@ -469,21 +480,148 @@ async fn bit_rot_is_found_only_by_a_deep_pass() {
     assert!(report.bytes_hashed > 0);
 }
 
+/// The scrub acts on damage: it quarantines the bytes and records the loss, and until a client
+/// uploads them again every pass reports how long they have been gone (#1370).
 #[tokio::test]
-async fn a_deep_pass_that_runs_out_of_budget_is_not_clean() {
+async fn a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back() {
     let h = Harness::new();
-    h.publish("budgeted").await;
+    h.publish("rotten").await;
+    let address = h.store(b"rotten-original").await;
+    h.record(&asset_id("rotten"), BlobRole::Original, &address)
+        .await;
+    h.blobs.put(&address, b"rot").await.expect("damage");
+    let found = h.clock.now();
 
-    let report = scrub(&h.context, Depth::Deep { budget: 1 })
+    let report = scrub(&h.context, deep()).await.expect("a pass");
+    assert_eq!(report.count("byte_mismatch"), 1);
+    assert!(h.blobs.stat(&address).await.expect("stat").is_none());
+    assert_eq!(
+        (report.quarantine.blobs, report.quarantine.bytes),
+        (1, 3),
+        "{report:?}"
+    );
+    assert_eq!(report.quarantine.oldest, Some(found));
+
+    h.clock.advance(jiff::SignedDuration::from_hours(48));
+    let report = scrub(&h.context, Depth::Structural).await.expect("a pass");
+    assert!(report.findings.contains(&Finding::BlobLost {
+        address: address.clone(),
+        since: found
+    }));
+    assert_eq!(
+        report.count("dangling_reference"),
+        0,
+        "one finding, not two"
+    );
+
+    h.blobs
+        .put(&address, b"rotten-original")
+        .await
+        .expect("restored");
+    let report = scrub(&h.context, Depth::Structural).await.expect("a pass");
+    assert!(report.is_clean(), "{report:?}");
+    assert_eq!(report.quarantine.blobs, 1, "the bad copy is still held");
+}
+
+#[tokio::test]
+async fn a_missing_blob_is_recorded_as_lost() {
+    let h = Harness::new();
+    h.publish("gone").await;
+    let address = h.store(b"gone-original").await;
+    h.record(&asset_id("gone"), BlobRole::Original, &address)
+        .await;
+    h.blobs.remove(&address).await.expect("remove");
+
+    let report = scrub(&h.context, Depth::Structural).await.expect("a pass");
+    assert_eq!(report.count("dangling_reference"), 1);
+    let losses = h.index.losses().await.expect("losses");
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].address, address);
+}
+
+/// Each pass goes on where the last one stopped, and one blob larger than the whole budget is
+/// read rather than passed over for ever (#1407).
+#[tokio::test]
+async fn deep_passes_go_on_from_each_other_and_read_a_blob_past_the_budget() {
+    let h = Harness::new();
+    let mut unread = BTreeSet::new();
+    for n in 0..6_u8 {
+        unread.insert(h.store(&vec![n; if n == 3 { 5_000 } else { 100 }]).await);
+    }
+    let blobs = unread.len();
+    let mut passes = 0;
+    let mut before = None;
+    while !unread.is_empty() {
+        passes += 1;
+        assert!(passes <= blobs, "a pass read nothing new");
+        let report = scrub(&h.context, Depth::Deep { budget: 150 })
+            .await
+            .expect("a pass");
+        assert!(report.bytes_hashed > 0);
+        let after = h
+            .positions
+            .read()
+            .await
+            .expect("read")
+            .expect("saved")
+            .after;
+        unread.retain(|address| {
+            let read = before.as_ref().is_none_or(|before| address > before)
+                && after.as_ref().is_none_or(|after| address <= after);
+            !read
+        });
+        before = after;
+    }
+    // From a position in the middle, a budget for everything reads everything once.
+    scrub(&h.context, Depth::Deep { budget: 150 })
         .await
         .expect("a pass");
-    assert!(report.findings.is_empty());
-    assert!(report.budget_exhausted);
-    assert!(
-        !report.is_clean(),
-        "a clean report from a truncated pass is not a clean store, and an operator alerting on \
-         the finding count has to be able to tell the difference"
-    );
+    let report = scrub(&h.context, deep()).await.expect("a pass");
+    assert_eq!(report.bytes_hashed, 5_500);
+    assert!(!report.budget_exhausted);
+}
+
+/// Run daily, the deep pass reads every blob again within 30 days, whatever its budget is and
+/// however the store grows (K5, #1407).
+#[tokio::test]
+async fn a_daily_deep_pass_reads_every_blob_within_30_days() {
+    let h = Harness::new();
+    let day = jiff::SignedDuration::from_hours(24);
+    let mut read_at = BTreeMap::new();
+    for n in 0..40_u16 {
+        let address = h.store(&vec![1; 100 + usize::from(n) * 7]).await;
+        read_at.insert(address, h.clock.now());
+    }
+    for today in 0..150_u16 {
+        // The first weeks run well ahead of their pace, and the store then doubles.
+        let budget = if today < 20 { 4_000 } else { 1 };
+        if today == 40 {
+            for n in 0..40_u16 {
+                let address = h.store(&vec![2; 100 + usize::from(n) * 7]).await;
+                read_at.insert(address, h.clock.now());
+            }
+        }
+        let started = h.positions.read().await.expect("read");
+        scrub(&h.context, Depth::Deep { budget })
+            .await
+            .expect("a pass");
+        let stopped = h.positions.read().await.expect("read").expect("saved");
+        let from = started.as_ref().and_then(|at| at.after.clone());
+        let new_round = started.is_none_or(|before| before.round_started != stopped.round_started);
+        let now = h.clock.now();
+        for (address, last) in &mut read_at {
+            let past = from.as_ref().is_none_or(|from| address > from);
+            let reached = stopped.after.as_ref().is_some_and(|to| address <= to);
+            if (new_round && (past || reached)) || (past && reached) {
+                *last = now;
+            }
+            assert!(
+                now.duration_since(*last) <= day * 30,
+                "day {today}: a blob was last read at {last}"
+            );
+        }
+        h.clock.advance(day);
+    }
 }
 
 #[tokio::test]

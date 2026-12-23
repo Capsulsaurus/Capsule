@@ -575,6 +575,7 @@ mod postgres_conformance {
                 ),
                 blobs.clone(),
                 clock.clone(),
+                Arc::new(crate::scrub::position::InMemoryScrubPositions::default()),
             )
             .with_quotas(quotas.clone());
             let report = scrub(&scrubber, Depth::Structural)

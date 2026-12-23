@@ -161,17 +161,17 @@ F15 (planned #1595). A client original that fails validation is re-fetched from 
 
 ### Repairing a Lost or Corrupt Blob
 
-A content address is its own acceptance test. Any device that can produce bytes hashing to the address can restore it, and the server can check the repair without a key. None of this is built: today the deep scrub and deep verify report a bad blob and leave it in place.
+A content address is its own acceptance test. Any device that can produce bytes hashing to the address can restore it, and the server can check the repair without a key.
 
-:::rules[Blob repair]{complete planned="#1370"}
+:::rules[Blob repair]{complete}
 
-R1. A failed deep re-hash, a scrub mismatch, or a read of a committed blob that errors or comes up short detects damage. A read error first queues a re-hash of that blob.
+R1. A failed deep re-hash, a scrub mismatch, a read of a committed blob that errors or comes up short, or a committed address the store does not hold detects damage. A failed read first queues a re-hash of that blob.
 
-R2. A blob that fails its re-hash or cannot be read is moved to `quarantine/` with a reason and recorded as lost. Its rows stay. From then on it is neither stored, retrievable nor durable, a fetch answers as for an address whose bytes are gone, the asset's feed entry is re-emitted with that role unheld, and the loss is logged at `ERROR`.
+R2. A blob that fails its re-hash or cannot be read is moved to `quarantine/` with a reason and recorded as lost. Its rows stay. From then on it is neither stored, retrievable nor durable, a fetch answers as for an address whose bytes are gone, the asset's feed entry is re-emitted with that role unheld, and the loss is logged at `ERROR`. The metadata blob and the manifest stay named in the entry, because the manifest binds them; a fetch of either says they are gone.
 
-R3. A client that sees a held role become unheld, or a non-durable verdict for an asset it has a receipt for, re-uploads if it can produce the exact bytes: a kept ciphertext, or a deterministic re-seal of the original under the manifest's file key and nonce prefix, checked against the address before a byte is sent. Re-sealing identical plaintext puts no second plaintext under a nonce.
+R3. A client that sees a held role become unheld, or a non-durable verdict for an asset it has a receipt for, re-uploads on its next push if it can produce the exact bytes: a kept ciphertext, or a deterministic re-seal of the original under the manifest's file key and nonce prefix, checked against the address before a byte is sent. Re-sealing identical plaintext puts no second plaintext under a nonce.
 
-R4. A lost derivative is not repaired but regenerated as a fresh derivative chain ([](/design/thumbnails/)).
+R4. A lost derivative is repaired the same way by a device that kept its exact bytes. When none did, it stays lost until a fresh derivative chain replaces it ([](/design/thumbnails/)).
 
 R5. Finalizing a repair re-hashes the bytes, commits them, clears the loss record, issues a fresh receipt and re-emits the feed entry. The re-upload is an ordinary session, because a lost address is not a duplicate. The quarantined copy stays until its retention ends ([](/design/filesystem/server/#quarantine-retention)).
 
@@ -212,9 +212,10 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 - Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
 - No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
 - Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
+- Repair: `capsule-e2e/tests/case_18_repair_corrupt_blob.rs::e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server`, `capsule-server/tests/upload.rs::a_corrupt_blob_is_uploaded_again_like_any_other`, and the interleavings in `capsule-server/src/loss/tests.rs`.
 - Failed flush: `capsule-server/src/blob/fs/tests.rs::a_failed_flush_degrades_the_root_until_it_is_reopened`, `capsule-server/src/blob/fs/tests.rs::a_commit_whose_directory_flush_failed_is_replaced_by_the_next`, `capsule-server/src/ledger/tests.rs::a_failed_flush_seals_the_owners_ledger_until_a_restart` and `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
 - Not tested: a power cut, and a client flush failure (:rule[F5]). The failed flushes above are injected, not a device's.
 
 ## Gaps
 
-Loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

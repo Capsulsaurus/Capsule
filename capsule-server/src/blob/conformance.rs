@@ -38,7 +38,8 @@ use jiff::Timestamp;
 
 use super::address::ContentAddress;
 use super::{
-    BlobError, BlobFuture, BlobStat, BlobStore, Placement, QuarantineReason, QuarantinedBlob,
+    BlobError, BlobFuture, BlobStat, BlobStore, CORRUPT, Placement, QuarantineReason,
+    QuarantinedBlob, Recheck,
 };
 use crate::store::UploadId;
 
@@ -914,6 +915,7 @@ pub async fn quarantining_pulls_a_blob_out_of_the_store_and_records_why(h: &dyn 
         held.contains(&QuarantinedBlob {
             address: address.clone(),
             reason,
+            size: 34,
         }),
         "the bytes are preserved for forensic inspection, with the check that rejected them"
     );
@@ -948,6 +950,47 @@ pub async fn quarantining_an_absent_address_holds_nothing(h: &dyn Harness) {
 // The whole suite
 // ===========================================================================================
 
+/// Bytes that hash to their address stay; others are held with what they hash to, and are gone
+/// from the hold once discarded (#1370).
+pub async fn a_recheck_holds_only_bytes_that_are_not_their_addresses(h: &dyn Harness) {
+    let store = h.store();
+    let at = jiff::Timestamp::from_second(1_000).expect("an instant");
+    let good = ContentAddress::parse(&capsule_core::crypto::hash::hash_bytes(b"good").to_hex())
+        .expect("an address");
+    ok(store.put(&good, b"good").await, "put");
+    assert_eq!(
+        ok(store.recheck(&good, at).await, "recheck"),
+        Recheck::Intact { size: 4 }
+    );
+    assert!(ok(store.stat(&good).await, "stat").is_some());
+
+    ok(store.put(&good, b"rot").await, "damage");
+    let found = capsule_core::crypto::hash::hash_bytes(b"rot").to_hex();
+    assert_eq!(
+        ok(store.recheck(&good, at).await, "recheck"),
+        Recheck::Corrupt { found, size: 3 }
+    );
+    assert_eq!(ok(store.stat(&good).await, "stat"), None);
+    assert_eq!(
+        ok(store.recheck(&good, at).await, "recheck"),
+        Recheck::Absent
+    );
+    let held = ok(store.quarantined().await, "quarantined");
+    let entry = held
+        .iter()
+        .find(|blob| blob.address == good)
+        .expect("it is held");
+    assert_eq!((entry.reason.code.as_str(), entry.size), (CORRUPT, 3));
+
+    assert!(ok(store.discard_quarantined(&good).await, "discard"));
+    assert!(!ok(store.discard_quarantined(&good).await, "discard again"));
+    assert!(
+        !ok(store.quarantined().await, "quarantined")
+            .iter()
+            .any(|blob| blob.address == good)
+    );
+}
+
 /// Run every case above against one harness, in order.
 ///
 /// For a backend where standing up a harness is expensive this is the entry point. A unit-tier
@@ -981,4 +1024,5 @@ pub async fn run_all(h: &dyn Harness) {
     removing_a_blob_drops_it_from_lookup_and_from_enumeration(h).await;
     quarantining_pulls_a_blob_out_of_the_store_and_records_why(h).await;
     quarantining_an_absent_address_holds_nothing(h).await;
+    a_recheck_holds_only_bytes_that_are_not_their_addresses(h).await;
 }

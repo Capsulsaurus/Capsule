@@ -295,7 +295,7 @@ D3. A merge is additive: it never deletes a blob or rewrites a manifest.
 
 D4. Adoption does not apply to a retry of the same asset, a `replace` member, a signed manifest, or bytes the store does not hold, for which the create opens an ordinary session.
 
-D5 (planned #1370). An address recorded as lost counts as bytes the store does not hold.
+D5. An address recorded as lost counts as bytes the store does not hold.
 
 D6. An adoption that would re-point a singular role is `400 error.upload.envelope_mismatch`.
 
@@ -359,4 +359,4 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 
 ## Gaps
 
-Hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

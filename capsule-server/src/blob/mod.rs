@@ -273,6 +273,47 @@ pub struct QuarantinedBlob {
     pub address: ContentAddress,
     /// Why it was pulled.
     pub reason: QuarantineReason,
+    /// Its length in bytes.
+    pub size: u64,
+}
+
+/// The reason code of a blob [`BlobStore::recheck`] quarantined because its bytes are not its
+/// address's.
+pub const CORRUPT: &str = "blob.corrupt";
+/// The reason code of a blob [`BlobStore::recheck`] quarantined because it does not read.
+pub const UNREADABLE: &str = "blob.unreadable";
+
+/// What [`BlobStore::recheck`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recheck {
+    /// The bytes hash to the address.
+    Intact {
+        /// How many there are.
+        size: u64,
+    },
+    /// They hash to something else, and are in quarantine.
+    Corrupt {
+        /// What they hash to.
+        found: String,
+        /// How many there are.
+        size: u64,
+    },
+    /// The device could not read them, and they are in quarantine.
+    Unreadable {
+        /// What it said.
+        detail: String,
+    },
+    /// Nothing is stored there.
+    Absent,
+}
+
+/// The reason a recheck quarantines a blob whose bytes hash to `found`.
+fn corrupt(found: &str, at: Timestamp) -> QuarantineReason {
+    QuarantineReason {
+        code: CORRUPT.to_owned(),
+        detail: format!("the bytes hash to {found}"),
+        at,
+    }
 }
 
 /// Ciphertext storage: staging, content-addressed commit, lookup, enumeration, removal, hold.
@@ -436,6 +477,17 @@ pub trait BlobStore: fmt::Debug + Send + Sync {
         address: &'a ContentAddress,
         reason: QuarantineReason,
     ) -> BlobFuture<'a, bool>;
+
+    /// Read `address` whole from its device, not from memory, and hash it. Bytes that are not the
+    /// address's, or that the device fails to read, are quarantined at `at`.
+    ///
+    /// Only the very bytes that were read are moved: a commit that replaced them meanwhile keeps
+    /// its own, and the answer is then about those.
+    fn recheck<'a>(&'a self, address: &'a ContentAddress, at: Timestamp)
+    -> BlobFuture<'a, Recheck>;
+
+    /// Delete `address` from the hold, and its reason. `true` if it was held.
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool>;
 
     /// Everything currently held, in ascending content-address order.
     ///

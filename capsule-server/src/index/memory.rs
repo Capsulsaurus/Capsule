@@ -57,9 +57,38 @@ struct Inner {
     ledger_heads: BTreeMap<OwnerId, LedgerHead>,
     /// The newest instant each owner's ledger recorded.
     recorded: BTreeMap<OwnerId, Timestamp>,
+    /// The blobs on record as lost.
+    losses: BTreeMap<ContentAddress, super::Loss>,
 }
 
 impl Inner {
+    /// The addresses lost and not repaired.
+    fn lost(&self) -> std::collections::BTreeSet<ContentAddress> {
+        self.losses
+            .values()
+            .filter(|loss| loss.repaired_at.is_none())
+            .map(|loss| loss.address.clone())
+            .collect()
+    }
+
+    /// Move every published row that names `address` to the head of its feeds.
+    fn publish_again(&mut self, address: &ContentAddress) -> usize {
+        let named: Vec<AssetRow> = self
+            .rows
+            .values()
+            .filter(|row| row.sync_seq.is_some())
+            .filter(|row| row.blobs.iter().any(|blob| &blob.address == address))
+            .cloned()
+            .collect();
+        for row in &named {
+            let minted = self.mint(row);
+            let mut row = row.clone();
+            row.move_to(minted);
+            self.rows.insert(row.asset_id.clone(), row);
+        }
+        named.len()
+    }
+
     /// Allocate `owner`'s next sequence number.
     ///
     /// Callable only with the lock held, which is what makes allocation order equal publication
@@ -701,6 +730,67 @@ impl AssetIndex for InMemoryAssetIndex {
         })
     }
 
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, super::LossRecord> {
+        Box::pin(async move {
+            let mut inner = lock(&self.inner);
+            if !inner.rows.values().any(|row| {
+                row.superseded.contains(address)
+                    || row.blobs.iter().any(|blob| &blob.address == address)
+            }) {
+                return Ok(super::LossRecord::Unreferenced);
+            }
+            if inner
+                .losses
+                .get(address)
+                .is_some_and(|loss| loss.repaired_at.is_none())
+            {
+                return Ok(super::LossRecord::Known);
+            }
+            inner.losses.insert(
+                address.clone(),
+                super::Loss {
+                    address: address.clone(),
+                    found_at: at,
+                    repaired_at: None,
+                },
+            );
+            let entries = inner.publish_again(address);
+            Ok(super::LossRecord::Recorded { entries })
+        })
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, bool> {
+        Box::pin(async move {
+            let mut inner = lock(&self.inner);
+            let Some(loss) = inner
+                .losses
+                .get_mut(address)
+                .filter(|loss| loss.repaired_at.is_none())
+            else {
+                return Ok(false);
+            };
+            loss.repaired_at = Some(at);
+            inner.publish_again(address);
+            Ok(true)
+        })
+    }
+
+    fn forget_loss<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        Box::pin(async move { Ok(lock(&self.inner).losses.remove(address).is_some()) })
+    }
+
+    fn losses(&self) -> IndexFuture<'_, Vec<super::Loss>> {
+        Box::pin(async move { Ok(lock(&self.inner).losses.values().cloned().collect()) })
+    }
+
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64> {
         Box::pin(async move {
             Ok(lock(&self.inner)
@@ -794,12 +884,13 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, Vec<FeedEntry>> {
         Box::pin(async move {
             let inner = lock(&self.inner);
+            let lost = inner.lost();
             let mut page: Vec<FeedEntry> = inner
                 .rows
                 .values()
                 .filter(|row| &row.owner_id == owner)
                 .filter(|row| row.sync_seq.is_some_and(|seq| seq > after))
-                .filter_map(|row| entry_for(row, after, Sequence::Owner))
+                .filter_map(|row| entry_for(row, after, Sequence::Owner, &lost))
                 .collect();
             page.sort_by_key(|entry| entry.sync_seq);
             page.truncate(limit);
@@ -907,12 +998,13 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, Vec<FeedEntry>> {
         Box::pin(async move {
             let inner = lock(&self.inner);
+            let lost = inner.lost();
             let mut page: Vec<FeedEntry> = inner
                 .rows
                 .values()
                 .filter(|row| &row.owner_id == owner && &row.album_id == album)
                 .filter(|row| row.album_seq.is_some_and(|seq| seq > after))
-                .filter_map(|row| entry_for(row, after, Sequence::Album))
+                .filter_map(|row| entry_for(row, after, Sequence::Album, &lost))
                 .collect();
             page.sort_by_key(|entry| entry.sync_seq);
             page.truncate(limit);

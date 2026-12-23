@@ -43,14 +43,14 @@ fn attestation_over(ledger: Arc<dyn OwnerLedger>) -> AttestationContext {
 
 /// A test clock that starts at the epoch and moves when told.
 #[derive(Debug, Default)]
-struct StepClock(std::sync::Mutex<Timestamp>);
+pub(super) struct StepClock(std::sync::Mutex<Timestamp>);
 
 impl StepClock {
     fn new() -> Arc<Self> {
         Arc::new(Self(std::sync::Mutex::new(Timestamp::UNIX_EPOCH)))
     }
 
-    fn advance(&self, by: SignedDuration) {
+    pub(super) fn advance(&self, by: SignedDuration) {
         let mut now = self
             .0
             .lock()
@@ -69,16 +69,16 @@ impl crate::store::Clock for StepClock {
 }
 
 /// The four collaborators plus the clock, assembled.
-struct Harness {
-    context: CollectionContext,
-    index: Arc<InMemoryAssetIndex>,
-    blobs: Arc<InMemoryBlobStore>,
+pub(super) struct Harness {
+    pub(super) context: CollectionContext,
+    pub(super) index: Arc<InMemoryAssetIndex>,
+    pub(super) blobs: Arc<InMemoryBlobStore>,
     marks: Arc<InMemoryCollection>,
     quotas: Arc<crate::quota::InMemoryQuota>,
     shares: Arc<crate::share::InMemoryShares>,
     uploads: Arc<crate::store::memory::InMemoryUploadSessions>,
     drops: Arc<crate::drop::InMemoryDrops>,
-    clock: Arc<StepClock>,
+    pub(super) clock: Arc<StepClock>,
     /// The owner ledgers the purge appends to.
     ledger: Arc<InMemoryLedger>,
     /// Signs into [`Self::ledger`].
@@ -86,7 +86,7 @@ struct Harness {
 }
 
 impl Harness {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let index = Arc::new(InMemoryAssetIndex::new());
         let blobs = Arc::new(InMemoryBlobStore::new());
         let marks = Arc::new(InMemoryCollection::new());
@@ -211,7 +211,7 @@ impl Harness {
     }
 
     /// Publish `asset` holding `bytes` as a derivative, and return the address.
-    async fn publish(&self, asset: &str, bytes: &[u8]) -> ContentAddress {
+    pub(super) async fn publish(&self, asset: &str, bytes: &[u8]) -> ContentAddress {
         let id = AssetId::new(asset);
         let reserved = self
             .index
@@ -975,6 +975,33 @@ impl AssetIndex for RacesTheListing {
         size: u64,
     ) -> crate::index::IndexFuture<'a, crate::index::SizeRepair> {
         self.inner.repair_blob_size(asset, role, address, size)
+    }
+
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a crate::blob::ContentAddress,
+        at: Timestamp,
+    ) -> crate::index::IndexFuture<'a, crate::index::LossRecord> {
+        self.inner.record_loss(address, at)
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a crate::blob::ContentAddress,
+        at: Timestamp,
+    ) -> crate::index::IndexFuture<'a, bool> {
+        self.inner.record_repair(address, at)
+    }
+
+    fn forget_loss<'a>(
+        &'a self,
+        address: &'a crate::blob::ContentAddress,
+    ) -> crate::index::IndexFuture<'a, bool> {
+        self.inner.forget_loss(address)
+    }
+
+    fn losses(&self) -> crate::index::IndexFuture<'_, Vec<crate::index::Loss>> {
+        self.inner.losses()
     }
 
     fn reference_count<'a>(

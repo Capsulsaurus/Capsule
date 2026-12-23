@@ -411,8 +411,17 @@ fn a_scrub_groups_findings_by_the_class_an_operator_alerts_on() {
         budget_exhausted: false,
         ledger_links_only: false,
         receipts_ledgered: 0,
+        quarantine: crate::scrub::QuarantineSummary {
+            blobs: 2,
+            bytes: 9,
+            oldest: Some(jiff::Timestamp::UNIX_EPOCH),
+        },
     };
     let rendered = render_scrub(&report).to_string();
+    assert!(
+        rendered.contains("quarantine: 2 blob(s), 9 bytes, oldest since 1970-01-01T00:00:00Z"),
+        "{rendered}"
+    );
     assert!(rendered.contains("3 findings"), "{rendered}");
     assert!(rendered.contains("orphan (2)"), "{rendered}");
     assert!(rendered.contains("debris (1)"), "{rendered}");
@@ -421,18 +430,20 @@ fn a_scrub_groups_findings_by_the_class_an_operator_alerts_on() {
 }
 
 #[test]
-fn a_truncated_deep_pass_is_not_a_clean_one() {
-    // A clean report from a pass that stopped early is the one answer a scrub must never
-    // give, so the rendering says so out loud as well.
+fn a_deep_pass_that_stopped_at_its_budget_says_so() {
+    // Every daily slice stops early, so it is no finding; but it has not shown that the whole
+    // store agrees either.
     let report = ScrubReport {
         findings: Vec::new(),
         bytes_hashed: 1024,
         budget_exhausted: true,
-        ledger_links_only: false,
-        receipts_ledgered: 0,
+        ..ScrubReport::default()
     };
     let rendered = render_scrub(&report).to_string();
-    assert!(rendered.contains("budget exhausted"), "{rendered}");
+    assert!(
+        rendered.contains("the next deep pass goes on from here"),
+        "{rendered}"
+    );
     assert!(!rendered.contains("agree"), "{rendered}");
 }
 

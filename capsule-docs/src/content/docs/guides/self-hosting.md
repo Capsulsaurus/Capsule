@@ -17,10 +17,9 @@ You build the server from source. It stores only ciphertext and never decodes me
 
 Read this before the rest. Each of these is designed and **not built**, and the sections below do not rely on it.
 
-| Not built                           | What that means for you                    | Issue                                                        |
-| ----------------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
-| Sealing of second-factor secrets    | A leaked database or backup discloses them | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
-| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it  | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
+| Not built                        | What that means for you                    | Issue                                                        |
+| -------------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
+| Sealing of second-factor secrets | A leaked database or backup discloses them | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
 
 ## What you need
 
@@ -421,9 +420,15 @@ default to a dry run:
   also needs the server's `ATTESTATION_KEY_SEED`, because each purge is signed into the
   owner ledger ([](/design/filesystem/server/#the-owner-ledger)) first, and refuses without it. It
   exits non-zero when the ledger could not record a purge; that asset is kept for the next run.
-- `capsule-server scrub [--deep]`: read-only integrity check of the index against the blob store.
-  It **exits non-zero on any finding**, so alert on that
-  ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
+- `capsule-server scrub [--deep]`: checks the index against the blob store. It **exits non-zero on
+  any finding**, so alert on that ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
+  With `--deep` it also reads stored bytes back from the disk. Run it daily: each run goes on where
+  the last one stopped and reads up to `--budget` bytes, or more when it would otherwise not read
+  every blob within 30 days. A blob that is damaged or missing is recorded as lost, its bytes are
+  set aside, and a device that still holds the photo uploads it again at its next `capsule push`.
+- `capsule-server quarantine`: lists what was set aside, how long ago, and whether an asset still
+  needs it. `--apply` deletes what it lists, and `--older-than-days` narrows both. `gc --apply`
+  deletes the damaged copy of a photo by itself 30 days after a device uploaded it again.
 
 After restoring a backup or losing the database, rebuild the index from the owner ledgers under
 `BLOB_ROOT` ([](/design/filesystem/server/#rebuild)). Set `ATTESTATION_KEY_SEED` on the host so it

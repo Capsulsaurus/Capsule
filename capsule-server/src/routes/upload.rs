@@ -1268,6 +1268,21 @@ pub async fn create_upload(
             store_unavailable(&error, "look up a duplicate blob");
             CreateRejection::unavailable(upload.clock())
         })?;
+    // A row is not the bytes: an address whose blob is lost is not a duplicate, and an ordinary
+    // session is what restores it (#1370).
+    let duplicate = match duplicate {
+        Some(existing) => {
+            let stat = upload.blobs().stat(&address).await.map_err(|error| {
+                tracing::error!(%error, %address, "the blob store could not answer for a duplicate");
+                CreateRejection::unavailable(upload.clock())
+            })?;
+            if stat.is_none() {
+                tracing::info!(%owner, existing_asset = %existing, %address, "the store lost these bytes; taking them again");
+            }
+            stat.map(|_| existing)
+        }
+        None => None,
+    };
     // Only a *create* of a *different* asset adopts (#672). The same asset holding the blob is a
     // retry with a lost `201`, whose row already names it; a `replace` member records nothing
     // until its manifest applies the whole bundle as one op, which names the blob itself.
