@@ -129,9 +129,9 @@ filters.
 ### The operator commands
 
 `gc`, `purge` and `scrub` are the jobs in [](/design/filesystem/maintenance/). They take a blob root
-and **no token-signing key**. Only `purge --apply` also needs `ATTESTATION_KEY_SEED`: it signs each
+and **no token-signing key**. Two also need `ATTESTATION_KEY_SEED`. `purge --apply` signs each
 purge into the owner ledger ([](/design/filesystem/server/#the-owner-ledger)) first and refuses to
-apply without it. Without `--memory` they read Postgres (index, marks and, for `scrub`, live
+apply without it. `gc` verifies those ledgers and collects no blob beside a signed one it cannot check. Without `--memory` they read Postgres (index, marks and, for `scrub`, live
 upload sessions). `gc` and `purge` dry-run unless `--apply`. `scrub` mutates nothing and exits
 non-zero on a non-empty report, including a `--deep` pass that ran out of budget.
 

@@ -66,22 +66,23 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 
 ## Server: Other
 
-| Finding                             | Found by               | Class | Automatic response                          | Command                                   | State                                                        |
-| ----------------------------------- | ---------------------- | ----- | ------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------ |
-| `fsync_failed`, stage               | Chunk write            | A     | The session fails; no new writes            | Replace the disk; restart                 | Built; :rule[design/transfer#F1]                             |
-| `fsync_failed`, commit or directory | Finalization           | A     | No row written; no new writes               | The same                                  | Built; :rule[design/transfer#F2]                             |
-| `fsync_failed`, ledger              | Append                 | A     | The owner's ledger is sealed; no new writes | Replace the disk; restart, then `rebuild` | Built; :rule[design/transfer#F3]                             |
-| `storage_full`                      | Any write              | A     | `507`                                       | Add space; `gc --apply`                   | Built; reserve :rule[design/quota#E6]                        |
-| `blob_lost`                         | Scrub, verify, read    | S→X   | Quarantined, and dropped from the feed      | `capsule push`, else restore              | Built                                                        |
-| `ledger_behind_anchor`              | Append, rebuild, scrub | A     | The owner's writes are refused              | `rebuild --apply`                         | Built                                                        |
-| `ledger_anchor_mismatch`            | Append, rebuild, scrub | A     | The same; never accepted by itself          | `rebuild --apply --accept-rewrites`       | Built                                                        |
-| `ledger_torn_tail`                  | Append                 | S     | Tail cut                                    | —                                         | Built                                                        |
-| `gc_dangling`                       | `gc`                   | A     | Row kept                                    | As `dangling_reference`                   | Built                                                        |
-| `gc_claims_unreadable`              | `gc`                   | A     | The pass stops; nothing is swept            | Fix the database; rerun                   | Built                                                        |
-| `schema_behind`, `schema_drift`     | Boot                   | A     | Refuses to start                            | `capsule-server-migration up`             | Built                                                        |
-| `clock_regressed`                   | Boot, runtime          | A     | None yet                                    | Fix the clock                             | :rule[design/filesystem/operations#CK3]                      |
-| `database_unreachable`              | Any request            | A     | `503`                                       | Restore PostgreSQL                        | Built                                                        |
-| `backup_stale`, `backup_unverified` | Operator's job marker  | A     | None: Capsule does not run the backup       | The restore drill                         | [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389) |
+| Finding                             | Found by               | Class | Automatic response                          | Command                                    | State                                                        |
+| ----------------------------------- | ---------------------- | ----- | ------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
+| `fsync_failed`, stage               | Chunk write            | A     | The session fails; no new writes            | Replace the disk; restart                  | Built; :rule[design/transfer#F1]                             |
+| `fsync_failed`, commit or directory | Finalization           | A     | No row written; no new writes               | The same                                   | Built; :rule[design/transfer#F2]                             |
+| `fsync_failed`, ledger              | Append                 | A     | The owner's ledger is sealed; no new writes | Replace the disk; restart, then `rebuild`  | Built; :rule[design/transfer#F3]                             |
+| `storage_full`                      | Any write              | A     | `507`                                       | Add space; `gc --apply`                    | Built; reserve :rule[design/quota#E6]                        |
+| `blob_lost`                         | Scrub, verify, read    | S→X   | Quarantined, and dropped from the feed      | `capsule push`, else restore               | Built                                                        |
+| `ledger_behind_anchor`              | Append, rebuild, scrub | A     | The owner's writes are refused              | `rebuild --apply`                          | Built                                                        |
+| `ledger_anchor_mismatch`            | Append, rebuild, scrub | A     | The same; never accepted by itself          | `rebuild --apply --accept-rewrites`        | Built                                                        |
+| `ledger_torn_tail`                  | Append                 | S     | Tail cut                                    | —                                          | Built                                                        |
+| `gc_dangling`                       | `gc`                   | A     | Row kept                                    | As `dangling_reference`                    | Built                                                        |
+| `gc_withheld`                       | `gc`                   | A     | No blob is marked or swept                  | Set the key; `rebuild`; restore the ledger | Built; :rule[design/filesystem/server#GC9]                   |
+| `gc_claims_unreadable`              | `gc`                   | A     | The pass stops; nothing is swept            | Fix the database; rerun                    | Built                                                        |
+| `schema_behind`, `schema_drift`     | Boot                   | A     | Refuses to start                            | `capsule-server-migration up`              | Built                                                        |
+| `clock_regressed`                   | Boot, runtime          | A     | None yet                                    | Fix the clock                              | :rule[design/filesystem/operations#CK3]                      |
+| `database_unreachable`              | Any request            | A     | `503`                                       | Restore PostgreSQL                         | Built                                                        |
+| `backup_stale`, `backup_unverified` | Operator's job marker  | A     | None: Capsule does not run the backup       | The restore drill                          | [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389) |
 
 ## Client: Library
 
@@ -143,13 +144,13 @@ D5. No key, token, caption, file name or plaintext hash appears in the output.
 
 Jobs run from the operator's timer, not inside `serve` ([](/guides/self-hosting/#maintenance)).
 
-| Job             | Cadence     | Alert                         | State                                                        |
-| --------------- | ----------- | ----------------------------- | ------------------------------------------------------------ |
-| `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                        |
-| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | Built: :rule[design/filesystem/operations#K5]                |
-| `gc --apply`    | Daily       | 72 h without success          | Built                                                        |
-| `purge --apply` | Daily       | Non-zero                      | Built                                                        |
-| `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384) |
+| Job             | Cadence     | Alert                             | State                                                        |
+| --------------- | ----------- | --------------------------------- | ------------------------------------------------------------ |
+| `scrub`         | Daily       | Non-zero, or 48 h without one     | Built                                                        |
+| `scrub --deep`  | Daily slice | Any blob unread for 30 days       | Built: :rule[design/filesystem/operations#K5]                |
+| `gc --apply`    | Daily       | Non-zero, or 72 h without success | Built                                                        |
+| `purge --apply` | Daily       | Non-zero                          | Built                                                        |
+| `doctor --json` | Hourly      | Exit not 0                        | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384) |
 
 ## Validation
 

@@ -11,6 +11,7 @@ NoNewPrivileges=true
 Volume=capsule-blobs.volume:/var/lib/capsule/blobs
 Environment=BLOB_ROOT=/var/lib/capsule/blobs
 Secret=capsule-database-url,type=env,target=DATABASE_URL
+Secret=capsule-attestation-key-seed,type=env,target=ATTESTATION_KEY_SEED
 Exec=gc --apply
 
 [Service]

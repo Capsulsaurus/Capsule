@@ -439,6 +439,8 @@ default to a dry run:
 
 - `capsule-server gc --apply`: reclaims unreferenced blobs after a grace window and deletes
   expired sessions, upload sessions and counters. Run it regularly even when storage is not tight.
+  It needs the server's `ATTESTATION_KEY_SEED` to verify the owner ledgers. While one does not
+  verify, or the key is missing, it reclaims no blob, names the ledger and **exits non-zero**.
 - `capsule-server purge --apply`: hard-purges soft-deleted assets whose retention has elapsed. It
   also needs the server's `ATTESTATION_KEY_SEED`, because each purge is signed into the
   owner ledger ([](/design/filesystem/server/#the-owner-ledger)) first, and refuses without it. It
@@ -463,6 +465,11 @@ verifies the ledgers' signatures.
    the server writes to that owner again.
 3. If the report says a ledger was rewritten, the server refuses that owner's writes until you have
    investigated and run `capsule-server rebuild --apply --accept-rewrites`.
+4. If the report says an entry does not verify under its key, check that `ATTESTATION_KEY_SEED` is
+   the server's own. If it is, the ledger was damaged, or an earlier build signed it: before the
+   first release, a new build may refuse what an older one signed. The rebuild restores nothing after
+   that entry, but the photos behind it are still in `BLOB_ROOT`, and `gc` deletes no blob until every
+   ledger verifies. Restore the ledger from a backup, or go back to the build that signed it.
 
 A server that applied lifecycle ops (delete, restore, metadata update, derivative, replace) before
 it recorded their blobs' sizes holds those references at size 0. Run

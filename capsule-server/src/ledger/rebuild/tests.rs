@@ -1938,3 +1938,169 @@ async fn a_host_without_a_key_files_receipts_unchecked() {
     assert_eq!(report.owners[0].receipts_filed, 1);
     assert!(report.owners[0].receipts_refused.is_empty());
 }
+
+// ── Collection after a rebuild ──────────────────────────────────────────────────────────────
+
+impl Server {
+    /// `owner`'s ledger as a build that signed other bytes left it: whole, and with no signature
+    /// this build verifies.
+    async fn sign_as_an_earlier_build(&self, owner: &OwnerId) {
+        let scan = self.ledger.scan(owner).await.expect("a scan");
+        let mut bytes = Vec::new();
+        let mut head = None;
+        for mut entry in scan.entries {
+            entry.core.prior_entry_hash = head;
+            if entry.server_sig.is_some() {
+                entry.server_sig = Some(
+                    self.signer
+                        .sign(SignedKind::CustodyReceipt, &entry.core.signing_bytes()),
+                );
+            }
+            head = Some(entry.chain_hash());
+            bytes.extend_from_slice(&crate::ledger::encode_frame(&entry));
+        }
+        self.ledger.replace_raw(owner, bytes);
+    }
+
+    /// The collector over `index`, verifying the ledgers under `keys`.
+    fn collector(
+        &self,
+        index: Arc<InMemoryAssetIndex>,
+        keys: LedgerKeys,
+    ) -> crate::gc::CollectionContext {
+        crate::gc::CollectionContext::new(
+            crate::gc::References::new(
+                index,
+                Arc::new(
+                    crate::store::memory::InMemoryUploadSessions::with_default_ttl(
+                        self.clock.clone(),
+                    ),
+                ),
+                Arc::new(crate::drop::InMemoryDrops::new()),
+                Arc::new(crate::share::InMemoryShares::new()),
+            ),
+            self.blobs.clone(),
+            Arc::new(crate::gc::memory::InMemoryCollection::new()),
+            self.quotas.clone(),
+            self.clock.clone(),
+            crate::gc::DEFAULT_GRACE_WINDOW,
+        )
+        .with_ledger(self.ledger.clone(), keys)
+    }
+
+    /// Two applied passes with more than the grace window between them.
+    async fn collect_twice(
+        &self,
+        collector: &crate::gc::CollectionContext,
+    ) -> [crate::gc::CollectionReport; 2] {
+        let first = crate::gc::collect(collector, Mode::Apply)
+            .await
+            .expect("a pass");
+        self.clock
+            .advance(crate::gc::DEFAULT_GRACE_WINDOW + jiff::SignedDuration::from_hours(1));
+        let second = crate::gc::collect(collector, Mode::Apply)
+            .await
+            .expect("a pass");
+        [first, second]
+    }
+
+    async fn blob_count(&self) -> usize {
+        let page = self.blobs.enumerate(None, 256).await.expect("a page");
+        page.entries.len()
+    }
+}
+
+/// A rebuild restores nothing past a signature this build refuses. The rows it leaves out were
+/// lost with the database, so their healthy blobs have no reference, and are kept all the same.
+#[tokio::test]
+async fn blobs_a_rebuild_could_not_name_are_never_collected() {
+    let server = Server::new();
+    let (alice, bob) = (owner("alice"), owner("bob"));
+    server.publish(&alice, "alice-one", false).await;
+    server.publish(&bob, "bob-one", false).await;
+    for owner in [&alice, &bob, &signer_owner()] {
+        server.sign(owner).await;
+    }
+    // Past the first signature, which is where the replay stops.
+    server.publish(&alice, "alice-two", false).await;
+    server.sign_as_an_earlier_build(&alice).await;
+    let held = server.blob_count().await;
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    assert!(
+        !report.orphans.is_empty(),
+        "alice's second row is not restored"
+    );
+
+    let collector = server.collector(empty, server.keys());
+    for pass in server.collect_twice(&collector).await {
+        let owners: Vec<_> = pass.withheld.iter().map(|held| &held.owner).collect();
+        assert_eq!(owners, [&alice]);
+        assert!(matches!(
+            pass.withheld[0].reason,
+            crate::gc::WithheldReason::Broken(ChainFault::BadSignature { .. })
+        ));
+        assert!(pass.marked.is_empty() && pass.swept.is_empty(), "{pass:?}");
+    }
+    assert_eq!(server.blob_count().await, held);
+}
+
+/// Without the key the signatures are seen and not checked, so the host cannot tell this case
+/// from a healthy one. It collects nothing.
+#[tokio::test]
+async fn a_host_without_the_attestation_key_collects_no_blob_beside_a_signed_ledger() {
+    let server = Server::new();
+    let alice = owner("alice");
+    server.publish(&alice, "alice-one", false).await;
+    let orphan = server.store(b"nothing names this").await;
+    server.sign(&alice).await;
+    server.sign(&signer_owner()).await;
+
+    let keyless = server.collector(server.index.clone(), LedgerKeys::default());
+    for pass in server.collect_twice(&keyless).await {
+        assert!(
+            pass.withheld
+                .iter()
+                .all(|held| held.reason == crate::gc::WithheldReason::Unchecked)
+        );
+        assert_eq!(pass.withheld.len(), 2);
+        assert!(pass.marked.is_empty() && pass.swept.is_empty(), "{pass:?}");
+    }
+
+    let [first, second] = server
+        .collect_twice(&server.collector(server.index.clone(), server.keys()))
+        .await;
+    assert_eq!(first.marked, std::slice::from_ref(&orphan));
+    assert_eq!(second.swept, [orphan]);
+}
+
+/// A crash in the middle of an append leaves a torn frame nobody was told of. It does not stop
+/// collection for ever, unless the anchor says that an entry before it is missing too.
+#[tokio::test]
+async fn an_interrupted_append_withholds_collection_only_below_the_anchor() {
+    let server = Server::new();
+    let alice = owner("alice");
+    server.publish(&alice, "alice-one", false).await;
+    server.sign(&alice).await;
+    let whole = server.ledger.raw(&alice);
+    let collector = server.collector(server.index.clone(), server.keys());
+
+    let torn = [&whole[..], &whole[..10]].concat();
+    server.ledger.replace_raw(&alice, torn);
+    let pass = crate::gc::collect(&collector, Mode::DryRun)
+        .await
+        .expect("a pass");
+    assert_eq!(pass.withheld, []);
+
+    server
+        .ledger
+        .replace_raw(&alice, whole[..whole.len() - 1].to_vec());
+    let pass = crate::gc::collect(&collector, Mode::DryRun)
+        .await
+        .expect("a pass");
+    assert_eq!(pass.withheld.len(), 1);
+    assert_eq!(pass.withheld[0].owner, alice);
+}
