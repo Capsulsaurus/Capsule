@@ -23,9 +23,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
 import * as wasm from '@/generated/wasm/capsule_wasm';
-import initKat, {
-    sealDropDerand,
-} from '@/generated/wasm-kat/capsule_wasm';
+import initKat, { sealDropDerand } from '@/generated/wasm-kat/capsule_wasm';
 import { dropPassphraseProof, sealDrop } from './drop-seal';
 import { sha256Hex } from './drop-upload';
 import { loadWasm } from './test-server';
