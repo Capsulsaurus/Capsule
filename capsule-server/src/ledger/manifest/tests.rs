@@ -26,6 +26,7 @@ fn core() -> ManifestCore {
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: Some(hash_bytes(b"metadata")),
         metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: uuid::Uuid::from_u128(7),

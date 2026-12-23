@@ -66,6 +66,7 @@ pub(crate) fn core(
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: action.binds_metadata_blob().then(|| hash_bytes(METADATA)),
         metadata_key_commitment: action
             .binds_metadata_blob()

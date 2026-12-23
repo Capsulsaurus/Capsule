@@ -79,6 +79,7 @@ fn core(action: Action, prior: Option<Hash32>, amk: u32) -> ManifestCore {
         chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(3),

@@ -647,6 +647,7 @@ fn build_manifest_core(envelope: &ManifestEnvelope) -> Result<ManifestCore, Gate
         chunk_root: Hash32([0u8; 32]),
         key_mode,
         wrapped_file_key: None,
+        key_epoch: None,
         metadata_blob_hash: None,
         metadata_key_commitment: None,
         created_by_user: Uuid::nil(),

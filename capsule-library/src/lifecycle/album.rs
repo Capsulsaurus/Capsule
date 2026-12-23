@@ -665,7 +665,7 @@ impl Workspace {
         album: &AlbumKeys,
         core: &capsule_core::crypto::provenance::ManifestCore,
     ) -> Result<[u8; 32]> {
-        let epoch = core.amk_version.0;
+        let epoch = core.file_key_epoch().0;
         let amk_bytes = album
             .amks
             .get(&epoch)

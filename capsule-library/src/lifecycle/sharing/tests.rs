@@ -190,6 +190,48 @@ fn share_link_asset_scope_grants_an_adopted_drop() {
     );
 }
 
+/// A record signed after a rotation names the album's new epoch. The link has to name the one the
+/// file's key comes from, for a photo and for an adopted drop.
+#[test]
+fn a_link_opens_a_file_whose_record_is_of_a_later_epoch() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let (album, dropped, _) = adopted_drop(&mut ws, b"\xFF\xD8\xFF a guest's photo");
+    let photo = src.path().join("photo.jpg");
+    std::fs::write(&photo, b"\xFF\xD8\xFF a photo of the album").unwrap();
+    let own = ws.import_asset(album, &photo).unwrap();
+    ws.rotate_epoch(album).unwrap();
+    for asset in [dropped, own] {
+        ws.tag_add(&asset, "dusk").unwrap();
+    }
+    for scope in [
+        ShareScope::Album(album),
+        ShareScope::Asset(own),
+        ShareScope::Asset(dropped),
+    ] {
+        let material = ws.scope_material(scope).unwrap();
+        for asset in ws.shared_assets(scope, ExportPrivacy::default()).unwrap() {
+            let key = material
+                .file_key_for_key_mode(
+                    &asset.asset_id,
+                    asset.amk_version,
+                    &asset.nonce_prefix,
+                    asset.key_mode,
+                    asset.wrapped_file_key.as_ref(),
+                )
+                .unwrap();
+            let served = ws
+                .upload_bundle(&asset.asset_id)
+                .unwrap()
+                .original
+                .to_vec()
+                .unwrap();
+            decrypt_asset_vec(&key, &asset.stream_id(), &served).unwrap();
+        }
+    }
+}
+
 /// #551: an album-scoped link covers an adopted drop: from the grant's AMKs and the
 /// asset's manifest, the recipient unwraps the guest's key and decrypts the ciphertext.
 /// The derived-only triple path cannot, which is why the manifest path exists.

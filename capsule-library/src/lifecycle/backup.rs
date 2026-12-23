@@ -279,8 +279,29 @@ impl Workspace {
                 .manifest
                 .core;
             let original = self.verified_original(asset, album, head)?;
-            let epoch = head.amk_version.0;
-            amks.insert((asset.album_id, epoch), album.amks[&epoch]);
+            // The head's own epoch, the one its file key comes from, and the one that sealed the
+            // metadata blob, which a later delete does not seal again.
+            let sealed_in = asset
+                .chain
+                .records()
+                .iter()
+                .rev()
+                .map(|record| &record.manifest.core)
+                .find(|core| core.action.binds_metadata_blob())
+                .map(|core| core.amk_version);
+            for epoch in [
+                Some(head.amk_version),
+                Some(head.file_key_epoch()),
+                sealed_in,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let amk = album.amks.get(&epoch.0).ok_or_else(|| {
+                    LifecycleError::NotFound(format!("album epoch {} key", epoch.0))
+                })?;
+                amks.insert((asset.album_id, epoch.0), *amk);
+            }
             // The asset's evidence logs — custody receipts and signed storage attestations — if
             // the client has persisted them beside the chain. A log that exists and cannot be
             // read fails the export: an artifact silently missing its evidence is the loss the

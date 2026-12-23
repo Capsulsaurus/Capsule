@@ -55,8 +55,13 @@ impl Workspace {
         retention_until: Option<String>,
         metadata_blob: Option<&[u8]>,
     ) -> Result<AssetManifest> {
+        let amk_version = AmkVersion(album.current_epoch);
+        // A replacement derives its key at its own epoch; every other action keeps the file.
+        let kept = (action != Action::Replace).then(|| base.file_key_epoch());
         let core = ManifestCore {
             action,
+            amk_version,
+            key_epoch: kept.filter(|epoch| *epoch != amk_version),
             prior_provenance_hash: prior,
             retention_until,
             metadata_blob_hash: metadata_blob.map(blob_ciphertext_hash),
@@ -210,10 +215,12 @@ impl Workspace {
             .core
             .clone();
         let binds = action.binds_metadata_blob();
-        let epoch = base.amk_version.0;
-        let album_amk = {
+        // The write is authorized at the album's epoch and not at the one the original was sealed
+        // in, whose write key may be held by somebody who was removed since.
+        let (epoch, album_amk) = {
             let album = self.album(&album_id)?;
-            Amk::from_bytes(album.amks[&epoch])
+            let epoch = album.current_epoch;
+            (epoch, Amk::from_bytes(album.amks[&epoch]))
         };
         // Set by the metadata-bearing branch to the freshly derived blob key (nonce-folded),
         // for the binding self-check below.

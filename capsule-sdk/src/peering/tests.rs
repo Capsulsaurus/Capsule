@@ -198,6 +198,7 @@ impl Fx {
                 chunk_root: enc.chunk_root,
                 key_mode: KeyMode::Derived,
                 wrapped_file_key: None,
+                key_epoch: None,
                 metadata_blob_hash,
                 metadata_key_commitment: metadata_blob_hash.map(|_| Hash32([0; 32])),
                 created_by_user: Uuid::from_u128(USER),

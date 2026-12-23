@@ -159,7 +159,7 @@ C6. A joiner has no earlier context to judge by. It refuses a Welcome whose sign
 
 :::rules[Rotation]{complete}
 
-R1. A new epoch draws a new write-tier key and a new AMK. Assets of earlier epochs are not sealed again and stay readable under their own AMK.
+R1. A new epoch draws a new write-tier key and a new AMK. Assets of earlier epochs are not sealed again and stay readable under their own AMK. A later change to one is signed at the new epoch (:rule[design/cryptography/provenance#M9]).
 
 R2. An AMK already held is never overwritten by a later merge of key material.
 

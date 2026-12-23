@@ -42,7 +42,7 @@ impl Workspace {
                     .expect("provenance chain is never empty")
                     .manifest
                     .core;
-                if !album.amks.contains_key(&head.amk_version.0) {
+                if !album.amks.contains_key(&head.file_key_epoch().0) {
                     return Err(SharingError::ScopeUnavailable);
                 }
                 // Carry the head's file key, honouring its `key_mode`: a derived key is folded
@@ -79,7 +79,7 @@ impl Workspace {
     ///   header does, as [`SharedAsset`] documents for an asset-scoped grant: the wrapped key would be a field the
     ///   viewer never reads.
     /// - **Album scope** covers every asset in the album that is not in trash, in asset-id order
-    ///   so the same album publishes the same record. Each keeps its manifest's epoch, key mode
+    ///   so the same album publishes the same record. Each keeps the epoch of its file key, its key mode
     ///   and wrapped key, because the viewer recovers the file key from the grant's AMKs.
     ///
     /// An asset in trash is not shareable: asset scope refuses it with
@@ -112,7 +112,7 @@ impl Workspace {
             let (amk_version, key_mode, wrapped_file_key) = match grant {
                 Grant::FileKey => (head.stream_id().key_epoch, KeyMode::Derived, None),
                 Grant::Amks => (
-                    head.amk_version.0,
+                    head.file_key_epoch().0,
                     head.key_mode,
                     head.wrapped_file_key.clone(),
                 ),

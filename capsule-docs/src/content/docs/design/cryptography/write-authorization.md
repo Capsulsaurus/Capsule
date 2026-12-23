@@ -27,9 +27,10 @@ A server tells a client that an album has a new photo. The client must decide wh
 
 ## Threat
 
-The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Four limits of what is built:
+The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Limits of what is built:
 
 - **A recovered device may not know what an old epoch admitted.** It then accepts a create of that epoch from a removed writer ([#1784](https://github.com/Capsulsaurus/Capsule/issues/1784)).
+- **A removed writer can still change an old photo with a server's help.** An edit signed under an epoch the writer was in verifies on a client. The server refuses it, and a server that works with the writer would not ([#1788](https://github.com/Capsulsaurus/Capsule/issues/1788)).
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 - **"The album attests" means the owner's signed ledger.** A client judges by the ledger, which states the keys of the album's MLS group. No client judges by the group itself yet ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
@@ -65,7 +66,7 @@ W1. `verify_asset` is the only path by which a client acknowledges an asset: on 
 
 W2. Both signatures must verify, and both halves of each. A server assertion never substitutes for either.
 
-W3. The write signature is checked against the write-tier public key that the album's authority attests for the manifest's epoch. A reader's signature and a removed writer's later one both fail here.
+W3. The write signature is checked against the write-tier public key that the album's authority attests for the manifest's epoch. A reader's signature and a removed writer's later one both fail here. An edit, a delete or a restore of an older photo is signed at the album's current epoch, and the server refuses one below it.
 
 W4. The epoch ceiling comes from the album's authority and never from a server counter. A manifest above it is refused. The server's own check that epochs do not go backwards guards only against clients that skip ([](/design/threat-model/validation/#server-side-validation-invariants)).
 
@@ -184,6 +185,7 @@ The negative cases are the point of this page, and each rejection has a test.
 
 ## Gaps
 
+- [#1788](https://github.com/Capsulsaurus/Capsule/issues/1788): changes signed under a closed epoch.
 - [#1784](https://github.com/Capsulsaurus/Capsule/issues/1784): a command that admits a late create, and rebuilding the sets a recovery lost.
 - [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): an album judged by its MLS group.
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.

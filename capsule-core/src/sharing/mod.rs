@@ -150,7 +150,7 @@ impl ScopeMaterial {
     ///
     /// For an [`Asset`](ScopeMaterial::Asset) scope the carried key is returned (the issuer
     /// already resolved the key mode when it minted the grant) and `core.file_id` must match.
-    /// For an [`Album`](ScopeMaterial::Album) scope the AMK of `core.amk_version` recovers it
+    /// For an [`Album`](ScopeMaterial::Album) scope the AMK of the key's epoch recovers it
     /// through [`recover_file_key`](crate::crypto::encryption::recover_file_key): a `derived`
     /// original re-derives, a `wrapped` one (an adopted web-upload drop) unwraps
     /// `wrapped_file_key`. A file, album, or epoch this material does not cover is
@@ -162,7 +162,7 @@ impl ScopeMaterial {
     ) -> Result<[u8; 32], SharingError> {
         match self {
             ScopeMaterial::Asset { .. } => {
-                self.file_key_for(&core.file_id, core.amk_version.0, &core.nonce_prefix)
+                self.file_key_for(&core.file_id, core.file_key_epoch().0, &core.nonce_prefix)
             }
             ScopeMaterial::Album { album_id, amks } => {
                 // Epoch numbers are per album, so another album's manifest at the same epoch
@@ -171,7 +171,7 @@ impl ScopeMaterial {
                     return Err(SharingError::ScopeUnavailable);
                 }
                 let amk = amks
-                    .get(&core.amk_version.0)
+                    .get(&core.file_key_epoch().0)
                     .ok_or(SharingError::ScopeUnavailable)?;
                 crate::crypto::encryption::recover_file_key(&Amk::from_bytes(*amk), core)
                     .map_err(|_| SharingError::Crypto("asset file key recovery failed"))
