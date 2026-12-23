@@ -480,6 +480,15 @@ pub(super) struct CreateRequest<'a> {
     pub opts: &'a SignedImportOptions,
 }
 
+/// Whose copy an original in the library is, which decides whether the sweep may take it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OriginalOwner {
+    /// This device is the source: only the release gate gives it up.
+    Device,
+    /// Fetched from the server, which listed it in the feed: it can be fetched again.
+    Server,
+}
+
 impl Workspace {
     /// Write an asset's plaintext and its signed artifacts.
     ///
@@ -674,9 +683,10 @@ impl Workspace {
         &self,
         asset: &AssetState,
         original_bytes: usize,
+        owner: OriginalOwner,
     ) -> Result<()> {
         let db = &self.library.db;
-        let representation = self.original_representation_row(asset, original_bytes);
+        let representation = self.original_representation_row(asset, original_bytes, owner);
         db.with_transaction(|| {
             self.write_asset_row(asset)?;
             db.upsert_representation(&representation)
@@ -712,7 +722,11 @@ impl Workspace {
     ) -> Result<()> {
         self.library
             .db
-            .upsert_representation(&self.original_representation_row(asset, bytes))
+            .upsert_representation(&self.original_representation_row(
+                asset,
+                bytes,
+                OriginalOwner::Device,
+            ))
             .map_err(|e| LifecycleError::Db(e.to_string()))
     }
 
@@ -720,6 +734,7 @@ impl Workspace {
         &self,
         asset: &AssetState,
         bytes: usize,
+        owner: OriginalOwner,
     ) -> CachedRepresentationRow {
         CachedRepresentationRow {
             uuid: asset.asset_id.to_string(),
@@ -729,7 +744,7 @@ impl Workspace {
             path: self.media_path(asset).to_string_lossy().into_owned(),
             last_accessed_at: Timestamp::now().as_second(),
             pinned: false,
-            is_owned_original: true,
+            is_owned_original: owner == OriginalOwner::Device,
         }
     }
 
@@ -1178,7 +1193,7 @@ impl Workspace {
         // failure to write one must never fail an import whose signed original is already
         // durable. `persist_derivatives` logs and continues rather than returning.
         self.persist_derivatives(&asset, &derivatives);
-        self.index_asset_with_original(&asset, enc.plaintext_size as usize)?;
+        self.index_asset_with_original(&asset, enc.plaintext_size as usize, OriginalOwner::Device)?;
 
         // Move mode: release the source only after the durable, self-verified commit — unless
         // the caller defers release to its server-side verify-before-destroy gate,

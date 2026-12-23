@@ -1573,3 +1573,29 @@ fn a_held_asset_adopts_with_the_history_unread() {
     assert_eq!(adoption, Some(Adoption::Diverged));
     assert_eq!(pair.b.asset(&asset).unwrap().chain.head(), held_head);
 }
+
+/// The sweep takes an original fetched from the server and never one this device is the source
+/// of. The swept asset stays held, across a reopen too.
+#[test]
+fn the_cache_sweep_takes_a_fetched_original_and_never_an_owned_one() {
+    let (pair, _) = adopted_pair();
+    let asset = pair.asset;
+
+    let owned = crate::library::cache_sweep(pair.a.db(), 0).unwrap();
+    assert!(owned.evicted.is_empty(), "{owned:?}");
+    assert!(pair.a.has_original(&asset));
+
+    let kept = crate::library::cache_sweep(pair.b.db(), i64::MAX).unwrap();
+    assert!(kept.evicted.is_empty(), "within the budget nothing goes");
+    let fetched = crate::library::cache_sweep(pair.b.db(), 0).unwrap();
+    assert_eq!(fetched.evicted.len(), 1);
+    assert_eq!(fetched.bytes_reclaimed, pair.original.len() as i64);
+    assert!(!pair.b.has_original(&asset));
+
+    let Pair { b, _libs, .. } = pair;
+    let root = b.root().to_path_buf();
+    drop(b);
+    let b = Workspace::open(&root, b"device b", crate::lifecycle::FAST_PARAMS).unwrap();
+    assert!(b.asset(&asset).is_some(), "the asset is still held");
+    assert_eq!(b.assets_without_original(), vec![asset]);
+}

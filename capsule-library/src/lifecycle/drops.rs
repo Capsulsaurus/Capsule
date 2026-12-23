@@ -29,6 +29,7 @@ use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
 use super::derivatives::{PreparedStill, StillSource};
+use super::import::OriginalOwner;
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 
@@ -497,7 +498,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             // After the asset's own files, as on import: a derivative is regenerable, so a
             // failure to write one is logged and never fails the adoption.
             ws.persist_derivatives(&asset, &derivatives);
-            ws.index_asset_with_original(&asset, plaintext.len())
+            ws.index_asset_with_original(&asset, plaintext.len(), OriginalOwner::Device)
         };
         if let Err(e) = register(self) {
             tracing::error!(

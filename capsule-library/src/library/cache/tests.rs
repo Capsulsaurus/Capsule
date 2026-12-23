@@ -55,3 +55,26 @@ fn sweep_missing_file_is_not_an_error() {
     assert_eq!(report.evicted.len(), 1);
     assert!(db.eviction_candidates(0).unwrap().is_empty());
 }
+
+/// A representation that cannot be deleted still takes its space, so it is neither counted nor
+/// forgotten.
+#[test]
+fn a_representation_that_cannot_be_deleted_keeps_its_row() {
+    let dir = TempDir::new().unwrap();
+    let db = DatabaseDriver::open_in_memory().unwrap();
+    db.upsert_representation(&CachedRepresentationRow {
+        uuid: "stuck".to_string(),
+        tier: "preview".to_string(),
+        format: None,
+        bytes: 10,
+        // A directory: `remove_file` refuses it.
+        path: dir.path().to_string_lossy().into_owned(),
+        last_accessed_at: 1,
+        pinned: false,
+        is_owned_original: false,
+    })
+    .unwrap();
+    let report = cache_sweep(&db, 0).unwrap();
+    assert_eq!(report, EvictionReport::default());
+    assert_eq!(db.eviction_candidates(0).unwrap().len(), 1);
+}

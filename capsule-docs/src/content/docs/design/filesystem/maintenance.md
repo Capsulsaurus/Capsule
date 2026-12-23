@@ -104,7 +104,7 @@ R2 (planned #1595). A cache entry of no known asset is deleted. Stale temporary 
 
 R3. A bundle without a row is re-indexed from its sidecar and chain. Losing the whole index rebuilds it the same way, idempotently: rows, user tags, trash state and stacks. Index-only state is lost, so a rebuild is never a way to change schemas.
 
-R4 (planned #1721). A sidecar without its original is expected under a metadata-only scope and is not a fault. Today opening skips such an asset with a warning, so it is in no view until its original is back.
+R4. An asset whose original is not on this device is not a fault. It opens, is listed, edited and trashed as any other, and whatever needs the bytes is refused by name. A backup or an export to another device needs every original: it checks first, names each one that is not here, and writes nothing.
 
 R5 (planned #1595). An original with no sidecar, a sidecar that will not parse and one whose signature fails are kept byte for byte in quarantine with the reason, and shown. The current sidecar is fetched first, and nothing is overwritten.
 

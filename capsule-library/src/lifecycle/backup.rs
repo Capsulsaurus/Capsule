@@ -28,6 +28,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::album::{read_doc_file, stack_doc_path};
+use super::import::OriginalOwner;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
 
@@ -180,7 +181,8 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// When an asset's upload bundle cannot be rebuilt or its evidence logs cannot be read: a
+    /// [`LifecycleError::OriginalsNotHere`] naming every asset whose original is not on this
+    /// device; and when an asset's upload bundle cannot be rebuilt or its evidence logs cannot be read: a
     /// delta silently missing an asset is not offered.
     #[tracing::instrument(skip_all)]
     pub fn peer_export(&self) -> Result<PeerExport> {
@@ -243,6 +245,16 @@ impl Workspace {
     /// Every managed asset as the artifact carries it, and the AMK of each `(album, epoch)` one
     /// is sealed under.
     fn backup_assets(&self) -> Result<PeerExport> {
+        // Asked first, so an export that cannot hold every photo names them all and stops
+        // before it reads or writes anything.
+        let missing = self.assets_without_original();
+        if !missing.is_empty() {
+            tracing::warn!(
+                missing = missing.len(),
+                "export: originals are not on this device; nothing is exported"
+            );
+            return Err(LifecycleError::OriginalsNotHere(missing));
+        }
         let mut assets = Vec::new();
         let mut amks: BTreeMap<(Uuid, u32), [u8; 32]> = BTreeMap::new();
 
@@ -799,7 +811,7 @@ impl Workspace {
             held.map(|h| h.metadata_blob.as_slice()),
         )?;
         self.write_asset_files(&asset, &restored.plaintext)?;
-        self.index_asset_with_original(&asset, restored.plaintext.len())?;
+        self.index_asset_with_original(&asset, restored.plaintext.len(), OriginalOwner::Device)?;
         self.assets.insert(restored.asset_id, asset);
         Ok(())
     }

@@ -128,6 +128,7 @@ use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::import::OriginalOwner;
 use super::open::original_extension;
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, media_file_path,
@@ -1282,7 +1283,11 @@ impl Workspace {
         };
         let bytes = self.place_adopted_original(&mut asset, plaintext)?;
         self.write_signed_artifacts(&asset)?;
-        self.index_asset_with_original(&asset, usize::try_from(bytes).unwrap_or(usize::MAX))?;
+        self.index_asset_with_original(
+            &asset,
+            usize::try_from(bytes).unwrap_or(usize::MAX),
+            OriginalOwner::Server,
+        )?;
         self.assets.insert(asset.asset_id, asset);
         Ok(Adoption::Adopted)
     }

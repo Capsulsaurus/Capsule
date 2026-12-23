@@ -2230,7 +2230,8 @@ fn creates_on_server<H: std::hash::BuildHasher>(
 }
 
 /// `asset_id`'s upload bundle, or `None` when there is nothing of its create to upload: the
-/// server already holds it (`indexed`), and an edit since replaced the metadata blob it binds.
+/// server already holds it (`indexed`), and an edit since replaced the metadata blob it binds or
+/// the original is no longer on this device.
 /// Such an asset is skipped before its bundle is built, whether or not the library kept the
 /// create's blob ([`Workspace::create_metadata_blob_path`]): the create's index rung is on the
 /// server already, and a library edited before the blob was kept could not rebuild it
@@ -2244,11 +2245,13 @@ fn create_bundle(
     indexed: &HashSet<Uuid>,
     asset_id: Uuid,
 ) -> Result<Option<capsule_library::lifecycle::UploadBundle>, LifecycleError> {
-    if indexed.contains(&asset_id) && create_metadata_superseded(workspace, &asset_id) {
+    if indexed.contains(&asset_id)
+        && (create_metadata_superseded(workspace, &asset_id) || !workspace.has_original(&asset_id))
+    {
         tracing::info!(
             %asset_id,
-            "push: skipped; the server holds this asset's create, which an edit here has \
-             superseded, so nothing of it is uploaded"
+            "push: skipped; the server holds this asset's create, and an edit here has \
+             superseded it or its original is not on this device, so nothing of it is uploaded"
         );
         return Ok(None);
     }

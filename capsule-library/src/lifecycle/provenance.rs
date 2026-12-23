@@ -16,7 +16,7 @@ use capsule_core::metadata::crdt::AddId;
 use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
-use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
+use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339, original_error};
 
 impl Workspace {
     /// Build a signed lifecycle manifest for `asset`, sharing the create manifest's content
@@ -86,7 +86,7 @@ impl Workspace {
             .expect("provenance chain is never empty")
             .manifest;
         let plaintext =
-            fs::read(self.media_path(asset)).map_err(|e| LifecycleError::Io(e.to_string()))?;
+            fs::read(self.media_path(asset)).map_err(|e| original_error(*asset_id, &e))?;
         // The head's `key_mode` / `wrapped_file_key` are read before they are verified, so a
         // tampered pair must not surface as an `Err`: a wrapped key that does not open (or a
         // `wrapped` head with none) yields no regenerated ciphertext, and `verify_asset` then

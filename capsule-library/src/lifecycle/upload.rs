@@ -31,7 +31,7 @@ use capsule_core::crypto::provenance::{
 use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
 use uuid::Uuid;
 
-use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir};
+use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
 use crate::db::upload_guard::UploadGuardRow;
 
 /// The original media types the upload protocol's closed `content_type` enum names for this
@@ -853,7 +853,7 @@ impl Workspace {
             core.nonce_prefix,
             core.plaintext_size,
         )
-        .map_err(|e| LifecycleError::Io(format!("{}: {e}", path.display())))?;
+        .map_err(|e| original_error(asset.asset_id, &e))?;
         if rederived.ciphertext_hash != core.ciphertext_hash
             || rederived.plaintext_size != core.plaintext_size
         {

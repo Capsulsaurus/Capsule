@@ -91,11 +91,11 @@ Capsule reclaims space itself rather than leave it to the operating system, whic
 
 :::rules[Eviction]{complete}
 
-C1 (planned #1630). Only cached renditions and fetched, unpinned originals are evictable. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
+C1. Only cached renditions and fetched, unpinned originals are evictable. An original counts as fetched only when this device adopted it from the server's feed, so the server holds what is evicted. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
 
-C2 (planned #1630). Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
+C2. Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
 
-C3 (planned #1630). The set is held within a user budget, 2 GiB by default, which grows as the connection worsens, because what is evicted offline cannot be fetched back.
+C3 (planned #1757). The set is held within a user budget, 2 GiB by default, which grows as the connection worsens, because what is evicted offline cannot be fetched back. Today only `capsule cache sweep` applies it; no app runs it.
 
 C4. The client samples the connection class before each sweep and transfer and re-plans when it changes. On a class that defers bulk work a push runs staged, whatever the device's policy ([](/design/transfer/upload-client/#upload-tiering-staged-uploads)).
 

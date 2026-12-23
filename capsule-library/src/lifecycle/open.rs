@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use capsule_core::cbor;
+use capsule_core::content_type::extension_for;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::keys::albumstore::AlbumStore;
 use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCore};
@@ -1027,10 +1028,9 @@ impl Workspace {
                 return;
             }
         };
-        for asset in missing
-            .iter()
-            .filter(|asset| reindexed.contains(&asset.asset_id))
-        {
+        for asset in missing.iter().filter(|asset| {
+            reindexed.contains(&asset.asset_id) && self.has_original(&asset.asset_id)
+        }) {
             let bytes = asset
                 .chain
                 .records()
@@ -1097,10 +1097,13 @@ impl Workspace {
         }
 
         // (4) The original's extension: the sibling that is neither a sidecar, a provenance
-        // chain, a receipt log, nor the sealed metadata blob.
-        let ext = original_extension(dir, &asset_id).ok_or_else(|| {
-            LifecycleError::NotFound(format!("original media file for asset {asset_id}"))
-        })?;
+        // chain, a receipt log, nor the sealed metadata blob. An asset whose original is not on
+        // this device is not damaged: it opens as itself, under the extension its original
+        // would be placed with.
+        let ext = original_extension(dir, &asset_id).unwrap_or_else(|| {
+            tracing::debug!(%asset_id, "workspace open: the asset's original is not on this device");
+            extension_for(&sidecar.content_type).to_owned()
+        });
 
         // (5) The sealed metadata blob. Absence is tolerated: libraries written before album
         // keys were durable never persisted it. Such an asset reads and verifies fine; only

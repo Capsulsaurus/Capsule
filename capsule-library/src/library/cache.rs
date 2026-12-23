@@ -26,9 +26,11 @@ pub struct EvictionReport {
 
 /// Reclaim cached representations until the reclaimable set fits within `budget_bytes`. Deletes
 /// each evicted representation's cache file from disk and removes its index row. A cache file that
-/// is already gone is treated as reclaimed (not an error) and its stale row is still dropped.
-/// Pinned and device-owned originals are never evicted by this automatic path; canonical `media/`
-/// files are never candidates (they are not tracked in `cached_representations`).
+/// is already gone is treated as reclaimed (not an error) and its stale row is still dropped. One
+/// that cannot be deleted keeps its row and is not counted: it still takes the space.
+/// Pinned and device-owned originals are never evicted by this automatic path. The one file under
+/// `media/` it takes is an original this device fetched from the server, which the server holds
+/// and the asset opens without.
 pub fn cache_sweep(
     db: &DatabaseDriver,
     budget_bytes: i64,
@@ -36,7 +38,17 @@ pub fn cache_sweep(
     let candidates = db.eviction_candidates(budget_bytes)?;
     let mut report = EvictionReport::default();
     for row in candidates {
-        let _ = fs::remove_file(Path::new(&row.path));
+        if let Err(error) = fs::remove_file(Path::new(&row.path))
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                asset_id = %row.uuid,
+                tier = %row.tier,
+                %error,
+                "cache sweep: a representation could not be deleted; it stays"
+            );
+            continue;
+        }
         db.remove_representation(&row.uuid, &row.tier)?;
         report.bytes_reclaimed += row.bytes;
         report.evicted.push(row);

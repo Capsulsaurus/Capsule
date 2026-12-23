@@ -327,6 +327,7 @@ fn show_prints_the_signed_sidecar_by_hash_prefix_or_id() {
         "  Cull flag:       neutral\n",
         "  Hidden:          no\n",
         "  In trash:        no\n",
+        "  On this device:  yes\n",
     ] {
         assert!(page.contains(row), "the labelled row {row:?}:\n{page}");
     }
