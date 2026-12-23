@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use capsule_core::crypto::hash::{Sha256Hasher, hash_bytes};
+use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 
 use super::{INLINE_BYTES, digest, on_a_core, update};
 
@@ -39,4 +39,23 @@ async fn no_more_run_at_once_than_there_are_cores() {
         done.await.expect("the work finished");
     }
     assert!(most.load(Ordering::SeqCst) <= cores);
+}
+
+/// What the server recomputes at finalization agrees with `ring`, whose SHA-256 is not the one the
+/// client and the server share, on both sides of the size that moves to another thread.
+#[tokio::test]
+async fn the_recomputed_address_agrees_with_another_implementation() {
+    for length in [0, 1, INLINE_BYTES, INLINE_BYTES + 1, 3 * INLINE_BYTES + 17] {
+        let bytes: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
+        let independent = ring::digest::digest(&ring::digest::SHA256, &bytes);
+        let expected = Hash32::from_bytes(independent.as_ref().try_into().unwrap());
+        assert_eq!(digest(bytes.clone()).await.0, expected);
+        for window in [4093, INLINE_BYTES + 1] {
+            let mut hasher = Sha256Hasher::new();
+            for part in bytes.chunks(window) {
+                (hasher, _) = update(hasher, part.to_vec()).await;
+            }
+            assert_eq!(hasher.finalize(), expected);
+        }
+    }
 }

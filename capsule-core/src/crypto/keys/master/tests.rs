@@ -127,3 +127,33 @@ fn zeroing_a_key_overwrites_its_bytes() {
     amk.zeroize();
     assert_eq!(amk.as_bytes(), &[0; 32]);
 }
+
+/// A secret another implementation sealed opens under its purpose: the label, the salt and the
+/// associated data are the ones the design gives.
+#[test]
+fn every_purpose_opens_the_independent_vectors() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/vectors/vectors.json")).unwrap();
+    let cases = vectors["master_seals"].as_array().unwrap();
+    assert_eq!(cases.len(), 8);
+    for case in cases {
+        let bytes = |name: &str| hex::decode(case[name].as_str().unwrap()).unwrap();
+        let id = Uuid::from_slice(&bytes("context")).unwrap();
+        let purpose = [
+            SealPurpose::AccountIdentity { user_id: id },
+            SealPurpose::IdentityEscrow { user_id: id },
+            SealPurpose::DeviceSigning { device_id: id },
+            SealPurpose::DeviceEncryption { device_id: id },
+            SealPurpose::DeviceSignerSeed { device_id: id },
+            SealPurpose::AlbumStore { device_id: id },
+            SealPurpose::AlbumEscrow { album_id: id },
+            SealPurpose::DropKey { link_id: id },
+        ]
+        .into_iter()
+        .find(|purpose| purpose.label().as_str() == case["label"].as_str().unwrap())
+        .expect("a purpose for every vector");
+        let master = MasterKey::from_bytes(bytes("master").try_into().unwrap());
+        let opened = master.open(purpose, &bytes("sealed")).unwrap();
+        assert_eq!(opened.as_slice(), bytes("plaintext"), "{purpose:?}");
+    }
+}

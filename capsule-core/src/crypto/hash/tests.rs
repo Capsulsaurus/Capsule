@@ -68,3 +68,80 @@ fn serde_emits_cbor_byte_string() {
     let decoded: Hash32 = ciborium::de::from_reader(buf.as_slice()).unwrap();
     assert_eq!(decoded, h);
 }
+
+/// The digests of Python's hashlib, around the block and padding boundaries.
+#[test]
+fn digests_match_the_independent_vectors() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/vectors/vectors.json")).unwrap();
+    for case in vectors["sha256"].as_array().unwrap() {
+        let length = usize::try_from(case["length"].as_u64().unwrap()).unwrap();
+        let bytes: Vec<u8> = (0..length).map(|i| (i % 251) as u8).collect();
+        let expected = case["sha256"].as_str().unwrap();
+        assert_eq!(hash_bytes(&bytes).to_hex(), expected, "{length} bytes");
+        assert_eq!(hash_reader(&bytes[..]).unwrap().to_hex(), expected);
+    }
+}
+
+/// A reader that returns whatever sizes it is told, as a socket or a slow disk does.
+struct Dribble<'a> {
+    left: &'a [u8],
+    sizes: std::iter::Cycle<std::vec::IntoIter<usize>>,
+}
+
+impl Read for Dribble<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let size = self
+            .sizes
+            .next()
+            .unwrap()
+            .min(self.left.len())
+            .min(buf.len());
+        let (now, later) = self.left.split_at(size);
+        buf[..size].copy_from_slice(now);
+        self.left = later;
+        Ok(size)
+    }
+}
+
+proptest::proptest! {
+    /// T2 of the risk register: every way the core hashes agrees with `ring`, whose SHA-256 is not
+    /// the one the core uses, whatever the bytes and wherever they are cut. That includes the
+    /// address an encryptor computes while it seals, and the digest of what it opened again.
+    #[test]
+    fn every_hashing_path_agrees_with_another_implementation(
+        seed in proptest::collection::vec(proptest::num::u8::ANY, 1..200),
+        length in 0_usize..200_000,
+        sizes in proptest::collection::vec(1_usize..70_000, 1..8),
+    ) {
+        use crate::crypto::encryption::{StreamId, seal_stream};
+
+        let bytes: Vec<u8> = seed.iter().copied().cycle().take(length).collect();
+        let independent = |bytes: &[u8]| {
+            let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+            hex::encode(digest)
+        };
+        let dribble = || Dribble { left: &bytes, sizes: sizes.clone().into_iter().cycle() };
+        let expected = independent(&bytes);
+        proptest::prop_assert_eq!(hash_bytes(&bytes).to_hex(), &expected[..]);
+        proptest::prop_assert_eq!(hash_reader(dribble()).unwrap().to_hex(), &expected[..]);
+
+        let mut incremental = Sha256Hasher::new();
+        let mut left = &bytes[..];
+        for size in sizes.iter().copied().cycle() {
+            if left.is_empty() {
+                break;
+            }
+            let (now, later) = left.split_at(size.min(left.len()));
+            incremental.update(now);
+            left = later;
+        }
+        proptest::prop_assert_eq!(incremental.finalize().to_hex(), &expected[..]);
+
+        let mut blob = Vec::new();
+        let id = StreamId::without_epoch([7; 7]);
+        let (sealed, opened) = seal_stream(&[1; 32], id, dribble(), &mut blob).unwrap();
+        proptest::prop_assert_eq!(sealed.ciphertext_hash.to_hex(), independent(&blob));
+        proptest::prop_assert_eq!(opened.to_hex(), &expected[..]);
+    }
+}

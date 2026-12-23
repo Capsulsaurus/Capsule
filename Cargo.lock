@@ -786,6 +786,7 @@ dependencies = [
  "p256",
  "proptest",
  "rawshift-image",
+ "ring",
  "schemars",
  "serde",
  "serde_bytes",

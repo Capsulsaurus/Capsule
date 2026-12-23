@@ -2,10 +2,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["cryptography>=43"]
 # ///
-"""Independent test vectors for the hash, the key derivations and the blob format.
+"""Independent test vectors for the hash, the key derivations, the blob format and canonical CBOR.
 
-Written from the specification alone (design/cryptography/encryption and primitives), with
-Python's hashlib and hmac and OpenSSL's AES-GCM: nothing here comes from the Rust code, so a defect
+Written from the specification alone (design/cryptography/encryption, primitives and keys, and
+design/metadata for CBOR), with Python's hashlib and hmac and OpenSSL's AES-GCM: nothing here comes from the Rust code, so a defect
 the Rust writer and reader share still differs from these values. Regenerate `vectors.json` with
 `mise run crypto-vectors`; the Rust and the browser tests read the committed file.
 """
@@ -13,7 +13,9 @@ the Rust writer and reader share still differs from these values. Regenerate `ve
 import hashlib
 import hmac
 import json
+import math
 import pathlib
+import struct
 import sys
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -87,6 +89,159 @@ def merkle(leaves: list[bytes]) -> bytes:
 
 def patterned(length: int) -> bytes:
     return bytes(i % 251 for i in range(length))
+
+
+def master_seal(master: bytes, label: str, context: bytes, nonce: bytes, plaintext: bytes) -> bytes:
+    """A secret sealed under a subkey of the account master key."""
+    key = hkdf_sha512(master, context, label.encode())
+    return nonce + AESGCM(key).encrypt(nonce, plaintext, label.encode() + context)
+
+
+class Tag:
+    """A CBOR tag over a value."""
+
+    def __init__(self, number: int, value: object) -> None:
+        self.number, self.value = number, value
+
+
+class Map(list):
+    """A CBOR map, as its pairs in the order written."""
+
+
+def head(major: int, argument: int) -> bytes:
+    """An initial byte and its argument, in the shortest form."""
+    if argument < 24:
+        return bytes([major << 5 | argument])
+    for info, size in [(24, 1), (25, 2), (26, 4), (27, 8)]:
+        if argument < 1 << (8 * size):
+            return bytes([major << 5 | info]) + argument.to_bytes(size, "big")
+    raise ValueError("argument over 64 bits")
+
+
+def float_shortest(value: float) -> bytes:
+    if math.isnan(value):
+        return b"\xf9\x7e\x00"
+    for initial, code in [(b"\xf9", ">e"), (b"\xfa", ">f")]:
+        try:
+            packed = struct.pack(code, value)
+        except OverflowError:
+            continue
+        if struct.unpack(code, packed)[0] == value:
+            return initial + packed
+    return b"\xfb" + struct.pack(">d", value)
+
+
+SIMPLE = {False: b"\xf4", True: b"\xf5", None: b"\xf6"}
+
+
+def canonical(value: object) -> bytes:
+    """RFC 8949 section 4.2.1, deterministic encoding."""
+    if value is None or isinstance(value, bool):
+        return SIMPLE[value]
+    if isinstance(value, int):
+        negative = value < 0
+        size = -1 - value if negative else value
+        if size < 1 << 64:
+            return head(int(negative), size)
+        digits = size.to_bytes((size.bit_length() + 7) // 8, "big")
+        return head(6, 2 + negative) + head(2, len(digits)) + digits
+    if isinstance(value, float):
+        return float_shortest(value)
+    if isinstance(value, bytes):
+        return head(2, len(value)) + value
+    if isinstance(value, str):
+        return head(3, len(value.encode())) + value.encode()
+    if isinstance(value, Tag):
+        return head(6, value.number) + canonical(value.value)
+    if isinstance(value, Map):
+        pairs = sorted((canonical(k), canonical(v)) for k, v in value)
+        return head(5, len(pairs)) + b"".join(k + v for k, v in pairs)
+    return head(4, len(value)) + b"".join(canonical(item) for item in value)
+
+
+def loose(value: object) -> bytes:
+    """The same value, well-formed and as far from canonical as the format lets it be: arguments of
+    eight bytes, strings and containers of indefinite length, map keys as they come."""
+
+    def wide(major: int, argument: int) -> bytes:
+        return bytes([major << 5 | 27]) + argument.to_bytes(8, "big")
+
+    if value is None or isinstance(value, bool):
+        return SIMPLE[value]
+    if isinstance(value, int):
+        negative = value < 0
+        size = -1 - value if negative else value
+        if size < 1 << 64:
+            return wide(int(negative), size)
+        digits = bytes(2) + size.to_bytes((size.bit_length() + 7) // 8, "big")
+        return wide(6, 2 + negative) + wide(2, len(digits)) + digits
+    if isinstance(value, float):
+        if math.isnan(value):
+            return b"\xfb\x7f\xf8\x00\x00\x00\x00\x00\x01"
+        return b"\xfb" + struct.pack(">d", value)
+    if isinstance(value, (bytes, str)):
+        major, raw = (2, value) if isinstance(value, bytes) else (3, value.encode())
+        # An ASCII string may be cut anywhere, and only ASCII ones are longer than one character.
+        pieces = [raw[:1], raw[1:]] if raw.isascii() else [raw]
+        body = b"".join(wide(major, len(piece)) + piece for piece in pieces)
+        return bytes([major << 5 | 31]) + body + b"\xff"
+    if isinstance(value, Tag):
+        return wide(6, value.number) + loose(value.value)
+    if isinstance(value, Map):
+        return b"\xbf" + b"".join(loose(k) + loose(v) for k, v in value) + b"\xff"
+    return b"\x9f" + b"".join(loose(item) for item in value) + b"\xff"
+
+
+CBOR_VALUES = [
+    *[n for size in (8, 16, 32, 64) for n in ((1 << size) - 1, 1 << size)],
+    *[-1 - n for size in (8, 16, 32, 64) for n in ((1 << size) - 1, 1 << size)],
+    0,
+    23,
+    24,
+    -1,
+    -24,
+    -25,
+    (1 << 130) + 7,
+    0.0,
+    -0.0,
+    1.5,
+    65504.0,
+    65505.0,
+    2.0**-24,
+    2.0**-25,
+    3.4028234663852886e38,
+    1.1,
+    float("inf"),
+    float("-inf"),
+    float("nan"),
+    b"",
+    b"\x00\xff",
+    bytes(300),
+    "",
+    "capsule",
+    "\u00fc",
+    "\u6c34",
+    [],
+    [1, [2, [3, None]], True, False],
+    Map(),
+    # Sorted by encoded bytes: small integers, then negative ones, byte strings, short text, long
+    # text, arrays.
+    Map(
+        [
+            ("zz", 1),
+            ("aaa", 2),
+            ("b", 3),
+            ([1], 4),
+            (b"\x01", 5),
+            (-1, 6),
+            (1000, 7),
+            (24, 8),
+            (10, 9),
+            (False, 10),
+        ]
+    ),
+    Map([("outer", Map([("b", Tag(37, bytes(16))), ("a", [1.0, 0.5])])), ("id", bytes(range(32)))]),
+]
 
 
 # Every HKDF-SHA512 label, with the salt its derivation uses: the fields and their lengths.
@@ -178,6 +333,17 @@ def vectors() -> dict:
             case["blob"] = blob.hex()
         streams.append(case)
     nonce = bytes(range(0xB0, 0xBC))
+    seals = [
+        {
+            "label": label,
+            "master": ikm.hex(),
+            "context": file_id.hex(),
+            "plaintext": b"a device secret".hex(),
+            "sealed": master_seal(ikm, label, file_id, nonce, b"a device secret").hex(),
+        }
+        for label in OTHER_LABELS
+        if label.startswith("master-seal/")
+    ]
     records = [
         {
             "key": ikm.hex(),
@@ -199,6 +365,11 @@ def vectors() -> dict:
         "stream_blobs": streams,
         "single_shot_blobs": records,
         "chunk_roots": roots,
+        "master_seals": seals,
+        "canonical_cbor": [
+            {"input": loose(value).hex(), "canonical": canonical(value).hex()}
+            for value in CBOR_VALUES
+        ],
     }
 
 

@@ -552,6 +552,13 @@ run = "cargo clippy --locked -p capsule-sdk --features ffi --all-targets -- $CLI
 [tasks.build-http3]
 run = "cargo build --locked -p capsule-sdk --features http3"
 
+# The known answers the Rust and browser crypto tests read. The generator is Python over hashlib and
+# OpenSSL, written from the design pages: never point it at the Rust code. Needs `uv`,
+# which fetches the one dependency.
+[tasks.crypto-vectors]
+description = "Regenerate capsule-core/tests/vectors/vectors.json with the independent implementation"
+run = "uv run -q capsule-core/tests/vectors/generate.py"
+
 [tasks.lint-check-http3]
 run = "cargo clippy --locked -p capsule-sdk --features http3 --all-targets -- $CLIPPY_FLAGS"
 

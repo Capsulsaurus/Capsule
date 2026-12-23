@@ -274,6 +274,9 @@ capsule-core = { path = ".", default-features = false, features = ["test-support
 # Property tests for the CRDT merge laws and the canonical codecs, per the testing plan. The pin
 # and its feature set live in the root `[workspace.dependencies]`.
 proptest = { workspace = true }
+# A second SHA-256, to compare the core's with (`crypto/hash/tests.rs`). Tests only: what ships hashes
+# with one implementation.
+ring = { workspace = true }
 # The encoders the fixtures need and the shipping graph does not. Cargo unifies features per
 # build, so a `cargo build` links decode only while `cargo test` gets the encoders, and no
 # release binary carries an encoder nothing a user does needs. `jxl` adds libjxl (cmake and a

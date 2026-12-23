@@ -291,3 +291,16 @@ fn struct_serializes_through_canonical() {
     let back: S = from_slice(&bytes).unwrap();
     assert_eq!(back, S { b: 2, a: 1 });
 }
+
+/// Values another encoder wrote as loosely as the format allows come out as its canonical bytes.
+#[test]
+fn canonical_bytes_match_the_independent_vectors() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/vectors/vectors.json")).unwrap();
+    for case in vectors["canonical_cbor"].as_array().unwrap() {
+        let text = |name: &str| case[name].as_str().unwrap();
+        let canonical = canonicalize(&hex::decode(text("input")).unwrap()).unwrap();
+        assert_eq!(hex::encode(&canonical), text("canonical"), "{case}");
+        assert_eq!(canonicalize(&canonical).unwrap(), canonical);
+    }
+}
