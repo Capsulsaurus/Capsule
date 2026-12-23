@@ -68,6 +68,7 @@ pub mod credential;
 pub mod directory;
 pub mod freshness;
 pub mod oidc;
+pub mod operational;
 pub mod profile;
 pub mod registry;
 pub mod scheme;
@@ -83,6 +84,7 @@ pub use self::accounts_postgres::PostgresAccounts;
 pub use self::administration::{AccountAdministration, AccountLinks, PostgresAccountLinks};
 pub use self::credential::{CredentialError, Credentials};
 pub use self::directory::{AccountDirectory, Authentication, DirectoryError, DirectoryFuture};
+pub use self::operational::OperationalKey;
 pub use self::profile::{
     AccountProfiles, MAX_DISPLAY_NAME_CHARS, MalformedProfile, PasswordChange, PasswordChanged,
     ProfileRecord, ProfileUpdate, admissible_display_name,

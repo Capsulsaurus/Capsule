@@ -67,6 +67,8 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
+use capsule_core::crypto::keys::{HybridSignature, HybridVerifyingKey};
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::{SignedDuration, Timestamp};
 use kynos::error::rejection::AuthRejection;
 use kynos::http::Parts;
@@ -79,7 +81,7 @@ use super::capability::CapabilityGrant;
 use super::store::CapabilityRecord;
 use super::{FederationContext, PeerId, PeerTier, Refusal};
 use crate::app::App;
-use crate::auth::{AccessToken, AuthContext, AuthenticatedSession};
+use crate::auth::{AccessToken, AuthContext, AuthenticatedSession, OperationalKey};
 use crate::counter::{CounterKey, Verdict, budgets};
 
 /// The header a peer signs each capability presentation in.
@@ -150,6 +152,19 @@ impl RequestClaim {
         }
     }
 
+    /// This claim signed by `key`, as the header carries it.
+    ///
+    /// # Errors
+    ///
+    /// As [`signing_bytes`](Self::signing_bytes).
+    pub fn sign(&self, key: &OperationalKey) -> Result<RequestSignature, RequestSignatureError> {
+        Ok(RequestSignature {
+            signed_at: self.signed_at,
+            nonce: self.nonce.clone(),
+            signature: key.sign(SignedKind::FederationRequest, &self.signing_bytes()?),
+        })
+    }
+
     /// The exact bytes a peer signs.
     ///
     /// # Errors
@@ -171,8 +186,8 @@ pub struct RequestSignature {
     pub signed_at: i64,
     /// A value the peer never signs twice.
     pub nonce: String,
-    /// The Ed25519 signature over [`RequestClaim::signing_bytes`].
-    pub signature: [u8; 64],
+    /// The hybrid signature over [`RequestClaim::signing_bytes`].
+    pub signature: HybridSignature,
 }
 
 impl std::fmt::Debug for RequestSignature {
@@ -262,9 +277,9 @@ impl RequestSignature {
             .to_owned();
         let signature = signature
             .and_then(|s| BASE64URL.decode(s).ok())
-            .and_then(|bytes| <[u8; 64]>::try_from(bytes).ok())
+            .and_then(|bytes| HybridSignature::from_bytes(&bytes).ok())
             .ok_or(RequestSignatureError::Malformed(
-                "s is not a base64url Ed25519 signature",
+                "s is not a base64url hybrid signature",
             ))?;
         Ok(Self {
             signed_at,
@@ -279,7 +294,7 @@ impl RequestSignature {
             "t={}, n={}, s={}",
             self.signed_at,
             self.nonce,
-            BASE64URL.encode(self.signature)
+            BASE64URL.encode(self.signature.to_bytes())
         )
     }
 
@@ -300,12 +315,14 @@ impl RequestSignature {
     pub fn verify(
         &self,
         claim: &RequestClaim,
-        key: &[u8; 32],
+        key: &HybridVerifyingKey,
     ) -> Result<(), RequestSignatureError> {
         let bytes = claim.signing_bytes()?;
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key.as_slice())
-            .verify(&bytes, &self.signature)
-            .map_err(|_| RequestSignatureError::NotAuthentic)
+        if key.verify(SignedKind::FederationRequest, &bytes, &self.signature) {
+            Ok(())
+        } else {
+            Err(RequestSignatureError::NotAuthentic)
+        }
     }
 }
 
@@ -317,7 +334,7 @@ impl RequestSignature {
 /// because a session token on the same operations carries none.
 #[derive(HeaderParams)]
 pub struct RequestSignatureHeader {
-    /// `t=<Unix seconds>, n=<nonce>, s=<base64url Ed25519 signature>`, made by the peer a
+    /// `t=<Unix seconds>, n=<nonce>, s=<base64url hybrid signature>`, made by the peer a
     /// presented federation capability names, over the request's method, path and capability
     /// (design/federation/index.md, "Request Signatures"). Required with a capability; ignored with a
     /// session token.
@@ -459,7 +476,10 @@ impl FederationContext {
         let Some(record) = record else {
             return Err(RequestSignatureError::Unpinned);
         };
-        let key = record.signing_key.ok_or(RequestSignatureError::Unpinned)?;
+        let key = record
+            .signing_key
+            .as_ref()
+            .ok_or(RequestSignatureError::Unpinned)?;
 
         let claim = RequestClaim::new(
             &presented.method,
@@ -468,7 +488,7 @@ impl FederationContext {
             signature.signed_at,
             &signature.nonce,
         );
-        signature.verify(&claim, &key)?;
+        signature.verify(&claim, key)?;
 
         // A request the route is about to refuse with a code spends no nonce, and carries that
         // refusal to the route so it is answered even if the state changes first: see the

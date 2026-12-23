@@ -30,6 +30,7 @@
 //! mean nothing. The delete is the read's own statement rather than a background job: the record
 //! is fetched often and pruned rarely, and a sweeper would be a second thing to run.
 
+use capsule_core::crypto::keys::HybridVerifyingKey;
 use jiff::Timestamp;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
@@ -621,16 +622,18 @@ impl PostgresPeers {
         let first_seen_at: i64 = row.try_get("", "first_seen_at").map_err(&failed)?;
         let blocked_at: Option<i64> = row.try_get("", "blocked_at").map_err(&failed)?;
         let note: Option<String> = row.try_get("", "note").map_err(&failed)?;
-        let signing_key = signing_key
-            .map(|bytes| {
-                <[u8; 32]>::try_from(bytes.as_slice()).map_err(|_| {
-                    PEERS.undecodable(format!(
-                        "{server_id}'s signing key is {} bytes, not thirty-two",
-                        bytes.len()
-                    ))
-                })
-            })
-            .transpose()?;
+        // A pin from before the key was hybrid is 32 bytes. It verifies nothing now, so the peer
+        // reads as not pinned, and its block still holds, until the operator pins the whole key.
+        let signing_key = match signing_key.as_deref() {
+            Some(bytes) if bytes.len() == 32 => {
+                tracing::warn!(peer = %server_id, "the pinned key of this peer is Ed25519 alone; pin the key its server-info publishes now");
+                None
+            }
+            Some(bytes) => Some(HybridVerifyingKey::from_bytes(bytes).map_err(|error| {
+                PEERS.undecodable(format!("{server_id}'s signing key: {error}"))
+            })?),
+            None => None,
+        };
         Ok(Some(PeerRecord {
             server_id: PeerId::new(server_id),
             signing_key,
@@ -647,7 +650,7 @@ impl PeerStore for PostgresPeers {
     fn pin<'a>(
         &'a self,
         peer: &'a PeerId,
-        signing_key: [u8; 32],
+        signing_key: HybridVerifyingKey,
         at: Timestamp,
     ) -> StoreFuture<'a, ()> {
         Box::pin(async move {
@@ -661,7 +664,7 @@ impl PeerStore for PostgresPeers {
                      ON CONFLICT (server_id) DO UPDATE SET signing_key = EXCLUDED.signing_key",
                     [
                         Value::from(peer.as_str().to_owned()),
-                        Value::from(signing_key.to_vec()),
+                        Value::from(signing_key.to_bytes()),
                         Value::from(to_micros(at)),
                     ],
                 ))

@@ -6,6 +6,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::counter::{Backoff, Budget, CounterStore, InMemoryCounters, budgets};
+use crate::federation::conformance::peer_key;
 use crate::federation::pull::{BACKOFF_FLOOR, InMemoryPullJobs, PULL_INTERVAL};
 use crate::federation::{InMemoryPeers, PeerId};
 use crate::store::memory::ManualClock;
@@ -230,7 +231,7 @@ impl Rig {
             .checked_sub(budgets::PEER_PROBATION + SignedDuration::from_hours(1))
             .expect("an instant");
         self.peers
-            .pin(&self.job.peer, [7; 32], pinned)
+            .pin(&self.job.peer, peer_key(7), pinned)
             .await
             .expect("pinned");
     }
@@ -709,7 +710,7 @@ async fn a_hint_naming_a_job_this_server_does_not_hold_changes_nothing() {
 async fn a_hint_from_a_peer_on_probation_is_ignored() {
     let rig = Rig::new();
     rig.peers
-        .pin(&rig.job.peer, [7; 32], start())
+        .pin(&rig.job.peer, peer_key(7), start())
         .await
         .expect("pinned");
     rig.puller.then(ok(1));

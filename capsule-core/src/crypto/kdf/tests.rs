@@ -83,6 +83,7 @@ fn every_label_matches_the_independent_vectors() {
         Label::ServerTotpSeal,
         Label::ServerAddressHash,
         Label::ServerDeviceToken,
+        Label::ServerOperationalMlDsa,
         // Associated data, combiners, exporters and tagged hashes.
         Label::PasswordWrapEscrow,
         Label::PasswordWrapLibrary,

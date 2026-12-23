@@ -72,9 +72,9 @@ pub use self::memory::InMemorySubscriptions;
 
 /// The longest capability token intake reads, in bytes.
 ///
-/// A token is nine short claims under an Ed25519 signature, well under a kibibyte; four is room
-/// for any issuer's spelling of them and no room for a megabyte stored per row.
-pub const MAX_CAPABILITY_BYTES: usize = 4096;
+/// A token is nine short claims under a hybrid signature, about five kibibytes. Eight is what a
+/// reverse proxy commonly allows one header line, and the token travels in one.
+pub const MAX_CAPABILITY_BYTES: usize = 8 * 1024 - "Authorization: Bearer \r\n".len();
 
 /// The most subscriptions one account may hold, live or lapsed.
 ///

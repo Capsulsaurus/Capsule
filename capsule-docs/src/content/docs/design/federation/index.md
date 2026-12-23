@@ -96,7 +96,7 @@ A capability is a signed, expiring and revocable token for one album and one pee
 
 :::rules[Protocol — Capability token]{complete}
 
-C1. The token is an EdDSA JWT under the issuing server's operational key. `iss` is the issuer, `sub` the peer, `aud` the album, `jti` a UUIDv7 and the key of revocation, and `min_protocol_version` the album's pinned date. Times are RFC 3339 strings in whole seconds. Every peer parses this form.
+C1. The token is a JWT under the issuing server's operational key, with the fixed header `{"alg":"hybrid-ed25519-mldsa65","typ":"JWT"}` and a signature that is the Ed25519 half followed by the ML-DSA-65 half. A verifier refuses any other header. `iss` is the issuer, `sub` the peer, `aud` the album, `jti` a UUIDv7 and the key of revocation, and `min_protocol_version` the album's pinned date. Times are RFC 3339 strings in whole seconds. Every peer parses this form.
 
 C2. A verifier matches `aud` against the album being read and never against itself.
 
@@ -152,7 +152,9 @@ A bearer token that leaks is usable by whoever finds it. Each presentation there
 
 ::source{file="capsule-server/src/federation/scheme.rs" symbol="RequestClaim"}
 
-The header carries three comma-separated members in any order, each once: `t`, the signing time in Unix seconds, `n`, the nonce in 22 to 128 base64url characters, and `s`, the unpadded base64url signature.
+The header carries three comma-separated members in any order, each once: `t`, the signing time in Unix seconds, `n`, the nonce in 22 to 128 base64url characters, and `s`, the unpadded base64url hybrid signature.
+
+A hybrid signature is about 4.5 KB in a header, and one request carries two: the token's and its own. Each line stays under 8 KB, the limit of a common reverse proxy, and the two together stay under 12 KB ([](/guides/self-hosting/#reverse-proxy)).
 
 :::rules[Protocol — Request signatures]{complete}
 
@@ -184,7 +186,7 @@ What a pulled album may store is bounded on the receiving side (:rule[design/fed
 
 ## Server Identity and Key Rotation
 
-A server has two published keys. The **operational key** signs traffic between servers and capabilities. The **attestation key**, a hybrid pair, signs custody receipts, and its history is append-only so that old receipts still verify.
+A server has two published keys. The **operational key** signs traffic between servers, capabilities and session tokens. The **attestation key** signs custody receipts. Both are hybrid. The second is long-lived, and its history is append-only so that old receipts still verify.
 
 The history is public, so a client must not believe a key because the record lists it. The operator rotates with `capsule-server rotate-attestation-key`, which signs the new key in under the old one and prints the history to publish ([](/guides/self-hosting/#rotating-the-attestation-key)). The history holds public keys only, and the old seed can then be destroyed.
 
@@ -224,7 +226,7 @@ The schema and its signature are on :rule[design/federation/albums#A1].
 
 ## Validation
 
-Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reason`, `capability/tests.rs::a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa` and `capability/tests.rs::a_received_capability_is_refused_under_any_other_key_issuer_or_recipient`. Signature: `scheme/tests.rs::the_signing_bytes_are_stable`, `scheme/tests.rs::every_component_is_covered_by_the_signature` and, in the SDK, `federation/tests.rs::the_signing_bytes_match_the_servers_vector`. Server: `federation.rs::a_signed_request_is_accepted_once_and_a_replay_costs_the_peer_nothing`, `federation.rs::a_peer_with_no_pinned_key_cannot_present_a_capability`, `federation.rs::a_full_request_nonce_partition_refuses_closed_never_open`, `federation.rs::a_capability_is_refused_on_every_surface_that_is_not_a_federated_read`, `federation.rs::a_capability_whose_member_left_the_roster_is_refused_and_a_re_admission_needs_a_fresh_one`, `federation.rs::blocking_a_peer_cuts_and_publishes_every_grant_it_holds`, `federation.rs::a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_overhang_it` and `federation.rs::a_deployment_that_does_not_federate_answers_404_before_any_work`. Revocation: `discovery/tests.rs::a_list_past_the_staleness_bound_stops_honoring_anything`. `capsule-e2e/tests/case_04_federation_cross_server_pull.rs` runs two servers.
+Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reason`, `capability/tests.rs::a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa` and `capability/tests.rs::a_received_capability_is_refused_under_any_other_key_issuer_or_recipient`. Hybrid form and header sizes: `capsule-server/src/auth/operational/tests.rs::a_token_with_one_half_of_its_signature_is_refused` and `a_signed_request_fits_the_header_limits_of_a_reverse_proxy`. Signature: `scheme/tests.rs::the_signing_bytes_are_stable`, `scheme/tests.rs::every_component_is_covered_by_the_signature` and, in the SDK, `federation/tests.rs::the_signing_bytes_match_the_servers_vector`. Server: `federation.rs::a_signed_request_is_accepted_once_and_a_replay_costs_the_peer_nothing`, `federation.rs::a_peer_with_no_pinned_key_cannot_present_a_capability`, `federation.rs::a_full_request_nonce_partition_refuses_closed_never_open`, `federation.rs::a_capability_is_refused_on_every_surface_that_is_not_a_federated_read`, `federation.rs::a_capability_whose_member_left_the_roster_is_refused_and_a_re_admission_needs_a_fresh_one`, `federation.rs::blocking_a_peer_cuts_and_publishes_every_grant_it_holds`, `federation.rs::a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_overhang_it` and `federation.rs::a_deployment_that_does_not_federate_answers_404_before_any_work`. Revocation: `discovery/tests.rs::a_list_past_the_staleness_bound_stops_honoring_anything`. `capsule-e2e/tests/case_04_federation_cross_server_pull.rs` runs two servers.
 
 Key succession: `capsule-core/src/crypto/attestation_keys/tests.rs::a_succession_binds_the_server_the_key_and_the_start_time`, `capsule-library/src/library/key_pins/tests.rs::a_key_no_pinned_key_signed_in_is_reported_and_not_pinned`, `capsule-library/src/library/key_pins/tests.rs::first_contact_pins_only_what_follows_from_the_first_key` and `capsule-server/src/boot/tests.rs::a_rotated_server_publishes_the_history_it_was_given`. Nothing tests a rotation of the operational key across peers.
 

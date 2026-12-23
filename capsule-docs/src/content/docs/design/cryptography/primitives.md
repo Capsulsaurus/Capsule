@@ -198,12 +198,12 @@ ChaCha20-Poly1305 comes with the [](#mls-ciphersuite). It protects MLS messages 
 
 ### Signature Scheme
 
-A hybrid signature is two signatures over the same bytes, one classical and one post-quantum, and it is valid only if both are. What decides today whether a signature is hybrid is how long it must hold, not who makes it. Hybrid for everything is decided and not built (:adr[0051], [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711)).
+A hybrid signature is two signatures over the same bytes, one classical and one post-quantum, and it is valid only if both are. Every signature Capsule makes is hybrid, however short its life (:adr[0051]). What MLS signs inside a group is the exception, because the ciphersuite fixes it.
 
 | Signature                                               | Must hold for   | Scheme today                                                                |
 | ------------------------------------------------------- | --------------- | --------------------------------------------------------------------------- |
 | Identity, devices, manifests, albums, backups, receipts | Decades         | Ed25519 or P-256, **and** ML-DSA-65                                         |
-| Access tokens, federation requests and capabilities     | Minutes to days | Ed25519                                                                     |
+| Access tokens, federation requests and capabilities     | Minutes to days | Ed25519 **and** ML-DSA-65                                                   |
 | MLS leaves and KeyPackages                              | One membership  | Ed25519 as the suite says, and the device's hybrid signature over the whole |
 | MLS commits, messages and GroupInfo                     | One epoch       | Ed25519 ([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783))      |
 
@@ -213,7 +213,7 @@ A hybrid signature is two signatures over the same bytes, one classical and one 
 
 G1. A long-lived signature is hybrid, and both halves must verify over the same bytes. These are the user identity key, device keys, write-tier and admin-tier keys, sidecars and album documents, backup manifests, custody receipts and storage attestations.
 
-G2. A signature that lives for minutes or days is Ed25519 alone: access tokens, and server-to-server requests and capabilities ([](/design/federation/#federation-capabilities)).
+G2. A signature that lives for minutes or days is hybrid too: session tokens, and the capabilities, requests, hints and reports between servers. A verifier takes one algorithm, and never the one a token names.
 
 G3. A public key declares its classical algorithm, and accepts only signatures made with that algorithm.
 
@@ -242,6 +242,7 @@ It matters here because a record's hash can cover its signatures. With both form
 
 Details a reviewer will ask for:
 
+- A server has one configured secret for its short-lived signatures, an Ed25519 seed. Its ML-DSA-65 seed is derived from that seed under a label of its own. An attacker who breaks the Ed25519 public key learns the signing scalar, which is a hash of the seed, and not the seed. So the other half stands.
 - ML-DSA-65 is the deterministic variant with an empty context parameter. The context of :rule[G6] is in the message, because Ed25519 and ECDSA have no such parameter and both halves must cover the same bytes.
 - Ed25519 verification is the standard one, not the strict one that also refuses small-order keys.
 - A P-256 half is DER-encoded ECDSA over SHA-256. Only the low-S form is accepted (:rule[G5]). The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
@@ -324,7 +325,7 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 - Labels: `label/tests.rs::no_label_equals_or_begins_another`, `no_label_uses_a_reserved_prefix` and `the_text_of_every_label_is_pinned`. `xtask/tests/domain_strings.rs::every_domain_string_is_a_registered_one` finds one written anywhere else, in Rust, Swift or Kotlin.
 - STREAM, against an independent AES-GCM: `encryption/stream/tests.rs::known_answer_vectors`.
 - X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. MLKEM768-P256, against all ten of its draft's: `keys/kem_p256/tests.rs::draft_vectors`.
-- Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`; the low-S form: `keys/p256/tests.rs::p256_encodings_and_signatures_are_pinned` and `every_signature_leaves_the_signer_in_the_low_s_form`.
+- Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`; the low-S form: `keys/p256/tests.rs::p256_encodings_and_signatures_are_pinned` and `every_signature_leaves_the_signer_in_the_low_s_form`. Short-lived ones: `capsule-server/src/auth/operational/tests.rs::a_token_with_one_half_of_its_signature_is_refused` and `a_token_that_names_another_algorithm_is_refused_unread`.
 - Suites: `primitives/tests.rs::suite_id_round_trip_dispatches_to_exactly_one_row` and `unknown_suite_ids_fail_closed`.
 - Seals: `keys/master/tests.rs::a_seal_opens_only_for_its_own_purpose_and_context`.
 - MLS suite: `authority/openmls_authority/tests.rs::ciphersuite_is_pinned_xwing_0x004d` and `hpke_keys_are_derived_as_the_hpke_pq_draft_says`.
@@ -333,5 +334,5 @@ Not tested: the compiled-in ML-DSA against published vectors.
 
 ## Gaps
 
-- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
+- [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): MLS commits, messages and GroupInfo are signed with Ed25519 alone.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.

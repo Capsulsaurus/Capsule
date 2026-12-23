@@ -41,6 +41,8 @@ const SEED_LEN: usize = 32;
 const ED_PK_LEN: usize = 32;
 /// Ed25519 signature length.
 const ED_SIG_LEN: usize = 64;
+/// Length of an ML-DSA-65 signature.
+const ML_SIG_LEN: usize = 3309;
 /// ML-DSA-65 public key length (FIPS-204 level-3).
 const ML_PK_LEN: usize = 1952;
 /// Compressed SEC1 NIST P-256 public key length (`0x02|0x03` prefix + 32-byte x).
@@ -120,6 +122,38 @@ impl HybridSignature {
             classical: ClassicalSignature::EcdsaP256(der),
             ml,
         }
+    }
+
+    /// The classical half followed by the fixed-length ML-DSA-65 half, for a signature that
+    /// travels as bytes or text and not in CBOR.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let classical: &[u8] = match &self.classical {
+            ClassicalSignature::Ed25519(sig) => sig,
+            ClassicalSignature::EcdsaP256(der) => der,
+        };
+        [classical, &self.ml].concat()
+    }
+
+    /// Read what [`to_bytes`](Self::to_bytes) wrote. A classical half of 64 bytes is Ed25519,
+    /// and any other is DER ECDSA. Verification goes by the key, so a half read as the wrong one
+    /// only fails.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Malformed`] when there is no room for both halves.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, CryptoError> {
+        if bytes.len() <= ML_SIG_LEN {
+            return Err(CryptoError::Malformed("hybrid signature too short"));
+        }
+        let (classical, ml) = bytes.split_at(bytes.len() - ML_SIG_LEN);
+        let classical = <[u8; ED_SIG_LEN]>::try_from(classical).map_or_else(
+            |_| ClassicalSignature::EcdsaP256(classical.to_vec()),
+            ClassicalSignature::Ed25519,
+        );
+        Ok(Self {
+            classical,
+            ml: ml.to_vec(),
+        })
     }
 
     /// The classical algorithm this signature's classical half is encoded for.

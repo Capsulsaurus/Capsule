@@ -74,8 +74,8 @@ use crate::auth::totp::postgres::{PostgresSecondFactorRemoval, PostgresTotp};
 use crate::auth::{
     AccountAdministration, AccountDirectory, AccountKey, AccountLinks, AccountProfiles,
     AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccounts, InMemoryTotp,
-    PasswordChange, PostgresAccountLinks, PostgresAccounts, SessionTokens, TotpCodes, TotpContext,
-    TotpStore,
+    OperationalKey, PasswordChange, PostgresAccountLinks, PostgresAccounts, SessionTokens,
+    TotpCodes, TotpContext, TotpStore,
 };
 use crate::blob::FilesystemBlobStore;
 use crate::config::{Backends, Config};
@@ -97,8 +97,8 @@ use crate::federation::pull::pulled::postgres::{PeerBudgetCharge, PostgresPulled
 use crate::federation::pull::pulled::{PeerCachingBudget, PulledAlbumReads};
 use crate::federation::pull::remote::PeerBackends;
 use crate::federation::pull::{
-    Ed25519RequestSigner, InMemoryPullJobs, InMemoryPulledAlbums, PullJobs, PullWorker,
-    PullWorkerParts, PulledAlbums, RemotePuller, RemotePullerParts, SystemJitter,
+    InMemoryPullJobs, InMemoryPulledAlbums, PullJobs, PullWorker, PullWorkerParts, PulledAlbums,
+    RemotePuller, RemotePullerParts, SystemJitter,
 };
 use crate::federation::rejected_hashes::postgres::PostgresRejectedHashes;
 use crate::federation::rejected_hashes::{
@@ -413,7 +413,7 @@ fn pull_worker(
     der: &[u8],
     parts: PullCollaborators,
 ) -> Result<PullWorker, BootError> {
-    let signer = Ed25519RequestSigner::from_pkcs8(der).map_err(|error| BootError::SigningKey {
+    let signer = OperationalKey::from_pkcs8(der).map_err(|error| BootError::SigningKey {
         detail: error.to_string(),
     })?;
     let egress = |detail: String| BootError::EgressClient { detail };

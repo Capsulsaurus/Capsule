@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use base64::Engine as _;
-use capsule_core::crypto::keys::HybridSigningKey;
+use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
 use capsule_server::App;
 use capsule_server::activity::{
     ActivityContext, ActivityEvent, ActivityKind, ActivityStore, InMemoryActivity,
@@ -52,8 +52,8 @@ use capsule_server::auth::oidc::{
 use capsule_server::auth::{
     AccountDirectory, AccountProfiles, ActivateOutcome, AuthCollaborators, AuthContext,
     Authentication, BeginOutcome, ConsumeOutcome, DirectoryError, DirectoryFuture, EnrollmentState,
-    PasswordChange, PasswordChanged, PasswordSetting, ProfileRecord, ProfileUpdate, SessionTokens,
-    TotpCodes, TotpContext, TotpEnrollment, TotpSecret, TotpStore,
+    OperationalKey, PasswordChange, PasswordChanged, PasswordSetting, ProfileRecord, ProfileUpdate,
+    SessionTokens, TotpCodes, TotpContext, TotpEnrollment, TotpSecret, TotpStore,
 };
 use capsule_server::blob::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, ContentAddress, InMemoryBlobStore,
@@ -5635,23 +5635,16 @@ impl Fixture {
     }
 }
 
-/// A peer server's operational key pair: the signer, and the raw thirty-two public bytes an
-/// operator pins with `PeerStore::pin`.
+/// A peer server's operational key, and the public half an operator pins with `PeerStore::pin`.
 ///
 /// Generated per call rather than fixed, so a case that means "a *different* peer's key" gets
 /// one by asking again.
-pub(crate) fn peer_keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
-    use ring::signature::KeyPair as _;
-
-    let der = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-        .expect("a key generates");
-    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(der.as_ref()).expect("it parses");
-    let public = pair
-        .public_key()
-        .as_ref()
-        .try_into()
-        .expect("an Ed25519 public key is thirty-two bytes");
-    (pair, public)
+pub(crate) fn peer_keypair() -> (OperationalKey, HybridVerifyingKey) {
+    let mut seed = [0; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).expect("a seed");
+    let key = OperationalKey::from_seed(&seed);
+    let public = key.verifying_key();
+    (key, public)
 }
 
 /// A federated moderation report body, signed by `pair` exactly as a peer signs one.
@@ -5660,7 +5653,7 @@ pub(crate) fn peer_keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
 /// suite signs the same bytes the server verifies and a change to the signing contract fails as
 /// a verification failure rather than as a silently-different test.
 pub(crate) fn signed_report(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     reporting_server: &str,
     reported_user: &str,
     asset_hash: &str,
@@ -5689,11 +5682,8 @@ pub(crate) fn signed_report(
 pub(crate) const REPORTED_AT: &str = "1970-01-01T00:00:00Z";
 
 /// `claim` as the body a peer sends, signed by `pair`.
-pub(crate) fn sign_report(
-    pair: &ring::signature::Ed25519KeyPair,
-    claim: &ReportClaim,
-) -> serde_json::Value {
-    let signature = pair.sign(&claim.signing_bytes().expect("a claim encodes"));
+pub(crate) fn sign_report(pair: &OperationalKey, claim: &ReportClaim) -> serde_json::Value {
+    let signature = claim.sign(pair).expect("a claim encodes").to_bytes();
     serde_json::json!({
         "reporting_server": claim.reporting_server,
         "recipient_server": claim.recipient_server,
@@ -5703,7 +5693,7 @@ pub(crate) fn sign_report(
         "album_id": claim.album_id,
         "reason": claim.reason,
         "reported_at": claim.reported_at,
-        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature),
     })
 }
 
@@ -5712,7 +5702,7 @@ pub(crate) fn sign_report(
 /// Built through [`HintClaim::signing_bytes`](capsule_server::federation::HintClaim::signing_bytes)
 /// for the reason [`signed_report`] is built through the report's.
 pub(crate) fn signed_hint(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     home_server: &str,
     album_id: &str,
     sent_at: &str,
@@ -5731,17 +5721,17 @@ pub(crate) fn signed_hint(
 
 /// `claim` as the body a home server sends, signed by `pair`.
 pub(crate) fn sign_hint(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     claim: &capsule_server::federation::HintClaim,
 ) -> serde_json::Value {
-    let signature = pair.sign(&claim.signing_bytes().expect("a claim encodes"));
+    let signature = claim.sign(pair).expect("a claim encodes").to_bytes();
     serde_json::json!({
         "home_server": claim.home_server,
         "recipient_server": claim.recipient_server,
         "nonce": claim.nonce,
         "album_id": claim.album_id,
         "sent_at": claim.sent_at,
-        "signature": base64::engine::general_purpose::STANDARD.encode(signature.as_ref()),
+        "signature": base64::engine::general_purpose::STANDARD.encode(signature),
     })
 }
 
@@ -5750,16 +5740,10 @@ pub(crate) fn sign_hint(
 /// One fixed pair for every peer the suite names: what a case under test is the binding of a
 /// presentation to *a* pinned key, and a case that means "some other key" asks
 /// [`peer_keypair`] for one.
-pub(crate) fn request_keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
-    use ring::signature::KeyPair as _;
-
-    let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[0x5e; 32]).expect("a seed");
-    let public = pair
-        .public_key()
-        .as_ref()
-        .try_into()
-        .expect("an Ed25519 public key is thirty-two bytes");
-    (pair, public)
+pub(crate) fn request_keypair() -> (OperationalKey, HybridVerifyingKey) {
+    let key = OperationalKey::from_seed(&[0x5e; 32]);
+    let public = key.verifying_key();
+    (key, public)
 }
 
 /// Pin [`request_keypair`] as `peer`'s operational key, as an operator would.
@@ -5816,29 +5800,20 @@ pub(crate) fn request_signature(
 
 /// As [`request_signature`], by `pair` at `at`.
 pub(crate) fn request_signature_by(
-    pair: &ring::signature::Ed25519KeyPair,
+    pair: &OperationalKey,
     at: jiff::Timestamp,
     method: &str,
     target: &str,
     bearer: &str,
 ) -> String {
-    use capsule_server::federation::scheme::{RequestClaim, RequestSignature};
+    use capsule_server::federation::scheme::RequestClaim;
 
     let path = target.split_once('?').map_or(target, |(path, _)| path);
     let token = bearer.strip_prefix("Bearer ").unwrap_or(bearer);
     let nonce =
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(uuid::Uuid::now_v7().as_bytes());
     let claim = RequestClaim::new(method, path, token, at.as_second(), &nonce);
-    let signature = pair.sign(&claim.signing_bytes().expect("a claim encodes"));
-    RequestSignature {
-        signed_at: claim.signed_at,
-        nonce,
-        signature: signature
-            .as_ref()
-            .try_into()
-            .expect("an Ed25519 signature is sixty-four bytes"),
-    }
-    .to_header_value()
+    claim.sign(pair).expect("a claim encodes").to_header_value()
 }
 
 /// `hours` from the fixture's own clock, as an RFC 3339 instant.

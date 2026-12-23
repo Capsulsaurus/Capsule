@@ -35,7 +35,8 @@ use http_body_util::BodyExt as _;
 use reqwest::Url;
 use tracing::instrument;
 
-use super::signer::{RequestSigner, fresh_nonce, signature_header};
+use super::signer::{fresh_nonce, signature_header};
+use crate::auth::OperationalKey;
 use crate::federation::PeerId;
 use crate::store::{AlbumId, Clock};
 
@@ -391,7 +392,7 @@ pub enum RemoteError {
 pub struct PeerClient {
     transport: Arc<PeerTransport>,
     base: String,
-    signer: Arc<dyn RequestSigner>,
+    signer: Arc<OperationalKey>,
     clock: Arc<dyn Clock>,
     gate: tokio::sync::Mutex<()>,
 }
@@ -402,7 +403,7 @@ impl PeerClient {
     pub fn new(
         backend: Arc<dyn rest::HttpBackend>,
         origin: Url,
-        signer: Arc<dyn RequestSigner>,
+        signer: Arc<OperationalKey>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         let base = origin.as_str().trim_end_matches('/').to_owned();

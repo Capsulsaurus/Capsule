@@ -198,3 +198,14 @@ fn each_half_covers_the_kind_by_itself() {
     assert_eq!(covers(b"capsule/album-doc/v1\0msg"), (false, false));
     assert_eq!(covers(b"msg"), (false, false));
 }
+
+#[test]
+fn a_signature_round_trips_through_bytes_and_one_half_is_not_one() {
+    let ed = fixed_key().sign(SignedKind::Sidecar, b"signed");
+    let bytes = ed.to_bytes();
+    assert_eq!(bytes.len(), ED_SIG_LEN + ML_SIG_LEN);
+    assert_eq!(HybridSignature::from_bytes(&bytes).expect("it reads"), ed);
+    for half in [&bytes[..ED_SIG_LEN], &bytes[ED_SIG_LEN..], &[]] {
+        assert!(HybridSignature::from_bytes(half).is_err());
+    }
+}

@@ -17,24 +17,22 @@
 //!
 //! - **`aud` names the album, never the recipient.** The recipient is `sub`. A verifier that
 //!   matched `aud` against itself would accept every capability for every album, so
-//!   `jsonwebtoken`'s audience check is off and [`CapabilityCodec::verify`] hands the album back
-//!   for the *route* to match against the album being pulled.
-//! - **The three instants are RFC 3339 strings**, not numeric dates, so the library's own
-//!   `exp`/`nbf` checks — against the system clock, with sixty seconds of leeway — are off and
-//!   every temporal decision is made here against the injected [`Clock`]. The same rule
-//!   [`crate::auth::tokens`] applies to session tokens, for the same reason: a deadline a test
-//!   cannot walk over is a deadline nobody tests.
+//!   [`CapabilityCodec::verify`] hands the album back for the *route* to match against the album
+//!   being pulled.
+//! - **The three instants are RFC 3339 strings**, not numeric dates, and every temporal decision
+//!   is made here against the injected [`Clock`]. The same rule [`crate::auth::tokens`] applies to
+//!   session tokens, for the same reason: a deadline a test cannot walk over is a deadline nobody
+//!   tests.
 //! - **`exp` is never more than 24 hours after `iat`.** Minting clamps; verification refuses a
 //!   wider window even under a valid signature, because the published revocation list is
 //!   bounded *by* that ceiling and one long-lived token would quietly break the bound.
 //!
 //! # One key, two token types
 //!
-//! The codec signs with the **same** Ed25519 key `SessionTokens` does — the operational key
-//! `server-info` publishes — and the two token types cannot be confused with each other: a
-//! session token carries `iss = "capsule-api"` and a required `kind`, a capability carries
-//! `iss = <server id>` and no `kind`, so each verifier finds the other's tokens unreadable by
-//! construction.
+//! The codec signs with the **same** key `SessionTokens` does — the
+//! [operational key](crate::auth::operational) `server-info` publishes — and the two token types
+//! cannot be confused with each other: each is signed as its own [`SignedKind`], so neither
+//! verifies as the other.
 //!
 //! # Whole seconds, deliberately
 //!
@@ -42,16 +40,18 @@
 //! grant be **re-signed byte-for-byte** from its stored record ([`CapabilityCodec::sign`]):
 //! the refresh operation is idempotent on `(peer, jti)` and must answer a replay with the same
 //! successor token, and a store that keeps microseconds cannot reproduce a nanosecond string.
-//! Ed25519 signatures are deterministic, so the same claims sign to the same bytes.
+//! Both halves of the signature are deterministic, so the same claims sign to the same bytes.
 
 use std::fmt;
 use std::sync::Arc;
 
+use capsule_core::crypto::keys::HybridVerifyingKey;
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::{SignedDuration, Timestamp};
-use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 
 use super::PeerId;
+use crate::auth::operational::{self, OperationalKey};
 use crate::auth::tokens::SigningKeyError;
 use crate::discovery::revocation::MAX_TOKEN_TTL;
 use crate::store::{AlbumId, BlobRole, Clock};
@@ -255,10 +255,7 @@ impl fmt::Debug for Minted {
 ///
 /// `Debug` is hand-written and prints no key material.
 pub struct CapabilityCodec {
-    signing: EncodingKey,
-    verifying: DecodingKey,
-    public_key: Vec<u8>,
-    validation: Validation,
+    key: OperationalKey,
     server_id: String,
     clock: Arc<dyn Clock>,
 }
@@ -276,10 +273,8 @@ impl CapabilityCodec {
     /// A codec over the operator's PKCS#8 Ed25519 key, issuing as `server_id`.
     ///
     /// The **same** bytes `SessionTokens::from_pkcs8` takes, so the public half this derives is
-    /// the one `server-info` publishes and the one a peer verifies against — `boot` asserts the
-    /// two agree. `from_pkcs8_maybe_unchecked` for the reason the session signer uses it: a v1
-    /// PKCS#8 document, which is what `openssl genpkey` writes, lacks the public half that is
-    /// being derived here anyway.
+    /// the one `server-info` publishes and the one a peer verifies against: `boot` asserts the
+    /// two agree.
     ///
     /// # Errors
     ///
@@ -289,29 +284,8 @@ impl CapabilityCodec {
         server_id: impl Into<String>,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, SigningKeyError> {
-        use ring::signature::KeyPair as _;
-
-        let pair = ring::signature::Ed25519KeyPair::from_pkcs8_maybe_unchecked(pkcs8_der).map_err(
-            |error| SigningKeyError {
-                detail: error.to_string(),
-            },
-        )?;
-        let public_key = pair.public_key().as_ref().to_vec();
-
-        // Everything temporal is decided here against `clock`, and `aud` is matched by the
-        // route against the album: the library checks the signature and the algorithm and that
-        // the three identity claims are present, and nothing else.
-        let mut validation = Validation::new(Algorithm::EdDSA);
-        validation.set_required_spec_claims(&["iss", "sub", "aud"]);
-        validation.validate_exp = false;
-        validation.validate_nbf = false;
-        validation.validate_aud = false;
-
         Ok(Self {
-            signing: EncodingKey::from_ed_der(pkcs8_der),
-            verifying: DecodingKey::from_ed_der(&public_key),
-            public_key,
-            validation,
+            key: OperationalKey::from_pkcs8(pkcs8_der)?,
             server_id: server_id.into(),
             clock,
         })
@@ -322,9 +296,14 @@ impl CapabilityCodec {
         &self.server_id
     }
 
-    /// The raw Ed25519 public key capabilities verify under. Thirty-two bytes, no encoding.
+    /// The hybrid public key capabilities verify under, as `server-info` publishes it.
     pub fn public_key(&self) -> &[u8] {
-        &self.public_key
+        self.key.public_key()
+    }
+
+    /// The key a peer pins for this server.
+    pub fn verifying_key(&self) -> HybridVerifyingKey {
+        self.key.verifying_key()
     }
 
     /// Mint a capability for `request`, at the clock's now.
@@ -364,8 +343,8 @@ impl CapabilityCodec {
     /// Sign `grant` exactly as it was first minted.
     ///
     /// What answers a replayed refresh with the same successor: the grant is rebuilt from its
-    /// stored record and re-signed, and because every instant is at whole seconds and Ed25519
-    /// is deterministic, the bytes are the bytes the peer already holds.
+    /// stored record and re-signed, and because every instant is at whole seconds and the
+    /// signature is deterministic, the bytes are the bytes the peer already holds.
     ///
     /// # Errors
     ///
@@ -382,11 +361,11 @@ impl CapabilityCodec {
             jti: grant.jti.clone(),
             min_protocol_version: grant.min_protocol_version.clone(),
         };
-        jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), &claims, &self.signing).map_err(
-            |error| MintError {
+        self.key
+            .sign_token(SignedKind::FederationCapability, &claims)
+            .map_err(|error| MintError {
                 detail: error.to_string(),
-            },
-        )
+            })
     }
 
     /// Read a presented capability.
@@ -399,13 +378,7 @@ impl CapabilityCodec {
     ///
     /// Returns [`CapabilityError`] for every way a token can fail; none carries any of it.
     pub fn verify(&self, presented: &str) -> Result<CapabilityGrant, CapabilityError> {
-        let claims = jsonwebtoken::decode::<Claims>(presented, &self.verifying, &self.validation)
-            .map_err(|error| {
-                // The *kind* names which check failed and never any part of the credential.
-                tracing::debug!(reason = ?error.kind(), "a presented capability did not verify");
-                CapabilityError::Unreadable
-            })?
-            .claims;
+        let claims = read(&self.key.verifying_key(), presented)?;
 
         if claims.iss != self.server_id {
             tracing::debug!("a presented capability names another issuer");
@@ -434,25 +407,11 @@ impl CapabilityCodec {
 pub fn verify_received(
     presented: &str,
     issuer: &PeerId,
-    issuer_key: &[u8; 32],
+    issuer_key: &HybridVerifyingKey,
     recipient: &PeerId,
     now: Timestamp,
 ) -> Result<CapabilityGrant, CapabilityError> {
-    let mut validation = Validation::new(Algorithm::EdDSA);
-    validation.set_required_spec_claims(&["iss", "sub", "aud"]);
-    validation.validate_exp = false;
-    validation.validate_nbf = false;
-    validation.validate_aud = false;
-    let claims = jsonwebtoken::decode::<Claims>(
-        presented,
-        &DecodingKey::from_ed_der(issuer_key),
-        &validation,
-    )
-    .map_err(|error| {
-        tracing::debug!(reason = ?error.kind(), %issuer, "a received capability did not verify");
-        CapabilityError::Unreadable
-    })?
-    .claims;
+    let claims = read(issuer_key, presented)?;
 
     if PeerId::new(claims.iss.as_str()) != *issuer {
         tracing::debug!(%issuer, "a received capability names another issuer");
@@ -466,6 +425,15 @@ pub fn verify_received(
         return Err(CapabilityError::WrongRecipient);
     }
     admit(claims, now)
+}
+
+/// The claims of `presented`, once its signature verifies under `key` as a capability's.
+fn read(key: &HybridVerifyingKey, presented: &str) -> Result<Claims, CapabilityError> {
+    operational::read_token(key, SignedKind::FederationCapability, presented).map_err(|reason| {
+        // Names which check failed and never any part of the credential.
+        tracing::debug!(%reason, "a capability did not verify");
+        CapabilityError::Unreadable
+    })
 }
 
 /// The claim checks both readers share, once the signature and the identity claims hold: the

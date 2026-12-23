@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
+use capsule_core::crypto::keys::HybridVerifyingKey;
 use jiff::{SignedDuration, Timestamp};
 
+use super::conformance::peer_key;
 use super::*;
 use crate::counter::{Backoff, Budget, CounterStore, InMemoryCounters, Verdict};
 use crate::store::memory::ManualClock;
@@ -108,7 +110,12 @@ impl CounterStore for DownCounters {
 struct DownPeers;
 
 impl PeerStore for DownPeers {
-    fn pin<'a>(&'a self, _: &'a PeerId, _: [u8; 32], _: Timestamp) -> StoreFuture<'a, ()> {
+    fn pin<'a>(
+        &'a self,
+        _: &'a PeerId,
+        _: HybridVerifyingKey,
+        _: Timestamp,
+    ) -> StoreFuture<'a, ()> {
         down()
     }
 
@@ -228,7 +235,7 @@ async fn a_store_that_cannot_answer_an_admission_is_an_outage_never_an_admission
 fn pinned(first_seen_at: Timestamp) -> PeerRecord {
     PeerRecord {
         server_id: PeerId::new("other.test"),
-        signing_key: Some([7; 32]),
+        signing_key: Some(peer_key(7)),
         first_seen_at,
         blocked_at: None,
         note: None,
@@ -267,7 +274,7 @@ async fn admission_charges_the_events_budget_of_the_tier_it_answers() {
     let peers = Arc::new(InMemoryPeers::new());
     let established_at = clock.now();
     peers
-        .pin(&PeerId::new("other.test"), [7; 32], established_at)
+        .pin(&PeerId::new("other.test"), peer_key(7), established_at)
         .await
         .expect("pins");
     clock.advance(budgets::PEER_PROBATION);
@@ -282,7 +289,7 @@ async fn admission_charges_the_events_budget_of_the_tier_it_answers() {
     let mut newcomer = verified(&clock);
     newcomer.record.peer_id = PeerId::new("new.test");
     peers
-        .pin(&PeerId::new("new.test"), [8; 32], clock.now())
+        .pin(&PeerId::new("new.test"), peer_key(8), clock.now())
         .await
         .expect("pins");
     for _ in 0..budgets::PEER_REQUESTS_PROBATION.limit {

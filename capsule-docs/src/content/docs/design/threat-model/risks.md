@@ -439,7 +439,7 @@ R24. Every kind of object a hybrid key signs has its own signature context, in b
 
 :::
 
-**Status.** Built for hybrid signatures. The Ed25519 ones between servers carry a `context` claim. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
+**Status.** Built. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
 
 ## Validation
 

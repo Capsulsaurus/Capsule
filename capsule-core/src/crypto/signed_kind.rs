@@ -99,6 +99,16 @@ signed_kinds! {
         AttestationKeySuccession = "capsule/attestation-key-succession/v1",
         /// An entry of a server's owner ledger.
         LedgerEntry = "capsule/ledger-entry/v1",
+        /// A token a session is worked through, by the server's operational key.
+        SessionToken = "capsule/session-token/v1",
+        /// A capability a peer server pulls an album with.
+        FederationCapability = "capsule/federation-capability/v1",
+        /// A server's presentation of a capability on one request.
+        FederationRequest = "capsule/federation-request/v1",
+        /// A home server's hint that an album has news.
+        FederationHint = "capsule/federation-hint/v1",
+        /// A moderation report from one server to another.
+        FederationReport = "capsule/federation-report/v1",
     }
 }
 

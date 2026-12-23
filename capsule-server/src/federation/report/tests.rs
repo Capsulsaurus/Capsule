@@ -13,26 +13,25 @@ fn claim() -> ReportClaim {
     }
 }
 
-/// A key pair, and the raw thirty-two public bytes an operator pins.
-fn keypair() -> (ring::signature::Ed25519KeyPair, [u8; 32]) {
-    use ring::signature::KeyPair as _;
-    let der = ring::signature::Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
-        .expect("a key generates");
-    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(der.as_ref()).expect("it parses");
-    let public: [u8; 32] = pair.public_key().as_ref().try_into().expect("32 bytes");
-    (pair, public)
+/// A server's operational key, and the public half an operator pins.
+fn keypair() -> (OperationalKey, HybridVerifyingKey) {
+    let mut seed = [0; 32];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut seed).expect("a seed");
+    let key = OperationalKey::from_seed(&seed);
+    let public = key.verifying_key();
+    (key, public)
 }
 
 #[test]
 fn a_report_verifies_under_the_key_that_signed_it_and_no_other() {
     let (pair, public) = keypair();
     let claim = claim();
-    let signature = pair.sign(&claim.signing_bytes().expect("it encodes"));
-    assert_eq!(claim.verify(signature.as_ref(), &public), Ok(()));
+    let signature = claim.sign(&pair).expect("it encodes").to_bytes();
+    assert_eq!(claim.verify(&signature, &public), Ok(()));
 
     let (_, other) = keypair();
     assert_eq!(
-        claim.verify(signature.as_ref(), &other),
+        claim.verify(&signature, &other),
         Err(ReportError::NotAuthentic)
     );
 }
@@ -43,7 +42,7 @@ fn every_field_is_covered_by_the_signature() {
     // cannot have its signature over one report re-used to file a different one.
     let (pair, public) = keypair();
     let original = claim();
-    let signature = pair.sign(&original.signing_bytes().expect("it encodes"));
+    let signature = original.sign(&pair).expect("it encodes").to_bytes();
 
     // Plain function pointers rather than boxed closures: none of them captures, and the
     // list is the point — one entry per field of the claim, so a field added without a
@@ -63,7 +62,7 @@ fn every_field_is_covered_by_the_signature() {
         let mut mutated = original.clone();
         mutate(&mut mutated);
         assert_eq!(
-            mutated.verify(signature.as_ref(), &public),
+            mutated.verify(&signature, &public),
             Err(ReportError::NotAuthentic),
             "mutation {index} was not covered by the signature"
         );

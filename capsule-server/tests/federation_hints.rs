@@ -10,6 +10,7 @@
 
 mod support;
 
+use capsule_server::auth::OperationalKey;
 use capsule_server::counter::{CounterKey, CounterStore as _, Verdict, budgets};
 use capsule_server::federation::pull::{HintOutcome, JobKey};
 use capsule_server::federation::{HintClaim, PeerId, PeerStore as _};
@@ -37,7 +38,7 @@ async fn hint(fixture: &Fixture, body: &Value) -> kynos::test::TestResponse {
 }
 
 /// A fixture with `PEER` pinned under a fresh key, and that key's signer.
-async fn pinned() -> (Fixture, ring::signature::Ed25519KeyPair) {
+async fn pinned() -> (Fixture, OperationalKey) {
     let fixture = Fixture::working();
     let (pair, public) = support::peer_keypair();
     fixture
@@ -48,7 +49,7 @@ async fn pinned() -> (Fixture, ring::signature::Ed25519KeyPair) {
     (fixture, pair)
 }
 
-fn signed(pair: &ring::signature::Ed25519KeyPair) -> Value {
+fn signed(pair: &OperationalKey) -> Value {
     support::signed_hint(pair, PEER, ALBUM, REPORTED_AT)
 }
 

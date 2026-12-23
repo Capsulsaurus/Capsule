@@ -8,8 +8,7 @@
 //! that production code signs is one of them: a kind nothing signs is a fault, because its row
 //! would describe a signature that does not exist.
 //!
-//! What this cannot see is an object with no kind: the Ed25519 signatures of servers, MLS and
-//! what is planned. Those rows are kept by hand, and so are the words in every row.
+//! What this cannot see is an object with no kind: MLS and what is planned. Those rows are kept by hand, and so are the words in every row.
 //!
 //! [Signature coverage]: https://docs/design/core/crypto/signature-coverage/
 
@@ -401,30 +400,34 @@ const SERVER: &[Row<4>] = &[
     },
     Row {
         object: "Federation requests, hints and reports",
-        kinds: &[],
+        kinds: &[
+            SignedKind::FederationRequest,
+            SignedKind::FederationHint,
+            SignedKind::FederationReport,
+        ],
         cells: &[
-            "Operational key, Ed25519",
+            "Operational key, hybrid",
             "Context and claims",
-            "Peer server",
+            "Peer server, pinned key",
             "Built, off by default",
         ],
     },
     Row {
         object: "Federation capability",
-        kinds: &[],
+        kinds: &[SignedKind::FederationCapability],
         cells: &[
-            "Operational key, Ed25519",
-            "Claims",
-            "Server",
+            "Operational key, hybrid",
+            "Header and claims",
+            "Issuing server; the peer, pinned key",
             "Built, off by default",
         ],
     },
     Row {
-        object: "Access token",
-        kinds: &[],
+        object: "Session token",
+        kinds: &[SignedKind::SessionToken],
         cells: &[
-            "Token key, Ed25519",
-            "Claims. Its `device_id` is advisory",
+            "Operational key, hybrid",
+            "Header and claims",
             "Server",
             "Built",
         ],
@@ -522,10 +525,10 @@ fn faults(rows: &[SignedKind], signed: &BTreeSet<String>) -> Vec<String> {
     faults
 }
 
-/// The names of the kinds `source` passes to a `sign` call.
+/// The names of the kinds `source` passes to a `sign` or `sign_token` call.
 fn kinds_signed(source: &str) -> Result<Vec<String>> {
-    let call =
-        Regex::new(r"\bsign\(\s*(?:\w+::)*SignedKind::(\w+)").context("the pattern compiles")?;
+    let call = Regex::new(r"\bsign(?:_token)?\(\s*(?:\w+::)*SignedKind::(\w+)")
+        .context("the pattern compiles")?;
     Ok(call
         .captures_iter(source)
         .map(|found| found[1].to_string())

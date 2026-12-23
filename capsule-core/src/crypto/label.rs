@@ -110,6 +110,8 @@ labels! {
         ServerSyncCursorMac = "capsule/sync-cursor-mac/v1",
         /// The seed of the attestation key, where none is configured.
         ServerAttestationSeed = "capsule/attestation-seed/v1",
+        /// The ML-DSA-65 seed of the operational key, from its Ed25519 seed.
+        ServerOperationalMlDsa = "capsule/operational-key/ml-dsa-65/v1",
         /// The account secret key, where none is configured.
         ServerAccountKey = "capsule/account-secret-key/v1",
         /// Seals a stored TOTP secret.

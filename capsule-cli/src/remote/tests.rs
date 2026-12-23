@@ -3210,7 +3210,7 @@ fn server_info_record(password_disabled: Option<bool>) -> String {
         "auth": auth,
         "protocol_version": { "min": "2025-01-01", "max": "2026-01-01" },
         "signing_key": "AAAA",
-        "signing_algorithm": "Ed25519",
+        "signing_algorithm": "hybrid-ed25519-mldsa65",
         "deprecations": [],
     })
     .to_string()

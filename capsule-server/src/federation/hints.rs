@@ -23,7 +23,7 @@
 //!
 //! A hinting peer holds no credential of this server's — the capability it would present is one
 //! *this* server presents to *it* — so, as with [report intake](super::report), the hint carries
-//! its own Ed25519 signature and is verified against the key an operator **pinned** for the
+//! its own hybrid signature and is verified against the key an operator **pinned** for the
 //! peer. A peer nobody pinned is refused; intake is not the moment a peer becomes trusted.
 //!
 //! # What is signed
@@ -54,10 +54,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
 
+use capsule_core::crypto::keys::{HybridSignature, HybridVerifyingKey};
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
 use super::pull::{HintOutcome, JobKey, PullWorker};
+use crate::auth::operational::{self, OperationalKey};
 
 /// The `context` every hint signature covers.
 ///
@@ -142,23 +145,31 @@ impl HintClaim {
         })
     }
 
+    /// The signature the sending server puts beside this claim.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`HintError::Unencodable`], as [`signing_bytes`](Self::signing_bytes) does.
+    pub fn sign(&self, key: &OperationalKey) -> Result<HybridSignature, HintError> {
+        Ok(key.sign(SignedKind::FederationHint, &self.signing_bytes()?))
+    }
+
     /// Whether `signature` is this claim's, under `key`.
     ///
     /// # Errors
     ///
     /// Returns [`HintError::NotAuthentic`] when it is not. Nothing of the signature or the key is
     /// logged.
-    pub fn verify(&self, signature: &[u8], key: &[u8; 32]) -> Result<(), HintError> {
+    pub fn verify(&self, signature: &[u8], key: &HybridVerifyingKey) -> Result<(), HintError> {
         let bytes = self.signing_bytes()?;
-        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key.as_slice())
-            .verify(&bytes, signature)
-            .map_err(|_| {
-                tracing::info!(
-                    from = %self.home_server,
-                    "a pull hint's signature did not verify under the pinned key"
-                );
-                HintError::NotAuthentic
-            })
+        if operational::verifies(key, SignedKind::FederationHint, &bytes, signature) {
+            return Ok(());
+        }
+        tracing::info!(
+            from = %self.home_server,
+            "a pull hint's signature did not verify under the pinned key"
+        );
+        Err(HintError::NotAuthentic)
     }
 }
 
