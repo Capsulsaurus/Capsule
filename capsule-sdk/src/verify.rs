@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use base64::Engine as _;
+use capsule_core::crypto::attestation_keys::{AttestationKeyEntry, AttestationKeyHistory};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::HybridVerifyingKey;
 use capsule_core::crypto::primitives::PROTOCOL_VERSION;
@@ -42,10 +43,11 @@ use tracing::{debug, instrument, warn};
 use uuid::Uuid;
 
 use crate::client::absent_unless;
-use crate::client::wire::{Caller, Failed};
+use crate::client::wire::{Caller, Failed, Screening, Wire, root_of};
 use crate::rest;
 use crate::rest::types::{
-    AssetVerifyRequest, StorageVerdictResponse, StorageVerifyRequest, StorageVerifyResponse,
+    AssetVerifyRequest, AttestationKeysResponse, StorageVerdictResponse, StorageVerifyRequest,
+    StorageVerifyResponse,
 };
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
@@ -436,30 +438,67 @@ impl StorageVerifyClient {
     /// Fetch the server's published attestation-key history from
     /// `GET {origin}/.well-known/capsule/attestation-keys`. This only fetches: the caller checks
     /// the result against the history it pinned for the server before trusting it
-    /// (`capsule_library::library::pin_attestation_keys` — TOFU on first contact, append-only
-    /// after). Every published key is returned so a receipt's `server_key_id` resolves against the whole
+    /// (`capsule_library::library::pin_attestation_keys` — TOFU on first contact, and after it
+    /// only keys a pinned key signed in). Every published key is returned so a receipt's `server_key_id` resolves against the whole
     /// history — a pre-rotation receipt still verifies.
     ///
     /// The record lives at the **origin** (RFC 8615), not under `/v1`.
     #[instrument(skip_all)]
-    pub async fn fetch_attestation_keys(&self) -> Result<Vec<HybridVerifyingKey>, VerifyError> {
+    pub async fn fetch_attestation_keys(&self) -> Result<AttestationKeyHistory, VerifyError> {
         let wire = self
             .transport
             .caller
             .call(|client| async move { client.attestation_keys().await })
             .await?
             .into_inner();
-        wire.keys
-            .iter()
-            .map(|k| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(k.public.as_bytes())
-                    .map_err(|e| VerifyError::Malformed(format!("attestation key base64: {e}")))?;
-                HybridVerifyingKey::from_bytes(&bytes)
-                    .map_err(|e| VerifyError::Malformed(format!("attestation key: {e}")))
-            })
-            .collect()
+        history_from_wire(wire)
     }
+}
+
+/// Fetch the key history of the server at `base_url` without a session: the record is public.
+///
+/// # Errors
+///
+/// As [`StorageVerifyClient::fetch_attestation_keys`].
+#[instrument]
+pub async fn published_attestation_keys(
+    base_url: &str,
+) -> Result<AttestationKeyHistory, VerifyError> {
+    let http = crate::net::http_client().map_err(|e| VerifyError::Transport(e.to_string()))?;
+    let wire = Wire::open(http, &root_of(base_url), Screening::Writes, None)?;
+    let answer = Box::pin(wire.client().attestation_keys()).await;
+    history_from_wire(wire.read(answer)?.into_inner())
+}
+
+fn history_from_wire(wire: AttestationKeysResponse) -> Result<AttestationKeyHistory, VerifyError> {
+    let decode = |text: &str| {
+        base64::engine::general_purpose::STANDARD
+            .decode(text.as_bytes())
+            .map_err(|e| VerifyError::Malformed(format!("attestation key base64: {e}")))
+    };
+    let keys = wire
+        .keys
+        .into_iter()
+        .map(|k| {
+            // A succession that does not decode vouches for nothing, exactly as an absent
+            // one does. Refusing the whole record would lose the keys already pinned.
+            let succession = k
+                .succession
+                .as_option()
+                .and_then(|text| decode(text).ok())
+                .and_then(|bytes| capsule_core::cbor::from_slice(&bytes).ok());
+            Ok(AttestationKeyEntry {
+                key: HybridVerifyingKey::from_bytes(&decode(&k.public)?)
+                    .map_err(|e| VerifyError::Malformed(format!("attestation key: {e}")))?,
+                active_from: k.active_from,
+                succession,
+            })
+        })
+        .collect::<Result<_, VerifyError>>()?;
+    Ok(AttestationKeyHistory {
+        server_id: wire.server_id,
+        keys,
+    })
 }
 
 /// Decode a receipt carried as base64 inside a JSON document (the asset-receipts chain).

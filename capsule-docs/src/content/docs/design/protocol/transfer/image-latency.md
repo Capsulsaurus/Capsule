@@ -19,13 +19,13 @@ Drawing early means handing bytes to an image decoder, the most attacked code in
 
 ### May a Prefix Be Rendered?
 
-| Check passed                    | Proves                                                        | Does not prove                                                                                            |
-| ------------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| The STREAM tag of a chunk       | Someone holding the file key sealed this chunk, at this index | That the signer did: a read-only member colluding with the server can seal other bytes under the same key |
-| The content address             | These are the signed bytes                                    | Nothing more, but it is known only at the end                                                             |
-| The signed chunk root (planned) | This chunk is the signed bytes at this index                  | Nothing more: with the signed length, every chunk verified is the whole file                              |
+| Check passed              | Proves                                                        | Does not prove                                                                                            |
+| ------------------------- | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| The STREAM tag of a chunk | Someone holding the file key sealed this chunk, at this index | That the signer did: a read-only member colluding with the server can seal other bytes under the same key |
+| The content address       | These are the signed bytes                                    | Nothing more, but it is known only at the end                                                             |
+| The signed chunk root     | This chunk is the signed bytes at this index                  | Nothing more: with the signed length, every chunk verified is the whole file                              |
 
-The contract is :rule[design/core/crypto/payloads#L1]: no chunk reaches a decoder on its STREAM tag alone, only once it verifies against the root the manifest signs ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). The display rule is :rule[design/transfer/download#V13].
+The contract is :rule[design/core/crypto/payloads#L1]: no chunk reaches a decoder on its STREAM tag alone, only once it verifies against the root the manifest signs. The display rule is :rule[design/transfer/download#V13].
 
 ## Budget
 
@@ -64,7 +64,7 @@ L3. A thumbnail is the smallest that passes a fixed quality floor, aims at one S
 
 ## Progressive Preview
 
-A JXL preview can be encoded so that a decoder shows a coarse image from its first part and refines it ([libjxl](https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/decode.h)). With a signed root over the chunks, every chunk that verifies can go to the decoder as it arrives, so no separate signed prefix is needed.
+A JXL preview can be encoded so that a decoder shows a coarse image from its first part and refines it ([libjxl](https://github.com/libjxl/libjxl/blob/main/lib/include/jxl/decode.h)). With the signed root over the chunks, every chunk that verifies can go to the decoder as it arrives, so no separate signed prefix is needed.
 
 ```mermaid title="Drawing verified chunks (planned)"
 flowchart LR
@@ -75,7 +75,7 @@ flowchart LR
     draw --> next["Last chunk: the file<br/>is complete"]:::client
 ```
 
-:::rules[Progressive display]{complete planned="#1693"}
+:::rules[Progressive display]{complete planned="#1388"}
 
 D1. A chunk of a preview reaches the decoder only after it verifies against the manifest's signed chunk root (:rule[design/core/crypto/payloads#L1]). After a chunk fails, the decoder gets nothing more and the blob is fetched again.
 
@@ -111,4 +111,4 @@ Nothing to test yet. It needs: a chunk altered by a key holder, with a valid tag
 
 ## Gaps
 
-Rung sizes and budgets are unmeasured: [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395). Ranged decryption and the signed chunk root, which must land before the format freeze ([](/design/foundations/version-registry/#the-freeze)): [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693). Scheduler: [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387). Whether the decoder exposes flush and poll is open; without flush, progressive display gives nothing.
+Rung sizes and budgets are unmeasured: [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395). Ranged decryption against the chunk root: [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388). Scheduler: [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387). Whether the decoder exposes flush and poll is open; without flush, progressive display gives nothing.

@@ -178,4 +178,4 @@ Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::passphrase_unwra
 
 ## Gaps
 
-The planned rules above, and [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410) and [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512) on the seals and password wraps a link uses.
+The planned rules above, and [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410) on the seals a link uses.

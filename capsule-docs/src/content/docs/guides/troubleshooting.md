@@ -75,6 +75,9 @@ A server that is running prints `listening on <url>` to stdout.
   design.
 - **The CLI connects to `127.0.0.1`.** Set `CAPSULE_ENDPOINT` to your server's address
   ([](/guides/user-guide/#set-up)).
+- **Receipts do not verify after the server changed its key.** `capsule server-keys --library PATH`
+  lists the server's keys and which ones your library trusts. Compare the id of the new key with the
+  one the operator gives you, and only then pass it to `--trust`.
 - **The server asks for a recent sign-in.** Adding a device and replacing the recovery backup want a credential from the
   last five minutes. Run `capsule auth reauth`, or `capsule auth reauth --oidc` for single sign-on, then try again.
 - **Single sign-on says the redirect is not allowed.** The server admits none until the operator sets

@@ -44,3 +44,67 @@ fn golden_vector_pins_the_wiring() {
         "cb54d8d1556baf00a1fb03103adaa63d7cd5fb108a4e418d76b5a5d724f75587"
     );
 }
+
+/// Every HKDF-SHA512 label against an implementation that shares no code with this one, and none
+/// left out: a new label fails here until the generator knows it.
+#[test]
+fn every_label_matches_the_independent_vectors() {
+    use std::collections::HashSet;
+
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../tests/vectors/vectors.json")).unwrap();
+    let mut covered = HashSet::new();
+    for section in ["amk_scoped_hkdf_sha512", "hkdf_sha512"] {
+        for case in vectors[section].as_array().unwrap() {
+            let text = |name: &str| case[name].as_str().unwrap();
+            let bytes = |name: &str| hex::decode(text(name)).unwrap();
+            let label = *Label::ALL
+                .iter()
+                .find(|label| label.as_str() == text("label"))
+                .expect("a vector for a label that is registered");
+            let salt = if section == "hkdf_sha512" {
+                bytes("salt")
+            } else {
+                [bytes("id"), bytes("fold")].concat()
+            };
+            let okm = derive_key32(&bytes("ikm"), &salt, label);
+            assert_eq!(hex::encode(okm), text("okm"), "{}", label.as_str());
+            covered.insert(label);
+        }
+    }
+    let elsewhere = [
+        // Derived by the native signers themselves.
+        Label::SoftwareSignerP256,
+        Label::SoftwareKeyAgreementP256,
+        // HKDF-SHA256, under a server's own secrets, which no other implementation derives.
+        Label::ServerSyncCursorMac,
+        Label::ServerAttestationSeed,
+        Label::ServerAccountKey,
+        Label::ServerTotpSeal,
+        Label::ServerAddressHash,
+        Label::ServerDeviceToken,
+        // Associated data, combiners, exporters and tagged hashes.
+        Label::PasswordWrapEscrow,
+        Label::PasswordWrapLibrary,
+        Label::PasswordWrapShare,
+        Label::XWing,
+        Label::Mlkem768P256,
+        Label::PeeringBinding,
+        Label::PeeringArtifact,
+        Label::MlsAmk,
+        Label::SafetyCode,
+        Label::KeyCommitment,
+        Label::PeerAdvert,
+        Label::DeviceCohort,
+        Label::MachineIdPrehash,
+        Label::ImportScope,
+    ];
+    for label in Label::ALL {
+        assert_ne!(
+            covered.contains(label),
+            elsewhere.contains(label),
+            "{} has a vector or a reason to have none, and not both",
+            label.as_str()
+        );
+    }
+}

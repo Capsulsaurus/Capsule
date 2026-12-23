@@ -262,6 +262,7 @@ dependencies = [
  "sha2",
  "sha3 0.12.0",
  "shake",
+ "subtle",
  "tar",
  "thiserror",
  "tracing",

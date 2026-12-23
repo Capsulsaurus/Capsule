@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "업로드 요청의 형식이 올바르지 않습니다.",
   "error.upload.missing_checksum": "업로드 요청에 무결성 체크섬이 없습니다.",
   "error.upload.missing_offset": "업로드 요청에 위치 표시가 없습니다.",
+  "error.upload.nonce_reused": "이 항목에 이미 사용된 암호화 값이어서 파일을 받지 않았습니다. 다시 암호화해야 합니다.",
   "error.upload.offset_mismatch": "업로드 동기화가 어긋나 다시 정렬하는 중입니다.",
   "error.upload.owner_not_permitted": "이 사용자를 대신하여 업로드할 수 없습니다.",
   "error.upload.range_conflict": "이 업로드의 일부가 이미 전송 중입니다. 재개하는 중…",

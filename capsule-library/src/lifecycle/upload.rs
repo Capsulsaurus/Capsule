@@ -21,8 +21,8 @@ use std::sync::Arc;
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
-    AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, NONCE_PREFIX_LEN, StreamError, TAG_LEN,
-    blob_ciphertext_hash, ciphertext_len, encrypt_asset_vec_with_prefix, encrypt_asset_with_prefix,
+    AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, HEADER_LEN, StreamError, StreamId,
+    TAG_LEN, blob_ciphertext_hash, ciphertext_len, rederive_asset, rederive_asset_vec,
 };
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{
@@ -217,8 +217,10 @@ impl UploadBundle {
 pub struct OriginalCiphertext {
     path: PathBuf,
     file_key: [u8; 32],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
     plaintext_size: u64,
+    /// The content address its manifest records. A re-derivation that differs is refused.
+    recorded: hash::Hash32,
     identity: FileIdentity,
     /// Every STREAM chunk's tag, in chunk order, as the verifying pass sealed it.
     tags: Arc<[ChunkTag]>,
@@ -227,12 +229,14 @@ pub struct OriginalCiphertext {
 /// One STREAM chunk's authentication tag.
 type ChunkTag = [u8; TAG_LEN];
 
-/// A writer that passes a STREAM ciphertext through to `inner` and records the tag that ends
-/// each chunk: the last [`TAG_LEN`] bytes of every [`CIPHERTEXT_CHUNK`], and of the shorter
+/// A writer that passes a STREAM blob through to `inner` and records the tag that ends
+/// each chunk after the header: the last [`TAG_LEN`] bytes of every [`CIPHERTEXT_CHUNK`], and of the shorter
 /// final chunk.
 struct TagRecorder<W> {
     inner: W,
-    /// Ciphertext bytes seen so far.
+    /// Header bytes still to come.
+    header: usize,
+    /// Chunk bytes seen so far.
     offset: u64,
     /// The last (up to [`TAG_LEN`]) bytes of the chunk being written.
     tail: Vec<u8>,
@@ -243,6 +247,7 @@ impl<W: Write> TagRecorder<W> {
     fn new(inner: W) -> Self {
         Self {
             inner,
+            header: HEADER_LEN,
             offset: 0,
             tail: Vec::with_capacity(TAG_LEN),
             tags: Vec::new(),
@@ -250,6 +255,9 @@ impl<W: Write> TagRecorder<W> {
     }
 
     fn record(&mut self, mut bytes: &[u8]) {
+        let skipped = self.header.min(bytes.len());
+        self.header -= skipped;
+        bytes = &bytes[skipped..];
         while !bytes.is_empty() {
             let in_chunk = (self.offset % CIPHERTEXT_CHUNK as u64) as usize;
             let room = CIPHERTEXT_CHUNK - in_chunk;
@@ -405,35 +413,36 @@ impl std::fmt::Debug for OriginalCiphertext {
 impl OriginalCiphertext {
     /// The source over the plaintext at `path`, after one hashing pass over it: the file's
     /// identity is recorded first, so a change made during the pass differs from it, then the
-    /// ciphertext is derived once, recording every chunk's tag. Returns what that pass hashed
-    /// to, for the caller to check against the signed manifest; the guards it recorded are
-    /// those of the bytes it hashed.
+    /// ciphertext is derived once, recording every chunk's tag. A pass that does not come to
+    /// `recorded`, the address the signed manifest names, is [`StreamError::NotTheRecorded`]; the
+    /// guards kept are those of the bytes it hashed.
     fn seal(
         path: PathBuf,
         file_key: [u8; 32],
-        nonce_prefix: [u8; NONCE_PREFIX_LEN],
+        id: StreamId,
         plaintext_size: u64,
-    ) -> io::Result<(Self, AssetEncryption)> {
+        recorded: hash::Hash32,
+    ) -> std::result::Result<Self, StreamError> {
         let identity = FileIdentity::of(&path)?;
         let mut recorder = TagRecorder::new(io::sink());
-        let sealed = encrypt_with(&path, &file_key, nonce_prefix, &mut recorder)?;
+        rederive(&path, &file_key, id, &recorded, &mut recorder)?;
         let tags = recorder.finish()?;
-        let original = Self {
+        Ok(Self {
             path,
             file_key,
-            nonce_prefix,
+            id,
             plaintext_size,
+            recorded,
             identity,
             tags: tags.into(),
-        };
-        Ok((original, sealed))
+        })
     }
 
     /// The guard row this original persists for `asset_id`, recorded at `recorded_at`.
     fn guard_row(&self, asset_id: &Uuid, recorded_at: i64) -> UploadGuardRow {
         UploadGuardRow {
             asset_id: asset_id.to_string(),
-            nonce_prefix: self.nonce_prefix.to_vec(),
+            nonce_prefix: self.id.nonce_prefix.to_vec(),
             plaintext_size: self.plaintext_size as i64,
             source_len: self.identity.len as i64,
             modified_ns: self.identity.modified_ns(),
@@ -477,7 +486,7 @@ impl OriginalCiphertext {
 
     /// The ciphertext bytes `[offset, offset + len)`, clamped to the end, cut from whole STREAM
     /// chunks each checked against the tag the verifying pass recorded. Memory is the window
-    /// plus up to three STREAM chunks.
+    /// plus one STREAM chunk.
     ///
     /// # Errors
     ///
@@ -486,49 +495,25 @@ impl OriginalCiphertext {
     /// and none of the window is returned. Any other read failure as it occurred.
     #[tracing::instrument(level = "trace", skip(self), fields(path = %self.path.display()))]
     pub fn read_at(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        let total = self.size();
-        let end = offset.saturating_add(len as u64).min(total);
-        if offset >= end {
-            return Ok(Vec::new());
-        }
-        let chunk = CIPHERTEXT_CHUNK as u64;
-        let first = offset / chunk;
-        let last = (end - 1) / chunk;
-        let from = first * chunk;
-        let to = ((last + 1) * chunk).min(total);
         let file = fs::File::open(&self.path)?;
-        let mut whole =
-            CiphertextReader::new(self.file_key, self.nonce_prefix, file, self.plaintext_size)
-                .read_at(from, (to - from) as usize)?;
-        if whole.len() as u64 != to - from {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the original re-derived to fewer bytes than its chunks hold",
-            ));
-        }
-        for index in first..=last {
-            let at = (((index + 1) * chunk).min(total) - from) as usize;
-            let sealed = &whole[at - TAG_LEN..at];
-            let recorded = usize::try_from(index)
-                .ok()
-                .and_then(|index| self.tags.get(index));
-            if recorded.map(<[u8; TAG_LEN]>::as_slice) != Some(sealed) {
-                let reason =
-                    format!("STREAM chunk {index} re-derived to another authentication tag");
-                tracing::warn!(path = %self.path.display(), offset, len, chunk = index, "the original changed on disk since its ciphertext was verified: a re-derived chunk's tag differs; refusing the read");
-                return Err(io::Error::other(OriginalChanged { reason }));
+        CiphertextReader::new(
+            &self.file_key,
+            &self.id,
+            file,
+            self.plaintext_size,
+            &self.tags,
+        )
+        .read_at(offset, len)
+        .map_err(|error| match error {
+            StreamError::Io(io) => io,
+            StreamError::NotTheRecorded => {
+                tracing::warn!(path = %self.path.display(), offset, len, "the original changed on disk since its ciphertext was verified; refusing the read");
+                io::Error::other(OriginalChanged {
+                    reason: "a STREAM chunk re-derived to another authentication tag".to_owned(),
+                })
             }
-        }
-        let start = (offset - from) as usize;
-        whole.truncate(start + (end - offset) as usize);
-        whole.drain(..start);
-        tracing::trace!(
-            offset,
-            len = whole.len(),
-            chunks = last - first + 1,
-            "re-derived window checked against its chunk tags"
-        );
-        Ok(whole)
+            other => io::Error::other(other),
+        })
     }
 
     /// How many STREAM chunk tags this original's guard holds: one per chunk of the verified
@@ -539,16 +524,21 @@ impl OriginalCiphertext {
     }
 
     /// Stream the whole ciphertext into `writer`, one STREAM chunk at a time, and return its
-    /// content address.
+    /// content address, which is the recorded one: a plaintext that changed is an error, and what
+    /// `writer` holds is then to be discarded.
     pub fn write_to<W: Write>(&self, writer: W) -> io::Result<hash::Hash32> {
-        let rederived = self.encrypt_into(writer)?;
-        if rederived.plaintext_size != self.plaintext_size {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the original changed size since its manifest was signed",
-            ));
-        }
-        Ok(rederived.ciphertext_hash)
+        rederive(&self.path, &self.file_key, self.id, &self.recorded, writer)
+            .map(|derived| derived.ciphertext_hash)
+            .map_err(|error| match error {
+                StreamError::Io(io) => io,
+                StreamError::NotTheRecorded => io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    OriginalChanged {
+                        reason: "it no longer seals to the recorded ciphertext".to_owned(),
+                    },
+                ),
+                other => io::Error::other(other),
+            })
     }
 
     /// The whole ciphertext in memory. For small originals and tests only: it is exactly the
@@ -558,24 +548,18 @@ impl OriginalCiphertext {
         self.write_to(&mut out)?;
         Ok(out)
     }
-
-    fn encrypt_into<W: Write>(&self, writer: W) -> io::Result<AssetEncryption> {
-        encrypt_with(&self.path, &self.file_key, self.nonce_prefix, writer)
-    }
 }
 
-/// STREAM-encrypt the plaintext at `path` into `writer` under `file_key` and `nonce_prefix`.
-fn encrypt_with<W: Write>(
+/// Derive the ciphertext at `recorded` again from the plaintext at `path`.
+fn rederive<W: Write>(
     path: &std::path::Path,
     file_key: &[u8; 32],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
+    recorded: &hash::Hash32,
     writer: W,
-) -> io::Result<AssetEncryption> {
+) -> std::result::Result<AssetEncryption, StreamError> {
     let file = io::BufReader::new(fs::File::open(path)?);
-    encrypt_asset_with_prefix(file_key, nonce_prefix, file, writer).map_err(|error| match error {
-        StreamError::Io(io) => io,
-        other @ StreamError::Auth(_) => io::Error::other(other),
-    })
+    rederive_asset(file_key, id, recorded, file, writer)
 }
 
 /// A backup export streams the original into the artifact through [`OriginalCiphertext::write_to`],
@@ -847,27 +831,25 @@ impl Workspace {
         core: &ManifestCore,
     ) -> Result<OriginalCiphertext> {
         let path = self.media_path(asset);
-        let (original, rederived) = OriginalCiphertext::seal(
+        OriginalCiphertext::seal(
             path.clone(),
             self.original_file_key(album, core)?,
-            core.nonce_prefix,
+            core.stream_id(),
             core.plaintext_size,
+            core.ciphertext_hash,
         )
-        .map_err(|e| original_error(asset.asset_id, &e))?;
-        if rederived.ciphertext_hash != core.ciphertext_hash
-            || rederived.plaintext_size != core.plaintext_size
-        {
-            tracing::error!(
-                asset_id = %asset.asset_id,
-                expected = %core.ciphertext_hash.to_hex(),
-                actual = %rederived.ciphertext_hash.to_hex(),
-                expected_plaintext_size = core.plaintext_size,
-                actual_plaintext_size = rederived.plaintext_size,
-                "upload bundle: re-derived ciphertext does not match the manifest"
-            );
-            return Err(LifecycleError::CiphertextMismatch(asset.asset_id));
-        }
-        Ok(original)
+        .map_err(|error| match error {
+            StreamError::NotTheRecorded => {
+                tracing::error!(
+                    asset_id = %asset.asset_id,
+                    expected = %core.ciphertext_hash.to_hex(),
+                    "upload bundle: re-derived ciphertext does not match the manifest"
+                );
+                LifecycleError::CiphertextMismatch(asset.asset_id)
+            }
+            StreamError::Io(error) => original_error(asset.asset_id, &error),
+            other => LifecycleError::Io(format!("{}: {other}", path.display())),
+        })
     }
 
     /// The asset's persisted derivative blobs, read back from
@@ -1009,18 +991,20 @@ impl Workspace {
                 continue;
             }
             let file_key = self.file_key(album, key_epoch, &asset.asset_id, &core.nonce_prefix);
-            let (_, ciphertext) =
-                encrypt_asset_vec_with_prefix(&file_key, core.nonce_prefix, &plaintext);
-
-            let observed = hash::hash_bytes(&ciphertext);
-            if observed != core.ciphertext_hash {
+            let id = StreamId {
+                key_epoch,
+                nonce_prefix: core.nonce_prefix,
+            };
+            let Ok(ciphertext) =
+                rederive_asset_vec(&file_key, id, &core.ciphertext_hash, &plaintext)
+            else {
                 tracing::warn!(
                     asset_id = %asset.asset_id,
                     role = role_name,
                     "upload bundle: derivative bytes do not match their signed manifest; skipping"
                 );
                 continue;
-            }
+            };
             let Some(encoded) = encode_manifest(&manifest, asset, role_name) else {
                 continue;
             };
@@ -1030,7 +1014,7 @@ impl Workspace {
                 format: core.format.clone(),
                 amk_version: core.amk_version.map(|v| v.0),
                 bytes: ciphertext,
-                ciphertext_hash: observed,
+                ciphertext_hash: core.ciphertext_hash,
             });
         }
         set

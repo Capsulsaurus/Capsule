@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 
 use capsule_core::cbor;
-use capsule_core::crypto::encryption::{decrypt_asset_vec, open_blob};
+use capsule_core::crypto::encryption::{blob_nonce, decrypt_asset_vec, open_blob};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::provenance::DerivativeManifest;
@@ -153,7 +153,7 @@ fn a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces() {
     assert_eq!(
         decrypt_asset_vec(
             &file_key,
-            &after.nonce_prefix,
+            &after.stream_id(),
             &bundle.original.to_vec().unwrap()
         )
         .unwrap(),
@@ -391,21 +391,5 @@ fn a_changed_original_is_refused() {
     assert!(matches!(
         ws.reseal_create(&asset),
         Err(LifecycleError::CiphertextMismatch(id)) if id == asset
-    ));
-}
-
-/// **The draw never returns a spent prefix**, and a draw that only ever returns spent ones is a
-/// typed failure rather than a reuse.
-#[test]
-fn the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source() {
-    let spent: HashSet<[u8; NONCE_PREFIX_LEN]> = [[1; NONCE_PREFIX_LEN]].into_iter().collect();
-    let mut draws = [[1; NONCE_PREFIX_LEN], [2; NONCE_PREFIX_LEN]].into_iter();
-    assert_eq!(
-        draw_unspent_prefix(&spent, || draws.next().unwrap()).unwrap(),
-        [2; NONCE_PREFIX_LEN]
-    );
-    assert!(matches!(
-        draw_unspent_prefix(&spent, || [1; NONCE_PREFIX_LEN]),
-        Err(LifecycleError::Crypto(CryptoError::NonceReuse))
     ));
 }

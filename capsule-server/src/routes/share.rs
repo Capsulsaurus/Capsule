@@ -2,7 +2,7 @@
 //!
 //! [`crate::share`] owns the record, the liveness rule, and the three decisions that shaped
 //! this surface: why the privacy strip cannot happen here, why every refusal is one answer, and
-//! why rate limiting is absent rather than declared.
+//! why the id does not rely on the rate limits `throttle` charges.
 //!
 //! # The public path takes no credential and must leak nothing
 //!

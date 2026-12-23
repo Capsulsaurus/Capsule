@@ -2094,6 +2094,7 @@
     <string name="error_upload_malformed_request">A solicitação de envio está malformada.</string>
     <string name="error_upload_missing_checksum">A solicitação de envio estava sem a soma de verificação de integridade.</string>
     <string name="error_upload_missing_offset">A solicitação de envio estava sem o marcador de posição.</string>
+    <string name="error_upload_nonce_reused">Este item já usou este valor de criptografia, então o arquivo não foi aceito. Ele precisa ser criptografado novamente.</string>
     <string name="error_upload_offset_mismatch">O envio ficou fora de sincronia e está se realinhando.</string>
     <string name="error_upload_owner_not_permitted">Você não pode enviar em nome deste usuário.</string>
     <string name="error_upload_range_conflict">Parte deste envio já está a caminho. Retomando…</string>

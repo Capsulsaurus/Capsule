@@ -55,6 +55,7 @@ The client re-plans from the committed set it reads, never from its own record o
 | `error.upload.duplicate_blob`                                            | Resolve as a merge                                                                                                        |
 | `error.upload.replace_incomplete`                                        | Upload the rest of the bundle, retry the manifest                                                                         |
 | `error.upload.stale_revival`                                             | Re-read the asset and rebase                                                                                              |
+| `error.upload.nonce_reused`                                              | Fail the blob; seal the original again under a fresh prefix                                                               |
 | `error.protocol.version_unsupported`                                     | Stop; prompt to update                                                                                                    |
 | `error.quota.exceeded`, `error.quota.suspended`                          | Pause; show the remediable state                                                                                          |
 | `error.upload.rate_limited`, `unavailable`, `storage_full`               | Back off, then resume from `HEAD`                                                                                         |
@@ -178,7 +179,7 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 
 - Recovery: `capsule-sdk/src/upload/tests.rs::every_upload_answer_waits_recovers_or_ends_the_transfer`, `capsule-sdk/src/upload/tests.rs::a_server_that_keeps_losing_ranges_exhausts_the_recovery_budget`.
 - Guards: `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_changed_since_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_library_original_edited_mid_upload_is_never_re_sent`.
-- Re-seal: `capsule-library/src/lifecycle/reseal/tests.rs::a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces`, `capsule-library/src/lifecycle/reseal/tests.rs::a_create_from_another_device_is_resealed_under_this_ones_name`, `capsule-library/src/lifecycle/reseal/tests.rs::the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source`.
+- Re-seal: `capsule-library/src/lifecycle/reseal/tests.rs::a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces`, `capsule-library/src/lifecycle/reseal/tests.rs::a_create_from_another_device_is_resealed_under_this_ones_name`, `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`.
 - Staging: `capsule-sdk/src/staged/tests.rs::staged_plan_is_always_a_ladder_prefix`, `capsule-sdk/src/staged/tests.rs::staged_release_gate_refuses_until_t2_is_durable`.
 - Queue: `capsule-sdk/src/upload/queue/tests.rs::lanes_are_served_round_robin`, `capsule-sdk/src/upload/queue/tests.rs::the_byte_budget_bounds_every_range_in_flight_across_lanes`, `capsule-sdk/src/push/tests.rs::a_lane_whose_retries_send_nothing_is_revoked`.
 - Not tested: several lanes pushing to several real servers.

@@ -327,14 +327,13 @@ fn epoch_rotation_keeps_old_assets_verifiable_and_backs_up() {
     let backup_path = src.path().join("backup.tar");
     ws.export_backup_with_params(&backup_path, b"recovery-pass", FAST_PARAMS)
         .unwrap();
-    let exporter_pub = ws.exporter_verifying_key();
 
     let fresh = TempDir::new().unwrap();
     let mut ws2 = fast_workspace(fresh.path());
     // Verified against the directory that lists the device that signed them.
     ws2.directory = ws.directory.clone();
     let added = ws2
-        .import_backup(&backup_path, b"recovery-pass", &exporter_pub)
+        .import_backup(&backup_path, b"recovery-pass")
         .unwrap()
         .added;
     assert_eq!(added, 2);

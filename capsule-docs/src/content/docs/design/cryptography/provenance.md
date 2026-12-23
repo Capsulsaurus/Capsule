@@ -25,7 +25,7 @@ An attacker may hold a device's keys and sign valid records. A server may drop, 
 
 ## Asset Manifest
 
-The manifest is one signed record per change. It names the whole blob by its address and, planned, signs a root over the hashes of its ciphertext chunks ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). STREAM detects damage inside a file, but a tag proves only that a holder of the key sealed a chunk, and every album member holds the key. The signed root lets a reader trust each chunk as it arrives.
+The manifest is one signed record per change. It names the whole blob by its address and signs a root over the hashes of its ciphertext chunks ([](/design/cryptography/encryption/#chunk-root)). STREAM detects damage inside a file, but a tag proves only that a holder of the key sealed a chunk, and every album member holds the key. The signed root lets a reader trust each chunk as it arrives.
 
 ::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="ManifestCore"}
 
@@ -43,11 +43,11 @@ M4. `created_by_user` and `created_by_device` name the signer of **this** record
 
 M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)). Client and server both refuse a violation.
 
-M6 (planned #1633). `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` sets ([](/design/web-upload/#why-adopt-in-place)).
+M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` introduces ([](/design/web-upload/#why-adopt-in-place)). A continuation that names the same ciphertext repeats both fields unchanged. A `replace` is never `wrapped`, and a chain that breaks either is refused.
 
 M7. The signed bytes are the served bytes. No surface re-encodes a manifest from a projection: the projection has no signature, and a signature covers one encoding.
 
-M8 (planned #1357). The manifest mirrors the key commitment of the original, as `key_commitment`, and of the metadata blob, as `metadata_key_commitment`, the latter wherever `metadata_blob_hash` is. A holder can check its key before it fetches a byte, and the server can check a header without one.
+M8. The manifest mirrors the key commitment of the original, as `key_commitment`, and of the metadata blob, as `metadata_key_commitment`, the latter wherever `metadata_blob_hash` is. A holder can check its key before it fetches a byte, and the server can check a header without one.
 
 :::
 
@@ -187,8 +187,8 @@ D7 (planned #1363). The server verifies a derivative manifest's device signature
 
 ## Validation
 
-- Manifest structure: `capsule-core/src/crypto/provenance/manifest/tests.rs::structural_rules_prior_hash_and_retention`, `structural_rule_wrapped_file_key_present_iff_wrapped`, `structural_rule_metadata_blob_hash_present_iff_action_binds`, `default_new_fields_are_wire_absent`.
-- Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`.
+- Manifest structure: `capsule-core/src/crypto/provenance/manifest/tests.rs::structural_rules_prior_hash_and_retention`, `structural_rule_wrapped_file_key_present_iff_wrapped`, `a_replace_never_carries_a_wrapped_file_key`, `structural_rule_metadata_blob_hash_present_iff_action_binds`, `default_new_fields_are_wire_absent`.
+- Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `only_the_create_introduces_a_wrapped_file_key`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`. A synced chain that changes its file key (:rule[M6]): `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_chain_that_changes_its_file_key_is_refused`.
 - Unknown keys: `capsule-core/tests/provenance_forward_compat.rs::a_record_from_a_future_writer_verifies_and_round_trips_byte_identically`.
 - Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`.
 - Legacy: `verify_asset/tests.rs::a_forged_device_sig_is_not_diagnosed_as_legacy`.
@@ -199,5 +199,4 @@ Not tested: a truncated history shown to a first-time reader, which cannot be de
 ## Gaps
 
 - [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of :rule[A3].
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): commitments in the manifest.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.

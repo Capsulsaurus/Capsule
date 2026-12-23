@@ -14,7 +14,8 @@
 //!    revoked or an album closed since creation does not slip through. A provenance blob is
 //!    then admitted only as a manifest its signer signed, under the key the uploader's published
 //!    directory holds for that device ([`super::signer`]): the uploader need not be the signer
-//!    ([delegation]), so the signature, not the uploader, decides.
+//!    ([delegation]), so the signature, not the uploader, decides. A blob and the manifest that
+//!    names it also agree on the blob's header (`super::header`).
 //! 4. **Commit** the stage onto its content address, atomically.
 //! 5. **Ledger the custody**: a [`LedgerEvent::Custody`] entry is appended to the owner's
 //!    ledger and fsynced, after the blob commit and before anything is indexed.
@@ -130,6 +131,7 @@
 //!
 //! [delegation]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/peering.md#delegation
 
+use capsule_core::crypto::encryption::HEADER_LEN;
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher};
 use capsule_core::crypto::receipts::CustodyReceipt;
 use capsule_i18n::error_codes;
@@ -228,6 +230,11 @@ pub enum FinalizeFailure {
         reason: &'static str,
     },
 
+    /// The manifest names a second file under an epoch and nonce prefix its asset has already used
+    /// (`upload::nonce`). The client's action is its own: seal again under a fresh prefix.
+    #[error("the asset has already used this key epoch and nonce prefix for another file")]
+    NonceReused,
+
     /// The bytes could not be made durable: a flush failed, now or earlier in this process.
     #[error("the upload could not be stored durably: {0}")]
     StorageFailed(String),
@@ -254,6 +261,7 @@ impl FinalizeFailure {
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
             Self::ReplaceIncomplete { .. } => error_codes::UPLOAD_REPLACE_INCOMPLETE,
             Self::ReplaceRefused { .. } => error_codes::UPLOAD_STALE_REVIVAL,
+            Self::NonceReused => error_codes::UPLOAD_NONCE_REUSED,
             Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
             Self::StorageFull => error_codes::UPLOAD_STORAGE_FULL,
             Self::Unavailable(_) => error_codes::UPLOAD_UNAVAILABLE,
@@ -658,6 +666,7 @@ async fn run_claimed(
     let named = if record.blob_role == crate::store::BlobRole::Provenance {
         Some(verify_signer(context, record, &envelope, digest.kept.as_deref()).await?)
     } else {
+        verify_header(context, record, &envelope, &address, source).await?;
         None
     };
 
@@ -1328,7 +1337,8 @@ fn keeps_manifest_bytes(record: &UploadSessionRecord) -> bool {
 ///
 /// Every provenance blob, delegated or not: the server cannot tell an upload by the signing
 /// device from one by another device of the account, so it never takes the uploader's word for
-/// who signed. Answers with the blobs the manifest names.
+/// who signed. A verified manifest is then compared with the headers of the blobs it names and with
+/// the nonces its asset has used. Answers with the blobs the manifest names.
 async fn verify_signer(
     context: &UploadContext,
     record: &UploadSessionRecord,
@@ -1366,10 +1376,22 @@ async fn verify_signer(
                     FinalizeFailure::Unavailable(format!("a digest is not an address: {error}"))
                 })
             };
-            Ok(NamedBlobs {
+            let named = NamedBlobs {
                 original: Some(address(manifest.core.ciphertext_hash)?),
                 metadata: manifest.core.metadata_blob_hash.map(address).transpose()?,
-            })
+            };
+            for blob in named.original.iter().chain(&named.metadata) {
+                // One that has not landed is compared when it does.
+                if let Some(first) = super::header::read(context, blob)
+                    .await
+                    .map_err(blob_unavailable("read a named blob's header"))?
+                {
+                    super::header::check(&manifest.core, blob, &first)
+                        .map_err(FinalizeFailure::EnvelopeRejected)?;
+                }
+            }
+            super::nonce::check(context, &record.asset_id, &manifest.core).await?;
+            Ok(named)
         }
         Err(reject) => {
             tracing::warn!(
@@ -1382,6 +1404,53 @@ async fn verify_signer(
             Err(FinalizeFailure::EnvelopeRejected(reject.gate()))
         }
     }
+}
+
+/// Step 3a, for an original or a metadata blob: compare its header with what its asset's manifest
+/// says of it, when that manifest landed first ([`super::header`]).
+///
+/// A `replace`'s blobs are compared when its manifest finalizes, which is always last: the
+/// manifest held until then describes the blobs being replaced.
+async fn verify_header(
+    context: &UploadContext,
+    record: &UploadSessionRecord,
+    envelope: &ManifestEnvelope,
+    address: &ContentAddress,
+    source: Source<'_>,
+) -> Result<(), FinalizeFailure> {
+    use crate::store::BlobRole;
+
+    if !matches!(record.blob_role, BlobRole::Original | BlobRole::Metadata)
+        || envelope.action == "replace"
+    {
+        return Ok(());
+    }
+    let row = context
+        .index()
+        .read(&record.asset_id)
+        .await
+        .map_err(unavailable("read the asset a blob finalizes against"))?;
+    let Some(held) = row.and_then(|row| {
+        row.blobs
+            .into_iter()
+            .find(|blob| blob.role == BlobRole::Provenance)
+    }) else {
+        return Ok(());
+    };
+    let manifest = crate::ledger::manifest::read(context.blobs(), &held.address)
+        .await
+        .map_err(blob_unavailable("read the asset's manifest"))?;
+    let Some(Ok(manifest)) = manifest else {
+        tracing::error!(asset = %record.asset_id, manifest = %held.address, "the asset's manifest cannot be read; its blob's header goes unchecked");
+        return Ok(());
+    };
+    let first = match source {
+        Source::Stage(upload) => context.blobs().read_staged_at(upload, 0, HEADER_LEN).await,
+        Source::Committed(address) => super::header::read(context, address).await,
+    }
+    .map_err(blob_unavailable("read the blob's header"))?
+    .unwrap_or_default();
+    super::header::check(&manifest.core, address, &first).map_err(FinalizeFailure::EnvelopeRejected)
 }
 
 /// Step 3: the battery, re-run against durable state as it is at this instant. Returns the

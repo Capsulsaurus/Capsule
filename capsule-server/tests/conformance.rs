@@ -231,6 +231,7 @@ async fn walk_every_declared_response() {
         ("DELETE", "/v1/upload/anything"),
         ("GET", "/v1/sync"),
         ("GET", "/v1/blob/deadbeef"),
+        ("GET", "/v1/blob/deadbeef/chunk-hashes"),
         ("POST", "/v1/storage/verify"),
         ("POST", "/v1/sync/reannounce"),
         ("POST", "/v1/auth/devices/directory"),
@@ -1267,22 +1268,26 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::CONFLICT);
 
-    // ── GET /v1/blob/{hash} ────────────────────────────────────────────────────────────────
+    // ── GET /v1/blob/{hash} and its chunk hashes ────────────────────────────────────────────────────────────────
     // 401 and 403 are the scheme's, exactly as on the feed.
-    client
-        .get("/v1/blob/deadbeef")
-        .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
-    client
-        .get("/v1/blob/deadbeef")
-        .header(
-            "authorization",
-            &format!("Bearer {}", rotated.refresh_token),
-        )
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/deadbeef{of}"))
+            .send()
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/deadbeef{of}"))
+            .header(
+                "authorization",
+                &format!("Bearer {}", rotated.refresh_token),
+            )
+            .send()
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    }
 
     // 400 is the `Path` extractor's, and it took a probe to establish that anything reaches it:
     // a `String` path parameter accepts every segment that *is* a string, so the only way in is
@@ -1298,7 +1303,7 @@ async fn walk_every_declared_response() {
 
     // A blob to serve, put in through the ports rather than through an upload: this test is
     // about which statuses exist, and `tests/blob.rs` is where the serving behaviour lives.
-    let ciphertext = payload(b'z', 8192);
+    let ciphertext = support::described("original", 0, &payload(b'z', 8192));
     let address = capsule_server::blob::ContentAddress::parse(&checksum(&ciphertext))
         .expect("a content address");
     fixture
@@ -1372,20 +1377,27 @@ async fn walk_every_declared_response() {
             .await
             .expect("the store applies");
     }
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &stranger)
-        .send()
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &stranger)
+            .send()
+            .await
+            .assert_status(StatusCode::FORBIDDEN);
+    }
 
     // 404: a well-formed address nothing references.
-    client
-        .get(&format!("/v1/blob/{}", checksum(b"nothing holds these")))
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_FOUND);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!(
+                "/v1/blob/{}{of}",
+                checksum(b"nothing holds these")
+            ))
+            .header("authorization", &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    }
 
     // 409: nothing references the address *yet*, because the caller's own upload of exactly
     // those bytes is still in flight. Transient, and the only account-scoped answer
@@ -1393,12 +1405,14 @@ async fn walk_every_declared_response() {
     let coming = payload(b'y', 4096);
     let promised = checksum(&coming);
     let in_flight = fixture.open_session(&coming, "original", &bearer).await;
-    client
-        .get(&format!("/v1/blob/{promised}"))
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::CONFLICT);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{promised}{of}"))
+            .header("authorization", &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::CONFLICT);
+    }
     client
         .delete(&format!("/v1/upload/{in_flight}"))
         .header("authorization", &bearer)
@@ -1408,56 +1422,71 @@ async fn walk_every_declared_response() {
         .assert_status(StatusCode::NO_CONTENT);
 
     // 200, 206 and 304 all come from one `Delivery`, which is why they are declared together.
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::OK);
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .header("range", "bytes=0-1023")
-        .send()
-        .await
-        .assert_status(StatusCode::PARTIAL_CONTENT);
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .header("if-none-match", &format!("\"{address}\""))
-        .send()
-        .await
-        .assert_status(StatusCode::NOT_MODIFIED);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::OK);
+    }
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .header("range", "bytes=0-31")
+            .send()
+            .await
+            .assert_status(StatusCode::PARTIAL_CONTENT);
+    }
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .header(
+                "if-none-match",
+                &format!("\"{address}{}\"", of.replace('/', "-")),
+            )
+            .send()
+            .await
+            .assert_status(StatusCode::NOT_MODIFIED);
+    }
     // 412 and 416 come from the same `Delivery`: a precondition naming another representation,
     // and a range that starts past the last byte.
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .header("if-match", "\"some-other-representation\"")
-        .send()
-        .await
-        .assert_status(StatusCode::PRECONDITION_FAILED);
-    let unsatisfiable = client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .header("range", "bytes=1000000000-")
-        .send()
-        .await;
-    unsatisfiable.assert_status(StatusCode::RANGE_NOT_SATISFIABLE);
-    let body: serde_json::Value = unsatisfiable.json();
-    assert_eq!(
-        body["code"], "error.request.range_not_satisfiable",
-        "{body}"
-    );
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .header("if-match", "\"some-other-representation\"")
+            .send()
+            .await
+            .assert_status(StatusCode::PRECONDITION_FAILED);
+    }
+    for of in ["", "/chunk-hashes"] {
+        let unsatisfiable = client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .header("range", "bytes=1000000000-")
+            .send()
+            .await;
+        unsatisfiable.assert_status(StatusCode::RANGE_NOT_SATISFIABLE);
+        let body: serde_json::Value = unsatisfiable.json();
+        assert_eq!(
+            body["code"], "error.request.range_not_satisfiable",
+            "{body}"
+        );
+    }
 
     // 500: the index could not answer, which must never look like a missing blob.
     fixture.index.set_unavailable(true);
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    }
     fixture.index.set_unavailable(false);
 
     // 429: a federated peer over its events budget (invariant 21), the same admission
@@ -1474,21 +1503,23 @@ async fn walk_every_declared_response() {
             .await
             .expect("the counter answers");
     }
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &peer_bearer)
-        .header(
-            "x-capsule-request-signature",
-            &support::request_signature(
-                &fixture,
-                "GET",
-                &format!("/v1/blob/{address}"),
-                &peer_bearer,
-            ),
-        )
-        .send()
-        .await
-        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &peer_bearer)
+            .header(
+                "x-capsule-request-signature",
+                &support::request_signature(
+                    &fixture,
+                    "GET",
+                    &format!("/v1/blob/{address}{of}"),
+                    &peer_bearer,
+                ),
+            )
+            .send()
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    }
     fixture
         .counters
         .reset(&capsule_server::counter::CounterKey::PeerRequests(
@@ -1548,12 +1579,14 @@ async fn walk_every_declared_response() {
             .clock
             .advance(window + jiff::SignedDuration::from_secs(1));
     }
-    client
-        .get(&format!("/v1/blob/{address}"))
-        .header("authorization", &bearer)
-        .send()
-        .await
-        .assert_status(StatusCode::GONE);
+    for of in ["", "/chunk-hashes"] {
+        client
+            .get(&format!("/v1/blob/{address}{of}"))
+            .header("authorization", &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::GONE);
+    }
 
     // ── A deployment that does not federate (#509) ─────────────────────────────────────────
     // Off is the default, and every federation operation declares the `404` it answers then.
@@ -4623,6 +4656,7 @@ async fn a_representative_route_per_module_holds_the_handshake_before_anything_e
         ("POST", "/v1/albums/anything/ops"),
         ("GET", "/v1/sync"),
         ("GET", "/v1/blob/deadbeef"),
+        ("GET", "/v1/blob/deadbeef/chunk-hashes"),
         ("POST", "/v1/storage/verify"),
         ("GET", "/v1/assets/anything/receipts"),
         ("POST", "/v1/shares"),
@@ -4700,7 +4734,11 @@ fn the_bearer_scheme_is_one_component_and_every_secured_operation_names_it() {
         secured > 40,
         "the secured surface did not describe: {secured}"
     );
-    for template in ["/v1/sync", "/v1/blob/{hash}"] {
+    for template in [
+        "/v1/sync",
+        "/v1/blob/{hash}",
+        "/v1/blob/{hash}/chunk-hashes",
+    ] {
         assert_eq!(
             document["paths"][template]["get"]["security"],
             json!([{ "bearer": [] }]),

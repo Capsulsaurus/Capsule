@@ -116,6 +116,7 @@ async fn open_as_viewer(
                 &asset.asset_id(),
                 asset.amk_version(),
                 &asset.nonce_prefix_hex(),
+                &asset.content_hash(),
                 &ciphertext,
                 asset.wrapped_file_key_hex(),
             )

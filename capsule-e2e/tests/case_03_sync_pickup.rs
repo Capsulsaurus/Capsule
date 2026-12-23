@@ -8,9 +8,14 @@
 //! B's `verify_asset` is not asserted: verification needs the album keys, which reach a second
 //! device through enrollment or backup (cases 6 and 12), not through the feed.
 
+use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, HEADER_LEN};
+use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_e2e::push::push_asset;
 use capsule_e2e::{Device, PAGE_SIZE, PROTOCOL_VERSION, Server, entry_for};
-use capsule_sdk::fetch::{BlobSource as _, HttpBlobSource, RangeOutcome, fetch_blob};
+use capsule_sdk::fetch::{
+    BlobSource as _, HttpBlobSource, RangeOutcome, RangedFetcher, fetch_blob,
+};
+use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::sync::{SyncConsumer, SyncState};
 
 #[tokio::test]
@@ -73,4 +78,27 @@ async fn e2e_case_3_a_second_device_sees_the_entry_and_fetches_the_bytes() {
         .await
         .expect("the original fetches");
     assert_eq!(original_bytes, pushed.bundle.original.to_vec().unwrap());
+
+    // The hashes of its chunks, from their own route: they make the root the manifest signs, and
+    // each names the served chunk at its place.
+    let core = ProvenanceRecord::decode(&entry.manifest_cbor)
+        .expect("the head record decodes")
+        .manifest
+        .core;
+    let hashes = RangedFetcher::new(ConnectionClass::Unmetered)
+        .fetch_chunk_hashes(
+            &source,
+            &original.ciphertext_hash,
+            core.plaintext_size,
+            &core.chunk_root,
+        )
+        .await
+        .expect("the server lists the chunk hashes the manifest signs");
+    let chunks: Vec<&[u8]> = original_bytes[HEADER_LEN..]
+        .chunks(CIPHERTEXT_CHUNK)
+        .collect();
+    assert_eq!(hashes.count(), chunks.len());
+    for (index, chunk) in (0..).zip(chunks) {
+        assert!(hashes.admits(index, chunk), "chunk {index}");
+    }
 }

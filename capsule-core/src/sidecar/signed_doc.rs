@@ -22,7 +22,7 @@ use crate::cbor;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{open_document, seal_document};
 use crate::crypto::hash::Hash32;
-use crate::crypto::keys::{Amk, Author, DocKind};
+use crate::crypto::keys::{Amk, AmkVersion, Author, DocKind};
 
 /// Why a signed organization document could not be decoded or opened.
 #[derive(Debug, Error)]
@@ -323,9 +323,15 @@ pub(crate) fn merge_unknown(local: &mut BTreeMap<String, Value>, other: &BTreeMa
     }
 }
 
-/// Seal `plaintext` under `amk` with a fresh nonce, as a document of `kind` with this `id`.
-pub(crate) fn seal(amk: &Amk, kind: DocKind, id: &Uuid, plaintext: &[u8]) -> Vec<u8> {
-    seal_document(amk, kind, id, plaintext)
+/// Seal `plaintext` under `amk`, the key of `epoch`, with a fresh nonce, as a document of `kind` with this `id`.
+pub(crate) fn seal(
+    amk: &Amk,
+    epoch: AmkVersion,
+    kind: DocKind,
+    id: &Uuid,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, DocError> {
+    Ok(seal_document(amk, epoch, kind, id, plaintext)?)
 }
 
 /// Open a document sealed by [`seal`].

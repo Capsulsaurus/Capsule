@@ -73,7 +73,7 @@ use super::decode::DecodedImage;
 use super::error::MediaError;
 use super::resize::downscale_rgba8;
 use crate::crypto::CryptoError;
-use crate::crypto::encryption::NONCE_PREFIX_LEN;
+use crate::crypto::encryption::{AssetEncryption, NONCE_PREFIX_LEN};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, Signer};
 use crate::crypto::provenance::{
@@ -159,6 +159,24 @@ pub struct SealedDerivative {
     pub ciphertext_hash: Hash32,
     /// The STREAM nonce prefix the ciphertext was produced under.
     pub nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    /// Plaintext bytes sealed.
+    pub plaintext_size: u64,
+    /// The commitment to the file key in the blob's header.
+    pub key_commitment: Hash32,
+    /// The root over the ciphertext chunks.
+    pub chunk_root: Hash32,
+}
+
+impl From<&AssetEncryption> for SealedDerivative {
+    fn from(enc: &AssetEncryption) -> Self {
+        Self {
+            ciphertext_hash: enc.ciphertext_hash,
+            nonce_prefix: enc.nonce_prefix,
+            plaintext_size: enc.plaintext_size,
+            key_commitment: enc.key_commitment,
+            chunk_root: enc.chunk_root,
+        }
+    }
 }
 
 /// The encryption seam between `media` and `lifecycle`.
@@ -566,6 +584,9 @@ pub(super) fn sign_derivative(
         // locally, and what a receiver content-addresses is what crossed the network.
         ciphertext_hash: sealed.ciphertext_hash,
         nonce_prefix: sealed.nonce_prefix,
+        plaintext_size: sealed.plaintext_size,
+        key_commitment: sealed.key_commitment,
+        chunk_root: sealed.chunk_root,
         generated_by_device: ctx.generated_by_device,
         generated_by_client: ctx.generated_by_client.clone(),
         model_id: None,

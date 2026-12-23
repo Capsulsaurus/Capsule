@@ -31,10 +31,13 @@
 //!   ([Encryption]). [`open_representation`] decrypts a fetched thumbnail or preview with
 //!   the material its signed `DerivativeManifest` records — the epoch, the source asset
 //!   id and the nonce prefix — after running the closed still-format check a receiver
-//!   owes a manifest it did not author. An AEAD failure is a corrupt blob: it is
+//!   owes a manifest it did not author. A blob that does not open is
 //!   discarded and the open degrades so the caller regenerates from the original. A
 //!   tier whose manifest carries the `format = "original"` sentinel is satisfied by the
 //!   original and is never fetched.
+//! - **Chunk hashes.** [`RangedFetcher::fetch_chunk_hashes`] fetches the hashes of a file's
+//!   ciphertext chunks and proves them against the root its manifest signs, so a photo that is
+//!   only shown can be opened chunk by chunk as it arrives.
 //! - **Admitting derivative manifests.** [`verify_derivative_manifests`] decodes the exact
 //!   bytes a feed entry carries and runs each through core's `verify_derivative` chokepoint,
 //!   walking each `(asset, role)` chain from its start. Only what it accepts goes into
@@ -52,7 +55,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::cbor;
 use capsule_core::crypto::authority::AlbumAuthority;
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, StreamDecryptor};
+use capsule_core::crypto::encryption::{
+    AddressCheck, ChunkHashes, StreamDecryptor, StreamError, StreamId, Unreadable,
+};
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
@@ -534,6 +539,43 @@ pub trait BlobSource: Sync {
             }
         }
     }
+
+    /// [`stream_range`](Self::stream_range) over the list of chunk hashes the server derives from
+    /// the file at `hash`, which is served beside the blob and is not one itself.
+    ///
+    /// The default has no such list. The file can still be fetched whole.
+    fn stream_chunk_hashes(
+        &self,
+        hash: &str,
+        _start: u64,
+        _max_len: Option<u64>,
+        _sink: &mut RangeSink<'_>,
+    ) -> impl std::future::Future<Output = StreamedRange> + Send {
+        tracing::debug!(hash, "this source serves no chunk hashes");
+        std::future::ready(StreamedRange::Status {
+            status: 404,
+            code: None,
+        })
+    }
+}
+
+/// The chunk-hash lists of a source, as the blobs the fetch loop reads.
+struct ChunkHashLists<'a, B>(&'a B);
+
+impl<B: BlobSource> BlobSource for ChunkHashLists<'_, B> {
+    async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
+        collect_range(self, hash, start, max_len).await
+    }
+
+    async fn stream_range(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        self.0.stream_chunk_hashes(hash, start, max_len, sink).await
+    }
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -617,11 +659,18 @@ pub enum FetchError {
     /// server or the network.
     #[error("this device's storage failed to save the blob: {0}")]
     LocalStorage(#[source] std::io::Error),
-    /// A derivative's ciphertext hashed correctly but failed AEAD authentication under the
-    /// key its manifest selects — a corrupt blob, discarded.
-    #[error("derivative {hash} failed authentication; discarded")]
-    Corrupt {
+    /// A derivative's ciphertext is the blob its manifest names, and it does not open. Discarded.
+    #[error("derivative {hash} does not open: {state}")]
+    Unreadable {
         /// The content address that would not open.
+        hash: String,
+        /// Why, which decides what can be done about it.
+        state: Unreadable,
+    },
+    /// The list of chunk hashes a server sent does not make the root the manifest signs.
+    #[error("the chunk hashes sent for {hash} are not the signed file's")]
+    ChunkHashesRefused {
+        /// The content address of the file.
         hash: String,
     },
 }
@@ -971,8 +1020,80 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         window: Option<u64>,
         held: HeldPrefix,
         sink: &mut W,
-        mut checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
+        checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
     ) -> Result<Vec<TransferSignal>, FetchError> {
+        let (signals, received, address) = self
+            .pull(source, hash, expected_len, window, held, sink, checkpoint)
+            .await?;
+        // The server can only attest to ciphertext; the client verifies the content
+        // address itself before trusting the bytes.
+        if received != expected_len || address.to_hex() != hash {
+            tracing::warn!(hash, "ciphertext content-hash mismatch; discarding blob");
+            self.emit_verdict(hash, received, false);
+            return Err(FetchError::IntegrityFailed {
+                expected: hash.to_string(),
+            });
+        }
+        sink.flush().map_err(FetchError::Sink)?;
+        self.emit_verdict(hash, received, true);
+        Ok(signals)
+    }
+
+    /// Fetch the hashes of the ciphertext chunks of the original or derivative at `hash`, and
+    /// prove them against `chunk_root`, which its verified manifest signs beside
+    /// `plaintext_size`. A [`StreamDecryptor`] that holds them
+    /// ([`with_chunk_hashes`](StreamDecryptor::with_chunk_hashes)) can release a photo's first
+    /// chunks before its last one has arrived. Nobody else can: another member of the album can
+    /// seal a file whose every tag verifies.
+    ///
+    /// # Errors
+    ///
+    /// [`FetchError::ChunkHashesRefused`] when the server sent another list. The file may still
+    /// be fetched whole, where its content address decides.
+    #[instrument(skip(self, source, chunk_root), fields(class = ?self.class))]
+    pub async fn fetch_chunk_hashes<B: BlobSource>(
+        &self,
+        source: &B,
+        hash: &str,
+        plaintext_size: u64,
+        chunk_root: &Hash32,
+    ) -> Result<ChunkHashes, FetchError> {
+        let expected_len = ChunkHashes::wire_len(plaintext_size);
+        let mut wire = Vec::new();
+        self.pull(
+            &ChunkHashLists(source),
+            hash,
+            expected_len,
+            self.sink_window(),
+            HeldPrefix::default(),
+            &mut wire,
+            |_| Ok(()),
+        )
+        .await?;
+        ChunkHashes::verified(&wire, plaintext_size, chunk_root).ok_or_else(|| {
+            tracing::warn!(
+                hash,
+                "the server's chunk hashes do not make the signed root"
+            );
+            FetchError::ChunkHashesRefused {
+                hash: hash.to_string(),
+            }
+        })
+    }
+
+    /// The resume loop alone: bring the bytes of `hash` after `held` into `sink`, and
+    /// answer how many bytes there are and the hash over all of them, which the caller judges.
+    #[allow(clippy::too_many_arguments)]
+    async fn pull<B: BlobSource, W: std::io::Write + Send>(
+        &self,
+        source: &B,
+        hash: &str,
+        expected_len: u64,
+        window: Option<u64>,
+        held: HeldPrefix,
+        sink: &mut W,
+        mut checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
+    ) -> Result<(Vec<TransferSignal>, u64, Hash32), FetchError> {
         let HeldPrefix {
             len: mut received,
             mut hasher,
@@ -1069,18 +1190,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
             }
         }
 
-        // The server can only attest to ciphertext; the client verifies the content
-        // address itself before trusting the bytes.
-        if received != expected_len || hasher.finalize().to_hex() != hash {
-            tracing::warn!(hash, "ciphertext content-hash mismatch; discarding blob");
-            self.emit_verdict(hash, received, false);
-            return Err(FetchError::IntegrityFailed {
-                expected: hash.to_string(),
-            });
-        }
-        sink.flush().map_err(FetchError::Sink)?;
-        self.emit_verdict(hash, received, true);
-        Ok(signals)
+        Ok((signals, received, hasher.finalize()))
     }
 
     fn emit_requested(&self, hash: &str, offset: u64, max_len: Option<u64>) {
@@ -1130,6 +1240,12 @@ pub struct HeldPrefix {
 }
 
 impl HeldPrefix {
+    /// The first `len` bytes of a blob, already hashed into `hasher`.
+    #[must_use]
+    pub fn hashed(len: u64, hasher: Sha256Hasher) -> Self {
+        Self { len, hasher }
+    }
+
     /// Take the next ciphertext bytes the caller holds, in blob order.
     pub fn absorb(&mut self, ciphertext: &[u8]) {
         self.hasher.update(ciphertext);
@@ -1225,9 +1341,9 @@ pub enum DegradeReason {
     ManifestRejected,
     /// This reader does not hold the AMK epoch the manifest names. Nothing was fetched.
     KeyUnavailable,
-    /// The ciphertext matched its content address but failed authentication under the key its
-    /// manifest selects; the copy was discarded. Recovery-first: regenerate from the original.
-    Corrupt,
+    /// The ciphertext matched its content address and does not open; the copy was discarded.
+    /// Recovery-first: regenerate from the original, except where the state says otherwise.
+    Unreadable(Unreadable),
 }
 
 /// The resolution of an on-demand open.
@@ -1291,7 +1407,7 @@ pub enum FetchResolution {
 ///
 /// - Success → [`FetchResolution::Opened`] (a derivative, decrypted) or
 ///   [`FetchResolution::Fetched`] (the original, still ciphertext).
-/// - AEAD failure on a derivative → the copy is discarded, [`DegradeReason::Corrupt`].
+/// - a derivative that does not open → the copy is discarded, [`DegradeReason::Unreadable`].
 /// - `403` → invoke `on_authorization_change` (re-sync membership/capability),
 ///   retry once; if it still fails, [`FetchResolution::Degraded`] with
 ///   [`DegradeReason::AuthorizationChanged`] (a revocation surfaced as such, not
@@ -1340,8 +1456,8 @@ where
             match fetch_representation(source, asset, desired, opening).await {
                 Ok(bytes) => landed(desired, opening, bytes),
                 // The re-sync admitted the fetch; the bytes themselves would not open.
-                Err(FetchError::Corrupt { .. }) => {
-                    degrade(desired, locally_held, DegradeReason::Corrupt)
+                Err(FetchError::Unreadable { state, .. }) => {
+                    degrade(desired, locally_held, DegradeReason::Unreadable(state))
                 }
                 Err(_) => degrade(desired, locally_held, DegradeReason::AuthorizationChanged),
             }
@@ -1350,7 +1466,9 @@ where
         Err(FetchError::PendingUpload) => FetchResolution::Pending {
             shown: best_available(desired, locally_held).unwrap_or(Representation::Lqip),
         },
-        Err(FetchError::Corrupt { .. }) => degrade(desired, locally_held, DegradeReason::Corrupt),
+        Err(FetchError::Unreadable { state, .. }) => {
+            degrade(desired, locally_held, DegradeReason::Unreadable(state))
+        }
         Err(_) => degrade(desired, locally_held, DegradeReason::TemporarilyUnavailable),
     }
 }
@@ -1358,7 +1476,8 @@ where
 /// The key material that opens one derivative's ciphertext, resolved from its manifest.
 struct Opening {
     file_key: [u8; 32],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
+    key_commitment: Hash32,
 }
 
 /// An open that resolves before any byte is fetched.
@@ -1439,7 +1558,8 @@ fn plan_opening<K: AmkSource>(
     };
     Ok(Some(Opening {
         file_key: amk.derive_file_key(&core.source_asset_id, &core.nonce_prefix),
-        nonce_prefix: core.nonce_prefix,
+        id: core.stream_id(),
+        key_commitment: core.key_commitment,
     }))
 }
 
@@ -1481,11 +1601,11 @@ fn degrade(
 /// plaintext leaves here only once the whole ciphertext matched its address and every chunk
 /// authenticated.
 ///
-/// An opened blob that fails authentication is discarded as [`FetchError::Corrupt`] and is
+/// A blob that does not open is discarded as [`FetchError::Unreadable`] and is
 /// **not** re-fetched: [`fetch_blob_into`] has already verified the bytes against their content
 /// address, so a second fetch can only return the same bytes and fail the same way. The
 /// recovery is the thumbnails doc's — regenerate from the original — and it is the caller's,
-/// signalled by [`DegradeReason::Corrupt`].
+/// signalled by [`DegradeReason::Unreadable`].
 async fn fetch_representation<S: BlobSource>(
     source: &S,
     asset: &AssetBlobs,
@@ -1496,34 +1616,36 @@ async fn fetch_representation<S: BlobSource>(
     let Some(opening) = opening else {
         return fetch_blob(source, &blob.hash, blob.size).await;
     };
-    let mut sink = OpeningSink(Some(StreamDecryptor::new(
+    let mut sink = OpeningSink(Ok(StreamDecryptor::new(
         &opening.file_key,
-        &opening.nonce_prefix,
+        &opening.id,
         Vec::new(),
-    )));
+    )
+    .with_commitment(opening.key_commitment)));
     fetch_blob_into(source, &blob.hash, blob.size, &mut sink).await?;
-    sink.0
-        .and_then(|decryptor| decryptor.finish().ok())
-        .ok_or_else(|| {
-            tracing::warn!(hash = %blob.hash, "derivative failed authentication; discarding");
-            FetchError::Corrupt {
-                hash: blob.hash.clone(),
-            }
-        })
+    sink.0.and_then(StreamDecryptor::finish).map_err(|error| {
+        let state = Unreadable::of_stream(&error, AddressCheck::Matches)
+            .unwrap_or(Unreadable::SealedBad);
+        tracing::warn!(hash = %blob.hash, %error, state = state.as_str(), "a derivative does not open; discarding");
+        FetchError::Unreadable {
+            hash: blob.hash.clone(),
+            state,
+        }
+    })
 }
 
-/// Decrypts a derivative as it arrives. A chunk that does not authenticate empties it and the
+/// Decrypts a derivative as it arrives. A chunk that does not open ends the decryption and the
 /// fetch goes on: only the content address, checked at the end, tells bytes damaged on the way
 /// ([`FetchError::IntegrityFailed`], worth another fetch) from a blob that will never open
-/// ([`FetchError::Corrupt`]).
-struct OpeningSink(Option<StreamDecryptor<Vec<u8>>>);
+/// ([`FetchError::Unreadable`]).
+struct OpeningSink(Result<StreamDecryptor<Vec<u8>>, StreamError>);
 
 impl std::io::Write for OpeningSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if let Some(decryptor) = &mut self.0
-            && decryptor.update(buf).is_err()
+        if let Ok(decryptor) = &mut self.0
+            && let Err(error) = decryptor.update(buf)
         {
-            self.0 = None;
+            self.0 = Err(error);
         }
         Ok(buf.len())
     }
@@ -1550,6 +1672,16 @@ impl HttpBlobSource {
     pub fn new(session: crate::auth::Session, base_url: impl Into<String>) -> Self {
         let client = session.api_client(&api_root(&base_url.into()));
         Self { session, client }
+    }
+
+    fn client(&self) -> Result<&rest::Client, StreamedRange> {
+        self.client.as_ref().map_err(|reason| {
+            tracing::error!(%reason, "the blob root is not a server address");
+            StreamedRange::Status {
+                status: 0,
+                code: None,
+            }
+        })
     }
 }
 
@@ -1593,19 +1725,16 @@ pub(crate) async fn collect_range<S: BlobSource>(
     }
 }
 
-/// Stream a generated blob answer into `sink`, or say what refused it.
-pub(crate) async fn stream_blob_answer(
-    answer: Result<
-        rest::ResponseValue<rest::GetBlobStreamResponse>,
-        rest::Error<rest::GetBlobError>,
-    >,
+/// Stream a generated answer of raw bytes into `sink`, or say what refused it.
+pub(crate) async fn stream_blob_answer<A: RangeAnswer>(
+    answer: Result<rest::ResponseValue<A>, rest::Error<A::Refusal>>,
     start: u64,
     sink: &mut RangeSink<'_>,
 ) -> StreamedRange {
-    let mut body = match answer.map(rest::ResponseValue::into_inner) {
+    let mut body = match answer.map(|answer| answer.into_inner().into_parts()) {
         // A server that ignored the `Range` answers from the blob's first byte, which is only
         // what was asked for when that is where the request started.
-        Ok(rest::GetBlobStreamResponse::Status200(_)) if start > 0 => {
+        Ok((200, _)) if start > 0 => {
             tracing::warn!(
                 start,
                 "the server ignored the range and sent the whole blob"
@@ -1615,9 +1744,9 @@ pub(crate) async fn stream_blob_answer(
                 code: None,
             };
         }
-        Ok(answer) => answer.into_body(),
+        Ok((_, body)) => body,
         Err(rest::Error::Api(refusal)) => {
-            let (status, code) = blob_refusal(refusal.into_inner());
+            let (status, code) = A::refusal(refusal.into_inner());
             return StreamedRange::Status { status, code };
         }
         Err(error) => {
@@ -1644,28 +1773,54 @@ pub(crate) async fn stream_blob_answer(
     StreamedRange::Ended
 }
 
-/// The status and the stable code a declared blob refusal carries.
+/// An operation of the contract that answers a range of raw bytes.
+pub(crate) trait RangeAnswer {
+    /// The refusals the contract declares for it.
+    type Refusal: std::error::Error + 'static;
+    /// The status that answered and the unread body.
+    fn into_parts(self) -> (u16, rest::ByteStream);
+    /// The status and the stable code a declared refusal carries.
+    fn refusal(error: Self::Refusal) -> (u16, Option<String>);
+}
+
+/// [`RangeAnswer`] for an operation with the blob route's statuses.
 ///
 /// Exhaustive over the generated enum on purpose: a status the contract adds later is a compile
 /// error here rather than a silent `0` the fetcher would read as a transport failure.
-fn blob_refusal(error: rest::GetBlobError) -> (u16, Option<String>) {
-    let coded =
-        |status: u16, problem: Box<rest::types::CodedProblem>| (status, Some(problem.code.clone()));
-    match error {
-        rest::GetBlobError::Status304 => (304, None),
-        rest::GetBlobError::Status400(problem) => coded(400, problem),
-        rest::GetBlobError::Status401(problem) => coded(401, problem),
-        rest::GetBlobError::Status403(problem) => coded(403, problem),
-        rest::GetBlobError::Status404(problem) => coded(404, problem),
-        rest::GetBlobError::Status409(problem) => coded(409, problem),
-        rest::GetBlobError::Status410(problem) => coded(410, problem),
-        rest::GetBlobError::Status412 => (412, None),
-        rest::GetBlobError::Status413(problem) => coded(413, problem),
-        rest::GetBlobError::Status416(problem) => coded(416, problem),
-        rest::GetBlobError::Status429(problem) => coded(429, problem),
-        rest::GetBlobError::Status503(problem) => coded(503, problem),
-    }
+macro_rules! range_answer {
+    ($answer:ident, $refusal:ident) => {
+        impl RangeAnswer for rest::$answer {
+            type Refusal = rest::$refusal;
+
+            fn into_parts(self) -> (u16, rest::ByteStream) {
+                (self.status().as_u16(), self.into_body())
+            }
+
+            fn refusal(error: Self::Refusal) -> (u16, Option<String>) {
+                let coded = |status: u16, problem: Box<rest::types::CodedProblem>| {
+                    (status, Some(problem.code.clone()))
+                };
+                match error {
+                    rest::$refusal::Status304 => (304, None),
+                    rest::$refusal::Status400(problem) => coded(400, problem),
+                    rest::$refusal::Status401(problem) => coded(401, problem),
+                    rest::$refusal::Status403(problem) => coded(403, problem),
+                    rest::$refusal::Status404(problem) => coded(404, problem),
+                    rest::$refusal::Status409(problem) => coded(409, problem),
+                    rest::$refusal::Status410(problem) => coded(410, problem),
+                    rest::$refusal::Status412 => (412, None),
+                    rest::$refusal::Status413(problem) => coded(413, problem),
+                    rest::$refusal::Status416(problem) => coded(416, problem),
+                    rest::$refusal::Status429(problem) => coded(429, problem),
+                    rest::$refusal::Status503(problem) => coded(503, problem),
+                }
+            }
+        }
+    };
 }
+
+range_answer!(GetBlobStreamResponse, GetBlobError);
+range_answer!(GetBlobChunkHashesStreamResponse, GetBlobChunkHashesError);
 
 impl BlobSource for HttpBlobSource {
     async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
@@ -1679,15 +1834,9 @@ impl BlobSource for HttpBlobSource {
         max_len: Option<u64>,
         sink: &mut RangeSink<'_>,
     ) -> StreamedRange {
-        let client = match &self.client {
+        let client = match self.client() {
             Ok(client) => client,
-            Err(reason) => {
-                tracing::error!(%reason, "the blob root is not a server address");
-                return StreamedRange::Status {
-                    status: 0,
-                    code: None,
-                };
-            }
+            Err(refused) => return refused,
         };
         let range = range_header(start, max_len);
         let answer = self
@@ -1702,6 +1851,38 @@ impl BlobSource for HttpBlobSource {
                 };
                 let hash = hash.to_owned();
                 async move { client.get_blob_stream(hash, params).await }
+            })
+            .await;
+        match answer {
+            Ok(answer) => stream_blob_answer(answer, start, sink).await,
+            Err(error) => session_failure(&error),
+        }
+    }
+
+    async fn stream_chunk_hashes(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        let client = match self.client() {
+            Ok(client) => client,
+            Err(refused) => return refused,
+        };
+        let range = range_header(start, max_len);
+        let answer = self
+            .session
+            .call(client, crate::auth::token_refused, |client| {
+                let params = rest::GetBlobChunkHashesParams {
+                    range: Some(range.clone()),
+                    ..rest::GetBlobChunkHashesParams::from(rest::GetBlobChunkHashesParamsRequired {
+                        x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION
+                            .into(),
+                    })
+                };
+                let hash = hash.to_owned();
+                async move { client.get_blob_chunk_hashes_stream(hash, params).await }
             })
             .await;
         match answer {

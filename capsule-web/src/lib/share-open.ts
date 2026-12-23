@@ -154,6 +154,8 @@ function refused(error: unknown): ShareLoad {
 export interface ShareAssetCryptoParams {
     /** The served `asset_id` (the file UUID the per-file key is derived for). */
     assetId: string;
+    /** The ciphertext's content address (`content_hash`), which the served octets must hash to. */
+    contentHash: string;
     /** The crypto-manifest AMK epoch (`amk_version`); `0` for an asset-scoped grant. */
     amkVersion: number;
     /** Lowercase-hex of the asset's STREAM nonce prefix (`nonce_prefix`). */
@@ -171,9 +173,10 @@ export interface ShareAssetCryptoParams {
  *
  * The single decrypt path shared by the guest viewer and the cross-language KAT: it derives the
  * asset's per-file key from the opened {@link ShareScope} and STREAM-decrypts the `ciphertext`
- * (the bytes from `/s/{opaque-id}/blob/{hash}`), authenticated by the AEAD tag. A `wrapped`
+ * (the bytes from `/s/{opaque-id}/blob/{hash}`), once they hash to the address the share's record
+ * names. An AEAD tag alone does not say which file it is. A `wrapped`
  * asset's key is unwrapped from its `wrappedFileKeyHex` rather than re-derived. Throws a stable
- * machine code (`scope_unavailable`, `tampered`, `malformed`) mapped by {@link shareOpenCode};
+ * machine code (`scope_unavailable`, `tampered`, `unsupported`, `malformed`) mapped by {@link shareOpenCode};
  * `malformed` too when `keyMode` and `wrappedFileKeyHex` disagree, since a manifest carries the
  * wrapped key iff its mode is `wrapped`.
  */
@@ -193,6 +196,7 @@ export function decryptShareBlob(
         params.assetId,
         params.amkVersion,
         params.noncePrefixHex,
+        params.contentHash,
         ciphertext,
         wrapped ? params.wrappedFileKeyHex : undefined,
     ) as Uint8Array<ArrayBuffer>;
@@ -207,7 +211,8 @@ export type ShareOpenCode =
     | 'passphrase_required'
     | 'wrong_secret'
     | 'scope_unavailable'
-    | 'tampered';
+    | 'tampered'
+    | 'unsupported';
 
 /** Extract the stable code from a thrown wasm error (its `Error.message`). */
 export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
@@ -218,6 +223,7 @@ export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
         case 'wrong_secret':
         case 'scope_unavailable':
         case 'tampered':
+        case 'unsupported':
             return message;
         default:
             return 'unknown';

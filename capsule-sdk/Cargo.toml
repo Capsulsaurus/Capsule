@@ -170,6 +170,9 @@ uniffi = { version = "0.32", features = ["tokio"], optional = true }
 spargen = { version = "0.8.0", default-features = false }
 
 [dev-dependencies]
+# `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
+# shipping build refuses one, and a dev-dependency keeps the feature out of it.
+capsule-core = { path = "../capsule-core", features = ["test-support"] }
 # A real dataset for `places`' fetch tests to serve; see the workspace pins.
 placewise-world-admin = { workspace = true }
 # `test-util` gives `tests/upload_fault_schedules.rs` a paused clock, so the retry engine's real

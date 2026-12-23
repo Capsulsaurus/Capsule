@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 
+use capsule_core::crypto::attestation_keys::{
+    AttestationKeyEntry, AttestationKeyHistory, sign_succession,
+};
 use capsule_core::crypto::authority::{OpenMlsAuthority, ReferenceAuthority};
 use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAlbum};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey, MasterKey, Signer};
@@ -43,8 +46,7 @@ fn a_restored_asset_verifies_under_the_authority_the_artifact_carried() {
     )
     .unwrap();
     b.extend_account_directory(&a.directory).unwrap();
-    b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    b.import_backup(&archive, b"pw").unwrap();
 
     assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
     assert!(matches!(
@@ -104,8 +106,7 @@ fn a_restored_device_recovers_album_names_and_labels() {
     )
     .unwrap();
     b.extend_account_directory(&a.directory).unwrap();
-    b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    b.import_backup(&archive, b"pw").unwrap();
 
     assert_eq!(b.albums(), vec![(album, "Lisbon 2026".to_string())]);
     assert_eq!(
@@ -188,8 +189,7 @@ fn evidence_logs_ride_the_backup_and_restore_byte_for_byte() {
     a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
         .unwrap();
     let mut b = same_account_device(&a, lib_b.path());
-    b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    b.import_backup(&archive, b"pw").unwrap();
 
     let restored_capture = Some(b.asset(&asset).unwrap().capture_utc);
     assert_eq!(
@@ -228,7 +228,7 @@ fn evidence_logs_ride_the_backup_and_restore_byte_for_byte() {
 fn exported_with_pins(
     lib: &Path,
     src: &Path,
-    pins: &[(&str, &[HybridVerifyingKey])],
+    pins: &[(&str, &[u8])],
 ) -> (Workspace, Uuid, std::path::PathBuf) {
     let mut a = fast_workspace(lib);
     let album = a.create_album("Trip").unwrap();
@@ -236,7 +236,7 @@ fn exported_with_pins(
     fs::write(&photo, b"\xFF\xD8\xFF a photo pushed somewhere").unwrap();
     let asset = a.import_asset(album, &photo).unwrap();
     for (origin, keys) in pins {
-        crate::library::pin_attestation_keys(lib, origin, keys).unwrap();
+        crate::library::pin_attestation_keys(lib, origin, &server_history(keys)).unwrap();
     }
     let archive = src.join("backup.tar");
     a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
@@ -246,6 +246,26 @@ fn exported_with_pins(
 
 fn server_key(seed: u8) -> HybridVerifyingKey {
     HybridSigningKey::from_seed64(&[seed; 64]).verifying_key()
+}
+
+/// The history of a server whose keys signed each other in, in this order.
+fn server_history(seeds: &[u8]) -> AttestationKeyHistory {
+    const FROM: &str = "2026-12-01T00:00:00Z";
+    AttestationKeyHistory {
+        server_id: "capsule.example".to_owned(),
+        keys: seeds
+            .iter()
+            .enumerate()
+            .map(|(index, seed)| AttestationKeyEntry {
+                key: server_key(*seed),
+                active_from: FROM.to_owned(),
+                succession: index.checked_sub(1).map(|before| {
+                    let signer = HybridSigningKey::from_seed64(&[seeds[before]; 64]);
+                    sign_succession(&signer, "capsule.example", &server_key(*seed), FROM).unwrap()
+                }),
+            })
+            .collect(),
+    }
 }
 
 const SERVER: &str = "https://capsule.example";
@@ -259,20 +279,11 @@ fn the_attestation_key_pin_rides_the_backup_byte_for_byte() {
         TempDir::new().unwrap(),
         TempDir::new().unwrap(),
     );
-    let (a, asset, archive) = exported_with_pins(
-        lib_a.path(),
-        src.path(),
-        &[(SERVER, &[server_key(1), server_key(2)])],
-    );
+    let (a, asset, archive) = exported_with_pins(lib_a.path(), src.path(), &[(SERVER, &[1, 2])]);
     let pin = fs::read(crate::library::attestation_key_pins_path(lib_a.path())).unwrap();
 
     let mut b = same_account_device(&a, lib_b.path());
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
 
     assert_eq!(
         fs::read(crate::library::attestation_key_pins_path(lib_b.path())).unwrap(),
@@ -280,8 +291,8 @@ fn the_attestation_key_pin_rides_the_backup_byte_for_byte() {
         "the pin restores byte for byte"
     );
     assert!(b.asset(&asset).is_some());
-    let error =
-        crate::library::pin_attestation_keys(lib_b.path(), SERVER, &[server_key(2)]).unwrap_err();
+    let error = crate::library::pin_attestation_keys(lib_b.path(), SERVER, &server_history(&[2]))
+        .unwrap_err();
     assert!(
         matches!(
             error,
@@ -300,19 +311,12 @@ fn a_diverging_pin_refuses_the_restore_and_writes_nothing() {
         TempDir::new().unwrap(),
         TempDir::new().unwrap(),
     );
-    let (a, asset, archive) = exported_with_pins(
-        lib_a.path(),
-        src.path(),
-        &[(SERVER, &[server_key(1), server_key(2)])],
-    );
+    let (a, asset, archive) = exported_with_pins(lib_a.path(), src.path(), &[(SERVER, &[1, 2])]);
     let mut b = same_account_device(&a, lib_b.path());
-    crate::library::pin_attestation_keys(lib_b.path(), SERVER, &[server_key(1), server_key(9)])
-        .unwrap();
+    crate::library::pin_attestation_keys(lib_b.path(), SERVER, &server_history(&[1, 9])).unwrap();
     let pin_before = fs::read(crate::library::attestation_key_pins_path(lib_b.path())).unwrap();
 
-    let error = b
-        .import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap_err();
+    let error = b.import_backup(&archive, b"pw").unwrap_err();
 
     assert!(
         matches!(
@@ -363,12 +367,7 @@ fn a_pin_of_a_newer_schema_does_not_block_the_restore() {
     fs::write(&archive, bytes).unwrap();
     let mut b = same_account_device(&a, lib_b.path());
 
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
 
     assert!(b.asset(&asset).is_some());
     assert!(!crate::library::attestation_key_pins_path(lib_b.path()).exists());
@@ -386,12 +385,7 @@ fn an_artifact_without_a_pin_restores_as_before() {
     let (a, asset, archive) = exported_with_pins(lib_a.path(), src.path(), &[]);
     let mut b = same_account_device(&a, lib_b.path());
 
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
 
     assert!(b.asset(&asset).is_some());
     assert!(!crate::library::attestation_key_pins_path(lib_b.path()).exists());
@@ -493,12 +487,7 @@ fn an_unreadable_label_record_is_left_out_of_the_export() {
         .unwrap();
 
     let mut b = same_account_device(&a, lib_b.path());
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
     assert_eq!(b.albums(), vec![(album, RECOVERED_ALBUM_NAME.to_string())]);
     assert_eq!(
         b.stack_labels(stack).unwrap(),
@@ -536,12 +525,7 @@ fn a_label_record_that_will_not_open_is_skipped_on_restore() {
     fs::write(&archive, bytes).unwrap();
 
     let mut b = same_account_device(&a, lib_b.path());
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
     assert_eq!(b.albums(), vec![(album, "Trip".to_string())]);
     assert!(matches!(
         b.stack_labels(broken_stack),
@@ -584,12 +568,7 @@ fn an_adopted_drop_round_trips_through_backup() {
     )
     .unwrap();
     b.extend_account_directory(&a.directory).unwrap();
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
     assert_eq!(b.read_plaintext(&asset).unwrap(), plaintext);
     b.directory = a.directory.clone();
     assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
@@ -687,6 +666,7 @@ fn escrow_round_trips_under_its_recovery_secret() {
     // The FFI/CLI callers use a `DeviceTier`; a test uses the fast cost directly through
     // the same `pwkdf::wrap` the tier resolves to, so the suite does not pay 256 MiB.
     let blob = capsule_core::crypto::pwkdf::wrap_with(
+        capsule_core::crypto::pwkdf::WrapPurpose::RecoveryEscrow,
         ws.account.master.as_bytes(),
         b"correct horse battery staple",
         Argon2Params {
@@ -749,9 +729,7 @@ fn exporting_a_backup_holds_a_chunk_not_the_library() {
 
     let mut b = same_account_device(&a, lib_b.path());
     assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
+        b.import_backup(&archive, b"pw").unwrap().added,
         assets.len()
     );
     for id in &assets {
@@ -822,8 +800,7 @@ fn paired(lib_a: &Path, lib_b: &Path, src: &Path, count: u8) -> (Workspace, Work
     )
     .unwrap();
     b.extend_account_directory(&a.directory).unwrap();
-    b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    b.import_backup(&archive, b"pw").unwrap();
     (a, b, album)
 }
 
@@ -1128,8 +1105,7 @@ fn a_restored_edited_asset_uploads_its_creates_own_metadata_blob() {
     a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
         .unwrap();
     let mut b = same_account_device(&a, lib_b.path());
-    b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    b.import_backup(&archive, b"pw").unwrap();
 
     let bundle = b.upload_bundle(&asset).expect("the create uploads");
     assert_eq!(bundle.metadata_blob, expected);
@@ -1199,12 +1175,7 @@ fn an_asset_with_no_kept_create_blob_still_round_trips() {
     a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
         .unwrap();
     let mut b = same_account_device(&a, lib_b.path());
-    assert_eq!(
-        b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap()
-            .added,
-        1
-    );
+    assert_eq!(b.import_backup(&archive, b"pw").unwrap().added, 1);
     assert_eq!(b.local_heads().get(&asset), a.local_heads().get(&asset));
     assert!(!b.create_metadata_blob_path(&asset).unwrap().exists());
     assert!(matches!(
@@ -1355,9 +1326,7 @@ fn an_asset_its_own_provenance_refuses_is_not_restored() {
     );
     let (a, sound, forged, archive) = artifact_with_an_unpublished_signer(lib_a.path(), src.path());
     let mut b = same_account_device(&a, lib_b.path());
-    let import = b
-        .import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    let import = b.import_backup(&archive, b"pw").unwrap();
     assert_eq!(import.added, 1);
     assert_eq!(import.refused.len(), 1);
     assert_eq!(import.refused[0].asset_id, forged);
@@ -1411,9 +1380,7 @@ fn an_asset_that_does_not_decrypt_is_refused_and_the_rest_restore() {
     fs::write(&archive, bytes).unwrap();
 
     let mut b = same_account_device(&a, lib_b.path());
-    let import = b
-        .import_backup(&archive, b"pw", &a.exporter_verifying_key())
-        .unwrap();
+    let import = b.import_backup(&archive, b"pw").unwrap();
     assert_eq!(import.added, 1);
     assert_eq!(import.refused.len(), 1);
     assert_eq!(import.refused[0].asset_id, broken);
@@ -1643,11 +1610,9 @@ fn import_backup_holds_a_chunk_not_the_original() {
     const LEN: usize = 12 << 20;
     const CEILING: usize = 4 << 20;
     let dirs = [(); 3].map(|()| TempDir::new().unwrap());
-    let (a, mut b, asset, archive) =
+    let (_, mut b, asset, archive) =
         one_large_backup(dirs[0].path(), dirs[1].path(), dirs[2].path(), LEN);
-    let exporter = a.exporter_verifying_key();
-    let (import, peak) =
-        crate::test_heap::peak_during(|| b.import_backup(&archive, b"pw", &exporter));
+    let (import, peak) = crate::test_heap::peak_during(|| b.import_backup(&archive, b"pw"));
     assert_eq!(import.unwrap().added, 1);
     assert!(peak < CEILING, "the restore held {peak} bytes");
     let restored = b.original_path(&asset).unwrap();
@@ -1721,4 +1686,45 @@ fn a_restore_replaces_a_damaged_original_and_leaves_a_sound_one() {
     b.apply_peer_restored(&restored[&id], &mut artifact, &a.directory)
         .unwrap();
     assert_eq!(fs::read(&media).unwrap(), sound);
+}
+
+/// The exporter's key comes from the restoring account's directory and from nowhere else.
+#[test]
+fn an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported() {
+    let dirs = [(); 4].map(|()| TempDir::new().unwrap());
+    let mut a = fast_workspace(dirs[0].path());
+    let album = a.create_album("Trip").unwrap();
+    let photo = dirs[3].path().join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF exported").unwrap();
+    let asset = a.import_asset(album, &photo).unwrap();
+    let archive = dirs[3].path().join("backup.tar");
+    a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+
+    // The right secret, and an artifact its exporter really signed.
+    let mut stranger = fast_workspace(dirs[1].path());
+    let refused = stranger.import_backup(&archive, b"pw").unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            LifecycleError::Backup(backup::BackupError::UnknownExporter(device))
+                if device == a.device_id()
+        ),
+        "{refused:?}"
+    );
+    assert!(!stranger.has_album(&album));
+
+    let mut b = same_account_device(&a, dirs[2].path());
+    let mut core = b.directory.core.clone();
+    for device in &mut core.devices {
+        if device.device_id == a.device_id() {
+            device.revoked_at = Some(now_rfc3339());
+        }
+    }
+    core.directory_version += 1;
+    b.directory = core.sign(&a.account.user_ik);
+    let import = b.import_backup(&archive, b"pw").unwrap();
+    assert_eq!(import.revoked_exporter, Some(a.device_id()));
+    assert_eq!((import.added, import.refused), (1, vec![]));
+    assert!(b.asset(&asset).is_some());
 }

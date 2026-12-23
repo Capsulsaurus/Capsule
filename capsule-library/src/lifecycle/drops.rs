@@ -7,8 +7,8 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::encryption::{
-    AssetEncryption, PlaintextReader, StreamError, blob_ciphertext_hash, encrypt_asset_with_prefix,
-    seal_file_key, seal_metadata_blob,
+    AssetEncryption, PlaintextReader, Spent, StreamError, blob_ciphertext_hash, blob_commitment,
+    rederive_asset, seal_file_key, seal_metadata_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair, SealPurpose};
@@ -128,6 +128,9 @@ fn adopted_extension(suggested_filename: Option<&str>) -> String {
         .map_or_else(|| "bin".to_string(), str::to_ascii_lowercase)
 }
 
+/// Why a drop that decrypts is still refused.
+const NOT_CANONICAL: &str = "staged drop is not the canonical encryption of its plaintext";
+
 impl Workspace {
     /// The public (fragment) half of an issued upload link, if this workspace issued it.
     /// Exposed for tests and clients rebuilding the `.../u/{opaque-id}#{drop_pubkey}` URL.
@@ -246,17 +249,22 @@ impl Workspace {
             copy: None,
         };
         let mut plaintext = Tee {
-            inner: PlaintextReader::new(file_key, &descriptor.nonce_prefix, &mut ciphertext),
+            inner: PlaintextReader::new(file_key, &descriptor.stream_id(), &mut ciphertext),
             hasher: Sha256Hasher::new(),
             copy: Some(file),
         };
-        let canonical = encrypt_asset_with_prefix(
+        let canonical = rederive_asset(
             file_key,
-            descriptor.nonce_prefix,
+            descriptor.stream_id(),
+            &descriptor.ciphertext_hash,
             &mut plaintext,
             io::sink(),
         )
         .map_err(|error| match error {
+            StreamError::NotTheRecorded => {
+                tracing::warn!(drop_id = %drop.0, "refusing a non-canonical guest drop");
+                DropError::Crypto(NOT_CANONICAL)
+            }
             StreamError::Io(e) if e.kind() != io::ErrorKind::InvalidData => io_failure(e),
             _ => DropError::Crypto("staged drop ciphertext failed to decrypt"),
         })?;
@@ -275,9 +283,7 @@ impl Workspace {
                 plaintext_len = canonical.plaintext_size,
                 "refusing a non-canonical guest drop"
             );
-            return Err(DropError::Crypto(
-                "staged drop is not the canonical encryption of its plaintext",
-            ));
+            return Err(DropError::Crypto(NOT_CANONICAL));
         }
 
         let mut file = copy.expect("the copy was given above");
@@ -326,10 +332,9 @@ impl Workspace {
 
 impl capsule_core::drop::UploadLinkIssuer for Workspace {
     /// Provision an upload link: mint a fresh [Drop Key](capsule_core::crypto::keys::DekKeypair)
-    /// (X-Wing KEM), escrow its private half under the account master key (the OGK re-wrap
-    /// that lets *any* enrolled device decapsulate rides the multi-device escrow seam),
-    /// draw a 128-bit opaque id, derive the optional Argon2id write-abuse verifier, and
-    /// record the link for revocation. The public half is returned for the URL fragment and
+    /// (X-Wing KEM), seal its private half under the account master key for this link,
+    /// draw a 128-bit opaque id, derive the optional Argon2id write-abuse verifier, and record
+    /// the link for revocation. The public half is returned for the URL fragment and
     /// never persisted server-side. SSoT: [Web Upload].
     ///
     /// [Web Upload]: https://docs/design/web-upload/
@@ -544,10 +549,14 @@ impl capsule_core::drop::DropAdopter for Workspace {
             .map_err(|_| DropError::Crypto("adopted sidecar signing failed"))?;
 
         // Seal the sidecar into the metadata blob (fresh nonce folded into the blob key; the
-        // adoption is a create, so there is no prior nonce to refuse).
-        let (metadata_blob, blob_key) =
-            seal_metadata_blob(&amk, &file_id, &sidecar.to_canonical_vec(), None)
-                .map_err(|_| DropError::Crypto("adopted metadata blob seal failed"))?;
+        // adoption is a create, so the id has no history).
+        let (metadata_blob, blob_key) = seal_metadata_blob(
+            &amk,
+            &file_id,
+            &sidecar.to_canonical_vec(),
+            &mut Spent::new(AmkVersion(epoch)),
+        )
+        .map_err(|_| DropError::Crypto("adopted metadata blob seal failed"))?;
         let metadata_blob_hash = blob_ciphertext_hash(&metadata_blob);
 
         // Rewrap K under the album AMK (`asset-keywrap/v1`) — K is *carried* wrapped, not
@@ -565,9 +574,12 @@ impl capsule_core::drop::DropAdopter for Workspace {
             plaintext_size: descriptor.plaintext_size,
             chunk_size: descriptor.chunk_size,
             nonce_prefix: descriptor.nonce_prefix,
+            key_commitment: canonical.key_commitment,
+            chunk_root: canonical.chunk_root,
             key_mode: KeyMode::Wrapped,
             wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
             metadata_blob_hash: Some(metadata_blob_hash),
+            metadata_key_commitment: blob_commitment(&metadata_blob),
             created_by_user: self.account.user_id,
             created_by_device: self.account.device.device_id,
             client_version: self.client_version.clone(),

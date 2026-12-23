@@ -1,4 +1,4 @@
-//! Web-upload guest drops — **contract skeleton** (SSoT: [Web Upload]).
+//! Web-upload guest drops (SSoT: [Web Upload]).
 //!
 //! A guest with an upload link seals each asset under a fresh random key `K`,
 //! encapsulates `K` to the link's Drop Key, and uploads the sealed bytes to the
@@ -19,7 +19,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::crypto::encryption::{
-    NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, open_blob, seal_blob_with_nonce,
+    NONCE_PREFIX_LEN, StreamId, open_key_envelope, seal_key_envelope_with_nonce, seal_stream,
 };
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{
@@ -108,6 +108,14 @@ pub struct DropDescriptor {
     pub kem_ct: Vec<u8>,
     /// Guest-supplied, unverified; advisory only.
     pub suggested_filename: Option<String>,
+}
+
+impl DropDescriptor {
+    /// Which sealing the drop's blob is. The guest chose the key, so it has no epoch.
+    #[must_use]
+    pub fn stream_id(&self) -> StreamId {
+        StreamId::without_epoch(self.nonce_prefix)
+    }
 }
 
 /// A sealed drop ready for upload: the descriptor plus the STREAM ciphertext.
@@ -252,8 +260,8 @@ impl PassphraseVerifier {
 }
 
 /// Issues and revokes upload links on a trusted (native) client — the seam
-/// `lifecycle::Workspace` will implement. Provisioning mints the Drop Key, wraps its
-/// private half under the master key + OGK escrow, and registers the link record.
+/// `capsule-library`'s `Workspace` implements. Provisioning mints the Drop Key, seals its
+/// private half under the master key for this link, and registers the link record.
 pub trait UploadLinkIssuer {
     /// Provision an upload link with `caps`; `passphrase` adds the server-verified
     /// Argon2id abuse gate (never transmitted — the record stores a verifier).
@@ -293,7 +301,7 @@ pub trait DropAdopter {
 /// path compiled to `wasm32-unknown-unknown`.
 ///
 /// The `kem_ct` is a KEM-DEM: the X-Wing ciphertext (encapsulating a fresh shared secret
-/// `ss` to the Drop Key) followed by `seal_blob(ss, K)`. `K` was chosen by the guest and is
+/// `ss` to the Drop Key) followed by `seal_key_envelope(ss, K)`. `K` was chosen by the guest and is
 /// **carried** wrapped — it is never derived from an AMK — so a weak or reused `K`
 /// compromises at most its own drop (SSoT: [Web Upload] Failure Modes). The output length
 /// is fixed by the suite: [`DEK_CIPHERTEXT_LEN`] + the sealed-blob overhead.
@@ -304,37 +312,28 @@ pub fn seal_drop(
     drop_pubkey: &[u8],
     content_type: &str,
 ) -> Result<SealedDrop, DropError> {
-    // The production path draws every value the seal randomizes — the asset key `K`, the STREAM
-    // nonce prefix, the KEM encapsulation seed, and the key-wrap nonce — from the OS CSPRNG, then
-    // delegates to the deterministic core so the two share one implementation.
-    let k = rng::random_array::<32>();
-    let nonce_prefix = rng::random_array::<NONCE_PREFIX_LEN>();
-    let eseed = rng::random_array::<ESEED_LEN>();
-    let blob_nonce = rng::random_array::<12>();
-    seal_drop_derand(
+    // Every value the seal randomizes comes from the OS CSPRNG here, and nowhere else in a shipping
+    // build can a caller supply one.
+    seal_drop_with(
         plaintext,
         drop_pubkey,
         content_type,
-        &k,
-        &nonce_prefix,
-        &eseed,
-        &blob_nonce,
+        &rng::random_array::<32>(),
+        &rng::random_array::<NONCE_PREFIX_LEN>(),
+        &rng::random_array::<ESEED_LEN>(),
+        &rng::random_array::<12>(),
     )
 }
 
-/// The deterministic core of [`seal_drop`]: every randomized value is supplied explicitly.
-///
-/// **Exposed for known-answer testing only** — the public path is [`seal_drop`], which draws all
-/// four values from the CSPRNG. Feeding fixed `k`, `nonce_prefix`, `eseed`, and `blob_nonce`
-/// makes the sealed bytes reproducible so the browser (WASM) seal can be proven byte-identical to
-/// this Rust implementation across the language boundary (the cross-language KAT), and so the
-/// fixture that a Rust adopter consumes is a pure function of its inputs. **Never** reuse a
-/// `(k, nonce_prefix)` pair for two distinct plaintexts (STREAM nonce reuse) outside a KAT.
+/// [`seal_drop`] with every randomized value supplied, so the browser's seal can be compared byte
+/// for byte with this one, and a fixture is a function of its inputs. Reusing a
+/// `(k, nonce_prefix)` pair breaks both files, so no shipping build has this.
 ///
 /// - `k` — the 32-byte asset key.
 /// - `nonce_prefix` — the 7-byte STREAM nonce prefix.
 /// - `eseed` — the 64-byte X-Wing encapsulation seed (`m ‖ x25519-ephemeral`).
 /// - `blob_nonce` — the 12-byte AEAD nonce wrapping `K` under the KEM shared secret.
+#[cfg(any(test, feature = "test-support"))]
 pub fn seal_drop_derand(
     plaintext: &[u8],
     drop_pubkey: &[u8],
@@ -344,13 +343,36 @@ pub fn seal_drop_derand(
     eseed: &[u8; ESEED_LEN],
     blob_nonce: &[u8; 12],
 ) -> Result<SealedDrop, DropError> {
-    // 1. STREAM-encrypt the asset under K with the given nonce prefix, hashing the ciphertext.
-    let (enc, ciphertext) = encrypt_asset_vec_with_prefix(k, *nonce_prefix, plaintext);
+    seal_drop_with(
+        plaintext,
+        drop_pubkey,
+        content_type,
+        k,
+        nonce_prefix,
+        eseed,
+        blob_nonce,
+    )
+}
+
+fn seal_drop_with(
+    plaintext: &[u8],
+    drop_pubkey: &[u8],
+    content_type: &str,
+    k: &[u8; 32],
+    nonce_prefix: &[u8; NONCE_PREFIX_LEN],
+    eseed: &[u8; ESEED_LEN],
+    blob_nonce: &[u8; 12],
+) -> Result<SealedDrop, DropError> {
+    // 1. STREAM-encrypt the asset under K with the given nonce prefix, hashing the blob.
+    let id = StreamId::without_epoch(*nonce_prefix);
+    let mut ciphertext = Vec::new();
+    let (enc, _) = seal_stream(k, id, plaintext, &mut ciphertext)
+        .map_err(|_| DropError::Crypto("the sealed file does not open"))?;
 
     // 2. Encapsulate K to the Drop Key public half (KEM-DEM): X-Wing ciphertext ‖ seal(ss, K).
     let (kem_ct, ss) = encapsulate_to_public_derand(drop_pubkey, eseed)
         .map_err(|_| DropError::Crypto("drop key encapsulation failed"))?;
-    let wrapped_k = seal_blob_with_nonce(&ss, *blob_nonce, k);
+    let wrapped_k = seal_key_envelope_with_nonce(&ss, *blob_nonce, k);
     let mut kem_ct_dem = Vec::with_capacity(kem_ct.len() + wrapped_k.len());
     kem_ct_dem.extend_from_slice(&kem_ct);
     kem_ct_dem.extend_from_slice(&wrapped_k);
@@ -386,8 +408,8 @@ pub fn open_drop_key(drop_key: &DekKeypair, kem_ct: &[u8]) -> Result<[u8; 32], D
     let ss = drop_key
         .decapsulate(ct)
         .map_err(|_| DropError::Crypto("drop key decapsulation failed"))?;
-    let k =
-        open_blob(&ss, wrapped_k).map_err(|_| DropError::Crypto("wrapped drop key open failed"))?;
+    let k = open_key_envelope(&ss, wrapped_k)
+        .map_err(|_| DropError::Crypto("wrapped drop key open failed"))?;
     k.as_slice()
         .try_into()
         .map_err(|_| DropError::Crypto("recovered key wrong length"))

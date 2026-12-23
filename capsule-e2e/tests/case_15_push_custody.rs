@@ -23,7 +23,7 @@ use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
 use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
 use capsule_library::library::{
     KeyPinError, attestation_key_pins_path, load_pinned_attestation_keys, load_receipts,
-    pin_attestation_keys,
+    trust_attestation_key,
 };
 use capsule_sdk::push::bundle_blobs;
 
@@ -152,8 +152,7 @@ async fn e2e_case_15_push_verifies_custody_persists_receipts_and_carries_on_past
     // server never published.
     std::fs::remove_file(attestation_key_pins_path(device.root.path())).expect("the pin exists");
     let foreign = HybridSigningKey::from_seed64(&[0x5A; 64]).verifying_key();
-    pin_attestation_keys(device.root.path(), origin, std::slice::from_ref(&foreign))
-        .expect("the foreign key pins");
+    trust_attestation_key(device.root.path(), origin, &foreign).expect("the foreign key pins");
     let refused = remote::push(
         &remote,
         &store,

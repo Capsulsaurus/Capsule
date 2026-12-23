@@ -11,6 +11,7 @@ use super::*;
 const STEP_FINGERPRINTS: &[&str] = &[
     "305f683eb803a3c66af88948bf388571eedefc87b9ced828d2b4c743dce1a226",
     "6d8664762888e8677fd8801a3c2d537847e176fb2dfe68b2371ab7d4066ffb00",
+    "57c48ee34e6023aca54a0550f97e39ad789ff7cebfae02e2eef7c67b08ea6bcf",
 ];
 
 fn render(step: &Step) -> String {
@@ -92,6 +93,7 @@ const CURRENT_TABLES: &[&str] = &[
     "peering_tombstones",
     "sync_cursor",
     "synced_assets",
+    "synced_held",
 ];
 
 const CURRENT_TRIGGERS: &[&str] = &[
@@ -141,7 +143,7 @@ fn a_fresh_database_gets_the_current_schema_and_stamp() {
             from: 0,
             to: SCHEMA_VERSION,
             adopted: false,
-            applied: vec![STEP_0_TO_1.name, STEP_1_TO_2.name],
+            applied: vec![STEP_0_TO_1.name, STEP_1_TO_2.name, STEP_2_TO_3.name],
         }
     );
     assert_eq!(read_user_version(&conn).expect("reads"), SCHEMA_VERSION);
@@ -170,8 +172,8 @@ fn a_current_database_is_reopened_without_a_write() {
     assert_eq!(count, 1);
 }
 
-/// A version-1 database keeps its cursor and its rows, with no epoch, no head and no resync
-/// under way: the next page states the epoch, and each asset takes the head it is next served.
+/// A version-1 database keeps its rows, with no epoch and no head, not verified. Its cursor goes
+/// back to the start under a resync, so each asset is served again and judged.
 #[test]
 fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
     let mut conn = memory();
@@ -186,7 +188,7 @@ fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
     )
     .expect("writes version 1 rows");
     let outcome = migrate(&mut conn).expect("migrates");
-    assert_eq!(outcome.applied, [STEP_1_TO_2.name]);
+    assert_eq!(outcome.applied, [STEP_1_TO_2.name, STEP_2_TO_3.name]);
     let cursor: (Vec<u8>, Option<i64>, bool) = conn
         .query_row(
             "SELECT cursor, epoch, resyncing FROM sync_cursor",
@@ -194,7 +196,11 @@ fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .expect("reads");
-    assert_eq!(cursor, (vec![1, 2], None, false));
+    assert_eq!(
+        cursor,
+        (Vec::new(), None, true),
+        "the feed is drained again, so every asset is judged"
+    );
     let asset: (i64, bool, Option<i64>, Option<Vec<u8>>) = conn
         .query_row(
             "SELECT sync_seq, tombstoned, retention_until, head FROM synced_assets",
@@ -202,7 +208,11 @@ fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .expect("reads");
-    assert_eq!(asset, (7, true, Some(9), None));
+    assert_eq!(asset, (0, true, Some(9), None));
+    let verified: bool = conn
+        .query_row("SELECT verified FROM synced_assets", [], |row| row.get(0))
+        .expect("reads");
+    assert!(!verified, "nothing verified it, so it is not listed");
 }
 
 /// The shape the sea-orm migrations left, as their SQLite DDL rendered it, with data in every
@@ -295,13 +305,13 @@ fn a_sea_orm_database_is_adopted_in_place_with_its_data() {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .expect("the synced asset survives");
-    assert_eq!((seq, held, retention), (7, true, Some(42)));
+    assert_eq!((seq, held, retention), (0, true, Some(42)));
     let cursor: Vec<u8> = conn
         .query_row("SELECT cursor FROM sync_cursor WHERE id = 0", [], |row| {
             row.get(0)
         })
-        .expect("the cursor survives");
-    assert_eq!(cursor, [1, 2]);
+        .expect("the cursor row survives");
+    assert!(cursor.is_empty(), "the feed is drained again");
 
     assert_triggers_hold(&conn);
     let again = migrate(&mut conn).expect("reopens");

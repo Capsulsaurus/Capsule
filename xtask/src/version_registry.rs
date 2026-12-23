@@ -205,8 +205,11 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "Blob header",
-        declared: "planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357))",
-        constants: &[],
+        declared: "{BLOB_FORMAT_VERSION}",
+        constants: &[(
+            "BLOB_FORMAT_VERSION",
+            "capsule-core/src/crypto/encryption/header.rs",
+        )],
         bump: "Layout, geometry or AAD change",
         class: "R",
     },
@@ -310,6 +313,16 @@ const FORMATS: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Attestation-key succession",
+        declared: "{ATTESTATION_SUCCESSION_VERSION}",
+        constants: &[(
+            "ATTESTATION_SUCCESSION_VERSION",
+            "capsule-core/src/crypto/attestation_keys.rs",
+        )],
+        bump: "Signed fields change",
+        class: "R",
+    },
+    Row {
         scheme: "Owner ledger",
         declared: "{LEDGER_VERSION}; {LEDGER_VERSION_V1} is read only",
         constants: &[
@@ -359,14 +372,11 @@ const FORMATS: &[Row] = &[
 const STORAGE: &[Row] = &[
     Row {
         scheme: "Library layout",
-        declared: "{CURRENT_LIBRARY_VERSION}; a peer's artifact states {SOURCE_LIBRARY_VERSION}",
-        constants: &[
-            (
-                "CURRENT_LIBRARY_VERSION",
-                "capsule-core/src/sidecar/library_version.rs",
-            ),
-            ("SOURCE_LIBRARY_VERSION", "capsule-cli/src/peer/sync.rs"),
-        ],
+        declared: "{CURRENT_LIBRARY_VERSION}, which a backup and a peer's artifact state too",
+        constants: &[(
+            "CURRENT_LIBRARY_VERSION",
+            "capsule-core/src/sidecar/library_version.rs",
+        )],
         bump: "Incompatible layout",
         class: "R, for an older value too",
     },

@@ -382,3 +382,37 @@ fn no_workspace_pin_is_planned_without_a_consumer() {
     // `bb8`, `bb8-redis` and `redis` left with the Valkey adapters (ADR-0015).
     assert_eq!(names, BTreeSet::new());
 }
+
+fn package(dependencies: &str, features: &str) -> Value {
+    serde_json::from_str(&format!(
+        r#"{{"packages":[{{"name":"app","dependencies":[{dependencies}],"features":{features}}}]}}"#
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_test_only_feature_may_ride_a_dev_dependency_only() {
+    let asks = |kind: &str| {
+        shipped_test_features(&package(
+            &format!(r#"{{"name":"capsule-core","kind":{kind},"features":["test-support"]}}"#),
+            "{}",
+        ))
+    };
+    assert_eq!(asks(r#""dev""#), Vec::<String>::new());
+    for shipping in ["null", r#""build""#] {
+        let found = asks(shipping);
+        assert_eq!(found.len(), 1, "{shipping}");
+        assert!(found[0].contains("`test-support`"), "{found:?}");
+    }
+}
+
+#[test]
+fn only_a_test_only_feature_may_turn_another_on() {
+    let clean = package(
+        "",
+        r#"{"test-support":["capsule-core/test-support"],"default":[]}"#,
+    );
+    assert_eq!(shipped_test_features(&clean), Vec::<String>::new());
+    let leaking = package("", r#"{"default":["capsule-core/test-support"]}"#);
+    assert_eq!(shipped_test_features(&leaking).len(), 1);
+}

@@ -5,6 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `kat` builds `share-kat` and `drop-kat`, which seal under fixed keys and nonces. Not a default, so
+# no ordinary xtask build carries a nonce-choosing seal. `mise run share-kat` and `drop-kat` pass it.
+kat = ["capsule-core/test-support", "dep:base64"]
+
 [dependencies]
 # capsule-core (host, default features) seals the cross-language share-link KAT fixture
 # (`share-kat`) with the exact issuer encapsulation the browser (`capsule-wasm`) reopens.
@@ -15,7 +20,8 @@ capsule-core = { path = "../capsule-core", features = ["schema"] }
 # `<item quantity=…>` arms Android may carry — and two copies of it in two crates would drift. The generator writes this crate's bundles; the committed output means there
 # is no bootstrap problem, and the dependency is on hand-written code, not generated code.
 capsule-i18n = { path = "../capsule-i18n" }
-base64 = { workspace = true }
+# Only the `kat` fixtures.
+base64 = { workspace = true, optional = true }
 eyre = { workspace = true }
 hex = { workspace = true }
 regex = "1"
@@ -35,6 +41,9 @@ tracing-subscriber = { workspace = true }
 unicode-width = "0.2"
 
 [dev-dependencies]
+# With `test-support`, so the fixture generators' own tests build without `kat`.
+capsule-core = { path = "../capsule-core", features = ["test-support"] }
+base64 = { workspace = true }
 # Reads back the EXIF block `screenshot-seed` writes (already a capsule-core dependency).
 kamadak-exif = "0.6"
 tempfile = "3"

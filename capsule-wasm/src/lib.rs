@@ -14,9 +14,9 @@
 //!    link-secret-decapsulate the scope material with the URL fragment secret. A wrong passphrase
 //!    or a wrong/absent fragment fails here, client-side (SSoT: [Share Links] — Passphrase unwrap
 //!    is client-side; scenario #42).
-//! 3. [`ShareScope::decrypt_blob`] — derive a covered asset's per-file key from the opened scope
-//!    and STREAM-decrypt a served ciphertext blob to plaintext, authenticated (a tampered blob is
-//!    rejected by the AEAD tag).
+//! 3. [`ShareScope::decrypt_blob`] — hold a served ciphertext blob to the content address the
+//!    share's record names, derive the covered asset's per-file key from the opened scope and
+//!    STREAM-decrypt it to plaintext.
 //!
 //! The viewer starts from [`open_share_metadata_wasm`] (`openShareMetadata`), which opens the
 //! sealed record at the link's `metadata_hash`: the covered assets' key-free parameters and, for
@@ -66,11 +66,17 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, WRAPPED_FILE_KEY_LEN, decrypt_asset_vec};
+use capsule_core::crypto::encryption::{
+    AddressCheck, NO_EPOCH, NONCE_PREFIX_LEN, StreamId, Unreadable, WRAPPED_FILE_KEY_LEN,
+    decrypt_asset_vec,
+};
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
 use capsule_core::crypto::pwkdf;
-use capsule_core::drop::{SealedDrop, seal_drop, seal_drop_derand};
+#[cfg(feature = "kat")]
+use capsule_core::drop::seal_drop_derand;
+use capsule_core::drop::{SealedDrop, seal_drop};
 use capsule_core::lqip::{RgbaImage, render as lqip_render};
 use capsule_core::sharing::{
     LINK_SECRET_LEN, OPAQUE_ID_LEN, ScopeMaterial, ShareMetadata, SharedAsset, SharingError,
@@ -96,8 +102,11 @@ mod err {
     pub(crate) const WRONG_SECRET: &str = "wrong_secret";
     /// The opened scope does not cover the requested asset/epoch.
     pub(crate) const SCOPE_UNAVAILABLE: &str = "scope_unavailable";
-    /// The served ciphertext failed authentication (tamper, truncation, wrong key/prefix).
+    /// The served ciphertext is not the blob at its content address, or failed authentication
+    /// (tamper, truncation, wrong key/prefix).
     pub(crate) const TAMPERED: &str = "tampered";
+    /// The served file is of a format, kind or suite newer than this module reads.
+    pub(crate) const UNSUPPORTED: &str = "unsupported";
     /// Sealing a guest drop failed — the Drop Key (URL fragment) is malformed, so encapsulation
     /// could not run. Distinct from [`MALFORMED`] only in provenance; the viewer maps both to the
     /// same "this link is broken" surface.
@@ -110,9 +119,10 @@ fn sharing_code(e: &SharingError) -> &'static str {
         SharingError::PassphraseRequired => err::PASSPHRASE_REQUIRED,
         SharingError::WrongPassphrase => err::WRONG_SECRET,
         SharingError::ScopeUnavailable => err::SCOPE_UNAVAILABLE,
-        SharingError::NotFound | SharingError::Crypto(_) | SharingError::Malformed(_) => {
-            err::MALFORMED
-        }
+        SharingError::NotFound
+        | SharingError::PassphraseCost
+        | SharingError::Crypto(_)
+        | SharingError::Malformed(_) => err::MALFORMED,
     }
 }
 
@@ -133,9 +143,10 @@ fn open_code(e: &SharingError) -> &'static str {
     match e {
         SharingError::PassphraseRequired => err::PASSPHRASE_REQUIRED,
         SharingError::WrongPassphrase | SharingError::Crypto(_) => err::WRONG_SECRET,
-        SharingError::ScopeUnavailable | SharingError::NotFound | SharingError::Malformed(_) => {
-            err::MALFORMED
-        }
+        SharingError::ScopeUnavailable
+        | SharingError::NotFound
+        | SharingError::PassphraseCost
+        | SharingError::Malformed(_) => err::MALFORMED,
     }
 }
 
@@ -215,9 +226,12 @@ impl ShareScope {
     /// Derive the covered asset's per-file key and STREAM-decrypt `ciphertext` to plaintext.
     ///
     /// - `file_id` — the asset/file UUID (the served `asset_id`).
-    /// - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters. For an
-    ///   asset-scoped grant the file key is carried directly and both are unused; for an
+    /// - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters, which its
+    ///   file's header repeats. For an asset-scoped grant the file key is carried directly; for an
     ///   album-scoped grant the key is derived from the epoch AMK with the nonce prefix folded in.
+    /// - `content_hash_hex` — the asset's content address from the opened share record, lowercase
+    ///   hex. An AEAD tag proves only that a holder of the key sealed a chunk, and every album
+    ///   member holds it, so nothing is decrypted before the whole blob hashes to this.
     /// - `ciphertext` — the octets from `/s/{opaque-id}/blob/{hash}`.
     /// - `wrapped_file_key_hex` — lowercase hex of the asset's AMK-sealed `wrapped_file_key`,
     ///   passed **only** when its `key_mode` is `wrapped` (an adopted web-upload drop, whose key
@@ -225,19 +239,22 @@ impl ShareScope {
     ///   trailing optional argument, so an existing three-plus-ciphertext call is unchanged.
     ///
     /// Throws: `scope_unavailable` (the scope does not cover this asset/epoch), `tampered` (the
-    /// AEAD tag failed — tamper/truncation/wrong key — or the wrapped key did not open), or
-    /// `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
+    /// blob is not the one at `content_hash_hex`, its header or an AEAD tag does not fit, or the
+    /// wrapped key did not open), `unsupported` (a file of a newer format than this viewer reads),
+    /// or `malformed` (bad `file_id`/prefix/address/wrapped-key hex or length).
     #[wasm_bindgen(js_name = decryptBlob)]
     pub fn decrypt_blob(
         &self,
         file_id: &str,
         amk_version: u32,
         nonce_prefix_hex: &str,
+        content_hash_hex: &str,
         ciphertext: &[u8],
         wrapped_file_key_hex: Option<String>,
     ) -> Result<Vec<u8>, JsError> {
         let file_id = Uuid::parse_str(file_id.trim()).map_err(|_| JsError::new(err::MALFORMED))?;
         let nonce_prefix: [u8; NONCE_PREFIX_LEN] = hex_array(nonce_prefix_hex)?;
+        let address = Hash32::from_bytes(hex_array(content_hash_hex)?);
         let wrapped = wrapped_file_key_hex
             .as_deref()
             .map(hex_array::<WRAPPED_FILE_KEY_LEN>)
@@ -258,8 +275,24 @@ impl ShareScope {
                 wrapped.as_ref(),
             )
             .map_err(|e| JsError::new(recovery_code(&e)))?;
-        decrypt_asset_vec(&file_key, &nonce_prefix, ciphertext)
-            .map_err(|_| JsError::new(err::TAMPERED))
+        let id = StreamId {
+            // A wrapped key comes from no album key, and its file says so.
+            key_epoch: if key_mode == KeyMode::Wrapped {
+                NO_EPOCH
+            } else {
+                amk_version
+            },
+            nonce_prefix,
+        };
+        if hash_bytes(ciphertext) != address {
+            return Err(JsError::new(err::TAMPERED));
+        }
+        decrypt_asset_vec(&file_key, &id, ciphertext).map_err(|error| {
+            match Unreadable::of_stream(&error, AddressCheck::Matches) {
+                Some(Unreadable::Unsupported) => JsError::new(err::UNSUPPORTED),
+                _ => JsError::new(err::TAMPERED),
+            }
+        })
     }
 }
 
@@ -500,13 +533,14 @@ pub fn seal_drop_wasm(
     Ok(WasmSealedDrop { sealed })
 }
 
-/// Derandomized [`seal_drop_wasm`] — **exposed for the cross-language known-answer test only**.
+/// Derandomized [`seal_drop_wasm`], built for the cross-language known-answer test only (the `kat`
+/// feature). The module the web app ships does not have it.
 ///
 /// Every value the production seal draws from the CSPRNG is supplied explicitly (`k`,
 /// `nonce_prefix`, `eseed`, `blob_nonce`, all lowercase hex) so the browser seal is byte-for-byte
 /// reproducible and can be proven identical to `capsule_core::drop::seal_drop_derand` — the Rust
-/// adopter then consumes those exact bytes (the cross-language KAT). Web app code uses
-/// [`seal_drop_wasm`], never this. Throws `malformed` on a bad-length hex field, `seal_failed` on a malformed Drop Key.
+/// adopter then consumes those exact bytes (the cross-language KAT). Throws `malformed` on a bad-length hex field, `seal_failed` on a malformed Drop Key.
+#[cfg(feature = "kat")]
 #[wasm_bindgen(js_name = sealDropDerand)]
 pub fn seal_drop_derand_wasm(
     plaintext: &[u8],

@@ -80,6 +80,10 @@ const fixture: Fixture = JSON.parse(
 const bytes = (b64: string): Uint8Array<ArrayBuffer> =>
     new Uint8Array(Buffer.from(b64, 'base64'));
 
+/** The content address of a served blob, as the share's record names it. */
+const addressOf = (blob: Uint8Array): string =>
+    new Bun.CryptoHasher('sha256').update(blob).digest('hex');
+
 /** Capture the stable machine code of a thrown wasm error. */
 function codeOf(fn: () => unknown): string {
     try {
@@ -115,6 +119,7 @@ describe('share-link cross-language KAT', () => {
             fixture.fileId,
             fixture.amkVersion,
             fixture.noncePrefixHex,
+            addressOf(bytes(fixture.ciphertextB64)),
             bytes(fixture.ciphertextB64),
         );
         expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
@@ -136,6 +141,7 @@ describe('share-link cross-language KAT', () => {
                 assetId: fixture.fileId,
                 amkVersion: fixture.amkVersion,
                 noncePrefixHex: fixture.noncePrefixHex,
+                contentHash: addressOf(bytes(fixture.ciphertextB64)),
             },
             bytes(fixture.ciphertextB64),
         );
@@ -163,6 +169,7 @@ describe('share-link cross-language KAT', () => {
             fixture.fileId,
             fixture.amkVersion,
             fixture.noncePrefixHex,
+            addressOf(bytes(fixture.ciphertextB64)),
             bytes(fixture.ciphertextB64),
         );
         expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
@@ -222,10 +229,36 @@ describe('share-link cross-language KAT', () => {
                     fixture.fileId,
                     fixture.amkVersion,
                     fixture.noncePrefixHex,
+                    addressOf(tampered),
                     tampered,
                 ),
             ),
         ).toBe('tampered');
+    });
+
+    // payloads L1: every tag of the served file verifies, and it is still not the file the
+    // record names. Another member of the album can seal such a file.
+    test('a blob that is not the one at its address is refused, though its tags verify', () => {
+        const link = fixture.served.linkOnly;
+        const scope = openShare(
+            fixture.linkOnlyWrappedB64,
+            fixture.opaqueIdHex,
+            fixture.fragmentHex,
+            null,
+        );
+        const ciphertext = bytes(fixture.ciphertextB64);
+        const params = {
+            assetId: fixture.fileId,
+            amkVersion: fixture.amkVersion,
+            noncePrefixHex: fixture.noncePrefixHex,
+        };
+        const open = (contentHash: string) =>
+            decryptShareBlob(scope, { ...params, contentHash }, ciphertext);
+        expect(open(addressOf(ciphertext)).length).toBeGreaterThan(0);
+        expect(codeOf(() => open(link.metadata.metadata_hash))).toBe(
+            'tampered',
+        );
+        scope.free();
     });
 });
 
@@ -250,6 +283,7 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
                 assetId: album.derived.fileId,
                 amkVersion: album.amkVersion,
                 noncePrefixHex: album.derived.noncePrefixHex,
+                contentHash: addressOf(bytes(album.derived.ciphertextB64)),
             },
             bytes(album.derived.ciphertextB64),
         );
@@ -265,6 +299,7 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
                 assetId: album.wrapped.fileId,
                 amkVersion: album.amkVersion,
                 noncePrefixHex: album.wrapped.noncePrefixHex,
+                contentHash: addressOf(bytes(album.wrapped.ciphertextB64)),
                 keyMode: 'wrapped',
                 wrappedFileKeyHex: album.wrapped.wrappedFileKeyHex,
             },
@@ -284,6 +319,9 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
                         assetId: album.wrapped.fileId,
                         amkVersion: album.amkVersion,
                         noncePrefixHex: album.wrapped.noncePrefixHex,
+                        contentHash: addressOf(
+                            bytes(album.wrapped.ciphertextB64),
+                        ),
                     },
                     bytes(album.wrapped.ciphertextB64),
                 ),
@@ -300,6 +338,7 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
                     album.wrapped.fileId,
                     album.amkVersion,
                     album.wrapped.noncePrefixHex,
+                    addressOf(bytes(album.wrapped.ciphertextB64)),
                     bytes(album.wrapped.ciphertextB64),
                     album.wrapped.foreignWrappedFileKeyHex,
                 ),
@@ -316,6 +355,7 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
                     album.wrapped.fileId,
                     album.amkVersion + 1,
                     album.wrapped.noncePrefixHex,
+                    addressOf(bytes(album.wrapped.ciphertextB64)),
                     bytes(album.wrapped.ciphertextB64),
                     album.wrapped.wrappedFileKeyHex,
                 ),
@@ -332,6 +372,7 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
                     album.wrapped.fileId,
                     album.amkVersion,
                     album.wrapped.noncePrefixHex,
+                    addressOf(bytes(album.wrapped.ciphertextB64)),
                     bytes(album.wrapped.ciphertextB64),
                     album.wrapped.wrappedFileKeyHex.slice(2),
                 ),
@@ -346,6 +387,7 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
             assetId: album.wrapped.fileId,
             amkVersion: album.amkVersion,
             noncePrefixHex: album.wrapped.noncePrefixHex,
+            contentHash: addressOf(bytes(album.wrapped.ciphertextB64)),
         };
         const ciphertext = bytes(album.wrapped.ciphertextB64);
         expect(

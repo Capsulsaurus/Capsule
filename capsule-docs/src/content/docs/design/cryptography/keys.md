@@ -288,17 +288,17 @@ Capsule holds no project signing key. A model release is accepted by the hash a 
 
 Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 
-| Failure                             | What limits it                                                            | Recovery                                               |
-| ----------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------ |
-| A device is lost                    | Device keys are disposable                                                | Enroll again (path 1 or 2)                             |
-| A device is compromised             | Nothing: it holds the account                                             | [](#master-key-compromise)                             |
-| The master key leaks                | Nothing: it opens the identity                                            | [](#master-key-compromise)                             |
-| An AMK is lost                      | Escrow and backup hold it                                                 | Path 3 or 4                                            |
-| An AMK or write key leaks           | One epoch of one album                                                    | A new epoch, which the old key neither reads nor signs |
-| A write key is lost                 | Reading is unaffected                                                     | The next epoch mints one                               |
-| The server is compromised           | It holds no key and authorizes nothing                                    | Fetch from another copy; re-verify                     |
-| One half of a hybrid is broken      | The other half holds                                                      | A new suite                                            |
-| A server serves hostile Argon2 cost | [](/design/cryptography/primitives/#password-based-kdf), unenforced today | Refuse before any work                                 |
+| Failure                             | What limits it                                          | Recovery                                               |
+| ----------------------------------- | ------------------------------------------------------- | ------------------------------------------------------ |
+| A device is lost                    | Device keys are disposable                              | Enroll again (path 1 or 2)                             |
+| A device is compromised             | Nothing: it holds the account                           | [](#master-key-compromise)                             |
+| The master key leaks                | Nothing: it opens the identity                          | [](#master-key-compromise)                             |
+| An AMK is lost                      | Escrow and backup hold it                               | Path 3 or 4                                            |
+| An AMK or write key leaks           | One epoch of one album                                  | A new epoch, which the old key neither reads nor signs |
+| A write key is lost                 | Reading is unaffected                                   | The next epoch mints one                               |
+| The server is compromised           | It holds no key and authorizes nothing                  | Fetch from another copy; re-verify                     |
+| One half of a hybrid is broken      | The other half holds                                    | A new suite                                            |
+| A server serves hostile Argon2 cost | [](/design/cryptography/primitives/#password-based-kdf) | Refuse before any work                                 |
 
 ## Validation
 
@@ -316,5 +316,4 @@ Not tested, because unbuilt: master-key rotation, identity rotation and its lock
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
 - [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): album links carry AMKs.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
-- [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): Argon2id bounds.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

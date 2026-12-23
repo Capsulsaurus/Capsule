@@ -1653,6 +1653,7 @@ async fn the_owners_chain_verifies_after_a_delete_followed_by_a_purge() {
         public: key.verifying_key(),
         active_from: Timestamp::UNIX_EPOCH,
         active_to: None,
+        succession: None,
     }]);
     let chain = keys.verify(&owner, &scan, None);
     assert_eq!(chain.fault, None, "{chain:?}");

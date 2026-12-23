@@ -107,6 +107,7 @@ walk are in the library; once they are gone, so is that context.
 
 ## Sync another machine
 
-- `capsule sync` pulls the library's change feed from the server; `capsule list` shows what it
-  delivered.
+- `capsule sync --library <path>` pulls the library's change feed from the server and verifies each
+  entry's signatures; `capsule list` shows what verified and says how many entries did not. Without
+  `--library` nothing can be verified, so new entries wait for a sync that has it.
 - `capsule auth recover` brings the account onto a new machine from the recovery secret.

@@ -284,6 +284,7 @@ impl Server {
             public: self.signer.verifying_key(),
             active_from: Timestamp::UNIX_EPOCH,
             active_to: None,
+            succession: None,
         }])
     }
 
@@ -350,9 +351,14 @@ impl Asset {
             plaintext_size: 1024,
             chunk_size: 65_536,
             nonce_prefix: [0; 7],
+            key_commitment: Hash32([0; 32]),
+            chunk_root: Hash32([0; 32]),
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             metadata_blob_hash: binds.then(|| hash_bytes(&self.metadata)),
+            metadata_key_commitment: binds
+                .then(|| hash_bytes(&self.metadata))
+                .map(|_| Hash32([0; 32])),
             created_by_user: alice(),
             created_by_device: device(),
             client_version: "capsule-cli/0.1.0".to_owned(),

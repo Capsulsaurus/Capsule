@@ -115,7 +115,7 @@ For each file the browser draws a random 32-byte key, encrypts under the ordinar
 
 U1. The sealed bytes a browser produces equal those the Rust implementation produces for the same inputs.
 
-U2 (planned #1357). The ciphertext carries a blob header whose epoch is 0, because the key is not derived from an album key.
+U2. The ciphertext carries a blob header whose epoch is 0, because the key is not derived from an album key.
 
 U3. Transfer follows the chunk, finalization and lifetime rules of [](/design/transfer/upload/) under the link. A session is reachable only through its own link.
 

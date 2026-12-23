@@ -3337,27 +3337,21 @@ async fn resync_mock(
     remote_at(&serve_wire_mock(answer).await)
 }
 
-/// Land `asset` at its library head, as a sync before the server moved epoch did.
+/// Land `asset` at its library head, one record at a time, as the syncs before the server moved
+/// epoch did.
 async fn land_head(db: &crate::db::LocalDb, ws: &Workspace, asset: &Uuid) {
-    let last = ws.asset(asset).expect("held").chain.records().len() - 1;
-    let mut entry = listed(ws, asset, last);
-    let head = &ws.asset(asset).expect("held").chain.records()[last];
-    if head.manifest.core.action == capsule_core::crypto::provenance::Action::Delete {
-        entry["change"] = "deleted".into();
+    let records = ws.asset(asset).expect("held").chain.records();
+    for (at, record) in records.iter().enumerate() {
+        let mut entry = listed(ws, asset, at);
+        if record.manifest.core.action == capsule_core::crypto::provenance::Action::Delete {
+            entry["change"] = "deleted".into();
+        }
+        let (remote, session) = feed_of(vec![entry]).await;
+        let summary = sync_with(&remote, db, session, Some(ws), 10, false, true)
+            .await
+            .expect("the first syncs");
+        assert_eq!(summary.applied, 1, "{summary:?}");
     }
-    let (remote, session) = remote_at(
-        &serve_mock(move |line| {
-            feed_answer(line, std::slice::from_ref(&entry)).unwrap_or((
-                404,
-                "application/json",
-                "{}".to_owned(),
-            ))
-        })
-        .await,
-    );
-    sync_with(&remote, db, session, 10, false, false)
-        .await
-        .expect("the first sync");
 }
 
 /// The server moves epoch and serves the state from before a delete this device holds: the
@@ -3371,7 +3365,7 @@ async fn a_resync_does_not_take_back_a_held_delete() {
     land_head(&db, &ws, &asset).await;
     let (remote, session) = resync_mock(&ws, &asset, 0, 1).await;
 
-    let summary = sync_with(&remote, &db, session, 10, false, false)
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
         .await
         .expect("the resync");
     assert!(summary.resynced);
@@ -3401,7 +3395,7 @@ async fn a_resync_applies_the_held_head_and_only_to_a_higher_epoch() {
     land_head(&db, &ws, &asset).await;
 
     let (remote, session) = resync_mock(&ws, &asset, 1, 0).await;
-    let refused = sync_with(&remote, &db, session, 10, false, false).await;
+    let refused = sync_with(&remote, &db, session, Some(&ws), 10, false, false).await;
     assert!(
         matches!(
             refused,
@@ -3412,10 +3406,194 @@ async fn a_resync_applies_the_held_head_and_only_to_a_higher_epoch() {
     assert!(!syncstore::is_resyncing(&db).await.expect("reads"));
 
     let (remote, session) = resync_mock(&ws, &asset, 1, 1).await;
-    let summary = sync_with(&remote, &db, session, 10, false, false)
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
         .await
         .expect("the resync");
     assert!(summary.resynced);
     assert!(summary.held.is_empty());
     assert_eq!(summary.applied, 1);
+}
+
+// ── What a sync lists ─────────────────────────────────────────────────────────
+
+/// A feed serving `entries` on its first page.
+async fn feed_of(entries: Vec<serde_json::Value>) -> (RemoteConfig, Session) {
+    remote_at(
+        &serve_mock(move |line| {
+            feed_answer(line, &entries).unwrap_or((404, "application/json", "{}".to_owned()))
+        })
+        .await,
+    )
+}
+
+/// The reason kept for each asset that is not listed.
+async fn not_listed(
+    db: &crate::db::LocalDb,
+) -> Vec<(String, crate::syncverify::HoldState, String)> {
+    syncstore::unverified(db)
+        .await
+        .expect("reads")
+        .into_iter()
+        .map(|held| (held.asset, held.state, held.reason))
+        .collect()
+}
+
+/// W1: a record another account signed, offered as one of this album's, is kept and not listed.
+/// So is one served under another asset's id. The honest entry beside them is listed.
+#[tokio::test]
+async fn a_sync_lists_only_what_verifies() {
+    use crate::syncverify::HoldState;
+
+    let scratch = Scratch::new();
+    let (ws, asset) = trash_library(&scratch);
+    let elsewhere = Scratch::new();
+    let (stranger, foreign) = trash_library(&elsewhere);
+    let album = ws.default_album_id().to_string();
+    let mut forged = listed(&stranger, &foreign, 0);
+    forged["album_id"] = album.into();
+    forged["sync_seq"] = 2.into();
+    let borrowed_id = Uuid::now_v7();
+    let mut borrowed = listed(&ws, &asset, 0);
+    borrowed["asset_id"] = borrowed_id.to_string().into();
+    borrowed["sync_seq"] = 3.into();
+    let (remote, session) = feed_of(vec![listed(&ws, &asset, 0), forged, borrowed]).await;
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
+        .await
+        .expect("the sync");
+
+    assert_eq!(summary.applied, 1, "{summary:?}");
+    assert_eq!(summary.unverified.len(), 2, "{summary:?}");
+    let rows = syncstore::list_assets(&db, true).await.expect("rows");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].asset_id, asset.to_string().into_bytes());
+    let mut expected = vec![
+        (
+            foreign.to_string(),
+            HoldState::Quarantined,
+            "rejected".to_owned(),
+        ),
+        (
+            borrowed_id.to_string(),
+            HoldState::Quarantined,
+            "wrong_asset".to_owned(),
+        ),
+    ];
+    expected.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(not_listed(&db).await, expected);
+}
+
+/// An asset listed as verified stays as it was when a later entry for it does not verify, and the
+/// entry that does verify takes the place of the one held.
+#[tokio::test]
+async fn an_entry_that_does_not_verify_replaces_nothing() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    ws.soft_delete(&asset, 30).expect("deleted");
+
+    // The create served as a delete: the feed says what the signed record does not.
+    let mut lie = listed(&ws, &asset, 0);
+    lie["change"] = "deleted".into();
+    lie["sync_seq"] = 2.into();
+    let (remote, session) = feed_of(vec![lie]).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+        .await
+        .expect("the sync");
+    assert_eq!(summary.applied, 0, "{summary:?}");
+    assert_eq!(not_listed(&db).await[0].2, "wrong_change");
+    let rows = syncstore::list_assets(&db, false).await.expect("rows");
+    assert_eq!(rows.len(), 1, "what verified before stands");
+    assert_eq!(rows[0].sync_seq, 1);
+
+    let mut delete = listed(&ws, &asset, 1);
+    delete["change"] = "deleted".into();
+    delete["sync_seq"] = 3.into();
+    let (remote, session) = feed_of(vec![delete]).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, true)
+        .await
+        .expect("the sync");
+    assert_eq!(summary.applied, 1, "{summary:?}");
+    assert!(not_listed(&db).await.is_empty());
+    let rows = syncstore::list_assets(&db, true).await.expect("rows");
+    assert!(rows[0].tombstoned, "{rows:?}");
+}
+
+/// What a sync kept without a library is judged by the next one that has it, though the feed
+/// serves nothing new, and the position held for it is not lost in between.
+#[tokio::test]
+async fn an_unverified_store_is_judged_when_the_library_opens() {
+    use crate::syncverify::HoldState;
+
+    let scratch = Scratch::new();
+    let (ws, asset) = trash_library(&scratch);
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    let (remote, session) = feed_of(vec![listed(&ws, &asset, 0)]).await;
+    let summary = sync_with(&remote, &db, session, None, 10, false, false)
+        .await
+        .expect("the sync");
+    assert_eq!(summary.applied, 0);
+    assert!(
+        syncstore::list_assets(&db, true)
+            .await
+            .expect("rows")
+            .is_empty()
+    );
+    assert_eq!(
+        not_listed(&db).await,
+        [(
+            asset.to_string(),
+            HoldState::Pending,
+            "library_not_open".to_owned()
+        )]
+    );
+    let state = syncstore::load_sync_state(&db, &remote.protocol_version)
+        .await
+        .expect("the state");
+    let album = ws.default_album_id().to_string().into_bytes();
+    assert_eq!(state.high_water(&album), Some(1));
+
+    let (remote, session) = feed_of(Vec::new()).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
+        .await
+        .expect("the second sync");
+    assert!(summary.unverified.is_empty(), "{summary:?}");
+    assert_eq!(
+        syncstore::list_assets(&db, true).await.expect("rows").len(),
+        1
+    );
+}
+
+/// An asset an older build listed, which the server serves from before the head this device took:
+/// no sync can verify it, so once the resync is over it says that the server is behind.
+#[tokio::test]
+async fn an_upgraded_asset_the_server_is_behind_on_says_so() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    ws.set_caption(&asset, "one").expect("edited");
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    // What the upgrade from version 2 leaves.
+    db.call(|conn| {
+        conn.execute_batch(
+            "UPDATE synced_assets SET verified = 0, sync_seq = 0; \
+             UPDATE sync_cursor SET cursor = x'', resyncing = 1;",
+        )
+    })
+    .await
+    .expect("writes");
+    assert_eq!(not_listed(&db).await[0].2, "never_verified");
+
+    let (remote, session) = feed_of(vec![listed(&ws, &asset, 0)]).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
+        .await
+        .expect("the sync");
+
+    assert_eq!(summary.held, [asset.to_string()]);
+    assert_eq!(not_listed(&db).await[0].2, "server_behind");
+    let advice = syncstore::unverified_advice(&summary.unverified);
+    assert_eq!(advice.len(), 1);
+    assert!(advice[0].contains("capsule sync reannounce"), "{advice:?}");
 }

@@ -27,11 +27,11 @@ use std::path::Path;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::encryption::{
-    NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, seal_file_key,
+    NONCE_PREFIX_LEN, StreamId, encrypt_asset_vec_with_prefix, seal_file_key,
 };
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::Amk;
-use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
 use capsule_core::sharing::{
     LINK_SECRET_LEN, OPAQUE_ID_LEN, ScopeMaterial, SharedAsset, WrappedScope, encapsulate_scope,
@@ -143,14 +143,25 @@ fn album_fixture(
     let derived_id = Uuid::from_u128(0x00D3_D3D3_D3D3_D3D3_D3D3_D3D3_D3D3_D3D3);
     let derived_prefix = [0x0Du8; NONCE_PREFIX_LEN];
     let derived_key = amk.derive_file_key(&derived_id, &derived_prefix);
-    let (_, derived_ct) = encrypt_asset_vec_with_prefix(&derived_key, derived_prefix, plaintext);
+    let (_, derived_ct) = encrypt_asset_vec_with_prefix(
+        &derived_key,
+        StreamId {
+            key_epoch: amk_version,
+            nonce_prefix: derived_prefix,
+        },
+        plaintext,
+    );
 
     let wrapped_id = Uuid::from_u128(0x00F7_F7F7_F7F7_F7F7_F7F7_F7F7_F7F7_F7F7);
     let wrapped_prefix = [0x0Fu8; NONCE_PREFIX_LEN];
     let guest_key = [0x6Bu8; 32];
     let wrapped_key = seal_file_key(&amk, &wrapped_id, &guest_key);
     let foreign_wrapped = seal_file_key(&Amk::from_bytes([0x99u8; 32]), &wrapped_id, &guest_key);
-    let (_, wrapped_ct) = encrypt_asset_vec_with_prefix(&guest_key, wrapped_prefix, plaintext);
+    let (_, wrapped_ct) = encrypt_asset_vec_with_prefix(
+        &guest_key,
+        StreamId::without_epoch(wrapped_prefix),
+        plaintext,
+    );
 
     let material = ScopeMaterial::Album {
         album_id,
@@ -218,13 +229,9 @@ pub(crate) fn run(root: &Path, out_rel: &str) -> Result<()> {
     let file_key = [0x42u8; 32];
     let nonce_prefix = [0x07u8; NONCE_PREFIX_LEN];
 
-    // Small (fast) Argon2id params keep the fixture generation and the bun unwrap quick; the cost
-    // is self-describing in the wrapped material, so the recipient uses these same params.
-    let argon = Argon2Params {
-        mem_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-    };
+    // The cheapest cost a shipping build accepts, since the browser opens this with one. It is
+    // self-describing in the wrapped material, so the recipient uses these same params.
+    let argon = DeviceTier::LowRam.params();
 
     // An asset-scoped grant: the per-file key travels in the scope material directly.
     let material = ScopeMaterial::Asset { file_id, file_key };
@@ -242,7 +249,8 @@ pub(crate) fn run(root: &Path, out_rel: &str) -> Result<()> {
     const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
     let mut plaintext: Vec<u8> = PNG_SIGNATURE.to_vec();
     plaintext.extend((0..5000u32).map(|i| (i % 251) as u8));
-    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&file_key, nonce_prefix, &plaintext);
+    let (_, ciphertext) =
+        encrypt_asset_vec_with_prefix(&file_key, StreamId::without_epoch(nonce_prefix), &plaintext);
     let album = album_fixture(&fragment, &opaque_id, argon, &plaintext)?;
     let asset = || {
         (

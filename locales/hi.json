@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "इस आइटम के लिए यह एन्क्रिप्शन मान पहले ही इस्तेमाल हो चुका है, इसलिए फ़ाइल स्वीकार नहीं की गई। इसे फिर से एन्क्रिप्ट करना होगा।",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "अपलोड सिंक से बाहर हो गया और फिर से संरेखित हो रहा है।",
     "origin": "machine",
@@ -10619,15 +10624,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "सर्वर का स्टोरेज भर गया है। जगह ख़ाली होने पर अपलोड फिर से शुरू होगा।",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "सर्वर को स्टोरेज समस्या आई। कृपया फिर से प्रयास करें।",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "सर्वर का स्टोरेज भर गया है। जगह ख़ाली होने पर अपलोड फिर से शुरू होगा।",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "सर्वर को स्टोरेज समस्या आई। कृपया फिर से प्रयास करें।",
