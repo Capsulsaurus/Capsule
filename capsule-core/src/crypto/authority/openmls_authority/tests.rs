@@ -149,9 +149,34 @@ fn ciphersuite_is_pinned_xwing_0x004d() {
     assert_eq!(PINNED_CIPHERSUITE_ID, 0x004D);
 }
 
-/// A key package's leaf advertises exactly the pinned suite, never OpenMLS's defaults: the X-Wing
-/// suite is in those defaults only under an OpenMLS feature Capsule does not enable, so a leaf
-/// built without [`pinned_capabilities`] could not join an X-Wing group.
+/// The suite keeps its codepoint while its key derivation is a matter of the draft in force, so the
+/// codepoint alone does not say that two builds agree. This is `DeriveKeyPair` of
+/// draft-ietf-hpke-pq for MLKEM768-X25519 (KEM id `0x647a`), written out here and expanded by
+/// Capsule's own X-Wing. It fails if anything in the graph turns on OpenMLS's
+/// `legacy-pq-key-derivation`, which derives other keys under the same codepoint.
+#[test]
+fn hpke_keys_are_derived_as_the_hpke_pq_draft_says() {
+    use openmls_traits::crypto::OpenMlsCrypto as _;
+    use shake::{ExtendableOutput as _, Shake256, Update as _, XofReader as _};
+
+    let ikm = [0x42; 32];
+    let mut xof = Shake256::default();
+    xof.update(&ikm);
+    xof.update(b"HPKE-v1KEM\x64\x7a\x00\x0dDeriveKeyPair\x00\x20");
+    let mut seed = [0; 32];
+    xof.finalize_xof().read(&mut seed);
+
+    let derived = CapsuleMlsProvider::new()
+        .unwrap()
+        .crypto()
+        .derive_hpke_keypair(PINNED_CIPHERSUITE.hpke_config(), &ikm)
+        .unwrap();
+    let expected = crate::crypto::keys::kem::DekKeypair::from_seed(&seed);
+    assert_eq!(derived.public, expected.public_bytes());
+}
+
+/// A key package's leaf advertises exactly what [`pinned_capabilities`] lists: OpenMLS widens
+/// capabilities nobody set to whatever the leaf uses, and would then not refuse a wrong leaf.
 #[test]
 fn key_package_leaf_advertises_only_the_pinned_suite() {
     let key_package = Device::new(0xB1, 0xB2, 3).identity().key_package().unwrap();
@@ -163,6 +188,10 @@ fn key_package_leaf_advertises_only_the_pinned_suite() {
         .map(openmls_traits::types::VerifiableCiphersuite::value)
         .collect();
     assert_eq!(advertised, vec![PINNED_CIPHERSUITE_ID]);
+    assert_eq!(
+        key_package.leaf_node().capabilities().credentials(),
+        [CredentialType::Basic]
+    );
     assert_eq!(key_package.ciphersuite(), PINNED_CIPHERSUITE);
 }
 
@@ -549,7 +578,7 @@ fn replaying_a_commit_is_rejected_and_state_is_unchanged() {
 }
 
 /// **A message echoed back to its own sender.** The delivery service fans a member's own message
-/// out to it. Under openmls 0.9 that is no longer a decrypt error: `process_message` returns
+/// out to it. From openmls 0.9 that is no longer a decrypt error: `process_message` returns
 /// `Ok(OwnPrivateMessage)`, since every Capsule group uses OpenMLS's default pure-ciphertext wire
 /// format. Each receive path (commit, key delivery, upgrade intent) turns it into a typed
 /// `UnexpectedMessage`, and the member's state is
