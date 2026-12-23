@@ -33,20 +33,20 @@ kotlin {
 dependencies {
     // uniffi Kotlin bindings need JNA at runtime. The plain jar carries the host jnidispatch the
     // JVM unit test needs; on-device instrumented tests use the @aar (per-ABI Android natives).
-    implementation("net.java.dev.jna:jna:5.19.1")
+    implementation(libs.jna)
     // The `capsule_sdk` namespace exports `async fn` flows (FfiSession, FfiCapsuleClient), which
     // uniffi lowers to Kotlin `suspend fun`s over kotlinx.coroutines — the generated source does
     // not compile without it, even though the harness itself calls only synchronous verbs.
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.bouncycastle.bcprov)
 
-    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testImplementation(libs.junit.jupiter)
     // Gradle 9 no longer puts a JUnit Platform launcher on the test runtime classpath itself.
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
+    testRuntimeOnly(libs.junit.platform.launcher)
 
-    androidTestImplementation("net.java.dev.jna:jna:5.19.1@aar")
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation(variantOf(libs.jna) { artifactType("aar") })
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
 
 // JVM unit tests load the host libcapsule_sdk dylib/so through JNA.

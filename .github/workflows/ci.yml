@@ -343,6 +343,29 @@ jobs:
       - name: Check advisories, bans and sources
         run: mise run deny-check
 
+  # The same question for the dependencies cargo-deny does not read, and unfiltered for the same
+  # reason: an advisory is published against a lockfile nobody edited.
+  dependency-advisories:
+    name: Web, docs, Gradle and Swift (dependency advisories)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.3" # as in `web` and `docs`
+      # Built from the commit mise.toml pins; the action caches the binary.
+      - name: Set up mise (task runner + dependable)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: "cargo:https://github.com/getkono/dependable"
+      - name: Check advisories
+        run: mise run audit-deps
+
   rust-test:
     name: Rust (tests)
     needs: changes
@@ -1041,7 +1064,7 @@ jobs:
     if: always()
     # TODO(track:deferred): re-add `kotlin` and `swift` here when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
-    needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
+    needs: [changes, commit-lint, rust, rust-advisories, dependency-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded

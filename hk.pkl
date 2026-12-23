@@ -59,6 +59,9 @@ hooks {
       ["test-layout-check"]   { glob = List("**/*.rs"); check = "mise run test-layout-check" }
       ["license-check"]       { glob = List("**/Cargo.toml", "Cargo.lock", "deny.toml"); check = "mise run license-check" }
 
+      // Network. CI runs it on every change; here only when a dependency changed.
+      ["audit-deps"]          { glob = List("**/package.json", "**/bun.lock", "gradle/libs.versions.toml", "**/*.gradle.kts", "**/Package.swift", "**/Package.resolved", "capsule-swift/Project.swift", "mise-tasks/audit-deps"); check = "mise run audit-deps" }
+
       ["format-check-web"]    { glob = "capsule-web/**/*.{ts,tsx,js,jsx,json,jsonc,css,md}"; check = "mise run format-check-web" }
       ["lint-check-web"]      { glob = "capsule-web/**/*.{ts,tsx,js,jsx,json,jsonc,css,md}"; check = "mise run lint-check-web" }
       ["test-web"]            { glob = "capsule-web/**/*.{ts,tsx,js,jsx}"; check = "mise run test-web" }

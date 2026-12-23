@@ -30,6 +30,11 @@ hk = "2.14.0"
 # the RustSec advisories, bans and sources online, as `deny-check` (CI only: the
 # advisories check fetches the RustSec database, so it stays out of `check-rust`).
 "cargo:cargo-deny" = "0.22.0"
+# dependable looks the web, docs, Gradle and Swift dependencies up in OSV (`audit-deps`, CI and the
+# pre-push hook). Pinned to a commit: 0.1.3, its last release, reads neither a Gradle version
+# catalog nor a Package.resolved. Published by the maintainer of this repository, so it admits no
+# new party, which osv-scanner would. Move to a release once one carries those readers.
+"cargo:https://github.com/getkono/dependable" = { version = "rev:22ff17d0e0985683792e8bd401021512b0445453", crate = "dependable", locked = true }
 # The testing plan's slow tiers: `mise run fuzz` drives cargo-fuzz over `capsule-core/fuzz`, and
 # `mise run mutants` drives cargo-mutants over the CRDT, transfer and provenance code. CI runs
 # both from `.github/workflows/scheduled-tests.yml`, installing these same versions.

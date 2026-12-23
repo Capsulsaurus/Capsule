@@ -71,6 +71,31 @@ fn every_cargo_call_in_the_repository_is_locked() {
     assert!(output.status.success(), "{}", stderr(&output));
 }
 
+/// Writes `script` as the command `name` in `dir`.
+fn executable(dir: &Path, name: &str, script: &str) {
+    let path = dir.join(name);
+    fs::write(&path, script).expect("the test sets this up");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("the test sets this up");
+}
+
+/// Runs `script` with the commands in `fakes` ahead of the real ones, and returns its exit code and
+/// what it said. The fakes find their answers in the same directory, as `$ANSWERS`.
+fn run_with_fakes(script: &Path, args: &[&str], fakes: &Path) -> (Option<i32>, String) {
+    let path = format!(
+        "{}:{}",
+        fakes.display(),
+        std::env::var("PATH").expect("the test sets this up")
+    );
+    let output = Command::new(script)
+        .args(args)
+        .current_dir(root())
+        .env("PATH", path)
+        .env("ANSWERS", fakes)
+        .output()
+        .expect("the test sets this up");
+    (output.status.code(), stderr(&output))
+}
+
 const SIGNATURES: &str = ".github/cla/signatures.md";
 
 /// A stand-in for `gh api` that answers from files named after the endpoint, and fails for one it
@@ -99,9 +124,7 @@ struct Github(tempfile::TempDir);
 impl Github {
     fn new(author: &str) -> Self {
         let github = Self(tempfile::tempdir().expect("the test sets this up"));
-        let gh = github.0.path().join("gh");
-        fs::write(&gh, FAKE_GH).expect("the test sets this up");
-        fs::set_permissions(&gh, fs::Permissions::from_mode(0o755)).expect("the test sets this up");
+        executable(github.0.path(), "gh", FAKE_GH);
         github.answer(
             "pulls/7",
             &serde_json::json!({
@@ -144,18 +167,11 @@ impl Github {
     }
 
     fn check(&self) -> (Option<i32>, String) {
-        let path = format!(
-            "{}:{}",
-            self.0.path().display(),
-            std::env::var("PATH").expect("the test sets this up")
-        );
-        let output = Command::new(root().join("scripts/cla-check.sh"))
-            .args(["o/r", "7"])
-            .env("PATH", path)
-            .env("ANSWERS", self.0.path())
-            .output()
-            .expect("the test sets this up");
-        (output.status.code(), stderr(&output))
+        run_with_fakes(
+            &root().join("scripts/cla-check.sh"),
+            &["o/r", "7"],
+            self.0.path(),
+        )
     }
 }
 
@@ -297,4 +313,126 @@ fn an_unanswered_question_is_never_a_pass() {
     github.answer("commits", &serde_json::json!([{"sha": "gone"}]));
     github.write(&format!("contents/{SIGNATURES}"), LINE);
     assert_eq!(github.check().0, Some(2));
+}
+
+/// A stand-in for `dependable check`, which reports what the test wrote for the ecosystem, and for
+/// a Gradle scan the registry, it was asked about.
+const FAKE_DEPENDABLE: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --ecosystem) name=$2; shift ;;
+        --config) config=$2; shift ;;
+    esac
+    shift
+done
+if [ "$name" = jvm ]; then
+    if grep -q dl.google.com "$config"; then name=google; else name=central; fi
+fi
+cat "$ANSWERS/$name.json"
+exit "$(cat "$ANSWERS/$name.status" 2>/dev/null || echo 0)"
+"#;
+
+/// A stand-in for `bun audit`, which finds nothing unless the test says it does.
+const FAKE_BUN: &str = "#!/usr/bin/env bash\n[ ! -e \"$ANSWERS/bun.fails\" ]\n";
+
+/// The advisory services as `mise-tasks/audit-deps` sees them: everything answered, nothing found.
+struct Advisories(tempfile::TempDir);
+
+impl Advisories {
+    fn new() -> Self {
+        let services = Self(tempfile::tempdir().expect("the test sets this up"));
+        executable(services.0.path(), "dependable", FAKE_DEPENDABLE);
+        executable(services.0.path(), "bun", FAKE_BUN);
+        services.report("npm", 0, &[("react", "OK", &[])]);
+        // Each repository knows the library the other does not.
+        services.report(
+            "central",
+            0,
+            &[("koin", "OK", &[]), ("androidx", "ERROR", &[])],
+        );
+        services.report(
+            "google",
+            0,
+            &[("koin", "ERROR", &[]), ("androidx", "OK", &[])],
+        );
+        services
+    }
+
+    /// What a scan prints, one `(package, status, advisories)` for each dependency, and its exit code.
+    fn report(&self, scan: &str, status: i32, results: &[(&str, &str, &[&str])]) {
+        let results: Vec<_> = results
+            .iter()
+            .map(|(name, status, advisories)| {
+                let advisories: Vec<_> = advisories
+                    .iter()
+                    .map(|id| serde_json::json!({"id": id}))
+                    .collect();
+                serde_json::json!({
+                    "name": name, "current": "1.0.0", "status": status,
+                    "vulnerabilities": advisories,
+                })
+            })
+            .collect();
+        let report = serde_json::json!({"summary": {"manifests": 1}, "results": results});
+        fs::write(
+            self.0.path().join(format!("{scan}.json")),
+            report.to_string(),
+        )
+        .expect("the test sets this up");
+        fs::write(
+            self.0.path().join(format!("{scan}.status")),
+            status.to_string(),
+        )
+        .expect("the test sets this up");
+    }
+
+    fn audit(&self) -> (Option<i32>, String) {
+        run_with_fakes(&root().join("mise-tasks/audit-deps"), &[], self.0.path())
+    }
+}
+
+#[test]
+fn an_audit_that_answers_everything_and_finds_nothing_passes() {
+    let (code, message) = Advisories::new().audit();
+    assert_eq!(code, Some(0), "{message}");
+}
+
+#[test]
+fn an_advisory_fails_the_audit_wherever_it_is_found() {
+    for scan in ["npm", "central", "google"] {
+        let services = Advisories::new();
+        services.report(scan, 1, &[("left-pad", "VULN", &["GHSA-xxxx"])]);
+        let (code, message) = services.audit();
+        assert_eq!(code, Some(1), "{scan}: {message}");
+        assert!(message.contains("left-pad 1.0.0: GHSA-xxxx"), "{message}");
+    }
+    let services = Advisories::new();
+    fs::write(services.0.path().join("bun.fails"), "").expect("the test sets this up");
+    assert_eq!(services.audit().0, Some(1));
+}
+
+#[test]
+fn an_audit_that_could_not_answer_fails() {
+    // The scan did not finish.
+    let services = Advisories::new();
+    services.report("npm", 2, &[("react", "OK", &[])]);
+    assert_eq!(services.audit().0, Some(2));
+
+    // It read no manifest.
+    let services = Advisories::new();
+    services.report("npm", 0, &[]);
+    assert_eq!(services.audit().0, Some(2));
+
+    // No registry knows a package.
+    let services = Advisories::new();
+    services.report("npm", 0, &[("react", "ERROR", &[])]);
+    assert_eq!(services.audit().0, Some(1));
+
+    // Neither Android repository does.
+    let services = Advisories::new();
+    services.report("google", 0, &[("androidx", "ERROR", &[])]);
+    let (code, message) = services.audit();
+    assert_eq!(code, Some(1));
+    assert!(message.contains("androidx 1.0.0"), "{message}");
 }
