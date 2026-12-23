@@ -55,7 +55,7 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
     let album = owner.workspace.default_album_id();
     let generated = owner.generated(server);
 
-    // The owner's library issues the link; the server learns its opaque id and Drop Key.
+    // The owner's library issues the link; the server learns its opaque id and never its Drop Key.
     let link = owner
         .workspace
         .create_link(LinkCaps::default(), None)
@@ -68,7 +68,6 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
             },
             ProvisionLinkRequest {
                 opaque_id: opaque_id.clone(),
-                drop_pubkey: BASE64.encode(&link.drop_pubkey),
                 crypto_suite_id: CRYPTO_SUITE_ID,
                 expires_at: rest::Nullable::Absent,
                 max_total_bytes: rest::Nullable::Absent,

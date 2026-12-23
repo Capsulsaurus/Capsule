@@ -1244,7 +1244,6 @@ async fn spent_link(drops: &dyn DropStore, record: &UploadSessionRecord) -> Stri
         .provision(UploadLinkRecord {
             opaque_id: opaque_id.clone(),
             owner_id: uploader(),
-            drop_pubkey: vec![1; 32],
             crypto_suite_id: 1,
             protocol_version: "2026-08-29".to_owned(),
             caps: LinkCaps {

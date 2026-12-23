@@ -52,7 +52,6 @@ async fn provision(fixture: &Fixture, bearer: &str, body: &Value, expect: Status
 fn link_body(id: &str, caps: Value) -> Value {
     let mut body = json!({
         "opaque_id": id,
-        "drop_pubkey": BASE64.encode([7_u8; 32]),
         "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
     });
     for (key, value) in caps.as_object().expect("caps is an object") {
@@ -510,7 +509,7 @@ async fn a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused()
 #[tokio::test]
 async fn a_held_opaque_id_cannot_be_reprovisioned_and_the_refusal_is_one_answer() {
     // #553: every guest a link reaches knows its opaque id. Were a re-provision a replace, any
-    // account could swap in its own drop key and take the guests' deposits, and the owner
+    // account could take the link over, and the guests' deposits with it, and the owner
     // could reset a spent link's totals.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
@@ -527,8 +526,7 @@ async fn a_held_opaque_id_cannot_be_reprovisioned_and_the_refusal_is_one_answer(
     .await;
     create_drop(&fixture, &id, &payload(b'g', 512), StatusCode::CREATED).await;
 
-    let mut takeover = link_body(&id, json!({}));
-    takeover["drop_pubkey"] = json!(BASE64.encode([0xEE_u8; 32]));
+    let takeover = link_body(&id, json!({}));
     let from_stranger = support::without_request_id(
         provision(&fixture, &stranger, &takeover, StatusCode::BAD_REQUEST).await,
     );
@@ -618,6 +616,57 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     .await;
     create_drop(&fixture, &spent, &bytes, StatusCode::CREATED).await;
 
+    // The same three behind a passphrase. No proof is presented, which must not matter: a dead
+    // link that asked for one would say it once lived (#1639).
+    let (verifier, proof) = gate();
+    let gated = |id: &str, caps: Value| {
+        let mut body = link_body(id, caps);
+        body["passphrase_verifier"] = json!(verifier);
+        body
+    };
+    let gated_expired = opaque(5);
+    provision(
+        &fixture,
+        &bearer,
+        &gated(
+            &gated_expired,
+            json!({ "expires_at": "1970-01-01T00:00:01Z" }),
+        ),
+        StatusCode::CREATED,
+    )
+    .await;
+    let gated_revoked = opaque(6);
+    provision(
+        &fixture,
+        &bearer,
+        &gated(&gated_revoked, json!({})),
+        StatusCode::CREATED,
+    )
+    .await;
+    fixture
+        .client
+        .delete(&format!("/v1/drops/links/{gated_revoked}"))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let gated_spent = opaque(7);
+    provision(
+        &fixture,
+        &bearer,
+        &gated(&gated_spent, json!({ "single_use": true })),
+        StatusCode::CREATED,
+    )
+    .await;
+    create_drop_with(
+        &fixture,
+        &gated_spent,
+        &bytes,
+        Some(&proof),
+        StatusCode::CREATED,
+    )
+    .await;
+
     fixture.clock.advance(SignedDuration::from_hours(1));
 
     let mut bodies = Vec::new();
@@ -626,6 +675,9 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
         expired,
         revoked,
         spent,
+        gated_expired,
+        gated_revoked,
+        gated_spent,
         "not-an-opaque-id".to_owned(),
     ] {
         bodies.push(support::without_request_id(
@@ -635,6 +687,26 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     for body in &bodies[1..] {
         assert_eq!(body, &bodies[0], "these must be byte-identical: {body}");
     }
+}
+
+#[tokio::test]
+async fn a_provision_that_carries_the_drop_key_is_refused() {
+    // The public half travels in the link's fragment only. A server that took it could be asked
+    // for it, and an owner's client that sent it would not find out (#1639).
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = opaque(8);
+    let mut body = link_body(&id, json!({}));
+    body["drop_pubkey"] = json!(BASE64.encode([7_u8; 32]));
+    let refused = fixture
+        .client
+        .post("/v1/drops/links")
+        .header("authorization", &bearer)
+        .json(&body)
+        .send()
+        .await;
+    assert!(refused.status().is_client_error(), "{}", refused.status());
+    create_drop(&fixture, &id, &payload(b'g', 64), StatusCode::NOT_FOUND).await;
 }
 
 #[tokio::test]

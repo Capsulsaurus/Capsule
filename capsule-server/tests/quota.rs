@@ -754,7 +754,6 @@ async fn a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspe
         .header("accept", "application/json")
         .json(&json!({
             "opaque_id": id,
-            "drop_pubkey": BASE64.encode([7_u8; 32]),
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
             // One slot: the refused drop must refund it, or the admitted one below has none.
             "max_file_count": 1,
@@ -809,7 +808,6 @@ async fn provision_link(fixture: &Fixture, bearer: &str, tag: u8, expect: Status
         .header("accept", "application/json")
         .json(&json!({
             "opaque_id": link_id(tag),
-            "drop_pubkey": BASE64.encode([7_u8; 32]),
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         }))
         .send()

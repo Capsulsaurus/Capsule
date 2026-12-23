@@ -53,9 +53,9 @@ In v1 a guest sends originals. Guest-made derivatives or metadata, reading back,
 
 :::rules[The link]{complete}
 
-C1 (planned #1639). The opaque id follows the rule for share links (:rule[design/share-links#S1]), and the drop key's public half travels only in the fragment. Today the owner's provisioning request also carries it.
+C1. The opaque id follows the rule for share links (:rule[design/share-links#S1]), and the drop key's public half travels only in the fragment.
 
-C2 (planned #1639). An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one. Today a passphrase link that is no longer live answers `403`.
+C2. An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one. Liveness is decided before the passphrase, so a dead link never asks for one.
 
 C3. Caps on expiry, total bytes, file count, file size and single use are enforced when a drop session is created, and decided and reserved in one store operation, so two guests cannot both take the last slot. A drop that is refused, fails or expires gives back what it reserved, also when the server was down as it expired.
 
@@ -103,7 +103,7 @@ The client mints a drop key and seals its private half under the master key ([](
 
 :::rules[Provision]{complete}
 
-P1 (planned #1639). The server never receives the drop key's public half from the owner.
+P1. The server never receives the drop key's public half from the owner.
 
 :::
 
@@ -181,7 +181,7 @@ Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead
 
 ## Validation
 
-Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
+Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_provision_that_carries_the_drop_key_is_refused`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
 
 No test presents the browser's proof to the server, which is how #1371 went unnoticed. `capsule-e2e/tests/case_13_web_drop_adopt.rs` is not run in full ([#409](https://github.com/Capsulsaurus/Capsule/issues/409)).
 

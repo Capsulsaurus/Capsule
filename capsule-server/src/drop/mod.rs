@@ -38,9 +38,8 @@
 //!
 //! The id comes from the owner's client, and every guest the URL reaches knows it. So
 //! provisioning under an id already held is refused ([`LinkProvisionOutcome::Conflict`])
-//! rather than replacing the link: a replace would let any account holding the URL swap in its own
-//! `drop_pubkey` and take the guests' deposits, or reset the running totals past a spent cap
-//! (#553). The refusal is one answer whoever holds the id.
+//! rather than replacing the link: a replace would let any account holding the URL take the link
+//! over and the guests' deposits with it, or reset the running totals past a spent cap (#553). The refusal is one answer whoever holds the id.
 //!
 //! # Rate limiting is absent, and named
 //!
@@ -101,11 +100,6 @@ pub struct UploadLinkRecord {
     /// The provisioning account — the one quota is charged to (invariant 29) and the one whose
     /// inbox a drop lands in.
     pub owner_id: UserId,
-    /// The Drop Key's public half, as the guest's client encapsulates to it.
-    ///
-    /// Held so a guest fetching the link can seal without the fragment carrying it. Opaque
-    /// here: the server never decapsulates and holds no private half.
-    pub drop_pubkey: Vec<u8>,
     /// The suite a drop must be sealed under, pinning `kem_ct`'s length (invariant 30).
     pub crypto_suite_id: u16,
     /// The protocol date the link is pinned to, which fixes the `content_type` enum
@@ -251,7 +245,7 @@ pub trait DropStore: std::fmt::Debug + Send + Sync {
     ///
     /// The check and the write are one operation, for the reason [`DropStore::charge`]'s are:
     /// a look-up-then-write lets a concurrent provision land between the two, and the later
-    /// write would replace the link — its owner, its `drop_pubkey` and its running totals —
+    /// write would replace the link — its owner and its running totals —
     /// which is the overwrite this refuses (#553).
     fn provision(&self, record: UploadLinkRecord) -> StoreFuture<'_, LinkProvisionOutcome>;
 

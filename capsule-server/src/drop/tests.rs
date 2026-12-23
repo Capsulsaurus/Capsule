@@ -35,7 +35,6 @@ fn link(opaque_id: &str, caps: LinkCaps) -> UploadLinkRecord {
     UploadLinkRecord {
         opaque_id: opaque_id.to_owned(),
         owner_id: owner(),
-        drop_pubkey: vec![1; 32],
         crypto_suite_id: 1,
         protocol_version: "2026-01-01".to_owned(),
         caps,

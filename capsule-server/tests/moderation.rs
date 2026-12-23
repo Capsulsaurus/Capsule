@@ -289,7 +289,6 @@ async fn a_suspended_account_provisions_no_drop_link() {
         "/v1/drops/links",
         serde_json::json!({
             "opaque_id": "abcdef0123456789abcdef0123450002",
-            "drop_pubkey": base64::engine::general_purpose::STANDARD.encode([7_u8; 32]),
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         }),
     )

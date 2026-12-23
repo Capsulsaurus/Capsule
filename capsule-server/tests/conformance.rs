@@ -5642,7 +5642,6 @@ async fn drops_block(
         .header("authorization", bearer)
         .json(&serde_json::json!({
             "opaque_id": "too-short",
-            "drop_pubkey": "AAAA",
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         }))
         .send()
@@ -5657,7 +5656,6 @@ async fn drops_block(
         .header("accept", "application/json")
         .json(&serde_json::json!({
             "opaque_id": drop_link,
-            "drop_pubkey": "AAAA",
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
             "max_file_size": 4096,
             "max_file_count": 2,
@@ -5971,7 +5969,6 @@ async fn drops_block(
         .header("authorization", bearer)
         .json(&serde_json::json!({
             "opaque_id": unbounded,
-            "drop_pubkey": "AAAA",
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         }))
         .send()
@@ -6069,7 +6066,6 @@ async fn drops_block(
         .header("authorization", bearer)
         .json(&serde_json::json!({
             "opaque_id": drop_link,
-            "drop_pubkey": "AAAA",
             "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         }))
         .send()

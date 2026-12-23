@@ -80,7 +80,6 @@ fn link(case: &str, n: u8, owner: &UserId, caps: LinkCaps) -> UploadLinkRecord {
     UploadLinkRecord {
         opaque_id: opaque(case, n),
         owner_id: owner.clone(),
-        drop_pubkey: vec![7; 32],
         crypto_suite_id: 1,
         protocol_version: "2026-06-01".to_owned(),
         caps,
@@ -228,7 +227,6 @@ pub async fn provisioning_a_held_id_is_refused_and_the_link_is_unchanged(h: &dyn
     let charged = resolve(h, &first.opaque_id).await.expect("provisioned");
 
     let mut second = link(case, 1, &user(case, "mallory"), LinkCaps::default());
-    second.drop_pubkey = vec![9; 32];
     second.crypto_suite_id = 2;
     "2026-09-01".clone_into(&mut second.protocol_version);
     second.passphrase_verifier = Some(b"$argon2id$v=19$other".to_vec());

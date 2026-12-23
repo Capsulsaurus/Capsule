@@ -40693,10 +40693,6 @@
             "type": "string",
             "description": "The 128-bit opaque id, 32 lowercase hex characters, from the client's CSPRNG."
           },
-          "drop_pubkey": {
-            "type": "string",
-            "description": "The Drop Key's public half, base64. Opaque here — the server never decapsulates."
-          },
           "crypto_suite_id": {
             "type": "integer",
             "maximum": 65535.0,
@@ -40755,7 +40751,6 @@
         "type": "object",
         "required": [
           "opaque_id",
-          "drop_pubkey",
           "crypto_suite_id"
         ],
         "description": "A link the owner is provisioning."

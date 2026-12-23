@@ -83,8 +83,6 @@ pub struct DropsTag;
 pub struct ProvisionLinkRequest {
     /// The 128-bit opaque id, 32 lowercase hex characters, from the client's CSPRNG.
     pub opaque_id: String,
-    /// The Drop Key's public half, base64. Opaque here — the server never decapsulates.
-    pub drop_pubkey: String,
     /// The suite a drop must be sealed under.
     pub crypto_suite_id: u16,
     /// When the link stops accepting drops, RFC 3339.
@@ -740,12 +738,6 @@ pub async fn provision_link(
             "opaque_id must be 32 lowercase hex characters",
         ));
     }
-    let drop_pubkey = BASE64
-        .decode(&request.drop_pubkey)
-        .map_err(|_| LinkRejection::malformed("drop_pubkey is not base64"))?;
-    if drop_pubkey.is_empty() {
-        return Err(LinkRejection::malformed("drop_pubkey is empty"));
-    }
     let passphrase_verifier = match &request.passphrase_verifier {
         None => None,
         Some(raw) => Some(
@@ -771,7 +763,6 @@ pub async fn provision_link(
         .provision(UploadLinkRecord {
             opaque_id: request.opaque_id.clone(),
             owner_id: owner.clone(),
-            drop_pubkey,
             crypto_suite_id: request.crypto_suite_id,
             protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
             caps: LinkCaps {
@@ -964,12 +955,7 @@ pub async fn create_drop(
         return Err(DropRejection::malformed("content_type is required"));
     }
 
-    // The abuse gate, **before** the cap is reserved. A wrong passphrase that spent a cap on its
-    // way to being refused would let a guesser burn the link down — which is the one thing the
-    // passphrase exists to stop. That costs a second lookup of a record `charge` also reads, and
-    // the duplication is not a race: a verifier is fixed at provision, and a link that is revoked
-    // between the two reads still fails `charge`.
-    if let Some(link) = drops
+    let link = drops
         .drops()
         .resolve(&path.opaque_id)
         .await
@@ -977,8 +963,16 @@ pub async fn create_drop(
             tracing::error!(%error, "the drop store could not resolve a link");
             DropRejection::unavailable()
         })?
-        && let Some(verifier) = link.passphrase_verifier.as_deref()
-    {
+        // Before the passphrase: a dead link that asked for one would say it once lived (#1639).
+        .filter(|link| link.is_live_at(drops.clock().now()))
+        .ok_or(DropRejection::NotFound)?;
+
+    // The abuse gate, **before** the cap is reserved. A wrong passphrase that spent a cap on its
+    // way to being refused would let a guesser burn the link down — which is the one thing the
+    // passphrase exists to stop. That costs a second lookup of a record `charge` also reads, and
+    // the duplication is not a race: a verifier is fixed at provision, and a link that is revoked
+    // between the two reads still fails `charge`.
+    if let Some(verifier) = link.passphrase_verifier.as_deref() {
         let presented = request
             .passphrase_proof
             .as_deref()

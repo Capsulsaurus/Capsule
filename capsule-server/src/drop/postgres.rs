@@ -60,7 +60,7 @@ const PORT: Port = Port {
 };
 
 /// The columns a link is read from, in one place so every `SELECT` agrees.
-const LINK_COLUMNS: &str = "opaque_id, owner_id, drop_pubkey, crypto_suite_id, \
+const LINK_COLUMNS: &str = "opaque_id, owner_id, crypto_suite_id, \
      protocol_version, expires_at, max_total_bytes, max_file_count, max_file_size, single_use, \
      passphrase_verifier, used_bytes, used_files, revoked_at";
 
@@ -136,7 +136,6 @@ fn link_from(row: &QueryResult, doing: &'static str) -> Result<UploadLinkRecord,
     let failed = PORT.failing(doing);
     let opaque_id: String = row.try_get("", "opaque_id").map_err(&failed)?;
     let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
-    let drop_pubkey: Vec<u8> = row.try_get("", "drop_pubkey").map_err(&failed)?;
     let crypto_suite_id: i32 = row.try_get("", "crypto_suite_id").map_err(&failed)?;
     let protocol_version: String = row.try_get("", "protocol_version").map_err(&failed)?;
     let expires_at: Option<i64> = row.try_get("", "expires_at").map_err(&failed)?;
@@ -152,7 +151,6 @@ fn link_from(row: &QueryResult, doing: &'static str) -> Result<UploadLinkRecord,
     Ok(UploadLinkRecord {
         opaque_id,
         owner_id: UserId::new(owner_id),
-        drop_pubkey,
         crypto_suite_id: u16::try_from(crypto_suite_id)
             .map_err(|_| PORT.undecodable(format!("{crypto_suite_id} is not a crypto suite id")))?,
         protocol_version,
@@ -208,13 +206,12 @@ impl DropStore for PostgresDrops {
                     DbBackend::Postgres,
                     format!(
                         "INSERT INTO drop_links ({LINK_COLUMNS}) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
                          ON CONFLICT (opaque_id) DO NOTHING"
                     ),
                     [
                         Value::from(record.opaque_id.clone()),
                         Value::from(record.owner_id.as_str().to_owned()),
-                        Value::from(record.drop_pubkey),
                         Value::from(i32::from(record.crypto_suite_id)),
                         Value::from(record.protocol_version),
                         optional_micros(record.caps.expires_at),
