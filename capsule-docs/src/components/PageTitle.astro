@@ -29,6 +29,21 @@ const badge = titleBadge(entryStatus(entry));
 const notice = maturityNotice(entry.data.maturity);
 const rules = ruleStatus(entry.body ?? '');
 const pin = audit && 'commit' in audit ? audit : undefined;
+/** @param {NonNullable<typeof pin>} at */
+const pinLead = (at) =>
+    ({ audited: 'Audited', outdated: 'Last audited', review: 'Read' })[
+        at.status
+    ] +
+    (('splitFrom' in at && ` as part of ${at.splitFrom},`) || '') +
+    ' as of';
+/** @param {NonNullable<typeof pin>} at */
+const pinTail = (at) => {
+    if ('review' in at) return `, and not approved yet: ${at.review}`;
+    if ('splitFrom' in at) return '; split into its own page since.';
+    return at.status === 'outdated'
+        ? '; the page, or a rule it relies on, has changed since.'
+        : '.';
+};
 ---
 
 {
@@ -44,10 +59,10 @@ const pin = audit && 'commit' in audit ? audit : undefined;
 {
   pin && (
     <p class="audit-pin not-content">
-      {pin.status === 'audited' ? 'Audited' : 'Last audited'} as of{' '}
-      <a href={commitUrl(pin.commit)}><code>{pin.commit.slice(0, 12)}</code></a> on{' '}
-      <time datetime={pin.date}>{pin.date}</time>
-      {pin.status === 'outdated' ? '; the page has changed since.' : '.'}
+      {pinLead(pin)}{' '}
+      <a href={commitUrl(pin.commit)}><code>{pin.commit.slice(0, 12)}</code></a>
+      {'date' in pin && <> on <time datetime={pin.date}>{pin.date}</time></>}
+      {pinTail(pin)}
     </p>
   )
 }

@@ -83,8 +83,9 @@ without the stamp. Nobody writes the word "audited". The site compares the diges
 now:
 
 - they match: audited as of that commit;
-- they differ: last audited as of that commit, changed since;
-- no stamp: unaudited.
+- they differ: it was audited at that commit and requires re-audit;
+- the reader left something open: it requires review, and says what;
+- no stamp: unaudited, which means nobody has read it.
 
 Any edit after an audit therefore shows at once. There is no flag to flip, so none can be forgotten. The
 stamping tool refuses a page that differs from the committed copy, and where the commit is in local

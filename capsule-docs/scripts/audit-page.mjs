@@ -9,8 +9,11 @@
 // page is checked before any is written, so a refusal leaves all of them as
 // they were.
 //
-// Usage: bun run audit-page <page.md>...   (from capsule-docs/)
-//        mise run audit-docs -- <page.md>... (from the repository root)
+// `--review "<what is open>"` records that the pages were read and are not
+// approved yet: they compute to `review` until a later stamp without it.
+//
+// Usage: bun run audit-page [--review "<why>"] <page.md>...   (from capsule-docs/)
+//        mise run audit-docs -- [--review "<why>"] <page.md>... (from the root)
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
@@ -78,10 +81,12 @@ function basisAt(io, tracked) {
  *
  * @param {string[]} files Paths relative to the working directory.
  * @param {Io} [io]
+ * @param {string} [review] Why approval is withheld, when it is.
  * @returns {{ file: string, commit: string, date: string, digest: string, previous: string }[]}
  */
-export function auditPages(files, io = REAL_IO) {
-    if (files.length === 0) throw new Error('usage: audit-page <page.md>...');
+export function auditPages(files, io = REAL_IO, review = undefined) {
+    if (files.length === 0)
+        throw new Error('usage: audit-page [--review "<why>"] <page.md>...');
     const commit = io.git(['rev-parse', 'HEAD']).trim();
     const root = io.git(['rev-parse', '--show-toplevel']).trim();
     const date = io.now().toISOString().slice(0, 10);
@@ -135,6 +140,7 @@ export function auditPages(files, io = REAL_IO) {
                 commit,
                 date,
                 basis: basisAt(io, tracked),
+                review,
             });
         } catch (error) {
             problems.push(
@@ -160,6 +166,7 @@ export function auditPages(files, io = REAL_IO) {
             date,
             digest: auditDigest(source),
             previous,
+            ...(review ? { review } : {}),
         };
         io.log(JSON.stringify({ event: 'audit.stamped', ...record }));
         return record;
@@ -171,7 +178,13 @@ if (
     resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
     try {
-        auditPages(process.argv.slice(2));
+        const args = process.argv.slice(2);
+        const withheld = args[0] === '--review';
+        auditPages(
+            args.slice(withheld ? 2 : 0),
+            REAL_IO,
+            withheld ? (args[1] ?? '') : undefined,
+        );
     } catch (error) {
         process.stderr.write(
             `${error instanceof Error ? error.message : error}\n`,

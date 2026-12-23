@@ -42,7 +42,7 @@ K2 (planned #1357). Unbuilt behaviour always carries its issue.
 - Every design and development page has `governs:` in its frontmatter: the files whose behaviour it binds, or `none # why`. Update it when code moves. `mise run docs-for -- <paths>` and `--diff <base>` print the pages a change answers to: run it before changing code, and again before opening a pull request.
 - A change to behaviour changes its page in the same pull request, the planned marks included: when the code lands, the mark goes.
 - A standard or term links itself on first mention from `capsule-docs/src/lib/terms.mjs`, and a library from `library-links.mjs`. Add it there, never by hand on a page, unless it is an ordinary word.
-- `audit` is the maintainer's: an agent never stamps a page, and never sets one back to audited.
+- `audit` is the maintainer's: an agent stamps a page only when the maintainer says they read it, and never sets one back to audited. A page split out of an audited one gets `split-from` and the commit it was audited at; other new text is `audit: none`.
 - `mise run check-docs-truth` proves names: links, routes, rules, embeds, `governs`. No check proves the prose is right.
 - The generated `/reference/` pages are build output of `capsule-docs/scripts/gen-reference.mjs`; edit the committed surface file or the hand-written overview. Everything between `schema:start` and `schema:end` in `design/metadata.md` comes from the Rust types: edit those and run `mise run metadata-schema`.
 

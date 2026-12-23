@@ -1,10 +1,11 @@
-// What an audited page rests on: its own row of the docs map and the pages it
-// directly needs. A stamp may pin their digest as `audit.basis`; when it no
+// What an audited page rests on: its own row of the docs map and the rules of
+// the pages it directly needs. Only their rules, because those are what it
+// relies on: a sentence reworded there asks nobody to read this page again. A stamp may pin their digest as `audit.basis`; when it no
 // longer matches, the page shows as outdated although its own text is the same.
 
 import { createHash } from 'node:crypto';
+import { rulesDigest } from '../../scripts/lib/rules.mjs';
 import { PAGES } from './docs-map.mjs';
-import { auditDigest } from './page-audit.mjs';
 
 const sha256 = (/** @type {string} */ text) =>
     `sha256:${createHash('sha256').update(text).digest('hex')}`;
@@ -26,7 +27,7 @@ export function pageBasis(slug, readPage, pages = PAGES) {
         JSON.stringify([
             row.subsystem,
             [...row.owns].sort(),
-            needs.map((need) => [need, auditDigest(readPage(need))]),
+            needs.map((need) => [need, rulesDigest(readPage(need))]),
         ]),
     );
 }

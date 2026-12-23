@@ -6,7 +6,8 @@ const AT = {
     commit: 'ba223935c7f6424681953906c7cba931c3765bca',
     date: '2026-11-20',
 };
-const page = (body) => `---\ntitle: A\naudit: none\n---\n\n${body}\n`;
+const page = (rule, prose = 'Why.') =>
+    `---\ntitle: A\naudit: none\n---\n\n${prose}\n\n:::rules[R]{complete}\n\nK1. ${rule}\n\n:::\n`;
 const row = (slug, needs, owns = []) => ({
     slug,
     subsystem: 'low/a',
@@ -22,6 +23,15 @@ test('changes with a needed page, and with the row itself', () => {
     expect(basis('one')).not.toBe(
         basis('one', [row('design/a', ['design/b'], ['X']), PAGES[1]]),
     );
+});
+
+test('ignores the prose of a needed page: only its rules bind', () => {
+    const reworded = pageBasis(
+        'design/a',
+        () => page('one', 'Said better.'),
+        PAGES,
+    );
+    expect(reworded).toBe(basis('one'));
 });
 
 test('ignores the audit stamp of a needed page', () => {

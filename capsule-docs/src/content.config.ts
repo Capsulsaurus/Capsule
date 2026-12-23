@@ -6,6 +6,7 @@ import {
     COMMIT_PATTERN,
     DATE_PATTERN,
     DIGEST_PATTERN,
+    SLUG_PATTERN,
 } from './lib/page-audit.mjs';
 import { MATURITIES } from './lib/page-maturity.mjs';
 
@@ -15,9 +16,10 @@ export const collections = {
         schema: docsSchema({
             extend: (context) =>
                 blogSchema(context).extend({
-                    // Audit pin: `none`, or the commit, date and content digest
-                    // of the page's last audit. The status shown (audited,
-                    // outdated, unaudited) is computed from it by
+                    // Audit pin: `none`; the commit, date and content digest of
+                    // the page's last reading, with what is open when it was
+                    // not approved; or the audited page it was split from. The
+                    // status shown (audited, outdated, review, unaudited) is computed from it by
                     // src/lib/page-audit.mjs, never written down; stamp it with
                     // `bun run audit-page <file>`. See Core Principles — Audit
                     // Status. Optional here only because plugin routes (the
@@ -51,6 +53,15 @@ export const collections = {
                                         .string()
                                         .regex(DIGEST_PATTERN)
                                         .optional(),
+                                    review: z.string().min(1).optional(),
+                                })
+                                .strict(),
+                            z
+                                .object({
+                                    'split-from': z
+                                        .string()
+                                        .regex(SLUG_PATTERN),
+                                    commit: z.string().regex(COMMIT_PATTERN),
                                 })
                                 .strict(),
                         ])

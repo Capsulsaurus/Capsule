@@ -20,7 +20,12 @@ const stamp = (digest, commit = COMMIT, date = '2026-11-20') =>
 
 describe('AUDIT_STATUSES', () => {
     it('is the closed set of computed states', () => {
-        expect(AUDIT_STATUSES).toEqual(['audited', 'outdated', 'unaudited']);
+        expect(AUDIT_STATUSES).toEqual([
+            'audited',
+            'outdated',
+            'review',
+            'unaudited',
+        ]);
     });
 });
 
@@ -95,8 +100,41 @@ describe('parseAudit', () => {
         });
     });
 
+    it('reads a stamp whose approval was withheld', () => {
+        const digest = sha256('x');
+        const review = 'open: #12, and "why"';
+        expect(
+            parseAudit(
+                page(`${stamp(digest)}  review: ${JSON.stringify(review)}\n`),
+            ),
+        ).toEqual({
+            state: 'stamp',
+            commit: COMMIT,
+            date: '2026-11-20',
+            digest,
+            review,
+        });
+    });
+
+    it('reads a page split from an audited one', () => {
+        expect(
+            parseAudit(
+                page(
+                    `audit:\n  split-from: design/keys\n  commit: ${COMMIT}\n`,
+                ),
+            ),
+        ).toEqual({ state: 'split', from: 'design/keys', commit: COMMIT });
+    });
+
     it.each([
         ['an unknown scalar', 'audit: yes\n'],
+        ['an empty review', `${stamp(sha256('x'))}  review: ""\n`],
+        ['an unquoted review', `${stamp(sha256('x'))}  review: later\n`],
+        ['a split page with no commit', 'audit:\n  split-from: design/keys\n'],
+        [
+            'a split page that claims a digest',
+            `${stamp(sha256('x'))}  split-from: design/keys\n`,
+        ],
         ['a flow mapping', `audit: { commit: ${COMMIT} }\n`],
         ['a short commit', stamp(sha256('x'), 'ba223935')],
         ['an uppercase commit', stamp(sha256('x'), COMMIT.toUpperCase())],
@@ -149,6 +187,28 @@ describe('auditStatus / pageAudit', () => {
         });
     });
 
+    it('requires review while approval is withheld, changed or not', () => {
+        const review = `  review: "signatures are open"\n`;
+        const held = stamp(auditDigest(page(''))) + review;
+        const shown = {
+            status: 'review',
+            commit: COMMIT,
+            date: '2026-11-20',
+            review: 'signatures are open',
+        };
+        expect(pageAudit(page(held))).toEqual(shown);
+        expect(pageAudit(page(held, 'Edited.\n'))).toEqual(shown);
+    });
+
+    it('requires re-audit when split from an audited page', () => {
+        const split = `audit:\n  split-from: design/keys\n  commit: ${COMMIT}\n`;
+        expect(pageAudit(page(split))).toEqual({
+            status: 'outdated',
+            commit: COMMIT,
+            splitFrom: 'design/keys',
+        });
+    });
+
     it('throws on a malformed audit, naming the page', () => {
         expect(() => pageAudit(page('audit: yes\n'), 'x.md')).toThrow(
             /x\.md.*audit/,
@@ -174,6 +234,18 @@ describe('stampAudit', () => {
         expect(stripAuditBlock(stamped)).toBe(stripAuditBlock(outdated));
     });
 
+    it('records a withheld approval, and a later stamp clears it', () => {
+        const held = stampAudit(page('audit: none\n'), {
+            ...at,
+            review: 'needs "one" more pass # here',
+        });
+        expect(pageAudit(held)).toMatchObject({
+            status: 'review',
+            review: 'needs "one" more pass # here',
+        });
+        expect(auditStatus(stampAudit(held, at))).toBe('audited');
+    });
+
     it('appends to frontmatter that has no audit field', () => {
         const stamped = stampAudit(page(''), at);
         expect(stamped).toBe(
@@ -185,6 +257,8 @@ describe('stampAudit', () => {
         ['a short commit', { ...at, commit: 'abc' }],
         ['a bad date', { ...at, date: '20 Nov' }],
         ['an impossible date', { ...at, date: '2026-02-30' }],
+        ['a blank review', { ...at, review: ' ' }],
+        ['a review of two lines', { ...at, review: 'a\nb' }],
     ])('refuses %s', (_, bad) => {
         expect(() => stampAudit(page('audit: none\n'), bad)).toThrow();
     });

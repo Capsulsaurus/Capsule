@@ -1,13 +1,20 @@
 // A docs page's audit pin and the status computed from it (see
 // src/content.config.ts and Core Principles — Audit Status).
 //
-// A page's frontmatter carries either `audit: none` (never audited) or a stamp:
+// A page's frontmatter carries `audit: none` (never read), a stamp:
 //
 //     audit:
-//       commit: <40-hex sha>      the commit whose copy of the page was audited
+//       commit: <40-hex sha>      the commit whose copy of the page was read
 //       date: YYYY-MM-DD          when, in UTC
 //       digest: sha256:<64-hex>   of the page with this block removed
 //       basis: sha256:<64-hex>    optional, of what it rests on (page-basis.mjs)
+//       review: "what is open"    optional: read, and approval withheld
+//
+// or, on a new page cut out of an audited one, where its text was audited:
+//
+//     audit:
+//       split-from: design/x      the audited page it was cut from
+//       commit: <40-hex sha>      a commit at which that page was audited
 //
 // The status is never written down: it is computed by comparing the stamped
 // digest with the page as it is now, so an edit after an audit shows at once
@@ -16,22 +23,32 @@
 
 import { createHash } from 'node:crypto';
 
-/** @typedef {'audited' | 'outdated' | 'unaudited'} AuditStatus */
+/**
+ * `audited`: approved and unchanged. `outdated` (shown as "Requires
+ * re-audit"): approved once, and the text is not that text. `review`: read,
+ * and not approved yet. `unaudited`: never read.
+ *
+ * @typedef {'audited' | 'outdated' | 'review' | 'unaudited'} AuditStatus
+ */
 /**
  * @typedef {{ state: 'absent' }
  *   | { state: 'none' }
- *   | { state: 'stamp', commit: string, date: string, digest: string, basis?: string }
+ *   | { state: 'stamp', commit: string, date: string, digest: string, basis?: string, review?: string }
+ *   | { state: 'split', from: string, commit: string }
  *   | { state: 'malformed', reason: string }} ParsedAudit
  */
 /**
  * @typedef {{ status: 'unaudited' }
- *   | { status: 'audited' | 'outdated', commit: string, date: string }} PageAudit
+ *   | { status: 'audited' | 'outdated', commit: string, date: string }
+ *   | { status: 'review', commit: string, date: string, review: string }
+ *   | { status: 'outdated', commit: string, splitFrom: string }} PageAudit
  */
 
 /** Every computed status, in display order. @type {readonly AuditStatus[]} */
 export const AUDIT_STATUSES = Object.freeze([
     'audited',
     'outdated',
+    'review',
     'unaudited',
 ]);
 
@@ -45,6 +62,8 @@ const FIELDS = /** @type {const} */ ({
     digest: DIGEST_PATTERN,
 });
 const OPTIONAL_FIELDS = /** @type {const} */ ({ basis: DIGEST_PATTERN });
+/** A page's slug, as `split-from` names it. */
+export const SLUG_PATTERN = /^[a-z0-9-]+(?:\/[a-z0-9-]+)*$/;
 // Fences may carry trailing blanks, as Astro's own frontmatter reader allows.
 const FRONTMATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?=\n|$)/;
 const AUDIT_KEY = /^audit:(.*)$/;
@@ -134,7 +153,45 @@ export function auditDigest(source) {
 }
 
 /**
- * Read a page's audit field. Only the two documented shapes are accepted;
+ * A `review` value: one line of text in JSON quotes, which YAML reads alike.
+ *
+ * @param {string} raw
+ * @returns {string | undefined}
+ */
+function reviewText(raw) {
+    try {
+        const text = JSON.parse(raw.trim());
+        return isReviewText(text) ? text : undefined;
+    } catch {
+        return undefined;
+    }
+}
+const isReviewText = (/** @type {unknown} */ text) =>
+    typeof text === 'string' && /^\S.*$/.test(text);
+
+/** @param {string} reason @returns {ParsedAudit} */
+const malformed = (reason) => ({ state: 'malformed', reason });
+
+/**
+ * A page split from an audited one, from its fields.
+ *
+ * @param {string[]} lines
+ * @returns {ParsedAudit}
+ */
+function parseSplit(lines) {
+    const match =
+        /^\s+split-from: (\S+)\n\s+commit: ([0-9a-f]{40})$/.exec(
+            lines.map((line) => line.trimEnd()).join('\n'),
+        ) ?? undefined;
+    return match && SLUG_PATTERN.test(match[1])
+        ? { state: 'split', from: match[1], commit: match[2] }
+        : malformed(
+              'split-from takes a page slug, then the commit, and no more',
+          );
+}
+
+/**
+ * Read a page's audit field. Only the documented shapes are accepted;
  * anything else is `malformed` with the reason, never guessed at.
  *
  * @param {string} source
@@ -155,8 +212,12 @@ export function parseAudit(source) {
             reason: `audit is "${head}", not none or a stamp`,
         };
     }
+    if (lines.some((line) => /^\s+split-from:/.test(line)))
+        return parseSplit(lines.slice(1));
     /** @type {Record<string, string>} */
     const stamp = {};
+    /** @type {string | undefined} */
+    let review;
     for (const line of lines.slice(1)) {
         const field = /^\s+([\w-]+):(.*)$/.exec(line);
         if (!field)
@@ -165,6 +226,12 @@ export function parseAudit(source) {
                 reason: `unreadable line "${line.trim()}"`,
             };
         const [, key, raw] = field;
+        if (key === 'review' && review === undefined) {
+            review = reviewText(raw);
+            if (review === undefined)
+                return malformed('audit.review is not one line in quotes');
+            continue;
+        }
         if (
             !Object.hasOwn(FIELDS, key) &&
             !Object.hasOwn(OPTIONAL_FIELDS, key)
@@ -210,6 +277,7 @@ export function parseAudit(source) {
         date: stamp.date,
         digest: stamp.digest,
         ...(stamp.basis ? { basis: stamp.basis } : {}),
+        ...(review ? { review } : {}),
     };
 }
 
@@ -233,7 +301,20 @@ export function pageAudit(source, page = 'page', basis = undefined) {
             return { status: 'unaudited' };
         case 'malformed':
             throw new Error(`${page}: malformed audit: ${audit.reason}`);
+        case 'split':
+            return {
+                status: 'outdated',
+                commit: audit.commit,
+                splitFrom: audit.from,
+            };
         case 'stamp':
+            if (audit.review)
+                return {
+                    status: 'review',
+                    commit: audit.commit,
+                    date: audit.date,
+                    review: audit.review,
+                };
             return {
                 status:
                     audit.digest === auditDigest(source) &&
@@ -259,13 +340,14 @@ export function auditStatus(source) {
 /**
  * The page with an audit stamp for its current content, replacing any audit
  * field in place or appending one to the frontmatter. The result is always
- * LF-terminated and computes to `audited`.
+ * LF-terminated and computes to `audited`, or to `review` when `review` says
+ * why approval is withheld.
  *
  * @param {string} source
- * @param {{ commit: string, date: string, basis?: string }} at
+ * @param {{ commit: string, date: string, basis?: string, review?: string }} at
  * @returns {string}
  */
-export function stampAudit(source, { commit, date, basis }) {
+export function stampAudit(source, { commit, date, basis, review }) {
     if (!COMMIT_PATTERN.test(commit)) {
         throw new Error(`audit commit "${commit}" is not a full 40-hex sha`);
     }
@@ -273,6 +355,9 @@ export function stampAudit(source, { commit, date, basis }) {
         throw new Error(
             `audit date "${date}" is not a YYYY-MM-DD calendar day`,
         );
+    }
+    if (review !== undefined && !isReviewText(review)) {
+        throw new Error('review is one line saying what is still open');
     }
     const parts = splitFrontmatter(normalize(source));
     if (!parts) throw new Error('page has no YAML frontmatter to stamp');
@@ -282,6 +367,7 @@ export function stampAudit(source, { commit, date, basis }) {
         `  date: ${date}`,
         `  digest: ${auditDigest(source)}`,
         ...(basis ? [`  basis: ${basis}`] : []),
+        ...(review ? [`  review: ${JSON.stringify(review)}`] : []),
     ];
     const range = auditRange(parts.lines) ?? {
         start: parts.lines.length,

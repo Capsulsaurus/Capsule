@@ -207,6 +207,29 @@ describe('docs pages', () => {
         }
         expect(mismatched).toEqual([]);
     });
+
+    it('splits a page only from one that was audited at the commit named', () => {
+        const root = git(['rev-parse', '--show-toplevel'])?.trim() ?? '';
+        const dir = relative(root, DOCS).split('\\').join('/');
+        const wrong = [];
+        for (const { rel, source } of pages) {
+            const audit = parseAudit(source);
+            if (audit.state !== 'split') continue;
+            if (
+                git(['cat-file', '-e', `${audit.commit}^{commit}`]) ===
+                undefined
+            )
+                continue;
+            const then = ['.md', '/index.md']
+                .map((end) =>
+                    git(['show', `${audit.commit}:${dir}/${audit.from}${end}`]),
+                )
+                .find((text) => text !== undefined);
+            if (then === undefined || auditStatus(then) !== 'audited')
+                wrong.push(`${rel}: ${audit.from} was not audited there`);
+        }
+        expect(wrong).toEqual([]);
+    });
 });
 
 /** A page's frontmatter block, or the empty string. */

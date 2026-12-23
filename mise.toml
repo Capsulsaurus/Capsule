@@ -746,7 +746,7 @@ description = "Prove every file, route, and anchor the docs name actually exists
 run = "bun capsule-docs/scripts/docs-truth.mjs"
 
 [tasks.audit-docs]
-description = "Stamp docs pages as audited at HEAD: mise run audit-docs -- <page.md>..."
+description = "Stamp docs pages as read at HEAD: mise run audit-docs -- [--review '<what is open>'] <page.md>..."
 run = "bun capsule-docs/scripts/audit-page.mjs"
 
 # ── Kotlin ───────────────────────────────────────────────────────────────────

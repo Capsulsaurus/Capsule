@@ -9,7 +9,8 @@
 /** @type {Record<AuditStatus | Maturity, StatusBadge>} */
 const TITLE_BADGES = {
     audited: { text: 'Audited', variant: 'success' },
-    outdated: { text: 'Changed since audit', variant: 'caution' },
+    outdated: { text: 'Requires re-audit', variant: 'caution' },
+    review: { text: 'Requires review', variant: 'note' },
     unaudited: { text: 'Unaudited', variant: 'caution' },
     tentative: { text: 'Tentative', variant: 'note' },
     draft: { text: 'Draft', variant: 'danger' },
@@ -18,7 +19,8 @@ const TITLE_BADGES = {
 /** @type {Record<AuditStatus | Maturity, StatusBadge | undefined>} */
 const NAV_BADGES = {
     audited: undefined,
-    outdated: { text: 'Changed', variant: 'caution' },
+    outdated: { text: 'Re-audit', variant: 'caution' },
+    review: { text: 'Review', variant: 'note' },
     unaudited: { text: 'Unaudited', variant: 'caution' },
     tentative: { text: 'Tentative', variant: 'note' },
     draft: { text: 'Draft', variant: 'danger' },

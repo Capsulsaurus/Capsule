@@ -16,6 +16,7 @@
  * it that has no status of its own. A rule's number may be nested (`K1.2`).
  */
 
+import { createHash } from 'node:crypto';
 import { stripFences, stripFrontmatter } from './markdown.mjs';
 
 const OPEN = /^:::rules\[([^\]]*)\]\s*(?:\{([^}]*)\})?\s*$/;
@@ -100,6 +101,43 @@ export function ruleBlocks(source) {
         });
     }
     return blocks;
+}
+
+/**
+ * A digest of every rule on a page: its label, status and whole text, with the
+ * line wrapping ignored.
+ *
+ * @param {string} source
+ */
+export function rulesDigest(source) {
+    const rules = [...ruleTexts(source)];
+    return `sha256:${createHash('sha256').update(JSON.stringify(rules)).digest('hex')}`;
+}
+
+/**
+ * Each rule's whole text by label, status included and line wrapping ignored.
+ * A rule runs to the next one or to the end of its block.
+ *
+ * @param {string} source
+ * @returns {Map<string, string>}
+ */
+export function ruleTexts(source) {
+    const lines = stripFrontmatter(source).split('\n');
+    const texts = new Map();
+    for (const block of ruleBlocks(source)) {
+        const end = lines.findIndex(
+            (line, index) => index >= block.line && CLOSE.test(line),
+        );
+        for (const [index, { label, line, issues }] of block.rules.entries()) {
+            const until =
+                block.rules[index + 1]?.line ??
+                (end === -1 ? lines.length : end) + 1;
+            const body = lines.slice(line - 1, until - 1).join('\n');
+            const text = body.replace(RULE, '').replace(/\s+/g, ' ').trim();
+            texts.set(label, issues ? `(planned ${issues}) ${text}` : text);
+        }
+    }
+    return texts;
 }
 
 /** A page's rules in order. @param {string} source */

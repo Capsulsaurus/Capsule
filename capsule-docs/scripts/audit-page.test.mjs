@@ -117,6 +117,27 @@ describe('auditPages', () => {
         );
     });
 
+    it('records a withheld approval with its reason', () => {
+        const { io, written, logs } = fakeIo({
+            head: { 'a.md': PAGE },
+            disk: { 'a.md': PAGE },
+        });
+        auditPages([resolve(ROOT, 'a.md')], io, 'signatures are open');
+        expect(auditStatus(written.get('a.md'))).toBe('review');
+        expect(logs.at(-1)).toMatchObject({ review: 'signatures are open' });
+    });
+
+    it('refuses a withheld approval that gives no reason', () => {
+        const { io, written } = fakeIo({
+            head: { 'a.md': PAGE },
+            disk: { 'a.md': PAGE },
+        });
+        expect(() => auditPages([resolve(ROOT, 'a.md')], io, '')).toThrow(
+            /review is one line/,
+        );
+        expect(written.size).toBe(0);
+    });
+
     it('refuses a generated page', () => {
         const generated = '---\ntitle: CLI\ngenerated:\n  surface: CLI\n---\n';
         const { io } = fakeIo({

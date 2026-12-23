@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AUDIT_STATUSES } from './page-audit.mjs';
+import { MATURITIES } from './page-maturity.mjs';
 import {
     badgeSidebar,
     routeKey,
@@ -34,7 +35,7 @@ describe('titleBadge / navBadge', () => {
             variant: 'success',
         });
         expect(titleBadge('outdated')).toEqual({
-            text: 'Changed since audit',
+            text: 'Requires re-audit',
             variant: 'caution',
         });
     });
@@ -49,13 +50,21 @@ describe('titleBadge / navBadge', () => {
         expect(navBadge('audited')).toBeUndefined();
         expect(navBadge('unaudited')).toEqual(UNAUDITED);
         expect(navBadge('outdated')).toEqual({
-            text: 'Changed',
+            text: 'Re-audit',
             variant: 'caution',
         });
     });
 
+    it('keeps the four states and the two maturities apart', () => {
+        const shown = [...AUDIT_STATUSES, ...MATURITIES].map(
+            (status) => titleBadge(status)?.text,
+        );
+        expect(new Set(shown).size).toBe(shown.length);
+        expect(navBadge('review')).toEqual({ text: 'Review', variant: 'note' });
+    });
+
     it('unknown or missing statuses show nothing', () => {
-        for (const s of [undefined, '', 'toString', 'review', 'stable']) {
+        for (const s of [undefined, '', 'toString', 'stable']) {
             expect(titleBadge(s)).toBeUndefined();
             expect(navBadge(s)).toBeUndefined();
         }

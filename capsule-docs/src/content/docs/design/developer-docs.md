@@ -68,32 +68,42 @@ Maturity says whether the text is settled. It is independent of whether the code
 
 ### Audit Status
 
-An audit is a person reading a page and standing behind it. What is recorded is only which text they read: the commit,
-the date, and a digest of the page. The status a reader sees is then computed by comparing that digest with the page
-as it is now, so an edit after an audit shows at once and nobody has to remember to flip a flag.
+An audit is a person reading a page and deciding whether to stand behind it. What is recorded is which text they read
+(the commit, the date and a digest of the page) and, when they did not approve it, what is still open. The status a
+reader sees is computed by comparing that digest with the page as it is now, so an edit after an audit shows at once
+and nobody has to remember to flip a flag.
 
-| Status              | When                                                                      | Shown                                       |
-| ------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
-| Audited             | The digest and basis match: the page is exactly what was audited.         | "Audited as of `<commit>` on `<date>`"      |
-| Changed since audit | The page, or the basis where one is stamped, has changed since its stamp. | "Last audited as of `<commit>` on `<date>`" |
-| Unaudited           | `audit: none`                                                             | "Unaudited"                                 |
+| Status            | What it says                                                                                       | Recorded as                          |
+| ----------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| Audited           | Read and approved, and nothing has changed since.                                                  | A stamp                              |
+| Requires re-audit | The text was approved, but not as it stands: it changed, or it was split out of an approved page.  | A stamp, or `split-from`             |
+| Requires review   | Read, and approval withheld: something changed or is undecided, and it needs another pass.         | A stamp with `review`, which says why |
+| Unaudited         | Nobody has read it.                                                                                | `audit: none`                        |
 
-The basis is a digest of what the page rests on, for a stamp that records one.
+Requires review is not Tentative. Tentative describes the text: it is a proposal. Requires review describes the
+reading: the page is the contract, and the reader is not satisfied with it yet.
+
+A stamp also pins a **basis**, a digest of the rules on the pages this one needs. A rule that changes there asks for a
+re-audit here. A sentence reworded there does not.
 
 :::rules[Audits]{complete}
 
-A1. Every authored page carries `audit`: either `none`, which says it has never been audited, or a stamp. A splash
-page may leave it out, and a generated page carries none because it tracks its artifact.
+A1. Every authored page carries `audit`: `none`, which says it has never been read, a stamp, or the audited page it was
+split from. A splash page may leave it out, and a generated page carries none because it tracks its artifact.
 
 A2. A page with a `maturity` shows that instead of an audit status and is left out of every audit count.
 
-A3. A stamp is written by the auditor, with `mise run audit-docs -- <page>`, after reading the page as committed. The
-tool refuses a page that differs from HEAD, so the pinned commit always holds the text that was read.
+A3. A stamp is the auditor's, written with `mise run audit-docs -- <page>` after reading the page as committed, and with
+`--review "<what is open>"` when they do not approve it. The tool refuses a page that differs from HEAD, so the pinned
+commit always holds the text that was read.
 
-A4. `test-docs` fails on a missing or malformed field, and where the stamped commit is in local history it checks the
-digest against that commit's copy.
+A4. `test-docs` fails on a missing or malformed field. Where the commit is in local history, it checks a stamp's digest
+against that commit's copy, and that a split page came from a page audited there.
 
-A5. Unaudited and changed pages are published and badged in the navigation ([](/development/visual-language/#docs-site)).
+A5. Every page that is not audited is published and badged in the navigation ([](/development/visual-language/#docs-site)).
+
+A6. Whoever splits an audited page gives each new page `split-from`, naming the old page and a commit at which it was
+audited. New text that was in no audited page is `audit: none`.
 
 :::
 
