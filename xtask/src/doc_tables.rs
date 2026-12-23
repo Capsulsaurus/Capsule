@@ -2,8 +2,8 @@
 //!
 //! A generated table sits between two comments on its page, `<!-- table:NAME:start -->` and
 //! `<!-- table:NAME:end -->`, and everything around it is prose written by hand. The rows come
-//! from [`version_registry`](crate::version_registry), which also proves that they are
-//! complete.
+//! from [`version_registry`] and
+//! [`signature_coverage`], which also prove that they are complete.
 
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::path::Path;
 use eyre::{Context, ContextCompat, Result, bail};
 use tracing::info;
 
-use crate::version_registry;
+use crate::{signature_coverage, version_registry};
 
 /// One generated table and the name of its markers.
 pub(crate) struct Table {
@@ -21,10 +21,10 @@ pub(crate) struct Table {
 
 /// Every page with generated tables.
 fn pages(root: &Path) -> Result<Vec<(&'static str, Vec<Table>)>> {
-    Ok(vec![(
-        version_registry::PAGE,
-        version_registry::tables(root)?,
-    )])
+    Ok(vec![
+        (version_registry::PAGE, version_registry::tables(root)?),
+        (signature_coverage::PAGE, signature_coverage::tables(root)?),
+    ])
 }
 
 /// Write the tables, or in `check` mode verify that the committed pages hold them.

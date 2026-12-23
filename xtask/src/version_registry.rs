@@ -21,13 +21,13 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 use eyre::{Context, Result, bail, ensure};
 use regex::Regex;
 use tracing::debug;
 
 use crate::doc_tables::{Table, markdown};
+use crate::rust_sources::production_sources;
 
 /// Repo-relative path of the page.
 pub(crate) const PAGE: &str =
@@ -717,36 +717,14 @@ fn declares(source: &str, name: &str) -> Result<bool> {
 
 /// Every version constant in the Rust sources git tracks, with its file.
 fn scan(root: &Path) -> Result<BTreeSet<(String, String)>> {
-    let listed = Command::new("git")
-        .args(["ls-files", "*.rs"])
-        .current_dir(root)
-        .output()
-        .context("listing the Rust sources")?;
-    ensure!(listed.status.success(), "git ls-files failed");
     let mut found = BTreeSet::new();
-    for file in String::from_utf8(listed.stdout)?.lines() {
-        if is_test_code(file) {
-            continue;
-        }
-        // A file deleted in the working tree is still listed.
-        let Ok(source) = fs::read_to_string(root.join(file)) else {
-            continue;
-        };
+    for (file, source) in production_sources(root)? {
         for name in version_constants(&source)? {
             debug!(name, file, "found a version constant");
-            found.insert((name, file.to_string()));
+            found.insert((name, file.clone()));
         }
     }
     Ok(found)
-}
-
-/// Tests, benches, fuzz targets and generated text name versions without declaring any.
-fn is_test_code(file: &str) -> bool {
-    file.ends_with("tests.rs")
-        || file == "capsule-i18n/src/generated.rs"
-        || ["tests", "benches", "fuzz", "examples"]
-            .iter()
-            .any(|dir| file.split('/').any(|part| part == *dir))
 }
 
 /// The names of the version constants `source` declares.
