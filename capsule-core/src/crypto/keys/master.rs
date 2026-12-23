@@ -14,7 +14,7 @@ use aes_gcm::{Aes256Gcm, Key, Nonce};
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use crate::crypto::primitives::info;
+use crate::crypto::label::Label;
 use crate::crypto::{CryptoError, kdf, rng};
 
 const NONCE_LEN: usize = 12;
@@ -68,16 +68,16 @@ pub enum SealPurpose {
 
 impl SealPurpose {
     /// The purpose's versioned HKDF label.
-    fn label(self) -> &'static [u8] {
+    fn label(self) -> Label {
         match self {
-            Self::AccountIdentity { .. } => info::SEAL_ACCOUNT_IDENTITY_V1,
-            Self::IdentityEscrow { .. } => info::SEAL_IDENTITY_ESCROW_V1,
-            Self::DeviceSigning { .. } => info::SEAL_DEVICE_SIGNING_V1,
-            Self::DeviceEncryption { .. } => info::SEAL_DEVICE_ENCRYPTION_V1,
-            Self::DeviceSignerSeed { .. } => info::SEAL_DEVICE_SIGNER_SEED_V1,
-            Self::AlbumStore { .. } => info::SEAL_ALBUM_STORE_V1,
-            Self::AlbumEscrow { .. } => info::SEAL_ALBUM_ESCROW_V1,
-            Self::DropKey { .. } => info::SEAL_DROP_KEY_V1,
+            Self::AccountIdentity { .. } => Label::SealAccountIdentity,
+            Self::IdentityEscrow { .. } => Label::SealIdentityEscrow,
+            Self::DeviceSigning { .. } => Label::SealDeviceSigning,
+            Self::DeviceEncryption { .. } => Label::SealDeviceEncryption,
+            Self::DeviceSignerSeed { .. } => Label::SealDeviceSignerSeed,
+            Self::AlbumStore { .. } => Label::SealAlbumStore,
+            Self::AlbumEscrow { .. } => Label::SealAlbumEscrow,
+            Self::DropKey { .. } => Label::SealDropKey,
         }
     }
 
@@ -96,7 +96,7 @@ impl SealPurpose {
 
     /// The associated data: the label, then the 16 context bytes.
     fn aad(self) -> Vec<u8> {
-        [self.label(), self.context().as_bytes()].concat()
+        [self.label().as_bytes(), self.context().as_bytes()].concat()
     }
 }
 
@@ -123,7 +123,7 @@ impl MasterKey {
     /// Derive the default album's `album_id` deterministically. This derives an *ID*,
     /// never a key — the default album has its own random per-epoch AMK like any album.
     pub fn derive_default_album_id(&self) -> Uuid {
-        let okm = kdf::hkdf_sha512(&self.0, b"", info::DEFAULT_ALBUM_ID_V1, 16);
+        let okm = kdf::hkdf_sha512(&self.0, b"", Label::DefaultAlbumId, 16);
         let mut b = [0u8; 16];
         b.copy_from_slice(&okm);
         // A v8 (custom) UUID: deterministic, unguessable before creation, recomputable.

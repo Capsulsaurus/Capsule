@@ -3,6 +3,7 @@ use std::sync::Mutex;
 
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::storage_attestation::{
     ATTESTATION_NONCE_LEN, AttestedAsset, AttestedBlob, DeclaredAsset, STORAGE_ATTESTATION_VERSION,
     StorageAttestation, StorageAttestationCore, verify_storage_attestation,
@@ -229,7 +230,7 @@ impl VerdictSource for FakeServer {
             _ => &self.server_key,
         };
         let attestation = StorageAttestation {
-            server_sig: signer.sign(&core.signing_bytes()),
+            server_sig: signer.sign(SignedKind::StorageAttestation, &core.signing_bytes()),
             core,
         };
         let declared: Vec<DeclaredAsset> = assets

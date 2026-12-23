@@ -177,7 +177,7 @@ proptest! {
         let signed_bytes = from_newer_writer(&roster(), &unknown, &["members"]);
         let roster: AlbumRoster = crate::cbor::from_slice(&signed_bytes).unwrap();
         prop_assert_eq!(&roster.signing_bytes().unwrap(), &signed_bytes);
-        let signed = SignedAlbumRoster { roster, attester_sig: dsk().sign(&signed_bytes) };
+        let signed = SignedAlbumRoster { roster, attester_sig: dsk().sign(SignedKind::AlbumRoster, &signed_bytes) };
         let directory = directory_for(OWNER, false);
         prop_assert_eq!(signed.verify(&directory), Ok(()));
         let mut stripped = signed.clone();

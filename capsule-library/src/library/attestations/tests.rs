@@ -1,5 +1,6 @@
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::HybridSigningKey;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::storage_attestation::{
     ATTESTATION_NONCE_LEN, AttestationNonce, AttestedAsset, AttestedBlob,
     STORAGE_ATTESTATION_VERSION, StorageAttestationCore,
@@ -41,7 +42,7 @@ fn signed(assets: &[Uuid], nonce: AttestationNonce, stored: bool) -> Vec<u8> {
         unknown: Default::default(),
     };
     StorageAttestation {
-        server_sig: key().sign(&core.signing_bytes()),
+        server_sig: key().sign(SignedKind::StorageAttestation, &core.signing_bytes()),
         core,
     }
     .to_canonical_cbor()

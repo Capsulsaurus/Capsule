@@ -42,15 +42,3 @@ fn device_tier_params_match_inventory() {
         }
     );
 }
-
-#[test]
-fn info_labels_are_versioned_and_distinct() {
-    // Distinct labels keep derived keys in separate domains.
-    assert_ne!(info::ASSET_FILE_V1, info::METADATA_BLOB_V1);
-    assert_ne!(info::ASSET_FILE_V1, info::DEFAULT_ALBUM_ID_V1);
-    assert_ne!(info::ASSET_KEYWRAP_V1, info::ASSET_FILE_V1);
-    assert_ne!(info::ASSET_KEYWRAP_V1, info::METADATA_BLOB_V1);
-    assert!(info::ASSET_FILE_V1.ends_with(b"/v1"));
-    assert!(info::METADATA_BLOB_V1.ends_with(b"/v1"));
-    assert!(info::ASSET_KEYWRAP_V1.ends_with(b"/v1"));
-}

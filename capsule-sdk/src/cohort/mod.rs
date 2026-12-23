@@ -40,13 +40,14 @@ pub mod devices;
 
 pub use capsule_core::cohort::PlatformTag;
 use capsule_core::cohort::cohort_hash;
+use capsule_core::crypto::label::Label;
 use uuid::Uuid;
 
 /// Domain-separation label for the Linux `machine-id` pre-hash. Hashing the raw
 /// `machine-id` before it is ever used is systemd's explicit guidance ("never used
 /// raw") and keeps the stable machine secret from leaving the device even inside the
 /// cohort input.
-const MACHINE_ID_PREHASH_V1: &str = "capsule-machine-id-prehash/v1";
+const MACHINE_ID_PREHASH_V1: &str = Label::MachineIdPrehash.as_str();
 
 /// Everything a [`PrimaryIdentifierReader`] can fail with. **No variant embeds the
 /// raw identifier** — the whole point of the reader is that the fingerprint never

@@ -385,7 +385,9 @@ design/core/crypto/signature-coverage	N3	ceb674ad116a8f1e
 design/core/crypto/signature-coverage	N4	a16464e4ff576123
 design/core/crypto/signature-coverage	N5	5a99cbe799f4a003
 design/core/crypto/signature-coverage	N6	6be265d716c9ef44
-design/core/crypto/signature-coverage	N7	beb3ab6e2c40858e
+design/core/crypto/signature-coverage	N7	aa4f85ea49e97014
+design/core/crypto/signature-coverage	N7.1	4c014f559593c035
+design/core/crypto/signature-coverage	N7.2	e3860f8a1220ad0a
 design/core/media/derivative-versions	A1	1a1ce9d7cabc434c
 design/core/media/derivative-versions	A2	ebb84ed3b2c411cb
 design/core/media/derivative-versions	A3	ef277aad1d6777be
@@ -535,7 +537,7 @@ design/cryptography/keys	N2	036a2d3cf09a6b2c
 design/cryptography/keys	N3	415caf9688989a86
 design/cryptography/keys	N4	10ee268d604ab7af
 design/cryptography/keys	O1	b2d7375f3b652e2b
-design/cryptography/keys	O2	c6cbad63cb7800fe
+design/cryptography/keys	O2	b52d7dd29a109e4b
 design/cryptography/keys	O3	12d090ca17911423
 design/cryptography/keys	R1	f6389ebeb5f8e971
 design/cryptography/keys	R2	327409ca2d909071
@@ -575,14 +577,14 @@ design/cryptography/primitives	A4	ff7a1381a5e317e7
 design/cryptography/primitives	D1	972acdb95575ad91
 design/cryptography/primitives	D2	ee8fb4fa6a369e71
 design/cryptography/primitives	D3	22c529e58d253d33
-design/cryptography/primitives	D4	d61abdb07f7f7eef
+design/cryptography/primitives	D4	28730edb2880e096
 design/cryptography/primitives	E1	8716a0734cd1bb99
 design/cryptography/primitives	G1	73dd447a7d7ec8ed
 design/cryptography/primitives	G2	95b7ae2866423f4d
 design/cryptography/primitives	G3	75d1b4bcbfcd6125
 design/cryptography/primitives	G4	8547198d4a095e7f
 design/cryptography/primitives	G5	2e366af73bdb8761
-design/cryptography/primitives	G6	ab02be9598445db7
+design/cryptography/primitives	G6	942009f8968a2641
 design/cryptography/primitives	H1	781155afad75ae1d
 design/cryptography/primitives	M1	81f6eec1af0296ef
 design/cryptography/primitives	M2	82ed408446f7e913
@@ -630,7 +632,7 @@ design/cryptography/provenance	S3	33e16da3eab7b472
 design/cryptography/provenance	W1	2d3c5652fdd5f1c3
 design/cryptography/provenance	W2	2bc18959f11c356f
 design/cryptography/provenance	W3	540129ab66196461
-design/cryptography/write-authorization	A1	98a26748bd21b512
+design/cryptography/write-authorization	A1	301d05a96bf02ed0
 design/cryptography/write-authorization	A2	275035f4d5b2df1a
 design/cryptography/write-authorization	A3	9257ef1afa514720
 design/cryptography/write-authorization	A4	04e9e306080c3e7b
@@ -836,6 +838,7 @@ design/filesystem/client	L6	95ffa0439dc67948
 design/filesystem/client	L7	2741e246f7581c91
 design/filesystem/client	L8	bb4b359eab97bd3a
 design/filesystem/client	L9	63be7fb6ed6b2e22
+design/filesystem/client	L10	3575da8573147982
 design/filesystem/client	M1	3a1efc0db34bcf9d
 design/filesystem/client	M2	ea9239c199fd1236
 design/filesystem/client	U1	b34edf522bd498a7
@@ -879,6 +882,7 @@ design/filesystem/ledger	R8	3b7e0802f8d976cf
 design/filesystem/ledger	R9	8c9517d1208645a7
 design/filesystem/ledger	R10	34e17fa494afcc2b
 design/filesystem/ledger	R11	3eaf93110019196f
+design/filesystem/ledger	R12	98be207f96e8780d
 design/filesystem/ledger	U1	2c3f053c636699d2
 design/filesystem/ledger	U2	01793cbaf01956b7
 design/filesystem/ledger	U3	84d3e3df971f8a3d
@@ -955,6 +959,7 @@ design/filesystem/server	GC5	df0bc266bdbed9a9
 design/filesystem/server	GC6	91891442777d79f8
 design/filesystem/server	GC7	e753df239a8e6208
 design/filesystem/server	GC8	d46ca042e13f612c
+design/filesystem/server	GC9	97c8012714243b87
 design/filesystem/server	P1	cd73f851ab68de85
 design/filesystem/server	P2	806baa579b60457f
 design/filesystem/server	P3	423a50dd6895a7c8
@@ -974,7 +979,7 @@ design/foundations/version-registry	F4	e9f54dbde3d84dfe
 design/foundations/version-registry	V1	63e7509d90523d8c
 design/foundations/version-registry	V2	96916e6d315d58cd
 design/foundations/version-registry	V3	f0173767d51e1056
-design/foundations/version-registry	V4	f77c752a09bbdb5b
+design/foundations/version-registry	V4	c98f98f776a8767b
 design/foundations/version-registry	V5	e0fc2a21efe535bc
 design/i18n	A1	8443c6618cd1d31d
 design/i18n	A2	6d8546d680014085
@@ -1500,13 +1505,13 @@ design/peering	T4	9fba0485ed2c8b66
 design/peering	V1	06a443d023c6bf64
 design/peering	V2	1558ab5ee9054be8
 design/peering	W1	9814115264cf0b43
-design/peering	W2	16d5741a0bb86f81
-design/peering	W3	b7c6b7eeb071fbf7
+design/peering	W2	27058f18b6b598bc
+design/peering	W3	0756b2682ea964f4
 design/peering	W4	4c9ef451b7ac1bad
 design/peering	W5	14c898b064f538de
 design/peering	W6	091d85ff85ae9898
 design/peering	W7	abfc37514733b5d4
-design/peering	W8	b3b15bbd83f06106
+design/peering	W8	205177cc9bf9cbfe
 design/peering	W9	9220f79bcb1063b9
 design/peering-delegation	B1	df937b9bda40c651
 design/peering-delegation	B2	cb293149dca3de1a
@@ -1891,9 +1896,10 @@ design/threat-model/risks	R1	fa38b8d9d84fab7a
 design/threat-model/risks	R2	7d2e197aabee65ae
 design/threat-model/risks	R3	063f980005af76cc
 design/threat-model/risks	R4	ec03338db709b515
-design/threat-model/risks	R5	9876ca0fa9586a03
+design/threat-model/risks	R5	12306e9b8fe9e4ba
+design/threat-model/risks	R5.1	8a0b7c5dad24b724
 design/threat-model/risks	R6	6696f325b184e97c
-design/threat-model/risks	R7	0f72bfa7857808a6
+design/threat-model/risks	R7	fd9e239449851052
 design/threat-model/risks	R8	0b71c4426af8ebac
 design/threat-model/risks	R9	bea9b95953793826
 design/threat-model/risks	R10	a7cc9da62349a4d7
@@ -1910,7 +1916,7 @@ design/threat-model/risks	R20	902f9a7dde14217b
 design/threat-model/risks	R21	a976b1e7fe2811f6
 design/threat-model/risks	R22	5ef50869b23881b8
 design/threat-model/risks	R23	356edd2c4da831af
-design/threat-model/risks	R24	1cc048b81ae98770
+design/threat-model/risks	R24	af62330d25f8c85b
 design/threat-model/risks	T1	dbaf5bf5aab7c60f
 design/threat-model/risks	T2	b94c0b505d00e6d2
 design/threat-model/risks	T3	fc4ebd507c7838d3
@@ -2159,7 +2165,7 @@ design/transfer/durability	R8	566ea495be4ca4e8
 design/transfer/durability	R9	37a242922c13afad
 design/transfer/durability	R10	c80bad4c78324b85
 design/transfer/durability	S1	9a8f87955b313c31
-design/transfer/durability	S2	7948ffe7590c8f0d
+design/transfer/durability	S2	56a9fd7c79dc5a72
 design/transfer/durability	S3	e26c41ed8943e4c5
 design/transfer/durability	S4	45190716adec9575
 design/transfer/durability	S5	5e640f7ffedff9df

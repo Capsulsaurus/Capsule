@@ -1,5 +1,6 @@
 /// The suite, against a real Postgres — plus the one property only the schema can show.
 mod postgres_conformance {
+    use capsule_core::crypto::signed_kind::SignedKind;
     use sea_orm::{ConnectionTrait as _, DbBackend, Statement};
 
     use super::super::PostgresReceipts;
@@ -202,7 +203,8 @@ mod postgres_conformance {
             receipt.core.owner_id = None;
             receipt.core.received_at =
                 (received - SignedDuration::from_hours(24 * (2 - seq.cast_signed()))).to_string();
-            receipt.server_sig = signer.sign(&receipt.core.signing_bytes());
+            receipt.server_sig =
+                signer.sign(SignedKind::CustodyReceipt, &receipt.core.signing_bytes());
             receipt
         };
 
@@ -345,7 +347,7 @@ mod postgres_conformance {
         "custody-receipt/v1".clone_into(&mut receipt.core.version);
         receipt.core.owner_id = None;
         receipt.core.received_at = received.to_string();
-        receipt.server_sig = signer.sign(&receipt.core.signing_bytes());
+        receipt.server_sig = signer.sign(SignedKind::CustodyReceipt, &receipt.core.signing_bytes());
         let hash = chain_hash(&receipt);
         for (sql, values) in [
             (

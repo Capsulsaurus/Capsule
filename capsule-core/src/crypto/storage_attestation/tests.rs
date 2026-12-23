@@ -56,7 +56,7 @@ fn core(nonce: AttestationNonce) -> StorageAttestationCore {
 
 fn sign(key: &HybridSigningKey, core: StorageAttestationCore) -> StorageAttestation {
     StorageAttestation {
-        server_sig: key.sign(&core.signing_bytes()),
+        server_sig: key.sign(SignedKind::StorageAttestation, &core.signing_bytes()),
         core,
     }
 }
@@ -183,7 +183,7 @@ fn an_attestation_answering_a_different_question_is_rejected() {
 
 #[test]
 fn a_custody_receipt_signature_does_not_verify_as_an_attestation() {
-    // The two signed structures share a key; the version and field set keep them apart.
+    // The two signed structures share a key. Their kinds keep them apart, and so do their fields.
     use crate::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
     let key = key(1);
     let receipt_core = CustodyReceiptCore {
@@ -207,13 +207,19 @@ fn a_custody_receipt_signature_does_not_verify_as_an_attestation() {
         unknown: Default::default(),
     };
     let receipt = CustodyReceipt {
-        server_sig: key.sign(&receipt_core.signing_bytes()),
+        server_sig: key.sign(SignedKind::CustodyReceipt, &receipt_core.signing_bytes()),
         core: receipt_core,
     };
     assert!(
         StorageAttestation::from_canonical_cbor(&receipt.to_canonical_cbor()).is_err(),
         "a receipt does not decode as an attestation"
     );
+    let core = core(NONCE);
+    let mislabelled = StorageAttestation {
+        server_sig: key.sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
+        core,
+    };
+    assert!(!mislabelled.verify_under(&key.verifying_key()));
 }
 
 #[test]
@@ -243,7 +249,7 @@ proptest! {
             from_newer_writer(&core(NONCE), &unknown, &["verdicts", "verdicts/blobs"]);
         let core: StorageAttestationCore = cbor::from_slice(&signed_bytes).unwrap();
         prop_assert_eq!(&core.signing_bytes(), &signed_bytes);
-        let attestation = StorageAttestation { core, server_sig: key.sign(&signed_bytes) };
+        let attestation = StorageAttestation { core, server_sig: key.sign(SignedKind::StorageAttestation, &signed_bytes) };
         prop_assert_eq!(
             verify_storage_attestation(&attestation, &[key.verifying_key()], &NONCE, &declared()),
             Ok(())

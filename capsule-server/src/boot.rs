@@ -232,7 +232,8 @@ pub enum BootError {
 /// host was given one: its **public** half, which the scrub verifies owner ledgers under
 /// (`ledger_keys`), and its signing half, held only by the collector to append the purge entries
 /// an applied retention purge must ledger (`purge_attestation`, #767). Without the seed,
-/// `purge --apply` refuses and everything else runs.
+/// `purge --apply` refuses, `gc` collects no blob once a ledger is signed, and everything else
+/// runs.
 ///
 /// None of them has a wire surface, so none is reachable through the router — which is why
 /// they are a separate assembly rather than fields on [`App`].
@@ -573,7 +574,7 @@ async fn open_durable_database(config: &Config) -> Result<sea_orm::DatabaseConne
 ///
 /// Returns [`BootError`] for the blob root or a durable backend that cannot be opened. It cannot
 /// fail on key material, because it demands none: an `ATTESTATION_KEY_SEED` the host holds is
-/// used, and one it lacks only leaves `purge --apply` refusing.
+/// used, and one it lacks only leaves `purge --apply` and the collection of blobs refusing.
 pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootError> {
     let base = base(config, Arc::new(SystemClock)).await?;
     let (stores, account_stores, adapters) = match config.backends {
@@ -773,7 +774,10 @@ impl Stores {
         ))
         // An account that stopped recording keeps its expired activity rows until a sweep
         // deletes them, so `gc --apply` does (#1112).
-        .with_activity_sweep(self.activity.clone());
+        .with_activity_sweep(self.activity.clone())
+        // A rebuild restores nothing past a break in a ledger, so what looks like an orphan then
+        // may be a healthy blob.
+        .with_ledger(self.ledger.clone(), keys.clone());
         if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
         }
@@ -847,7 +851,7 @@ fn ledger_keys(config: &Config) -> LedgerKeys {
 /// ledgers under the blob root the server appends to: a purge's entries, and the receipts a scrub
 /// finds missing from them (#1602). A host given no seed
 /// gets `None`, and its `purge --apply` refuses rather than purging what no ledger records;
-/// `gc`, `rebuild` and a dry-run purge sign nothing.
+/// `rebuild` and a dry-run purge sign nothing.
 fn purge_attestation(config: &Config, stores: &Stores) -> Option<AttestationContext> {
     let seed = config.attestation_key_seed?;
     let key = LocalAttestationKey::new(

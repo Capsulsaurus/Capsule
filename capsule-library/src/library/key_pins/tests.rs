@@ -3,6 +3,7 @@ use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::{
     BlobRole, CustodyReceipt, CustodyReceiptCore, ReceiptExpectations, verify_receipt,
 };
+use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -182,7 +183,7 @@ fn a_receipt_persisted_before_a_rotation_still_verifies() {
         unknown: Default::default(),
     };
     let receipt = CustodyReceipt {
-        server_sig: old.sign(&core.signing_bytes()),
+        server_sig: old.sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
         core,
     };
     let expected = ReceiptExpectations {

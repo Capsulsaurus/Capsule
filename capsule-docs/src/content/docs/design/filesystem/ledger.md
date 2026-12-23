@@ -144,6 +144,8 @@ R1. It is a dry run unless given `--apply`, is idempotent, and exits non-zero on
 
 R2. Each owner's chain is verified first, signatures when the host holds the attestation key and links otherwise, and the report says which. A break stops that owner at its last good entry; other owners continue.
 
+R12. What a break hides is kept. The rows after it are not restored, so their blobs have no reference, and collection stops for the whole server until every ledger verifies (:rule[design/filesystem/server#GC9]). A cut ledger verifies again once `rebuild --apply` has moved its anchor. A signature that fails has no such repair: the ledger comes back from a backup, or is read by the build that signed it.
+
 R3. A row the index already holds is compared and never overwritten.
 
 R4. Each manifest's device signature is verified against the directory version in force at its entry: by ledger order within one ledger, by the server's recorded clock across two. A device added later fails, one revoked later does not, and no manifest timestamp is compared.

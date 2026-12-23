@@ -69,6 +69,7 @@ use std::sync::{Arc, Mutex};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{HybridSignature, HybridSigningKey};
 use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::storage_attestation::{
     AttestationNonce, AttestedAsset, STORAGE_ATTESTATION_VERSION, StorageAttestation,
     StorageAttestationCore,
@@ -115,8 +116,8 @@ pub trait ReceiptSigner: std::fmt::Debug + Send + Sync {
     /// consequence of being able to sign at all.
     fn verifying_key(&self) -> capsule_core::crypto::keys::HybridVerifyingKey;
 
-    /// Sign the canonical core bytes.
-    fn sign(&self, bytes: &[u8]) -> HybridSignature;
+    /// Sign the canonical core bytes of an object of `kind`.
+    fn sign(&self, kind: SignedKind, bytes: &[u8]) -> HybridSignature;
 }
 
 /// A process-local attestation key.
@@ -198,8 +199,8 @@ impl ReceiptSigner for LocalAttestationKey {
         self.signing.verifying_key()
     }
 
-    fn sign(&self, bytes: &[u8]) -> HybridSignature {
-        self.signing.sign(bytes)
+    fn sign(&self, kind: SignedKind, bytes: &[u8]) -> HybridSignature {
+        self.signing.sign(kind, bytes)
     }
 }
 
@@ -607,7 +608,7 @@ pub(crate) fn sign_receipt(
         unknown: Default::default(),
     };
     CustodyReceipt {
-        server_sig: signer.sign(&core.signing_bytes()),
+        server_sig: signer.sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
         core,
     }
 }
@@ -616,8 +617,8 @@ pub(crate) fn sign_receipt(
 ///
 /// Under the same attestation key as a receipt, and for the same reason: the attestation is
 /// evidence a client keeps, and only the key whose history the server publishes append-only
-/// makes it verifiable for as long as the client keeps it. The two signed shapes cannot be
-/// confused — the core's `version` and field set differ, so neither decodes as the other.
+/// makes it verifiable for as long as the client keeps it. The two cannot be
+/// confused: each is signed as its own [`SignedKind`].
 ///
 /// Not logged in the chain: a verdict is a point-in-time read, not a custody event, and a log
 /// entry per audit would make the receipt log's length a function of how often clients ask.
@@ -644,7 +645,7 @@ pub fn sign_storage_attestation(
         "signed a storage attestation"
     );
     StorageAttestation {
-        server_sig: signer.sign(&core.signing_bytes()),
+        server_sig: signer.sign(SignedKind::StorageAttestation, &core.signing_bytes()),
         core,
     }
 }

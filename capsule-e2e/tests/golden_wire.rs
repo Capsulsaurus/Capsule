@@ -38,6 +38,7 @@ use capsule_core::crypto::provenance::{
     PROVENANCE_RECORD_VERSION, ProvenanceRecord, RecordDecodeError,
 };
 use capsule_core::crypto::receipts::CustodyReceipt;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_e2e::fixtures::golden::{
     self, Exchange, RECORDS_FILE, Records, TRANSCRIPT_FILE, Transcript,
 };
@@ -497,9 +498,11 @@ fn golden_records_decode_verify_and_round_trip_byte_identically() {
             .device(&stripped.core.created_by_device)
             .expect("checked above");
         assert!(
-            !signer
-                .dsk_public
-                .verify(&stripped.signing_bytes(), &stripped.device_sig),
+            !signer.dsk_public.verify(
+                SignedKind::AssetManifest,
+                &stripped.signing_bytes(),
+                &stripped.device_sig
+            ),
             "{at}: stripping the unknown keys fails verification"
         );
     }
@@ -527,6 +530,7 @@ fn check_record(at: &str, directory: &DeviceDirectory, hex: &str) -> ProvenanceR
         .unwrap_or_else(|| panic!("{at}: the directory lists the signing device"));
     assert!(
         signer.dsk_public.verify(
+            SignedKind::AssetManifest,
             &record.manifest.signing_bytes(),
             &record.manifest.device_sig
         ),
@@ -898,7 +902,7 @@ fn receipt_with_unknown_fields(
         .insert("x_placement".to_owned(), cbor_value(&nested));
     core.unknown
         .insert("z".to_owned(), cbor_value(&(-3i64, "newer")));
-    let server_sig = writer.sign(&core.signing_bytes());
+    let server_sig = writer.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     CustodyReceipt { core, server_sig }
 }
 

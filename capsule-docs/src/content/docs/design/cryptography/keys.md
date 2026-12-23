@@ -272,7 +272,7 @@ What it would add is recovery of an album that a co-owner never joined. v1 answe
 
 O1. Every schema that has both keeps `owner_id` distinct from `user_id`, though every owner is one user today.
 
-O2 (planned #1535). The HKDF label prefix `owner-group/`, the MLS exporter prefix `capsule ogk` and the master-seal purpose `ogk` have no other use. Nothing checks this today.
+O2. The HKDF label prefix `owner-group/`, the MLS exporter prefix `capsule ogk` and the master-seal purpose `ogk` have no other use. No label in the registry may begin with one (:rule[design/cryptography/primitives#D4]).
 
 O3. No format carries an empty or placeholder field for it. It would be a new escrow slot and new optional keys.
 

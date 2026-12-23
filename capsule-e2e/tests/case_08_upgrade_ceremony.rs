@@ -10,6 +10,7 @@
 //! cannot sign an intent, so the proposer here is the harness-held device the directory names.
 
 use capsule_core::crypto::primitives::CRYPTO_SUITE_ID;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::upgrade::{SignedUpgradeIntent, UpgradeIntent};
 use capsule_e2e::push::push_asset;
 use capsule_e2e::{Device, PROTOCOL_VERSION, Server, entry_for};
@@ -46,9 +47,10 @@ async fn e2e_case_8_a_proposed_upgrade_quiesces_the_album_until_it_is_aborted() 
         unknown: Default::default(),
     };
     let intent_id = intent.intent_id;
-    let proposer_sig = a
-        .proposer
-        .sign(&intent.signing_bytes().expect("an intent encodes"));
+    let proposer_sig = a.proposer.sign(
+        SignedKind::UpgradeIntent,
+        &intent.signing_bytes().expect("an intent encodes"),
+    );
     let signed = capsule_core::cbor::to_canonical_vec(&SignedUpgradeIntent {
         intent,
         proposer_sig,

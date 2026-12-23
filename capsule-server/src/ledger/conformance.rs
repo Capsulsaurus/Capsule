@@ -23,6 +23,7 @@
 use capsule_core::cbor::to_canonical_vec;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -126,7 +127,10 @@ pub(crate) fn newer_frame<C: Serialize>(core: &C, signer: &LocalAttestationKey) 
         core: &'a C,
         server_sig: HybridSignature,
     }
-    let server_sig = signer.sign(&to_canonical_vec(core).expect("a core serializes"));
+    let server_sig = signer.sign(
+        SignedKind::LedgerEntry,
+        &to_canonical_vec(core).expect("a core serializes"),
+    );
     let body = to_canonical_vec(&Newer { core, server_sig }).expect("an entry serializes");
     let mut frame = u32::try_from(body.len())
         .expect("an entry is far smaller than 4 GiB")
@@ -375,7 +379,7 @@ pub async fn a_version_one_ledger_still_verifies(harness: &dyn Harness) {
             &signer,
         );
         super::LEDGER_VERSION_V1.clone_into(&mut entry.core.version);
-        entry.server_sig = Some(signer.sign(&entry.core.signing_bytes()));
+        entry.server_sig = Some(signer.sign(SignedKind::LedgerEntry, &entry.core.signing_bytes()));
         head = Some(LedgerHead {
             seq: entry.core.seq,
             hash: entry.chain_hash(),

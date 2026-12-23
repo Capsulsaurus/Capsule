@@ -17,9 +17,10 @@ use uuid::Uuid;
 
 use crate::cbor;
 use crate::crypto::hash::{Hash32, hash_bytes};
+use crate::crypto::label::Label;
 
 /// Domain-separation label (versioned; a construction change bumps the suffix).
-pub const DEVICE_COHORT_V1: &str = "capsule-device-cohort/v1";
+pub const DEVICE_COHORT_V1: &str = Label::DeviceCohort.as_str();
 
 /// Closed platform tag (wire value is the lowercase name; a new platform is an
 /// additive protocol change).

@@ -11,6 +11,7 @@ use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey, HybridVerifyingKey,
 };
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_library::library::{
     BlobVerdict, CustodyReceipt, CustodyReceiptCore, StorageVerdict, VerifierError,
 };
@@ -969,7 +970,7 @@ impl Courier {
                     unknown: Default::default(),
                 };
                 let receipt = CustodyReceipt {
-                    server_sig: key.sign(&core.signing_bytes()),
+                    server_sig: key.sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
                     core,
                 };
                 crate::testmock::receipt_row(receipt.core.receipt_seq, &receipt.to_canonical_cbor())

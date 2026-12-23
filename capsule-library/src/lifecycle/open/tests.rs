@@ -813,6 +813,71 @@ fn an_untrustworthy_persisted_directory_is_refused_on_open() {
     assert_eq!(reopened.device_directory(), &genuine);
 }
 
+/// A directory an earlier build signed over other bytes no longer verifies, yet it can hold the
+/// only list of the account's other devices and its revocations. Every write that replaces it
+/// keeps it, byte for byte.
+#[test]
+fn a_refused_directory_is_set_aside_before_it_is_replaced() {
+    use capsule_core::crypto::keys::HybridSigningKey;
+    use capsule_core::crypto::signed_kind::SignedKind;
+
+    let entry = |revoked_at: Option<String>| DeviceEntry {
+        device_id: Uuid::now_v7(),
+        dsk_public: HybridSigningKey::generate().verifying_key(),
+        dek_public: None,
+        added_at: DEVICE_ADDED_AT.into(),
+        revoked_at,
+        unknown: Default::default(),
+    };
+    let set_aside = |lib: &Path| -> Vec<Vec<u8>> {
+        fs::read_dir(lib.join(".library"))
+            .unwrap()
+            .map(|file| file.unwrap().path())
+            .filter(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                name.starts_with("directory.refused-")
+            })
+            .map(|path| fs::read(path).unwrap())
+            .collect()
+    };
+    type Change = fn(&mut Workspace, DeviceEntry);
+    let changes: [(&str, Change); 3] = [
+        ("cross-sign", |ws, added| {
+            ws.cross_sign_device(added).unwrap();
+        }),
+        ("bind", |ws, _| ws.bind_account_id(Uuid::now_v7()).unwrap()),
+        ("bind again", |ws, _| {
+            ws.bind_account_id(ws.user_id()).unwrap();
+        }),
+    ];
+    for (case, change) in changes {
+        let lib = TempDir::new().unwrap();
+        let mut ws = fast_workspace(lib.path());
+        ws.cross_sign_device(entry(None)).unwrap();
+        let mut older = ws.device_directory().clone();
+        older.core.devices.push(entry(Some(DEVICE_ADDED_AT.into())));
+        older.signature = ws.account.user_ik.sign(
+            SignedKind::AlbumDoc,
+            &cbor::to_canonical_vec(&older.core).unwrap(),
+        );
+        drop(ws);
+        plant_directory(lib.path(), &older);
+        let planted = fs::read(Workspace::directory_path(lib.path())).unwrap();
+
+        let mut reopened = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+        assert_eq!(reopened.device_directory().core.devices.len(), 1, "{case}");
+        change(&mut reopened, entry(None));
+        assert_eq!(
+            set_aside(lib.path()),
+            std::slice::from_ref(&planted),
+            "{case}"
+        );
+        // What replaced it is this device's own, so nothing more is set aside.
+        reopened.cross_sign_device(entry(None)).unwrap();
+        assert_eq!(set_aside(lib.path()), [planted], "{case}");
+    }
+}
+
 /// **#467.** Once an asset's manifest names the library's id, rebinding is refused — and the
 /// refusal changes nothing, on disk or in memory.
 #[test]

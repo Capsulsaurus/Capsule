@@ -9,41 +9,26 @@
 //! revoke on a signature by the account's identity key means a stolen token can revoke only
 //! itself — it cannot escalate a theft into a denial of service.
 //!
-//! # Why the message is built here rather than at each end
+//! # Why both ends are here
 //!
 //! The server verifies this proof and a client produces it, so it is a two-ended format — and a
 //! two-ended format defined twice is one edit away from a signature that stops verifying. This
-//! is the same reasoning that moved the custody receipt into [`crate::crypto::receipts`], with
-//! one difference that makes it cheaper: the signed message is a byte string rather than a CBOR
-//! map, so there is no key-ordering trap. The trap that remains is the domain separator, and
-//! that is exactly what a shared constant removes.
+//! is the same reasoning that moved the custody receipt into [`crate::crypto::receipts`].
 //!
-//! # Domain separation is not decoration
-//!
-//! The IK signs several things — the device directory core, and this. A bare challenge is a
-//! short opaque string, and a signature over one is a signature over anything else of that
-//! shape. Prefixing every revoke-all proof with [`REVOKE_ALL_DOMAIN`] means a signature
-//! produced for one purpose cannot be replayed as the other, whatever a future ceremony chooses
-//! to sign.
+//! The IK signs several things, and a bare challenge is a short opaque string. The proof is one of
+//! the [`SignedKind::RevokeAll`] kind, so a signature given for it is not one over anything else of
+//! that shape, nor the reverse.
 
-use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
+use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 
-/// The domain separator every revoke-all proof is signed under.
-///
-/// Versioned, so a future change to what the proof covers is a *different* message rather than
-/// a silently compatible one.
-pub const REVOKE_ALL_DOMAIN: &[u8] = b"capsule/revoke-all/v1";
-
-/// The exact bytes a revoke-all proof signs, for `challenge`.
+/// The revoke-all proof for `challenge`, under the account's identity key.
 ///
 /// The challenge is a single-use, server-issued, high-entropy token; it carries the freshness
-/// and the account binding, and this function carries the domain.
+/// and the account binding.
 #[must_use]
-pub fn revoke_all_signing_bytes(challenge: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(REVOKE_ALL_DOMAIN.len() + challenge.len());
-    bytes.extend_from_slice(REVOKE_ALL_DOMAIN);
-    bytes.extend_from_slice(challenge.as_bytes());
-    bytes
+pub fn sign_revoke_all_proof(identity_key: &HybridSigningKey, challenge: &str) -> HybridSignature {
+    identity_key.sign(SignedKind::RevokeAll, challenge.as_bytes())
 }
 
 /// Whether `signature` is a valid revoke-all proof for `challenge` under `identity_key`.
@@ -58,7 +43,7 @@ pub fn verify_revoke_all_proof(
     challenge: &str,
     signature: &HybridSignature,
 ) -> bool {
-    identity_key.verify(&revoke_all_signing_bytes(challenge), signature)
+    identity_key.verify(SignedKind::RevokeAll, challenge.as_bytes(), signature)
 }
 
 #[cfg(test)]

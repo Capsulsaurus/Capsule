@@ -277,7 +277,7 @@ fn signed_receipt() -> (HybridVerifyingKey, Vec<u8>) {
         received_at: RECEIVED_AT.into(),
         unknown: Default::default(),
     };
-    let server_sig = key.sign(&core.signing_bytes());
+    let server_sig = key.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     let receipt = CustodyReceipt { core, server_sig };
     (key.verifying_key(), receipt.to_canonical_cbor())
 }
@@ -454,6 +454,7 @@ async fn fetch_attestation_keys_resolves_against_the_origin_not_the_api_root() {
 
 // ─── Signed storage attestation ─────────────────────────────────────────────
 
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::storage_attestation::{
     AttestedAsset, AttestedBlob, STORAGE_ATTESTATION_VERSION, StorageAttestationCore,
 };
@@ -495,7 +496,7 @@ fn signed_attestation(key: &HybridSigningKey, nonce: AttestationNonce, durable: 
         unknown: Default::default(),
     };
     StorageAttestation {
-        server_sig: key.sign(&core.signing_bytes()),
+        server_sig: key.sign(SignedKind::StorageAttestation, &core.signing_bytes()),
         core,
     }
     .to_canonical_cbor()
@@ -1082,7 +1083,7 @@ fn receipt_for(key: &HybridSigningKey, asset: Uuid, expected: &ReceiptExpectatio
         received_at: RECEIVED_AT.into(),
         unknown: Default::default(),
     };
-    let server_sig = key.sign(&core.signing_bytes());
+    let server_sig = key.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     CustodyReceipt { core, server_sig }.to_canonical_cbor()
 }
 

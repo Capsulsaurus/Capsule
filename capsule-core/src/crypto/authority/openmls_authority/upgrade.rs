@@ -37,6 +37,7 @@ use super::{
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{DeviceDirectory, HybridSigningKey};
+use crate::crypto::signed_kind::SignedKind;
 pub use crate::crypto::upgrade::{
     DEFAULT_UPGRADE_DEADLINE, SignedUpgradeIntent, UpgradeIntent, UpgradeLineage,
 };
@@ -144,7 +145,10 @@ impl OpenMlsAuthority {
             deadline_secs,
             unknown: Default::default(),
         };
-        let proposer_sig = self.identity.dsk.sign(&intent.signing_bytes()?);
+        let proposer_sig = self
+            .identity
+            .dsk
+            .sign(SignedKind::UpgradeIntent, &intent.signing_bytes()?);
         let signed = SignedUpgradeIntent {
             intent: intent.clone(),
             proposer_sig,

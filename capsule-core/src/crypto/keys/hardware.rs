@@ -22,6 +22,7 @@ use ml_dsa::{B32, Keypair as _, MlDsa65, Signer as _, SigningKey as MlSigningKey
 use super::hybrid_sig::{HybridSignature, HybridVerifyingKey};
 use super::signer::Signer;
 use crate::crypto::CryptoError;
+use crate::crypto::signed_kind::SignedKind;
 
 /// The per-platform hardware secure element, implemented by native code (Swift/Kotlin) behind the
 /// `capsule_sdk` namespace's `FfiHardwareSigner` foreign trait. Rust calls *into* it to enroll a
@@ -148,16 +149,17 @@ impl HardwareBackedSigner {
 }
 
 impl Signer for HardwareBackedSigner {
-    fn sign(&self, msg: &[u8]) -> Result<HybridSignature, CryptoError> {
+    fn sign(&self, kind: SignedKind, signed: &[u8]) -> Result<HybridSignature, CryptoError> {
+        let msg = kind.message(signed);
         let ed = self
             .hardware
-            .sign_classical(self.key_alias.clone(), msg.to_vec())
+            .sign_classical(self.key_alias.clone(), msg.clone())
             .map_err(|_| CryptoError::Auth("hardware classical signature failed"))?;
         let ed: [u8; 64] = ed
             .as_slice()
             .try_into()
             .map_err(|_| CryptoError::Malformed("hardware Ed25519 signature must be 64 bytes"))?;
-        let ml = self.ml.sign(msg).encode().to_vec();
+        let ml = self.ml.sign(&msg).encode().to_vec();
         Ok(HybridSignature::from_halves(ed, ml))
     }
 

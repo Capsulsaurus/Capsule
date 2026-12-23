@@ -44,6 +44,7 @@ use uuid::Uuid;
 
 use crate::cbor::OpenMap;
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature, HybridSigningKey};
+use crate::crypto::signed_kind::SignedKind;
 
 /// What went wrong encoding or verifying an album roster.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -183,7 +184,7 @@ impl SignedAlbumRoster {
     ///
     /// Returns [`MembershipError::Encode`] if the roster cannot be canonically encoded.
     pub fn sign(roster: AlbumRoster, dsk: &HybridSigningKey) -> Result<Self, MembershipError> {
-        let attester_sig = dsk.sign(&roster.signing_bytes()?);
+        let attester_sig = dsk.sign(SignedKind::AlbumRoster, &roster.signing_bytes()?);
         Ok(Self {
             roster,
             attester_sig,
@@ -217,10 +218,11 @@ impl SignedAlbumRoster {
         if entry.revoked_at.is_some() {
             return Err(MembershipError::Attester("the attesting device is revoked"));
         }
-        if !entry
-            .dsk_public
-            .verify(&self.roster.signing_bytes()?, &self.attester_sig)
-        {
+        if !entry.dsk_public.verify(
+            SignedKind::AlbumRoster,
+            &self.roster.signing_bytes()?,
+            &self.attester_sig,
+        ) {
             return Err(MembershipError::Attester(
                 "the attester's DSK signature does not verify",
             ));

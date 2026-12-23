@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use capsule_core::crypto::keys::ClassicalAlgorithm;
+use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 
 use super::*;
@@ -134,8 +135,14 @@ fn an_enrolled_record_reattaches_to_the_same_published_key() {
 
     let reattached = loaded.reattach(&account, element.clone()).unwrap();
     assert_eq!(reattached.verifying_key(), signer.verifying_key());
-    let sig = reattached.sign(b"manifest").unwrap();
-    assert!(signer.verifying_key().verify(b"manifest", &sig));
+    let sig = reattached
+        .sign(SignedKind::AssetManifest, b"manifest")
+        .unwrap();
+    assert!(
+        signer
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, b"manifest", &sig)
+    );
 }
 
 #[test]

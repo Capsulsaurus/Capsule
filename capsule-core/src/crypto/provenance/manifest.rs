@@ -21,6 +21,7 @@ use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, HybridSignature, Signer};
+use crate::crypto::signed_kind::SignedKind;
 
 /// Current asset-manifest schema string.
 pub const ASSET_MANIFEST_VERSION: &str = "asset-manifest/v1";
@@ -290,8 +291,8 @@ impl ManifestCore {
         write_tier: &dyn Signer,
     ) -> Result<AssetManifest, CryptoError> {
         let bytes = self.signing_bytes();
-        let device_sig = device.sign(&bytes)?;
-        let write_sig = write_tier.sign(&bytes)?;
+        let device_sig = device.sign(SignedKind::AssetManifest, &bytes)?;
+        let write_sig = write_tier.sign(SignedKind::AssetManifest, &bytes)?;
         Ok(AssetManifest {
             core: self,
             device_sig,
@@ -467,8 +468,8 @@ impl DerivativeCore {
     ) -> Result<DerivativeManifest, CryptoError> {
         let bytes = self.signing_bytes();
         Ok(DerivativeManifest {
-            device_sig: device.sign(&bytes)?,
-            write_sig: write_tier.sign(&bytes)?,
+            device_sig: device.sign(SignedKind::DerivativeManifest, &bytes)?,
+            write_sig: write_tier.sign(SignedKind::DerivativeManifest, &bytes)?,
             core: self,
         })
     }

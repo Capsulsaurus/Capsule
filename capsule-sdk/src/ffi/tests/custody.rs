@@ -9,6 +9,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
+use capsule_core::crypto::signed_kind::SignedKind;
 
 use super::*;
 
@@ -198,7 +199,8 @@ impl Custody {
                     unknown: std::collections::BTreeMap::default(),
                 };
                 let receipt = CustodyReceipt {
-                    server_sig: attestation_key().sign(&core.signing_bytes()),
+                    server_sig: attestation_key()
+                        .sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
                     core,
                 };
                 serde_json::from_str::<serde_json::Value>(&crate::testmock::receipt_row(

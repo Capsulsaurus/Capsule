@@ -1433,9 +1433,8 @@ pub struct RevokeChallengeResponse {
 pub struct RevokeAllRequest {
     /// The challenge that was issued.
     pub challenge: String,
-    /// The account identity key's hybrid signature over
-    /// [`revoke_all_signing_bytes`](capsule_core::crypto::revoke::revoke_all_signing_bytes),
-    /// canonical CBOR, base64.
+    /// The account identity key's hybrid signature over `capsule/revoke-all/v1`, a zero byte and
+    /// the challenge, canonical CBOR, base64.
     pub proof: String,
 }
 

@@ -66,6 +66,17 @@
 //!   reported, logged, and left alone. Deleting the row would erase the only record that the
 //!   asset should exist, which is the data-loss class the integrity principle forbids.
 //!
+//! # Nothing is collected while an owner ledger does not verify
+//!
+//! After a database loss the rows come back from the owner ledgers, and a rebuild stops an owner at
+//! the first entry that does not verify. The blobs of the rows after it are then unreferenced and
+//! healthy, which a reference count cannot tell from an orphan. So a pass first verifies every
+//! ledger ([`CollectionContext::with_ledger`]), and while one does not verify it marks and sweeps
+//! nothing, in either mode, and names the owner in [`CollectionReport::withheld`]. The whole pass
+//! is withheld and not one owner's blobs, because a blob nothing references names no owner. A host
+//! that holds no attestation key cannot say that a signed ledger verifies, so it collects nothing
+//! either. The housekeeping below still runs.
+//!
 //! # The retention floor is the client's, not the server's
 //!
 //! `retention_until` is signed into the `delete` manifest, so the purge worker reads it from
@@ -138,9 +149,10 @@ use crate::activity::ActivityStore;
 use crate::attestation::AttestationContext;
 use crate::blob::{BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetRow, PurgeOutcome, purge_refusal};
-use crate::ledger::LedgerEvent;
 pub use crate::ledger::rebuild::{PURGE as PURGE_ACTION, PURGED as PURGED_ACTION};
-use crate::store::{AssetId, StoreError, StoreFuture, UploadSessionStore};
+use crate::ledger::replay::LedgerKeys;
+use crate::ledger::{ChainFault, LedgerEvent, OwnerLedger};
+use crate::store::{AssetId, OwnerId, StoreError, StoreFuture, UploadSessionStore};
 
 /// How long a blob must sit at zero references before it is swept.
 ///
@@ -207,6 +219,28 @@ pub struct CollectionReport {
     /// Quarantined blobs deleted, or that a dry run would delete, because their addresses were
     /// repaired [`quarantine::KEEP_REPAIRED`] ago ([`quarantine`]).
     pub released: Vec<ContentAddress>,
+    /// The owner ledgers that do not verify here. While there is one, no blob is marked or swept.
+    pub withheld: Vec<Withheld>,
+}
+
+/// An owner ledger that keeps a pass from collecting anything.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Withheld {
+    /// The owner.
+    pub owner: OwnerId,
+    /// Why the ledger does not verify.
+    pub reason: WithheldReason,
+}
+
+/// Why an owner ledger does not verify on this host.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WithheldReason {
+    /// The chain breaks.
+    #[error(transparent)]
+    Broken(#[from] ChainFault),
+    /// The ledger is signed, and this host holds no attestation key to check it with.
+    #[error("it is signed, and this host holds no attestation key (ATTESTATION_KEY_SEED)")]
+    Unchecked,
 }
 
 /// What one purge pass found.
@@ -355,6 +389,8 @@ pub struct CollectionContext {
     attestation: Option<AttestationContext>,
     /// Set by [`Self::with_activity_sweep`]; `None` sweeps no activity events.
     activity: Option<Arc<dyn ActivityStore>>,
+    /// Set by [`Self::with_ledger`]; `None` collects without asking the ledgers.
+    ledger: Option<(Arc<dyn OwnerLedger>, LedgerKeys)>,
 }
 
 impl CollectionContext {
@@ -377,6 +413,7 @@ impl CollectionContext {
             progress: None,
             attestation: None,
             activity: None,
+            ledger: None,
         }
     }
 
@@ -412,6 +449,14 @@ impl CollectionContext {
         self
     }
 
+    /// The same collector, collecting nothing while a ledger in `ledger` does not verify under
+    /// `keys`.
+    #[must_use]
+    pub fn with_ledger(mut self, ledger: Arc<dyn OwnerLedger>, keys: LedgerKeys) -> Self {
+        self.ledger = Some((ledger, keys));
+        self
+    }
+
     /// The index that says what is referenced.
     pub fn index(&self) -> &dyn AssetIndex {
         self.references.index().as_ref()
@@ -431,15 +476,97 @@ impl CollectionContext {
 /// before the failure, which is safe in both directions: a mark is reversible and a sweep only
 /// ever removed a blob that was confirmed unreferenced twice. The upload-progress sweep runs
 /// after every blob is decided, so a session store that cannot answer fails the pass without
-/// having stopped the collection short.
+/// having stopped the collection short. A ledger that cannot be read fails the pass before any
+/// blob is decided; one that does not verify is no failure, and withholds the collection.
 #[tracing::instrument(skip(context), fields(mode = ?mode))]
 pub async fn collect(
     context: &CollectionContext,
     mode: Mode,
 ) -> Result<CollectionReport, StoreError> {
     let now = context.clock.now();
-    let mut report = CollectionReport::default();
+    let mut report = CollectionReport {
+        withheld: unverified_ledgers(context).await?,
+        ..CollectionReport::default()
+    };
+    if report.withheld.is_empty() {
+        visit_every(context, now, mode, &mut report).await?;
+    } else {
+        tracing::error!(
+            ledgers = report.withheld.len(),
+            "an owner ledger does not verify, so no blob is marked or swept"
+        );
+    }
 
+    sweep_progress(context, now, mode).await?;
+    report.expired_activity = sweep_activity(context, now, mode).await?;
+    report.released = quarantine::release_repaired(context, now, mode).await?;
+
+    tracing::info!(
+        marked = report.marked.len(),
+        unmarked = report.unmarked.len(),
+        swept = report.swept.len(),
+        reprieved = report.reprieved.len(),
+        dangling = report.dangling.len(),
+        withheld = report.withheld.len(),
+        expired_activity = report.expired_activity,
+        released = report.released.len(),
+        "a collection pass finished"
+    );
+    Ok(report)
+}
+
+/// Every owner ledger that does not verify on this host, in owner order.
+async fn unverified_ledgers(context: &CollectionContext) -> Result<Vec<Withheld>, StoreError> {
+    let Some((ledger, keys)) = &context.ledger else {
+        return Ok(Vec::new());
+    };
+    let unreadable = |error: crate::ledger::LedgerError| StoreError::Unavailable {
+        store: "ledger",
+        detail: error.to_string(),
+    };
+    let index = context.references.index();
+    let owners = crate::ledger::owners_to_verify(
+        ledger.owners().await.map_err(unreadable)?,
+        index.anchored_owners().await?,
+    );
+    let mut withheld = Vec::new();
+    for owner in owners {
+        // The anchor first. It follows its entry, so a scan that starts after it was read holds
+        // the entry it names, whatever a running server appends meanwhile.
+        let anchor = index.ledger_head(&owner).await?;
+        let scan = ledger.scan(&owner).await.map_err(unreadable)?;
+        let chain = keys.verify(&owner, &scan, anchor);
+        let reason = match chain.fault {
+            // An append that was interrupted, and acknowledged to nobody: the anchor says that
+            // nothing before the tear is missing.
+            Some(ChainFault::TornTail { .. })
+                if anchor.is_some_and(|anchor| {
+                    chain.head.is_some_and(|head| head.seq >= anchor.seq)
+                }) =>
+            {
+                None
+            }
+            Some(fault) => Some(WithheldReason::Broken(fault)),
+            None if chain.signed > 0 && !keys.checks_signatures() => {
+                Some(WithheldReason::Unchecked)
+            }
+            None => None,
+        };
+        if let Some(reason) = reason {
+            tracing::error!(%owner, %reason, "an owner ledger withholds the collection");
+            withheld.push(Withheld { owner, reason });
+        }
+    }
+    Ok(withheld)
+}
+
+/// Decide every blob the store holds.
+async fn visit_every(
+    context: &CollectionContext,
+    now: Timestamp,
+    mode: Mode,
+    report: &mut CollectionReport,
+) -> Result<(), StoreError> {
     // Every blob the store holds, page by page, so an incident-sized store does not have to fit
     // in memory. The address order is the port's contract, so a pass interrupted by a restart
     // resumes where the walk left off.
@@ -454,7 +581,7 @@ pub async fn collect(
                 detail: error.to_string(),
             })?;
         for entry in &page.entries {
-            visit(context, &entry.address, now, mode, &mut report).await?;
+            visit(context, &entry.address, now, mode, report).await?;
         }
         for debris in &page.debris {
             tracing::warn!(%debris, "the blob store holds something that is not a blob");
@@ -464,22 +591,7 @@ pub async fn collect(
             None => break,
         }
     }
-
-    sweep_progress(context, now, mode).await?;
-    report.expired_activity = sweep_activity(context, now, mode).await?;
-    report.released = quarantine::release_repaired(context, now, mode).await?;
-
-    tracing::info!(
-        marked = report.marked.len(),
-        unmarked = report.unmarked.len(),
-        swept = report.swept.len(),
-        reprieved = report.reprieved.len(),
-        dangling = report.dangling.len(),
-        expired_activity = report.expired_activity,
-        released = report.released.len(),
-        "a collection pass finished"
-    );
-    Ok(report)
+    Ok(())
 }
 
 /// Run the upload-progress sweep, if this collector carries one and the pass applies.

@@ -125,6 +125,7 @@ use capsule_server::store::{
 };
 
 pub(crate) mod idp;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_server::sync::{CURSOR_KEY_LEN, CursorCodec, SyncContext};
 use capsule_server::upload::authority::{
     AlbumWriteAccess, AuthorityError, AuthorityFuture, WriteAuthority,
@@ -219,9 +220,7 @@ pub(crate) fn signed_directory_by(ik: &HybridSigningKey, version: u64) -> Vec<u8
 /// Built through `capsule_core::crypto::revoke`, the same path a client takes: a test that
 /// assembled the signed bytes itself would pass while the two ends disagreed.
 pub(crate) fn revoke_proof(ik: &HybridSigningKey, challenge: &str) -> String {
-    let signature = ik.sign(&capsule_core::crypto::revoke::revoke_all_signing_bytes(
-        challenge,
-    ));
+    let signature = capsule_core::crypto::revoke::sign_revoke_all_proof(ik, challenge);
     base64::engine::general_purpose::STANDARD
         .encode(capsule_core::cbor::to_canonical_vec(&signature).expect("a signature encodes"))
 }
@@ -6230,7 +6229,10 @@ pub(crate) fn signed_upgrade_intent(
         deadline_secs,
         unknown: Default::default(),
     };
-    let proposer_sig = dsk.sign(&intent.signing_bytes().expect("an intent encodes"));
+    let proposer_sig = dsk.sign(
+        SignedKind::UpgradeIntent,
+        &intent.signing_bytes().expect("an intent encodes"),
+    );
     capsule_core::cbor::to_canonical_vec(&SignedUpgradeIntent {
         intent,
         proposer_sig,

@@ -26,6 +26,7 @@ pub use artifact::{export_with_params, export_with_params_to, export_with_salt_a
 use thiserror::Error;
 use zeroize::Zeroizing;
 
+use crate::crypto::label::Label;
 use crate::crypto::primitives::DeviceTier;
 use crate::crypto::pwkdf::{self, WrappedSecret};
 use crate::crypto::{CryptoError, kdf, rng};
@@ -123,12 +124,6 @@ pub fn recover_master_key(
 
 // ── Recovery verification cadence ───────────────────────────────────
 
-/// Domain-separation label for the recovery-verification derived-tag compare
-/// (SSoT: [Backup — Recovery Verification Cadence]).
-///
-/// [Backup — Recovery Verification Cadence]: https://docs/design/backup-recovery/#recovery-verification-cadence
-pub const RECOVERY_VERIFY_V1: &[u8] = b"capsule-recovery-verify/v1";
-
 /// Outcome of a local recovery-secret verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerifyOutcome {
@@ -153,8 +148,8 @@ pub fn verify_recovery_secret(
     let Ok(unwrapped) = recover_master_key(cached_escrow, passphrase) else {
         return VerifyOutcome::NotVerified;
     };
-    let tag_a = kdf::hkdf_sha512(unwrapped.as_slice(), b"", RECOVERY_VERIFY_V1, 32);
-    let tag_b = kdf::hkdf_sha512(device_master, b"", RECOVERY_VERIFY_V1, 32);
+    let tag_a = kdf::hkdf_sha512(unwrapped.as_slice(), b"", Label::RecoveryVerify, 32);
+    let tag_b = kdf::hkdf_sha512(device_master, b"", Label::RecoveryVerify, 32);
     if tag_a == tag_b {
         VerifyOutcome::Verified
     } else {

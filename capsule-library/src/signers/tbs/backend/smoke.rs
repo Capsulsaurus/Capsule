@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use capsule_core::crypto::keys::{P256HybridSigningKey, Signer as _};
+use capsule_core::crypto::signed_kind::SignedKind;
 
 use super::*;
 
@@ -27,10 +28,16 @@ fn windows_tpm_signer_composes_through_p256_hybrid() {
     let hybrid = P256HybridSigningKey::enroll(signer.clone(), alias, &[3u8; 32])
         .expect("compose P-256 hybrid");
     let msg = b"asset manifest bytes";
-    let sig = hybrid.sign(msg).expect("sign");
+    let sig = hybrid.sign(SignedKind::AssetManifest, msg).expect("sign");
     assert!(
-        hybrid.verifying_key().verify(msg, &sig),
+        hybrid
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, msg, &sig),
         "the TPM-composed hybrid signature verifies against the published key"
     );
-    assert!(!hybrid.verifying_key().verify(b"tampered", &sig));
+    assert!(
+        !hybrid
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, b"tampered", &sig)
+    );
 }

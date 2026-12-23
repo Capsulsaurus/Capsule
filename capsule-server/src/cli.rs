@@ -140,6 +140,10 @@ pub enum Command {
     /// gives an in-flight finalization retry time to re-reference it. Every pass also deletes
     /// the account activity events older than the 90-day retention window, which an account
     /// that stopped recording would otherwise keep; a dry run counts them.
+    ///
+    /// No blob is marked or swept while an owner ledger does not verify, because a rebuild may
+    /// have left healthy blobs without a row. Checking a signed ledger takes
+    /// `ATTESTATION_KEY_SEED`. The report names the ledgers, and the pass exits non-zero.
     Gc {
         /// Carry it out. Without this nothing is marked, unmarked, swept or deleted.
         ///
@@ -976,13 +980,19 @@ fn mode(apply: bool) -> Mode {
 /// `gc/mod.rs` is not this change's to edit. The state left behind is safe either way, by the
 /// module's own argument — a mark is reversible, and a sweep only ever removed a blob confirmed
 /// unreferenced twice — so re-running the pass is the correct response to one that stopped.
+///
+/// Exits [`EXIT_FINDINGS`] when an owner ledger that does not verify withheld the collection.
 async fn collect(config: &Config, mode: Mode) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
     let report = crate::gc::collect(&maintenance.collection, mode)
         .await
         .map_err(|error| eyre!("the collection pass could not finish: {error}"))?;
     print!("{}", render_collection(&report, mode));
-    Ok(ExitCode::SUCCESS)
+    Ok(if report.withheld.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(EXIT_FINDINGS)
+    })
 }
 
 /// Drop the blob references of tombstoned assets past their retention window.
@@ -1425,6 +1435,17 @@ impl std::fmt::Display for Rendered<'_, CollectionReport> {
         let Self(report, mode) = *self;
         writeln!(f, "garbage collection ({})", posture(mode))?;
         let mut quiet = true;
+        if !report.withheld.is_empty() {
+            quiet = false;
+            writeln!(
+                f,
+                "  no blob was marked or swept: owner ledgers that do not verify ({})",
+                report.withheld.len()
+            )?;
+            for held in &report.withheld {
+                writeln!(f, "    {}: {}", held.owner, held.reason)?;
+            }
+        }
         for (class, addresses) in [
             ("marked", &report.marked),
             ("unmarked", &report.unmarked),

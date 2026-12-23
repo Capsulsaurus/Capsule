@@ -54,7 +54,7 @@ proptest! {
         let signed_bytes = from_newer_writer(&intent(), &unknown, &[]);
         let intent: UpgradeIntent = crate::cbor::from_slice(&signed_bytes).unwrap();
         prop_assert_eq!(&intent.signing_bytes().unwrap(), &signed_bytes);
-        let mut signed = SignedUpgradeIntent { intent, proposer_sig: dsk().sign(&signed_bytes) };
+        let mut signed = SignedUpgradeIntent { intent, proposer_sig: dsk().sign(SignedKind::UpgradeIntent, &signed_bytes) };
         prop_assert_eq!(signed.verify(&directory(), ALBUM), Ok(()));
         signed.intent.unknown.clear();
         prop_assert!(signed.verify(&directory(), ALBUM).is_err());

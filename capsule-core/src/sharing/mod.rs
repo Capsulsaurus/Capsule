@@ -54,7 +54,8 @@ use zeroize::Zeroizing;
 use crate::cbor;
 use crate::crypto::encryption::{open_blob, seal_blob};
 use crate::crypto::keys::Amk;
-use crate::crypto::primitives::{Argon2Params, info};
+use crate::crypto::label::Label;
+use crate::crypto::primitives::Argon2Params;
 use crate::crypto::pwkdf::{self, WrappedSecret};
 use crate::crypto::{kdf, rng};
 
@@ -365,7 +366,7 @@ fn link_wrap_key(
     fragment_secret: &[u8; LINK_SECRET_LEN],
     opaque_id: &[u8; OPAQUE_ID_LEN],
 ) -> [u8; 32] {
-    kdf::derive_key32(fragment_secret, opaque_id, info::SHARE_SCOPE_WRAP_V1)
+    kdf::derive_key32(fragment_secret, opaque_id, Label::ShareScopeWrap)
 }
 
 /// Encapsulate `material` around a fresh link secret, optionally adding the Argon2id
@@ -583,7 +584,7 @@ fn metadata_key(
     fragment_secret: &[u8; LINK_SECRET_LEN],
     opaque_id: &[u8; OPAQUE_ID_LEN],
 ) -> [u8; 32] {
-    kdf::derive_key32(fragment_secret, opaque_id, info::SHARE_METADATA_V1)
+    kdf::derive_key32(fragment_secret, opaque_id, Label::ShareMetadata)
 }
 
 /// Prepare everything the server needs to serve a link whose scope is already encapsulated

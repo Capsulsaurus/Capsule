@@ -84,6 +84,7 @@ use zeroize::Zeroizing;
 use super::AlbumAuthority;
 use crate::ambient::IdSource;
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::label::Label;
 
 /// The MLS ciphersuite Capsule pins every album group to: X-Wing (ML-KEM-768 + X25519) KEM,
 /// ChaCha20-Poly1305 AEAD, SHA-256, Ed25519 signatures — codepoint `0x004D`. The suite ships
@@ -109,11 +110,6 @@ pub(crate) fn pinned_capabilities() -> Capabilities {
         .credentials(vec![CredentialType::Basic])
         .build()
 }
-
-/// The RFC 9420 exporter label the AMK content key is derived under. A fixed, suite-scoped
-/// domain-separation string; the album id is the exporter *context*, so two albums at the same
-/// epoch never export the same AMK.
-const AMK_EXPORT_LABEL: &str = "capsule amk v1";
 
 /// The AMK content-key length (32 bytes), matching [`Amk`](crate::crypto::keys::Amk).
 pub(crate) const AMK_LEN: usize = 32;
@@ -1017,7 +1013,7 @@ impl OpenMlsAuthority {
             .group
             .export_secret(
                 self.identity.provider.crypto(),
-                AMK_EXPORT_LABEL,
+                Label::MlsAmk.as_str(),
                 self.album_id.as_bytes(),
                 AMK_LEN,
             )

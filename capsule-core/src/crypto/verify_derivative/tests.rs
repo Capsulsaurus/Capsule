@@ -308,7 +308,8 @@ fn rejects_an_unparseable_generation_time() {
 fn rejects_a_forged_device_signature() {
     let f = Fixture::new();
     let mut m = f.first();
-    m.device_sig = HybridSigningKey::from_seed_bytes(&[99; 32], &[99; 32]).sign(b"garbage");
+    m.device_sig = HybridSigningKey::from_seed_bytes(&[99; 32], &[99; 32])
+        .sign(SignedKind::DerivativeManifest, b"garbage");
     assert_eq!(f.verify(&m, None), rejects(RejectReason::BadDeviceSig));
 }
 
@@ -410,8 +411,8 @@ proptest! {
         let signed_bytes = from_newer_writer(&core, &unknown, &[]);
         let mut received = DerivativeManifest {
             core: crate::cbor::from_slice(&signed_bytes).unwrap(),
-            device_sig: f.device.sign(&signed_bytes),
-            write_sig: f.write1.sign(&signed_bytes),
+            device_sig: f.device.sign(SignedKind::DerivativeManifest, &signed_bytes),
+            write_sig: f.write1.sign(SignedKind::DerivativeManifest, &signed_bytes),
         };
         prop_assert_eq!(&received.signing_bytes(), &signed_bytes);
         prop_assert_eq!(f.verify(&received, None), VerifyOutcome::Accept);

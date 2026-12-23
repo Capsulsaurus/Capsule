@@ -3,6 +3,7 @@ use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::{
     BlobRole as ReceiptRole, CustodyReceipt, CustodyReceiptCore, role_str,
 };
+use capsule_core::crypto::signed_kind::SignedKind;
 
 /// This crate can construct, sign and verify a custody receipt from **core's own type**
 /// while linking `capsule-core` with `default-features = false`.
@@ -37,7 +38,7 @@ fn the_server_can_sign_a_receipt_from_cores_own_type() {
         unknown: Default::default(),
     };
     let receipt = CustodyReceipt {
-        server_sig: key.sign(&core.signing_bytes()),
+        server_sig: key.sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
         core,
     };
 

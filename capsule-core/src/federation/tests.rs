@@ -3,6 +3,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::ambient::testing::TestIds;
 use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
+use crate::crypto::signed_kind::SignedKind;
 
 fn dev(n: u128) -> Uuid {
     Uuid::from_u128(n)
@@ -421,7 +422,7 @@ proptest! {
         let view: Value = cbor::from_slice(&plain.signing_bytes(&dev(8))).unwrap();
         let signed_bytes = from_newer_writer(&view, &unknown, &["member_hint"]);
         let signature: Value =
-            cbor::from_slice(&cbor::to_canonical_vec(&ik.sign(&signed_bytes)).unwrap()).unwrap();
+            cbor::from_slice(&cbor::to_canonical_vec(&ik.sign(SignedKind::GroupAssertion, &signed_bytes)).unwrap()).unwrap();
         let mut signed: Value = cbor::from_slice(&signed_bytes).unwrap();
         let with_album = cbor::to_canonical_vec(&signed).unwrap();
         prop_assert!(

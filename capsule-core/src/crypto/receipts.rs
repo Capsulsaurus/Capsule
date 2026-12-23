@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::cbor::{self, CanonicalError};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 
 /// A blob's role within an asset (closed enum; the value set is owned by the
 /// transfer durability doc).
@@ -197,7 +198,11 @@ impl CustodyReceipt {
     /// Verify the hybrid signature under a specific attestation public key.
     #[must_use]
     pub fn verify_under(&self, key: &HybridVerifyingKey) -> bool {
-        key.verify(&self.core.signing_bytes(), &self.server_sig)
+        key.verify(
+            SignedKind::CustodyReceipt,
+            &self.core.signing_bytes(),
+            &self.server_sig,
+        )
     }
 }
 

@@ -21,7 +21,6 @@ An attacker may hold a device's keys and sign valid records. A server may drop, 
 
 - **A new reader cannot see that the end is missing.** A chain shows that nothing was removed _before_ its head. A device that has never seen the asset has no head to compare, so a server can serve it a shorter history that verifies. The server's receipts and a device that has seen more are the only remedies.
 - **Authorship is a device, not a photographer.** A signature says which device sealed the file, and not who took the photo or when.
-- **Records are not domain-separated.** The signed bytes carry a version string and no context label of their own ([#1507](https://github.com/Capsulsaurus/Capsule/issues/1507)).
 - **The manifest is readable by the server.** It holds no secret, and shows the owner, album, device, size, action and times.
 
 ## Asset Manifest
@@ -202,4 +201,3 @@ Not tested: a truncated history shown to a first-time reader, which cannot be de
 - [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of :rule[A3].
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): commitments in the manifest.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.
-- [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507): signature contexts.
