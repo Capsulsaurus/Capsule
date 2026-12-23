@@ -1086,6 +1086,7 @@ fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
         .unwrap();
     let ciphertext = encrypt_asset_vec_with_prefix(&key, core.nonce_prefix, original).1;
     core.ciphertext_hash = capsule_core::crypto::hash::hash_bytes(&ciphertext);
+    core.plaintext_size = original.len() as u64;
     Wire {
         manifest_cbor: cbor::to_canonical_vec(&signed_record(&pair.b, album, core)).unwrap(),
         metadata_blob: next.metadata_blob,
@@ -1122,6 +1123,60 @@ fn a_remote_replacement_holds_the_original_it_displaces() {
         .adopt_remote_original(entry(album, &wire, head).head(), &plaintext)
         .unwrap();
     assert_eq!(adoption, Some(Adoption::Advanced));
+    assert_eq!(pair.a.read_plaintext(&asset).unwrap(), edited);
+    let held = pair.a.superseded_originals();
+    assert_eq!(held.len(), 1);
+    assert_eq!(std::fs::read(&held[0].path).unwrap(), pair.original);
+}
+
+/// A backup that carries a newer original than the one held here replaces it the same way: the
+/// displaced one is put back when the write fails and kept when it lands.
+#[test]
+fn a_restored_replacement_holds_the_original_it_displaces() {
+    use std::collections::BTreeMap;
+
+    use capsule_core::backup::{BackupArtifact, RestoreMode};
+
+    use crate::lifecycle::FAST_PARAMS;
+    use crate::lifecycle::import::{WriteFault, with_write_fault};
+
+    let (mut pair, _) = adopted_pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let edited = b"\xFF\xD8\xFF the original as edited elsewhere".to_vec();
+    let wire = replacement(&mut pair, &edited);
+    let head = pair.b.asset(&asset).unwrap().chain.head();
+    let plaintext = pair.staging.path().join("edited");
+    std::fs::write(&plaintext, &edited).unwrap();
+    pair.b
+        .adopt_remote_original(entry(album, &wire, head).head(), &plaintext)
+        .unwrap();
+    let archive = pair.staging.path().join("b.tar");
+    pair.b
+        .export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    let mut artifact = BackupArtifact::open_from(
+        std::fs::File::open(&archive).unwrap(),
+        b"pw",
+        &pair.b.exporter_verifying_key(),
+    )
+    .unwrap();
+    let restored = artifact
+        .restore(RestoreMode::Commit, &BTreeMap::new())
+        .unwrap()
+        .applied
+        .remove(0);
+
+    with_write_fault(WriteFault::ChainRename, 0, || {
+        pair.a
+            .apply_peer_restored(&restored, &mut artifact, &pair.b.directory)
+    })
+    .expect_err("the record does not land");
+    assert_eq!(pair.a.read_plaintext(&asset).unwrap(), pair.original);
+    assert!(pair.a.superseded_originals().is_empty());
+
+    pair.a
+        .apply_peer_restored(&restored, &mut artifact, &pair.b.directory)
+        .unwrap();
     assert_eq!(pair.a.read_plaintext(&asset).unwrap(), edited);
     let held = pair.a.superseded_originals();
     assert_eq!(held.len(), 1);
@@ -1643,13 +1698,13 @@ fn the_cache_sweep_takes_a_fetched_original_and_never_an_owned_one() {
     let (pair, _) = adopted_pair();
     let asset = pair.asset;
 
-    let owned = crate::library::cache_sweep(pair.a.db(), 0).unwrap();
+    let owned = crate::library::cache_sweep(pair.a.db(), pair.a.root(), 0).unwrap();
     assert!(owned.evicted.is_empty(), "{owned:?}");
     assert!(pair.a.has_original(&asset));
 
-    let kept = crate::library::cache_sweep(pair.b.db(), i64::MAX).unwrap();
+    let kept = crate::library::cache_sweep(pair.b.db(), pair.b.root(), i64::MAX).unwrap();
     assert!(kept.evicted.is_empty(), "within the budget nothing goes");
-    let fetched = crate::library::cache_sweep(pair.b.db(), 0).unwrap();
+    let fetched = crate::library::cache_sweep(pair.b.db(), pair.b.root(), 0).unwrap();
     assert_eq!(fetched.evicted.len(), 1);
     assert_eq!(fetched.bytes_reclaimed, pair.original.len() as i64);
     assert!(!pair.b.has_original(&asset));
@@ -1660,4 +1715,12 @@ fn the_cache_sweep_takes_a_fetched_original_and_never_an_owned_one() {
     let b = Workspace::open(&root, b"device b", crate::lifecycle::FAST_PARAMS).unwrap();
     assert!(b.asset(&asset).is_some(), "the asset is still held");
     assert_eq!(b.assets_without_original(), vec![asset]);
+
+    // Fetched back it is a fetched original again, and the sweep may take it again.
+    let back = pair.staging.path().join("fetched back");
+    std::fs::write(&back, &pair.original).unwrap();
+    assert!(b.put_back_original(&asset, &back).unwrap());
+    assert!(b.assets_without_original().is_empty());
+    let again = crate::library::cache_sweep(b.db(), b.root(), 0).unwrap();
+    assert_eq!(again.evicted.len(), 1);
 }
