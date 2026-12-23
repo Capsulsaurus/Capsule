@@ -22,18 +22,25 @@ tooling is pinned in `capsule-swift/mise.toml`.
 
 ## First-time setup
 
+Install these first. `mise.toml` does not:
+
+- [mise](https://mise.jdx.dev) and [rustup](https://rustup.rs).
+- [bun](https://bun.sh) 1.4.3, the version CI uses. A newer one rewrites the lock files.
+- CMake and a C++17 compiler, for the image codecs the CLI builds.
+
 ```bash
 mise install           # pinned tools (hk, convco, cargo-nextest, shellcheck, actionlint, zizmor, ...)
 mise run setup         # bun install in capsule-web + capsule-docs
 mise run hooks-install # git hooks (hk)
 rustup toolchain install nightly --profile minimal --component rustfmt # rustfmt, cargo-fuzz
+rustup target add wasm32-unknown-unknown # check-rust and test-web build for it
 ```
 
 ## Gates
 
 | Task                        | Scope                                                                                                                                                                                              |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mise run check`            | The full gate: `format-check`, then `lint-check`, then `test`                                                                                                                                      |
+| `mise run check`            | `format-check`, then `lint-check`, then `test`. Less than CI runs ([CONTRIBUTING](https://github.com/Capsulsaurus/Capsule/blob/master/CONTRIBUTING.md))                                            |
 | `mise run check-rust`       | Rust format, clippy, docs, codegen drift (`i18n`, OpenAPI), architecture and licence checks, builds and bindings; sequential under one `target/` lock                                              |
 | `mise run check-web`        | Web format, lint, type check, test, build                                                                                                                                                          |
 | `mise run check-docs`       | Docs format, lint, Astro build (a broken internal link fails it)                                                                                                                                   |

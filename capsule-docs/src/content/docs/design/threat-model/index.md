@@ -41,7 +41,9 @@ reviewer should start, and where a claim made anywhere else has to fit.
 
 G1. A faulty, malicious or version-mismatched client never causes irreparable damage: lost original bytes, a lost audit
 trail, or an undetected overwrite of what a user meant. It can cause only transient damage: a quarantined asset, a
-write rejected with a clear error, or a divergence that is detected and reconciled.
+write rejected with a clear error, or a divergence that is detected and reconciled. A compromised device of the account is
+the exception, because it holds the account's keys: it can delete and wait out the retention, and it can replace the
+escrow. The first leaves a signed record. The second leaves none until :rule[design/backup-recovery#E4] is built.
 
 :::
 
@@ -187,7 +189,7 @@ A class names a device's behavior and not its key material: every enrolled devic
 
 C1. No class is trusted to enforce its own correctness.
 
-C2. Nothing a malicious key-holder does is silent: every write is a signed provenance record, deletes are soft by
+C2. Nothing a malicious key-holder does to the library is silent: every write to an asset is a signed provenance record, deletes are soft by
 default, and history is append-only. Confidentiality and authentication cannot stop it, so this is the goal instead.
 
 :::

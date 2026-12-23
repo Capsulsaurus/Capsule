@@ -35,7 +35,7 @@ This is all of v1.
 
 A1. No alert text ever originates from a server. Clients render copy from their own catalogs, by class, under `notification.*` ([](/design/i18n/)). Parameters are plain values interpolated into it, never text.
 
-A2. Classes and triggers are one decision function in Rust that every platform calls. The class set is closed, and an unknown name is an error.
+A2. Classes and triggers are one decision function in Rust that every platform calls. The CLI does not call it yet (:rule[A7]). The class set is closed, and an unknown name is an error.
 
 A3 (planned #1295). `album_activity` reports comments and reactions, with their `count` and `kind`, only after the device has synced them ([](/design/cryptography/mls/#comments-and-reactions)). No server composes or relays one.
 
@@ -45,7 +45,7 @@ A5 (planned #1621). `drop_sensitive` reports the number of flagged drops not yet
 
 A6. No alert blocks any flow. Disabling a class, or denying permission, degrades it to its in-app badge and changes no behaviour it reports on, with no retry and no nag.
 
-A7. The CLI reports through exit codes and stderr, and desktop apps alert while they run.
+A7 (planned #1724). The CLI reports through exit codes and stderr, and desktop apps alert while they run.
 
 :::
 

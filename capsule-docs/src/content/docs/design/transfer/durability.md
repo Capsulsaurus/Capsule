@@ -93,6 +93,8 @@ W6. The gate does not apply to a deliberate delete, which the retention window g
 
 E1. The verdict covers exactly the hashes the client declared, in order, with one result per blob. An empty declaration is refused, not vacuously durable.
 
+E1.1 (planned #1717). The declared set names every blob the asset needs to be served: the original, the metadata blob and the signed manifest. Today a client declares the first two, so an asset whose manifest never arrived can answer `durable` although the server will not serve it.
+
 E2. It fails closed: an unknown asset is not durable, and a collaborator that cannot answer is an error, never an optimistic verdict.
 
 E3. It is owner-scoped: another account's asset is indistinguishable from one that does not exist.

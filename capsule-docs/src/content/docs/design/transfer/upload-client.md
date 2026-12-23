@@ -141,7 +141,7 @@ U2. A staged asset keeps its local original until T2 has custody ([](/design/tra
 
 U3. Staged and streaming import are mutually exclusive per import; the planner rejects both together ([](/design/import/pipeline/#import-upload-streaming-mode)).
 
-U4 (planned #1632). Deleting an asset whose upload has not finished cancels every open session listed for it and opens no pending tier, before its `delete` is sent ([](/design/organization/#deletion-state-machine)). A session already finalizing is not a failure: the `delete` supersedes the create it completes. Only the CLI cancels them.
+U4 (planned #1698). Deleting an asset whose upload has not finished cancels every open session listed for it and opens no pending tier, before its `delete` is sent ([](/design/organization/#deletion-state-machine)). A session already finalizing is not a failure: the `delete` supersedes the create it completes. Only the CLI cancels them.
 
 U5 (planned #1632). Resume re-derives the tiers left from server truth: held roles on the feed and the session list. Today resume relies on the idempotent create; nothing reads the list.
 

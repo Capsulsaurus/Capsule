@@ -369,7 +369,7 @@ R19 (planned #1605). There is one negative fixture per terminal reject reason, a
 
 ### The plaintext library in OS backups
 
-**High.** The Apple library root is not excluded from system backup, so plaintext originals and the index can reach a provider's cloud. On Android the library is in the app's no-backup directory, which is its only protection: the manifest allows backup and declares no rules, so preferences are backed up and one path change would expose the rest.
+**Critical.** The Apple library root is not excluded from system backup, so plaintext originals and the index can reach a provider's cloud. On Android the library is in the app's no-backup directory, which is its only protection: the manifest allows backup and declares no rules, so preferences are backed up and one path change would expose the rest.
 
 **Why the checks miss it.** No test reads the platform's backup configuration. **What would show it:** a build check.
 

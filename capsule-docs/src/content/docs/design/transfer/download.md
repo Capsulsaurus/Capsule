@@ -123,7 +123,7 @@ V2 (planned #1459). Each response body streams through a fixed buffer into its d
 
 V3 (planned #1378). Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob.
 
-V4 (planned #1632). A file download is written to a partial beside its destination, synced per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. The FFI download writes straight into the destination.
+V4 (planned #1594). A file download is written to a partial beside its destination, synced per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. The FFI download writes straight into the destination.
 
 V5 (planned #1594). Every production file download uses that resumable path. Today only restore resumes across a restart, through its own part file; the FFI's download restarts.
 

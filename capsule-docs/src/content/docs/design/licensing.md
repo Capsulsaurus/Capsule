@@ -70,7 +70,7 @@ That an app is in the store shows that nobody objected, not that its licence was
 
 | Way                         | Lets the owner ship | Lets a fork ship | What it costs                                                                               |
 | --------------------------- | ------------------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| CLA (chosen)                | Yes                 | No               | Contributors sign, and trust one owner with a right they do not get back                    |
+| CLA (chosen)                | Yes                 | No               | Contributors sign, and trust the owner with a right they do not get back                    |
 | AGPL section 7 exception    | Yes                 | Yes              | Every contributor must grant it, and it cannot cover someone else's copyleft code           |
 | Developer certificate (DCO) | No                  | No               | Nothing. It certifies where code came from and grants no right beyond the project's licence |
 | A permissive licence        | Yes                 | Yes              | Anyone may run a closed Capsule server                                                      |
@@ -79,6 +79,11 @@ The CLA is a licence and not an assignment. A contributor keeps their copyright,
 their work under other terms, app-store terms included. In return every public source release that carries it stays
 under an open-source licence ([CLA](https://github.com/Capsulsaurus/Capsule/blob/master/CLA.md), section 4). Versions
 already released stay AGPL irrevocably.
+
+**The CLA's text grants more than this page needs.** Sections 2 and 3 grant the licence "to Us and to recipients of software
+distributed by Us". That wording comes from the Apache agreement, where it is harmless. Here it can be read as giving
+every recipient of Capsule the contributed code on the CLA's terms, outside the AGPL. The code the owner wrote is not
+affected. A lawyer should settle it before anyone else's contribution is merged ([#1719](https://github.com/Capsulsaurus/Capsule/issues/1719)).
 
 **A fork has no app-store permission.** The owner's right does not pass on with the AGPL, so whoever ships a modified
 Capsule on the App Store does it on their own reading of the question above.

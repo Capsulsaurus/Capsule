@@ -31,6 +31,16 @@ mise run check-md          # markdownlint
 mise run lint-check-shell  # shellcheck over the shell scripts, actionlint and zizmor over the workflows
 ```
 
+CI also runs jobs that need a network, containers or a long build. Run the one your change touches:
+
+```sh
+mise run deny-check           # advisories, bans and sources of the Rust graph
+mise run test-rust-containers # the PostgreSQL tier, and Dex for single sign-on
+mise run check-targets        # the FFI for every cross target
+mise run test-image           # the server's container image
+mise run lint-check-deploy    # the Kubernetes and Quadlet examples
+```
+
 ## Baseline for Ownership & Provenance
 
 Merge commits are signed, and pull requests land as merge commits, never squashed or rebased. Sign your own commits

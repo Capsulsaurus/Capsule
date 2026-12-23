@@ -32,6 +32,18 @@ updates:
         update-types: ["version-update:semver-major"]
     cooldown:
       default-days: 7
+  # The fuzz crates are workspaces of their own, each with its lock file. They never ship, so one
+  # pull request a month covers both.
+  - package-ecosystem: "cargo"
+    directories: ["/capsule-core/fuzz", "/capsule-server/fuzz"]
+    schedule:
+      interval: "monthly"
+    labels: ["dependencies"]
+    groups:
+      fuzz:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
   # The server image's builder and base, pinned by digest in capsule-server/Containerfile.
   - package-ecosystem: "docker"
     directory: "/capsule-server"
