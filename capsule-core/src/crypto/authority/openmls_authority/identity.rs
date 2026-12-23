@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use ciborium::Value;
 use openmls::prelude::{
     BasicCredential, Credential, CredentialType, CredentialWithKey, KeyPackage, KeyPackageBundle,
+    LeafNode,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use serde::{Deserialize, Serialize};
@@ -30,7 +31,9 @@ use super::provider::CapsuleMlsProvider;
 use super::{OpenMlsAuthorityError, PINNED_CIPHERSUITE, pinned_capabilities};
 use crate::cbor::OpenMap;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
-use crate::crypto::keys::{DeviceDirectory, HybridSignature, HybridSigningKey};
+use crate::crypto::keys::{
+    DeviceDirectory, HybridSignature, HybridSigningKey, VerifiedDirectories,
+};
 use crate::crypto::signed_kind::SignedKind;
 
 /// The signed core of a [`LeafBinding`] — the bytes the device DSK's hybrid signature covers.
@@ -114,6 +117,25 @@ impl LeafBinding {
     }
 }
 
+/// Verify one leaf against the directories the caller verified: its account's directory is in the
+/// set, and [`verify_leaf_binding`] accepts it.
+pub(super) fn verify_leaf(
+    leaf: &LeafNode,
+    directories: &VerifiedDirectories,
+) -> Result<(Uuid, Uuid), OpenMlsAuthorityError> {
+    let user_id = LeafBinding::from_credential_bytes(leaf.credential().serialized_content())?
+        .core
+        .user_id;
+    let directory = directories
+        .get(&user_id)
+        .ok_or(OpenMlsAuthorityError::NoDirectory(user_id))?;
+    verify_leaf_binding(
+        leaf.credential(),
+        leaf.signature_key().as_slice(),
+        directory,
+    )
+}
+
 /// Verify a LeafNode's hybrid identity binding against a user's device directory.
 ///
 /// Returns the bound `(user_id, device_id)` on success, or a [`OpenMlsAuthorityError::Binding`] if
@@ -122,7 +144,8 @@ impl LeafBinding {
 /// 2. the bound MLS key is not the LeafNode's actual signature key (transplant / substitution);
 /// 3. the directory speaks for a different user than the binding claims;
 /// 4. the claimed device is not in the directory;
-/// 5. the device DSK's **hybrid** signature (Ed25519 **and** ML-DSA — both halves) does not verify.
+/// 5. the directory marks the device revoked;
+/// 6. the device DSK's **hybrid** signature (Ed25519 **and** ML-DSA — both halves) does not verify.
 ///
 /// `leaf_signature_key` is the LeafNode's own signature public key
 /// (`key_package.leaf_node().signature_key().as_slice()`).
@@ -154,6 +177,9 @@ pub(crate) fn verify_leaf_binding(
             "binding device_id is not present in the device directory".into(),
         ));
     };
+    if entry.revoked_at.is_some() {
+        return Err(OpenMlsAuthorityError::RevokedDevice(binding.core.device_id));
+    }
     // The load-bearing check: the device DSK's hybrid signature (both Ed25519 and ML-DSA halves,
     // enforced inside `HybridVerifyingKey::verify`) must cover the MLS leaf key.
     if !entry.dsk_public.verify(

@@ -25,7 +25,6 @@ A signature protects only what someone checks, over exactly the bytes they act o
 
 An attacker who cannot forge looks for a valid signature to reuse: on another object, in another album, under another account, or later. A verifier that decodes and encodes again may check bytes other than the ones it received. The checks that are missing today, in order of consequence:
 
-- **MLS leaf bindings are checked by the device that adds a leaf and by no other** (:rule[design/cryptography/mls#B3]).
 - **Clients compare a signed directory time with a time the signer chose** (:rule[design/cryptography/devices#J2]).
 - **The server does not check a derivative manifest's signer** ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **Share records, escrow writes and registration are not signed** ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
@@ -161,7 +160,7 @@ Sigstore, so the project holds no long-lived signing key ([](/development/supply
 - Kinds: `signed_kind/tests.rs::a_signature_verifies_as_its_own_kind_and_no_other` tries every pair, `two_kinds_never_share_a_message` and `no_context_equals_or_begins_another` hold the registry, and `keys/hybrid_sig/tests.rs::each_half_covers_the_kind_by_itself` and `keys/p256/tests.rs::a_hardware_half_covers_the_kind` hold each half. The missing argument is a `compile_fail` example on the registry.
 - The tables: `xtask/src/signature_coverage/tests.rs`, and `doc_tables/tests.rs::the_committed_pages_are_current` fails on a stale one. Rows with no context are kept by hand.
 
-Not tested: a leaf binding a receiver must refuse, and a derivative manifest no device signed (:rule[C8]).
+Not tested: a derivative manifest no device signed (:rule[C8]).
 
 ## Gaps
 

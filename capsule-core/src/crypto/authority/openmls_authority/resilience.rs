@@ -31,7 +31,7 @@ use super::super::AlbumAuthority;
 use super::{OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest};
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
-use crate::crypto::keys::HybridSigningKey;
+use crate::crypto::keys::{HybridSigningKey, VerifiedDirectories};
 
 /// The content hash of an MLS commit message — its identity on the server-authoritative chain.
 /// Suite-fixed SHA-256 over the commit's wire bytes; two applications of the same commit share a
@@ -204,7 +204,11 @@ impl OpenMlsAuthority {
     /// - [`Unrecoverable`](ReconcileOutcome::Unrecoverable) — a provable fork, or a missed commit
     ///   that will not apply (e.g. this member was removed) — re-bootstrap.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, local_epoch = self.mls_epoch()))]
-    pub fn reconcile_with_server(&mut self, view: ServerChainView) -> Result<ReconcileOutcome> {
+    pub fn reconcile_with_server(
+        &mut self,
+        view: ServerChainView,
+        directories: &VerifiedDirectories,
+    ) -> Result<ReconcileOutcome> {
         let local_epoch = self.mls_epoch();
         match view {
             ServerChainView::UpToDate => {
@@ -224,8 +228,10 @@ impl OpenMlsAuthority {
                                 "missed commit failed to deserialize: {e:?}"
                             ))
                         })?;
-                    match self.process_commit(message) {
+                    match self.process_commit(message, directories) {
                         Ok(_) => applied.push(commit_hash),
+                        // The caller's to fetch, and no fault of the chain.
+                        Err(e @ OpenMlsAuthorityError::NoDirectory(_)) => return Err(e),
                         Err(e) => {
                             // A missed commit that will not apply (evicted, corrupt) is unrecoverable
                             // by replay — the member re-bootstraps.

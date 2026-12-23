@@ -36,7 +36,7 @@ use super::{
 };
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
-use crate::crypto::keys::{DeviceDirectory, HybridSigningKey};
+use crate::crypto::keys::{DeviceDirectory, HybridSigningKey, VerifiedDirectories};
 use crate::crypto::signed_kind::SignedKind;
 pub use crate::crypto::upgrade::{
     DEFAULT_UPGRADE_DEADLINE, SignedUpgradeIntent, UpgradeIntent, UpgradeLineage,
@@ -163,7 +163,7 @@ impl OpenMlsAuthority {
     }
 
     /// **Step 1/2 (member).** Process a broadcast [`UpgradeIntent`]: verify the proposer's DSK
-    /// hybrid signature against `directory`, that the intent is for this album, and that the
+    /// hybrid signature against its account's entry in `directories`, that the intent is for this album, and that the
     /// message came from the proposer's own leaf, then enter quiescence. Rejects a *different* intent
     /// while one is already in flight (only one upgrade per album); a re-receipt of the same intent
     /// is idempotent. Returns the verified signed intent.
@@ -171,7 +171,7 @@ impl OpenMlsAuthority {
     pub fn receive_upgrade_intent(
         &mut self,
         message: MlsMessageIn,
-        directory: &DeviceDirectory,
+        directories: &VerifiedDirectories,
     ) -> Result<SignedUpgradeIntent> {
         let protocol = protocol_message(message)?;
         let processed = self
@@ -197,6 +197,10 @@ impl OpenMlsAuthority {
                 )));
             }
         };
+        let proposer = signed.intent.proposer_user;
+        let directory = directories
+            .get(&proposer)
+            .ok_or(OpenMlsAuthorityError::NoDirectory(proposer))?;
         signed.verify(directory, self.album_id)?;
         self.require_sent_by_proposer(&sender, &signed.intent, directory)?;
         if let Some(q) = &self.quiescence {
@@ -310,6 +314,7 @@ impl OpenMlsAuthority {
         &mut self,
         message: MlsMessageIn,
         summary: &AlbumStateSummary,
+        directories: &VerifiedDirectories,
     ) -> Result<()> {
         let protocol = protocol_message(message)?;
         let processed = self
@@ -327,6 +332,7 @@ impl OpenMlsAuthority {
                         ));
                     }
                 };
+                self.verify_new_leaves(&staged, directories)?;
                 // Verify BEFORE merging: a self-update tombstone leaves the member list unchanged,
                 // so the local hash is stable across the merge. On mismatch we drop the staged
                 // commit (never merge) — the album stays at its prior epoch.

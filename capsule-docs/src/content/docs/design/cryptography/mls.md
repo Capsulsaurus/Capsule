@@ -24,7 +24,6 @@ In MLS a **group** has a tree of **leaves**, one per device. A **commit** change
 The server may reorder, withhold and replay. A member may send any message the protocol lets a member send. A quantum attacker may later forge an Ed25519 signature. Limits, the important ones first:
 
 - **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
-- **A receiving member does not verify a new leaf's hybrid binding**, and neither does a joiner. Only the device that adds a leaf does. Everyone else admits the leaf on Ed25519 alone (:rule[B3]).
 - **The binding itself is too narrow** against an attacker who can forge Ed25519 ([](#identity-binding)).
 - **Nothing checks that a committer was entitled to commit** ([](/design/cryptography/album-keys/#who-may-commit)), or that a key delivery came from the committer ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 - **The history policy is told to the joiner, not bound into the group.**
@@ -61,7 +60,9 @@ B1. A binding names the user, the device and the leaf's own signature key, so it
 
 B2. The device that adds a leaf verifies its binding against the user's directory first: the same key, the same user, a listed device, and both halves of the DSK's signature. Otherwise nothing changes in the group.
 
-B3 (planned #1532). Every member that processes a commit, and every joiner, verifies both halves of the binding of every leaf it has not verified before, and refuses the commit or the Welcome on a failure. The directory it verifies against is verified under the user's identity key, and a device it marks revoked is refused. Today neither path verifies a binding, and the check that exists ignores `revoked_at`.
+B3. Every member that processes a commit, and every joiner, verifies the binding of every leaf it has not verified before, as :rule[B2] says. On a failure it refuses the commit or the Welcome and stays on the epoch it had.
+
+B4. The directory a binding is verified against is itself verified under its user's identity key, and a device it marks revoked is refused. A leaf whose user's directory the device does not hold is refused until it does.
 
 :::
 
@@ -174,11 +175,12 @@ All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 - History: `welcome_full_history_delivers_every_prior_amk`, `welcome_capped_history_delivers_only_last_n_epochs`, `history_policy_is_consistent_across_adds`.
 - Ceiling: `joiner_adopts_epoch_ceiling_from_chain_and_rejects_beyond`.
 - Replay: `replaying_a_commit_is_rejected_and_state_is_unchanged`.
-- Binding, at the adder only: `leaf_binding_is_enforced_against_the_device_directory`.
+- Binding, at the adder: `leaf_binding_is_enforced_against_the_device_directory`, `a_revoked_device_is_not_added`.
+- Binding, at a member and at a joiner: `a_member_refuses_a_commit_that_adds_an_unverified_leaf`, `a_joiner_refuses_a_welcome_into_a_group_with_an_unverified_leaf`, `a_leaf_without_a_binding_is_refused_on_both_paths`.
 - Removal: `removed_member_cannot_obtain_subsequent_amks`, `per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tier`.
 - Concurrency: `concurrent_commits_converge_without_divergence`.
 
-Not tested: a binding that a member or joiner must refuse (:rule[B3]), a delivery from another leaf, and a commit its sender was not entitled to. None of these is built.
+Not tested: a delivery from another leaf, and a commit its sender was not entitled to. Neither check is built.
 
 ## Gaps
 

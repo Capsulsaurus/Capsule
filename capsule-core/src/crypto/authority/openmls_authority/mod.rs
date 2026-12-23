@@ -83,7 +83,7 @@ use zeroize::Zeroizing;
 
 use super::AlbumAuthority;
 use crate::ambient::IdSource;
-use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::keys::{AmkVersion, HybridSigningKey, HybridVerifyingKey, VerifiedDirectories};
 use crate::crypto::label::Label;
 
 /// The MLS ciphersuite Capsule pins every album group to: X-Wing (ML-KEM-768 + X25519) KEM,
@@ -165,6 +165,13 @@ pub enum OpenMlsAuthorityError {
     /// The MLS ↔ device-identity LeafNode binding failed to build or verify.
     #[error("mls leaf identity binding: {0}")]
     Binding(String),
+    /// A leaf names an account whose verified device directory the caller did not supply. Fetch it
+    /// and present the message again.
+    #[error("no verified device directory for account {0}")]
+    NoDirectory(Uuid),
+    /// A leaf names a device its account's directory marks revoked.
+    #[error("the directory marks device {0} revoked")]
+    RevokedDevice(Uuid),
     /// An in-band key-delivery message could not be encoded/decoded or applied.
     #[error("mls key-delivery message: {0}")]
     Message(String),
@@ -436,7 +443,8 @@ impl OpenMlsAuthority {
 
     /// **Add** a device (a new user's device, or an existing user's new device) to the album.
     ///
-    /// Verifies the KeyPackage's hybrid **LeafNode identity binding** against `joiner_directory`
+    /// Verifies the KeyPackage's hybrid **LeafNode identity binding** against the joiner's entry in
+    /// `directories`
     /// first — a leaf whose Ed25519 MLS key is not covered by the device DSK's Ed25519 **and**
     /// ML-DSA identity signature is rejected before any group mutation. Then runs the MLS `Add`
     /// proposal + `Commit`, advancing to a fresh epoch, and prepares the in-band key delivery:
@@ -446,15 +454,11 @@ impl OpenMlsAuthority {
     pub fn add_member(
         &mut self,
         key_package: openmls::prelude::KeyPackage,
-        joiner_directory: &DeviceDirectory,
+        directories: &VerifiedDirectories,
     ) -> Result<AddOutcome> {
         self.ensure_not_tombstoned()?;
         // Gate: the joining leaf must be identity-bound to a device in the joiner's directory.
-        let (user_id, device_id) = identity::verify_leaf_binding(
-            key_package.leaf_node().credential(),
-            key_package.leaf_node().signature_key().as_slice(),
-            joiner_directory,
-        )?;
+        let (user_id, device_id) = identity::verify_leaf(key_package.leaf_node(), directories)?;
 
         let prior_ceiling = self.ceiling;
         // Mint the fresh epoch's write-tier keypair and attest its public half in the commit's
@@ -752,6 +756,7 @@ impl OpenMlsAuthority {
     pub fn discard_pending_and_process(
         &mut self,
         winning_commit: MlsMessageIn,
+        directories: &VerifiedDirectories,
     ) -> Result<AmkVersion> {
         self.staged_write_tier = None;
         self.group
@@ -759,7 +764,7 @@ impl OpenMlsAuthority {
                 &self.identity.provider,
             ))
             .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("clear pending: {e:?}")))?;
-        self.process_commit(winning_commit)
+        self.process_commit(winning_commit, directories)
     }
 
     // ── Receive side: process a peer's commit / key delivery ─────────────────
@@ -772,10 +777,17 @@ impl OpenMlsAuthority {
     /// deliveries arrive via [`process_key_delivery`](Self::process_key_delivery). Returns the new
     /// `amk_version`.
     ///
+    /// Every leaf the commit brings into the group is verified against `directories` first, and one
+    /// that fails refuses the whole commit with nothing merged.
+    ///
     /// A member removed by this commit is evicted: OpenMLS marks the group inactive and this
     /// returns the merged (now-inactive) state.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
-    pub fn process_commit(&mut self, message: MlsMessageIn) -> Result<AmkVersion> {
+    pub fn process_commit(
+        &mut self,
+        message: MlsMessageIn,
+        directories: &VerifiedDirectories,
+    ) -> Result<AmkVersion> {
         let protocol = protocol_message(message)?;
         let processed = self
             .group
@@ -795,6 +807,7 @@ impl OpenMlsAuthority {
                     }
                 };
                 let staged: StagedCommit = *staged;
+                self.verify_new_leaves(&staged, directories)?;
                 self.group
                     .merge_staged_commit(&self.identity.provider, staged)
                     .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("merge: {e:?}")))?;
@@ -823,6 +836,33 @@ impl OpenMlsAuthority {
                 describe_content(&other)
             ))),
         }
+    }
+
+    /// Verify every leaf `staged` would bring into the group: an added device's, one an update
+    /// proposal replaces, and the committer's own new one. The leaves already in the tree were
+    /// verified by the commit or the Welcome that brought them.
+    fn verify_new_leaves(
+        &self,
+        staged: &StagedCommit,
+        directories: &VerifiedDirectories,
+    ) -> Result<()> {
+        let added = staged
+            .add_proposals()
+            .map(|add| add.add_proposal().key_package().leaf_node().clone());
+        let updated = staged
+            .update_proposals()
+            .map(|update| update.update_proposal().leaf_node().clone());
+        for leaf in added
+            .chain(updated)
+            .chain(staged.update_path_leaf_node().cloned())
+        {
+            let (user_id, device_id) =
+                identity::verify_leaf(&leaf, directories).inspect_err(|error| {
+                    tracing::warn!(album_id = %self.album_id, epoch = self.ceiling, %error, "commit refused: a leaf it brings does not verify");
+                })?;
+            tracing::debug!(album_id = %self.album_id, %user_id, %device_id, "commit: new leaf verified");
+        }
+        Ok(())
     }
 
     /// Apply an in-band key-delivery application message — an [`AlbumKeyDistribution`] (a single
@@ -867,6 +907,9 @@ impl OpenMlsAuthority {
     /// `history_messages` (the [`AlbumHistoryBundle`] and current-epoch [`AlbumKeyDistribution`])
     /// to populate the prior epochs its [`HistoryPolicy`] entitles it to.
     ///
+    /// Every leaf in the group, the joiner's own included, is verified against `directories` before
+    /// the group is adopted, and one that fails refuses the Welcome.
+    ///
     /// `history_policy` is the album's fixed policy, communicated to the joiner with the invite;
     /// binding it into the group's context extension so it is cryptographically album-fixed (not
     /// merely conveyed) is a follow-up (see module docs).
@@ -876,6 +919,7 @@ impl OpenMlsAuthority {
         welcome_message: MlsMessageIn,
         history_messages: Vec<MlsMessageIn>,
         history_policy: HistoryPolicy,
+        directories: &VerifiedDirectories,
     ) -> Result<Self> {
         // `into_welcome` is `test-utils`-gated upstream; `extract` (the public body accessor) is not.
         let MlsMessageBodyIn::Welcome(welcome) = welcome_message.extract() else {
@@ -894,6 +938,11 @@ impl OpenMlsAuthority {
             .map_err(|e| OpenMlsAuthorityError::Welcome(format!("into_group: {e:?}")))?;
 
         let album_id = uuid_from_group_id(group.group_id())?;
+        for (index, leaf) in group.treesync().full_leaves() {
+            identity::verify_leaf(leaf, directories).inspect_err(|error| {
+                tracing::warn!(%album_id, leaf = index.u32(), %error, "welcome refused: a member's leaf does not verify");
+            })?;
+        }
         let mut authority = Self {
             album_id,
             identity,
