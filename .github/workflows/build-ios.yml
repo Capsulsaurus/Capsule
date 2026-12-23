@@ -56,7 +56,7 @@ jobs:
       # Install only the Swift tools this job actually uses (tuist to generate the
       # project, xcbeautify to format the build/test log) — not the root [tools].
       - name: Set up mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           working_directory: capsule-swift
           install_args: tuist xcbeautify
@@ -121,7 +121,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up mise
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           working_directory: capsule-swift
           install_args: tuist xcbeautify

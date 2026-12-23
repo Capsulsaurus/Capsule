@@ -195,7 +195,7 @@ jobs:
           sbom: false
           outputs: type=image,name=ghcr.io/capsulsaurus/capsule-server,push-by-digest=true,name-canonical=true,push=true
       - name: Set up mise (task runner)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install: false
           cache: false
@@ -256,7 +256,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up convco (via mise)
-        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           install_args: convco
       - name: Download build artifacts
