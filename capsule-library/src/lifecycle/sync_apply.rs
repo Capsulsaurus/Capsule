@@ -727,6 +727,12 @@ impl Workspace {
             tracing::warn!("sync-apply: the sidecar is not signed by its record's device");
             return Ok(Err(SyncApplyOutcome::Quarantined(SidecarSignature)));
         }
+        if !sidecar.is_sealed_by(core) {
+            tracing::warn!("sync-apply: the sidecar names another prior record than its manifest");
+            return Ok(Err(SyncApplyOutcome::Quarantined(Binding(
+                BindingReject::ChainLinkMismatch,
+            ))));
+        }
         Ok(Ok(sidecar))
     }
 

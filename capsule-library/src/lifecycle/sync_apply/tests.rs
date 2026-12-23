@@ -301,9 +301,9 @@ fn signed_record(
 
 /// The sealed sidecar is signed by the device its record names (`keys` I5). One signed by the
 /// identity key, by a device that did not write the record, or naming no author is quarantined,
-/// although the record that binds it verifies.
+/// although the record that binds it verifies. So is one that names another prior record (P3).
 #[test]
-fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
+fn a_sidecar_not_written_with_its_record_is_quarantined() {
     use capsule_core::crypto::encryption::seal_metadata_blob;
     use capsule_core::crypto::keys::HybridSigningKey;
 
@@ -358,6 +358,15 @@ fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
             SyncApplyOutcome::Quarantined(QuarantineReason::SidecarSignature)
         );
     }
+
+    // Signed by the right device, but written after another record than this create.
+    let mut stray = signed.clone();
+    stray.provenance_chain_hash = Some(Hash32([7; 32]));
+    stray.sign(ws.author(), ws.device_signer()).unwrap();
+    assert_eq!(
+        verdict(&stray),
+        SyncApplyOutcome::Quarantined(QuarantineReason::Binding(BindingReject::ChainLinkMismatch))
+    );
 }
 
 /// **A chain an old client already wrote** (issue #475): the creator's device imports, a

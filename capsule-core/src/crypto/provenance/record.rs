@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::manifest::{ASSET_MANIFEST_SCHEMA, AssetManifest, ManifestSchema};
+use super::manifest::{ASSET_MANIFEST_SCHEMA, AssetManifest, ManifestCore, ManifestSchema};
 use crate::cbor;
 use crate::crypto::hash::{self, Hash32};
 
@@ -180,6 +180,18 @@ pub enum ChainError {
 #[derive(Debug, Clone, Default)]
 pub struct ProvenanceChain {
     records: Vec<ProvenanceRecord>,
+}
+
+/// The manifest that seals the metadata in effect after `records`, oldest first: the newest one
+/// that binds a metadata blob. A `delete` or a `trash-restore` after it binds none and leaves the
+/// sidecar as it was.
+#[must_use]
+pub fn sealing_manifest(records: &[ProvenanceRecord]) -> Option<&ManifestCore> {
+    records
+        .iter()
+        .rev()
+        .map(|record| &record.manifest.core)
+        .find(|core| core.action.binds_metadata_blob())
 }
 
 impl ProvenanceChain {

@@ -21,6 +21,7 @@ use crate::cbor::{self, OpenValue, Unknown, closed_value, open_record};
 use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
+use crate::crypto::provenance::ManifestCore;
 use crate::crypto::signed_kind::SignedKind;
 use crate::domain::{CaptureTime, GpsDatum, StackType};
 use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
@@ -560,6 +561,14 @@ impl SidecarV1 {
             &self.signing_bytes(),
             self.signature.as_ref(),
         )
+    }
+
+    /// Whether the write that made this sidecar is the one `manifest` records: both name the same
+    /// prior record, or neither names one (P2). A sidecar that names another is an older or a
+    /// newer version of the metadata than the one `manifest` seals.
+    #[must_use]
+    pub fn is_sealed_by(&self, manifest: &ManifestCore) -> bool {
+        self.provenance_chain_hash == manifest.prior_provenance_hash
     }
 
     /// The highest `add_id.counter` `device` has written into any `AddId`-bearing OR-set of this

@@ -193,6 +193,41 @@ fn a_forged_sidecar_is_refused_and_rebuilt() {
     assert_eq!(damage(&ws.check(false)), vec![]);
 }
 
+/// An older version of the sidecar put back by a copy of the folder is signed and decodes, and only
+/// the chain says it is not the one in effect. Editing it would lose the tag, so the library does not
+/// open the asset on it, the index does not show it, and the repair brings the sealed one back.
+#[test]
+fn an_older_sidecar_put_back_is_refused_and_rebuilt() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, id) = library(&lib);
+    let path = sidecar_file(&ws, &id);
+    let older = fs::read(&path).unwrap();
+    ws.tag_add(&id, "dusk").unwrap();
+    // A record that seals no metadata leaves the sidecar the one in effect.
+    ws.soft_delete(&id, 30).unwrap();
+    ws.restore(&id).unwrap();
+    let sound = fs::read(&path).unwrap();
+    assert_eq!(damage(&ws.check(false)), vec![]);
+
+    fs::write(&path, &older).unwrap();
+    assert_eq!(damage(&ws.check(false)), vec![(id, Damage::SidecarRefused)]);
+    drop(ws);
+    fs::remove_file(lib.path().join("index/library.sqlite")).unwrap();
+    let library = crate::library::open_library(lib.path()).unwrap();
+    crate::library::rebuild_index(&library).unwrap();
+    assert_eq!(library.db.find_by_uuid(&id.to_string()).unwrap(), None);
+    drop(library);
+
+    let mut ws = reopen(&lib);
+    assert!(ws.asset(&id).is_none());
+    let report = ws.check(false);
+    assert_eq!(damage(&report), vec![(id, Damage::SidecarRefused)]);
+    assert!(ws.repair(&report.findings[0]).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), sound);
+    let tags = ws.asset(&id).unwrap().sidecar.tags_user.value();
+    assert!(tags.contains("dusk"));
+}
+
 /// A sidecar another device of the account signed is sound here, and one that is damaged is rebuilt
 /// under that device's signature, not this one's.
 #[test]

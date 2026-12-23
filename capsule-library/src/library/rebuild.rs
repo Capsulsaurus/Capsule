@@ -59,7 +59,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
-use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
+use capsule_core::crypto::provenance::{Action, ProvenanceRecord, sealing_manifest};
 use capsule_core::domain::StackType;
 use capsule_core::sidecar::shape;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole};
@@ -220,7 +220,7 @@ fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
                 shape = "sidecar-v1-signed",
                 "rebuild_index: decoded sidecar"
             );
-            let facts = chain_facts(&dir, &sidecar.uuid)?;
+            let facts = chain_facts(&dir, &sidecar)?;
             Some(SignedOnDisk { sidecar, facts })
         }
         Err(signed_err) => {
@@ -275,7 +275,8 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
 /// state (a `delete` moves an asset to trash, a later `trash-restore` brings it back) and for
 /// the owning album (the head manifest names it). Signatures are not checked here; see the
 /// module docs.
-fn chain_facts(dir: &Path, asset_id: &Uuid) -> Option<ChainFacts> {
+fn chain_facts(dir: &Path, sidecar: &SidecarV1) -> Option<ChainFacts> {
+    let asset_id = &sidecar.uuid;
     let path = dir.join(format!("{}.provenance.cbor", asset_id.simple()));
     let bytes = match fs::read(&path) {
         Ok(b) => b,
@@ -304,6 +305,13 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> Option<ChainFacts> {
 
     // A chain with no record says as little as a missing one.
     let head = records.last()?;
+    if !sealing_manifest(&records).is_some_and(|sealing| sidecar.is_sealed_by(sealing)) {
+        tracing::warn!(
+            asset_id = %asset_id,
+            "rebuild_index: the chain seals another version of this sidecar; it is not indexed"
+        );
+        return None;
+    }
     let mut facts = ChainFacts {
         album_id: Some(head.manifest.core.album_id.to_string()),
         ..ChainFacts::default()

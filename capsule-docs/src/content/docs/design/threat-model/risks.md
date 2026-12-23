@@ -278,15 +278,15 @@ R12. A far-future `ts` wins nothing. Writes are ordered by their position in sig
 
 **Medium.** A sidecar references the manifest that seals it, or a bundle becomes visible before its metadata and provenance blobs finalize. A circular or dangling binding is quarantined on every reader.
 
-**Why the checks miss it.** Writers set `provenance_chain_hash`, and no reader compares it. **What would show it:** an equality check in the reader.
+**Why the checks miss it.** An older sidecar still carries a good signature by the right device, so only its chain link gives it away. **What would show it:** an old sidecar put back over a newer one.
 
 :::rules[Mitigation]{complete}
 
-R13 (planned #1607). Every reader checks that the sidecar's `provenance_chain_hash` equals the sealing manifest's prior hash, the visibility gate holds, and :rule[T4] runs over generated edit sequences.
+R13. Every reader checks that the sidecar's `provenance_chain_hash` equals the sealing manifest's prior hash, and refuses a divergence. A bundle stays invisible until its metadata and provenance blobs are finalized.
 
 :::
 
-**Status.** Open: no reader check. **Owner:** [](/design/metadata/#provenance-binding-and-sealing-order).
+**Status.** Mitigated; generated edit sequences are not tested yet (:rule[T4]). **Owner:** [](/design/metadata/#provenance-binding-and-sealing-order).
 
 ### The network path is never reported
 

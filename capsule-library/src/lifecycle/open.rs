@@ -15,7 +15,9 @@ use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCor
 use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
-use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
+use capsule_core::crypto::provenance::{
+    Action, ProvenanceChain, ProvenanceRecord, sealing_manifest,
+};
 use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
@@ -1110,6 +1112,14 @@ impl Workspace {
                 "sidecar: it names asset {}",
                 sidecar.uuid
             )));
+        }
+
+        // One the chain does not seal is a version of the metadata that is not in effect, put back
+        // by a copy or a restore of the folder. An edit made over it would lose what came after.
+        if !sealing_manifest(chain.records()).is_some_and(|sealing| sidecar.is_sealed_by(sealing)) {
+            return Err(LifecycleError::Cbor(
+                "sidecar: it is not the one its provenance chain seals".into(),
+            ));
         }
 
         // (3) `capture_utc` decides which media directory every subsequent write for this asset

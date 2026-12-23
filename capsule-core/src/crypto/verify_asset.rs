@@ -384,6 +384,9 @@ pub enum BindingReject {
     /// sidecar — the client would be persisting one sidecar while its manifest commits to a
     /// different one.
     SidecarMismatch,
+    /// The sidecar names another prior record than the manifest that seals it, so the two were
+    /// not one write.
+    ChainLinkMismatch,
 }
 
 /// The outcome of the metadata↔manifest round-trip binding check (client-side; SSoT:

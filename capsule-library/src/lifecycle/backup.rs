@@ -19,7 +19,9 @@ use capsule_core::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey};
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
-use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
+use capsule_core::crypto::provenance::{
+    AssetManifest, ProvenanceChain, ProvenanceRecord, sealing_manifest,
+};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
 use capsule_core::domain::CaptureTime;
@@ -1038,7 +1040,7 @@ impl Workspace {
                 "restore: the asset carries no sealed metadata blob; keeping what is held"
             );
             return Ok(match held {
-                Some(held) => held.clone(),
+                Some(held) => self.relinked(held, &restored.provenance)?,
                 None => self.stand_in_sidecar(restored, head)?,
             });
         }
@@ -1108,6 +1110,11 @@ impl Workspace {
         if !signed_with_its_record(&sidecar, binding, directory) {
             return Err(refuse("the sealed sidecar's signature does not verify"));
         }
+        if !sidecar.is_sealed_by(binding) {
+            return Err(refuse(
+                "the sealed sidecar names another prior record than its manifest",
+            ));
+        }
         if sidecar.deepest_write() > position as u64 + 1 {
             return Err(refuse(
                 "the sealed sidecar holds a write deeper than its record",
@@ -1117,6 +1124,19 @@ impl Workspace {
             return Err(refuse("the sealed sidecar describes another asset"));
         }
         tracing::debug!(epoch, "sealed sidecar opened and verified");
+        Ok(sidecar)
+    }
+
+    /// `held`, for the chain `records` that replaces the one it was written under. When that chain
+    /// seals another write, this library signs it again: its reader would refuse it otherwise.
+    fn relinked(&self, held: &SidecarV1, records: &[ProvenanceRecord]) -> Result<SidecarV1> {
+        let mut sidecar = held.clone();
+        if let Some(sealing) = sealing_manifest(records)
+            && !sidecar.is_sealed_by(sealing)
+        {
+            sidecar.provenance_chain_hash = sealing.prior_provenance_hash;
+            sidecar.sign(self.author(), self.device_signer.as_ref())?;
+        }
         Ok(sidecar)
     }
 
@@ -1156,8 +1176,8 @@ impl Workspace {
             gps: None,
             gps_capture: None,
             gps_user: Lww::new(),
-            // Mirror the head manifest's prior (the sealing invariant for its action).
-            provenance_chain_hash: head.core.prior_provenance_hash,
+            provenance_chain_hash: sealing_manifest(&restored.provenance)
+                .and_then(|sealing| sealing.prior_provenance_hash),
             signed_by_user: None,
             signed_by_device: None,
             unknown: BTreeMap::new(),
