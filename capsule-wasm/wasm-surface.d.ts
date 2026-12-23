@@ -86,12 +86,20 @@ export interface CohortView {
 /**
  * A guest's declared drop.
  *
+ * Every field but `size` and `passphrase_proof` is an input to the key that wraps the file's own
+ * key inside `kem_ct`, so the owner gets back exactly what is declared here, or a drop that does
+ * not open.
+ *
  * **No `album_id`, no `amk_version`, no manifest, no provenance.** `deny_unknown_fields` is
  * what enforces invariant 30's *absence* clause: a drop that names an album is a `400` rather
  * than a field the server quietly ignores, because ignoring it would let a guest believe they
  * had written into an album.
  */
 export interface CreateDropRequest {
+    /**
+     * The plaintext chunk size it was encrypted in, which the suite fixes.
+     */
+    readonly chunk_size: number;
     /**
      * The lowercase-hex SHA-256 finalization verifies against.
      */
@@ -101,30 +109,31 @@ export interface CreateDropRequest {
      */
     readonly content_type: string;
     /**
-     * `K` encapsulated to the link's Drop Key, base64. Length fixed by the suite
-     * (invariant 30).
+     * The file's key and its name, encapsulated to the link's Drop Key, base64. Length fixed by
+     * the suite (invariant 30), whatever the name.
      */
     readonly kem_ct: string;
     /**
-     * The Argon2id **proof** for a passphrase-gated link, base64.
-     *
-     * Required exactly when the link carries a verifier, and absent otherwise. The passphrase
-     * itself is never transmitted: what travels is the derived proof, and the KDF's cost is
-     * what rate-limits guessing on top of the per-link limiter.
+     * The STREAM nonce prefix, seven bytes, base64.
+     */
+    readonly nonce_prefix: string;
+    /**
+     * The proof for a passphrase-gated link. Required exactly when the link carries a verifier,
+     * and ignored otherwise.
      *
      * It gates a **write** and adds no confidentiality — the guest already encrypts every
      * asset. What it limits is *who may spend the owner's quota*
      * (Web Upload).
      */
-    readonly passphrase_proof?: string | null;
+    readonly passphrase_proof?: DropPassphraseProof | null;
+    /**
+     * How many bytes the file has once decrypted. `size` must be the length that encrypts to.
+     */
+    readonly plaintext_size: number;
     /**
      * The ciphertext's total length.
      */
     readonly size: number;
-    /**
-     * Guest-supplied and unverified. Advisory only.
-     */
-    readonly suggested_filename?: string | null;
 }
 
 /**
@@ -180,6 +189,30 @@ export interface DevicesResponse {
      * Every live session, oldest first.
      */
     readonly sessions: Array<SessionView>;
+}
+
+/**
+ * A guest's proof that it knows a link's passphrase (design/web-upload W2).
+ *
+ * An HMAC-SHA-256 keyed by the Argon2id output the link's verifier is, over the link, the
+ * guest's clock and a nonce. Neither the passphrase nor the derived value is ever sent, and a
+ * captured proof is worth one use of one link inside a few minutes, which its guest has already
+ * spent.
+ */
+export interface DropPassphraseProof {
+    /**
+     * The MAC, 32 bytes, base64.
+     */
+    readonly mac: string;
+    /**
+     * Sixteen bytes the guest never uses twice, base64.
+     */
+    readonly nonce: string;
+    /**
+     * When the guest made it, in seconds since the Unix epoch. Refused more than five minutes
+     * from the server's clock, which a refusal reports as `server_time`.
+     */
+    readonly sent_at: number;
 }
 
 /**
@@ -1081,12 +1114,33 @@ export class WasmLqipImage {
 }
 
 /**
+ * One proof that the guest knows a link's passphrase, in the shapes the drop endpoint takes.
+ */
+export class WasmPassphraseProof {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The MAC, base64.
+     */
+    readonly macB64: string;
+    /**
+     * The nonce, base64.
+     */
+    readonly nonceB64: string;
+    /**
+     * The time it was made for, in seconds since the Unix epoch.
+     */
+    readonly sentAt: number;
+}
+
+/**
  * A sealed guest drop, ready for the uploader to open a drop session and stream its chunks.
  *
  * Holds the STREAM ciphertext plus the unsigned descriptor's fields, projected across the JS
- * boundary in exactly the wire shapes the drop endpoints expect (hex nonce prefix / ciphertext
- * hash, base64 `kem_ct`) so the TypeScript uploader builds the request body without re-encoding
- * crypto. Contribute-only: it exposes no way to recover `K` or decrypt — only a native adopter,
+ * boundary in exactly the wire shapes the drop endpoints expect (hex ciphertext hash, base64
+ * nonce prefix and `kem_ct`) so the TypeScript uploader builds the request body without
+ * re-encoding crypto. Contribute-only: it exposes no way to recover `K` or decrypt — only a native adopter,
  * holding the Drop Key private half, can do that.
  */
 export class WasmSealedDrop {
@@ -1116,14 +1170,15 @@ export class WasmSealedDrop {
      */
     contentType(): string;
     /**
-     * `K` encapsulated to the Drop Key (KEM-DEM), base64 — the descriptor wire field. Opaque to
-     * the server; only the Drop Key private half opens it.
+     * `K` and the file's name encapsulated to the Drop Key (KEM-DEM), base64 — the descriptor
+     * wire field, of one length whatever the name. Opaque to the server; only the Drop Key
+     * private half opens it.
      */
     kemCtB64(): string;
     /**
-     * The 7-byte STREAM nonce prefix, lowercase hex (14 chars) — the descriptor wire field.
+     * The 7-byte STREAM nonce prefix, base64 — the descriptor wire field.
      */
-    noncePrefixHex(): string;
+    noncePrefixB64(): string;
     /**
      * Total plaintext byte length (`plaintext_size`), as a JS number — the drop descriptor wire
      * field. A guest asset never approaches the 2^53 exact-integer ceiling.
@@ -1155,18 +1210,29 @@ export class WasmSealedDrop {
 export function decodeLqip(format_version: number, chromahash: Uint8Array | number[], dominant_color: Uint8Array | number[], max_width: number, max_height: number): WasmLqipImage;
 
 /**
- * Derive the Argon2id **proof** a passphrase-gated upload link requires at drop-session creation.
+ * Prove, for one file, that the guest knows the passphrase of the link `opaque_id`.
  *
- * The link's salt + Argon2id parameters travel in the URL fragment beside the Drop Key; the
- * passphrase is entered by the guest and never leaves the browser. The returned lowercase-hex
- * proof equals the server's stored verifier byte-for-byte (both are
- * `Argon2id(passphrase, salt, params)`), so submitting it proves possession without transmitting
- * the passphrase (SSoT: [Web Upload] — the optional-passphrase abuse gate). Throws `malformed`
- * on a bad salt hex, `seal_failed` if the KDF parameters are invalid.
- *
- * [Web Upload]: https://docs/design/web-upload/
+ * `verifier_hex` is [`drop_passphrase_verifier`]'s result and `sent_at` the time in seconds since
+ * the Unix epoch. Each call draws a fresh nonce, because the server admits a proof once. Throws
+ * `malformed` on a bad verifier or opaque id.
  */
-export function dropPassphraseProof(passphrase: string, salt_hex: string, mem_kib: number, t_cost: number, p_cost: number): string;
+export function dropPassphraseProof(verifier_hex: string, opaque_id: string, sent_at: number): WasmPassphraseProof;
+
+/**
+ * [`drop_passphrase_proof`] with a fixed nonce — **exposed for the pinned vector only** (W4).
+ */
+export function dropPassphraseProofDerand(verifier_hex: string, opaque_id: string, sent_at: number, nonce_hex: string): WasmPassphraseProof;
+
+/**
+ * Derive the value a passphrase-gated upload link's proofs are keyed by, as lowercase hex.
+ *
+ * The link's salt + Argon2id parameters travel in the URL fragment beside the Drop Key, and the
+ * guest types the passphrase. The result equals the verifier the link's server holds, so whoever
+ * has it passes the gate: it stays in the browser, and [`drop_passphrase_proof`] is what is sent.
+ * Slow on purpose, so a batch of files derives it once. Throws `malformed` on a bad salt,
+ * `seal_failed` if the KDF parameters are invalid.
+ */
+export function dropPassphraseVerifier(passphrase: string, salt_hex: string, mem_kib: number, t_cost: number, p_cost: number): string;
 
 /**
  * Open a share link's encapsulated scope material entirely in the browser.
@@ -1206,24 +1272,29 @@ export function protocolVersion(): string;
  * - `plaintext` — the asset bytes read from the file picker.
  * - `drop_pubkey` — the link's Drop Key public half, decoded from the URL `#{drop_pubkey}`
  *   fragment (which never reaches the server).
+ * - `opaque_id` — the link's id, the last segment of its URL path. The drop opens as this link's
+ *   only.
  * - `content_type` — the asset's media type (validated server-side against the link's closed
  *   enum; here it is carried verbatim into the descriptor).
+ * - `filename` — the file's name, which only the link's owner can read.
  *
- * Draws a fresh `K`, STREAM-encrypts under it, and KEM-encapsulates `K` to the Drop Key. Throws
- * `seal_failed` (as `Error.message`) if the Drop Key is malformed.
+ * Draws a fresh `K`, STREAM-encrypts under it, and KEM-encapsulates `K` and the name to the Drop
+ * Key. Throws (as `Error.message`) `malformed` for an opaque id that is none, and `seal_failed`
+ * if the Drop Key is malformed.
  */
-export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], content_type: string): WasmSealedDrop;
+export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], opaque_id: string, content_type: string, filename?: string | null): WasmSealedDrop;
 
 /**
  * Derandomized [`seal_drop_wasm`] — **exposed for the cross-language known-answer test only**.
  *
- * Every value the production seal draws from the CSPRNG is supplied explicitly (`k`,
- * `nonce_prefix`, `eseed`, `blob_nonce`, all lowercase hex) so the browser seal is byte-for-byte
- * reproducible and can be proven identical to `capsule_core::drop::seal_drop_derand` — the Rust
- * adopter then consumes those exact bytes (the cross-language KAT). Web app code uses
- * [`seal_drop_wasm`], never this. Throws `malformed` on a bad-length hex field, `seal_failed` on a malformed Drop Key.
+ * Every value the production seal draws from the CSPRNG is supplied explicitly in
+ * `randomness_hex` (`k` 32 bytes, `nonce_prefix` 7, `eseed` 64, `envelope_nonce` 12, one after
+ * the other) so the browser seal is byte-for-byte reproducible and can be proven identical to
+ * `capsule_core::drop::seal_drop_derand` — the Rust adopter then consumes those exact bytes (the
+ * cross-language KAT). Web app code uses [`seal_drop_wasm`], never this. Throws `malformed` on a
+ * bad-length hex field or opaque id, `seal_failed` on a malformed Drop Key.
  */
-export function sealDropDerand(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], content_type: string, k_hex: string, nonce_prefix_hex: string, eseed_hex: string, blob_nonce_hex: string): WasmSealedDrop;
+export function sealDropDerand(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], opaque_id: string, content_type: string, filename: string | null | undefined, randomness_hex: string): WasmSealedDrop;
 
 /**
  * Whether the fetched wrapped material is protected by an Argon2id passphrase layer.

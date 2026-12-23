@@ -139,7 +139,7 @@ P3 (planned #1478). Wrap refuses parameters outside the bounds above.
 
 P4 (planned #1478). Unwrap checks the declared parameters against the bounds before running Argon2id. Out of bounds is its own error, never "wrong passphrase".
 
-P5 (planned #1513). A passphrase verifier also uses a 32-byte salt. Upload links draw 16 bytes today.
+P5. A passphrase verifier also uses a 32-byte random salt.
 
 P6. A writer never emits parameters that an older reader in the supported window would refuse. Raising a ceiling is a change to the table above.
 
@@ -325,6 +325,6 @@ Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against pu
 
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): the Argon2id bounds are not enforced.
-- [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
+
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): authenticated suite id and key commitment.

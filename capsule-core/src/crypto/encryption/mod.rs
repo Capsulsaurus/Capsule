@@ -1,17 +1,20 @@
 //! Asset and metadata encryption — the only place AES-256-GCM is invoked for user data.
 //!
-//! Three constructions (SSoT: [Cryptography — Encryption]):
+//! The constructions (SSoT: [Cryptography — Encryption]):
 //! - `stream` — AES-256-GCM STREAM for asset bytes (originals + derivatives), supporting
 //!   streaming, ranged reads, and per-chunk authentication.
 //! - `blob` — standalone AES-256-GCM with a fixed wire format for small metadata blobs.
 //! - `keywrap` — `asset-keywrap/v1` seal/unseal for an externally-chosen file key carried
 //!   under `key_mode = wrapped` (an adopted web-upload drop).
+//! - `envelope` — a small secret under a wrapping key established elsewhere (a drop's KEM
+//!   secret, a share link's secret).
 //! - `rekey` — the re-keying writers that fold a fresh nonce into the key salt and refuse
 //!   to reuse the nonce they supersede (a same-epoch `replace` / `metadata-update`).
 //!
 //! [Cryptography — Encryption]: https://docs/design/cryptography/encryption/
 
 mod blob;
+mod envelope;
 mod keywrap;
 mod rekey;
 mod stream;
@@ -25,6 +28,8 @@ pub use blob::{
     MIN_BLOB_LEN, NONCE_LEN, blob_ciphertext_hash, blob_nonce, blob_suite_id, open_blob, seal_blob,
     seal_blob_with_nonce,
 };
+pub(crate) use envelope::seal_key_envelope_with_nonce;
+pub use envelope::{KEY_ENVELOPE_OVERHEAD, open_key_envelope, seal_key_envelope};
 pub use keywrap::{
     WRAP_NONCE_LEN, WRAPPED_FILE_KEY_LEN, recover_file_key, recover_file_key_parts, seal_file_key,
     unseal_file_key,

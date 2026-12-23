@@ -747,17 +747,15 @@ async fn a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspe
     let fixture = Fixture::working();
     let bearer = token(&fixture).await;
     let id = format!("{:032x}", 0xabcd_ef01_2345_6789_abcd_ef01_2345_0001_u128);
+    let mut link = support::drop_link_request(&id);
+    // One slot: the refused drop must refund it, or the admitted one below has none.
+    link["max_file_count"] = json!(1);
     fixture
         .client
         .post("/v1/drops/links")
         .header("authorization", &bearer)
         .header("accept", "application/json")
-        .json(&json!({
-            "opaque_id": id,
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-            // One slot: the refused drop must refund it, or the admitted one below has none.
-            "max_file_count": 1,
-        }))
+        .json(&link)
         .send()
         .await
         .assert_status(StatusCode::CREATED);
@@ -769,13 +767,10 @@ async fn a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspe
             client
                 .post(&path)
                 .header("accept", "application/json")
-                .json(&json!({
-                    "content_type": "image/jpeg",
-                    "size": bytes.len(),
-                    "ciphertext_hash": checksum(&bytes),
-                    "kem_ct": BASE64.encode([9_u8; 64]),
-                    "suggested_filename": "from-a-guest.jpg",
-                }))
+                .json(&support::drop_request(
+                    bytes.len() as u64,
+                    &checksum(&bytes),
+                ))
                 .send()
                 .await
                 .assert_status(expect)
@@ -806,10 +801,7 @@ async fn provision_link(fixture: &Fixture, bearer: &str, tag: u8, expect: Status
         .post("/v1/drops/links")
         .header("authorization", bearer)
         .header("accept", "application/json")
-        .json(&json!({
-            "opaque_id": link_id(tag),
-            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
-        }))
+        .json(&support::drop_link_request(&link_id(tag)))
         .send()
         .await
         .assert_status(expect)

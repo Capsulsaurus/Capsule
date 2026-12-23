@@ -139,7 +139,14 @@ fn adopted_drop(ws: &mut Workspace, plaintext: &[u8]) -> (Uuid, Uuid, Vec<u8>) {
     use capsule_core::drop::{DropAdopter, LinkCaps, UploadLinkIssuer, seal_drop};
     let album = ws.create_album("Guests").unwrap();
     let link = UploadLinkIssuer::create_link(ws, LinkCaps::default(), None).unwrap();
-    let sealed = seal_drop(plaintext, &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     let ciphertext = sealed.ciphertext.clone();
     let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
     let adopted = DropAdopter::adopt(ws, drop_id, album).unwrap();

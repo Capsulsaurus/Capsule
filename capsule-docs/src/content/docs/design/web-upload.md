@@ -11,6 +11,8 @@ governs:
   - capsule-server/src/drop
   - capsule-server/src/routes/drop.rs
   - capsule-library/src/lifecycle/drops.rs
+  - capsule-sdk/src/drop_links.rs
+  - capsule-cli/src/drop_links.rs
   - capsule-web/src/lib/drop-seal.ts
   - capsule-web/src/lib/drop-upload.ts
   - capsule-web/src/lib/drop-fragment.ts
@@ -24,11 +26,7 @@ The server must not read what guests send. A guest must not read the library or 
 
 **The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for share links ([](/design/share-links/)).
 
-The feature has three further limits today:
-
-- **A link with a passphrase refuses every honest guest**, because the browser and the server encode the proof differently ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). The proof is also static, so a captured one could be replayed ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)), and no native client provisions a passphrase.
-- No client offers review and adoption. Only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
-- The key wrap does not bind the descriptor it belongs to ([#1511](https://github.com/Capsulsaurus/Capsule/issues/1511)).
+The feature has one further limit today: no client offers review and adoption. The command line issues, lists and revokes links, and only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
 
 ## Two Confidentiality Properties
 
@@ -45,7 +43,7 @@ flowchart LR
     A -->|refused| I
 ```
 
-The link a person opens is `https://server.tld/u/{opaque_id}#{drop_pubkey}`, served by the web client. The web client calls the API under `/d/{opaque_id}`.
+The link a person opens is `https://server.tld/u/{opaque_id}#{drop_pubkey}`, served by the web client. When the link has a passphrase, the fragment also carries the salt and the Argon2id cost. The web client calls the API under `/d/{opaque_id}`.
 
 In v1 a guest sends originals. Guest-made derivatives or metadata, reading back, and adoption by anyone but the link's owner are out of scope.
 
@@ -87,11 +85,13 @@ A passphrase on a link gates writing and not confidentiality. The record stores 
 
 W1. The proof is checked in constant time before any cap is reserved, so wrong guesses cannot use up a link.
 
-W2 (planned #1473). The guest never sends the derived value. It sends an HMAC-SHA-256 keyed by it over a domain-separated message holding the opaque id, the guest's time and a fresh 16-byte nonce. The server refuses a time more than 5 minutes from its clock and a nonce seen within 10 minutes, and spends the nonce only once the proof verifies.
+W2. The guest never sends the derived value. It sends an HMAC-SHA-256 keyed by it over a domain-separated message holding the opaque id, the guest's time and a fresh 16-byte nonce. The server refuses a time more than 5 minutes from its clock and a nonce seen within 10 minutes, and spends the nonce only once the proof verifies.
 
 W3. A missing or wrong proof is a distinct refusal and not the `404`, because the caller already holds the id. A proof presented to a link without a passphrase is ignored.
 
-W4 (planned #1371). One vector, consumed by the browser and the server, pins the proof's encoding.
+W4. One vector, consumed by the browser and the server, pins the proof's encoding.
+
+W5. The refusal of a proof carries the server's time. A guest whose clock is wrong proves once more by that time, and is not told that a correct passphrase is wrong.
 
 :::
 
@@ -99,23 +99,33 @@ W4 (planned #1371). One vector, consumed by the browser and the server, pins the
 
 ### 1. Provision (native client)
 
-The client mints a drop key and seals its private half under the master key ([](/design/cryptography/keys/)). It registers the opaque id, the caps, the pinned protocol version and suite, and the optional verifier.
+The client mints a drop key and seals its private half for the account ([](/design/cryptography/keys/#keys-kept-on-the-server)). It registers the opaque id, the caps, the suite, the optional verifier and the sealed private half. Drops arrive for as long as the link lives, so whichever device reviews them must be able to open them, and not only the one that made the link.
 
 :::rules[Provision]{complete}
 
-P1. The server never receives the drop key's public half from the owner.
+P1. The server never receives the drop key's public half from the owner, nor the passphrase's salt.
+
+P2. The server keeps the sealed private half with the link and returns it only to the owner's own signed-in sessions, in the list of the owner's links. No guest, member or other server is ever given it.
+
+P3. A client opens a returned key only as the key of the link it asked about. One the server swapped for another link's does not open.
 
 :::
 
 ### 2. Seal and upload (web client)
 
-For each file the browser draws a random 32-byte key, encrypts under the ordinary STREAM construction ([](/design/cryptography/encryption/#stream-construction)), and encapsulates the key to the drop key. It uploads the ciphertext with the unsigned descriptor.
+For each file the browser draws a random 32-byte key, encrypts under the ordinary STREAM construction ([](/design/cryptography/encryption/#stream-construction)), and encapsulates the key to the drop key. The file's name is sealed beside the key, because a name often says what is in the picture. The browser uploads the ciphertext with the unsigned descriptor.
+
+The guest signs nothing, so nothing proves who sent a drop. What can be proved is that its parts belong together. The key that opens it is derived from the link and from every field of the descriptor. A server that changes one, or files the drop under another link, leaves a drop that does not open.
 
 :::rules[Seal]{complete}
 
 U1. The sealed bytes a browser produces equal those the Rust implementation produces for the same inputs.
 
 U2 (planned #1357). The ciphertext carries a blob header whose epoch is 0, because the key is not derived from an album key.
+
+U4. The wrap key is `HKDF-SHA512` of the encapsulated secret, salted with the SHA-256 of the canonical CBOR of the opaque id, the suite, the media type, the plaintext and chunk sizes, the nonce prefix and the ciphertext hash. The server keeps and returns every one of these fields, so the owner needs nothing else to open a drop.
+
+U5. The file's name reaches only the owner. The sealed field has one length whatever the name, and a name of more than 255 bytes is cut, its extension kept.
 
 U3. Transfer follows the chunk, finalization and lifetime rules of [](/design/transfer/upload/) under the link. A session is reachable only through its own link.
 
@@ -125,7 +135,7 @@ U3. Transfer follows the chunk, finalization and lifetime rules of [](/design/tr
 
 :::rules[Stage]{complete}
 
-G1. The server checks the session against the link and the drop invariants ([](/design/threat-model/validation/)). At the end it hashes the ciphertext again and refuses bytes that are not the declared ones.
+G1. The server checks the session against the link and the drop invariants ([](/design/threat-model/validation/)), and that the declared size is what the declared plaintext encrypts to. At the end it hashes the ciphertext again and refuses bytes that are not the declared ones.
 
 G2. A finished drop is filed exactly once. Its descriptor moves to the inbox in one store operation, and a claimed deposit reaches a final state whatever happens to the request or the process.
 
@@ -176,15 +186,20 @@ Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead
 | Leaked link                        | Caps, quota, budgets and revocation; it never reaches the library    |
 | Guest-chosen encryption parameters | Refused unless the drop is the canonical encryption of its plaintext |
 | Weak key chosen by a guest         | Compromises that asset only                                          |
+| A server alters a descriptor       | The drop does not open and is refused at review                      |
+| Captured passphrase proof          | It is worth one session, and that one is already spent               |
+| Lost link URL                      | The link is revoked and another issued; the server cannot restore it |
 | Full disk under a guest's chunk    | A distinct refusal, and a retry lands                                |
 | Stage lost acknowledged bytes      | The session fails and the link gets its reservation back             |
 
 ## Validation
 
-Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_provision_that_carries_the_drop_key_is_refused`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
+Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::a_descriptor_changed_in_any_field_does_not_open`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext`, `drops/tests.rs::a_later_session_adopts_through_a_link_it_restored` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_provision_that_carries_the_drop_key_is_refused`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_captured_proof_opens_no_second_session`, `drops.rs::a_links_sealed_key_is_served_to_its_owner_only`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
 
-No test presents the browser's proof to the server, which is how #1371 went unnoticed. `capsule-e2e/tests/case_13_web_drop_adopt.rs` is not run in full ([#409](https://github.com/Capsulsaurus/Capsule/issues/409)).
+The passphrase proof is pinned by `capsule-core/tests/vectors/drop-proof.json`, computed outside the project's own code. The browser must produce it (`drop-seal.test.ts`) and the server must admit it (`drops.rs::the_pinned_proof_the_browser_makes_is_admitted`). `drop-upload.test.ts` covers a browser whose clock is wrong.
+
+`capsule-e2e/tests/case_13_web_drop_adopt.rs` provisions a protected link, deposits through it and adopts from the inbox's answer alone. Its last step, publishing the adopted asset, is not run ([#409](https://github.com/Capsulsaurus/Capsule/issues/409)).
 
 ## Gaps
 
-The planned rules above, [#1475](https://github.com/Capsulsaurus/Capsule/issues/1475), [#1511](https://github.com/Capsulsaurus/Capsule/issues/1511), [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410) and [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513).
+The planned rules above and [#1475](https://github.com/Capsulsaurus/Capsule/issues/1475).

@@ -155,7 +155,7 @@ A drop ([](/design/web-upload/#security-contract)) has no manifest, so these rep
 - **27.** `content_type` ∈ the link's pinned closed enum → else `400`.
 - **28.** `size` ∈ (0, link `max_file_size`] → else `400`/`413`.
 - **29.** Owner quota admits the declared size at session creation ([](/design/quota/#enforcement-points)) → else `403`.
-- **30.** `DropDescriptor` well-formed, `kem_ct` length matches the suite; **no** album, `amk_version`, manifest, or provenance field → else `400`.
+- **30.** `DropDescriptor` well-formed, `kem_ct` length matches the suite, the suite's chunk size, and a size that is what the plaintext size encrypts to; **no** album, `amk_version`, manifest, or provenance field → else `400`.
 - **31.** Rate-limited per `{opaque_id}` and per IP → else `429`.
 - **32.** Adoption: the `create` manifest passes 1–8, 16–18, 25 and 36 (the drop's blob header against the adopter's manifest, so `key_epoch` is `0`); references a blob in **the caller's own** inbox; `key_mode` closed. Inbox→album promotion and inbox-row delete are one transaction → else `400`/`403`/`409`, nothing written.
 

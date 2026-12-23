@@ -64,7 +64,9 @@ fn a_seal_opens_only_for_its_own_purpose_and_context() {
             SealPurpose::DeviceSignerSeed { device_id: id },
             SealPurpose::AlbumStore { device_id: id },
             SealPurpose::AlbumEscrow { album_id: id },
-            SealPurpose::DropKey { link_id: id },
+            SealPurpose::DropKey {
+                opaque_id: id.into_bytes(),
+            },
         ]
     };
     let all: Vec<SealPurpose> = [purposes(a), purposes(b)].concat();

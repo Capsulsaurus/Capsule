@@ -17,17 +17,25 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
+use crate::cbor;
 use crate::crypto::encryption::{
-    NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, open_blob, seal_blob_with_nonce,
+    KEY_ENVELOPE_OVERHEAD, NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, open_key_envelope,
+    seal_key_envelope_with_nonce,
 };
-use crate::crypto::hash::Hash32;
+use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{
-    DEK_CIPHERTEXT_LEN, DekKeypair, ESEED_LEN, encapsulate_to_public_derand,
+    DEK_CIPHERTEXT_LEN, DekKeypair, ESEED_LEN, SealedSecret, encapsulate_to_public_derand,
 };
-use crate::crypto::primitives::Argon2Params;
+use crate::crypto::label::Label;
+use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID};
 use crate::crypto::provenance::{AssetManifest, ProvenanceRecord};
-use crate::crypto::{pwkdf, rng};
+use crate::crypto::{kdf, pwkdf, rng};
+
+mod proof;
+
+pub use proof::{PROOF_MAC_LEN, PROOF_NONCE_LEN, PassphraseProof};
 
 /// Length of an upload-link opaque URL-path id: a **full 128 bits** of CSPRNG entropy —
 /// never a structured/UUIDv7 id (identical rule to a [share link], whose embedded v7
@@ -46,26 +54,83 @@ pub fn generate_opaque_id() -> [u8; OPAQUE_ID_LEN] {
     rng::random_array::<OPAQUE_ID_LEN>()
 }
 
+/// Length of the salt an upload link's passphrase verifier is derived with.
+pub const PASSPHRASE_SALT_LEN: usize = 32;
+
+/// The longest file name a drop carries, in bytes of UTF-8. A longer one is cut by
+/// [`fit_filename`].
+pub const MAX_FILENAME_LEN: usize = 255;
+
+/// What the drop's key envelope seals: `K`, the name's length, and the name in a field of one size.
+const SEALED_PART_LEN: usize = 32 + 1 + MAX_FILENAME_LEN;
+
+/// Length of every drop's `kem_ct`: the KEM ciphertext, then the envelope around the key and the
+/// name. One length for all, so it tells the server nothing about the name, and the server refuses
+/// any other.
+pub const DROP_KEM_CT_LEN: usize = DEK_CIPHERTEXT_LEN + KEY_ENVELOPE_OVERHEAD + SEALED_PART_LEN;
+
 /// A provisioned upload link: the server-held record plus the fragment-delivered public
 /// half. The `opaque_id` follows the share-link rule (random ≥128-bit, never structured);
 /// `drop_pubkey` travels only in the URL fragment and never reaches the server.
 #[derive(Debug, Clone)]
 pub struct UploadLink {
-    /// Revocation handle (internal owner-held; never in the URL, so a creation-time-leaking
-    /// UUIDv7 is fine here — unlike [`opaque_id`](UploadLink::opaque_id), which is
-    /// URL-exposed and must be non-structured).
+    /// The link's random 128-bit opaque id: the URL path component, and what the owner's devices
+    /// and the server both know the link by.
     pub link_id: UploadLinkId,
-    /// The link's random 128-bit opaque id (the URL path component).
-    pub opaque_id: [u8; 16],
     /// The Drop Key public half (KEM encapsulation key; URL fragment only).
     pub drop_pubkey: Vec<u8>,
+    /// The Drop Key's private half, sealed for the owner. The server keeps it, so any device of
+    /// the owner's can open what arrives.
+    pub sealed_drop_key: SealedSecret,
     /// The caps this link was provisioned with.
     pub caps: LinkCaps,
+    /// The passphrase gate, if the link has one.
+    pub passphrase: Option<PassphraseVerifier>,
 }
 
-/// Identifies a provisioned upload link for revocation.
+impl UploadLink {
+    /// The URL fragment a guest needs: the Drop Key's public half, and for a link with a
+    /// passphrase what the verifier is derived with.
+    ///
+    /// ```text
+    /// <base64url(drop_pubkey)>[~<mem_kib>~<t_cost>~<p_cost>~<hex(salt)>]
+    /// ```
+    #[must_use]
+    pub fn fragment(&self) -> String {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&self.drop_pubkey);
+        match &self.passphrase {
+            None => key,
+            Some(gate) => format!(
+                "{key}~{}~{}~{}~{}",
+                gate.mem_kib,
+                gate.t_cost,
+                gate.p_cost,
+                hex::encode(gate.salt)
+            ),
+        }
+    }
+}
+
+/// Identifies a provisioned upload link: its opaque id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct UploadLinkId(pub Uuid);
+pub struct UploadLinkId(pub [u8; OPAQUE_ID_LEN]);
+
+impl UploadLinkId {
+    /// The id as it travels in a URL: lowercase hex.
+    #[must_use]
+    pub fn to_hex(self) -> String {
+        hex::encode(self.0)
+    }
+
+    /// Read an id from its URL form. `None` when it is not 32 lowercase hex digits.
+    #[must_use]
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let mut id = [0; OPAQUE_ID_LEN];
+        hex::decode_to_slice(text, &mut id).ok()?;
+        (hex::encode(id) == text).then_some(Self(id))
+    }
+}
 
 /// Identifies a pending drop in the provisioning user's inbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,8 +154,8 @@ pub struct LinkCaps {
 
 /// The unsigned descriptor a guest uploads beside the sealed ciphertext. Deliberately
 /// **not** an `AssetManifest`: no signatures, no `album_id`, no provenance link. Its
-/// integrity is established only when a trusted client decapsulates `K` and the STREAM
-/// tags verify.
+/// integrity is established only when a trusted client opens `kem_ct`, whose key is derived from
+/// every other field and the link, and the STREAM tags verify.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DropDescriptor {
     /// Closed enum for the link's pinned `protocol_version` (same set as a manifest's).
@@ -103,11 +168,66 @@ pub struct DropDescriptor {
     pub nonce_prefix: [u8; 7],
     /// Content-address digest of the STREAM ciphertext.
     pub ciphertext_hash: Hash32,
-    /// `K` encapsulated to the link's Drop Key; length fixed by `crypto_suite_id`.
+    /// `K` and the file's name, encapsulated to the link's Drop Key: always
+    /// [`DROP_KEM_CT_LEN`] bytes.
     #[serde(with = "serde_bytes")]
     pub kem_ct: Vec<u8>,
-    /// Guest-supplied, unverified; advisory only.
-    pub suggested_filename: Option<String>,
+}
+
+/// What the wrap of a drop's key is derived from besides the KEM secret: the link, and every field
+/// of the descriptor but the wrap itself. Hashed as canonical CBOR.
+#[derive(Serialize)]
+struct WrapContext<'a> {
+    opaque_id: [u8; OPAQUE_ID_LEN],
+    crypto_suite_id: u16,
+    content_type: &'a str,
+    plaintext_size: u64,
+    chunk_size: u32,
+    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    ciphertext_hash: Hash32,
+}
+
+impl DropDescriptor {
+    /// The key that wraps this drop's `K`, from the KEM's shared secret:
+    /// `HKDF(shared_secret, salt = SHA-256(CBOR(link, descriptor)), info = drop-key-wrap/v1)`.
+    ///
+    /// A server that changes a field, or files the drop under another link, leaves a wrap that
+    /// does not open.
+    fn wrap_key(&self, link: UploadLinkId, shared_secret: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+        let context = cbor::to_canonical_vec(&WrapContext {
+            opaque_id: link.0,
+            crypto_suite_id: CRYPTO_SUITE_ID,
+            content_type: &self.content_type,
+            plaintext_size: self.plaintext_size,
+            chunk_size: self.chunk_size,
+            nonce_prefix: self.nonce_prefix,
+            ciphertext_hash: self.ciphertext_hash,
+        })
+        .expect("a record of strings and integers encodes");
+        let salt = hash::hash_bytes(&context);
+        Zeroizing::new(kdf::derive_key32(
+            shared_secret,
+            salt.as_bytes(),
+            Label::DropKeyWrap,
+        ))
+    }
+}
+
+/// What a drop's `kem_ct` holds, opened by the owner.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OpenedDropKey {
+    /// `K`, the key the guest chose.
+    pub file_key: Zeroizing<[u8; 32]>,
+    /// The file's name on the guest's device, if it had one. The guest's own claim: whoever shows
+    /// it treats it as untrusted text.
+    pub filename: Option<String>,
+}
+
+impl std::fmt::Debug for OpenedDropKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Neither the key nor the name belongs in a log.
+        f.write_str("OpenedDropKey(****)")
+    }
 }
 
 /// A sealed drop ready for upload: the descriptor plus the STREAM ciphertext.
@@ -126,6 +246,9 @@ pub struct PendingDrop {
     pub drop_id: DropId,
     /// The guest's descriptor.
     pub descriptor: DropDescriptor,
+    /// The file's name on the guest's device, where the owner could open the drop's key and the
+    /// guest gave one. Untrusted text.
+    pub filename: Option<String>,
     /// The link it arrived through.
     pub via_link: UploadLinkId,
     /// Server-attested arrival time (RFC 3339, `received_at`).
@@ -192,8 +315,10 @@ pub enum DropError {
 /// An Argon2id **abuse-gate** verifier for a passphrase-protected upload link. Unlike a
 /// [share-link passphrase] (which wraps a *read* secret the client unwraps locally), this
 /// gates a **write**, so the server must verify possession: the link record stores the
-/// `salt` + Argon2id-derived `verifier`, and the guest proves possession at drop-session
-/// creation. The passphrase itself is never transmitted or stored, and this adds **no**
+/// `verifier`, and the guest proves possession at drop-session creation with a
+/// [`PassphraseProof`]. The salt and the parameters travel in the link's fragment, because the
+/// guest needs them and the server does not. The passphrase and the derived value are never
+/// transmitted by the guest, and this adds **no**
 /// confidentiality — the guest already encrypts every asset (SSoT: [Web Upload] Security
 /// Contract — Optional passphrase).
 ///
@@ -207,9 +332,9 @@ pub struct PassphraseVerifier {
     pub t_cost: u32,
     /// Argon2id parallelism `p`.
     pub p_cost: u32,
-    /// 16-byte CSPRNG salt.
-    pub salt: [u8; 16],
-    /// The Argon2id output the guest's proof must equal.
+    /// CSPRNG salt.
+    pub salt: [u8; PASSPHRASE_SALT_LEN],
+    /// The Argon2id output a guest's proof is keyed by.
     pub verifier: [u8; 32],
 }
 
@@ -218,7 +343,20 @@ impl PassphraseVerifier {
     /// time). The KDF cost rate-limits guessing on top of the serve path's per-IP/per-link
     /// limiters.
     pub fn derive(passphrase: &str, params: Argon2Params) -> Result<Self, DropError> {
-        let salt = rng::random_array::<16>();
+        Self::with_salt(passphrase, rng::random_array(), params)
+    }
+
+    /// The verifier a guest derives again, from the passphrase it typed and what the link's
+    /// fragment carries. Deriving is slow on purpose: do it once for a batch of files.
+    ///
+    /// # Errors
+    ///
+    /// [`DropError::Crypto`] when the parameters are ones Argon2id does not take.
+    pub fn with_salt(
+        passphrase: &str,
+        salt: [u8; PASSPHRASE_SALT_LEN],
+        params: Argon2Params,
+    ) -> Result<Self, DropError> {
         let verifier = pwkdf::derive_wrap_key(passphrase.as_bytes(), &salt, params)
             .map_err(|_| DropError::Crypto("passphrase verifier derivation failed"))?;
         Ok(Self {
@@ -230,24 +368,11 @@ impl PassphraseVerifier {
         })
     }
 
-    /// Constant-time check that `passphrase` reproduces the stored verifier. The serve path
-    /// calls this to gate a drop-session; a wrong passphrase is refused.
-    pub fn verify(&self, passphrase: &str) -> bool {
-        let params = Argon2Params {
-            mem_kib: self.mem_kib,
-            t_cost: self.t_cost,
-            p_cost: self.p_cost,
-        };
-        match pwkdf::derive_wrap_key(passphrase.as_bytes(), &self.salt, params) {
-            Ok(proof) => {
-                proof
-                    .iter()
-                    .zip(self.verifier.iter())
-                    .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                    == 0
-            }
-            Err(_) => false,
-        }
+    /// A fresh proof for one file through `link`, made at `sent_at`, in seconds since the Unix
+    /// epoch.
+    #[must_use]
+    pub fn prove(&self, link: UploadLinkId, sent_at: u64) -> PassphraseProof {
+        PassphraseProof::new(&self.verifier, &link.0, sent_at)
     }
 }
 
@@ -287,110 +412,188 @@ pub trait DropAdopter {
     fn discard(&mut self, drop: DropId) -> Result<(), DropError>;
 }
 
-/// Seal `plaintext` for a guest drop: draw a fresh random `K`, STREAM-encrypt under it,
-/// and encapsulate `K` to `drop_pubkey` (the link's KEM public half, from the URL
-/// fragment). Runs in the browser (WASM) and on native clients alike — it is the **only**
+/// `name` as a drop carries it: whole when it fits [`MAX_FILENAME_LEN`], else its beginning with
+/// its extension kept, cut between characters. `None` for an empty name.
+#[must_use]
+pub fn fit_filename(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+    if name.len() <= MAX_FILENAME_LEN {
+        return Some(name.to_owned());
+    }
+    // An extension longer than this is no extension, and is cut with the rest.
+    const LONGEST_EXTENSION: usize = 16;
+    let extension = name
+        .rfind('.')
+        .map(|dot| &name[dot..])
+        .filter(|extension| extension.len() <= LONGEST_EXTENSION)
+        .unwrap_or("");
+    let stem = &name[..name.floor_char_boundary(MAX_FILENAME_LEN - extension.len())];
+    Some([stem, extension].concat())
+}
+
+/// Seal `plaintext` for a guest drop through `link`: draw a fresh random `K`, STREAM-encrypt under
+/// it, and encapsulate `K` and the file's name to `drop_pubkey` (the link's KEM public half, from
+/// the URL fragment). Runs in the browser (WASM) and on native clients alike — it is the **only**
 /// path compiled to `wasm32-unknown-unknown`.
 ///
-/// The `kem_ct` is a KEM-DEM: the X-Wing ciphertext (encapsulating a fresh shared secret
-/// `ss` to the Drop Key) followed by `seal_blob(ss, K)`. `K` was chosen by the guest and is
-/// **carried** wrapped — it is never derived from an AMK — so a weak or reused `K`
-/// compromises at most its own drop (SSoT: [Web Upload] Failure Modes). The output length
-/// is fixed by the suite: [`DEK_CIPHERTEXT_LEN`] + the sealed-blob overhead.
+/// The `kem_ct` is a KEM-DEM: the X-Wing ciphertext, encapsulating a fresh shared secret to the
+/// Drop Key, followed by a [key envelope](crate::crypto::encryption::seal_key_envelope) around `K`
+/// and the name. The envelope's key is derived from the shared secret, the link and every other
+/// field of the descriptor, so the server can alter none of them. `K` was chosen by the guest and
+/// is **carried** wrapped — it is never derived from an AMK — so a weak or reused `K` compromises
+/// at most its own drop (SSoT: [Web Upload] Failure Modes).
+///
+/// # Errors
+///
+/// [`DropError::Crypto`] when `drop_pubkey` is not a Drop Key.
 ///
 /// [Web Upload]: https://docs/design/web-upload/
 pub fn seal_drop(
     plaintext: &[u8],
     drop_pubkey: &[u8],
+    link: UploadLinkId,
     content_type: &str,
+    filename: Option<&str>,
 ) -> Result<SealedDrop, DropError> {
-    // The production path draws every value the seal randomizes — the asset key `K`, the STREAM
-    // nonce prefix, the KEM encapsulation seed, and the key-wrap nonce — from the OS CSPRNG, then
+    // The production path draws every value the seal randomizes from the OS CSPRNG, then
     // delegates to the deterministic core so the two share one implementation.
-    let k = rng::random_array::<32>();
-    let nonce_prefix = rng::random_array::<NONCE_PREFIX_LEN>();
-    let eseed = rng::random_array::<ESEED_LEN>();
-    let blob_nonce = rng::random_array::<12>();
     seal_drop_derand(
         plaintext,
         drop_pubkey,
+        link,
         content_type,
-        &k,
-        &nonce_prefix,
-        &eseed,
-        &blob_nonce,
+        filename,
+        &DropRandomness {
+            k: rng::random_array(),
+            nonce_prefix: rng::random_array(),
+            eseed: rng::random_array(),
+            envelope_nonce: rng::random_array(),
+        },
     )
+}
+
+/// Every value [`seal_drop`] draws at random.
+pub struct DropRandomness {
+    /// The asset key `K`.
+    pub k: [u8; 32],
+    /// The STREAM nonce prefix.
+    pub nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    /// The X-Wing encapsulation seed (`m ‖ x25519-ephemeral`).
+    pub eseed: [u8; ESEED_LEN],
+    /// The nonce of the envelope around `K` and the name.
+    pub envelope_nonce: [u8; 12],
 }
 
 /// The deterministic core of [`seal_drop`]: every randomized value is supplied explicitly.
 ///
 /// **Exposed for known-answer testing only** — the public path is [`seal_drop`], which draws all
-/// four values from the CSPRNG. Feeding fixed `k`, `nonce_prefix`, `eseed`, and `blob_nonce`
-/// makes the sealed bytes reproducible so the browser (WASM) seal can be proven byte-identical to
-/// this Rust implementation across the language boundary (the cross-language KAT), and so the
-/// fixture that a Rust adopter consumes is a pure function of its inputs. **Never** reuse a
-/// `(k, nonce_prefix)` pair for two distinct plaintexts (STREAM nonce reuse) outside a KAT.
+/// four values from the CSPRNG. Fixed values make the sealed bytes reproducible, so the browser
+/// (WASM) seal can be proven byte-identical to this Rust implementation across the language
+/// boundary, and the fixture that a Rust adopter consumes is a pure function of its inputs.
+/// **Never** reuse a `(k, nonce_prefix)` pair for two distinct plaintexts (STREAM nonce reuse)
+/// outside a KAT.
 ///
-/// - `k` — the 32-byte asset key.
-/// - `nonce_prefix` — the 7-byte STREAM nonce prefix.
-/// - `eseed` — the 64-byte X-Wing encapsulation seed (`m ‖ x25519-ephemeral`).
-/// - `blob_nonce` — the 12-byte AEAD nonce wrapping `K` under the KEM shared secret.
+/// # Errors
+///
+/// As [`seal_drop`].
 pub fn seal_drop_derand(
     plaintext: &[u8],
     drop_pubkey: &[u8],
+    link: UploadLinkId,
     content_type: &str,
-    k: &[u8; 32],
-    nonce_prefix: &[u8; NONCE_PREFIX_LEN],
-    eseed: &[u8; ESEED_LEN],
-    blob_nonce: &[u8; 12],
+    filename: Option<&str>,
+    randomness: &DropRandomness,
 ) -> Result<SealedDrop, DropError> {
-    // 1. STREAM-encrypt the asset under K with the given nonce prefix, hashing the ciphertext.
-    let (enc, ciphertext) = encrypt_asset_vec_with_prefix(k, *nonce_prefix, plaintext);
-
-    // 2. Encapsulate K to the Drop Key public half (KEM-DEM): X-Wing ciphertext ‖ seal(ss, K).
-    let (kem_ct, ss) = encapsulate_to_public_derand(drop_pubkey, eseed)
-        .map_err(|_| DropError::Crypto("drop key encapsulation failed"))?;
-    let wrapped_k = seal_blob_with_nonce(&ss, *blob_nonce, k);
-    let mut kem_ct_dem = Vec::with_capacity(kem_ct.len() + wrapped_k.len());
-    kem_ct_dem.extend_from_slice(&kem_ct);
-    kem_ct_dem.extend_from_slice(&wrapped_k);
-
-    // 3. Emit the unsigned descriptor beside the ciphertext.
-    let descriptor = DropDescriptor {
+    let (enc, ciphertext) =
+        encrypt_asset_vec_with_prefix(&randomness.k, randomness.nonce_prefix, plaintext);
+    let mut descriptor = DropDescriptor {
         content_type: content_type.to_owned(),
         plaintext_size: enc.plaintext_size,
         chunk_size: enc.chunk_size,
         nonce_prefix: enc.nonce_prefix,
         ciphertext_hash: enc.ciphertext_hash,
-        kem_ct: kem_ct_dem,
-        suggested_filename: None,
+        kem_ct: Vec::new(),
     };
+
+    seal_drop_key(&mut descriptor, drop_pubkey, link, filename, randomness)?;
     Ok(SealedDrop {
         descriptor,
         ciphertext,
     })
 }
 
-/// Recover the guest-chosen asset key `K` from a drop's `kem_ct` using the Drop Key's
-/// private half — the first step of [adoption]. Splits the X-Wing ciphertext from the
-/// AEAD-wrapped key, decapsulates the shared secret, and opens the wrap. A truncated
-/// `kem_ct`, a foreign/tampered ciphertext, or a wrong Drop Key all fail closed
-/// ([`DropError::Crypto`]).
+/// Write a descriptor's `kem_ct`: encapsulate a shared secret to the Drop Key, and wrap `K` and
+/// the name under a key derived from it, the link and the descriptor as it stands. The last step
+/// of a seal, because it binds everything before it.
+///
+/// # Errors
+///
+/// As [`seal_drop`].
+pub fn seal_drop_key(
+    descriptor: &mut DropDescriptor,
+    drop_pubkey: &[u8],
+    link: UploadLinkId,
+    filename: Option<&str>,
+    randomness: &DropRandomness,
+) -> Result<(), DropError> {
+    let (mut kem_ct, shared_secret) = encapsulate_to_public_derand(drop_pubkey, &randomness.eseed)
+        .map_err(|_| DropError::Crypto("drop key encapsulation failed"))?;
+    let shared_secret = Zeroizing::new(shared_secret);
+    let filename = filename.and_then(fit_filename).unwrap_or_default();
+    let mut part = Zeroizing::new([0_u8; SEALED_PART_LEN]);
+    part[..32].copy_from_slice(&randomness.k);
+    part[32] = u8::try_from(filename.len()).expect("fit_filename bounds the name");
+    part[33..33 + filename.len()].copy_from_slice(filename.as_bytes());
+    let envelope = seal_key_envelope_with_nonce(
+        &descriptor.wrap_key(link, &shared_secret),
+        randomness.envelope_nonce,
+        part.as_slice(),
+    );
+    kem_ct.extend_from_slice(&envelope);
+    descriptor.kem_ct = kem_ct;
+    Ok(())
+}
+
+/// Recover the guest-chosen key `K` and the file's name from a drop that arrived through `link`,
+/// with the Drop Key's private half — the first step of [adoption]. A `kem_ct` of another length,
+/// a foreign or altered one, a descriptor of which any field was changed, another link and a wrong
+/// Drop Key all fail closed ([`DropError::Crypto`]).
+///
+/// # Errors
+///
+/// [`DropError::Crypto`], as above.
 ///
 /// [adoption]: https://docs/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user
-pub fn open_drop_key(drop_key: &DekKeypair, kem_ct: &[u8]) -> Result<[u8; 32], DropError> {
-    if kem_ct.len() <= DEK_CIPHERTEXT_LEN {
-        return Err(DropError::Crypto("kem_ct too short"));
+pub fn open_drop_key(
+    drop_key: &DekKeypair,
+    link: UploadLinkId,
+    descriptor: &DropDescriptor,
+) -> Result<OpenedDropKey, DropError> {
+    if descriptor.kem_ct.len() != DROP_KEM_CT_LEN {
+        return Err(DropError::Crypto("kem_ct has the wrong length"));
     }
-    let (ct, wrapped_k) = kem_ct.split_at(DEK_CIPHERTEXT_LEN);
-    let ss = drop_key
+    let (ct, envelope) = descriptor.kem_ct.split_at(DEK_CIPHERTEXT_LEN);
+    let shared_secret = drop_key
         .decapsulate(ct)
+        .map(Zeroizing::new)
         .map_err(|_| DropError::Crypto("drop key decapsulation failed"))?;
-    let k =
-        open_blob(&ss, wrapped_k).map_err(|_| DropError::Crypto("wrapped drop key open failed"))?;
-    k.as_slice()
-        .try_into()
-        .map_err(|_| DropError::Crypto("recovered key wrong length"))
+    let part = open_key_envelope(&descriptor.wrap_key(link, &shared_secret), envelope)
+        .map_err(|_| DropError::Crypto("wrapped drop key open failed"))?;
+
+    let mut file_key = Zeroizing::new([0_u8; 32]);
+    file_key.copy_from_slice(&part[..32]);
+    let (name, padding) = part[33..].split_at(usize::from(part[32]));
+    if padding.iter().any(|byte| *byte != 0) {
+        return Err(DropError::Crypto("the sealed file name is malformed"));
+    }
+    let filename = std::str::from_utf8(name)
+        .map_err(|_| DropError::Crypto("the sealed file name is malformed"))?;
+    Ok(OpenedDropKey {
+        file_key,
+        filename: (!filename.is_empty()).then(|| filename.to_owned()),
+    })
 }
 
 #[cfg(test)]

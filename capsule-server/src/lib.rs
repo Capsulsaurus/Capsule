@@ -242,6 +242,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .mount(kynos::routes![
                     routes::share::revoke_share,
                     routes::drop::provision_link,
+                    routes::drop::list_upload_links,
                     routes::drop::revoke_link,
                     routes::drop::adopt_drop,
                     routes::drop::discard_drop,

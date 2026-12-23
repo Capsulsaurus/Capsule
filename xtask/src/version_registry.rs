@@ -405,6 +405,16 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Sealed secret",
+        declared: "{SEALED_SECRET_VERSION}",
+        constants: &[(
+            "SEALED_SECRET_VERSION",
+            "capsule-core/src/crypto/keys/sealed_secret.rs",
+        )],
+        bump: "Encoding change",
+        class: "R",
+    },
+    Row {
         scheme: "Device signer record",
         declared: "{DEVICE_SIGNER_VERSION}",
         constants: &[("DEVICE_SIGNER_VERSION", "capsule-library/src/account.rs")],

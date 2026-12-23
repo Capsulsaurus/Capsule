@@ -13,10 +13,20 @@ use crate::crypto::provenance::{
 };
 use crate::crypto::verify_asset::{VerifyOutcome, verify_asset};
 
-/// Expected KEM-DEM `kem_ct` length under suite `V1`: the X-Wing ciphertext
-/// (`DEK_CIPHERTEXT_LEN`) followed by `seal_blob(ss, K)` = suite(2) ‖ nonce(12) ‖ K(32)
-/// ‖ tag(16) = 62 bytes.
-const EXPECTED_KEM_CT_LEN: usize = DEK_CIPHERTEXT_LEN + 2 + 12 + 32 + 16;
+/// Expected `kem_ct` length under suite `V1`: the X-Wing ciphertext, then the envelope
+/// suite(2) ‖ nonce(12) ‖ [K(32) ‖ name length(1) ‖ name(255)] ‖ tag(16).
+const EXPECTED_KEM_CT_LEN: usize = 1120 + 2 + 12 + 32 + 1 + 255 + 16;
+
+/// The link the tests upload through.
+const LINK: UploadLinkId = UploadLinkId([0xA5; OPAQUE_ID_LEN]);
+
+/// Fixed values for a reproducible seal.
+const RANDOMNESS: DropRandomness = DropRandomness {
+    k: [0x11; 32],
+    nonce_prefix: [0x22; NONCE_PREFIX_LEN],
+    eseed: [0x33; ESEED_LEN],
+    envelope_nonce: [0x44; 12],
+};
 
 /// Doc "Drop seal round-trip (unit)": seal a plaintext under a random `K` to a Drop Key
 /// public half; decapsulate with the private half; STREAM-decrypt; assert byte-equality;
@@ -27,9 +37,17 @@ fn drop_seal_round_trip() {
     let drop_key = DekKeypair::generate();
     let plaintext = b"a guest's photo bytes, sealed under a fresh random K in the browser";
 
-    let sealed = seal_drop(plaintext, &drop_key.public_bytes(), "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        plaintext,
+        &drop_key.public_bytes(),
+        LINK,
+        "image/jpeg",
+        Some("beach.jpg"),
+    )
+    .unwrap();
 
     // The encapsulated-key length is fixed by the suite (server-observable, deterministic).
+    assert_eq!(DROP_KEM_CT_LEN, EXPECTED_KEM_CT_LEN);
     assert_eq!(sealed.descriptor.kem_ct.len(), EXPECTED_KEM_CT_LEN);
     assert_eq!(sealed.descriptor.plaintext_size, plaintext.len() as u64);
     // The descriptor commits to the exact ciphertext bytes.
@@ -39,8 +57,14 @@ fn drop_seal_round_trip() {
     );
 
     // The Drop Key holder recovers K, and STREAM-decrypt returns the exact plaintext.
-    let k = open_drop_key(&drop_key, &sealed.descriptor.kem_ct).unwrap();
-    let back = decrypt_asset_vec(&k, &sealed.descriptor.nonce_prefix, &sealed.ciphertext).unwrap();
+    let opened = open_drop_key(&drop_key, LINK, &sealed.descriptor).unwrap();
+    assert_eq!(opened.filename.as_deref(), Some("beach.jpg"));
+    let back = decrypt_asset_vec(
+        &opened.file_key,
+        &sealed.descriptor.nonce_prefix,
+        &sealed.ciphertext,
+    )
+    .unwrap();
     assert_eq!(back, plaintext);
 
     // The descriptor round-trips byte-identically through canonical CBOR.
@@ -50,9 +74,108 @@ fn drop_seal_round_trip() {
 
     // A different Drop Key cannot recover K (server-blindness / contribute-only).
     let attacker = DekKeypair::generate();
-    let wrong = open_drop_key(&attacker, &sealed.descriptor.kem_ct);
     // Decapsulation yields a different shared secret → the AEAD wrap open fails closed.
-    assert!(wrong.is_err() || wrong.unwrap() != k);
+    assert!(open_drop_key(&attacker, LINK, &sealed.descriptor).is_err());
+}
+
+/// The server holds the descriptor and may return any it likes. Every field of it, and the link,
+/// is in the derivation of the wrapping key, so a changed one leaves a drop that does not open
+/// (#1511).
+#[test]
+fn a_descriptor_changed_in_any_field_does_not_open() {
+    let drop_key = DekKeypair::from_seed(&[0x5D; 32]);
+    let sealed = seal_drop(b"bytes", &drop_key.public_bytes(), LINK, "image/jpeg", None)
+        .unwrap()
+        .descriptor;
+    assert!(open_drop_key(&drop_key, LINK, &sealed).is_ok());
+
+    let another = UploadLinkId([0xA6; OPAQUE_ID_LEN]);
+    assert!(open_drop_key(&drop_key, another, &sealed).is_err());
+    let changes: [fn(&mut DropDescriptor); 7] = [
+        |d| d.content_type = "image/png".into(),
+        |d| d.plaintext_size += 1,
+        |d| d.chunk_size += 1,
+        |d| d.nonce_prefix[0] ^= 1,
+        |d| d.ciphertext_hash = hash::hash_bytes(b"another file"),
+        // The suite in the envelope around the key (#1410).
+        |d| d.kem_ct[DEK_CIPHERTEXT_LEN + 1] ^= 1,
+        |d| d.kem_ct.push(0),
+    ];
+    for (at, change) in changes.iter().enumerate() {
+        let mut altered = sealed.clone();
+        change(&mut altered);
+        assert!(
+            matches!(
+                open_drop_key(&drop_key, LINK, &altered),
+                Err(DropError::Crypto(_))
+            ),
+            "change {at}"
+        );
+    }
+}
+
+/// The server learns nothing of the name, its length included (#1637).
+#[test]
+fn a_file_name_is_sealed_at_one_length() {
+    let drop_key = DekKeypair::from_seed(&[0x5D; 32]);
+    let longest = format!("{}.jpeg", "x".repeat(MAX_FILENAME_LEN - 5));
+    for name in [None, Some("a"), Some("été.heic"), Some(longest.as_str())] {
+        let sealed =
+            seal_drop(b"bytes", &drop_key.public_bytes(), LINK, "image/jpeg", name).unwrap();
+        assert_eq!(sealed.descriptor.kem_ct.len(), DROP_KEM_CT_LEN);
+        let opened = open_drop_key(&drop_key, LINK, &sealed.descriptor).unwrap();
+        assert_eq!(opened.filename.as_deref(), name);
+        assert!(!format!("{opened:?}").contains("heic"));
+    }
+}
+
+#[test]
+fn a_long_file_name_keeps_its_extension_and_whole_characters() {
+    assert_eq!(fit_filename(""), None);
+    assert_eq!(fit_filename("a.jpg").as_deref(), Some("a.jpg"));
+
+    // Three bytes each, and 251 is no multiple of three.
+    let long = format!("{}.jpg", "写".repeat(200));
+    let cut = fit_filename(&long).unwrap();
+    assert!(cut.len() <= MAX_FILENAME_LEN && cut.len() > MAX_FILENAME_LEN - 3);
+    assert!(cut.starts_with('写') && cut.ends_with("写.jpg"));
+
+    let no_extension = "x.".to_owned() + &"y".repeat(400);
+    assert_eq!(fit_filename(&no_extension).unwrap().len(), MAX_FILENAME_LEN);
+}
+
+/// The fragment is what the guest page parses: `drop-fragment.ts` holds the other half.
+#[test]
+fn a_link_writes_the_fragment_its_guest_needs() {
+    let gate = PassphraseVerifier::with_salt(
+        "pw",
+        [0x9A; PASSPHRASE_SALT_LEN],
+        Argon2Params {
+            mem_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        },
+    )
+    .unwrap();
+    let mut link = UploadLink {
+        link_id: LINK,
+        drop_pubkey: vec![0xFB, 0xEF, 0xFF],
+        sealed_drop_key: SealedSecret::seal(
+            &crate::crypto::keys::MasterKey::from_bytes([1; 32]),
+            crate::crypto::keys::SealedSecretKind::DropKey,
+            Uuid::from_bytes(LINK.0),
+            &[2; 32],
+        ),
+        caps: LinkCaps::default(),
+        passphrase: None,
+    };
+    assert_eq!(link.fragment(), "--__");
+    link.passphrase = Some(gate);
+    assert_eq!(link.fragment(), format!("--__~64~1~1~{}", "9a".repeat(32)));
+
+    assert_eq!(UploadLinkId::from_hex(&LINK.to_hex()), Some(LINK));
+    assert_eq!(UploadLinkId::from_hex(&"A5".repeat(16)), None);
+    assert_eq!(UploadLinkId::from_hex("a5"), None);
 }
 
 /// A minimal, fully-valid signing setup so the adoption test can build a manifest
@@ -125,10 +248,19 @@ fn adoption_rewrap_verifies_and_decrypts() {
     // A guest seals a drop to the link's Drop Key (the browser/WASM half).
     let drop_key = DekKeypair::generate();
     let plaintext = b"adopted web-upload drop bytes, chosen by an external party";
-    let sealed = seal_drop(plaintext, &drop_key.public_bytes(), "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        plaintext,
+        &drop_key.public_bytes(),
+        LINK,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
 
     // The adopter decapsulates K and rewraps it under the destination album's AMK.
-    let k = open_drop_key(&drop_key, &sealed.descriptor.kem_ct).unwrap();
+    let k = *open_drop_key(&drop_key, LINK, &sealed.descriptor)
+        .unwrap()
+        .file_key;
     let wrapped_file_key = seal_file_key(&amk, &file_id, &k);
 
     // Build + sign the adopting `create` manifest — key_mode = wrapped, ciphertext_hash
@@ -199,42 +331,31 @@ fn seal_drop_derand_is_reproducible_and_adoptable() {
     let drop_key = DekKeypair::from_seed(&[0x5D; 32]);
     let pk = drop_key.public_bytes();
     let plaintext = b"a deterministic guest drop, sealed under fixed key material";
-    let k = [0x11; 32];
-    let nonce_prefix = [0x22; NONCE_PREFIX_LEN];
-    let eseed = [0x33; ESEED_LEN];
-    let blob_nonce = [0x44; 12];
-
-    let a = seal_drop_derand(
-        plaintext,
-        &pk,
-        "image/png",
-        &k,
-        &nonce_prefix,
-        &eseed,
-        &blob_nonce,
-    )
-    .unwrap();
-    let b = seal_drop_derand(
-        plaintext,
-        &pk,
-        "image/png",
-        &k,
-        &nonce_prefix,
-        &eseed,
-        &blob_nonce,
-    )
-    .unwrap();
+    let seal = || {
+        seal_drop_derand(
+            plaintext,
+            &pk,
+            LINK,
+            "image/png",
+            Some("a.png"),
+            &RANDOMNESS,
+        )
+        .unwrap()
+    };
+    let (a, b) = (seal(), seal());
 
     // Byte-for-byte reproducible: identical descriptor and ciphertext.
     assert_eq!(a.descriptor, b.descriptor);
     assert_eq!(a.ciphertext, b.ciphertext);
-    assert_eq!(a.descriptor.nonce_prefix, nonce_prefix);
+    assert_eq!(a.descriptor.nonce_prefix, RANDOMNESS.nonce_prefix);
     assert_eq!(a.descriptor.kem_ct.len(), EXPECTED_KEM_CT_LEN);
 
     // The Drop Key holder recovers K and STREAM-decrypt returns the exact plaintext — the
     // deterministic seal is adoptable just like the CSPRNG path.
-    let recovered = open_drop_key(&drop_key, &a.descriptor.kem_ct).unwrap();
-    assert_eq!(recovered, k);
+    let recovered = open_drop_key(&drop_key, LINK, &a.descriptor)
+        .unwrap()
+        .file_key;
+    assert_eq!(*recovered, RANDOMNESS.k);
     let back = decrypt_asset_vec(&recovered, &a.descriptor.nonce_prefix, &a.ciphertext).unwrap();
     assert_eq!(back, plaintext);
 }
@@ -280,7 +401,7 @@ fn opaque_id_entropy() {
 #[test]
 fn drop_descriptor_carries_no_authorization_fields() {
     let drop_key = DekKeypair::generate();
-    let sealed = seal_drop(b"bytes", &drop_key.public_bytes(), "image/jpeg").unwrap();
+    let sealed = seal_drop(b"bytes", &drop_key.public_bytes(), LINK, "image/jpeg", None).unwrap();
     let bytes = cbor::to_canonical_vec(&sealed.descriptor).unwrap();
 
     // The descriptor never decodes as an AssetManifest: it lacks device_sig/write_sig,
@@ -302,8 +423,12 @@ fn passphrase_verifier_gates_without_leaking() {
         p_cost: 1,
     };
     let v = PassphraseVerifier::derive(PW, fast).unwrap();
-    assert!(v.verify(PW));
-    assert!(!v.verify("wrong"));
+    // The guest derives the same value from what the fragment carries, and proves it.
+    let guest = |typed| PassphraseVerifier::with_salt(typed, v.salt, fast).unwrap();
+    assert_eq!(guest(PW), v);
+    let proved = |typed| guest(typed).prove(LINK, 1).verify(&v.verifier, &LINK.0);
+    assert!(proved(PW));
+    assert!(!proved("wrong"));
 
     // The passphrase is nowhere in the stored salt or verifier.
     let pw = PW.as_bytes();

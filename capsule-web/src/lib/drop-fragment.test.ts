@@ -32,12 +32,14 @@ describe('parseDropFragment', () => {
         expect(new Uint8Array(link?.dropPubkey ?? [])).toEqual(dropPubkeyBytes);
     });
 
+    const salt = '9a'.repeat(32);
+
     test('parses a passphrase-gated link: Drop Key + Argon2id salt/params', () => {
-        const link = parseDropFragment(`${b64url}~65536~3~1~9a9a9a9a9a9a9a9a`);
+        const link = parseDropFragment(`${b64url}~65536~3~1~${salt}`);
         expect(link).not.toBeNull();
         expect(new Uint8Array(link?.dropPubkey ?? [])).toEqual(dropPubkeyBytes);
         expect(link?.passphrase).toEqual({
-            saltHex: '9a9a9a9a9a9a9a9a',
+            saltHex: salt,
             memKib: 65536,
             tCost: 3,
             pCost: 1,
@@ -59,9 +61,12 @@ describe('parseDropFragment', () => {
         // Wrong field count.
         expect(parseDropFragment(`${b64url}~65536~3`)).toBeNull();
         // Non-positive / non-integer cost.
-        expect(parseDropFragment(`${b64url}~0~3~1~9a9a`)).toBeNull();
-        expect(parseDropFragment(`${b64url}~65536~x~1~9a9a`)).toBeNull();
-        // Non-hex salt.
-        expect(parseDropFragment(`${b64url}~65536~3~1~zzzz`)).toBeNull();
+        expect(parseDropFragment(`${b64url}~0~3~1~${salt}`)).toBeNull();
+        expect(parseDropFragment(`${b64url}~65536~x~1~${salt}`)).toBeNull();
+        // Non-hex salt, and a salt of another length.
+        expect(
+            parseDropFragment(`${b64url}~65536~3~1~${'zz'.repeat(32)}`),
+        ).toBeNull();
+        expect(parseDropFragment(`${b64url}~65536~3~1~9a9a`)).toBeNull();
     });
 });

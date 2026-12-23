@@ -1,0 +1,343 @@
+//! The owner's upload-link operations over the generated client: provision a link the library
+//! issued (`POST /v1/drops/links`), list the account's links (`GET /v1/drops/links`), and revoke
+//! one (`DELETE /v1/drops/links/{opaque_id}`).
+//!
+//! Orchestration only. The link is built in `capsule-core` by
+//! [`UploadLinkIssuer::create_link`](capsule_core::drop::UploadLinkIssuer::create_link), which
+//! mints the opaque id and the Drop Key. The server learns the id, the limits, what a passphrase
+//! is proved against, and the Drop Key's private half sealed for the owner. The public half and
+//! the passphrase salt go to the guest in the URL's fragment ([`upload_url`]) and nowhere else.
+//!
+//! The sealed private half is what lets a later session, or another device, open what guests sent:
+//! [`DropLinkClient::list`] returns it, and
+//! `Workspace::restore_upload_link` checks and opens it.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::keys::SealedSecret;
+use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
+use capsule_core::drop::{LinkCaps, UploadLink, UploadLinkId};
+use tracing::instrument;
+
+use crate::auth::Session;
+use crate::client::{
+    AuthenticatedClient, ClientError, absent_unless, describe_error, is_token_failure,
+};
+use crate::rest;
+
+/// Why an upload-link operation did not complete.
+#[derive(Debug, thiserror::Error)]
+pub enum DropLinkError {
+    /// The configured API root is not a URL operation paths can hang off.
+    #[error("invalid base URL {url:?}: {reason}")]
+    InvalidBaseUrl {
+        /// The offending URL.
+        url: String,
+        /// Why it was refused.
+        reason: String,
+    },
+    /// The server refused the request, or answered a status this client does not model.
+    #[error("the upload link request was refused ({status}): {detail}")]
+    Refused {
+        /// The HTTP status.
+        status: u16,
+        /// The server's stable `error.*` code, when the body carried one.
+        code: Option<String>,
+        /// The server's English detail, empty when it gave none.
+        detail: String,
+    },
+    /// The session could not produce a credential, so nothing was sent.
+    #[error("the upload link request was not authorized")]
+    Unauthorized,
+    /// The server will not take this client's writes (issue #674).
+    #[error(transparent)]
+    UpgradeRequired(Box<crate::net::negotiation::UpgradeRequired>),
+    /// The server answered with something that is not an upload link's record.
+    #[error("the server's answer is not an upload link's record: {0}")]
+    BadAnswer(&'static str),
+    /// The request did not complete.
+    #[error("the upload link request did not complete: {0}")]
+    Transport(String),
+}
+
+impl DropLinkError {
+    /// The stable `error.*` catalog code a client localizes, when the server sent one.
+    #[must_use]
+    pub fn error_code(&self) -> Option<&str> {
+        match self {
+            Self::Refused { code, .. } => code.as_deref(),
+            Self::UpgradeRequired(refusal) => Some(refusal.error_code()),
+            Self::InvalidBaseUrl { .. }
+            | Self::Unauthorized
+            | Self::BadAnswer(_)
+            | Self::Transport(_) => None,
+        }
+    }
+}
+
+/// One of the account's upload links, as the server keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvisionedLink {
+    /// The link's id.
+    pub link: UploadLinkId,
+    /// When it was provisioned, RFC 3339.
+    pub created_at: String,
+    /// When it was revoked, if it was.
+    pub revoked_at: Option<String>,
+    /// The limits it was provisioned with.
+    pub caps: LinkCaps,
+    /// Whether a guest must also know a passphrase.
+    pub has_passphrase: bool,
+    /// How many ciphertext bytes have been spent of its limit.
+    pub used_bytes: u64,
+    /// How many files have been spent of its limit.
+    pub used_files: u32,
+    /// The Drop Key's private half, sealed for the owner. Absent on a link provisioned before the
+    /// server kept it: nothing sent through such a link can be opened any more.
+    pub sealed_drop_key: Option<SealedSecret>,
+}
+
+impl TryFrom<rest::types::UploadLinkResponse> for ProvisionedLink {
+    type Error = DropLinkError;
+
+    fn try_from(wire: rest::types::UploadLinkResponse) -> Result<Self, DropLinkError> {
+        let sealed_drop_key = wire
+            .sealed_drop_key
+            .into_option()
+            .map(|encoded| {
+                let bytes = BASE64
+                    .decode(encoded)
+                    .map_err(|_| DropLinkError::BadAnswer("the sealed key is not base64"))?;
+                SealedSecret::from_bytes(&bytes)
+                    .map_err(|_| DropLinkError::BadAnswer("the sealed key does not decode"))
+            })
+            .transpose()?;
+        Ok(Self {
+            link: UploadLinkId::from_hex(&wire.opaque_id)
+                .ok_or(DropLinkError::BadAnswer("the opaque id is malformed"))?,
+            created_at: wire.created_at,
+            revoked_at: wire.revoked_at.into_option(),
+            caps: LinkCaps {
+                expires_at: wire.expires_at.into_option(),
+                max_total_bytes: wire.max_total_bytes.into_option(),
+                max_file_count: wire.max_file_count.into_option(),
+                max_file_size: wire.max_file_size.into_option(),
+                single_use: wire.single_use,
+            },
+            has_passphrase: wire.has_passphrase,
+            used_bytes: wire.used_bytes,
+            used_files: wire.used_files,
+            sealed_drop_key,
+        })
+    }
+}
+
+/// The `POST /v1/drops/links` body for `link`.
+///
+/// The Drop Key's public half and the passphrase salt are not in it: a server that had them could
+/// make drops of its own look like a guest's, or try passphrases.
+#[must_use]
+pub fn provision_request(link: &UploadLink) -> rest::types::ProvisionLinkRequest {
+    rest::types::ProvisionLinkRequest {
+        opaque_id: link.link_id.to_hex(),
+        crypto_suite_id: CRYPTO_SUITE_ID,
+        expires_at: absent_unless(link.caps.expires_at.clone()),
+        max_total_bytes: absent_unless(link.caps.max_total_bytes),
+        max_file_count: absent_unless(link.caps.max_file_count),
+        max_file_size: absent_unless(link.caps.max_file_size),
+        single_use: Some(link.caps.single_use),
+        passphrase_verifier: absent_unless(
+            link.passphrase
+                .as_ref()
+                .map(|gate| BASE64.encode(gate.verifier)),
+        ),
+        sealed_drop_key: BASE64.encode(link.sealed_drop_key.to_bytes()),
+    }
+}
+
+/// The URL a guest opens: `{origin}/u/{opaque_id}#{fragment}`.
+///
+/// `origin` is the server's public origin; a trailing `/` is dropped so the path is not doubled.
+/// A browser never sends the fragment to the server.
+#[must_use]
+pub fn upload_url(origin: &str, link: &UploadLink) -> String {
+    format!(
+        "{}/u/{}#{}",
+        origin.trim_end_matches('/'),
+        link.link_id.to_hex(),
+        link.fragment()
+    )
+}
+
+/// Provisions, lists and revokes the caller's upload links.
+pub struct DropLinkClient {
+    client: AuthenticatedClient,
+}
+
+impl DropLinkClient {
+    /// Build a client against the **API root** (e.g. `https://api.example.com`), the origin the
+    /// generated operation paths hang off.
+    ///
+    /// # Errors
+    ///
+    /// [`DropLinkError::InvalidBaseUrl`] when `api_base_url` does not parse.
+    pub fn new(session: Session, api_base_url: &str) -> Result<Self, DropLinkError> {
+        let client =
+            AuthenticatedClient::new(api_base_url, session).map_err(|error| match error {
+                ClientError::InvalidBaseUrl { url, reason } => {
+                    DropLinkError::InvalidBaseUrl { url, reason }
+                }
+            })?;
+        Ok(Self { client })
+    }
+
+    /// Provision `link`, so guests can deposit through its URL.
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`DropLinkError`] names, and [`DropLinkError::BadAnswer`] when the server
+    /// confirms a different link.
+    #[instrument(skip_all, fields(opaque_id = %link.link_id.to_hex(), protected = link.passphrase.is_some()))]
+    pub async fn provision(&self, link: &UploadLink) -> Result<(), DropLinkError> {
+        let echoed = self
+            .client
+            .provision_link(
+                rest::ProvisionLinkParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                provision_request(link),
+            )
+            .await
+            .map_err(|error| refusal(error, provision_problem))?
+            .into_inner()
+            .opaque_id;
+        if echoed != link.link_id.to_hex() {
+            return Err(DropLinkError::BadAnswer("it confirms another link"));
+        }
+        tracing::info!("upload link provisioned");
+        Ok(())
+    }
+
+    /// Every upload link of the caller's, live or not, newest first.
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`DropLinkError`] names, and [`DropLinkError::BadAnswer`] for a record that
+    /// does not decode.
+    #[instrument(skip(self))]
+    pub async fn list(&self) -> Result<Vec<ProvisionedLink>, DropLinkError> {
+        let links = self
+            .client
+            .list_upload_links(rest::ListUploadLinksParamsRequired {
+                x_capsule_protocol: PROTOCOL_VERSION.into(),
+            })
+            .await
+            .map_err(|error| refusal(error, list_problem))?
+            .into_inner()
+            .links;
+        tracing::debug!(links = links.len(), "upload links listed");
+        links.into_iter().map(ProvisionedLink::try_from).collect()
+    }
+
+    /// Revoke the caller's `link`. The server answers the same whether the link was the caller's,
+    /// was already revoked, or never existed.
+    ///
+    /// # Errors
+    ///
+    /// The refusals [`DropLinkError`] names.
+    #[instrument(skip_all, fields(opaque_id = %link.to_hex()))]
+    pub async fn revoke(&self, link: UploadLinkId) -> Result<(), DropLinkError> {
+        self.client
+            .revoke_link(
+                link.to_hex(),
+                rest::RevokeLinkParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+            )
+            .await
+            .map_err(|error| refusal(error, revoke_problem))?;
+        tracing::info!("upload link revocation accepted");
+        Ok(())
+    }
+}
+
+/// Map a generated-client failure: a declared refusal through the problem `declared` takes out of
+/// it, everything else to a wire class.
+fn refusal<E>(
+    error: rest::Error<E>,
+    declared: fn(E) -> Box<rest::types::CodedProblem>,
+) -> DropLinkError
+where
+    E: std::error::Error + 'static,
+{
+    if let Some(refusal) = crate::client::upgrade_required_of(&error) {
+        tracing::warn!("upload link request refused: {refusal}");
+        return DropLinkError::UpgradeRequired(Box::new(refusal));
+    }
+    match error {
+        rest::Error::Api(response) => {
+            let status = response.status().as_u16();
+            let problem = declared(response.into_inner());
+            tracing::warn!(status, code = %problem.code, "upload link request refused");
+            DropLinkError::Refused {
+                status,
+                code: Some(problem.code),
+                detail: problem.detail.unwrap_or_default(),
+            }
+        }
+        rest::Error::UnexpectedStatus { status, .. } => DropLinkError::Refused {
+            status: status.as_u16(),
+            code: None,
+            detail: String::new(),
+        },
+        rest::Error::RequestConstruction(_) if is_token_failure(&error) => {
+            DropLinkError::Unauthorized
+        }
+        other => DropLinkError::Transport(describe_error(&other)),
+    }
+}
+
+fn provision_problem(error: rest::ProvisionLinkError) -> Box<rest::types::CodedProblem> {
+    use rest::ProvisionLinkError as Refusal;
+    match error {
+        Refusal::Status400(problem)
+        | Refusal::Status401(problem)
+        | Refusal::Status403(problem)
+        | Refusal::Status408(problem)
+        | Refusal::Status413(problem)
+        | Refusal::Status415(problem)
+        | Refusal::Status422(problem)
+        | Refusal::Status425(problem)
+        | Refusal::Status426(problem)
+        | Refusal::Status503(problem) => problem,
+    }
+}
+
+fn list_problem(error: rest::ListUploadLinksError) -> Box<rest::types::CodedProblem> {
+    use rest::ListUploadLinksError as Refusal;
+    match error {
+        Refusal::Status400(problem)
+        | Refusal::Status401(problem)
+        | Refusal::Status403(problem)
+        | Refusal::Status413(problem)
+        | Refusal::Status425(problem)
+        | Refusal::Status426(problem)
+        | Refusal::Status503(problem) => problem,
+    }
+}
+
+fn revoke_problem(error: rest::RevokeLinkError) -> Box<rest::types::CodedProblem> {
+    use rest::RevokeLinkError as Refusal;
+    match error {
+        Refusal::Status400(problem)
+        | Refusal::Status401(problem)
+        | Refusal::Status403(problem)
+        | Refusal::Status413(problem)
+        | Refusal::Status425(problem)
+        | Refusal::Status426(problem)
+        | Refusal::Status503(problem) => problem,
+    }
+}
+
+#[cfg(test)]
+mod tests;

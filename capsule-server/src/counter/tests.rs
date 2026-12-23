@@ -601,6 +601,7 @@ fn one_key_per_variant() -> Vec<CounterKey> {
         CounterKey::FederatedRequestNonce(String::new()),
         CounterKey::FederatedHints(String::new()),
         CounterKey::FederatedHintNonce(String::new()),
+        CounterKey::DropProofNonce(String::new()),
         CounterKey::PeerBytes(String::new()),
         CounterKey::PeerPullErrors(String::new()),
         CounterKey::PeerPullCpu(String::new()),
@@ -675,6 +676,7 @@ fn budgets_of(key: &CounterKey) -> &'static [&'static str] {
         CounterKey::FederatedRequestNonce(_) => &["FEDERATED_REQUEST_NONCE"],
         CounterKey::FederatedHints(_) => &["FEDERATED_HINTS"],
         CounterKey::FederatedHintNonce(_) => &["FEDERATED_HINT_NONCE"],
+        CounterKey::DropProofNonce(_) => &["DROP_PROOF_NONCE"],
         CounterKey::CapabilityMints(_) => &["CAPABILITY_MINTS"],
     }
 }

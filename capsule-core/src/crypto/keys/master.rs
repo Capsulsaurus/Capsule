@@ -61,8 +61,8 @@ pub enum SealPurpose {
     },
     /// The private half of an upload link's Drop Key.
     DropKey {
-        /// The link.
-        link_id: Uuid,
+        /// The link's opaque id, which is what every device and the server know it by.
+        opaque_id: [u8; 16],
     },
 }
 
@@ -90,7 +90,7 @@ impl SealPurpose {
             | Self::DeviceSignerSeed { device_id }
             | Self::AlbumStore { device_id } => device_id,
             Self::AlbumEscrow { album_id } => album_id,
-            Self::DropKey { link_id } => link_id,
+            Self::DropKey { opaque_id } => Uuid::from_bytes(opaque_id),
         }
     }
 

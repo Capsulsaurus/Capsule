@@ -313,6 +313,11 @@ pub enum CounterKey {
     /// A partition of its own rather than the report's, so a peer hinting at its whole budget
     /// cannot fill the memory reports are refused closed by.
     FederatedHintNonce(String),
+    /// One passphrase proof's nonce on one upload link, keyed on `"{opaque_id}:{nonce}"` (#1473).
+    ///
+    /// Spent only once the proof has verified, and a session creation is inside the link's own
+    /// budget by then, so the key space is what guests who know a passphrase make it.
+    DropProofNonce(String),
     /// Ciphertext served to one federated peer at `GET /v1/blob/{hash}`, in kibibytes (#476).
     ///
     /// The bytes-per-hour half of invariant 21's transfer budget, keyed on the peer's origin for
@@ -464,6 +469,7 @@ impl CounterKey {
             Self::FederatedRequestNonce(_) => "federated_request_nonce",
             Self::FederatedHints(_) => "federated_hints",
             Self::FederatedHintNonce(_) => "federated_hint_nonce",
+            Self::DropProofNonce(_) => "drop_proof_nonce",
             Self::PeerBytes(_) => "peer_bytes",
             Self::PeerPullErrors(_) => "peer_pull_errors",
             Self::PeerPullCpu(_) => "peer_pull_cpu",
@@ -520,6 +526,7 @@ impl CounterKey {
             Self::FederatedRequestNonce(_) => Slot::FederatedRequestNonce,
             Self::FederatedHints(_) => Slot::FederatedHints,
             Self::FederatedHintNonce(_) => Slot::FederatedHintNonce,
+            Self::DropProofNonce(_) => Slot::DropProofNonce,
             Self::PeerBytes(_) => Slot::PeerBytes,
             Self::PeerPullErrors(_) => Slot::PeerPullErrors,
             Self::PeerPullCpu(_) => Slot::PeerPullCpu,
@@ -589,6 +596,7 @@ impl CounterKey {
             Self::FederatedRequestNonce(_) => ceilings::FEDERATED_REQUEST_NONCE,
             Self::FederatedHints(_) => ceilings::FEDERATED_HINTS,
             Self::FederatedHintNonce(_) => ceilings::FEDERATED_HINT_NONCE,
+            Self::DropProofNonce(_) => ceilings::DROP_PROOF_NONCE,
             Self::CapabilityMints(_) => ceilings::CAPABILITY_MINTS,
             Self::EnrollmentRelay(_) => ceilings::ENROLLMENT_RELAY,
             Self::SessionReauth(_) | Self::RefreshLineage(_) => ceilings::SESSION_REAUTH,
@@ -633,6 +641,7 @@ impl CounterKey {
             | Self::FederatedRequestNonce(scope)
             | Self::FederatedHints(scope)
             | Self::FederatedHintNonce(scope)
+            | Self::DropProofNonce(scope)
             | Self::SecondFactorSpent(scope)
             | Self::SignInSource(scope)
             | Self::SignInAddress(scope)
@@ -1066,6 +1075,15 @@ pub mod ceilings {
     /// windows lapse, and a refused hint costs nothing but the wait for the next interval.
     pub const FEDERATED_HINT_NONCE: usize = 100_000;
 
+    /// [`CounterKey::DropProofNonce`](super::CounterKey::DropProofNonce) — 10-minute window, keyed
+    /// on an upload link and a nonce its guest chose.
+    ///
+    /// Spent only for a proof that verified and inside
+    /// [`budgets::DROP_LINK`](super::budgets::DROP_LINK), so what one link holds here is its own
+    /// budget. Full, the partition refuses protected links closed until windows lapse, and no
+    /// other surface.
+    pub const DROP_PROOF_NONCE: usize = 100_000;
+
     /// [`CounterKey::CapabilityMints`](super::CounterKey::CapabilityMints) — 1-hour window, keyed
     /// on an authenticated account. Bounded by the directory, as [`DEEP_VERIFY`] is.
     pub const CAPABILITY_MINTS: usize = 10_000;
@@ -1173,6 +1191,7 @@ partition_slots!(
     FederatedRequestNonce,
     FederatedHints,
     FederatedHintNonce,
+    DropProofNonce,
     PeerBytes,
     PeerPullErrors,
     PeerPullCpu,

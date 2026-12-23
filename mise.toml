@@ -666,7 +666,7 @@ depends = ["build-wasm"]
 run = "cargo run --locked -q -p xtask -- share-kat"
 
 # Generate the deterministic cross-language guest-drop KAT fixture the bun test reproduces: the browser (WASM) seals, and this fixture pins the byte-identical Rust `seal_drop_derand`
-# output + the passphrase abuse-gate proof. Written to the gitignored capsule-web/src/generated/.
+# output. Written to the gitignored capsule-web/src/generated/.
 [tasks.drop-kat]
 description = "Generate the guest-drop cross-language KAT fixture for the web bun test"
 depends = ["share-kat"]

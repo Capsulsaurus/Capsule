@@ -18,6 +18,7 @@ governs:
   - capsule-cli/src/db/migrate.rs
   - capsule-core/src/crypto/authority/openmls_authority/mod.rs
   - capsule-core/src/crypto/keys/albumstore.rs
+  - capsule-core/src/crypto/keys/sealed_secret.rs
   - capsule-core/src/crypto/provenance/manifest.rs
   - capsule-core/src/crypto/provenance/record.rs
   - capsule-core/src/crypto/storage_attestation.rs
@@ -139,6 +140,7 @@ today: each refuses a blob of another kind.
 | Catalog               | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library); the oldest it migrates is :source[BASELINE_VERSION]{file="capsule-library/src/db/migrate.rs"}           | One appended step        | R                         |
 | CLI database          | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                                                                                                                 | One appended step        | R                         |
 | Album store           | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}                                                                                                     | Encoding change          | R                         |
+| Sealed secret         | :source[SEALED_SECRET_VERSION]{file="capsule-core/src/crypto/keys/sealed_secret.rs"}                                                                                                | Encoding change          | R                         |
 | Device signer record  | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                                               | Encoding change          | R                         |
 | Attestation key pins  | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}                                                                                                           | Encoding change          | R                         |
 | Rewrite commit record | :source[RECORD_VERSION]{file="capsule-library/src/lifecycle/commit.rs"}                                                                                                             | Encoding change          | R                         |

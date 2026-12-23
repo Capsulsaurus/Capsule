@@ -60,7 +60,8 @@ pub mod postgres;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use jiff::Timestamp;
+use capsule_core::crypto::encryption::NONCE_PREFIX_LEN;
+use jiff::{SignedDuration, Timestamp};
 
 pub use self::postgres::PostgresDrops;
 use crate::blob::ContentAddress;
@@ -72,6 +73,13 @@ use crate::store::{StoreFuture, UploadId, UserId};
 /// entropy to about 62 bits, and enumeration resistance here cannot lean on a rate limiter that
 /// does not exist.
 pub const OPAQUE_ID_HEX_LEN: usize = 32;
+
+/// How far the time in a passphrase proof may sit from this server's clock, either way
+/// (design/web-upload W2).
+pub const PROOF_FRESHNESS: SignedDuration = SignedDuration::from_mins(5);
+
+/// How long a proof's nonce is remembered: every instant at which it could still be fresh.
+pub const PROOF_NONCE_WINDOW: SignedDuration = SignedDuration::from_mins(10);
 
 /// Per-link caps, as the server holds them.
 ///
@@ -111,8 +119,15 @@ pub struct UploadLinkRecord {
     ///
     /// A **verifier**, never the passphrase, and never a wrap: this is an abuse gate the server
     /// checks, distinct from a share link's passphrase, which the server never sees at all
-    /// because it protects *decryption* rather than *deposit*.
-    pub passphrase_verifier: Option<Vec<u8>>,
+    /// because it protects *decryption* rather than *deposit*. A guest proves it holds the same
+    /// value with a [`PassphraseProof`](capsule_core::drop::PassphraseProof) and never sends it.
+    pub passphrase_verifier: Option<[u8; 32]>,
+    /// The Drop Key's private half, sealed for the owner: an encoded
+    /// [`SealedSecret`](capsule_core::crypto::keys::SealedSecret). Opaque here, and served to the
+    /// owner's own sessions only. `None` for a link from before the server kept it.
+    pub sealed_drop_key: Option<Vec<u8>>,
+    /// When it was provisioned.
+    pub created_at: Timestamp,
     /// Bytes already deposited.
     pub used_bytes: u64,
     /// Files already deposited.
@@ -175,12 +190,29 @@ pub enum Admission {
     CapExhausted,
 }
 
+/// What a guest said of its file besides its address and length: the rest of the descriptor.
+///
+/// The key wrap in `kem_ct` is derived from every one of these, so the owner gets each back as the
+/// guest declared it. A server that loses or changes one leaves a drop that does not open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DropDeclaration {
+    /// The declared content type.
+    pub content_type: String,
+    /// How many bytes the file has once decrypted.
+    pub plaintext_size: u64,
+    /// The plaintext chunk size the file was encrypted in.
+    pub chunk_size: u32,
+    /// The STREAM nonce prefix.
+    pub nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    /// The file key and the file's name, encapsulated to the link's Drop Key. Opaque here.
+    pub kem_ct: Vec<u8>,
+}
+
 /// What a guest declared, held between session creation and the drop landing.
 ///
-/// The upload-session record has nowhere to carry `kem_ct` or a filename — nor should it, since
-/// those are a drop's fields and an album upload has neither. So the declaration is the drop
-/// store's, keyed by the session it belongs to, and it moves into the inbox entry when the
-/// bytes land.
+/// The upload-session record has nowhere to carry `kem_ct` — nor should it, since that is a drop's
+/// field and an album upload has none. So the declaration is the drop store's, keyed by the
+/// session it belongs to, and it moves into the inbox entry when the bytes land.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingDeposit {
     /// The drop id the inbox row will carry.
@@ -189,12 +221,8 @@ pub struct PendingDeposit {
     pub opaque_id: String,
     /// The owner whose inbox it is bound for.
     pub owner_id: UserId,
-    /// `K` encapsulated to the link's Drop Key. Opaque here.
-    pub kem_ct: Vec<u8>,
-    /// The declared content type.
-    pub content_type: String,
-    /// Guest-supplied and unverified.
-    pub suggested_filename: Option<String>,
+    /// What the guest declared.
+    pub declared: DropDeclaration,
     /// The declared length, for the refund when a session is abandoned.
     pub size: u64,
 }
@@ -212,13 +240,8 @@ pub struct InboxEntry {
     pub address: ContentAddress,
     /// How many bytes.
     pub size: u64,
-    /// The guest's declared content type.
-    pub content_type: String,
-    /// `K` encapsulated to the link's Drop Key. Opaque to the server.
-    pub kem_ct: Vec<u8>,
-    /// Guest-supplied and unverified. Advisory only, and the one field here a guest chose the
-    /// text of — so a client rendering it treats it as untrusted input.
-    pub suggested_filename: Option<String>,
+    /// What the guest declared.
+    pub declared: DropDeclaration,
     /// When the drop finished landing.
     pub received_at: Timestamp,
     /// Whether an adoption currently holds this row.
@@ -251,6 +274,10 @@ pub trait DropStore: std::fmt::Debug + Send + Sync {
 
     /// The link `opaque_id` names, whatever its state.
     fn resolve<'a>(&'a self, opaque_id: &'a str) -> StoreFuture<'a, Option<UploadLinkRecord>>;
+
+    /// Every link `owner` provisioned, whatever its state, oldest first. A revoked or expired one
+    /// is among them because a drop that arrived through it still needs its key.
+    fn links<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<UploadLinkRecord>>;
 
     /// Revoke `opaque_id` if it is `owner`'s.
     fn revoke<'a>(
@@ -430,6 +457,20 @@ impl DropStore for InMemoryDrops {
         Box::pin(async move { Ok(lock(&self.inner).links.get(opaque_id).cloned()) })
     }
 
+    fn links<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<UploadLinkRecord>> {
+        Box::pin(async move {
+            // The map is ordered by id, and the sort is stable, so ties break by id.
+            let mut found: Vec<UploadLinkRecord> = lock(&self.inner)
+                .links
+                .values()
+                .filter(|link| &link.owner_id == owner)
+                .cloned()
+                .collect();
+            found.sort_by_key(|link| link.created_at);
+            Ok(found)
+        })
+    }
+
     fn revoke<'a>(
         &'a self,
         owner: &'a UserId,
@@ -529,9 +570,7 @@ impl DropStore for InMemoryDrops {
                 opaque_id: pending.opaque_id,
                 address: address.clone(),
                 size: pending.size,
-                content_type: pending.content_type,
-                kem_ct: pending.kem_ct,
-                suggested_filename: pending.suggested_filename,
+                declared: pending.declared,
                 received_at,
                 adopting: false,
             };

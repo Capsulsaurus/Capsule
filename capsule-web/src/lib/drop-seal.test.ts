@@ -1,11 +1,11 @@
 // Cross-language guest-drop Known-Answer Test — the reverse of the share-link KAT.
 //
 // Here the BROWSER seals. `cargo xtask drop-kat` pins the byte-identical Rust `seal_drop_derand`
-// output (and the passphrase abuse-gate proof) for fixed inputs; this test drives the
+// output for fixed inputs; this test drives the
 // `capsule-wasm` seal surface with those same inputs and asserts it reproduces the fixture exactly.
 // Passing proves the two implementations are byte-identical across the language boundary:
 //   • the browser's derandomized seal == Rust's `seal_drop_derand` (descriptor + ciphertext),
-//   • the browser's Argon2id passphrase proof == the server's stored verifier,
+//   • the browser's passphrase proof == the committed vector the server's tests also admit,
 //   • the production (random) seal is structurally well-formed and hash-bound,
 //   • the surface is contribute-only — no drop open/decrypt export exists.
 //
@@ -20,40 +20,61 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
 import * as wasm from '@/generated/wasm/capsule_wasm';
-import { dropPassphraseProof, sealDrop, sealDropDerand } from './drop-seal';
+import {
+    dropPassphraseProofDerand,
+    dropPassphraseVerifier,
+    PassphraseProver,
+    sealDrop,
+    sealDropDerand,
+    toWireProof,
+} from './drop-seal';
 import { sha256Hex } from './drop-upload';
 import { loadWasm } from './test-server';
 
 interface Fixture {
     dropSeedHex: string;
     dropPubkeyB64: string;
+    opaqueId: string;
     contentType: string;
+    filename: string;
     plaintextB64: string;
-    kHex: string;
-    noncePrefixHex: string;
-    eseedHex: string;
-    blobNonceHex: string;
+    randomnessHex: string;
     descriptor: {
         contentType: string;
         plaintextSize: number;
         chunkSize: number;
-        noncePrefixHex: string;
+        noncePrefixB64: string;
         ciphertextHashHex: string;
         kemCtB64: string;
     };
     ciphertextB64: string;
-    passphrase: string;
-    wrongPassphrase: string;
-    passphraseSaltHex: string;
-    passphraseMemKib: number;
-    passphraseTCost: number;
-    passphrasePCost: number;
-    expectedProofHex: string;
 }
 
 const fixture: Fixture = JSON.parse(
     readFileSync(
         new URL('../generated/drop-kat.json', import.meta.url),
+        'utf8',
+    ),
+);
+
+/** The one passphrase-proof vector, which the server's tests read too (Web Upload W4). */
+const vector: {
+    passphrase: string;
+    mem_kib: number;
+    t_cost: number;
+    p_cost: number;
+    salt_hex: string;
+    verifier_hex: string;
+    opaque_id: string;
+    sent_at: number;
+    nonce_hex: string;
+    mac_hex: string;
+} = JSON.parse(
+    readFileSync(
+        new URL(
+            '../../../capsule-core/tests/vectors/drop-proof.json',
+            import.meta.url,
+        ),
         'utf8',
     ),
 );
@@ -68,11 +89,10 @@ describe('guest-drop cross-language KAT', () => {
         const sealed = sealDropDerand(
             bytes(fixture.plaintextB64),
             bytes(fixture.dropPubkeyB64),
+            fixture.opaqueId,
             fixture.contentType,
-            fixture.kHex,
-            fixture.noncePrefixHex,
-            fixture.eseedHex,
-            fixture.blobNonceHex,
+            fixture.filename,
+            fixture.randomnessHex,
         );
         try {
             expect(sealed.contentType()).toBe(fixture.descriptor.contentType);
@@ -80,8 +100,8 @@ describe('guest-drop cross-language KAT', () => {
                 fixture.descriptor.plaintextSize,
             );
             expect(sealed.chunkSize()).toBe(fixture.descriptor.chunkSize);
-            expect(sealed.noncePrefixHex()).toBe(
-                fixture.descriptor.noncePrefixHex,
+            expect(sealed.noncePrefixB64()).toBe(
+                fixture.descriptor.noncePrefixB64,
             );
             expect(sealed.ciphertextHashHex()).toBe(
                 fixture.descriptor.ciphertextHashHex,
@@ -101,7 +121,9 @@ describe('guest-drop cross-language KAT', () => {
         const sealed = sealDrop(
             plaintext,
             bytes(fixture.dropPubkeyB64),
+            fixture.opaqueId,
             fixture.contentType,
+            null,
         );
         try {
             // The ciphertext length depends only on the plaintext, so it matches the fixture;
@@ -109,7 +131,8 @@ describe('guest-drop cross-language KAT', () => {
             const ciphertext = new Uint8Array(sealed.ciphertext());
             expect(ciphertext.length).toBe(bytes(fixture.ciphertextB64).length);
             expect(ciphertext).not.toEqual(bytes(fixture.ciphertextB64));
-            // The kem_ct length is fixed by the suite (matches the deterministic fixture).
+            // The kem_ct length is fixed by the suite, though this file has no name and the
+            // fixture's has one.
             expect(bytes(sealed.kemCtB64()).length).toBe(
                 bytes(fixture.descriptor.kemCtB64).length,
             );
@@ -123,25 +146,56 @@ describe('guest-drop cross-language KAT', () => {
         }
     });
 
-    test('the passphrase proof matches the server verifier byte-for-byte', () => {
-        const proof = dropPassphraseProof(
-            fixture.passphrase,
-            fixture.passphraseSaltHex,
-            fixture.passphraseMemKib,
-            fixture.passphraseTCost,
-            fixture.passphrasePCost,
-        );
-        expect(proof).toBe(fixture.expectedProofHex);
+    test('the passphrase proof is the vector the server admits', () => {
+        const derive = (passphrase: string) =>
+            dropPassphraseVerifier(
+                passphrase,
+                vector.salt_hex,
+                vector.mem_kib,
+                vector.t_cost,
+                vector.p_cost,
+            );
+        expect(derive(vector.passphrase)).toBe(vector.verifier_hex);
+        expect(derive('not the passphrase')).not.toBe(vector.verifier_hex);
 
-        // A wrong passphrase derives a different proof — the server would refuse it.
-        const wrong = dropPassphraseProof(
-            fixture.wrongPassphrase,
-            fixture.passphraseSaltHex,
-            fixture.passphraseMemKib,
-            fixture.passphraseTCost,
-            fixture.passphrasePCost,
+        const base64 = (hex: string) =>
+            Buffer.from(hex, 'hex').toString('base64');
+        expect(
+            toWireProof(
+                dropPassphraseProofDerand(
+                    vector.verifier_hex,
+                    vector.opaque_id,
+                    vector.sent_at,
+                    vector.nonce_hex,
+                ),
+            ),
+        ).toEqual({
+            sent_at: vector.sent_at,
+            nonce: base64(vector.nonce_hex),
+            mac: base64(vector.mac_hex),
+        });
+    });
+
+    test('no two proofs of a batch are alike, and none carries the derived value', () => {
+        const prover = new PassphraseProver(
+            vector.opaque_id,
+            vector.passphrase,
+            {
+                saltHex: vector.salt_hex,
+                memKib: vector.mem_kib,
+                tCost: vector.t_cost,
+                pCost: vector.p_cost,
+            },
+            () => vector.sent_at * 1000,
         );
-        expect(wrong).not.toBe(fixture.expectedProofHex);
+        const [first, second] = [prover.prove(), prover.prove()];
+        expect(first.sent_at).toBe(vector.sent_at);
+        expect(first.nonce).not.toBe(second.nonce);
+        expect(first.mac).not.toBe(second.mac);
+        const verifier = Buffer.from(vector.verifier_hex, 'hex');
+        expect(JSON.stringify(first)).not.toContain(
+            verifier.toString('base64'),
+        );
     });
 
     test('the surface is contribute-only: no drop open/decrypt export exists', () => {

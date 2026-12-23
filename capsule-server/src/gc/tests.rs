@@ -2147,9 +2147,7 @@ async fn a_drop_waiting_for_review_is_a_reference() {
             opaque_id: "link".to_owned(),
             address: address.clone(),
             size: 15,
-            content_type: "image/jpeg".to_owned(),
-            kem_ct: vec![1],
-            suggested_filename: None,
+            declared: crate::drop::conformance::declaration("image/jpeg"),
             received_at: Timestamp::UNIX_EPOCH,
             adopting: false,
         })
@@ -2238,6 +2236,12 @@ async fn a_reference_moving_to_the_index_is_not_missed() {
             id: &'a str,
         ) -> StoreFuture<'a, Option<crate::drop::UploadLinkRecord>> {
             self.inner.resolve(id)
+        }
+        fn links<'a>(
+            &'a self,
+            owner: &'a crate::store::UserId,
+        ) -> StoreFuture<'a, Vec<crate::drop::UploadLinkRecord>> {
+            self.inner.links(owner)
         }
         fn revoke<'a>(
             &'a self,

@@ -26,6 +26,7 @@ pub mod cache_budget;
 pub mod client;
 pub mod cohort;
 pub mod directory;
+pub mod drop_links;
 pub mod events;
 pub mod federation;
 pub mod fetch;

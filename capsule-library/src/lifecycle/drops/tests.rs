@@ -32,21 +32,24 @@ fn upload_link_seal_stage_and_adopt() {
         link.drop_pubkey.len(),
         capsule_core::crypto::keys::DEK_PUBLIC_LEN
     );
-    assert_eq!(
-        ws.upload_link_opaque_id(&link.link_id).unwrap(),
-        link.opaque_id
-    );
     assert!(ws.upload_link_created_at(&link.link_id).is_some());
-    assert!(
-        ws.upload_link_passphrase(&link.link_id)
-            .unwrap()
-            .verify("open sesame")
+    assert_eq!(
+        ws.upload_link_passphrase(&link.link_id),
+        link.passphrase.as_ref()
     );
+    assert!(link.passphrase.is_some());
     assert!(ws.upload_link_is_live(&link.link_id, Timestamp::now()));
 
     // A guest seals an asset to the link's Drop Key public half (no account, no album key).
     let plaintext = b"\xFF\xD8\xFF a guest-uploaded photo, sealed in the browser";
-    let sealed = seal_drop(plaintext, &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     let ciphertext = sealed.ciphertext.clone();
 
     // The server stages it into the owner's inbox; the owner sees it awaiting review.
@@ -80,7 +83,7 @@ fn upload_link_seal_stage_and_adopt() {
     assert_eq!(state.metadata_blob, adopted.metadata_blob);
     assert_eq!(
         state.ext, "bin",
-        "seal_drop names no file, so the fallback applies"
+        "the guest named no file, so the fallback applies"
     );
     assert!(
         ws.db()
@@ -127,14 +130,21 @@ fn upload_link_seal_stage_and_adopt() {
     // Revocation makes the link non-live and refuses further drops.
     UploadLinkIssuer::revoke_link(&mut ws, link.link_id).unwrap();
     assert!(!ws.upload_link_is_live(&link.link_id, Timestamp::now()));
-    let sealed2 = seal_drop(b"late drop", &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed2 = seal_drop(
+        b"late drop",
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     assert!(matches!(
         ws.receive_drop(link.link_id, sealed2),
         Err(DropError::LinkRefused(_))
     ));
     // Revoking an unknown link is NotFound; re-revocation is idempotent.
     assert!(matches!(
-        UploadLinkIssuer::revoke_link(&mut ws, UploadLinkId(Uuid::now_v7())),
+        UploadLinkIssuer::revoke_link(&mut ws, UploadLinkId([0; 16])),
         Err(DropError::NotFound)
     ));
     UploadLinkIssuer::revoke_link(&mut ws, link.link_id).unwrap();
@@ -154,9 +164,20 @@ fn an_adopted_drop_survives_reopen_and_takes_edits() {
         let mut ws = fast_workspace(lib.path());
         let album = ws.create_album("Guests").unwrap();
         let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
-        let mut sealed = seal_drop(plaintext, &link.drop_pubkey, "image/jpeg").unwrap();
-        sealed.descriptor.suggested_filename = Some("Beach.JPG".to_string());
+        let sealed = seal_drop(
+            plaintext,
+            &link.drop_pubkey,
+            link.link_id,
+            "image/jpeg",
+            Some("Beach.JPG"),
+        )
+        .unwrap();
         let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
+        assert_eq!(
+            DropAdopter::list_inbox(&ws).unwrap()[0].filename.as_deref(),
+            Some("Beach.JPG"),
+            "the owner reads the name the server never saw"
+        );
         let adopted = DropAdopter::adopt(&mut ws, drop_id, album).unwrap();
         assert_eq!(ws.assets[&adopted.asset_id()].ext, "jpg");
         (adopted.asset_id(), adopted)
@@ -197,7 +218,14 @@ fn a_tampered_wrapped_file_key_is_a_verify_reject() {
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Guests").unwrap();
     let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
-    let sealed = seal_drop(b"a guest photo", &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        b"a guest photo",
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
     let adopted = DropAdopter::adopt(&mut ws, drop_id, album).unwrap();
     let asset_id = adopted.asset_id();
@@ -257,7 +285,9 @@ fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
     use aes_gcm::{Aes256Gcm, Key};
     use capsule_core::crypto::encryption::PLAINTEXT_CHUNK;
     use capsule_core::crypto::keys::ESEED_LEN;
-    use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop_derand};
+    use capsule_core::drop::{
+        DropAdopter, DropRandomness, UploadLinkIssuer, seal_drop_derand, seal_drop_key,
+    };
 
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
@@ -265,17 +295,33 @@ fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
     let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
     let k = [0x42; 32];
     let nonce_prefix = [0x07; 7];
+    let randomness = DropRandomness {
+        k,
+        nonce_prefix,
+        eseed: [0x11; ESEED_LEN],
+        envelope_nonce: [0x22; 12],
+    };
     let seal = |plaintext: &[u8]| {
         seal_drop_derand(
             plaintext,
             &link.drop_pubkey,
+            link.link_id,
             "image/jpeg",
-            &k,
-            &nonce_prefix,
-            &[0x11; ESEED_LEN],
-            &[0x22; 12],
+            None,
+            &randomness,
         )
         .unwrap()
+    };
+    // The guest itself is the one lying, so the wrap binds what the descriptor now says.
+    let rewrap = |sealed: &mut SealedDrop| {
+        seal_drop_key(
+            &mut sealed.descriptor,
+            &link.drop_pubkey,
+            link.link_id,
+            None,
+            &randomness,
+        )
+        .unwrap();
     };
 
     // A one-chunk plaintext, re-sealed as a full chunk followed by an empty last chunk.
@@ -294,10 +340,12 @@ fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
     assert_ne!(bytes, trailing.ciphertext);
     trailing.descriptor.ciphertext_hash = hash::hash_bytes(&bytes);
     trailing.ciphertext = bytes;
+    rewrap(&mut trailing);
 
     // A canonical ciphertext whose descriptor overstates the plaintext size.
     let mut misstated = seal(b"a short guest photo");
     misstated.descriptor.plaintext_size += 1;
+    rewrap(&mut misstated);
 
     for sealed in [trailing, misstated] {
         let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
@@ -326,7 +374,14 @@ fn discarded_drop_leaves_no_trace() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
     let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
-    let sealed = seal_drop(b"unwanted", &link.drop_pubkey, "image/jpeg").unwrap();
+    let sealed = seal_drop(
+        b"unwanted",
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
     let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
 
     assert_eq!(DropAdopter::list_inbox(&ws).unwrap().len(), 1);
@@ -339,30 +394,68 @@ fn discarded_drop_leaves_no_trace() {
     ));
 }
 
-/// A secret sealed for another purpose, or for another link, is not a link's Drop Key.
+/// Another link's sealed key, which a server could return in place of the right one, is not this
+/// link's, whatever its label says.
 #[test]
 fn a_drop_key_opens_only_as_its_own_links() {
-    use capsule_core::crypto::keys::SealPurpose;
     use capsule_core::drop::UploadLinkIssuer;
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
     let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
     let other = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
     assert!(ws.drop_keypair(&link.link_id).is_ok());
-    let foreign = ws.account.master.seal(
-        SealPurpose::DeviceEncryption {
-            device_id: link.link_id.0,
-        },
-        &[0x5A; 32],
+    assert!(matches!(
+        ws.restore_upload_link(
+            link.link_id,
+            other.sealed_drop_key,
+            LinkCaps::default(),
+            now_rfc3339(),
+            None,
+        ),
+        Err(DropError::Crypto(_))
+    ));
+    assert!(ws.drop_keypair(&link.link_id).is_ok(), "nothing replaced");
+}
+
+/// A session that did not issue a link opens what arrived through it, from the sealed key the
+/// server kept. Before the server kept it, closing the workspace lost the key and every drop with
+/// it (#1473).
+#[test]
+fn a_later_session_adopts_through_a_link_it_restored() {
+    use capsule_core::crypto::keys::SealedSecret;
+    use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop};
+
+    let lib = TempDir::new().unwrap();
+    let plaintext = b"\xFF\xD8\xFF a photo that arrived while the library was closed";
+    let link = {
+        let mut ws = fast_workspace(lib.path());
+        UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap()
+    };
+    let sealed = seal_drop(
+        plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "image/jpeg",
+        None,
+    )
+    .unwrap();
+    let kept = SealedSecret::from_bytes(&link.sealed_drop_key.to_bytes()).unwrap();
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", super::super::FAST_PARAMS).unwrap();
+    assert!(matches!(
+        ws.receive_drop(link.link_id, sealed.clone()),
+        Err(DropError::NotFound)
+    ));
+    ws.restore_upload_link(link.link_id, kept, link.caps, now_rfc3339(), None)
+        .unwrap();
+    assert_eq!(
+        ws.upload_link_pubkey(&link.link_id),
+        Some(link.drop_pubkey.as_slice())
     );
-    let others = ws.upload_links[&other.link_id].escrowed_drop_seed.clone();
-    for sealed in [foreign, others] {
-        ws.upload_links
-            .get_mut(&link.link_id)
-            .unwrap()
-            .escrowed_drop_seed = sealed;
-        assert!(ws.drop_keypair(&link.link_id).is_err());
-    }
+    let album = ws.create_album("Guests").unwrap();
+    let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
+    let adopted = DropAdopter::adopt(&mut ws, drop_id, album).unwrap();
+    assert_eq!(ws.read_plaintext(&adopted.asset_id()).unwrap(), plaintext);
 }
 
 /// Every file under `dir`, at any depth, whose bytes contain `needle`.
@@ -400,8 +493,14 @@ fn adoption_holds_a_chunk_not_the_drop() {
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("Guests").unwrap();
     let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
-    let mut sealed = seal_drop(&vec![0x5A; LEN], &link.drop_pubkey, "video/mp4").unwrap();
-    sealed.descriptor.suggested_filename = Some("clip.mp4".into());
+    let sealed = seal_drop(
+        &vec![0x5A; LEN],
+        &link.drop_pubkey,
+        link.link_id,
+        "video/mp4",
+        Some("clip.mp4"),
+    )
+    .unwrap();
 
     let (adopted, peak) = crate::test_heap::peak_during(|| {
         let drop_id = ws
@@ -441,7 +540,14 @@ fn a_failed_adoption_leaves_no_plaintext() {
     let needle = b"what only the owner may read";
     let mut plaintext = needle.to_vec();
     plaintext.resize(100_000, 0x5A);
-    let sealed = seal_drop(&plaintext, &link.drop_pubkey, "video/mp4").unwrap();
+    let sealed = seal_drop(
+        &plaintext,
+        &link.drop_pubkey,
+        link.link_id,
+        "video/mp4",
+        None,
+    )
+    .unwrap();
 
     let damaged = ws.receive_drop(link.link_id, sealed.clone()).unwrap();
     let path = ws.inbox[&damaged].ciphertext.0.clone();

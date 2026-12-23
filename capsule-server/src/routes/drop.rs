@@ -27,12 +27,14 @@
 //! | create `201` | a drop session, with its suggested chunk size |
 //! | chunk `204` | staged, with the authoritative offset and `X-Capsule-Upload-Status`. The completing chunk is answered `waiting_for_processing` as soon as its deposit is started, never once the deposit ends (#1040) |
 //! | status `200` | the session's state, its offset and declared size, and for `failed_processing` the deposit's `error.*` code: the one place a guest learns whether a detached deposit filed or refused the drop |
+//! | links `200` | the owner's own links, each with its sealed Drop Key, whatever their state |
 //! | adopt `200` | the asset exists and the inbox row is gone |
 //! | status `503 error.drop.unavailable` | a store could not answer the probe; the guest polls again |
 //! | create/chunk/status `404` | **one answer** for a malformed id, an unknown link, an expired one, a revoked one, a spent single-use one, and an unknown session — the guest path carries no credential |
 //! | create `409 error.drop.cap_exhausted` | invariant 26: a cumulative cap on an otherwise-live link, which is *not* the indistinguishable `404` because the guest was handed a real link and needs to ask for a new one |
 //! | create `413 error.drop.file_too_large` | invariant 28 |
 //! | create `400 error.drop.malformed` | invariants 27 and 30 |
+//! | create `403 error.drop.passphrase_required` | the link has a passphrase and the proof is absent, wrong, stale or already used |
 //! | create `403 error.quota.exceeded` | invariant 29, charged to the **link owner** |
 //! | create `403 error.quota.suspended` | the link owner's quota is suspended by the operator (#705) |
 //! | create `507 error.drop.storage_full` | the server's disk is full or below its free-space reserve; no cap was spent. Carries a `retry_after` |
@@ -45,11 +47,14 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, PLAINTEXT_CHUNK, ciphertext_len};
+use capsule_core::crypto::keys::MAX_SEALED_SECRET_LEN;
+use capsule_core::crypto::primitives::SuiteId;
+use capsule_core::drop::{DROP_KEM_CT_LEN, PROOF_NONCE_LEN, PassphraseProof, UploadLinkId};
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
 use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
-use subtle::ConstantTimeEq as _;
 use tracing::Instrument as _;
 use uuid::Uuid;
 
@@ -59,8 +64,8 @@ use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
 use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets};
 use crate::drop::{
-    Admission, DropContext, InboxEntry, LinkCaps, LinkProvisionOutcome, UploadLinkRecord, deposit,
-    is_opaque_id,
+    Admission, DropContext, DropDeclaration, InboxEntry, LinkCaps, LinkProvisionOutcome,
+    PROOF_FRESHNESS, UploadLinkRecord, deposit, is_opaque_id,
 };
 use crate::moderation::{self, ModerationContext, NotActive};
 use crate::problem::{RetryAfterHeader, UNAVAILABLE_RETRY};
@@ -100,13 +105,64 @@ pub struct ProvisionLinkRequest {
     /// Whether the link dies after its first successful drop.
     #[serde(default)]
     pub single_use: bool,
-    /// An Argon2id **verifier**, base64, when the link is passphrase-gated.
+    /// An Argon2id **verifier**, 32 bytes as base64, when the link is passphrase-gated.
     ///
     /// A verifier and never a passphrase: this is an abuse gate the server checks, which is why
     /// it is stored here at all — unlike a share link's passphrase, which protects decryption
-    /// and which the server never sees in any form.
+    /// and which the server never sees in any form. The salt and the cost it was derived with
+    /// are the link fragment's, for the guest; the server needs neither.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passphrase_verifier: Option<String>,
+    /// The Drop Key's private half, sealed for the owner's own devices, base64. Opaque to the
+    /// server, which keeps it so that any of those devices can open what guests send, and
+    /// returns it from the link listing to the owner only.
+    pub sealed_drop_key: String,
+}
+
+/// One of the caller's upload links.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct UploadLinkResponse {
+    /// The opaque id: the last path segment of the link's URL.
+    pub opaque_id: String,
+    /// The suite a drop is sealed under.
+    pub crypto_suite_id: u16,
+    /// When it was provisioned, RFC 3339.
+    pub created_at: String,
+    /// When it stops accepting drops, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<String>,
+    /// When it was revoked, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revoked_at: Option<String>,
+    /// Cumulative bytes it accepts across every drop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_total_bytes: Option<u64>,
+    /// How many files it accepts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_file_count: Option<u32>,
+    /// The largest single file it accepts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_file_size: Option<u64>,
+    /// Whether it ends after its first drop.
+    pub single_use: bool,
+    /// Whether a guest must prove it knows a passphrase. The verifier itself is not returned.
+    pub has_passphrase: bool,
+    /// Bytes deposited through it.
+    pub used_bytes: u64,
+    /// Files deposited through it.
+    pub used_files: u32,
+    /// The sealed private half of its Drop Key, base64, as it was provisioned. Absent for a link
+    /// from before the server kept it, through which no drop can be opened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sealed_drop_key: Option<String>,
+}
+
+/// The caller's upload links.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct UploadLinksResponse {
+    /// Every link the caller provisioned, oldest first, whatever its state: a drop that arrived
+    /// before its link ended still needs the link's key.
+    pub links: Vec<UploadLinkResponse>,
 }
 
 /// Confirmation that a link is live.
@@ -127,7 +183,29 @@ pub enum ProvisionLinkReply {
     Created(ProvisionLinkResponse),
 }
 
+/// A guest's proof that it knows a link's passphrase (design/web-upload W2).
+///
+/// An HMAC-SHA-256 keyed by the Argon2id output the link's verifier is, over the link, the
+/// guest's clock and a nonce. Neither the passphrase nor the derived value is ever sent, and a
+/// captured proof is worth one use of one link inside a few minutes, which its guest has already
+/// spent.
+#[derive(Schema, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DropPassphraseProof {
+    /// When the guest made it, in seconds since the Unix epoch. Refused more than five minutes
+    /// from the server's clock, which a refusal reports as `server_time`.
+    pub sent_at: u64,
+    /// Sixteen bytes the guest never uses twice, base64.
+    pub nonce: String,
+    /// The MAC, 32 bytes, base64.
+    pub mac: String,
+}
+
 /// A guest's declared drop.
+///
+/// Every field but `size` and `passphrase_proof` is an input to the key that wraps the file's own
+/// key inside `kem_ct`, so the owner gets back exactly what is declared here, or a drop that does
+/// not open.
 ///
 /// **No `album_id`, no `amk_version`, no manifest, no provenance.** `deny_unknown_fields` is
 /// what enforces invariant 30's *absence* clause: a drop that names an album is a `400` rather
@@ -142,23 +220,23 @@ pub struct CreateDropRequest {
     pub size: u64,
     /// The lowercase-hex SHA-256 finalization verifies against.
     pub ciphertext_hash: String,
-    /// `K` encapsulated to the link's Drop Key, base64. Length fixed by the suite
-    /// (invariant 30).
+    /// How many bytes the file has once decrypted. `size` must be the length that encrypts to.
+    pub plaintext_size: u64,
+    /// The plaintext chunk size it was encrypted in, which the suite fixes.
+    pub chunk_size: u32,
+    /// The STREAM nonce prefix, seven bytes, base64.
+    pub nonce_prefix: String,
+    /// The file's key and its name, encapsulated to the link's Drop Key, base64. Length fixed by
+    /// the suite (invariant 30), whatever the name.
     pub kem_ct: String,
-    /// The Argon2id **proof** for a passphrase-gated link, base64.
-    ///
-    /// Required exactly when the link carries a verifier, and absent otherwise. The passphrase
-    /// itself is never transmitted: what travels is the derived proof, and the KDF's cost is
-    /// what rate-limits guessing on top of the per-link limiter.
+    /// The proof for a passphrase-gated link. Required exactly when the link carries a verifier,
+    /// and ignored otherwise.
     ///
     /// It gates a **write** and adds no confidentiality — the guest already encrypts every
     /// asset. What it limits is *who may spend the owner's quota*
     /// ([Web Upload](../../../capsule-docs/src/content/docs/design/web-upload.md)).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub passphrase_proof: Option<String>,
-    /// Guest-supplied and unverified. Advisory only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub suggested_filename: Option<String>,
+    pub passphrase_proof: Option<DropPassphraseProof>,
 }
 
 /// The session a guest uploads into.
@@ -194,14 +272,15 @@ pub struct InboxEntryResponse {
     pub size: u64,
     /// The guest's declared content type.
     pub content_type: String,
-    /// `K` encapsulated to the link's Drop Key, base64. The owner decapsulates.
+    /// The guest's declared plaintext size.
+    pub plaintext_size: u64,
+    /// The guest's declared chunk size.
+    pub chunk_size: u32,
+    /// The STREAM nonce prefix, seven bytes, base64.
+    pub nonce_prefix: String,
+    /// The file's key and its name, encapsulated to the link's Drop Key, base64. The owner opens
+    /// it with the link's sealed key and every declared field above, as the guest declared them.
     pub kem_ct: String,
-    /// Guest-supplied and **unverified**.
-    ///
-    /// A guest chose this text. A client rendering it treats it as untrusted input — it is the
-    /// one field on this surface an anonymous party authored.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub suggested_filename: Option<String>,
     /// When it landed, RFC 3339.
     pub received_at: String,
     /// Whether an adoption currently holds this row.
@@ -500,7 +579,8 @@ pub enum DropRejection {
     #[problem(status = 404, title = "Not found")]
     NotFound,
 
-    /// The link is passphrase-gated and the presented proof was absent or wrong.
+    /// The link is passphrase-gated and the presented proof was absent, wrong, too far from the
+    /// server's clock, or already used.
     ///
     /// Distinct from the indistinguishable `404`, and deliberately so: the caller already holds
     /// the opaque id, so "this link needs a passphrase" tells them nothing they did not have —
@@ -508,6 +588,11 @@ pub enum DropRejection {
     #[error("this link requires a passphrase")]
     #[problem(status = 403, title = "Passphrase required")]
     PassphraseRequired {
+        /// This server's clock, in seconds since the Unix epoch. A guest whose own clock is far
+        /// off makes its proof again by this one, rather than being told a right passphrase is
+        /// wrong for as long as its clock is.
+        #[problem(extension)]
+        server_time: u64,
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -610,7 +695,7 @@ pub enum DropRejection {
     },
 }
 
-/// Why the inbox could not be read.
+/// Why the inbox, or the caller's links, could not be read.
 ///
 /// One variant, because one thing can go wrong: the caller is authenticated, the account is
 /// theirs, and there is nothing to look up. A shared enum across the three inbox operations
@@ -619,7 +704,7 @@ pub enum DropRejection {
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum InboxReadRejection {
     /// The store could not answer.
-    #[error("the inbox could not be read")]
+    #[error("the drop store could not be read")]
     #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
@@ -738,14 +823,22 @@ pub async fn provision_link(
             "opaque_id must be 32 lowercase hex characters",
         ));
     }
+    if SuiteId::from_u16(request.crypto_suite_id).is_none() {
+        return Err(LinkRejection::malformed("crypto_suite_id is not known"));
+    }
     let passphrase_verifier = match &request.passphrase_verifier {
         None => None,
-        Some(raw) => Some(
-            BASE64
-                .decode(raw)
-                .map_err(|_| LinkRejection::malformed("passphrase_verifier is not base64"))?,
-        ),
+        Some(raw) => Some(decode_array(raw).ok_or_else(|| {
+            LinkRejection::malformed("passphrase_verifier is not 32 bytes of base64")
+        })?),
     };
+    let sealed_drop_key = BASE64
+        .decode(&request.sealed_drop_key)
+        .ok()
+        .filter(|key| !key.is_empty() && key.len() <= MAX_SEALED_SECRET_LEN)
+        .ok_or_else(|| {
+            LinkRejection::malformed("sealed_drop_key is not base64 of a sealed secret's length")
+        })?;
     let expires_at = match &request.expires_at {
         None => None,
         Some(raw) => Some(
@@ -773,6 +866,8 @@ pub async fn provision_link(
                 single_use: request.single_use,
             },
             passphrase_verifier,
+            sealed_drop_key: Some(sealed_drop_key),
+            created_at: crate::postgres::time::stored(drops.clock().now()),
             used_bytes: 0,
             used_files: 0,
             revoked_at: None,
@@ -798,6 +893,29 @@ pub async fn provision_link(
         .await;
     Ok(ProvisionLinkReply::Created(ProvisionLinkResponse {
         opaque_id: request.opaque_id,
+    }))
+}
+
+/// The caller's upload links, each with the sealed private half of its Drop Key.
+///
+/// How a device that did not issue a link comes to open what arrived through it. The caller's
+/// own links only: there is no parameter that could name another account's.
+#[kynos::get("/v1/drops/links", operation_id = "list_upload_links", tag = DropsTag)]
+pub async fn list_upload_links(
+    Auth(credential): Auth<AccessToken>,
+    Inject(drops): Inject<DropContext>,
+) -> Result<Json<UploadLinksResponse>, InboxReadRejection> {
+    let owner = UserId::new(credential.user.as_str());
+    let links = drops.drops().links(&owner).await.map_err(|error| {
+        tracing::error!(%error, %owner, "the drop store could not list an account's links");
+        InboxReadRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
+            code: error_codes::DROP_UNAVAILABLE.into(),
+        }
+    })?;
+    tracing::debug!(%owner, links = links.len(), "an account's upload links were listed");
+    Ok(Json(UploadLinksResponse {
+        links: links.into_iter().map(describe_link).collect(),
     }))
 }
 
@@ -945,15 +1063,7 @@ pub async fn create_drop(
             "ciphertext_hash is not a content address",
         ));
     };
-    let kem_ct = BASE64
-        .decode(&request.kem_ct)
-        .map_err(|_| DropRejection::malformed("kem_ct is not base64"))?;
-    if kem_ct.is_empty() {
-        return Err(DropRejection::malformed("kem_ct is empty"));
-    }
-    if request.content_type.trim().is_empty() {
-        return Err(DropRejection::malformed("content_type is required"));
-    }
+    let declared = declaration_of(&request)?;
 
     let link = drops
         .drops()
@@ -972,23 +1082,15 @@ pub async fn create_drop(
     // passphrase exists to stop. That costs a second lookup of a record `charge` also reads, and
     // the duplication is not a race: a verifier is fixed at provision, and a link that is revoked
     // between the two reads still fails `charge`.
-    if let Some(verifier) = link.passphrase_verifier.as_deref() {
-        let presented = request
-            .passphrase_proof
-            .as_deref()
-            .and_then(|proof| BASE64.decode(proof).ok());
-        let matches = presented
-            .as_deref()
-            .is_some_and(|proof| bool::from(proof.ct_eq(verifier)));
-        if !matches {
-            tracing::info!(
-                opaque_id = %path.opaque_id,
-                "a drop was refused: the passphrase proof did not verify"
-            );
-            return Err(DropRejection::PassphraseRequired {
-                code: error_codes::DROP_PASSPHRASE_REQUIRED.into(),
-            });
-        }
+    if let Some(verifier) = &link.passphrase_verifier {
+        require_proof(
+            &counters,
+            drops.clock().now(),
+            &path.opaque_id,
+            verifier,
+            request.passphrase_proof.as_ref(),
+        )
+        .await?;
     }
 
     // Before a cap is reserved, so a drop the disk could not take costs the link nothing.
@@ -1102,9 +1204,7 @@ pub async fn create_drop(
                 drop_id,
                 opaque_id: path.opaque_id.clone(),
                 owner_id: owner.clone(),
-                kem_ct,
-                content_type: request.content_type.clone(),
-                suggested_filename: request.suggested_filename.clone(),
+                declared,
                 size: request.size,
             },
             &upload_id,
@@ -1121,6 +1221,121 @@ pub async fn create_drop(
         upload_id: upload_id.to_string(),
         suggested_chunk_size: chunk::suggested_chunk_size(request.size),
     }))
+}
+
+/// `text` as base64 of exactly `N` bytes.
+fn decode_array<const N: usize>(text: &str) -> Option<[u8; N]> {
+    BASE64.decode(text).ok()?.try_into().ok()
+}
+
+/// The fields of a request the owner needs back, checked as far as a server that can open none of
+/// them can (invariant 30).
+fn declaration_of(request: &CreateDropRequest) -> Result<DropDeclaration, DropRejection> {
+    if request.content_type.trim().is_empty() {
+        return Err(DropRejection::malformed("content_type is required"));
+    }
+    if usize::try_from(request.chunk_size) != Ok(PLAINTEXT_CHUNK) {
+        return Err(DropRejection::malformed(
+            "chunk_size is not the suite's chunk size",
+        ));
+    }
+    // Compared first, so the expected length is computed for a size that exists.
+    if request.plaintext_size > request.size
+        || ciphertext_len(request.plaintext_size) != request.size
+    {
+        return Err(DropRejection::malformed(
+            "size is not what plaintext_size encrypts to",
+        ));
+    }
+    let nonce_prefix: [u8; NONCE_PREFIX_LEN] = decode_array(&request.nonce_prefix)
+        .ok_or_else(|| DropRejection::malformed("nonce_prefix is not 7 bytes of base64"))?;
+    let kem_ct = BASE64
+        .decode(&request.kem_ct)
+        .ok()
+        .filter(|kem_ct| kem_ct.len() == DROP_KEM_CT_LEN)
+        .ok_or_else(|| {
+            DropRejection::malformed("kem_ct is not base64 of the suite's fixed length")
+        })?;
+    Ok(DropDeclaration {
+        content_type: request.content_type.clone(),
+        plaintext_size: request.plaintext_size,
+        chunk_size: request.chunk_size,
+        nonce_prefix,
+        kem_ct,
+    })
+}
+
+/// Pass a guest whose `proof` a holder of the link's passphrase made, a moment ago, and that no
+/// one has presented before (design/web-upload W1 and W2).
+///
+/// The nonce is looked up before the MAC is checked and spent only after, so guesses cannot fill
+/// the memory of nonces, and two copies racing past the look-up still meet a one-use budget.
+async fn require_proof(
+    counters: &CounterContext,
+    now: jiff::Timestamp,
+    opaque_id: &str,
+    verifier: &[u8; 32],
+    proof: Option<&DropPassphraseProof>,
+) -> Result<(), DropRejection> {
+    let refused = |why: &'static str| {
+        tracing::info!(%opaque_id, why, "a drop was refused: no usable passphrase proof");
+        DropRejection::PassphraseRequired {
+            server_time: u64::try_from(now.as_second()).unwrap_or(0),
+            code: error_codes::DROP_PASSPHRASE_REQUIRED.into(),
+        }
+    };
+    let link = UploadLinkId::from_hex(opaque_id).ok_or(DropRejection::NotFound)?;
+    let Some(proof) = proof else {
+        return Err(refused("absent"));
+    };
+    let nonce: Option<[u8; PROOF_NONCE_LEN]> = decode_array(&proof.nonce);
+    let (Some(nonce), Some(mac)) = (nonce, decode_array(&proof.mac)) else {
+        return Err(refused("malformed"));
+    };
+    let fresh = i64::try_from(proof.sent_at)
+        .ok()
+        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+        .is_some_and(|sent_at| now.duration_since(sent_at).abs() <= PROOF_FRESHNESS);
+    if !fresh {
+        return Err(refused("stale"));
+    }
+
+    let unreachable = |error: crate::store::StoreError| {
+        tracing::error!(%error, "the proof nonce counter could not be reached");
+        DropRejection::unavailable()
+    };
+    // The bytes and not the text they arrived as, so no second spelling is a second nonce.
+    let used =
+        CounterKey::DropProofNonce(format!("{opaque_id}:{:032x}", u128::from_be_bytes(nonce)));
+    if !counters
+        .peek(&used, budgets::DROP_PROOF_NONCE)
+        .await
+        .map_err(unreachable)?
+        .admits()
+    {
+        return Err(refused("replayed"));
+    }
+    let presented = PassphraseProof {
+        sent_at: proof.sent_at,
+        nonce,
+        mac,
+    };
+    if !presented.verify(verifier, &link.0) {
+        return Err(refused("wrong"));
+    }
+    match counters.admit(&used, budgets::DROP_PROOF_NONCE).await {
+        Ok(()) => {
+            tracing::debug!(%opaque_id, "a passphrase proof was accepted and its nonce spent");
+            Ok(())
+        }
+        Err(Refusal::Limited { .. }) => Err(refused("replayed")),
+        Err(Refusal::AtCapacity { retry_after, now }) => Err(DropRejection::RateLimited {
+            code: error_codes::DROP_AT_CAPACITY.into(),
+            retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+            retry: RetryAfterHeader::until(retry_after, now),
+        }),
+        Err(Refusal::Unreachable) => Err(DropRejection::unavailable()),
+    }
 }
 
 /// Append one chunk to a drop session.
@@ -2125,11 +2340,32 @@ fn describe(entry: InboxEntry) -> InboxEntryResponse {
         opaque_id: entry.opaque_id,
         ciphertext_hash: entry.address.as_str().to_owned(),
         size: entry.size,
-        content_type: entry.content_type,
-        kem_ct: BASE64.encode(&entry.kem_ct),
-        suggested_filename: entry.suggested_filename,
+        content_type: entry.declared.content_type,
+        plaintext_size: entry.declared.plaintext_size,
+        chunk_size: entry.declared.chunk_size,
+        nonce_prefix: BASE64.encode(entry.declared.nonce_prefix),
+        kem_ct: BASE64.encode(&entry.declared.kem_ct),
         received_at: entry.received_at.to_string(),
         adopting: entry.adopting,
+    }
+}
+
+/// A link as its owner sees it. The verifier stays behind: nobody the server answers needs it.
+fn describe_link(link: UploadLinkRecord) -> UploadLinkResponse {
+    UploadLinkResponse {
+        opaque_id: link.opaque_id,
+        crypto_suite_id: link.crypto_suite_id,
+        created_at: link.created_at.to_string(),
+        expires_at: link.caps.expires_at.map(|at| at.to_string()),
+        revoked_at: link.revoked_at.map(|at| at.to_string()),
+        max_total_bytes: link.caps.max_total_bytes,
+        max_file_count: link.caps.max_file_count,
+        max_file_size: link.caps.max_file_size,
+        single_use: link.caps.single_use,
+        has_passphrase: link.passphrase_verifier.is_some(),
+        used_bytes: link.used_bytes,
+        used_files: link.used_files,
+        sealed_drop_key: link.sealed_drop_key.map(|key| BASE64.encode(key)),
     }
 }
 

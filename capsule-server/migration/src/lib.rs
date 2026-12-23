@@ -64,6 +64,8 @@
 //! - `000043` (#1639): `drop_links` loses `drop_pubkey`, which only the link's fragment carries.
 //! - `000044` (#1611): `federation_subscriptions` gains `failing_since`, when an album's pulls
 //!   began to fail.
+//! - `000045` (#1511, #1473, #1637): a drop keeps every field its key wrap binds and loses its
+//!   readable file name, and `drop_links` gains the sealed private half of the Drop Key.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -210,6 +212,7 @@ migrations![
     m20260902_000042_binary_addresses,
     m20260902_000043_drop_link_key,
     m20260902_000044_subscription_failing_since,
+    m20260902_000045_drop_bound_fields,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

@@ -147,7 +147,7 @@ The index holds ids of asset, owner, album and uploader; each blob's hash, role 
 
 :::rules[Index content]{complete}
 
-P1 (planned #1637). No plaintext capture date, dimension, EXIF field, tag or file name reaches the server. They live in the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). Today a guest's drop sends its file name in plaintext.
+P1. No plaintext capture date, dimension, EXIF field, tag or file name reaches the server. They live in the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). A guest's drop seals its file name beside the key (:rule[design/web-upload#U5]).
 
 P2. Every content address is stored as 32 raw bytes, and the database checks the length.
 
