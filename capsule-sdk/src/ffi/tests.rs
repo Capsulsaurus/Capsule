@@ -1676,9 +1676,12 @@ async fn ffi_fetch_blob_to_path_keeps_a_refused_refresh_an_auth_error() {
                     "error.auth.session_expired",
                     "refresh token revoked",
                 ),
-                ("GET", path) if path.starts_with("/v1/blob/") => {
-                    MockResponse::new(401, "Unauthorized")
-                }
+                ("GET", path) if path.starts_with("/v1/blob/") => MockResponse::api_error(
+                    401,
+                    "Unauthorized",
+                    "error.request.unauthenticated",
+                    "the token has expired",
+                ),
                 _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
             },
         )
@@ -1716,9 +1719,12 @@ async fn ffi_fetch_blob_to_path_keeps_a_failing_refresh_transient() {
                     "error.server.unavailable",
                     "maintenance",
                 ),
-                ("GET", path) if path.starts_with("/v1/blob/") => {
-                    MockResponse::new(401, "Unauthorized")
-                }
+                ("GET", path) if path.starts_with("/v1/blob/") => MockResponse::api_error(
+                    401,
+                    "Unauthorized",
+                    "error.request.unauthenticated",
+                    "the token has expired",
+                ),
                 _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
             },
         )

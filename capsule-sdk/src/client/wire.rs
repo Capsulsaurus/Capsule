@@ -257,6 +257,13 @@ impl Wire {
         &self.client
     }
 
+    /// Whether the last answer refused the bearer token itself, whatever operation it answered.
+    fn token_refused(&self) -> bool {
+        lock(&self.seen).refusal.as_ref().is_some_and(|refusal| {
+            refusal.status == 401 && refusal.code().as_deref() == Some(super::EXPIRED_TOKEN_CODE)
+        })
+    }
+
     /// `answer`, with a failure read as whoever answered it meant it.
     pub(crate) fn read<T, E: std::error::Error + 'static>(
         &self,
@@ -297,7 +304,8 @@ impl Wire {
 /// How a [`Caller`] authorizes its calls.
 #[derive(Clone)]
 enum Credential {
-    /// The SDK session: pre-flight refresh, single-flight, one refresh-and-replay on a `401`.
+    /// The SDK session: pre-flight refresh, single-flight, one refresh-and-replay on a `401` that
+    /// refuses the token.
     Session(Session),
     /// A fixed bearer over a client of the caller's (tests, and callers that hold a live token).
     Static {
@@ -377,12 +385,14 @@ impl Caller {
         // Boxed: a generated call is the largest future in every flow above, and each caller up to
         // the CLI's dispatch would otherwise carry it inline.
         let answer = match &self.credential {
-            Credential::Session(session) => Box::pin(session.call(wire.client(), send))
-                .await
-                .map_err(|error| match error {
-                    AuthError::UpgradeRequired(refusal) => Failed::Upgrade(*refusal),
-                    other => Failed::Session(other),
-                })?,
+            Credential::Session(session) => {
+                Box::pin(session.call(wire.client(), |_| wire.token_refused(), send))
+                    .await
+                    .map_err(|error| match error {
+                        AuthError::UpgradeRequired(refusal) => Failed::Upgrade(*refusal),
+                        other => Failed::Session(other),
+                    })?
+            }
             Credential::Static { token, .. } => {
                 Box::pin(send(wire.client().clone().with_bearer(token.clone()))).await
             }

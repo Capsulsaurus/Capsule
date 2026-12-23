@@ -75,7 +75,7 @@ E3. An event holds offsets, sizes, counts, waits, content addresses, and asset a
 
 ## Validation
 
-`client/tests.rs::preflight_refresh_fires_through_client`, `client/tests.rs::a_persistent_401_is_surfaced_after_exactly_one_replay`, `client/tests.rs::every_request_carries_the_protocol_handshake`, `negotiation/tests.rs::the_latch_is_per_origin`, `negotiation/tests.rs::session_upkeep_is_never_refused_locally`, `path/tests.rs::a_new_generation_builds_a_new_client` and `events/tests.rs::a_dropped_connection_publishes_a_transport_reset_before_the_resend`.
+`client/tests.rs::preflight_refresh_fires_through_client`, `client/tests.rs::a_persistent_401_is_surfaced_after_exactly_one_replay`, `client/wire/tests.rs::a_401_that_does_not_refuse_the_token_is_not_replayed`, `client/wire/tests.rs::a_sessions_call_is_sent_on_its_servers_own_client`, `client/tests.rs::every_request_carries_the_protocol_handshake`, `negotiation/tests.rs::the_latch_is_per_origin`, `negotiation/tests.rs::session_upkeep_is_never_refused_locally`, `path/tests.rs::a_new_generation_builds_a_new_client` and `events/tests.rs::a_dropped_connection_publishes_a_transport_reset_before_the_resend`.
 
 ## Gaps
 

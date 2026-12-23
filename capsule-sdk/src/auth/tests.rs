@@ -410,7 +410,10 @@ async fn unauthorized_triggers_single_refresh_and_retry() {
                         .cloned()
                         .unwrap_or_default();
                     if auth == "Bearer access-1" {
-                        MockResponse::json(401, r#"{"error":"expired"}"#)
+                        MockResponse::json(
+                            401,
+                            r#"{"code":"error.request.unauthenticated","status":401}"#,
+                        )
                     } else {
                         MockResponse::json(200, r#"{"state":"ok","used":0}"#)
                     }
@@ -426,7 +429,7 @@ async fn unauthorized_triggers_single_refresh_and_retry() {
 
     let client = session.api_client(&server.base_url).unwrap();
     let answer = session
-        .call(&client, |client| async move {
+        .call(&client, token_refused, |client| async move {
             client
                 .get_quota(rest::GetQuotaParamsRequired {
                     x_capsule_protocol: PROTOCOL_VERSION.into(),
@@ -464,7 +467,10 @@ async fn unauthorized_retries_at_most_once() {
                 }
                 "/v1/quota" => {
                     pc.fetch_add(1, Ordering::SeqCst);
-                    MockResponse::json(401, r#"{"error":"nope"}"#)
+                    MockResponse::json(
+                        401,
+                        r#"{"code":"error.request.unauthenticated","status":401}"#,
+                    )
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
@@ -477,7 +483,7 @@ async fn unauthorized_retries_at_most_once() {
 
     let client = session.api_client(&server.base_url).unwrap();
     let answer = session
-        .call(&client, |client| async move {
+        .call(&client, token_refused, |client| async move {
             client
                 .get_quota(rest::GetQuotaParamsRequired {
                     x_capsule_protocol: PROTOCOL_VERSION.into(),

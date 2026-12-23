@@ -55,8 +55,8 @@ use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::{Mutex, RwLock};
 use tracing::instrument;
 
-use crate::client::absent_unless;
 use crate::client::wire::{Failed, Pace, Screening, Wire, root_of};
+use crate::client::{EXPIRED_TOKEN_CODE, absent_unless, problem_code};
 use crate::net::negotiation::UpgradeRequired;
 use crate::net::{ExchangeProgress, RequestBounds};
 use crate::rest;
@@ -1271,6 +1271,24 @@ struct SessionInner {
     device_token: Option<SecretString>,
 }
 
+/// Whether `error` is the server refusing the bearer token itself: a `401` carrying
+/// [`EXPIRED_TOKEN_CODE`]. The code is read from the raw body where the problem did not decode.
+pub(crate) fn token_refused<E>(error: &rest::Error<E>) -> bool
+where
+    E: rest::ApiErrorBody<Body = rest::types::CodedProblem>,
+{
+    if error.status() != Some(http::StatusCode::UNAUTHORIZED) {
+        return false;
+    }
+    let code = match error {
+        rest::Error::Decode { body, .. } | rest::Error::UnexpectedStatus { body, .. } => {
+            problem_code(body)
+        }
+        _ => error.api_body().map(|problem| problem.code.clone()),
+    };
+    code.as_deref() == Some(EXPIRED_TOKEN_CODE)
+}
+
 /// What prompted a refresh, and therefore how to decide (under the single-flight
 /// gate) whether the refresh is still needed or a concurrent caller already did it.
 enum RefreshTrigger {
@@ -1294,7 +1312,10 @@ impl RefreshTrigger {
 /// store and one single-flight gate, so refreshes coalesce across clones and tasks.
 #[derive(Clone)]
 pub struct Session {
+    /// What this session's own server is reached on.
     http: crate::net::HttpClient,
+    /// A server's address and the client to reach it on instead ([`Self::with_http_client`]).
+    moved: Option<(Arc<str>, crate::net::HttpClient)>,
     root: Arc<str>,
     clock: Arc<dyn Clock>,
     refresh_skew_secs: i64,
@@ -1316,8 +1337,6 @@ impl Session {
             moved: Some((Arc::from(server_url), http)),
             ..self.clone()
         }
-    /// A server's address and the client to reach it on instead ([`Self::with_http_client`]).
-    moved: Option<(Arc<str>, crate::net::HttpClient)>,
     }
 
     /// Whether the session currently holds tokens.
@@ -1362,7 +1381,9 @@ impl Session {
     }
 
     /// Run one generated operation with this session's bearer, refreshing once and calling
-    /// `send` again if the server answers `401`.
+    /// `send` again if the server answers that the token is refused. A `401` with any other code,
+    /// or none, is not the token's (`refused` tells, see [`token_refused`]): it is the operation's own refusal, and is returned as it arrived: replaying it would
+    /// run the operation twice and spend the refresh token for nothing.
     ///
     /// A failure of the session itself is the outer error, typed, so a caller can tell a sign-in
     /// that is over from a request the server refused. `send` builds its request each time it is
@@ -1371,6 +1392,7 @@ impl Session {
     pub(crate) async fn call<T, E, F, Fut>(
         &self,
         client: &rest::Client,
+        refused: impl Fn(&rest::Error<E>) -> bool,
         send: F,
     ) -> Result<Result<T, rest::Error<E>>, AuthError>
     where
@@ -1380,10 +1402,10 @@ impl Session {
         let token = self.valid_access_token().await?;
         let answer = send(client.clone().with_bearer(token.clone())).await;
         match &answer {
-            Err(error) if error.status() == Some(http::StatusCode::UNAUTHORIZED) => {}
+            Err(error) if refused(error) => {}
             _ => return Ok(answer),
         }
-        tracing::info!("a generated call returned 401; refreshing once and retrying");
+        tracing::info!("the server refused a call's token; refreshing once and retrying");
         let stale = token.expose_secret().to_string();
         let fresh = self
             .ensure_refreshed(RefreshTrigger::Rejected(stale))

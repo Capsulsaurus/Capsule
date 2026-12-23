@@ -191,3 +191,43 @@ async fn a_sessions_call_is_sent_on_its_servers_own_client() {
         .await
         .unwrap();
 }
+
+/// Only the code that refuses the token is refreshed and replayed. A `401` with another code, or
+/// from something that knows no codes, is the call's own answer: the operation ran once, and the
+/// refresh token was not spent.
+#[tokio::test]
+async fn a_401_that_does_not_refuse_the_token_is_not_replayed() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    for (body, code) in [
+        (
+            r#"{"code":"error.auth.reauthentication_required","status":401}"#,
+            Some("error.auth.reauthentication_required"),
+        ),
+        ("<html>sign in to the network</html>", None),
+    ] {
+        let (calls, refreshes) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let server = MockServer::start({
+            let (calls, refreshes) = (calls.clone(), refreshes.clone());
+            move |req| {
+                if req.path == "/v1/auth/refresh" {
+                    refreshes.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                }
+                MockResponse::new(401, "Unauthorized").json_body(body)
+            }
+        })
+        .await;
+        let caller = Caller::with_session(session_at(&server.base_url()), &server.base_url());
+
+        let Err(Failed::Refused(refusal)) = quota(&caller, None).await else {
+            panic!("the operation's own refusal comes back: {body}");
+        };
+
+        assert_eq!(refusal.status, 401);
+        assert_eq!(refusal.code().as_deref(), code);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{body}");
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0, "{body}");
+    }
+}

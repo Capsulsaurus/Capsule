@@ -269,13 +269,18 @@ impl rest::HttpBackend for RefreshOn401 {
 /// verify, has expired, or names a session the ledger no longer holds
 /// (`capsule_server::problem::code_for`). Every route-level `401` carries its own `error.*`
 /// code, and none of those is a stale token.
-const EXPIRED_TOKEN_CODE: &str = capsule_i18n::error_codes::REQUEST_UNAUTHENTICATED;
+pub(crate) const EXPIRED_TOKEN_CODE: &str = capsule_i18n::error_codes::REQUEST_UNAUTHENTICATED;
 
 /// The `code` member of an RFC 9457 problem body; every other member is the generated
 /// operation's to parse.
 #[derive(serde::Deserialize)]
 struct ProblemCode {
     code: Option<String>,
+}
+
+/// The `code` of the RFC 9457 problem in `body`, or `None` when it is not a coded problem.
+pub(crate) fn problem_code(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<ProblemCode>(body).ok()?.code
 }
 
 /// Read `response`'s problem `code`, then rebuild the response from the bytes read so the
@@ -287,9 +292,7 @@ async fn problem_code_of(
 ) -> Result<(Option<String>, http::Response<rest::HttpBody>), rest::TransportError> {
     let (parts, body) = response.into_parts();
     let body = BodyExt::collect(body).await?.to_bytes();
-    let code = serde_json::from_slice::<ProblemCode>(&body)
-        .ok()
-        .and_then(|problem| problem.code);
+    let code = problem_code(&body);
     Ok((code, http::Response::from_parts(parts, body.into())))
 }
 

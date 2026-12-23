@@ -656,10 +656,10 @@ fn classify_status(status: u16, code: Option<String>) -> FetchError {
         return FetchError::PendingUpload;
     }
     match status {
-        // The session already refreshed once and retried; a second `401` is the credential.
+        // The session already refreshed and retried a refused token, so this `401` is final.
         401 => FetchError::Unauthenticated {
             code,
-            message: "the server refused the refreshed credential".to_string(),
+            message: "the server refused the session's credential".to_string(),
         },
         403 => FetchError::AuthorizationChanged { code },
         404 | 410 => FetchError::Gone,
@@ -1692,7 +1692,7 @@ impl BlobSource for HttpBlobSource {
         let range = range_header(start, max_len);
         let answer = self
             .session
-            .call(client, |client| {
+            .call(client, crate::auth::token_refused, |client| {
                 let params = rest::GetBlobParams {
                     range: Some(range.clone()),
                     ..rest::GetBlobParams::from(rest::GetBlobParamsRequired {
