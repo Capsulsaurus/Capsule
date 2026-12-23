@@ -2244,6 +2244,8 @@
     <string name="share_scope_asset">Shared item</string>
     <string name="share_unavailable_body">It may have expired, been revoked, or never existed.</string>
     <string name="share_unavailable_title">This link is unavailable</string>
+    <string name="share_unusable_body">Part of it is missing, or it was made by an older version of Capsule. Ask the person who sent it for a new link.</string>
+    <string name="share_unusable_title">This link can\'t be opened</string>
     <string name="share_viewer_opening">Opening shared link…</string>
     <string name="share_viewer_readonly_badge">Read-only share</string>
     <string name="sharing_album_title">Album Title</string>

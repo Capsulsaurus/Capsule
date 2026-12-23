@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "サーバーのストレージ容量が不足しています。空き容量が確保されるとアップロードが再開されます。",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "サーバーでストレージの問題が発生しました。もう一度お試しください。",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "サーバーのストレージ容量が不足しています。空き容量が確保されるとアップロードが再開されます。",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "サーバーでストレージの問題が発生しました。もう一度お試しください。",
@@ -11328,6 +11328,16 @@
     "message": "このリンクは利用できません",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "リンクの一部が欠けているか、古いバージョンの Capsule で作成されています。送信者に新しいリンクを依頼してください。",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "このリンクは開けません",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "共有リンクを開いています…",

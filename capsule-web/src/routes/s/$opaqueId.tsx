@@ -45,6 +45,7 @@ type View =
     | { kind: 'loading' }
     | { kind: 'incomplete' }
     | { kind: 'unavailable' }
+    | { kind: 'unusable' }
     | { kind: 'error' }
     | {
           kind: 'passphrase';
@@ -146,8 +147,11 @@ function ShareViewer() {
                     fragment,
                 );
                 if (cancelled) return;
-                if (loaded.kind === 'unavailable') {
-                    setView({ kind: 'unavailable' });
+                if (
+                    loaded.kind === 'unavailable' ||
+                    loaded.kind === 'unusable'
+                ) {
+                    setView({ kind: loaded.kind });
                     return;
                 }
                 if (loaded.kind === 'passphrase') {
@@ -201,6 +205,12 @@ function ShareViewer() {
                     <Notice
                         titleId="share.unavailable.title"
                         bodyId="share.unavailable.body"
+                    />
+                )}
+                {view.kind === 'unusable' && (
+                    <Notice
+                        titleId="share.unusable.title"
+                        bodyId="share.unusable.body"
                     />
                 )}
                 {view.kind === 'error' && (

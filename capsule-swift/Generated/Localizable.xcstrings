@@ -189873,6 +189873,170 @@
         }
       }
     },
+    "share.unusable.body": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "جزء منه مفقود، أو أُنشئ بإصدار أقدم من Capsule. اطلب رابطًا جديدًا ممن أرسله إليك."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Teil davon fehlt, oder er wurde mit einer älteren Version von Capsule erstellt. Bitte die Person, die ihn geschickt hat, um einen neuen Link."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Part of it is missing, or it was made by an older version of Capsule. Ask the person who sent it for a new link."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falta una parte o se creó con una versión anterior de Capsule. Pide un enlace nuevo a quien te lo envió."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il en manque une partie, ou il a été créé par une ancienne version de Capsule. Demandez un nouveau lien à la personne qui vous l'a envoyé."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इसका कुछ हिस्सा गायब है, या यह Capsule के पुराने वर्शन से बनाया गया था। जिसने इसे भेजा है, उनसे नया लिंक माँगें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ne manca una parte, oppure è stato creato con una versione precedente di Capsule. Chiedi un nuovo link a chi te lo ha inviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクの一部が欠けているか、古いバージョンの Capsule で作成されています。送信者に新しいリンクを依頼してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "링크의 일부가 빠졌거나 이전 버전의 Capsule에서 만든 링크입니다. 보낸 사람에게 새 링크를 요청하세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falta uma parte dele ou ele foi criado por uma versão mais antiga do Capsule. Peça um novo link a quem o enviou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Часть ссылки отсутствует, или она создана в более старой версии Capsule. Попросите новую ссылку у того, кто её отправил."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "链接缺少一部分，或是由旧版 Capsule 创建的。请向发送者索取新链接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連結缺少一部分，或是由舊版 Capsule 建立的。請向傳送者索取新連結。"
+          }
+        }
+      }
+    },
+    "share.unusable.title": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن فتح هذا الرابط"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dieser Link lässt sich nicht öffnen"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This link can't be opened"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este enlace no se puede abrir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce lien ne peut pas être ouvert"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह लिंक नहीं खोला जा सकता"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo link non può essere aperto"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリンクは開けません"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 링크는 열 수 없습니다"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este link não pode ser aberto"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Эту ссылку нельзя открыть"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此链接无法打开"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此連結無法開啟"
+          }
+        }
+      }
+    },
     "share.viewer.opening": {
       "localizations": {
         "ar": {

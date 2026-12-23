@@ -2265,6 +2265,8 @@
   "share.scope.asset": "Shared item",
   "share.unavailable.body": "It may have expired, been revoked, or never existed.",
   "share.unavailable.title": "This link is unavailable",
+  "share.unusable.body": "Part of it is missing, or it was made by an older version of Capsule. Ask the person who sent it for a new link.",
+  "share.unusable.title": "This link can't be opened",
   "share.viewer.opening": "Opening shared link…",
   "share.viewer.readonly_badge": "Read-only share",
   "sharing.album_title": "Album Title",

@@ -2244,6 +2244,8 @@
     <string name="share_scope_asset">共享的项目</string>
     <string name="share_unavailable_body">它可能已过期、已被撤销或从未存在。</string>
     <string name="share_unavailable_title">此链接不可用</string>
+    <string name="share_unusable_body">链接缺少一部分，或是由旧版 Capsule 创建的。请向发送者索取新链接。</string>
+    <string name="share_unusable_title">此链接无法打开</string>
     <string name="share_viewer_opening">正在打开共享链接…</string>
     <string name="share_viewer_readonly_badge">只读共享</string>
     <string name="sharing_album_title">相册标题</string>

@@ -2265,6 +2265,8 @@
   "share.scope.asset": "共有項目",
   "share.unavailable.body": "有効期限切れ、取り消し済み、または存在しない可能性があります。",
   "share.unavailable.title": "このリンクは利用できません",
+  "share.unusable.body": "リンクの一部が欠けているか、古いバージョンの Capsule で作成されています。送信者に新しいリンクを依頼してください。",
+  "share.unusable.title": "このリンクは開けません",
   "share.viewer.opening": "共有リンクを開いています…",
   "share.viewer.readonly_badge": "閲覧のみの共有",
   "sharing.album_title": "アルバムのタイトル",

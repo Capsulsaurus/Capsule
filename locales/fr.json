@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "Le serveur n'a plus d'espace de stockage. Le téléversement reprendra une fois de l'espace libéré.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "Le serveur a rencontré un problème de stockage. Veuillez réessayer.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "Le serveur n'a plus d'espace de stockage. Le téléversement reprendra une fois de l'espace libéré.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "Le serveur a rencontré un problème de stockage. Veuillez réessayer.",
@@ -11328,6 +11328,16 @@
     "message": "Ce lien n'est pas disponible",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "Il en manque une partie, ou il a été créé par une ancienne version de Capsule. Demandez un nouveau lien à la personne qui vous l'a envoyé.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "Ce lien ne peut pas être ouvert",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "Ouverture du lien partagé…",

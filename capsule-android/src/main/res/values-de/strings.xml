@@ -2244,6 +2244,8 @@
     <string name="share_scope_asset">Geteiltes Element</string>
     <string name="share_unavailable_body">Er ist möglicherweise abgelaufen, wurde widerrufen oder hat nie existiert.</string>
     <string name="share_unavailable_title">Dieser Link ist nicht verfügbar</string>
+    <string name="share_unusable_body">Ein Teil davon fehlt, oder er wurde mit einer älteren Version von Capsule erstellt. Bitte die Person, die ihn geschickt hat, um einen neuen Link.</string>
+    <string name="share_unusable_title">Dieser Link lässt sich nicht öffnen</string>
     <string name="share_viewer_opening">Geteilter Link wird geöffnet …</string>
     <string name="share_viewer_readonly_badge">Nur Lesezugriff</string>
     <string name="sharing_album_title">Albumtitel</string>

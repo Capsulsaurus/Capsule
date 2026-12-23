@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "O servidor está sem espaço de armazenamento. O envio será retomado quando houver espaço livre.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "O servidor teve um problema de armazenamento. Tente novamente.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "O servidor está sem espaço de armazenamento. O envio será retomado quando houver espaço livre.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "O servidor teve um problema de armazenamento. Tente novamente.",
@@ -11328,6 +11328,16 @@
     "message": "Este link não está disponível",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "Falta uma parte dele ou ele foi criado por uma versão mais antiga do Capsule. Peça um novo link a quem o enviou.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "Este link não pode ser aberto",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "Abrindo link compartilhado…",

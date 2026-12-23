@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "Der Server hat keinen Speicherplatz mehr. Das Hochladen wird fortgesetzt, sobald Speicherplatz frei ist.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "Auf dem Server ist ein Speicherproblem aufgetreten. Bitte versuchen Sie es erneut.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "Der Server hat keinen Speicherplatz mehr. Das Hochladen wird fortgesetzt, sobald Speicherplatz frei ist.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "Auf dem Server ist ein Speicherproblem aufgetreten. Bitte versuchen Sie es erneut.",
@@ -11328,6 +11328,16 @@
     "message": "Dieser Link ist nicht verfügbar",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "Ein Teil davon fehlt, oder er wurde mit einer älteren Version von Capsule erstellt. Bitte die Person, die ihn geschickt hat, um einen neuen Link.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "Dieser Link lässt sich nicht öffnen",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "Geteilter Link wird geöffnet …",

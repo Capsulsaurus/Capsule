@@ -2244,6 +2244,8 @@
     <string name="share_scope_asset">Élément partagé</string>
     <string name="share_unavailable_body">Il a peut-être expiré, été révoqué ou n\'a jamais existé.</string>
     <string name="share_unavailable_title">Ce lien n\'est pas disponible</string>
+    <string name="share_unusable_body">Il en manque une partie, ou il a été créé par une ancienne version de Capsule. Demandez un nouveau lien à la personne qui vous l\'a envoyé.</string>
+    <string name="share_unusable_title">Ce lien ne peut pas être ouvert</string>
     <string name="share_viewer_opening">Ouverture du lien partagé…</string>
     <string name="share_viewer_readonly_badge">Partage en lecture seule</string>
     <string name="sharing_album_title">Titre de l\'album</string>

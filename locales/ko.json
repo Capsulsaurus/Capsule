@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "서버의 저장 공간이 부족합니다. 공간이 확보되면 업로드가 재개됩니다.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "서버에 저장소 문제가 발생했습니다. 다시 시도해 주세요.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "서버의 저장 공간이 부족합니다. 공간이 확보되면 업로드가 재개됩니다.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "서버에 저장소 문제가 발생했습니다. 다시 시도해 주세요.",
@@ -11328,6 +11328,16 @@
     "message": "이 링크를 사용할 수 없습니다",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "링크의 일부가 빠졌거나 이전 버전의 Capsule에서 만든 링크입니다. 보낸 사람에게 새 링크를 요청하세요.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "이 링크는 열 수 없습니다",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "공유 링크 여는 중…",

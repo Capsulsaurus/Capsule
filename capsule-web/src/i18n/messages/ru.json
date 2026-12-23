@@ -2265,6 +2265,8 @@
   "share.scope.asset": "Общий объект",
   "share.unavailable.body": "Возможно, срок её действия истёк, она отозвана или никогда не существовала.",
   "share.unavailable.title": "Ссылка недоступна",
+  "share.unusable.body": "Часть ссылки отсутствует, или она создана в более старой версии Capsule. Попросите новую ссылку у того, кто её отправил.",
+  "share.unusable.title": "Эту ссылку нельзя открыть",
   "share.viewer.opening": "Открытие общей ссылки…",
   "share.viewer.readonly_badge": "Только просмотр",
   "sharing.album_title": "Название альбома",

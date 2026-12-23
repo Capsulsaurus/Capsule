@@ -240,11 +240,15 @@ describe('loading a served share link', () => {
         }
     });
 
-    test('a link made before records were signed is refused as malformed', async () => {
+    test('a cut-off link, or one made before records were signed, is unusable', async () => {
         serveLink(fixture.served.linkOnly);
-        expect(await loadCode(fixture.fragmentHex.slice(0, 64))).toBe(
-            'malformed',
-        );
+        // The whole fragment of an earlier link, and one with its last character lost.
+        for (const fragment of [
+            fixture.fragmentHex.slice(0, 64),
+            fixture.fragmentHex.slice(0, -1),
+        ]) {
+            expect(await load(fragment)).toEqual({ kind: 'unusable' });
+        }
     });
 
     test('a wrong fragment is the same unavailable answer as a missing link', async () => {

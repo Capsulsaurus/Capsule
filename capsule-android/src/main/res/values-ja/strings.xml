@@ -2244,6 +2244,8 @@
     <string name="share_scope_asset">共有項目</string>
     <string name="share_unavailable_body">有効期限切れ、取り消し済み、または存在しない可能性があります。</string>
     <string name="share_unavailable_title">このリンクは利用できません</string>
+    <string name="share_unusable_body">リンクの一部が欠けているか、古いバージョンの Capsule で作成されています。送信者に新しいリンクを依頼してください。</string>
+    <string name="share_unusable_title">このリンクは開けません</string>
     <string name="share_viewer_opening">共有リンクを開いています…</string>
     <string name="share_viewer_readonly_badge">閲覧のみの共有</string>
     <string name="sharing_album_title">アルバムのタイトル</string>

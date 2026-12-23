@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "伺服器的儲存空間已滿。釋放空間後，上傳將會恢復。",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "伺服器遇到儲存問題。請重試。",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "伺服器的儲存空間已滿。釋放空間後，上傳將會恢復。",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "伺服器遇到儲存問題。請重試。",
@@ -11328,6 +11328,16 @@
     "message": "此連結無法使用",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "連結缺少一部分，或是由舊版 Capsule 建立的。請向傳送者索取新連結。",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "此連結無法開啟",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "正在開啟分享連結…",

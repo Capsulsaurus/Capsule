@@ -38,12 +38,15 @@ export interface ShareMetadata {
  *
  * - `unavailable`: the link is not served, or this URL's fragment does not open it. One state on
  *   purpose: a wrong fragment must look like a missing link.
+ * - `unusable`: this URL or its record is not one this viewer reads, because the URL was cut off
+ *   or an earlier version made the link. Trying again cannot help; only a new link can.
  * - `passphrase`: the record opened; `unlock` opens the link with the passphrase, or throws
  *   `wrong_secret` and can be called again.
  * - `open`: the record opened, and `scope` with it.
  */
 export type ShareLoad =
     | { kind: 'unavailable' }
+    | { kind: 'unusable' }
     | {
           kind: 'passphrase';
           meta: ShareMetadata;
@@ -73,9 +76,8 @@ function readMetadata(view: ShareMetadataView): ShareMetadata {
  * the fragment, then — for a passphrase link only — the wrapped secret as octets
  * (`/s/{opaque_id}/wrapped-secret`). A link-only link's keys are inside the record.
  *
- * Throws a stable code (`malformed` for a URL or record this reader cannot use, `tampered` for one
- * the link's issuer did not publish), and lets a network failure propagate; every refusal the
- * server makes is `unavailable`.
+ * Throws a stable code (`tampered` for a record the link's issuer did not publish), and lets a
+ * network failure propagate; every refusal the server makes is `unavailable`.
  */
 export async function loadShare(
     api: CapsuleApi,
@@ -95,8 +97,9 @@ export async function loadShare(
     try {
         view = openShareMetadata(blob, opaqueId, fragment);
     } catch (error) {
-        if (shareOpenCode(error) === 'wrong_secret')
-            return { kind: 'unavailable' };
+        const code = shareOpenCode(error);
+        if (code === 'wrong_secret') return { kind: 'unavailable' };
+        if (code === 'malformed') return { kind: 'unusable' };
         throw error;
     }
     const meta = readMetadata(view);

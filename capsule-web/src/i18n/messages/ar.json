@@ -2265,6 +2265,8 @@
   "share.scope.asset": "عنصر مشترك",
   "share.unavailable.body": "ربما انتهت صلاحيته أو أُلغي أو لم يكن موجودًا قط.",
   "share.unavailable.title": "هذا الرابط غير متاح",
+  "share.unusable.body": "جزء منه مفقود، أو أُنشئ بإصدار أقدم من Capsule. اطلب رابطًا جديدًا ممن أرسله إليك.",
+  "share.unusable.title": "لا يمكن فتح هذا الرابط",
   "share.viewer.opening": "جارٍ فتح الرابط المشترك…",
   "share.viewer.readonly_badge": "مشاركة للقراءة فقط",
   "sharing.album_title": "عنوان الألبوم",

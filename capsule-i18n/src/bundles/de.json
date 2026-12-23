@@ -2265,6 +2265,8 @@
   "share.scope.asset": "Geteiltes Element",
   "share.unavailable.body": "Er ist möglicherweise abgelaufen, wurde widerrufen oder hat nie existiert.",
   "share.unavailable.title": "Dieser Link ist nicht verfügbar",
+  "share.unusable.body": "Ein Teil davon fehlt, oder er wurde mit einer älteren Version von Capsule erstellt. Bitte die Person, die ihn geschickt hat, um einen neuen Link.",
+  "share.unusable.title": "Dieser Link lässt sich nicht öffnen",
   "share.viewer.opening": "Geteilter Link wird geöffnet …",
   "share.viewer.readonly_badge": "Nur Lesezugriff",
   "sharing.album_title": "Albumtitel",

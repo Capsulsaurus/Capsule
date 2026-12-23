@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "सर्वर का स्टोरेज भर गया है। जगह ख़ाली होने पर अपलोड फिर से शुरू होगा।",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "सर्वर को स्टोरेज समस्या आई। कृपया फिर से प्रयास करें।",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "सर्वर का स्टोरेज भर गया है। जगह ख़ाली होने पर अपलोड फिर से शुरू होगा।",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "सर्वर को स्टोरेज समस्या आई। कृपया फिर से प्रयास करें।",
@@ -11328,6 +11328,16 @@
     "message": "यह लिंक उपलब्ध नहीं है",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "इसका कुछ हिस्सा गायब है, या यह Capsule के पुराने वर्शन से बनाया गया था। जिसने इसे भेजा है, उनसे नया लिंक माँगें।",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "यह लिंक नहीं खोला जा सकता",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "साझा लिंक खोला जा रहा है…",

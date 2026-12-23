@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "نفدت مساحة التخزين على الخادم. سيُستأنف الرفع بمجرد تحرير مساحة.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "واجه الخادم مشكلة في التخزين. يُرجى المحاولة مرة أخرى.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "نفدت مساحة التخزين على الخادم. سيُستأنف الرفع بمجرد تحرير مساحة.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "واجه الخادم مشكلة في التخزين. يُرجى المحاولة مرة أخرى.",
@@ -11328,6 +11328,16 @@
     "message": "هذا الرابط غير متاح",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "جزء منه مفقود، أو أُنشئ بإصدار أقدم من Capsule. اطلب رابطًا جديدًا ممن أرسله إليك.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "لا يمكن فتح هذا الرابط",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "جارٍ فتح الرابط المشترك…",

@@ -10619,15 +10619,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "Lo spazio di archiviazione del server è esaurito. Il caricamento riprenderà quando verrà liberato spazio.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "Il server ha riscontrato un problema di archiviazione. Riprova.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "Lo spazio di archiviazione del server è esaurito. Il caricamento riprenderà quando verrà liberato spazio.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "Il server ha riscontrato un problema di archiviazione. Riprova.",
@@ -11328,6 +11328,16 @@
     "message": "Questo link non è disponibile",
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
+  },
+  "share.unusable.body": {
+    "message": "Ne manca una parte, oppure è stato creato con una versione precedente di Capsule. Chiedi un nuovo link a chi te lo ha inviato.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "Questo link non può essere aperto",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
   },
   "share.viewer.opening": {
     "message": "Apertura del link condiviso…",
