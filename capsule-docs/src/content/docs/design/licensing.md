@@ -10,28 +10,86 @@ governs:
   - CCLA.md
 ---
 
-Capsule is AGPL software that its owner also wants to ship through app stores, whose terms forbid what the AGPL
-requires. Both are possible only while one holder owns the whole copyright and nothing copyleft is linked in. This page
-fixes what keeps that true, and is where a licence not yet permitted is argued for before `deny.toml` admits it.
+Capsule is AGPL software that its owner also wants to ship through app stores. Apple's terms add restrictions that the
+AGPL does not let a distributor add. So the owner needs a right to ship that does not come from the AGPL: over their own
+code by owning it, over contributions by an agreement, and over dependencies by their licences. This page fixes what
+keeps that right, and is where a licence not yet permitted is argued for before `deny.toml` admits it.
+
+This is the project's own reading and not legal advice. No court has ruled on the question below.
 
 ## Risk
 
 A merged dependency bump could end app-store distribution without anyone noticing: one LGPL crate, statically linked
-into a signed iOS binary that no user can relink. The same loss can arrive as a contribution without an assignment, a
+into a signed iOS binary that no user can relink. The same loss can arrive as a contribution without a relicensing grant, a
 binding crate that is MIT itself and vendors a GPL library, or a model weight trained on non-commercial data. Each rule
 below closes one of those doors.
 
 ## Outbound
 
-An app-store build is a separate grant from the sole copyright holder. That right exists only while Capsule owns all
-of the copyright, which the contributor agreement preserves. Released versions stay AGPL irrevocably.
+### Does the AGPL forbid an app store?
+
+| Store       | The conflict                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------- |
+| Apple       | Likely. The AGPL bars further restrictions, and Apple's terms impose some.                                |
+| Google Play | None established. Its terms let a developer supply the licence, and Android also installs from elsewhere. |
+
+Section 10 of the [AGPL](https://www.gnu.org/licenses/agpl-3.0.html) says: "You may not impose any further restrictions
+on the exercise of the rights granted or affirmed under this License." Apple's side says otherwise in two places:
+
+- The [Media Services Terms](https://www.apple.com/legal/internet-services/itunes/us/terms.html), which bind the user:
+  "You may not transfer, redistribute or sublicense the Licensed Application except as expressly permitted in this
+  Agreement". They make an exception for open-source components, and whether it reaches this sentence is unclear.
+- The [minimum terms](https://www.apple.com/legal/internet-services/itunes/dev/minterms/) every custom licence must
+  carry: it "must be limited to a non-transferable license to use the Licensed Application on any Apple-branded
+  Products" the user owns or controls.
+
+The Free Software Foundation read Apple's 2010 terms this way in
+[its enforcement notice](https://www.fsf.org/blogs/licensing/more-about-the-app-store-gpl-enforcement), and said the
+problem "would apply to all versions of the GNU GPL and AGPL". VLC left the store over it and
+[came back under the MPL](https://images.videolan.org/press/ios2out.html). For Google, see the
+[Play terms](https://play.google.com/intl/en_us/about/play-terms/index.html) and the
+[distribution agreement](https://play.google.com/about/developer-distribution-agreement.html).
+
+A copyright holder is not bound by the licence they give others. The conflict therefore stops someone who has only the
+AGPL to rely on, and not the owner of the code. Apple asks a developer only to comply with the licences of what they ship
+([program agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/), 3.3.4).
+
+### How others do it
+
+| Project   | Licence            | What lets it ship on the App Store                                                                                                     |
+| --------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Signal    | AGPL-3.0           | [A contributor licence agreement](https://signal.org/cla/) (CLA)                                                                       |
+| Element X | AGPL or commercial | [A CLA](https://element.io/blog/sustainable-licensing-at-element-with-agpl)                                                            |
+| Mastodon  | GPL-3.0            | [A CLA](https://github.com/mastodon/mastodon-ios#license), and a second licence to Apple                                               |
+| Nextcloud | GPL-3.0-or-later   | No CLA: [a published promise](https://raw.githubusercontent.com/nextcloud/ios/master/COPYING.iOS) not to enforce the conflicting terms |
+| Immich    | AGPL-3.0           | Nothing found. It ships without a CLA                                                                                                  |
+
+That an app is in the store shows that nobody objected, not that its licence was satisfied.
+
+### Why a CLA
+
+| Way                         | Lets the owner ship | Lets a fork ship | What it costs                                                                               |
+| --------------------------- | ------------------- | ---------------- | ------------------------------------------------------------------------------------------- |
+| CLA (chosen)                | Yes                 | No               | Contributors sign, and trust one owner with a right they do not get back                    |
+| AGPL section 7 exception    | Yes                 | Yes              | Every contributor must grant it, and it cannot cover someone else's copyleft code           |
+| Developer certificate (DCO) | No                  | No               | Nothing. It certifies where code came from and grants no right beyond the project's licence |
+| A permissive licence        | Yes                 | Yes              | Anyone may run a closed Capsule server                                                      |
+
+The CLA is a licence and not an assignment. A contributor keeps their copyright, and grants the right to distribute
+their work under other terms, app-store terms included. In return every public source release that carries it stays
+under an open-source licence ([CLA](https://github.com/Capsulsaurus/Capsule/blob/master/CLA.md), section 4). Versions
+already released stay AGPL irrevocably.
+
+**A fork has no app-store permission.** The owner's right does not pass on with the AGPL, so whoever ships a modified
+Capsule on the App Store does it on their own reading of the question above.
 
 :::rules[Outbound]{complete}
 
 O1. The licence is `AGPL-3.0-only`, never `-or-later`. The root `[workspace.package]` states it once and every member
 inherits it; `package.json` and the crates outside the workspace repeat it.
 
-O2. The sole copyright holder is Justin Chung.
+O2. Every line of Capsule is the owner's copyright or came with a grant that lets the owner relicense it. The owner is
+Justin Chung. Contributors keep the copyright in what they contribute.
 
 O3. Every contribution arrives under [`CLA.md`](https://github.com/Capsulsaurus/Capsule/blob/master/CLA.md) or
 [`CCLA.md`](https://github.com/Capsulsaurus/Capsule/blob/master/CCLA.md), whose relicensing clause keeps the
@@ -59,8 +117,9 @@ I3. `MPL-2.0` files are linked unmodified. Modifying one in-tree needs this page
 I4. An obligation beyond attribution needs a per-crate exception in `deny.toml` and a `NOTICE` entry, and must be
 bounded and dischargeable.
 
-I5. `GPL-*`, `LGPL-*` and `AGPL-*` never enter the dependency tree. They are compatible with an AGPL project; they are
-refused because they would close the app-store path.
+I5. `GPL-*`, `LGPL-*` and `AGPL-*` never enter the dependency tree. This is Capsule's choice and no store's rule. They
+are compatible with an AGPL project, but their authors gave the owner no right to ship under a store's terms. LGPL is
+refused with them to be safe, since :rule[L2] could admit it on some targets.
 
 :::
 
@@ -170,6 +229,7 @@ review. `NOTICE` is in the repository; a gate that it ships with every artifact 
 
 ## Gaps
 
+- `CLA.md` names Google Play beside Apple as a store whose terms conflict with the AGPL. This page finds no such conflict.
 - No CLA signature is recorded beyond the pull-request checkbox; a bot comes before outside contributions ([#1450](https://github.com/Capsulsaurus/Capsule/issues/1450)).
 - `capsule-web` has no AGPL section 13 source link, so self-hosters carry that duty ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
 - No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
