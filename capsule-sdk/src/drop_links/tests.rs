@@ -143,28 +143,51 @@ async fn a_listed_link_carries_what_restores_it() {
             has_passphrase: false,
             used_bytes: 7,
             used_files: 1,
-            sealed_drop_key: Some(link.sealed_drop_key),
+            sealed_drop_key: ListedDropKey::Sealed(link.sealed_drop_key),
         }]
     );
 }
 
+/// A key this build cannot read, such as one sealed for a recipient a later version adds, says
+/// nothing about the other links, or about the id its own link is revoked by.
 #[tokio::test]
-async fn a_listed_key_that_does_not_decode_is_a_bad_answer() {
-    let record = serde_json::json!({ "links": [{
-        "opaque_id": "a5".repeat(16),
-        "crypto_suite_id": CRYPTO_SUITE_ID,
-        "created_at": "2026-01-01T00:00:00Z",
-        "single_use": false,
-        "has_passphrase": false,
-        "used_bytes": 0,
-        "used_files": 0,
-        "sealed_drop_key": BASE64.encode(b"not a record"),
-    }]})
+async fn a_listed_key_that_does_not_decode_hides_no_link() {
+    let good = link(None).sealed_drop_key;
+    let record = |id: u8, key: Option<String>| {
+        serde_json::json!({
+            "opaque_id": format!("{id:02x}").repeat(16),
+            "crypto_suite_id": CRYPTO_SUITE_ID,
+            "created_at": "2026-01-01T00:00:00Z",
+            "single_use": false,
+            "has_passphrase": false,
+            "used_bytes": 0,
+            "used_files": 0,
+            "sealed_drop_key": key,
+        })
+    };
+    let body = serde_json::json!({ "links": [
+        record(1, Some(BASE64.encode(b"not a record"))),
+        record(2, Some("not base64!".to_owned())),
+        record(3, None),
+        record(4, Some(BASE64.encode(good.to_bytes()))),
+    ]})
     .to_string();
     let (_server, client, _) =
-        recording(move |_| MockResponse::new(200, "OK").json_body(record.clone())).await;
-    let error = client.list().await.unwrap_err();
-    assert!(matches!(error, DropLinkError::BadAnswer(_)), "{error:?}");
+        recording(move |_| MockResponse::new(200, "OK").json_body(body.clone())).await;
+    let links = client.list().await.expect("every link is listed");
+    let listed: Vec<_> = links
+        .into_iter()
+        .map(|listed| (listed.link, listed.sealed_drop_key))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (UploadLinkId([1; 16]), ListedDropKey::Unreadable),
+            (UploadLinkId([2; 16]), ListedDropKey::Unreadable),
+            (UploadLinkId([3; 16]), ListedDropKey::Absent),
+            (UploadLinkId([4; 16]), ListedDropKey::Sealed(good)),
+        ]
+    );
 }
 
 #[tokio::test]

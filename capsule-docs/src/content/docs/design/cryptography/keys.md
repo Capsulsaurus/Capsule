@@ -188,7 +188,7 @@ V3. A client opens a sealed secret as the kind and for the object it asked about
 
 Whoever opens one can read what waits for the owner, and nothing else: an adopted drop is wrapped under its album's key, which this does not give.
 
-The record says what it is sealed under because that will change. When the master key leaves the devices, a sealed secret will be sealed to the devices themselves ([](#taking-the-root-off-the-devices)).
+The record says what it is sealed under because that will change. When the master key leaves the devices, a sealed secret will be sealed to the devices themselves ([](#taking-the-root-off-the-devices)). A client too old to read one still lists the upload link it belongs to, so the link can be revoked.
 
 ### Delegated/Sponsored accounts
 

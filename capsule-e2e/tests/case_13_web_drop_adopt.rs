@@ -27,7 +27,7 @@ use capsule_core::drop::{
 use capsule_e2e::fixtures::synthetic_jpeg;
 use capsule_e2e::push::{push_asset, wire_envelope};
 use capsule_e2e::{Device, PROTOCOL_VERSION, Server, entry_for};
-use capsule_sdk::drop_links::DropLinkClient;
+use capsule_sdk::drop_links::{DropLinkClient, ListedDropKey};
 use capsule_sdk::rest;
 use capsule_sdk::rest::types::{AdoptRequest, CreateDropRequest, CreateDropRequestPassphraseProof};
 use capsule_sdk::verify::{AssetQuery, StorageVerifyClient, VerifyTransport};
@@ -64,7 +64,7 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
     assert_eq!(listed[0].link, link.link_id);
     assert_eq!(
         listed[0].sealed_drop_key,
-        Some(link.sealed_drop_key.clone())
+        ListedDropKey::Sealed(link.sealed_drop_key.clone())
     );
 
     // The guest: a bare generated client — no session, no default headers, no handshake.

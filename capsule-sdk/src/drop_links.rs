@@ -75,6 +75,44 @@ impl DropLinkError {
     }
 }
 
+/// What the server returned as the private half of a link's Drop Key.
+///
+/// A state of the one link, never a failure of the list: a key this build cannot read must not
+/// hide the other links, or the id its own link is revoked by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListedDropKey {
+    /// The key, sealed for the owner.
+    Sealed(SealedSecret),
+    /// The server holds none, because the link was provisioned before it kept them. Nothing sent
+    /// through such a link can be opened any more.
+    Absent,
+    /// The server holds something this build cannot read, such as a key sealed for a recipient a
+    /// later version added.
+    Unreadable,
+}
+
+impl ListedDropKey {
+    /// Read the base64 the server returned for `link`, if it returned any.
+    fn read(link: UploadLinkId, encoded: Option<String>) -> Self {
+        let Some(encoded) = encoded else {
+            return Self::Absent;
+        };
+        let secret = BASE64
+            .decode(encoded)
+            .map_err(|_| "it is not base64")
+            .and_then(|bytes| {
+                SealedSecret::from_bytes(&bytes).map_err(|_| "it is no sealed secret known here")
+            });
+        match secret {
+            Ok(secret) => Self::Sealed(secret),
+            Err(reason) => {
+                tracing::warn!(opaque_id = %link.to_hex(), reason, "a link's sealed key is unreadable");
+                Self::Unreadable
+            }
+        }
+    }
+}
+
 /// One of the account's upload links, as the server keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProvisionedLink {
@@ -92,29 +130,18 @@ pub struct ProvisionedLink {
     pub used_bytes: u64,
     /// How many files have been spent of its limit.
     pub used_files: u32,
-    /// The Drop Key's private half, sealed for the owner. Absent on a link provisioned before the
-    /// server kept it: nothing sent through such a link can be opened any more.
-    pub sealed_drop_key: Option<SealedSecret>,
+    /// The Drop Key's private half.
+    pub sealed_drop_key: ListedDropKey,
 }
 
 impl TryFrom<rest::types::UploadLinkResponse> for ProvisionedLink {
     type Error = DropLinkError;
 
     fn try_from(wire: rest::types::UploadLinkResponse) -> Result<Self, DropLinkError> {
-        let sealed_drop_key = wire
-            .sealed_drop_key
-            .into_option()
-            .map(|encoded| {
-                let bytes = BASE64
-                    .decode(encoded)
-                    .map_err(|_| DropLinkError::BadAnswer("the sealed key is not base64"))?;
-                SealedSecret::from_bytes(&bytes)
-                    .map_err(|_| DropLinkError::BadAnswer("the sealed key does not decode"))
-            })
-            .transpose()?;
+        let link = UploadLinkId::from_hex(&wire.opaque_id)
+            .ok_or(DropLinkError::BadAnswer("the opaque id is malformed"))?;
         Ok(Self {
-            link: UploadLinkId::from_hex(&wire.opaque_id)
-                .ok_or(DropLinkError::BadAnswer("the opaque id is malformed"))?,
+            link,
             created_at: wire.created_at,
             revoked_at: wire.revoked_at.into_option(),
             caps: LinkCaps {
@@ -127,7 +154,7 @@ impl TryFrom<rest::types::UploadLinkResponse> for ProvisionedLink {
             has_passphrase: wire.has_passphrase,
             used_bytes: wire.used_bytes,
             used_files: wire.used_files,
-            sealed_drop_key,
+            sealed_drop_key: ListedDropKey::read(link, wire.sealed_drop_key.into_option()),
         })
     }
 }
@@ -223,7 +250,7 @@ impl DropLinkClient {
     /// # Errors
     ///
     /// The refusals [`DropLinkError`] names, and [`DropLinkError::BadAnswer`] for a record that
-    /// does not decode.
+    /// does not name its link. A key that does not decode is [`ListedDropKey::Unreadable`].
     #[instrument(skip(self))]
     pub async fn list(&self) -> Result<Vec<ProvisionedLink>, DropLinkError> {
         let links = self
