@@ -554,7 +554,7 @@ async fn decide_over_holders(
 
 /// One blob, as a source Kynos can range over.
 ///
-/// A [`ByteSource`](kynos::response::range::source::ByteSource) rather than a path, which is
+/// A [`ByteSource`] rather than a path, which is
 /// what keeps ranged serving on the blob **port** instead of on the filesystem: an object-store
 /// adapter serves resumable ranges with nothing above it changing, and a test serves them out
 /// of a `BTreeMap`. Nothing here reads a whole blob into memory — the span asked for is the

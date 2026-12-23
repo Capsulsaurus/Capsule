@@ -717,7 +717,7 @@ pub enum FfiSyncApplyOutcome {
     Quarantined {
         /// A stable code, dotted where a sub-reason applies — e.g. `Rejected.ForgedChain`,
         /// `Binding.BlobHashMismatch`, `Binding.Unreadable.WrongKey` (the last part is an
-        /// [`FfiUnreadable`]), `SidecarSignature`, `LegacyInheritedDevice` (a pre-fix
+        /// `FfiUnreadable`), `SidecarSignature`, `LegacyInheritedDevice` (a pre-fix
         /// continuation attributed to the wrong device of the same account; not a forgery),
         /// `Purged` (this device purged the asset; its tombstone refuses every later entry).
         reason: String,

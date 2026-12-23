@@ -48,7 +48,7 @@ pub const TAG_LEN: usize = 16;
 /// manifest records both values, and the blob's header repeats them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct StreamId {
-    /// The `amk_version` the file key is derived from, or [`NO_EPOCH`](super::NO_EPOCH) for a key
+    /// The `amk_version` the file key is derived from, or [`NO_EPOCH`] for a key
     /// that comes from no album key: a guest's drop, before and after its adoption.
     pub key_epoch: u32,
     /// The random prefix of every chunk's nonce.
