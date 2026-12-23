@@ -26,11 +26,9 @@ mkdir -p /tmp/capsule-swtpm
 swtpm socket --tpm2 --tpmstate dir=/tmp/capsule-swtpm \
   --ctrl type=tcp,port=2322 --server type=tcp,port=2321 --flags not-need-init &
 
-# Point tss-esapi at it, then run an enroll → sign → verify round trip.
+# Point tss-esapi at it, then run the enroll → sign → verify round trip.
 export TPM2TOOLS_TCTI="swtpm:host=127.0.0.1,port=2321"
-# In Rust: TpmSigner::from_environment()? -> enroll("device-dsk") -> sign_classical(..) ->
-#          assert_non_exportable("device-dsk") (Ok: fixedTPM|fixedParent are set).
+cargo test -p capsule-library --features tpm signers::tpm
 ```
 
-A `#[cfg(feature = "tpm")]` integration test driving exactly that round trip against `swtpm` is the
-remaining follow-up; today the reference is gated at compile+link on Linux.
+The test does nothing where `TPM2TOOLS_TCTI` is unset. CI does not run it.

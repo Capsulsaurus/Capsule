@@ -27,7 +27,8 @@ fn windows_tpm_signer_composes_through_p256_hybrid() {
     // Composed through the P-256 hybrid DSK exactly like the SE/StrongBox adapters.
     let hybrid = P256HybridSigningKey::enroll(signer.clone(), alias, &[3u8; 32])
         .expect("compose P-256 hybrid");
-    let msg = b"asset manifest bytes";
+    // Longer than a TPM hashes in one command, as a sidecar can be.
+    let msg = &[0x5A; 4096];
     let sig = hybrid.sign(SignedKind::AssetManifest, msg).expect("sign");
     assert!(
         hybrid

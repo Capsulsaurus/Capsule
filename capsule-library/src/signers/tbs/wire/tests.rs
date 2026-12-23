@@ -50,16 +50,6 @@ fn synth_sign(sig: &Signature) -> Vec<u8> {
     resp_header(TPM_ST_SESSIONS, 0, &body)
 }
 
-fn synth_hash(digest: &[u8]) -> Vec<u8> {
-    let mut body = Vec::new();
-    push_tpm2b(&mut body, digest); // outHash
-    // TPMT_TK_HASHCHECK: tag, hierarchy, digest.
-    push_u16(&mut body, TPM_ST_HASHCHECK);
-    push_u32(&mut body, TPM_RH_OWNER);
-    push_tpm2b(&mut body, b"ticket-bytes");
-    resp_header(TPM_ST_NO_SESSIONS, 0, &body)
-}
-
 // ── Command framing ────────────────────────────────────────────────────────────────────
 
 #[test]
@@ -77,7 +67,7 @@ fn read_public_command_is_framed_without_sessions() {
 
 #[test]
 fn sign_command_uses_sessions_and_the_key_scheme() {
-    let cmd = build_sign(0x8100_0001, &[0xAB; 32], b"ticket");
+    let cmd = build_sign(0x8100_0001, b"payload");
     assert_eq!(&cmd[..2], &[0x80, 0x02], "TPM_ST_SESSIONS (auth present)");
     assert_eq!(&cmd[6..10], &[0x00, 0x00, 0x01, 0x5D], "TPM_CC_Sign");
     assert_eq!(&cmd[10..14], &0x8100_0001u32.to_be_bytes(), "key handle");
@@ -86,6 +76,21 @@ fn sign_command_uses_sessions_and_the_key_scheme() {
         cmd.windows(4).any(|w| w == 0x4000_0009u32.to_be_bytes()),
         "password session handle present"
     );
+}
+
+/// A message of any length is signed by its digest, whole, with the null ticket that says the TPM
+/// did not make the digest.
+#[test]
+fn sign_command_carries_the_digest_and_the_null_ticket() {
+    for len in [0, 1024, 1025, 100_000] {
+        let msg = vec![0x5A; len];
+        let cmd = build_sign(0x8100_0001, &msg);
+        let mut params = Vec::new();
+        push_tpm2b(&mut params, &Sha256::digest(&msg));
+        push_u16(&mut params, TPM_ALG_NULL);
+        params.extend_from_slice(&[0x80, 0x24, 0x40, 0x00, 0x00, 0x07, 0x00, 0x00]);
+        assert!(cmd.ends_with(&params), "{len} bytes");
+    }
 }
 
 #[test]
@@ -97,7 +102,6 @@ fn creation_and_lifecycle_commands_build() {
         build_load(0x8000_0000, b"\x00\x02pv", b"\x00\x02pb"),
         build_evict_control(0x8000_0001, 0x8100_0000),
         build_flush_context(0x8000_0001),
-        build_hash(b"payload"),
     ] {
         assert!(cmd.len() >= 10);
         assert_eq!(
@@ -173,20 +177,6 @@ fn sign_response_reencodes_raw_rs_to_verifiable_der() {
     assert!(
         vk.verify(msg, &recovered).is_ok(),
         "the re-encoded DER signature verifies against the P-256 key"
-    );
-}
-
-#[test]
-fn hash_response_yields_digest_and_ticket_for_sign() {
-    let digest = [0xEE; 32];
-    let (got_digest, ticket) = parse_hash_response(&synth_hash(&digest)).unwrap();
-    assert_eq!(got_digest, digest);
-    // The ticket carries its TPMT_TK_HASHCHECK tag and is fed straight into Sign.
-    assert_eq!(&ticket[..2], &TPM_ST_HASHCHECK.to_be_bytes());
-    let sign_cmd = build_sign(0x8100_0001, &got_digest, &ticket);
-    assert!(
-        sign_cmd.windows(digest.len()).any(|w| w == digest),
-        "the digest is embedded in the Sign command"
     );
 }
 
