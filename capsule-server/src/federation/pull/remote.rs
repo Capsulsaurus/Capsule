@@ -461,11 +461,10 @@ impl PeerClient {
         let params = rest::GetBlobParams::from(rest::GetBlobParamsRequired {
             x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
         })
-        .x_capsule_request_signature(self.sign(
-            "GET",
-            &format!("/v1/blob/{hash}"),
-            token,
-        )?);
+        .x_capsule_request_signature(self.sign("GET", &format!("/v1/blob/{hash}"), token)?)
+        // One byte past the bound: a peer that honours the range sends no more than that, and a
+        // blob that is too large still trips the bound rather than arriving cut and unremarked.
+        .range(format!("bytes=0-{limit}"));
         self.transport.arm(limit);
         let result = client.get_blob(hash.to_owned(), params).await;
         match result {

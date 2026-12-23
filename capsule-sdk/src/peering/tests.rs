@@ -18,6 +18,7 @@ use capsule_core::crypto::encryption::{encrypt_asset_rekey, seal_metadata_blob};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{
     Amk, AmkVersion, DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey,
+    HybridVerifyingKey,
 };
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
@@ -45,8 +46,8 @@ use super::session::{
     DirectoryVersions, HandshakeLimiter, MAX_TRACKED_SOURCES, MemoryDirectoryVersions, PeerSession,
 };
 use super::transfer::{
-    ArtifactBlobSource, DeltaExport, LocalLibrary, artifact_address, build_delta_artifact, ingest,
-    pull_artifact, pull_over_channel,
+    ArtifactBlobSource, DeltaExport, LocalLibrary, PeerRestore, artifact_address,
+    build_delta_artifact, ingest, pull_artifact, pull_over_channel, pull_over_channel_to,
 };
 use super::{PeeringError, is_lan};
 use crate::fetch::FetchScope;
@@ -1094,6 +1095,32 @@ fn a_receivers_offer_cuts_the_assets_to_what_it_is_missing() {
 
 // ── Ingest (smoke) ────────────────────────────────────────────────────────────
 
+/// [`ingest`] over an artifact in memory, for a test that reads no original.
+fn ingest_bytes(
+    artifact: &[u8],
+    secret: &ArtifactSecret,
+    exporter: &HybridVerifyingKey,
+    local: LocalLibrary<'_>,
+) -> Result<PeerRestore, PeeringError> {
+    ingest(std::io::Cursor::new(artifact), secret, exporter, local).map(|(outcome, _)| outcome)
+}
+
+/// The original of every asset `restored` applies, streamed out of the artifact.
+fn originals<S: std::io::Read + std::io::Seek>(
+    restored: &PeerRestore,
+    artifact: &mut BackupArtifact<S>,
+) -> Vec<Vec<u8>> {
+    restored
+        .applied
+        .iter()
+        .map(|asset| {
+            let mut out = Vec::new();
+            artifact.write_plaintext(&asset.asset_id, &mut out).unwrap();
+            out
+        })
+        .collect()
+}
+
 /// Build a delta-scoped artifact on device A; feed it to device B; assert restore applies exactly
 /// the missing assets — and *only* the missing assets ever enter the artifact.
 #[tokio::test]
@@ -1145,9 +1172,15 @@ async fn delta_scoped_transfer_moves_only_missing_assets_and_ingests() {
 
     // Transfer over ranged GET, then ingest through the restore path on device B.
     let source = ArtifactBlobSource::new(artifact.clone());
-    let pulled = pull_artifact(&source, &artifact_address(&artifact), source.len())
-        .await
-        .unwrap();
+    let mut pulled = Vec::new();
+    pull_artifact(
+        &source,
+        &artifact_address(&artifact),
+        source.len(),
+        &mut pulled,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         pulled, artifact,
         "ranged GET reassembles the exact artifact"
@@ -1157,8 +1190,8 @@ async fn delta_scoped_transfer_moves_only_missing_assets_and_ingests() {
     let mut b_heads = BTreeMap::new();
     b_heads.insert(Uuid::from_u128(1), head_hash(&c1));
     let none = BTreeSet::new();
-    let restored = ingest(
-        &pulled,
+    let (restored, mut opened) = ingest(
+        std::io::Cursor::new(&pulled),
         &secret(),
         &fx.dev_a.verifying_key(),
         library(&b_heads, &none),
@@ -1174,11 +1207,7 @@ async fn delta_scoped_transfer_moves_only_missing_assets_and_ingests() {
     assert!(restored.incomplete.is_empty());
 
     // Byte-equal rebuild proxy: the decrypted plaintext on B matches A's originals.
-    let mut plaintexts: Vec<Vec<u8>> = restored
-        .applied
-        .iter()
-        .map(|a| a.plaintext.clone())
-        .collect();
+    let mut plaintexts = originals(&restored, &mut opened);
     plaintexts.sort();
     assert_eq!(
         plaintexts,
@@ -1188,7 +1217,7 @@ async fn delta_scoped_transfer_moves_only_missing_assets_and_ingests() {
     // An artifact sealed under one session's secret does not open under another's.
     let wrong = ArtifactSecret::from_bytes([0x01; 32]);
     assert!(matches!(
-        ingest(
+        ingest_bytes(
             &pulled,
             &wrong,
             &fx.dev_a.verifying_key(),
@@ -1233,7 +1262,7 @@ fn tombstoned_asset_is_not_resurrected() {
 
     let heads = BTreeMap::new();
     let tombstones = BTreeSet::from([Uuid::from_u128(1)]);
-    let got = ingest(
+    let got = ingest_bytes(
         &artifact,
         &secret(),
         &fx.dev_a.verifying_key(),
@@ -1262,7 +1291,7 @@ fn partial_asset_is_not_applied() {
 
     let heads = BTreeMap::new();
     let none = BTreeSet::new();
-    let got = ingest(
+    let got = ingest_bytes(
         &artifact,
         &secret(),
         &fx.dev_a.verifying_key(),
@@ -1284,7 +1313,7 @@ fn uncommitted_chain_needs_a_metadata_blob() {
 
     let heads = BTreeMap::new();
     let none = BTreeSet::new();
-    let got = ingest(
+    let got = ingest_bytes(
         &artifact,
         &secret(),
         &fx.dev_a.verifying_key(),
@@ -1331,7 +1360,7 @@ async fn stale_revival_is_quarantined_not_overwritten() {
     // A pulls from B (newer): B's chain contains A's head as an ancestor → forward, adopted.
     let from_b = export_of(std::slice::from_ref(&asset_v2), &fx.dev_b, fx.id_b);
     let a_heads = BTreeMap::from([(Uuid::from_u128(1), head_old)]);
-    let a_got = ingest(
+    let a_got = ingest_bytes(
         &from_b,
         &secret(),
         &fx.dev_b.verifying_key(),
@@ -1345,7 +1374,7 @@ async fn stale_revival_is_quarantined_not_overwritten() {
     // B pulls from A (older): A's head is NOT an ancestor of B's newer head → stale, quarantined.
     let from_a = export_of(std::slice::from_ref(&asset_v1), &fx.dev_a, fx.id_a);
     let b_heads = BTreeMap::from([(Uuid::from_u128(1), head_new)]);
-    let b_got = ingest(
+    let b_got = ingest_bytes(
         &from_a,
         &secret(),
         &fx.dev_a.verifying_key(),
@@ -1467,7 +1496,8 @@ async fn ranged_transfer_resumes_across_a_lan_drop_with_zero_duplicate_bytes() {
 
     // The source serves the whole artifact but drops the first response after 40 KiB.
     let source = ArtifactBlobSource::with_drop_after(artifact.clone(), 40 * 1024);
-    let pulled = pull_artifact(&source, &artifact_address(&artifact), total)
+    let mut pulled = Vec::new();
+    pull_artifact(&source, &artifact_address(&artifact), total, &mut pulled)
         .await
         .unwrap();
     assert_eq!(
@@ -1571,6 +1601,52 @@ async fn a_channel_pull_reports_the_first_failure_not_the_broken_channel() {
         "the oversized frame is the diagnosis: {pulled:?}"
     );
     assert_eq!(held, [7; 8], "what arrived is kept for a resume");
+}
+
+/// A pull into a file asks for bounded windows, keeps what a broken channel delivered in the
+/// partial file, and a later session's pull resumes after it and lands the whole artifact.
+#[tokio::test]
+async fn a_channel_pull_to_a_file_resumes_in_the_next_session() {
+    let fx = Fx::new();
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("artifact");
+    let body = b"an artifact pulled in two sessions".to_vec();
+    let len = body.len() as u64;
+    let address = artifact_address(&body);
+    let listing = Message::Listing {
+        artifacts: vec![Offered {
+            address: address.clone(),
+            len,
+        }],
+    };
+    // Each session: where the client must ask from, and how much it is sent before the channel
+    // closes under it (all of the rest, the second time).
+    for (from, until) in [(0_usize, 9_usize), (9, body.len())] {
+        let (mut origin, delegate) = channel_pair(&fx).await;
+        origin.send(&listing).await.expect("sends");
+        let client = PeerClient::open(delegate).await.expect("opens");
+        let serving = async {
+            assert_eq!(origin.receive_offer().await.expect("the opening"), None);
+            let request = origin.recv().await.expect("a request");
+            assert!(
+                matches!(request, Message::Range { start, .. } if start == from as u64),
+                "{request:?}"
+            );
+            let left = len - from as u64;
+            origin
+                .send(&Message::RangeReply { len: left })
+                .await
+                .expect("sends");
+            origin.send_data(&body[from..until]).await.expect("sends");
+            drop(origin);
+        };
+        let ((), pulled) =
+            tokio::join!(serving, pull_over_channel_to(&client, &address, len, &dest));
+        assert_eq!(pulled.is_ok(), until == body.len(), "{pulled:?}");
+        assert_eq!(dest.exists(), pulled.is_ok(), "only a verified file lands");
+    }
+    assert_eq!(std::fs::read(&dest).unwrap(), body);
+    assert!(!crate::fetch::partial_path(&dest).exists());
 }
 
 // ── Opening offer (real channel) ──────────────────────────────────────────────
@@ -1819,20 +1895,26 @@ async fn e2e_lan_sync_then_server_reconciliation() {
     };
     let artifact = build_delta_artifact(&export, &b_view.artifact_secret, &fx.dev_b).unwrap();
     let source = ArtifactBlobSource::new(artifact.clone());
-    let pulled = pull_artifact(&source, &artifact_address(&artifact), source.len())
-        .await
-        .unwrap();
+    let mut pulled = Vec::new();
+    pull_artifact(
+        &source,
+        &artifact_address(&artifact),
+        source.len(),
+        &mut pulled,
+    )
+    .await
+    .unwrap();
     let heads = BTreeMap::new();
     let none = BTreeSet::new();
-    let restored = ingest(
-        &pulled,
+    let (restored, mut opened) = ingest(
+        std::io::Cursor::new(&pulled),
         &a_view.artifact_secret,
         &fx.dev_b.verifying_key(),
         library(&heads, &none),
     )
     .unwrap();
     assert_eq!(restored.applied.len(), 1);
-    assert_eq!(restored.applied[0].plaintext, b"shared moment");
+    assert_eq!(originals(&restored, &mut opened), [b"shared moment"]);
 
     // 7. Server reconciliation: A now holds the asset with its signed manifest intact. The upload
     //    policy resolves by content hash — the server already holds this blob (B uploaded it per

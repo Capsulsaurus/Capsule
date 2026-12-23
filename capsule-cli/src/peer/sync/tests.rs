@@ -292,9 +292,14 @@ async fn an_offer_to_a_receiver_that_sends_no_offer_sends_every_asset() {
         let mut artifacts = Vec::new();
         for offered in client.listing().to_vec() {
             let mut held = Vec::new();
-            let bytes = pull_over_channel(&client, &offered.address, offered.len, &mut held)
-                .await
-                .expect("pulled");
+            let bytes = capsule_sdk::peering::pull_over_channel(
+                &client,
+                &offered.address,
+                offered.len,
+                &mut held,
+            )
+            .await
+            .expect("pulled");
             artifacts.push(bytes);
         }
         client.finish().await.expect("done");
@@ -321,9 +326,35 @@ async fn an_offer_to_a_receiver_that_sends_no_offer_sends_every_asset() {
         tombstones: &none,
     };
     assert_eq!(artifacts.len(), 1);
-    let restored = ingest(&artifacts[0], &secret, &exporter, local).expect("ingests");
+    let (restored, _) = ingest(
+        std::io::Cursor::new(&artifacts[0]),
+        &secret,
+        &exporter,
+        local,
+    )
+    .expect("ingests");
     assert_eq!(sorted(restored.identical), sorted(vec![one, two]));
     assert!(restored.applied.is_empty());
+}
+
+/// A pull stages the artifact in a file and leaves none behind, and a pull that broke off takes
+/// its partial with it.
+#[tokio::test]
+async fn a_pull_leaves_no_staged_artifact() {
+    let scratch = Scratch::new();
+    let mut pair = pair(&scratch);
+    let album = pair.album;
+    let one = photo(&scratch, &mut pair.a, album, "one.jpg");
+    let (_, pulled) = sync_once(&mut pair, &BTreeSet::new(), BTreeSet::new()).await;
+    assert_eq!(pulled.applied, vec![one]);
+    let staging = pair.b.root().join(".library").join("staging");
+    let left = |staging: &Path| fs::read_dir(staging).expect("staged there").count();
+    assert_eq!(left(&staging), 0);
+
+    let staged = StagedArtifact::new(&staging).expect("stages");
+    fs::write(partial_path(&staged.0), b"half").expect("writes");
+    drop(staged);
+    assert_eq!(left(&staging), 0);
 }
 
 /// `--asset` narrows the artifact to the named assets, and one this library does not hold is

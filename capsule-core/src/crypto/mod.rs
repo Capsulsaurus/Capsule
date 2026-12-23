@@ -46,7 +46,7 @@ use thiserror::Error;
 /// refactors (see [Threat Model — Validation] structured reason codes).
 ///
 /// [Threat Model — Validation]: https://docs/design/threat-model/validation/
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum CryptoError {
     /// An AEAD open / signature verification failed authentication.
     #[error("authentication failed: {0}")]

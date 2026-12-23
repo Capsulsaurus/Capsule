@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,7 +13,7 @@ use capsule_core::backup::{
 };
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
-use capsule_core::crypto::hash::{self, Hash32};
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
 use capsule_core::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey};
 #[cfg(any(test, feature = "test-support"))]
@@ -28,6 +29,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::album::{read_doc_file, stack_doc_path};
+use super::import::{StagedOriginal, hash_file};
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
 
@@ -442,7 +444,10 @@ impl Workspace {
     /// the assets and keys it travelled with are already restored, and its absence costs a
     /// name, never data.
     #[tracing::instrument(skip_all)]
-    fn absorb_recovered_docs(&mut self, artifact: &BackupArtifact) -> Result<()> {
+    fn absorb_recovered_docs<S: Read + Seek>(
+        &mut self,
+        artifact: &BackupArtifact<S>,
+    ) -> Result<()> {
         let mut merged = 0usize;
         for doc in artifact.docs() {
             let Some(amk) = artifact.amk(&doc.album_id, doc.amk_version) else {
@@ -497,6 +502,15 @@ impl Workspace {
     /// The directory has to be the account's: a device that joined an existing account adopts it
     /// first ([`extend_account_directory`](Self::extend_account_directory)), and against a
     /// directory that does not list the devices that signed them every asset is refused.
+    ///
+    /// The archive is read twice and never held: the first pass verifies all of it before
+    /// anything is written, the second streams each original into the library, checking it again.
+    ///
+    /// # Errors
+    ///
+    /// [`backup::BackupError`] when the artifact does not verify, and nothing is written then.
+    /// [`backup::BackupError::Changed`] when it changed between the passes, and an I/O error:
+    /// the import stops there, with the assets already added whole and nothing of the next.
     #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
     pub fn import_backup(
         &mut self,
@@ -504,8 +518,17 @@ impl Workspace {
         passphrase: &[u8],
         exporter_pub: &HybridVerifyingKey,
     ) -> Result<BackupImport> {
-        let bytes = fs::read(archive).map_err(|e| LifecycleError::Io(e.to_string()))?;
-        let artifact = BackupArtifact::open(&bytes, passphrase, exporter_pub)?;
+        let file = fs::File::open(archive)
+            .map_err(|e| LifecycleError::Io(format!("open {}: {e}", archive.display())))?;
+        let mut artifact = BackupArtifact::open_from(file, passphrase, exporter_pub)?;
+        self.import_verified(&mut artifact)
+    }
+
+    /// The committing half of [`import_backup`](Self::import_backup), over an opened artifact.
+    fn import_verified<S: Read + Seek>(
+        &mut self,
+        artifact: &mut BackupArtifact<S>,
+    ) -> Result<BackupImport> {
         // Before anything is written: an entry whose reconciliation fails is one asset's.
         let to_add = artifact
             .restore(RestoreMode::Preview, &self.local_heads())?
@@ -527,40 +550,25 @@ impl Workspace {
         // to prevent. An album already known keeps its write capability and authority and simply
         // gains missing epochs; an unknown album lands read-only with the public authority the artifact carried, since
         // a backup escrows content keys and the admin-signed ledger but no signing capability.
-        self.absorb_recovered_amks(&artifact)?;
+        self.absorb_recovered_amks(artifact)?;
         // Then the albums' and stacks' label records, which need those keys to open: this is
         // what names a recovered album.
-        self.absorb_recovered_docs(&artifact)?;
+        self.absorb_recovered_docs(artifact)?;
 
         let mut import = BackupImport::default();
-        // A head map under which every carried asset reads as held, so a restore against it with
-        // one asset's entry removed opens exactly that asset and its failure is its own.
-        let mut isolate: BTreeMap<Uuid, Hash32> =
-            artifact.provenance_heads().iter().copied().collect();
         for asset_id in to_add {
-            let head = isolate.remove(&asset_id);
-            let opened = artifact.restore(RestoreMode::Commit, &isolate);
-            if let Some(head) = head {
-                isolate.insert(asset_id, head);
-            }
-            let admitted = opened
-                .map_err(|error| error.to_string())
-                .and_then(|report| {
-                    report
-                        .applied
-                        .into_iter()
-                        .next()
-                        .ok_or_else(|| "the artifact does not carry it".to_owned())
-                })
-                .and_then(
-                    |restored| match self.restored_stands(&restored, &self.directory) {
-                        Ok(()) => Ok(restored),
-                        Err(error) => Err(error.to_string()),
-                    },
-                );
+            let admitted = match artifact.restored(&asset_id) {
+                Ok(restored) => self
+                    .restored_stands(&restored, &self.directory)
+                    .map(|()| restored)
+                    .map_err(|error| error.to_string()),
+                // The artifact is no longer the one that verified, so no asset of it is trusted.
+                Err(error @ backup::BackupError::Changed(_)) => return Err(error.into()),
+                Err(error) => Err(error.to_string()),
+            };
             match admitted {
                 Ok(restored) => {
-                    self.write_restored(&restored, SidecarSource::StandIn)?;
+                    self.write_restored(&restored, artifact, SidecarSource::StandIn)?;
                     import.added += 1;
                 }
                 Err(reason) => {
@@ -580,7 +588,7 @@ impl Workspace {
     /// Verify a restored asset's whole chain before anything of it is written: each record
     /// through `verify_asset` in order, against `directory` and the album's authority, each on the head the one before it left.
     ///
-    /// The bytes are the head's: the caller decrypted them from a ciphertext whose digest it
+    /// The bytes are the head's: the artifact opened them from a ciphertext whose digest it
     /// compared with the head's content address, and that is the digest the head is judged on. A
     /// superseded record's bytes may be gone by design, so each is judged on its own address and
     /// vouches for its signatures and its place. The key of an epoch before the head's need not be
@@ -661,6 +669,9 @@ impl Workspace {
     /// `applied`) into this library: a new asset, or a forward update of one this library holds,
     /// whose chain extends the local head.
     ///
+    /// `restored` is one of `artifact`'s assets; its original is streamed from there into a staged
+    /// file, checked again as it is read, and renamed into place only once it is whole.
+    ///
     /// Its chain is verified against `directory`, the account's as the pull pinned it and the one
     /// the peer was admitted under: it may list a device enrolled since this workspace last
     /// adopted one.
@@ -682,9 +693,10 @@ impl Workspace {
     /// [`LifecycleError::RestoredMetadata`] when the sealed metadata does not stand (nothing is
     /// written in any of these), or the I/O, chain or index failure that stopped the write.
     #[tracing::instrument(skip_all, fields(asset_id = %restored.asset_id, album_id = %restored.album_id))]
-    pub fn apply_peer_restored(
+    pub fn apply_peer_restored<S: Read + Seek>(
         &mut self,
         restored: &backup::RestoredAsset,
+        artifact: &mut BackupArtifact<S>,
         directory: &DeviceDirectory,
     ) -> Result<()> {
         if self.purged.contains_key(&restored.asset_id) {
@@ -713,16 +725,20 @@ impl Workspace {
         // says whether any of it is the account's, and the transfer does not check it.
         self.restored_stands(restored, directory)?;
         let forward = self.assets.contains_key(&restored.asset_id);
-        self.write_restored(restored, SidecarSource::Sealed)?;
+        self.write_restored(restored, artifact, SidecarSource::Sealed)?;
         tracing::info!(forward, "peer: restored asset written");
         Ok(())
     }
 
     /// Write a restored asset's original, signed artifacts, evidence logs and index rows, and
     /// hold it in this workspace. An asset already held keeps its media path and stack.
-    fn write_restored(
+    ///
+    /// The original is streamed and checked before anything else is written, so an artifact that
+    /// changed since it was opened leaves nothing of the asset here.
+    fn write_restored<S: Read + Seek>(
         &mut self,
         restored: &backup::RestoredAsset,
+        artifact: &mut BackupArtifact<S>,
         source: SidecarSource,
     ) -> Result<()> {
         let head = &restored
@@ -777,6 +793,7 @@ impl Workspace {
             metadata_blob: restored.metadata_blob.clone(),
             stack,
         };
+        let original = self.stage_restored_original(&asset, restored, artifact)?;
         // The evidence logs the artifact carried go back beside the chain, byte for byte —
         // and **before** it: the chain on disk is what marks the asset present, and a later
         // restore skips a present asset, so a crash between the two must leave the logs
@@ -791,17 +808,51 @@ impl Workspace {
         )?;
         // The create's superseded metadata blob, for the same reason and in the same place: an
         // upload of the create needs these bytes, and the chain must not land without them. A
-        // held asset's current blob is offered too: `write_asset_files` is about to overwrite
-        // it, and it may be the last copy that answers the create.
+        // held asset's current blob is offered too: `write_signed_artifacts` is about to
+        // overwrite it, and it may be the last copy that answers the create.
         self.restore_create_metadata_blob(
             &asset,
             &restored.create_metadata_blob,
             held.map(|h| h.metadata_blob.as_slice()),
         )?;
-        self.write_asset_files(&asset, &restored.plaintext)?;
-        self.index_asset_with_original(&asset, restored.plaintext.len())?;
+        if let Some(original) = original {
+            original.commit()?;
+        }
+        self.write_signed_artifacts(&asset)?;
+        self.index_asset_with_original(
+            &asset,
+            usize::try_from(restored.plaintext_size).unwrap_or(usize::MAX),
+        )?;
         self.assets.insert(restored.asset_id, asset);
         Ok(())
+    }
+
+    /// Stream a restored asset's original out of the artifact into its `{media}.tmp`, fsynced and
+    /// waiting to be renamed, or `None` when the media path already holds exactly those bytes. On
+    /// any error the staged plaintext is removed.
+    fn stage_restored_original<S: Read + Seek>(
+        &self,
+        asset: &AssetState,
+        restored: &backup::RestoredAsset,
+        artifact: &mut BackupArtifact<S>,
+    ) -> Result<Option<StagedOriginal>> {
+        let media = self.media_path(asset);
+        let same_length =
+            fs::metadata(&media).is_ok_and(|m| m.is_file() && m.len() == restored.plaintext_size);
+        if same_length && hash_file(&media).is_ok_and(|held| held == restored.plaintext_hash) {
+            tracing::debug!(asset_id = %asset.asset_id, "restore: the original is already in place");
+            return Ok(None);
+        }
+        let (staged, mut file) = self.stage_original(asset)?;
+        artifact.write_plaintext(&restored.asset_id, &mut file)?;
+        file.sync_all()
+            .map_err(|e| LifecycleError::Io(format!("fsync the staged original: {e}")))?;
+        tracing::debug!(
+            asset_id = %asset.asset_id,
+            bytes = restored.plaintext_size,
+            "restore: original staged"
+        );
+        Ok(Some(staged))
     }
 
     /// Keep the create's metadata blob at
@@ -871,7 +922,10 @@ impl Workspace {
     ///
     /// [`AlbumStore::merge_amks`]: capsule_core::crypto::keys::albumstore::AlbumStore::merge_amks
     #[tracing::instrument(skip_all)]
-    fn absorb_recovered_amks(&mut self, artifact: &BackupArtifact) -> Result<()> {
+    fn absorb_recovered_amks<S: Read + Seek>(
+        &mut self,
+        artifact: &BackupArtifact<S>,
+    ) -> Result<()> {
         let rows = artifact.amk_rows();
         if rows.is_empty() {
             return Ok(());
@@ -984,9 +1038,7 @@ impl Workspace {
         if !sidecar.verify(&self.user_ik_public()) {
             return Err(refuse("the sealed sidecar's signature does not verify"));
         }
-        if sidecar.uuid != restored.asset_id
-            || sidecar.hash != hash::hash_bytes(&restored.plaintext)
-        {
+        if sidecar.uuid != restored.asset_id || sidecar.hash != restored.plaintext_hash {
             return Err(refuse("the sealed sidecar describes another original"));
         }
         tracing::debug!(epoch, "restore: sealed sidecar opened and verified");
@@ -1004,7 +1056,7 @@ impl Workspace {
             sidecar_schema: SIDECAR_SCHEMA_V1,
             crypto_suite_id: CRYPTO_SUITE_ID,
             uuid: restored.asset_id,
-            hash: hash::hash_bytes(&restored.plaintext),
+            hash: restored.plaintext_hash,
             capture_timestamp: head.core.timestamp.clone(),
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
@@ -1050,7 +1102,7 @@ enum SidecarSource {
 /// Returns the epochs added and whether the carried authority was adopted.
 ///
 /// Only an **adopted** authority is re-verified, and a failure there refuses the import (the
-/// ledger already re-verified in [`BackupArtifact::open`], so this is defensive). An authority
+/// ledger already re-verified in [`BackupArtifact::open_from`], so this is defensive). An authority
 /// the album already held is left alone, unchecked: an unusable held authority costs the album
 /// verification and writes, never read access (as in `Workspace::apply_album_store`), so it must
 /// not stop the artifact's content keys from being recovered.

@@ -56,7 +56,7 @@ use crate::crypto::{CryptoError, kdf, rng};
 pub const ARTIFACT_FORMAT_VERSION: u16 = 3;
 
 /// Errors from backup export/restore and recovery.
-#[derive(Debug, Error, PartialEq, Eq)]
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
 pub enum BackupError {
     /// A reader/writer or archive structural failure.
     #[error("backup io/format error: {0}")]
@@ -67,6 +67,10 @@ pub enum BackupError {
     /// An entry's content hash did not match the manifest (corruption).
     #[error("backup entry corrupt: {0}")]
     Corrupt(String),
+    /// An entry read back for the commit is not the one the verifying pass accepted: the
+    /// artifact changed under the restore. Nothing more of it is trusted.
+    #[error("backup artifact changed after it was verified: {0}")]
+    Changed(String),
     /// The AMK ledger is missing an `amk_version` an included asset references.
     #[error("backup AMK ledger incomplete: missing {0}")]
     AmkIncomplete(String),

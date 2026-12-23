@@ -289,6 +289,10 @@ async fn a_blob_is_fetched_by_its_signed_path() {
     let bytes = client.blob(TOKEN, &hash, 64).await.expect("bytes");
     assert_eq!(bytes, b"ciphertext");
 
+    // A bounded range, one byte past the bound so that an oversized blob is still refused.
+    let range = peer.seen.lock().expect("unpoisoned")[0].headers["range"].clone();
+    assert_eq!(range, "bytes=0-64");
+
     let (method, url, _, signature) = &peer.requests()[0];
     assert_eq!(method, "GET");
     assert_eq!(

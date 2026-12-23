@@ -76,6 +76,7 @@ use thiserror::Error;
 pub use transfer::{
     ArtifactBlobSource, ChannelBlobSource, DeltaExport, LocalLibrary, PeerRestore,
     artifact_address, build_delta_artifact, ingest, pull_artifact, pull_over_channel,
+    pull_over_channel_to,
 };
 use uuid::Uuid;
 

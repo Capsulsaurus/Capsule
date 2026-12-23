@@ -26,11 +26,15 @@
 //! wrap-key thief who could otherwise re-HMAC). Restore is a **chain reconciliation**, never
 //! a blind overwrite, and **dry-run is the default**.
 //!
+//! Both directions stream. A restore reads the artifact twice: [`BackupArtifact::open_from`]
+//! verifies all of it, and only then does [`BackupArtifact::write_plaintext`] hand out an
+//! original, checking it again. Neither holds one whole.
+//!
 //! [Backup — Backup Artifact]: https://docs/design/backup-recovery/#backup-artifact
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::sync::Arc;
 
 use ciborium::Value;
@@ -44,12 +48,18 @@ use super::{ARTIFACT_FORMAT_VERSION, BackupError};
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::authority::{ReferenceAuthority, SignedEpochLedger};
-use crate::crypto::encryption::{blob_ciphertext_hash, decrypt_asset_vec, recover_file_key};
-use crate::crypto::hash::{self, Hash32};
+use crate::crypto::encryption::{
+    NONCE_PREFIX_LEN, StreamDecryptor, StreamError, blob_ciphertext_hash, recover_file_key,
+};
+use crate::crypto::hash::{self, Hash32, Sha256Hasher};
 use crate::crypto::keys::{Amk, HybridVerifyingKey, Signer};
 use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID, PROTOCOL_VERSION, info};
 use crate::crypto::provenance::ProvenanceRecord;
 use crate::crypto::{kdf, pwkdf, rng};
+
+mod entries;
+
+use entries::Entries;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -307,6 +317,9 @@ impl Drop for AmkLedger {
     }
 }
 
+/// The artifact entry carrying the sealed AMK ledger.
+const LEDGER_ENTRY: &str = "keys/amk-ledger.cbor";
+
 /// The artifact entry carrying the library's pinned attestation-key history.
 const ATTESTATION_KEY_PINS_ENTRY: &str = "library/attestation-keys.cbor";
 
@@ -426,27 +439,6 @@ impl<W: Write> Write for CountingWriter<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
     }
-}
-
-fn tar_read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, BackupError> {
-    let mut archive = tar::Archive::new(bytes);
-    let mut out = Vec::new();
-    for entry in archive
-        .entries()
-        .map_err(|e| BackupError::Format(e.to_string()))?
-    {
-        let mut e = entry.map_err(|e| BackupError::Format(e.to_string()))?;
-        let path = e
-            .path()
-            .map_err(|e| BackupError::Format(e.to_string()))?
-            .to_string_lossy()
-            .into_owned();
-        let mut buf = Vec::new();
-        e.read_to_end(&mut buf)
-            .map_err(|e| BackupError::Format(e.to_string()))?;
-        out.push((path, buf));
-    }
-    Ok(out)
 }
 
 /// The plaintext `VERSION` entry. `params` is the cost this export actually derived under, not
@@ -656,7 +648,7 @@ fn export_inner(
     let mut provenance_heads: Vec<(Uuid, Hash32)> = Vec::new();
 
     entries.push(EntryRef {
-        path: "keys/amk-ledger.cbor".into(),
+        path: LEDGER_ENTRY.into(),
         hash: hash::hash_bytes(&sealed_ledger),
         size: sealed_ledger.len() as u64,
         unknown: Default::default(),
@@ -833,7 +825,7 @@ fn export_inner(
     let mut builder = tar::Builder::new(CountingWriter::new(out));
     tar_append(&mut builder, "VERSION", &version_blob(&salt, params))?;
     tar_append(&mut builder, "MANIFEST.cbor", &manifest_bytes)?;
-    tar_append(&mut builder, "keys/amk-ledger.cbor", &sealed_ledger)?;
+    tar_append(&mut builder, LEDGER_ENTRY, &sealed_ledger)?;
     // Re-sort payloads to match the manifest entry order.
     payloads.sort_by(|x, y| {
         x.0.split('/')
@@ -951,15 +943,19 @@ pub enum RestoreMode {
     Commit,
 }
 
-/// A decrypted asset ready to write into a library (returned only on `Commit`).
+/// An asset ready to write into a library (returned only on `Commit`): its records, and what its
+/// original decrypts to. The original itself is never held: [`BackupArtifact::write_plaintext`]
+/// streams it.
 #[derive(Debug, Clone)]
 pub struct RestoredAsset {
     /// Album id.
     pub album_id: Uuid,
     /// Asset id.
     pub asset_id: Uuid,
-    /// Decrypted plaintext bytes.
-    pub plaintext: Vec<u8>,
+    /// SHA-256 of the original's plaintext, as the verifying pass decrypted it.
+    pub plaintext_hash: Hash32,
+    /// The original's plaintext length in bytes, the one its head manifest signs.
+    pub plaintext_size: u64,
     /// The metadata blob (still encrypted; written verbatim).
     pub metadata_blob: Vec<u8>,
     /// The sealed metadata blob the chain's `create` binds, when the artifact carried one that
@@ -988,13 +984,105 @@ pub struct RestoreReport {
     pub identical: Vec<Uuid>,
     /// Assets whose local head differs — not applied (quarantined for explicit merge).
     pub conflicts: Vec<Uuid>,
-    /// Decrypted assets to write (populated only on `Commit`).
+    /// The assets to write (populated only on `Commit`).
     pub applied: Vec<RestoredAsset>,
 }
 
+/// What the verifying pass learned of one asset's original: how to open it again, and what it
+/// opened to.
+struct OpenedOriginal {
+    /// Its `blobs/` entry.
+    path: String,
+    file_key: Zeroizing<[u8; 32]>,
+    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    plaintext_hash: Hash32,
+    plaintext_size: u64,
+}
+
+/// A writer that keeps only the digest and the length of what it is given.
+#[derive(Default)]
+struct Digest {
+    hasher: Sha256Hasher,
+    len: u64,
+}
+
+impl Write for Digest {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.hasher.update(buf);
+        self.len += buf.len() as u64;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An original being decrypted by the verifying pass, its plaintext digested and discarded.
+struct Checking {
+    asset_id: Uuid,
+    original: OpenedOriginal,
+    /// `None` once a chunk failed to authenticate; the body is still hashed to its end.
+    decryptor: Option<StreamDecryptor<Digest>>,
+}
+
+impl Checking {
+    fn new(asset_id: Uuid, original: OpenedOriginal) -> Self {
+        let decryptor = StreamDecryptor::new(
+            &original.file_key,
+            &original.nonce_prefix,
+            Digest::default(),
+        );
+        Self {
+            asset_id,
+            original,
+            decryptor: Some(decryptor),
+        }
+    }
+
+    fn update(&mut self, ciphertext: &[u8]) {
+        if let Some(decryptor) = &mut self.decryptor
+            && decryptor.update(ciphertext).is_err()
+        {
+            self.decryptor = None;
+        }
+    }
+
+    /// The original with its plaintext's digest, when every tag held and it is as long as signed.
+    fn finish(self) -> (Uuid, Result<OpenedOriginal, BackupError>) {
+        let Some(digest) = self.decryptor.and_then(|d| d.finish().ok()) else {
+            return (
+                self.asset_id,
+                Err(BackupError::Auth("asset decryption failed")),
+            );
+        };
+        if digest.len != self.original.plaintext_size {
+            return (
+                self.asset_id,
+                Err(BackupError::Auth(
+                    "asset plaintext is not the length its manifest signs",
+                )),
+            );
+        }
+        (
+            self.asset_id,
+            Ok(OpenedOriginal {
+                plaintext_hash: digest.hasher.finalize(),
+                ..self.original
+            }),
+        )
+    }
+}
+
 /// A verified, opened backup artifact, ready to restore.
-pub struct BackupArtifact {
-    files: BTreeMap<String, Vec<u8>>,
+///
+/// `S` is where the artifact lives, a file or bytes in memory, and stays open for the commit: the
+/// originals are read from it a second time ([`write_plaintext`](Self::write_plaintext)). What
+/// is held is the MANIFEST, the keys, the album and label records and one line per asset; an
+/// asset's own records are read when it is restored.
+pub struct BackupArtifact<S> {
+    entries: Entries<S>,
+    originals: BTreeMap<Uuid, Result<OpenedOriginal, BackupError>>,
     ledger: BTreeMap<(Uuid, u32), [u8; 32]>,
     authorities: BTreeMap<Uuid, SignedEpochLedger>,
     docs: Vec<BackupDoc>,
@@ -1002,7 +1090,16 @@ pub struct BackupArtifact {
     core: ManifestCore,
 }
 
-impl Drop for BackupArtifact {
+impl<S> std::fmt::Debug for BackupArtifact<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackupArtifact")
+            .field("entries", &self.core.entries.len())
+            .field("assets", &self.core.provenance_heads.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S> Drop for BackupArtifact<S> {
     fn drop(&mut self) {
         for amk in self.ledger.values_mut() {
             amk.zeroize();
@@ -1010,27 +1107,55 @@ impl Drop for BackupArtifact {
     }
 }
 
-impl BackupArtifact {
-    /// Open and fully verify an artifact: HMAC (wrap key) + exporter signature + per-entry
-    /// content hashes + AMK-ledger completeness. The exporter key is looked up by the caller
-    /// in the user's device directory.
+/// A read of an entry the verifying pass already accepted: a mismatch now is not corruption but
+/// an artifact that changed under the restore.
+fn changed_since(error: BackupError) -> BackupError {
+    match error {
+        BackupError::Corrupt(entry) => {
+            tracing::error!(entry, "backup: the artifact changed after it was verified");
+            BackupError::Changed(entry)
+        }
+        other => other,
+    }
+}
+
+impl<'a> BackupArtifact<io::Cursor<&'a [u8]>> {
+    /// [`open_from`](BackupArtifact::open_from) over an artifact already in memory.
     pub fn open(
-        bytes: &[u8],
+        bytes: &'a [u8],
         passphrase: &[u8],
         exporter_pub: &HybridVerifyingKey,
     ) -> Result<Self, BackupError> {
-        let mut files: BTreeMap<String, Vec<u8>> = tar_read(bytes)?.into_iter().collect();
-        let version = files
-            .get("VERSION")
-            .ok_or(BackupError::Format("missing VERSION".into()))?;
-        let (salt, params) = parse_version(version)?;
-        let keys = ArtifactKeys::derive(passphrase, &salt, params)?;
+        Self::open_from(io::Cursor::new(bytes), passphrase, exporter_pub)
+    }
+}
 
-        let manifest_bytes = files
-            .get("MANIFEST.cbor")
-            .ok_or(BackupError::Format("missing MANIFEST.cbor".into()))?;
-        let manifest: Manifest =
-            cbor::from_slice(manifest_bytes).map_err(|e| BackupError::Format(e.to_string()))?;
+impl<S: Read + Seek> BackupArtifact<S> {
+    /// Open and fully verify an artifact: HMAC (wrap key) + exporter signature + per-entry
+    /// content hashes + AMK-ledger completeness + every tag of every original. The exporter key
+    /// is looked up by the caller in the user's device directory.
+    ///
+    /// This is the first of a restore's two passes, and it reads each original once: hashed and
+    /// decrypted together, a buffer at a time, its plaintext digested and discarded. An entry
+    /// that does not hash as the MANIFEST says, or that the source ends inside, refuses the
+    /// artifact. An original that hashes but does not decrypt is that asset's failure alone, and
+    /// [`restored`](Self::restored) reports it.
+    #[tracing::instrument(skip_all)]
+    pub fn open_from(
+        source: S,
+        passphrase: &[u8],
+        exporter_pub: &HybridVerifyingKey,
+    ) -> Result<Self, BackupError> {
+        let mut entries = Entries::index(source)?;
+        for path in ["VERSION", "MANIFEST.cbor"] {
+            if !entries.holds(path) {
+                return Err(BackupError::Format(format!("missing {path}")));
+            }
+        }
+        let (salt, params) = parse_version(&entries.read_unauthenticated("VERSION")?)?;
+        let manifest: Manifest = cbor::from_slice(&entries.read_unauthenticated("MANIFEST.cbor")?)
+            .map_err(|e| BackupError::Format(e.to_string()))?;
+        let keys = ArtifactKeys::derive(passphrase, &salt, params)?;
         let core_bytes = cbor::to_canonical_vec(&manifest.core).expect("manifest core serializes");
 
         // (1) HMAC under the MANIFEST key (catches tamper before any decrypt).
@@ -1050,80 +1175,176 @@ impl BackupArtifact {
                 manifest.core.artifact_version
             )));
         }
+        let core = manifest.core;
+        entries.admit(&core)?;
 
-        // (3) Per-entry content hashes.
-        for entry in &manifest.core.entries {
-            let data = files
-                .get(&entry.path)
-                .ok_or_else(|| BackupError::Corrupt(format!("missing entry {}", entry.path)))?;
-            if hash::hash_bytes(data) != entry.hash || data.len() as u64 != entry.size {
-                return Err(BackupError::Corrupt(entry.path.clone()));
-            }
+        // (3) Unseal + load the AMK ledger.
+        if !entries.holds(LEDGER_ENTRY) {
+            return Err(BackupError::Format("missing AMK ledger".into()));
         }
-
-        // A file the manifest does not name is not authenticated by anything, so it is dropped
-        // here, once, rather than at each reader.
-        files.retain(|path, _| {
-            let listed = manifest
-                .core
-                .entries
-                .iter()
-                .any(|entry| entry.path == *path);
-            if !listed && path != "VERSION" && path != "MANIFEST.cbor" {
-                tracing::warn!(%path, "backup: dropped a file the manifest does not list");
-            }
-            listed
-        });
-
-        // (4) Unseal + load the AMK ledger.
-        let sealed = files
-            .get("keys/amk-ledger.cbor")
-            .ok_or(BackupError::Format("missing AMK ledger".into()))?;
-        let ledger = keys.open_ledger(sealed)?;
+        let ledger = keys.open_ledger(&entries.read(LEDGER_ENTRY)?)?;
         let ledger: BTreeMap<(Uuid, u32), [u8; 32]> = ledger
             .entries
             .iter()
             .map(|(album, epoch, amk)| ((*album, *epoch), *amk))
             .collect();
 
+        // (4) Every remaining entry, once, in the order it lies in the artifact.
+        let mut artifact = Self {
+            entries,
+            originals: BTreeMap::new(),
+            ledger,
+            authorities: BTreeMap::new(),
+            docs: Vec::new(),
+            attestation_key_pins: None,
+            core,
+        };
+        let mut records = artifact.verify_entries()?;
+
         // (5) Decode + re-verify every album authority the (authenticated) manifest lists.
-        let authorities = load_authorities(&manifest.core, &files)?;
+        artifact.authorities = load_authorities(&artifact.core, &records)?;
 
         // (6) Decode every album/stack label record the manifest lists; each must be sealed under
         // an AMK the ledger escrows.
-        let docs = load_docs(&manifest.core, &files, &ledger)?;
+        artifact.docs = load_docs(&artifact.core, &records, &artifact.ledger)?;
 
         // (7) The pinned attestation-key history, when the (authenticated) manifest lists one.
-        // Its bytes were hash-checked in (3); the restore decodes them.
-        let attestation_key_pins = manifest
-            .core
-            .entries
-            .iter()
-            .any(|entry| entry.path == ATTESTATION_KEY_PINS_ENTRY)
-            .then(|| files.get(ATTESTATION_KEY_PINS_ENTRY).cloned())
-            .flatten();
+        // Its bytes were hash-checked in (4); the restore decodes them.
+        artifact.attestation_key_pins = records.remove(ATTESTATION_KEY_PINS_ENTRY);
+        tracing::debug!(
+            ?artifact,
+            unopenable = artifact.originals.values().filter(|o| o.is_err()).count(),
+            "backup: artifact verified"
+        );
+        Ok(artifact)
+    }
 
-        Ok(Self {
-            files,
-            ledger,
-            authorities,
-            docs,
-            attestation_key_pins,
-            core: manifest.core,
+    /// The verifying pass over the entries: hash each, decrypt each asset's original as it is
+    /// hashed, and return the library-wide records, which are small and decoded next.
+    fn verify_entries(&mut self) -> Result<BTreeMap<String, Vec<u8>>, BackupError> {
+        // What opens each original is in its asset's chain, so the chains come first.
+        let mut originals: BTreeMap<String, Vec<(Uuid, OpenedOriginal)>> = BTreeMap::new();
+        for (asset_id, _) in self.core.provenance_heads.clone() {
+            match self.locate_original(&asset_id)? {
+                Ok(original) => originals
+                    .entry(original.path.clone())
+                    .or_default()
+                    .push((asset_id, original)),
+                Err(error) => {
+                    self.originals.insert(asset_id, Err(error));
+                }
+            }
+        }
+
+        let mut records = BTreeMap::new();
+        for path in self.entries.in_order() {
+            let library_wide = path.starts_with("authority/")
+                || path.starts_with("docs/")
+                || path == ATTESTATION_KEY_PINS_ENTRY;
+            if library_wide {
+                let bytes = self.entries.read(&path)?;
+                records.insert(path, bytes);
+                continue;
+            }
+            // A decryptor holds two STREAM chunks, so each is made only as its entry comes up.
+            let mut checking: Vec<Checking> = originals
+                .remove(&path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(asset_id, original)| Checking::new(asset_id, original))
+                .collect();
+            self.entries.stream(&path, |chunk| {
+                for check in &mut checking {
+                    check.update(chunk);
+                }
+            })?;
+            for check in checking {
+                let (asset_id, opened) = check.finish();
+                if let Err(error) = &opened {
+                    tracing::warn!(%asset_id, %error, "backup: an original does not open");
+                }
+                self.originals.insert(asset_id, opened);
+            }
+        }
+        Ok(records)
+    }
+
+    /// How `asset_id`'s original opens, from its chain's head and the ledger. The outer error
+    /// refuses the artifact; the inner one is this asset's alone.
+    #[allow(clippy::type_complexity)]
+    fn locate_original(
+        &mut self,
+        asset_id: &Uuid,
+    ) -> Result<Result<OpenedOriginal, BackupError>, BackupError> {
+        let path = format!("provenance/{asset_id}");
+        if !self.entries.holds(&path) {
+            return Ok(Err(BackupError::Corrupt(format!(
+                "missing provenance {asset_id}"
+            ))));
+        }
+        let bytes = self.entries.read(&path)?;
+        Ok(self.original_of(asset_id, &bytes))
+    }
+
+    /// The asset's half of [`locate_original`](Self::locate_original), over its chain's bytes.
+    fn original_of(&self, asset_id: &Uuid, chain: &[u8]) -> Result<OpenedOriginal, BackupError> {
+        let provenance: Vec<ProvenanceRecord> =
+            cbor::from_slice(chain).map_err(|e| BackupError::Format(e.to_string()))?;
+        let head = &provenance
+            .last()
+            .ok_or(BackupError::Auth("empty provenance chain"))?
+            .manifest
+            .core;
+        let path = format!("blobs/{}", head.ciphertext_hash.to_hex());
+        match self.entries.hash_of(&path) {
+            None => {
+                return Err(BackupError::Corrupt(format!(
+                    "missing ciphertext for {asset_id}"
+                )));
+            }
+            Some(hash) if hash != head.ciphertext_hash => {
+                return Err(BackupError::Corrupt(format!(
+                    "ciphertext hash for {asset_id}"
+                )));
+            }
+            Some(_) => {}
+        }
+        let amk = self
+            .ledger
+            .get(&(head.album_id, head.amk_version.0))
+            .ok_or_else(|| {
+                BackupError::AmkIncomplete(format!(
+                    "album {} epoch {}",
+                    head.album_id, head.amk_version.0
+                ))
+            })?;
+        // Honour the head's `key_mode`: an adopted drop carries its key wrapped, not derived.
+        let file_key = recover_file_key(&Amk::from_bytes(*amk), head)
+            .map_err(|_| BackupError::Auth("asset file key recovery failed"))?;
+        Ok(OpenedOriginal {
+            path,
+            file_key: Zeroizing::new(file_key),
+            nonce_prefix: head.nonce_prefix,
+            plaintext_hash: Hash32([0; 32]),
+            plaintext_size: head.plaintext_size,
         })
     }
 
     /// Restore against a target library's current provenance heads (`asset_id -> head hash`).
-    /// `Preview` checks structure only; `DryRun` (default) also decrypts to verify; `Commit`
-    /// returns the decrypted assets to write. Never overwrites newer local state.
+    /// `Preview` reconciles only; `DryRun` (default) also fails on an asset whose original did
+    /// not open; `Commit` returns the records of the assets to write, whose originals
+    /// [`write_plaintext`](Self::write_plaintext) streams. Never overwrites newer local state.
+    ///
+    /// `Commit` holds every returned asset's records at once. A caller restoring a whole library
+    /// takes a `Preview` and then [`restored`](Self::restored) one asset at a time.
     pub fn restore(
-        &self,
+        &mut self,
         mode: RestoreMode,
         local_heads: &BTreeMap<Uuid, Hash32>,
     ) -> Result<RestoreReport, BackupError> {
         let mut report = RestoreReport::default();
 
-        for (asset_id, head_hash) in &self.core.provenance_heads {
+        for (asset_id, head_hash) in &self.core.provenance_heads.clone() {
             report.verified += 1;
 
             // Reconcile against local state (newer local always wins; no silent overwrite).
@@ -1143,87 +1364,105 @@ impl BackupArtifact {
                 continue;
             }
 
-            // Decrypt to verify (DryRun) / to return for writing (Commit).
-            let restored = self.decrypt_asset(asset_id)?;
+            self.original(asset_id)?;
             if mode == RestoreMode::Commit {
-                report.applied.push(restored);
+                report.applied.push(self.restored(asset_id)?);
             }
         }
         Ok(report)
     }
 
-    /// Decrypt one asset from the artifact using the ledger AMK + its head manifest.
-    fn decrypt_asset(&self, asset_id: &Uuid) -> Result<RestoredAsset, BackupError> {
-        let prov_bytes = self
-            .files
-            .get(&format!("provenance/{asset_id}"))
+    /// The original the verifying pass opened for `asset_id`, or why it did not open.
+    fn original(&self, asset_id: &Uuid) -> Result<&OpenedOriginal, BackupError> {
+        self.originals
+            .get(asset_id)
+            .ok_or_else(|| BackupError::Corrupt(format!("no asset {asset_id}")))?
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// One asset's records, read back from the artifact and verified again.
+    ///
+    /// # Errors
+    ///
+    /// Why the asset's original did not open, when it did not: that is the asset's failure and
+    /// the others still restore. [`BackupError::Changed`] when the artifact no longer holds what
+    /// [`open_from`](Self::open_from) verified: nothing more of it can be trusted.
+    pub fn restored(&mut self, asset_id: &Uuid) -> Result<RestoredAsset, BackupError> {
+        let original = self.original(asset_id)?;
+        let (plaintext_hash, plaintext_size) = (original.plaintext_hash, original.plaintext_size);
+        let provenance = self
+            .provenance_chain(asset_id)?
             .ok_or_else(|| BackupError::Corrupt(format!("missing provenance {asset_id}")))?;
-        let provenance: Vec<ProvenanceRecord> =
-            cbor::from_slice(prov_bytes).map_err(|e| BackupError::Format(e.to_string()))?;
-        let head = provenance
+        let album_id = provenance
             .last()
             .ok_or(BackupError::Auth("empty provenance chain"))?
             .manifest
-            .clone();
-
-        let ct = self
-            .files
-            .get(&format!("blobs/{}", head.core.ciphertext_hash.to_hex()))
-            .ok_or_else(|| BackupError::Corrupt(format!("missing ciphertext for {asset_id}")))?;
-        // Confirm the content hash before decrypting.
-        if hash::hash_bytes(ct) != head.core.ciphertext_hash {
-            return Err(BackupError::Corrupt(format!(
-                "ciphertext hash for {asset_id}"
-            )));
-        }
-
-        let amk_bytes = self
-            .ledger
-            .get(&(head.core.album_id, head.core.amk_version.0))
-            .ok_or_else(|| {
-                BackupError::AmkIncomplete(format!(
-                    "album {} epoch {}",
-                    head.core.album_id, head.core.amk_version.0
-                ))
-            })?;
-        // Honour the head's `key_mode`: an adopted drop carries its key wrapped, not derived.
-        let file_key = recover_file_key(&Amk::from_bytes(*amk_bytes), &head.core)
-            .map_err(|_| BackupError::Auth("asset file key recovery failed"))?;
-        let plaintext = decrypt_asset_vec(&file_key, &head.core.nonce_prefix, ct)
-            .map_err(|_| BackupError::Auth("asset decryption failed"))?;
-
-        let metadata_blob = self
-            .files
-            .get(&format!("meta/{asset_id}"))
-            .cloned()
-            .unwrap_or_default();
-
-        let create_metadata_blob = self.create_metadata_blob(asset_id, &provenance);
-
-        // The custody-receipt log rides the artifact when the exporter held one.
-        let receipts = self
-            .files
-            .get(&format!("receipts/{asset_id}"))
-            .cloned()
-            .unwrap_or_default();
-        // And the signed storage-attestation log, likewise. An artifact from before the log
-        // existed carries none, which restores as an empty log.
-        let attestations = self
-            .files
-            .get(&format!("attestations/{asset_id}"))
-            .cloned()
-            .unwrap_or_default();
-
+            .core
+            .album_id;
+        let metadata_blob = self.record("meta", asset_id)?;
+        let create_metadata_blob = self.create_metadata_blob(asset_id, &provenance)?;
+        // The custody-receipt log and the signed storage-attestation log ride the artifact when
+        // the exporter held one; an artifact without them restores empty logs.
+        let receipts = self.record("receipts", asset_id)?;
+        let attestations = self.record("attestations", asset_id)?;
         Ok(RestoredAsset {
-            album_id: head.core.album_id,
+            album_id,
             asset_id: *asset_id,
-            plaintext,
-            metadata_blob,
+            plaintext_hash,
+            plaintext_size,
+            metadata_blob: metadata_blob.unwrap_or_default(),
             create_metadata_blob,
             provenance,
-            receipts,
-            attestations,
+            receipts: receipts.unwrap_or_default(),
+            attestations: attestations.unwrap_or_default(),
         })
+    }
+
+    /// Stream `asset_id`'s original, decrypted, into `out`: the committing pass, holding at most
+    /// two STREAM chunks of it.
+    ///
+    /// Nothing the verifying pass found is taken on trust: every chunk's tag and the whole
+    /// ciphertext's hash are checked again. What `out` holds is **unverified** until this returns
+    /// `Ok`, so the caller writes to a temporary file and discards it on any error.
+    ///
+    /// # Errors
+    ///
+    /// As [`restored`](Self::restored), and [`BackupError::Format`] when `out` refuses a write.
+    #[tracing::instrument(skip(self, out))]
+    pub fn write_plaintext(
+        &mut self,
+        asset_id: &Uuid,
+        out: &mut dyn Write,
+    ) -> Result<(), BackupError> {
+        let original = self.original(asset_id)?;
+        let path = original.path.clone();
+        let mut decryptor = StreamDecryptor::new(&original.file_key, &original.nonce_prefix, out);
+        let mut failed: Option<StreamError> = None;
+        let streamed = self.entries.stream(&path, |chunk| {
+            if failed.is_none() {
+                failed = decryptor.update(chunk).err();
+            }
+        });
+        let finished = match failed {
+            Some(error) => Err(error),
+            None => streamed
+                .map_err(changed_since)
+                .map(|()| decryptor.finish().map(drop))?,
+        };
+        finished.map_err(|error| match error {
+            StreamError::Io(error) => BackupError::Format(format!("writing an original: {error}")),
+            StreamError::Auth(_) => changed_since(BackupError::Corrupt(path)),
+        })
+    }
+
+    /// An asset's `{role}/{asset_id}` record, when the artifact carries one.
+    fn record(&mut self, role: &str, asset_id: &Uuid) -> Result<Option<Vec<u8>>, BackupError> {
+        let path = format!("{role}/{asset_id}");
+        if !self.entries.holds(&path) {
+            return Ok(None);
+        }
+        self.entries.read(&path).map(Some).map_err(changed_since)
     }
 
     /// The `create-meta/{asset_id}` blob, when it answers the `metadata_blob_hash` the chain's
@@ -1234,20 +1473,24 @@ impl BackupArtifact {
     /// metadata restore without it. Checking it against the signed create (not only the
     /// manifest's entry hash) keeps a library from ever holding create bytes the server would
     /// refuse under that address.
-    fn create_metadata_blob(&self, asset_id: &Uuid, provenance: &[ProvenanceRecord]) -> Vec<u8> {
-        let Some(carried) = self.files.get(&format!("create-meta/{asset_id}")) else {
-            return Vec::new();
+    fn create_metadata_blob(
+        &mut self,
+        asset_id: &Uuid,
+        provenance: &[ProvenanceRecord],
+    ) -> Result<Vec<u8>, BackupError> {
+        let Some(carried) = self.record("create-meta", asset_id)? else {
+            return Ok(Vec::new());
         };
         let bound = provenance
             .first()
             .and_then(|create| create.manifest.core.metadata_blob_hash);
-        if bound == Some(blob_ciphertext_hash(carried)) {
+        if bound == Some(blob_ciphertext_hash(&carried)) {
             tracing::debug!(
                 asset_id = %asset_id,
                 bytes = carried.len(),
                 "backup: the create's kept metadata blob restored"
             );
-            return carried.clone();
+            return Ok(carried);
         }
         tracing::warn!(
             asset_id = %asset_id,
@@ -1255,7 +1498,7 @@ impl BackupArtifact {
             "backup: the carried create metadata blob does not answer the create; dropped, and \
              the create cannot be uploaded from this library"
         );
-        Vec::new()
+        Ok(Vec::new())
     }
 
     /// The escrowed AMK rows this artifact carries: `(album_id, epoch, amk)`.
@@ -1281,7 +1524,7 @@ impl BackupArtifact {
 
     /// Each album's public authority the artifact carries: the admin-signed epoch ledger, keyed
     /// by album id. Every ledger here was listed in the authenticated manifest, speaks for the
-    /// album it is filed under, and re-verified its admin signature chain in [`open`](Self::open).
+    /// album it is filed under, and re-verified its admin signature chain when the artifact opened.
     /// Empty for a format-1 artifact, which carried none.
     pub fn authority_ledgers(&self) -> &BTreeMap<Uuid, SignedEpochLedger> {
         &self.authorities
@@ -1325,16 +1568,16 @@ impl BackupArtifact {
     ///
     /// Peering walks this chain to distinguish a **forward** artifact (whose chain contains the
     /// receiver's current head as an ancestor — safe to adopt) from a **stale** one (whose head
-    /// the receiver has already superseded — quarantined, never applied). The per-entry content
-    /// hashes were already verified by [`open`](Self::open), so the bytes here are authentic.
+    /// the receiver has already superseded — quarantined, never applied). The bytes are read back
+    /// from the artifact and verified again.
     pub fn provenance_chain(
-        &self,
+        &mut self,
         asset_id: &Uuid,
     ) -> Result<Option<Vec<ProvenanceRecord>>, BackupError> {
-        match self.files.get(&format!("provenance/{asset_id}")) {
+        match self.record("provenance", asset_id)? {
             Some(bytes) => {
                 let chain: Vec<ProvenanceRecord> =
-                    cbor::from_slice(bytes).map_err(|e| BackupError::Format(e.to_string()))?;
+                    cbor::from_slice(&bytes).map_err(|e| BackupError::Format(e.to_string()))?;
                 Ok(Some(chain))
             }
             None => Ok(None),

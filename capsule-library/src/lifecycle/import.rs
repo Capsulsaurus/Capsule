@@ -102,7 +102,7 @@ pub(super) fn inject_write_fault(point: WriteFault) -> Result<()> {
 
 /// A file written to `{target}.tmp`, waiting to be renamed over `target`.
 #[must_use = "a staged file lands only when committed"]
-struct Staged {
+pub(super) struct Staged {
     tmp: std::path::PathBuf,
     target: std::path::PathBuf,
 }
@@ -218,7 +218,7 @@ impl<R: Read> Read for Tee<R> {
 
 /// A writer that only hashes what it is given: the sink [`io::copy`] streams a file into to
 /// digest it one buffer at a time.
-struct HashSink<'a>(&'a mut Sha256Hasher);
+pub(super) struct HashSink<'a>(pub(super) &'a mut Sha256Hasher);
 
 impl Write for HashSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -231,15 +231,23 @@ impl Write for HashSink<'_> {
     }
 }
 
+/// SHA-256 of the file at `path`, read one buffer at a time.
+pub(super) fn hash_file(path: &Path) -> io::Result<Hash32> {
+    let mut hasher = Sha256Hasher::new();
+    io::copy(&mut fs::File::open(path)?, &mut HashSink(&mut hasher))?;
+    Ok(hasher.finalize())
+}
+
 /// An import's library copy of its original, written to `{media}.tmp` while it is encrypted
 /// and renamed into place only once the asset has self-verified. Dropped uncommitted — the
 /// import failed after the copy began — it removes the `.tmp`, so a failed import leaves no
 /// plaintext behind; a crash leaves it to the startup scrub.
-struct StagedOriginal(Option<Staged>);
+#[must_use = "a staged original lands only when committed, and is removed otherwise"]
+pub(super) struct StagedOriginal(Option<Staged>);
 
 impl StagedOriginal {
     /// Rename the copy into place.
-    fn commit(mut self) -> Result<()> {
+    pub(super) fn commit(mut self) -> Result<()> {
         self.0.take().map_or(Ok(()), Staged::commit)
     }
 }
@@ -514,6 +522,18 @@ impl Workspace {
                 .map_err(|e| LifecycleError::Io(format!("write {}: {e}", media_path.display())))?;
         }
         self.write_signed_artifacts(asset)
+    }
+
+    /// Create `asset`'s empty `{media}.tmp` for a caller to stream its original into. The caller
+    /// fsyncs the file and commits the guard once the bytes have verified; dropping the guard
+    /// removes them.
+    pub(super) fn stage_original(&self, asset: &AssetState) -> Result<(StagedOriginal, fs::File)> {
+        create_dir_durable(&media_dir(&self.root, asset.capture_utc))?;
+        let target = self.media_path(asset);
+        let tmp = tmp_path(&target);
+        let file = fs::File::create(&tmp)
+            .map_err(|e| LifecycleError::Io(format!("create {}: {e}", tmp.display())))?;
+        Ok((StagedOriginal(Some(Staged { tmp, target })), file))
     }
 
     /// Place the plaintext original at `src` as `asset`'s library original, durably, and only if
