@@ -767,6 +767,43 @@ async fn a_prompt_retry_of_a_refresh_answers_with_the_same_successor() {
 }
 
 #[tokio::test]
+async fn a_refresh_that_reads_inside_a_password_change_is_not_a_replay() {
+    let fixture = Fixture::working();
+    let pair = login(&fixture).await;
+    // Long after the sign-in, so the retry window excuses nothing.
+    fixture.clock.advance(SignedDuration::from_mins(10));
+
+    fixture.sessions.miss_next_read();
+    let refreshed: TokenResponse = present_refresh(&fixture, &pair.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked)
+            .await
+            .is_empty(),
+        "the token was never spent"
+    );
+
+    // It is spent now, like any other.
+    let session = |token: &str| {
+        fixture
+            .tokens
+            .verify(token, TokenKind::Refresh)
+            .expect("verifies")
+            .session
+    };
+    assert_ne!(
+        session(&refreshed.refresh_token),
+        session(&pair.refresh_token)
+    );
+    fixture.clock.advance(SignedDuration::from_secs(61));
+    present_refresh(&fixture, &pair.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn a_refresh_token_of_a_signed_out_lineage_is_only_refused() {
     let fixture = Fixture::working();
     let first = login(&fixture).await;

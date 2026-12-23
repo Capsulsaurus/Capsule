@@ -1054,7 +1054,7 @@ pub async fn refresh_token(
         .admit(&CounterKey::RefreshLineage(scope), budgets::REFRESH_LINEAGE)
         .await?;
 
-    let live = auth
+    let mut live = auth
         .sessions()
         .read_session(&presented.session)
         .await
@@ -1062,13 +1062,18 @@ pub async fn refresh_token(
             store_unavailable(&error, "read a session for refresh");
             RefreshRejection::unavailable()
         })?;
-    let successor = match live {
-        Some(record) => rotate(&auth, &presented, record).await?,
-        None => None,
-    };
-    let current = match successor {
-        Some(successor) => successor,
-        None => answer_spent(&auth, &activity, &presented).await?,
+    // Goes round again only when the session was closed and restored since it was last read,
+    // which takes a password change each time.
+    let current = loop {
+        if let Some(record) = live
+            && let Some(successor) = rotate(&auth, &presented, record).await?
+        {
+            break successor;
+        }
+        match answer_closed(&auth, &activity, &presented).await? {
+            Closed::Retried(successor) => break successor,
+            Closed::Restored(record) => live = Some(record),
+        }
     };
 
     let refresh_ttl = refresh_lifetime(&auth, &current, auth.clock().now());
@@ -1089,8 +1094,8 @@ pub async fn refresh_token(
 
 /// Replace `record`, the live session `presented` names, with a successor.
 ///
-/// `None` when something closed the session first: a concurrent sign-out, or another refresh of
-/// the same token. The token is then spent, whichever it was.
+/// `None` when something closed the session first: a concurrent sign-out, a password change, or
+/// another refresh of the same token. [`answer_closed`] tells which.
 async fn rotate(
     auth: &AuthContext,
     presented: &VerifiedToken,
@@ -1165,15 +1170,25 @@ async fn rotate(
     Ok(Some(successor))
 }
 
-/// Answer a refresh token whose session is closed.
+/// What became of a refresh token whose session was found closed, when it is not refused.
+#[derive(Debug)]
+enum Closed {
+    /// It was spent a moment ago, and this is the successor it bought.
+    Retried(SessionRecord),
+    /// It was never spent: a password change closes every session of the account and puts the
+    /// caller's back under its own id, and the session was read in between. Here it is, live.
+    Restored(SessionRecord),
+}
+
+/// Answer a refresh token whose session was found closed.
 ///
-/// The successor it bought when this is a prompt retry. A refusal otherwise, and when the lineage
-/// is still alive every session of it is closed first: somebody else is refreshing it.
-async fn answer_spent(
+/// A refusal unless it is one of [`Closed`], and when the lineage is still alive every session of
+/// it is closed first: somebody else is refreshing it.
+async fn answer_closed(
     auth: &AuthContext,
     activity: &ActivityContext,
     presented: &VerifiedToken,
-) -> Result<SessionRecord, RefreshRejection> {
+) -> Result<Closed, RefreshRejection> {
     let session = &presented.session;
     let Some(lineage) = &presented.lineage else {
         tracing::info!(session_id = %session, "a refresh was refused: no live session");
@@ -1193,6 +1208,11 @@ async fn answer_spent(
         return Err(RefreshRejection::session_expired());
     };
 
+    if live.session_id == *session {
+        tracing::info!(session_id = %session, "a refresh found its session restored: rotating it");
+        return Ok(Closed::Restored(live));
+    }
+
     let age = auth.clock().now().duration_since(live.created_at);
     if live.rotated_from.as_ref() == Some(session) && age <= REFRESH_RETRY_WINDOW {
         tracing::info!(
@@ -1200,7 +1220,7 @@ async fn answer_spent(
             session_id = %live.session_id,
             "a refresh was retried: answering with the successor it opened"
         );
-        return Ok(live);
+        return Ok(Closed::Retried(live));
     }
 
     let closed = auth

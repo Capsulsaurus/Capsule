@@ -1309,6 +1309,7 @@ pub(crate) struct SwitchableSessions {
     inner: InMemoryAuthState,
     unavailable: AtomicBool,
     unavailable_after_authentication: AtomicBool,
+    next_read_misses: AtomicBool,
     lowered: Mutex<Option<(SignedDuration, SignedDuration)>>,
 }
 
@@ -1319,8 +1320,17 @@ impl SwitchableSessions {
             inner: InMemoryAuthState::new(clock, SESSION_TTL).with_hard_cap(SESSION_HARD_CAP),
             unavailable: AtomicBool::new(false),
             unavailable_after_authentication: AtomicBool::new(false),
+            next_read_misses: AtomicBool::new(false),
             lowered: Mutex::new(None),
         }
+    }
+
+    /// Answer the next `read_session` as though the session were closed.
+    ///
+    /// The read that lands inside a password change, between the close of every session and the
+    /// restore of the caller's. Staged rather than raced, so the case is not a flaky one.
+    pub(crate) fn miss_next_read(&self) {
+        self.next_read_misses.store(true, Ordering::SeqCst);
     }
 
     /// Report `ttl` and `hard_cap` from now on, while every record already stored keeps the
@@ -2407,6 +2417,9 @@ impl AuthStateStore for SwitchableSessions {
     ) -> StoreFuture<'a, Option<SessionRecord>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
+        }
+        if self.next_read_misses.swap(false, Ordering::SeqCst) {
+            return Box::pin(async { Ok(None) });
         }
         self.inner.read_session(session)
     }
