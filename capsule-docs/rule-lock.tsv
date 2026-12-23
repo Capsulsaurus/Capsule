@@ -659,7 +659,7 @@ design/developer-docs	L5	21edf60729b2c623
 design/developer-docs	R1	a14f40e62498cb02
 design/developer-docs	R2	e866797c3f89040f
 design/developer-docs	R3	10dfb8fd1373e6fa
-design/developer-docs	R4	28fc6386fbee2980
+design/developer-docs	R4	aae92302e7b149ff
 design/developer-docs	R5	06c6b8265455712b
 design/developer-docs	R6	e89397f6fb8ef70a
 design/device-enrollment	A1	99c342d2d6e22d8c
@@ -1123,7 +1123,7 @@ design/metadata	K4	d652c4706c9ed1b4
 design/metadata	K5	ff8dc9298d88e43e
 design/metadata	K6	806fa3ed28ef50f9
 design/metadata	L1	dd35f6a0cd83f023
-design/metadata	L2	dace8d639c0ed1a2
+design/metadata	L2	cf5f481682e01954
 design/metadata	L3	2a09b79054a47d55
 design/metadata	L4	453f83b06b216610
 design/metadata	L5	175191ad18ff0c08
@@ -1273,12 +1273,15 @@ design/networking-admission	A7	a64c70c95ec15f0e
 design/networking-admission	A8	0344eafb5379562b
 design/networking-admission	C1	ecb4da8bab62b0b7
 design/networking-admission	C2	806c4f74fbf6b3ad
+design/networking-admission	E1	2a9b7aa7e6c42141
+design/networking-admission	E2	3f85d25589035f26
+design/networking-admission	E3	6ec1db132fbabdea
 design/networking-admission	L1	70e4b3cc10a6633a
 design/networking-admission	L2	011716389cdba16e
 design/networking-admission	L3	c2948026138418d3
 design/networking-admission	L4	e086194df65279a2
 design/networking-admission	L5	b60d7b29f78f040a
-design/networking-admission	P1	2a4a96729368f557
+design/networking-admission	P1	bf02960a80d5f654
 design/networking-admission	P2	b70db80a51e2cc61
 design/networking-admission	P3	b1b1688e2d070fac
 design/networking-admission	P4	dd6c49acb97b8ec7

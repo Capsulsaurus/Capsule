@@ -165,8 +165,8 @@ section. A wrong page is fixed at its source (a doc comment, a `clap` `about`, a
 R3. Every artifact has a check that fails on drift, run in the required CI gate of the toolchain that owns it, never
 in the docs gate. A local docs run warns about a stale artifact and never fails for one.
 
-R4. The schema tables of [](/design/metadata/) are generated from the Rust types and their doc comments. The artifact
-carries the SHA-256 of every file it came from, and the docs build refuses one older than the code.
+R4. [](/reference/metadata/) is generated from the sidecar's Rust types and their doc comments. The artifact carries
+the SHA-256 of every file it came from, and the docs build refuses one older than the code.
 
 R5. A generator that emits Starlight pages is used over a renderer that mounts its own app, which would escape search,
 the link validator and the theme. Generated pages never decide navigation order.
@@ -184,7 +184,7 @@ examples live where sealing happens, in SDK doctests and CLI transcripts.
 | CLI              | `capsule-cli/cli-surface.json`               | `cli-surface-check`                | [](/reference/cli/)                                      |
 | Swift and Kotlin | `capsule-sdk/bindings-surface.json`          | `gen-bindings --check` (Rust gate) | [](/reference/sdk/swift/), [](/reference/sdk/kotlin/)    |
 | Browser          | `capsule-wasm/wasm-surface.d.ts`             | `wasm-surface-check` (web gate)    | [](/reference/sdk/wasm/)                                 |
-| Sidecar schema   | `capsule-core/metadata-schema.json`          | `metadata-schema-check`            | [](/design/metadata/)                                    |
+| Sidecar schema   | `capsule-core/metadata-schema.json`          | `metadata-schema-check`            | [](/reference/metadata/)                                 |
 | Rust crates      | rustdoc, rendered from master, not committed | `doc-check-rust`                   | [rustdoc](/rustdoc/), mapped by [](/reference/sdk/rust/) |
 
 The binding dump is this repository's own format, because uniffi offers no stable description of a namespace. It

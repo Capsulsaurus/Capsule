@@ -467,15 +467,12 @@ BLOB_ROOT=${BLOB_ROOT:-./target/capsule-server-blobs} \
 cargo run -p capsule-server -- serve --memory --listen 127.0.0.1:3000
 """
 
-# The sidecar's shapes, described from the Rust types for design/metadata.md: the artifact, then
-# the page's generated tables. The artifact hashes its sources, so the docs build refuses to
-# publish one older than the code. Run after any change to a file it names.
+# The sidecar's shapes, described from the Rust types; the docs build renders them as
+# /reference/metadata/. The artifact hashes its sources, so that build refuses to publish one older
+# than the code. Run after any change to a file it names.
 [tasks.metadata-schema]
-description = "Regenerate the sidecar schema and the tables of design/metadata.md from the Rust types"
-run = [
-  "cargo run -q -p xtask -- metadata-schema",
-  "bun capsule-docs/scripts/write-metadata-schema.mjs",
-]
+description = "Regenerate the committed sidecar schema from the Rust types"
+run = "cargo run -q -p xtask -- metadata-schema"
 
 [tasks.metadata-schema-check]
 description = "Verify the committed sidecar schema matches the Rust types"

@@ -67,7 +67,12 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { slugify } from './lib/markdown.mjs';
-import { schemaFindings } from './lib/metadata-schema.mjs';
+import {
+    ARTIFACT as METADATA_SCHEMA,
+    readArtifact as readMetadataSchema,
+    renderSchema as renderMetadataSchema,
+    schemaFindings,
+} from './lib/metadata-schema.mjs';
 import {
     ARTIFACT_SOURCES,
     mtimes,
@@ -80,6 +85,7 @@ import {
     API_GROUPS,
     CLI_PAGES,
     groupForPath,
+    METADATA_PAGE,
     SDK_PAGES,
 } from './reference-groups.mjs';
 
@@ -109,6 +115,9 @@ const BINDINGS_SCHEMA = 1;
 
 /** Repo-relative path of the committed `capsule_wasm.d.ts` surface digest. */
 export const WASM_SURFACE = 'capsule-wasm/wasm-surface.d.ts';
+
+/** Repo-relative directory of the reference section, for a surface of one page. */
+const REFERENCE_OUT = 'capsule-docs/src/content/docs/reference';
 
 /** Repo-relative directory the generated CLI pages are written to. */
 const CLI_OUT = 'capsule-docs/src/content/docs/reference/cli';
@@ -2863,6 +2872,28 @@ function sdkHead(page, artifact, intro) {
 }
 
 /**
+ * The generated `/reference/metadata/` page.
+ *
+ * @param {Record<string, any>} artifact The parsed sidecar schema.
+ * @returns {string} Markdown, frontmatter included.
+ */
+export function renderMetadataPage(artifact) {
+    const head = [
+        '---',
+        `title: ${yamlString(METADATA_PAGE.label)}`,
+        `description: ${yamlString(METADATA_PAGE.description)}`,
+        ...generatedFrontmatter('Metadata schema', METADATA_SCHEMA),
+        '---',
+        '',
+        `<!-- Generated from ${METADATA_SCHEMA} by ${GENERATED_BY}. Do not edit. -->`,
+        '',
+        'Every field of the signed sidecar, from the Rust types that read and write it. The rules',
+        'the fields obey are [](/design/metadata/).',
+    ].join('\n');
+    return `${tidyBlankLines(`${head}\n\n${renderMetadataSchema(artifact)}`)}\n`;
+}
+
+/**
  * The generated `/reference/sdk/wasm/` page.
  *
  * @param {import('./reference-groups.mjs').SdkPage} page
@@ -2935,6 +2966,7 @@ export function generate(root, { stale = [] } = {}) {
     const buckets = bucketOperations(document);
     const bindings = readBindingsSurface(root);
     const wasm = readWasmSurface(root);
+    const metadata = readMetadataSchema(root);
 
     /** @type {Array<{ path: string, artifact: string, body: string }>} */
     const rendered = [
@@ -2953,6 +2985,11 @@ export function generate(root, { stale = [] } = {}) {
             artifact: OPENAPI_DOCUMENT,
             body: renderApiPage(group, buckets.get(group.slug) ?? [], document),
         })),
+        {
+            path: `${REFERENCE_OUT}/${METADATA_PAGE.slug}.md`,
+            artifact: METADATA_SCHEMA,
+            body: renderMetadataPage(metadata),
+        },
         ...SDK_PAGES.filter((page) => page.artifact !== null).map((page) => ({
             path: `${SDK_OUT}/${page.slug}.md`,
             artifact:

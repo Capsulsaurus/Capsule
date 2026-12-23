@@ -16,7 +16,7 @@ hooks {
     steps {
       ["format-rust"]   { glob = "**/*.rs"; fix = "mise run format-rust" }
       // After rustfmt, so the hashes are of the formatted sources.
-      ["metadata-schema"] { glob = List("capsule-core/src/**/*.rs", "xtask/src/metadata_schema.rs"); fix = "mise run metadata-schema"; stage = List("capsule-core/metadata-schema.json", "capsule-docs/src/content/docs/design/metadata.md"); depends = "format-rust" }
+      ["metadata-schema"] { glob = List("capsule-core/src/**/*.rs", "xtask/src/metadata_schema.rs"); fix = "mise run metadata-schema"; stage = List("capsule-core/metadata-schema.json"); depends = "format-rust" }
       ["format-web"]    { glob = "capsule-web/**/*.{ts,tsx,js,jsx,json,jsonc,css,md}"; fix = "mise run format-web" }
       ["format-docs"]   { glob = "capsule-docs/**/*.{ts,tsx,js,jsx,json,jsonc,css,astro,md,mdx}"; fix = "mise run format-docs" }
       ["format-kotlin"] { glob = "**/*.{kt,kts}"; fix = "mise run format-kotlin" }

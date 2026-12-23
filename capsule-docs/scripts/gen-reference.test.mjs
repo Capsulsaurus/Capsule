@@ -42,6 +42,7 @@ import {
     WASM_SURFACE,
 } from './gen-reference.mjs';
 import { headingAnchors } from './lib/markdown.mjs';
+import { ARTIFACT as METADATA_SCHEMA } from './lib/metadata-schema.mjs';
 import {
     API_GROUPS,
     groupForPath,
@@ -223,6 +224,11 @@ function writeSdk(bindings = MINIMAL_BINDINGS, wasm = MINIMAL_WASM) {
         `${JSON.stringify(bindings, null, 2)}\n`,
     );
     writeFileSync(join(root, WASM_SURFACE), wasm);
+    mkdirSync(join(root, 'capsule-core'), { recursive: true });
+    writeFileSync(
+        join(root, METADATA_SCHEMA),
+        readFileSync(resolve(import.meta.dirname, '../..', METADATA_SCHEMA)),
+    );
 }
 
 function writeOpenApi(document) {
@@ -2265,7 +2271,9 @@ describe('the committed artifacts', () => {
             OPENAPI_DOCUMENT,
             BINDINGS_SURFACE,
             WASM_SURFACE,
+            METADATA_SCHEMA,
         ]) {
+            mkdirSync(dirname(join(root, artifact)), { recursive: true });
             copyFileSync(join(repoRoot, artifact), join(root, artifact));
         }
 
@@ -2287,9 +2295,12 @@ describe('the committed artifacts', () => {
         expect(written).toContain(
             'capsule-docs/src/content/docs/reference/api/conventions.md',
         );
-        // The CLI page, the conventions page, one page per group, and the SDK pages.
+        expect(written).toContain(
+            'capsule-docs/src/content/docs/reference/metadata.md',
+        );
+        // The CLI, conventions and metadata pages, one page per group, and the SDK pages.
         expect(written).toHaveLength(
-            API_GROUPS.length + 2 + generatedSdk.length,
+            API_GROUPS.length + 3 + generatedSdk.length,
         );
     });
 

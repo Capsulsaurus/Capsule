@@ -132,7 +132,7 @@ E2. It fills the thumbnail rung when its long edge reaches the tier's, and the p
 
 ## LQIP
 
-The placeholder is a Chromahash with a `dominant_color` fallback, in the sealed metadata ([](/design/metadata/#lqip)). It arrives with sync, before any thumbnail, and the server never sees it.
+The placeholder is a Chromahash with a `dominant_color` fallback, in the sealed metadata ([](/reference/metadata/#lqip)). It arrives with sync, before any thumbnail, and the server never sees it.
 
 :::rules[Placeholder]{complete}
 

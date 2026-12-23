@@ -45,7 +45,7 @@ K2 (planned #1357). Unbuilt behaviour always carries its issue.
 - A standard or term links itself on first mention from `capsule-docs/src/lib/terms.mjs`, and a library from `library-links.mjs`. Add it there, never by hand on a page, unless it is an ordinary word.
 - `audit` is the maintainer's: an agent stamps a page only when the maintainer says they read it, and never sets one back to audited. A page split out of an audited one gets `split-from` and the commit it was audited at; other new text is `audit: none`.
 - `mise run check-docs-truth` proves names: links, routes, rules, embeds, `governs`. No check proves the prose is right.
-- The generated `/reference/` pages are build output of `capsule-docs/scripts/gen-reference.mjs`; edit the committed surface file or the hand-written overview. Everything between `schema:start` and `schema:end` in `design/metadata.md` comes from the Rust types: edit those and run `mise run metadata-schema`.
+- The generated `/reference/` pages are build output of `capsule-docs/scripts/gen-reference.mjs`; edit the committed surface file or the hand-written overview. `/reference/metadata/` comes from the sidecar's Rust types: edit those and run `mise run metadata-schema`.
 
 ### Agent rules
 

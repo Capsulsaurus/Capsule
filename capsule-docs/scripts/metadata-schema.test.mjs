@@ -11,11 +11,9 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
     ARTIFACT,
-    fillBlocks,
-    PAGE,
     readArtifact,
+    renderSchema,
     schemaFindings,
-    writeBlocks,
 } from './lib/metadata-schema.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -37,7 +35,7 @@ describe('the published metadata schema', () => {
     beforeEach(() => {
         root = mkdtempSync(join(tmpdir(), 'metadata-schema-'));
         const sources = Object.keys(readArtifact(ROOT).sources);
-        for (const file of [ARTIFACT, PAGE, 'Cargo.lock', ...sources]) {
+        for (const file of [ARTIFACT, 'Cargo.lock', ...sources]) {
             cpSync(join(ROOT, file), join(root, file));
         }
     });
@@ -71,13 +69,6 @@ describe('the published metadata schema', () => {
         expect(schemaFindings(root).join()).toContain('names no sources');
     });
 
-    it('refuses a hand-edited block, which rewriting repairs', () => {
-        edit(PAGE, (text) => text.replace('Width in pixels.', 'Width.'));
-        expect(schemaFindings(root).join()).toContain('differs from');
-        writeBlocks(root);
-        expect(schemaFindings(root)).toEqual([]);
-    });
-
     it('refuses an artifact format it was not written against', () => {
         editArtifact((artifact) => {
             artifact.schema = 99;
@@ -85,26 +76,18 @@ describe('the published metadata schema', () => {
         expect(schemaFindings(root).join()).toContain('schema 99');
     });
 
-    it('refuses a type no block shows, and a block with no type', () => {
+    it('refuses a type no section shows, and a section with no type', () => {
         const artifact = readArtifact(ROOT);
-        const page = readFileSync(join(ROOT, PAGE), 'utf8');
         const extra = { ...artifact.types[1], name: 'Unplaced' };
         expect(() =>
-            fillBlocks(page, {
-                ...artifact,
-                types: [...artifact.types, extra],
-            }),
+            renderSchema({ ...artifact, types: [...artifact.types, extra] }),
         ).toThrow('Unplaced');
-        expect(() =>
-            fillBlocks(
-                `${page}<!-- schema:start Nope -->\n<!-- schema:end -->`,
-                artifact,
-            ),
-        ).toThrow('Nope');
+        const types = artifact.types.filter(({ name }) => name !== 'Gps');
+        expect(() => renderSchema({ ...artifact, types })).toThrow('`Gps`');
     });
 
     it('shows every field of every type with its comment', () => {
-        const page = readFileSync(join(ROOT, PAGE), 'utf8');
+        const page = renderSchema(readArtifact(ROOT));
         for (const type of readArtifact(ROOT).types) {
             for (const { key, doc } of type.fields ?? []) {
                 expect(doc, `${type.name}.${key}`).not.toBe('');
@@ -113,8 +96,20 @@ describe('the published metadata schema', () => {
         }
     });
 
+    it('cites the rules a comment names by label', () => {
+        const page = renderSchema(readArtifact(ROOT));
+        expect(page).toContain(
+            '(:rule[design/metadata#A2], :rule[design/metadata#A3])',
+        );
+        expect(page).toContain(
+            '(:rule[design/metadata#K1] to :rule[design/metadata#K6])',
+        );
+        expect(page).not.toMatch(/\([A-Z]\d+[,–)]/);
+    });
+
     it('renders no Rust path as a link', () => {
-        const page = readFileSync(join(ROOT, PAGE), 'utf8');
-        expect(page).not.toMatch(/\]\((?:\w+::|crate::|super::)/);
+        expect(renderSchema(readArtifact(ROOT))).not.toMatch(
+            /\]\((?:\w+::|crate::|super::)/,
+        );
     });
 });

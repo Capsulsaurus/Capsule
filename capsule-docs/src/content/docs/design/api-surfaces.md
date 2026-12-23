@@ -62,23 +62,27 @@ K4. No album schema carries a plaintext title.
 
 ## Surfaces
 
-Each surface's operations are its generated reference page, and its design is the page that owns it.
+Generated from `capsule-docs/scripts/reference-groups.mjs`. The docs build fails on an operation that no surface claims.
 
-| Surface                           | Operations                     | Design                                                                                                |
-| --------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| Version and handshake             | [](/reference/api/version/)    | [](/design/versioning/)                                                                               |
-| Health probes                     | [](/reference/api/health/)     | [](/guides/self-hosting/#container-image)                                                             |
-| Server discovery                  | [](/reference/api/well-known/) | [](/design/authentication/)                                                                           |
-| Authentication, sessions, devices | [](/reference/api/auth/)       | [](/design/authentication/), [](/design/oidc/), [](/design/sessions/), [](/design/device-enrollment/) |
-| Resumable upload                  | [](/reference/api/upload/)     | [](/design/transfer/upload/)                                                                          |
-| Lifecycle writes, roster          | [](/reference/api/albums/)     | [](/design/authorization/#the-lifecycle-write-surface), [](/design/cryptography/mls/)                 |
-| Sync feed, blob fetch             | [](/reference/api/sync/)       | [](/design/sync/), [](/design/transfer/download/)                                                     |
-| Storage verification              | [](/reference/api/storage/)    | [](/design/transfer/durability/)                                                                      |
-| Share links                       | [](/reference/api/shares/)     | [](/design/share-links/)                                                                              |
-| Guest drops                       | [](/reference/api/drops/)      | [](/design/web-upload/)                                                                               |
-| Quota                             | [](/reference/api/quota/)      | [](/design/quota/)                                                                                    |
-| Moderation                        | [](/reference/api/moderation/) | [](/design/moderation/)                                                                               |
-| Federation                        | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation/pull/)                                                 |
+<!-- map:start -->
+
+| Operations                     | What it covers                                                                                          | Design                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [](/reference/api/version/)    | The protocol handshake every client performs before it does anything else.                              | [](/design/versioning/)                                                                               |
+| [](/reference/api/health/)     | The liveness and readiness probes an orchestrator asks, outside the versioned API.                      | [](/guides/self-hosting/#container-image)                                                             |
+| [](/reference/api/well-known/) | What a server publishes about itself: attestation keys, capabilities, deprecations, and revoked tokens. | [](/design/authentication/)                                                                           |
+| [](/reference/api/auth/)       | Registration, sign-in, the second factor, session and device management, and key escrow.                | [](/design/authentication/), [](/design/oidc/), [](/design/sessions/), [](/design/device-enrollment/) |
+| [](/reference/api/upload/)     | The resumable, encrypted upload protocol: open a session, drive it, and read its receipt.               | [](/design/transfer/upload/)                                                                          |
+| [](/reference/api/albums/)     | Album creation, the lifecycle write surface, and the membership upgrade handshake.                      | [](/design/authorization/#the-lifecycle-write-surface), [](/design/cryptography/mls/)                 |
+| [](/reference/api/sync/)       | The change feed a client drains after a cursor, and the range-capable blob endpoint it fetches from.    | [](/design/sync/), [](/design/transfer/download/)                                                     |
+| [](/reference/api/storage/)    | Proving the server still holds what it said it held, and the receipts that attest to it.                | [](/design/transfer/durability/)                                                                      |
+| [](/reference/api/shares/)     | Issuing and revoking a share link, and the unauthenticated surface that serves one.                     | [](/design/share-links/)                                                                              |
+| [](/reference/api/drops/)      | Guest upload links, the unauthenticated drop surface, and the owner-side inbox and adoption.            | [](/design/web-upload/)                                                                               |
+| [](/reference/api/quota/)      | What the account has used, and what it is allowed.                                                      | [](/design/quota/)                                                                                    |
+| [](/reference/api/moderation/) | The account's own moderation record — every action taken against it, in order.                          | [](/design/moderation/)                                                                               |
+| [](/reference/api/federation/) | Server-to-server: refreshing a capability a peer holds, and receiving a moderation report from one.     | [](/design/federation/), [](/design/federation/pull/)                                                 |
+
+<!-- map:end -->
 
 ## Validation
 

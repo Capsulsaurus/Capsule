@@ -1,13 +1,10 @@
 /**
- * The generated schema blocks of `design/metadata.md`.
+ * The generated `/reference/metadata/` page.
  *
- * `capsule-core/metadata-schema.json` describes the sidecar's Rust types; this module renders it
- * between the page's `<!-- schema:start … -->` and `<!-- schema:end -->` markers, and refuses to
- * let either copy fall behind:
- *
- * - the artifact names every file it was generated from with its SHA-256, so a description older
- *   than the code is detectable with no Rust toolchain;
- * - a block must equal its rendering, and every type must be in exactly one block.
+ * `capsule-core/metadata-schema.json` describes the sidecar's Rust types, and this module renders
+ * it. The artifact names every file it was generated from with its SHA-256, so a description
+ * older than the code is detectable with no Rust toolchain, and every type is in exactly one
+ * section.
  *
  * Both hold on every docs build (`gen-reference.mjs`), Cloudflare's included, and in
  * `docs-truth`. Unlike the freshness warning in `staleness.mjs`, neither is ever skipped: a push
@@ -15,23 +12,84 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { slugify } from './markdown.mjs';
 
 /** Repo-relative path of the committed artifact. */
 export const ARTIFACT = 'capsule-core/metadata-schema.json';
 
-/** Repo-relative path of the page the blocks are in. */
-export const PAGE = 'capsule-docs/src/content/docs/design/metadata.md';
+/** The page whose rules the types' comments name by label. */
+const RULES_PAGE = 'design/metadata';
+
+/**
+ * The page's sections, in reading order, and the types each shows. A type in none, or in two,
+ * fails the build.
+ *
+ * @type {{ title: string, intro?: string, types: string[] }[]}
+ */
+export const SECTIONS = [
+    {
+        title: 'Sidecar',
+        intro: 'The document itself. A key is written always, once its register is first written, or only when it has a value.',
+        types: ['SidecarV1'],
+    },
+    {
+        title: 'Value Types',
+        types: [
+            'Dimensions',
+            'Lqip',
+            'CameraId',
+            'StackMembership',
+            'Region',
+            'RegionShape',
+            'Gps',
+            'GpsCapture',
+            'Altitude',
+            'GpsAccuracy',
+            'Bearing',
+            'HybridSignature',
+            'Sensitivity',
+        ],
+    },
+    {
+        title: 'CRDT Types',
+        intro: 'The shape of each merged value on the wire, over its value type `T`. How each merges is [](/design/metadata/#collaborative-metadata).',
+        types: ['Lww', 'Stamped', 'OrSet', 'AddId', 'AiTag'],
+    },
+    {
+        title: 'Capture and Video Facts',
+        types: ['CaptureSettings', 'VideoInfo'],
+    },
+    { title: 'Edits', types: ['EditRecipe', 'CropRect'] },
+    {
+        title: 'Closed Value Sets',
+        intro: 'Adding a value needs a new protocol version ([](/design/metadata/#closed-enum-value-sets)).',
+        types: [
+            'content_type',
+            'CullFlag',
+            'StackType',
+            'StackRole',
+            'GpsSource',
+            'GpsDatum',
+            'HeightReference',
+            'AccuracyKind',
+            'NorthReference',
+            'DatumAmbiguity',
+            'MediaSubtype',
+        ],
+    },
+    {
+        title: 'Library Settings',
+        intro: 'The document for settings that belong to the owner and to no asset ([](/design/metadata/settings/)).',
+        types: ['LibrarySettingsV1'],
+    },
+];
 
 /** Artifact format version this renderer understands. */
 const FORMAT = 1;
 
 const FIX = 'run `mise run metadata-schema` and commit the result';
-
-const BLOCK =
-    /(<!-- schema:start ([^>]+?) -->\n)([\s\S]*?)(<!-- schema:end -->)/g;
 
 const PRESENCE = {
     required: 'always',
@@ -85,12 +143,22 @@ export function staleSources(root, artifact) {
     return findings;
 }
 
+/** `(K3)`, `(A2, A3)` or `(K1–K6)`: rules of the design page. */
+const LABELS = /\(([A-Z]\d+)((?:, [A-Z]\d+)*|–[A-Z]\d+)(?=\))/g;
+
 /** Rust-only links (`[`X`](Self::x)`, `[`X`]`) become their text; a site link takes its target's title. */
 function prose(doc) {
     return doc
         .replace(/\[([^\]]+)\]\((?!\/|#|https:)[^)]*\)/g, '$1')
         .replace(/\[[^\]]+\]\((\/[^)]*)\)/g, '[]($1)')
         .replace(/\[(`[^`\]]+`)\](?!\()/g, '$1')
+        .replace(LABELS, (_, first, rest) =>
+            [first, ...rest.split(/, |–/).filter(Boolean)].reduce(
+                (text, label, index) =>
+                    `${text}${index ? (rest.startsWith('–') ? ' to ' : ', ') : ''}:rule[${RULES_PAGE}#${label}]`,
+                '(',
+            ),
+        )
         .replace(/\|/g, '\\|');
 }
 
@@ -113,7 +181,7 @@ function typeCell(type, names) {
     const external = /\[(\w+)\]\(([^)]+)\)/.exec(type);
     if (external) {
         const text = type.replace(external[0], external[1]);
-        return `\`${text}\` ([](${external[2].replace('/design/metadata/', '')}))`;
+        return `\`${text}\` ([](${external[2]}))`;
     }
     const words = type.match(/[A-Za-z]\w*/g) ?? [];
     const target = [...words].reverse().find((word) => names.has(word));
@@ -150,7 +218,7 @@ function renderSidecar(type, names) {
 }
 
 function renderType(type, names) {
-    const parts = [`#### ${baseName(type.name)}`];
+    const parts = [`### ${baseName(type.name)}`];
     const planned = type.status === 'planned' ? '**Planned.** ' : '';
     parts.push(`${planned}${prose(type.doc)}`);
     if (type.kind === 'record') {
@@ -198,38 +266,32 @@ function renderContentTypes(groups) {
 }
 
 /**
- * The page with every block rendered.
+ * The page's Markdown below its frontmatter.
  *
- * @param {string} page
  * @param {Record<string, any>} artifact
  * @returns {string}
  */
-export function fillBlocks(page, artifact) {
+export function renderSchema(artifact) {
     const names = new Set(artifact.types.map(({ name }) => baseName(name)));
     const unplaced = new Set([...names, 'content_type']);
-    const filled = page.replace(BLOCK, (_, start, list, _body, end) => {
-        const parts = list.split(/,\s*/).map((name) => {
-            if (!unplaced.delete(name)) {
-                fail(`no type \`${name}\`, or it is in two blocks of ${PAGE}`);
-            }
-            if (name === 'content_type') {
-                return renderContentTypes(artifact.content_types);
-            }
-            const type = artifact.types.find((t) => baseName(t.name) === name);
-            return name === 'SidecarV1'
-                ? renderSidecar(type, names)
-                : renderType(type, names);
-        });
-        return `${start}\n${parts.join('\n\n')}\n\n${end}`;
-    });
-    if (unplaced.size > 0) {
-        fail(`no block of ${PAGE} shows ${[...unplaced].join(', ')}`);
-    }
-    return filled;
+    const show = (name) => {
+        if (!unplaced.delete(name))
+            fail(`no type \`${name}\`, or it is in two sections`);
+        if (name === 'content_type')
+            return renderContentTypes(artifact.content_types);
+        const type = artifact.types.find((t) => baseName(t.name) === name);
+        return name === 'SidecarV1'
+            ? renderSidecar(type, names)
+            : renderType(type, names);
+    };
+    const sections = SECTIONS.map(({ title, intro, types }) =>
+        [`## ${title}`, ...(intro ? [intro] : []), ...types.map(show)].join(
+            '\n\n',
+        ),
+    );
+    if (unplaced.size > 0) fail(`no section shows ${[...unplaced].join(', ')}`);
+    return `${sections.join('\n\n')}\n`;
 }
-
-/** Table padding is the formatter's; everything else must match. */
-const cells = (text) => text.replace(/ *\| */g, '|').replace(/-{3,}/g, '---');
 
 /**
  * Every reason the published schema would not be the code's; empty when it is.
@@ -240,22 +302,9 @@ const cells = (text) => text.replace(/ *\| */g, '|').replace(/-{3,}/g, '---');
 export function schemaFindings(root) {
     try {
         const artifact = readArtifact(root);
-        const findings = staleSources(root, artifact);
-        const page = readFileSync(join(root, PAGE), 'utf8');
-        if (cells(fillBlocks(page, artifact)) !== cells(page)) {
-            findings.push(
-                `a schema block of ${PAGE} differs from ${ARTIFACT}; ${FIX}`,
-            );
-        }
-        return findings;
+        renderSchema(artifact);
+        return staleSources(root, artifact);
     } catch (error) {
         return [String(error.message)];
     }
-}
-
-/** Rewrite the page's blocks from the artifact. @param {string} root */
-export function writeBlocks(root) {
-    const path = join(root, PAGE);
-    const page = readFileSync(path, 'utf8');
-    writeFileSync(path, fillBlocks(page, readArtifact(root)));
 }

@@ -31,9 +31,10 @@ Three limits are open today. Unknown keys nested inside a known value do not sur
 (:rule[design/threat-model/risks#R12]). And no reader compares a sidecar's chain link with the manifest that seals it
 (:rule[P3]).
 
-This page owns the rules. The shapes are the Rust types: every table between `schema` markers is generated from them and
-from their doc comments, so a shape is edited there and regenerated with `mise run metadata-schema`. A label in
-parentheses inside those tables names a rule of this page. Other pages name fields and never declare them again.
+The code is the source of truth for every shape. The sidecar's fields are Rust types, and
+[](/reference/metadata/) is generated from those types and their doc comments, so a field is changed there and never on
+a page. This page owns what no type can say: the rules the fields obey. Other pages name fields and never declare them
+again.
 
 ```mermaid title="From a file to a sealed, signed sidecar"
 flowchart LR
@@ -47,91 +48,7 @@ flowchart LR
 
 ## Sidecar Schema v1
 
-<!-- schema:start SidecarV1 -->
-
-**Schema**
-
-| Field | Type  | Written | Description                                                                              |
-| ----- | ----- | ------- | ---------------------------------------------------------------------------------------- |
-| `0`   | `u16` | always  | `sidecar_schema`: integer **key 0**, readable before parsing the rest (V1). Currently 1. |
-
-**Identity and import**
-
-| Field                    | Type                           | Written      | Description                                                                      |
-| ------------------------ | ------------------------------ | ------------ | -------------------------------------------------------------------------------- |
-| `crypto_suite_id`        | `u16`                          | always       | The asset's cryptographic suite; matches its manifest.                           |
-| `uuid`                   | `UUIDv7`                       | always       | Asset id, minted once at import.                                                 |
-| `hash`                   | `bytes[32]`                    | always       | Canonical plaintext digest; algorithm and length are fixed by `crypto_suite_id`. |
-| `capture_timestamp`      | `RFC3339`                      | always       | Capture time **as imported** (A1). A user's correction never overwrites it.      |
-| `capture_timestamp_user` | `Lww<RFC3339>` ([](#lww))      | once written | The user's capture-time correction (A2). Absent until first written.             |
-| `import_timestamp`       | `RFC3339`                      | always       | Import time.                                                                     |
-| `content_type`           | `String`                       | always       | Canonical media type, from a closed set (E1, E2).                                |
-| `dimensions`             | `Dimensions` ([](#dimensions)) | optional     | Pixel dimensions. Absent when unknown.                                           |
-
-**Display placeholder**
-
-| Field  | Type               | Written  | Description                                         |
-| ------ | ------------------ | -------- | --------------------------------------------------- |
-| `lqip` | `Lqip` ([](#lqip)) | optional | Display placeholder ([](/design/thumbnails/#lqip)). |
-
-**Collaborative metadata**
-
-| Field       | Type                         | Written | Description                                                                                 |
-| ----------- | ---------------------------- | ------- | ------------------------------------------------------------------------------------------- |
-| `tags_user` | `OrSet<String>` ([](#orset)) | always  | User tags: the asset's labels (S1).                                                         |
-| `tags_ai`   | `OrSet<AiTag>` ([](#aitag))  | always  | AI tags, a separate set that can never overwrite a user tag (W1).                           |
-| `caption`   | `Lww<String>` ([](#lww))     | always  | Caption, at most 4096 bytes. Displaced values stay in the register's `superseded` log (L6). |
-| `rating`    | `Lww<u8>` ([](#lww))         | always  | Rating.                                                                                     |
-
-**Organization**
-
-| Field              | Type                                                  | Written      | Description                                                                                                                                             |
-| ------------------ | ----------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `stack_membership` | `Lww<Option<StackMembership>>` ([](#stackmembership)) | once written | Stack this asset belongs to; leaving is a stamped `None` (L5). Absent until first written.                                                              |
-| `regions`          | `Map<UUIDv7, Lww<Option<Region>>>` ([](#region))      | once written | Labelled image regions by region id. Deleting one is a stamped `None`, and is final. Merged as a semilattice, not as plain LWW (F1). Absent when empty. |
-| `cull`             | `Lww<CullFlag>` ([](#cullflag))                       | once written | Culling flag. Absent means never flagged (`neutral`).                                                                                                   |
-| `hidden`           | `Lww<bool>` ([](#lww))                                | once written | Whether the asset is hidden from default views. Absent means visible.                                                                                   |
-
-**Identifiers**
-
-| Field        | Type                       | Written  | Description                                                                  |
-| ------------ | -------------------------- | -------- | ---------------------------------------------------------------------------- |
-| `camera_id`  | `CameraId` ([](#cameraid)) | optional | Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export. |
-| `device_id`  | `UUIDv4`                   | always   | Importing device. Nil on export.                                             |
-| `session_id` | `UUIDv7`                   | always   | Authenticated import session. Nil on export.                                 |
-
-**Geolocation**
-
-| Field         | Type                           | Written      | Description                                                                                                                                                                              |
-| ------------- | ------------------------------ | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gps`         | `Gps` ([](#gps))               | optional     | Location **as imported** (A1). A user's edit never overwrites it. Coarsened on export.                                                                                                   |
-| `gps_capture` | `GpsCapture` ([](#gpscapture)) | optional     | What the original recorded about the `gps` fix beyond its position (A7). Absent when it recorded nothing. Stripped on export.                                                            |
-| `gps_user`    | `Lww<Option<Gps>>` ([](#gps))  | once written | The user's location edit, always `manual`. A stamped `None` means "no location" and hides the imported fix without erasing it (A2, A3). Absent until first written. Coarsened on export. |
-
-**Provenance**
-
-| Field                   | Type        | Written  | Description                                                                           |
-| ----------------------- | ----------- | -------- | ------------------------------------------------------------------------------------- |
-| `provenance_chain_hash` | `bytes[32]` | optional | The **prior** provenance chain head (P1, P2). Absent exactly on the initial `create`. |
-
-**Signature**
-
-| Field       | Type                                     | Written  | Description                                                                                |
-| ----------- | ---------------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `signature` | `HybridSignature` ([](#hybridsignature)) | optional | Covers every other byte, unknown keys included (V3). Absent only on an unsigned copy (X4). |
-
-**Planned**: not implemented. Today a reader keeps each of these keys verbatim as an unknown key.
-
-| Field               | Type                                          | Written      | Description                                                                                                 |
-| ------------------- | --------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------------------- |
-| `media_subtype`     | `MediaSubtype` ([](#mediasubtype))            | optional     | The kind of capture, as imported (E3). Absent for an ordinary capture.                                      |
-| `original_filename` | `String`                                      | optional     | The name the original had when it entered the library (N1–N5). Absent when unknown.                         |
-| `capture_settings`  | `CaptureSettings` ([](#capturesettings))      | optional     | The lens and the exposure (K1–K6). Absent when the original records none.                                   |
-| `video`             | `VideoInfo` ([](#videoinfo))                  | optional     | What a video's container says about its main video track (I1–I4).                                           |
-| `edits`             | `Lww<Option<EditRecipe>>` ([](#editrecipe))   | once written | The recipe a client applies when it renders (R1–R5). Reset is a stamped `None`. Absent until first written. |
-| `sensitivity_ai`    | `Lww<Option<Sensitivity>>` ([](#sensitivity)) | once written | The sensitive-content flag (S3). Written by the AI only; a user can dismiss it. Absent until first written. |
-
-<!-- schema:end -->
+Every field is in [](/reference/metadata/#sidecar).
 
 :::rules[Schema]{complete}
 
@@ -150,192 +67,13 @@ it. A user can only dismiss it, writing `flagged: false` under the same model id
 
 ### Value Types
 
-<!-- schema:start Dimensions, Lqip, CameraId, StackMembership, Region, RegionShape, Gps, GpsCapture, Altitude, GpsAccuracy, Bearing, HybridSignature, Sensitivity -->
-
-#### Dimensions
-
-Pixel dimensions.
-
-| Field    | Type  | Written | Description       |
-| -------- | ----- | ------- | ----------------- |
-| `width`  | `u32` | always  | Width in pixels.  |
-| `height` | `u32` | always  | Height in pixels. |
-
-#### Lqip
-
-Low-quality image placeholder, computed from the image.
-
-| Field            | Type      | Written | Description           |
-| ---------------- | --------- | ------- | --------------------- |
-| `chromahash`     | `bytes`   | always  | Chromahash bytes.     |
-| `format_version` | `u16`     | always  | LQIP format version.  |
-| `dominant_color` | `[u8; 3]` | always  | Dominant color (RGB). |
-
-#### CameraId
-
-The camera body.
-
-| Field    | Type     | Written | Description                                                     |
-| -------- | -------- | ------- | --------------------------------------------------------------- |
-| `model`  | `String` | always  | Camera model.                                                   |
-| `serial` | `String` | always  | Per-device serial number, empty when the original records none. |
-
-#### StackMembership
-
-Stack grouping for this asset. Metadata only; it never touches asset bytes.
-
-| Field          | Type                         | Written | Description                                                |
-| -------------- | ---------------------------- | ------- | ---------------------------------------------------------- |
-| `stack_id`     | `UUIDv7`                     | always  | The stack id.                                              |
-| `stack_type`   | `StackType` ([](#stacktype)) | always  | What the stack groups.                                     |
-| `role`         | `StackRole` ([](#stackrole)) | always  | This asset's role in the stack.                            |
-| `member_index` | `Option<u32>`                | always  | Ordering within the stack (burst sequence, chapter index). |
-
-#### Region
-
-One labelled region of an image.
-
-| Field    | Type                             | Written | Description          |
-| -------- | -------------------------------- | ------- | -------------------- |
-| `shape`  | `RegionShape` ([](#regionshape)) | always  | The outline.         |
-| `labels` | `OrSet<String>` ([](#orset))     | always  | The region's labels. |
-
-#### RegionShape
-
-A region's outline, in coordinates normalized to `[0, 1]` over the display orientation.
-
-One of, under its name as the only key:
-
-| Key      | Fields                                 | Description                                                                                                                                                                                                                   |
-| -------- | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `circle` | `cx: f32`, `cy: f32`, `r: f32`         | A circle centred at `(cx, cy)` (fractions of width / height) with radius `r`, a fraction of the image's shorter side, `min(width, height)`, so it is round on any aspect ratio and `r = 0.5` centred is the inscribed circle. |
-| `rect`   | `h: f32`, `w: f32`, `x: f32`, `y: f32` | A rectangle with top-left `(x, y)`, width `w` and height `h`.                                                                                                                                                                 |
-
-#### Gps
-
-A position, stored **verbatim in the datum the source supplied**, never converted at rest (E5).
-
-| Field    | Type                         | Written  | Description                                                      |
-| -------- | ---------------------------- | -------- | ---------------------------------------------------------------- |
-| `lat`    | `f64`                        | always   | Latitude, in `datum`.                                            |
-| `lon`    | `f64`                        | always   | Longitude, in `datum`.                                           |
-| `source` | `GpsSource` ([](#gpssource)) | always   | Provenance of the fix.                                           |
-| `datum`  | `GpsDatum` ([](#gpsdatum))   | optional | The datum `lat` and `lon` are in. Absent means `wgs84` (E5, E6). |
-
-#### GpsCapture
-
-What the original recorded about its GPS fix beyond the position (A7).
-
-| Field             | Type                                   | Written  | Description                                                                                                        |
-| ----------------- | -------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------ |
-| `alt`             | `Altitude` ([](#altitude))             | optional | Altitude of the fix.                                                                                               |
-| `accuracy`        | `GpsAccuracy` ([](#gpsaccuracy))       | optional | Horizontal accuracy of the fix.                                                                                    |
-| `gps_time`        | `RFC3339`                              | optional | The GPS receiver's own UTC time of the fix. Independent of the camera clock, which `capture_timestamp` comes from. |
-| `direction`       | `Bearing` ([](#bearing))               | optional | The direction the camera faced.                                                                                    |
-| `datum_ambiguity` | `DatumAmbiguity` ([](#datumambiguity)) | optional | Why the stored datum may be wrong, so a client can mark the pin approximate (J6).                                  |
-
-#### Altitude
-
-An altitude in metres, with the surface it is measured from.
-
-| Field       | Type                                     | Written | Description                                                        |
-| ----------- | ---------------------------------------- | ------- | ------------------------------------------------------------------ |
-| `m`         | `f64`                                    | always  | Metres above (positive) or below (negative) the reference surface. |
-| `reference` | `HeightReference` ([](#heightreference)) | always  | The surface `m` is measured from.                                  |
-
-#### GpsAccuracy
-
-A horizontal accuracy in metres, with what the number means.
-
-| Field  | Type                               | Written | Description                       |
-| ------ | ---------------------------------- | ------- | --------------------------------- |
-| `m`    | `f64`                              | always  | The horizontal radius, in metres. |
-| `kind` | `AccuracyKind` ([](#accuracykind)) | always  | The statistical meaning of `m`.   |
-
-#### Bearing
-
-A direction in degrees clockwise from north, `[0, 360)`.
-
-| Field       | Type                                   | Written  | Description                                                             |
-| ----------- | -------------------------------------- | -------- | ----------------------------------------------------------------------- |
-| `deg`       | `f64`                                  | always   | Degrees clockwise from north.                                           |
-| `reference` | `NorthReference` ([](#northreference)) | optional | Which north `deg` is measured from; absent when the source did not say. |
-
-#### HybridSignature
-
-A hybrid signature over the canonical map without its `signature` key.
-
-| Field | Type    | Written | Description                                                        |
-| ----- | ------- | ------- | ------------------------------------------------------------------ |
-| `ed`  | `bytes` | always  | The classical half: Ed25519 (64 bytes), or DER-encoded ECDSA-P256. |
-| `ml`  | `bytes` | always  | The ML-DSA-65 half.                                                |
-
-#### Sensitivity
-
-**Planned.** The sensitive-content flag ([](/design/ai/#sensitive-content)).
-
-| Field           | Type     | Written | Description                                                               |
-| --------------- | -------- | ------- | ------------------------------------------------------------------------- |
-| `flagged`       | `bool`   | always  | Whether the model flagged the asset, or `false` once a user dismissed it. |
-| `model_id`      | `String` | always  | The model that flagged it.                                                |
-| `model_version` | `String` | always  | The model's version.                                                      |
-
-<!-- schema:end -->
+The compound values, such as a location or a labelled region, are in [](/reference/metadata/#value-types).
 
 ### CRDT Types
 
 The shape of each merged value on the wire, over its value type `T`. [](#collaborative-metadata) says how each merges.
 
-<!-- schema:start Lww, Stamped, OrSet, AddId, AiTag -->
-
-#### Lww
-
-An LWW register that also retains displaced values, newest-superseded first.
-
-| Field        | Type                                | Written | Description                                      |
-| ------------ | ----------------------------------- | ------- | ------------------------------------------------ |
-| `current`    | `Option<Stamped<T>>` ([](#stamped)) | always  | The current authoritative value, if any.         |
-| `superseded` | `Vec<Stamped<T>>` ([](#stamped))    | always  | Displaced values, most recent first, at most 16. |
-
-#### Stamped
-
-A timestamped, device-attributed value.
-
-| Field   | Type      | Written | Description                                     |
-| ------- | --------- | ------- | ----------------------------------------------- |
-| `value` | `T`       | always  | The value.                                      |
-| `ts`    | `RFC3339` | always  | When the writer says it wrote. Audit-only (L4). |
-| `by`    | `UUIDv4`  | always  | The writing device. Audit-only (L4).            |
-
-#### OrSet
-
-An observed-remove set of `T`.
-
-| Field     | Type                         | Written | Description                       |
-| --------- | ---------------------------- | ------- | --------------------------------- |
-| `adds`    | `Map<AddId, T>` ([](#addid)) | always  | Observed adds: add id to element. |
-| `removes` | `Vec<AddId>` ([](#addid))    | always  | Tombstoned add ids.               |
-
-#### AddId
-
-A per-device, per-(asset, OR-set) monotonic add identifier.
-
-| Field     | Type     | Written | Description                                              |
-| --------- | -------- | ------- | -------------------------------------------------------- |
-| `device`  | `UUIDv4` | always  | The issuing device.                                      |
-| `counter` | `u64`    | always  | Monotonic counter, unique per `(device, asset, OR-set)`. |
-
-#### AiTag
-
-An AI-suggested tag (kept in a structurally separate OR-set from user tags).
-
-| Field           | Type     | Written | Description                 |
-| --------------- | -------- | ------- | --------------------------- |
-| `tag`           | `String` | always  | The tag text.               |
-| `model_id`      | `String` | always  | The model that produced it. |
-| `model_version` | `String` | always  | The model version.          |
-
-<!-- schema:end -->
+Their fields are in [](/reference/metadata/#crdt-types).
 
 ### Original File Name
 
@@ -369,26 +107,7 @@ plaintext export for oneself keeps it, because its file names come from it.
 
 `capture_settings` records the lens and the exposure; `camera_id` records the body. Import does not fill either yet.
 
-<!-- schema:start CaptureSettings -->
-
-#### CaptureSettings
-
-**Planned.** The lens and the exposure, from the original's EXIF. Every rational is kept as stored (K3) and every string cleaned and bounded (K4).
-
-| Field               | Type       | Written  | Description                                                  |
-| ------------------- | ---------- | -------- | ------------------------------------------------------------ |
-| `camera_make`       | `String`   | optional | EXIF `Make`.                                                 |
-| `lens_make`         | `String`   | optional | EXIF `LensMake`.                                             |
-| `lens_model`        | `String`   | optional | EXIF `LensModel`.                                            |
-| `focal_length`      | `[u32; 2]` | optional | EXIF `FocalLength`: millimetres, the rational as stored.     |
-| `focal_length_35mm` | `u32`      | optional | EXIF `FocalLengthIn35mmFilm`.                                |
-| `f_number`          | `[u32; 2]` | optional | EXIF `FNumber`: the rational as stored.                      |
-| `exposure_time`     | `[u32; 2]` | optional | EXIF `ExposureTime`: seconds, the rational as stored.        |
-| `iso`               | `u32`      | optional | EXIF `PhotographicSensitivity`.                              |
-| `exposure_bias`     | `[i32; 2]` | optional | EXIF `ExposureBiasValue`: EV, the signed rational as stored. |
-| `flash_fired`       | `bool`     | optional | EXIF `Flash`, bit 0.                                         |
-
-<!-- schema:end -->
+Its fields: [](/reference/metadata/#capturesettings).
 
 :::rules[Capture settings]{complete planned="#1447"}
 
@@ -415,19 +134,7 @@ K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `cam
 
 `video` records what a container says about its main video track, for the info page.
 
-<!-- schema:start VideoInfo -->
-
-#### VideoInfo
-
-**Planned.** What a video's container says about its main video track.
-
-| Field         | Type       | Written  | Description                                                                                          |
-| ------------- | ---------- | -------- | ---------------------------------------------------------------------------------------------------- |
-| `codec`       | `String`   | optional | The container's codec identifier: an ISO BMFF sample entry (`hvc1`) or a Matroska CodecID (`V_VP9`). |
-| `frame_rate`  | `[u32; 2]` | optional | Frames per second, the rational as the container records it (30000/1001).                            |
-| `duration_ms` | `u64`      | optional | The presentation duration in milliseconds, rounded down.                                             |
-
-<!-- schema:end -->
+Its fields: [](/reference/metadata/#videoinfo).
 
 :::rules[Video info]{complete planned="#1447"}
 
@@ -498,31 +205,7 @@ values back.
 
 `edits` holds a recipe the client applies when it renders.
 
-<!-- schema:start EditRecipe, CropRect -->
-
-#### EditRecipe
-
-**Planned.** A recipe the client applies when it renders. Unknown keys are preserved.
-
-| Field                  | Type                       | Written  | Description                                                                    |
-| ---------------------- | -------------------------- | -------- | ------------------------------------------------------------------------------ |
-| `recipe_version`       | `u16`                      | always   | **Field 0.** Currently 1.                                                      |
-| `crop`                 | `CropRect` ([](#croprect)) | optional | The crop, in `[0, 1]` of the original's display-oriented frame.                |
-| `rotate_quarter_turns` | `u8`                       | always   | Clockwise quarter turns, 0 to 3, applied after the original's own orientation. |
-| `mirror`               | `bool`                     | always   | Mirrored horizontally, applied last.                                           |
-
-#### CropRect
-
-**Planned.** A rectangle in normalized coordinates.
-
-| Field | Type  | Written | Description |
-| ----- | ----- | ------- | ----------- |
-| `x`   | `f32` | always  | Left edge.  |
-| `y`   | `f32` | always  | Top edge.   |
-| `w`   | `f32` | always  | Width.      |
-| `h`   | `f32` | always  | Height.     |
-
-<!-- schema:end -->
+Its fields: [](/reference/metadata/#editrecipe).
 
 :::rules[Edit recipe]{complete planned="#1291"}
 
@@ -559,120 +242,7 @@ V4. An album's pinned protocol version constrains which sidecar schemas may be w
 
 ### Closed Enum Value Sets
 
-<!-- schema:start content_type, CullFlag, StackType, StackRole, GpsSource, GpsDatum, HeightReference, AccuracyKind, NorthReference, DatumAmbiguity, MediaSubtype -->
-
-| `content_type` | Values                                                                                                                                          |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| images         | `image/jpeg`, `image/png`, `image/webp`, `image/gif`, `image/tiff`, `image/heic`, `image/avif`, `image/jxl`, `image/x-portable-anymap`          |
-| RAW            | `image/x-adobe-dng`, `image/x-sony-arw`, `image/x-canon-cr2`, `image/x-canon-cr3`, `image/x-canon-crw`, `image/x-nikon-nef`, `image/x-fuji-raf` |
-| video          | `video/mp4`, `video/quicktime`, `video/x-matroska`, `video/webm`                                                                                |
-
-#### CullFlag
-
-Trinary culling flag ([](/design/organization/#culling)).
-
-| Value     | Meaning                                                          |
-| --------- | ---------------------------------------------------------------- |
-| `pick`    | Marked as a keeper.                                              |
-| `neutral` | Not yet culled either way (default).                             |
-| `reject`  | Marked for rejection (filtered out, candidate for batch delete). |
-
-#### StackType
-
-What a stack groups ([](/design/organization/#stack-types)).
-
-| Value             | Meaning                                        |
-| ----------------- | ---------------------------------------------- |
-| `raw_jpeg`        | A RAW file and the JPEG shot with it.          |
-| `burst`           | A burst of frames.                             |
-| `live_photo`      | A still and its motion clip.                   |
-| `portrait`        | A portrait and its depth or source frames.     |
-| `smart_selection` | A set grouped by smart selection.              |
-| `hdr_bracket`     | An exposure bracket.                           |
-| `focus_stack`     | A focus bracket.                               |
-| `pixel_shift`     | A pixel-shift sequence.                        |
-| `panorama`        | The frames of a panorama.                      |
-| `proxy`           | An original and its proxy.                     |
-| `chaptered`       | A recording split into chapters.               |
-| `dual_audio`      | A recording and its separately recorded audio. |
-| `custom`          | A grouping the user made.                      |
-
-#### StackRole
-
-Role of an asset within a stack.
-
-| Value     | Meaning                                    |
-| --------- | ------------------------------------------ |
-| `primary` | The stack's representative ("best photo"). |
-| `member`  | An ordinary member.                        |
-| `proxy`   | A proxy/optimized variant.                 |
-
-#### GpsSource
-
-The source of a GPS fix.
-
-| Value     | Meaning                                                                   |
-| --------- | ------------------------------------------------------------------------- |
-| `exif`    | From the file's EXIF.                                                     |
-| `manual`  | User-entered.                                                             |
-| `derived` | Computed from other evidence, such as a GPS track or a nearby asset (E4). |
-
-#### GpsDatum
-
-The coordinate datum a stored GPS fix is expressed in.
-
-| Value   | Meaning                                                                                                                                                         |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wgs84` | The near-universal camera datum, and the wire-absent default.                                                                                                   |
-| `gcj02` | China's legally mandated obfuscated datum — user-entered coordinates from Chinese maps arrive in it. Also the target datum a BD-09 input is folded to on entry. |
-
-#### HeightReference
-
-The surface an altitude is measured from.
-
-| Value       | Meaning                                                                          |
-| ----------- | -------------------------------------------------------------------------------- |
-| `msl`       | Mean sea level (orthometric): EXIF `GPSAltitudeRef` 0 and 1.                     |
-| `ellipsoid` | The reference ellipsoid (ellipsoidal height): Exif 3.0 `GPSAltitudeRef` 2 and 3. |
-
-#### AccuracyKind
-
-The statistical meaning of a horizontal accuracy.
-
-| Value         | Meaning                                                                    |
-| ------------- | -------------------------------------------------------------------------- |
-| `bound`       | A stated bound the true position lies within: EXIF `GPSHPositioningError`. |
-| `one-sigma`   | One standard deviation.                                                    |
-| `cep50`       | The radius holding half the fixes.                                         |
-| `unspecified` | A radius whose level the source did not state.                             |
-
-#### NorthReference
-
-The north a direction is measured from.
-
-| Value      | Meaning           |
-| ---------- | ----------------- |
-| `true`     | Geographic north. |
-| `magnetic` | Magnetic north.   |
-
-#### DatumAmbiguity
-
-Why a fix's stored datum may not be the one it was taken in.
-
-| Value            | Meaning                                                                                                                                                                       |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `possibly-gcj02` | The file named no datum and the fix lies inside China, where a Chinese-market device may have written GCJ-02: the fix is stored as WGS-84, but may be offset by up to ~700 m. |
-
-#### MediaSubtype
-
-**Planned.** The kind of capture, where it is not an ordinary one.
-
-| Value              | Meaning             |
-| ------------------ | ------------------- |
-| `screenshot`       | A screenshot.       |
-| `screen_recording` | A screen recording. |
-
-<!-- schema:end -->
+The sets and their values are in [](/reference/metadata/#closed-value-sets).
 
 :::rules[Values]{complete}
 
@@ -813,7 +383,7 @@ makes the argument and says where it does not hold yet.
 
 L1. Tags are OR-sets, and each add has an id of its own ([](/design/metadata/merge/#add-ids)).
 
-L2 (planned #1534). Every field typed `Lww` ([](#lww)) is a last-writer-wins register, and the last write is the one
+L2 (planned #1534). Every field typed `Lww` ([](/reference/metadata/#lww)) is a last-writer-wins register, and the last write is the one
 furthest along the asset's signed history ([](/design/metadata/merge/#register-order)). Today it is the one with the
 later `ts`, and the larger device id on a tie.
 
@@ -845,25 +415,8 @@ designed and not built: [](/design/metadata/merge/#operations).
 ### The Library-Settings Document
 
 Settings that belong to the owner and not to an asset (smart albums, import scopes, people) live in one synced document,
-which is not built. Its envelope, key and merge are [](/design/metadata/settings/). Its shape:
-
-<!-- schema:start LibrarySettingsV1 -->
-
-#### LibrarySettingsV1
-
-**Planned.** The per-owner library-settings document, deferred until after v1. Unknown keys are preserved.
-
-| Field                     | Type                                                                                                       | Written | Description                                                                                                              |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `settings_schema`         | `u16`                                                                                                      | always  | **Field 0.** Currently 1.                                                                                                |
-| `smart_albums`            | `Map<UUIDv7, Lww<Option<SmartAlbumDefinition>>>` ([](/design/organization/#smart-album-definition-schema)) | always  | Smart albums by id.                                                                                                      |
-| `scope_overrides`         | `Map<scope_id, Lww<Option<AlbumId>>>` ([](/design/organization/#container-albums))                         | always  | Destination album by scope id.                                                                                           |
-| `source_kind_defaults`    | `Map<SourceKind, Lww<Option<AlbumId>>>` ([](/design/organization/#container-albums))                       | always  | Destination album by source kind.                                                                                        |
-| `aggregated_album_covers` | `Map<group_id, Lww<Option<AssetId>>>` ([](#identifiers))                                                   | always  | This viewer's cover for each aggregated album, by group id. Absent or `None` falls back to the newest constituent asset. |
-| `people`                  | `PeopleSection` ([](/design/people/#corrections))                                                          | always  | People corrections.                                                                                                      |
-| `memories`                | `Map<memory_id, Lww<Option<MemoryState>>>` ([](/design/memories/#synced-state))                            | always  | Memory state by memory id.                                                                                               |
-
-<!-- schema:end -->
+which is not built. Its envelope, key and merge are [](/design/metadata/settings/). Its shape is
+[](/reference/metadata/#librarysettingsv1).
 
 ### Grouping Convergence (Requirement)
 
@@ -931,7 +484,7 @@ as-imported fix only, never a pin the user set.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`.
-- The tables: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
+- The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
 `an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
 changes with :rule[A7]. Nothing tests a round trip between readers of two schemas, because there is one.
