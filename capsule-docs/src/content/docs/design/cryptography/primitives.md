@@ -244,7 +244,7 @@ The MLS leaf key is Ed25519 because the ciphersuite fixes it ([](/design/cryptog
 
 A KEM, or key encapsulation mechanism, lets a sender make a fresh 32-byte secret that only the holder of a private key can recover. Capsule uses one wherever a key is sent to someone who is not there: to another device of the account, or by a guest to the owner of an upload link.
 
-The device encryption key and the Drop Key are X-Wing, which runs X25519 and ML-KEM-768 side by side and hashes both results into one secret. Secure elements offer P-256 and not X25519, so a device that keeps the classical half in hardware uses P-256 in its place. That variant is Capsule's own:
+The device encryption key and the Drop Key are X-Wing, which runs X25519 and ML-KEM-768 side by side and hashes both results into one secret. Secure elements offer P-256 and not X25519, so a device that keeps the classical half in hardware uses `MLKEM768-P256` instead, from section 4.1 of [draft-irtf-cfrg-concrete-hybrid-kems-04](https://www.ietf.org/archive/id/draft-irtf-cfrg-concrete-hybrid-kems-04.html#section-4.1). The same document defines X-Wing under the name `MLKEM768-X25519`, and the two are built alike:
 
 ```text
 shared = SHA3-256(ss_mlkem || ss_p256 || ct_p256 || pk_p256 || label)
@@ -256,15 +256,15 @@ shared = SHA3-256(ss_mlkem || ss_p256 || ct_p256 || pk_p256 || label)
 | `ss_p256`  | The shared secret of the P-256 Diffie-Hellman exchange, :size[P256_SS_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}                |
 | `ct_p256`  | The P-256 half of the ciphertext: the sender's one-time public key, :size[P256_POINT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} |
 | `pk_p256`  | The P-256 half of the recipient's public key, :size[P256_POINT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}                       |
-| `label`    | `Capsule-P256-hybrid-KEM-v1`, so that this secret never equals one X-Wing makes                                                            |
+| `label`    | `MLKEM768-P256`, so that this secret never equals one X-Wing makes                                                                         |
 
 Hashing both secrets means an attacker needs both to compute the result. The P-256 ciphertext and key are hashed too, because the exchange alone does not tie its secret to them. ML-KEM's are left out, as in X-Wing, because ML-KEM already does.
 
-**Why SHA3-256** and not the SHA-256 used elsewhere: X-Wing specifies it, and its security proof is about that choice. SHA3 also has no length extension, so a plain hash of secret-first input is safe without HMAC. The variant follows X-Wing to stay close to something that was analysed.
+**Why SHA3-256** and not the SHA-256 used elsewhere: X-Wing specifies it, and its security proof is about that choice. SHA3 also has no length extension, so a plain hash of secret-first input is safe without HMAC. The draft keeps that choice for P-256.
 
-It is still not that thing. It will be replaced by the published `MLKEM768-P256` of [draft-irtf-cfrg-concrete-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/), section 4.1, before the format is frozen ([#1712](https://github.com/Capsulsaurus/Capsule/issues/1712)).
+**What differs from the draft, and what is not settled.** The draft derives both private halves from one seed. Capsule derives only the ML-KEM half that way: the secure element generates the P-256 scalar, does the exchange itself and never gives the scalar out. A sender sees no difference, but Capsule does not claim full conformance, since a private key cannot be moved between the two. It is also still a draft. The label carries no version, so a later revision that changes the construction would need another way to tell its keys apart (:rule[E2]).
 
-**In code:** :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"} and :source[encapsulate_to_public]{file="capsule-core/src/crypto/keys/kem.rs"} for X-Wing, :source[P256HybridDek]{file="capsule-core/src/crypto/keys/kem_p256.rs"} and :source[combiner]{file="capsule-core/src/crypto/keys/kem_p256.rs"} for the variant. **Main callers:** the directory's :source[DekPublic]{file="capsule-core/src/crypto/keys/directory.rs"}, which picks one, and :source[open_drop_key]{file="capsule-core/src/drop/mod.rs"} for guest drops.
+**In code:** :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"} and :source[encapsulate_to_public]{file="capsule-core/src/crypto/keys/kem.rs"} for X-Wing, :source[P256HybridDek]{file="capsule-core/src/crypto/keys/kem_p256.rs"} and :source[combiner]{file="capsule-core/src/crypto/keys/kem_p256.rs"} for `MLKEM768-P256`. **Main callers:** the directory's :source[DekPublic]{file="capsule-core/src/crypto/keys/directory.rs"}, which picks one, and :source[open_drop_key]{file="capsule-core/src/drop/mod.rs"} for guest drops.
 
 :::rules[KEM]{complete}
 
@@ -273,7 +273,11 @@ E1. The two compositions have different public key and ciphertext lengths, and t
 | Composition   | Public key                                                                  | Ciphertext                                                                      |
 | ------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
 | X-Wing        | :size[DEK_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}           | :size[DEK_CIPHERTEXT_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}           |
-| P-256 variant | :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} | :size[DEK_P256_CIPHERTEXT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} |
+| MLKEM768-P256 | :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} | :size[DEK_P256_CIPHERTEXT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} |
+
+E2. The P-256 composition is revision 04 of the draft, byte for byte in public keys, ciphertexts and shared secrets. A revision that changes any of them is a new composition and not an update of this one.
+
+E3. The P-256 scalar never leaves the secure element. The element is asked for the exchange, and the rest is software.
 
 :::
 
@@ -309,7 +313,7 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 - HKDF wiring: `kdf/tests.rs::golden_vector_pins_the_wiring`.
 - Labels: `label/tests.rs::no_label_equals_or_begins_another`, `no_label_uses_a_reserved_prefix` and `the_text_of_every_label_is_pinned`. `xtask/tests/domain_strings.rs::every_domain_string_is_a_registered_one` finds one written anywhere else, in Rust, Swift or Kotlin.
 - STREAM, against an independent AES-GCM: `encryption/stream/tests.rs::known_answer_vectors`.
-- X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. The P-256 variant has no independent vector, so `keys/kem_p256/tests.rs::p256_hybrid_encapsulation_is_pinned` holds it to its own earlier output.
+- X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. MLKEM768-P256, against all ten of its draft's: `keys/kem_p256/tests.rs::draft_vectors`.
 - Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`; the low-S form: `keys/p256/tests.rs::p256_encodings_and_signatures_are_pinned` and `every_signature_leaves_the_signer_in_the_low_s_form`.
 - Suites: `primitives/tests.rs::suite_id_round_trip_dispatches_to_exactly_one_row` and `unknown_suite_ids_fail_closed`.
 - Seals: `keys/master/tests.rs::a_seal_opens_only_for_its_own_purpose_and_context`.
@@ -319,7 +323,7 @@ Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against pu
 
 ## Gaps
 
-- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), [#1712](https://github.com/Capsulsaurus/Capsule/issues/1712): hybrid signatures everywhere, and a published P-256 KEM.
+- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): the Argon2id bounds are not enforced.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.

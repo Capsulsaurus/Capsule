@@ -1,39 +1,23 @@
-//! The **hardware-bound P-256 variant** of the Device Encryption Key (DEK); design:
-//! <https://docs/design/cryptography/devices/#device-keys>.
+//! The **hardware-bound** Device Encryption Key (DEK): `MLKEM768-P256`; design:
+//! <https://docs/design/cryptography/primitives/#kem>.
 //!
-//! The software DEK is **X-Wing** (X25519 + ML-KEM-768; see [`super::kem`]). Shipping secure
-//! elements expose **ECDH-P256**, not X25519, so — mirroring the P-256 hybrid **signing** key
-//! ([`super::p256`]) — the hardware-backed DEK replaces the X25519 classical half with a
-//! *hardware-held P-256 key* while the post-quantum **ML-KEM-768** half stays software-sealed
-//! (no shipping element holds PQ keys). The doc pins the composition (`keys.md` §Device Keys):
-//!
-//! > **DEK** (Device Encryption Key): hybrid **X25519 + ML-KEM-768**. … The **classical half** …
-//! > is **generated inside and never leaves hardware** … the **PQ half** (… ML-KEM-768) is
-//! > software-sealed … Shipping elements also expose **P-256**, not Ed25519/X25519, so the
-//! > hardware-backed composition is the planned **P-256 hybrid variant**.
-//!
-//! ## Composition
-//!
-//! The hybrid mirrors the X-Wing combiner structure, substituting the P-256 ECDH half for the
-//! X25519 half (the classical half is the *only* thing that changes, exactly as the DSK's P-256
-//! variant swaps ECDSA-P256 for Ed25519):
+//! The software DEK is X-Wing (X25519 + ML-KEM-768; see [`super::kem`]). Shipping secure elements
+//! offer ECDH on P-256 and not X25519, so a device that keeps the classical half in hardware uses
+//! the P-256 sibling of X-Wing instead: `MLKEM768-P256` of
+//! [draft-irtf-cfrg-concrete-hybrid-kems-04](https://www.ietf.org/archive/id/draft-irtf-cfrg-concrete-hybrid-kems-04.html#section-4.1).
 //!
 //! - **public key** `ek_M (1184) ‖ pk_P (65, uncompressed SEC1)`
 //! - **ciphertext** `ct_M (1088) ‖ ct_P (65, the sender's ephemeral P-256 public key)`
-//! - **shared secret** `SHA3-256(ss_M ‖ ss_P ‖ ct_P ‖ pk_P ‖ label)`, where `ss_M` is the ML-KEM
-//!   shared secret and `ss_P` is the raw 32-byte P-256 ECDH secret (the point's x-coordinate).
+//! - **shared secret** `SHA3-256(ss_M ‖ ss_P ‖ ct_P ‖ pk_P ‖ "MLKEM768-P256")`, where `ss_M` is the
+//!   ML-KEM shared secret and `ss_P` is the x-coordinate of the P-256 ECDH point.
 //!
-//! A distinct domain-separation `label` ([`Label::P256HybridKem`]) is bound in place of X-Wing's, so
-//! a P-256-variant ciphertext and an X-Wing ciphertext can never derive the same secret. The
-//! algorithm is **tagged by length**: the P-256 public/ciphertext are 65-byte-classical-half
-//! longer than X-Wing's 32-byte-classical-half forms, so the two never alias and the existing
-//! X-Wing bytes ([`super::kem`]) are unchanged — the X25519 path is byte-for-byte identical.
+//! One thing differs from the draft, and no sender can see it. The draft derives both private halves
+//! from one 32-byte seed. Here only the ML-KEM half is, by the same expansion: the element generates
+//! the P-256 scalar and never gives it out. [`P256HybridDek::enroll`] reads its public key, and
+//! [`P256HybridDek::decapsulate`] asks the element for the ECDH, both through
+//! [`HardwareKeyAgreement`]. Encapsulation is software alone.
 //!
-//! The classical half is reached through the [`HardwareKeyAgreement`] seam: [`P256HybridDek::enroll`]
-//! reads the element's static P-256 public key, and [`P256HybridDek::decapsulate`] asks the element
-//! to ECDH the sender's ephemeral public key — so the private P-256 scalar never leaves hardware.
-//! **Encapsulation is pure software** (the sender holds only the recipient's public bytes), matching
-//! [`super::kem::encapsulate_to_public`].
+//! Public keys and ciphertexts are longer than X-Wing's, and the length is what selects the KEM.
 
 use std::sync::Arc;
 
@@ -79,21 +63,20 @@ fn uncompressed(pk: &p256::PublicKey) -> Vec<u8> {
     pk.to_sec1_point(false).as_bytes().to_vec()
 }
 
-/// The hybrid combiner: bind both shared secrets, the P-256 ciphertext (ephemeral public key), and
-/// the recipient's static P-256 public key under SHA3-256 with the domain-separating label. Mirrors
-/// the X-Wing combiner ([`super::kem`]) with the P-256 ECDH half substituted for the X25519 half.
+/// The draft's combiner: both shared secrets, the P-256 ciphertext (the ephemeral public key) and the
+/// recipient's P-256 public key, under SHA3-256 with the draft's label.
 fn combiner(ss_m: &[u8], ss_p: &[u8; P256_SS_LEN], ct_p: &[u8], pk_p: &[u8]) -> [u8; 32] {
     let mut h = Sha3_256::new();
     Digest::update(&mut h, ss_m);
     Digest::update(&mut h, ss_p);
     Digest::update(&mut h, ct_p);
     Digest::update(&mut h, pk_p);
-    Digest::update(&mut h, Label::P256HybridKem.as_bytes());
+    Digest::update(&mut h, Label::Mlkem768P256.as_bytes());
     to_32(&h.finalize())
 }
 
-/// Expand a 32-byte software seed to the 64-byte ML-KEM-768 `d‖z` seed (SHAKE256), matching how
-/// the X-Wing DEK derives its ML-KEM half. Only the ML-KEM half is seed-derived; the classical
+/// Expand a 32-byte software seed to the 64-byte ML-KEM-768 `d‖z` seed: the first 64 bytes of its
+/// SHAKE256 output, as the draft and X-Wing do. Only the ML-KEM half is seed-derived; the classical
 /// half is hardware-held and non-exportable, so it is not part of any sealed seed.
 fn mlkem_from_seed(ml_seed: &[u8; 32]) -> DecapsulationKey<MlKem768> {
     let mut xof = Shake256::default();
