@@ -80,7 +80,7 @@ pub struct IssueShareRequest {
     pub opaque_id: String,
     /// The metadata blob a viewer starts from. Must appear in `serves`.
     ///
-    /// The blob is the issuer's sealed share metadata record (`share-metadata/v1`, built by
+    /// The blob is the issuer's sealed share metadata record (`share-metadata/v2`, built by
     /// `capsule_core::sharing::publish_share`), opaque to this server.
     pub metadata_hash: String,
     /// Every blob this link may serve, and nothing else.
@@ -361,11 +361,18 @@ pub async fn issue_share(
 
     let wrapped_secret = match &request.wrapped_secret {
         None => None,
-        Some(raw) => Some(
-            BASE64
+        Some(raw) => {
+            let secret = BASE64
                 .decode(raw)
-                .map_err(|_| IssueShareRejection::malformed("wrapped_secret is not base64"))?,
-        ),
+                .map_err(|_| IssueShareRejection::malformed("wrapped_secret is not base64"))?;
+            // A file key per covered asset, so it grows with the album as the record does.
+            if secret.len() > MAX_SHARE_METADATA_BYTES {
+                return Err(IssueShareRejection::malformed(
+                    "wrapped_secret is too large",
+                ));
+            }
+            Some(secret)
+        }
     };
 
     let record = request

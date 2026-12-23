@@ -4,8 +4,8 @@
 //! which is what `capsule share create` and `capsule share revoke` run, over the session
 //! `capsule auth login` persists. The viewer's leg has nothing but the printed URL: a bare
 //! generated client with no session fetches what the public `/s/` path serves, and the
-//! `capsule-wasm` entry points the web viewer calls (`open_share_metadata_wasm`, `open_share`,
-//! `ShareScope::decrypt_blob`) open it natively, as
+//! `capsule-wasm` entry points the web viewer calls (`open_share_metadata_wasm`,
+//! `ShareMetadataView::unlock`, `ShareScope::decrypt_blob`) open it natively, as
 //! `capsule-server/tests/share.rs::a_published_link_opens_through_the_browser_surface_from_what_the_server_serves`
 //! does in-process.
 //!
@@ -14,8 +14,6 @@
 //! issue a link over originals the server does not hold yet; and revocation turning the link
 //! into the public path's one indistinguishable `404`.
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_cli::remote::RemoteConfig;
 use capsule_cli::session::SessionStore;
 use capsule_cli::share::{self, CreateRequest, IssuedShare, ShareCommandError};
@@ -86,39 +84,27 @@ async fn open_as_viewer(
     let view = capsule_wasm::open_share_metadata_wasm(&record, id, fragment)
         .expect("the served record opens with the URL alone");
 
-    let scope = if passphrase.is_some() {
-        assert_eq!(
-            view.link_scope_b64().expect("projects"),
-            None,
-            "a passphrase link's scope is not in the fragment-sealed record"
-        );
-        let wrapped = viewer
-            .share_wrapped_secret(id)
-            .await
-            .expect("a passphrase link serves its wrapped scope")
-            .into_inner();
+    assert_eq!(view.needs_passphrase(), passphrase.is_some());
+    let wrapped = if passphrase.is_some() {
         // A wrong passphrase is not tried here: every `capsule-wasm` refusal builds a
         // `JsError`, which aborts off wasm32. `capsule_core::sharing`'s own tests cover it.
-        BASE64.encode(&wrapped)
+        let served = viewer
+            .share_wrapped_secret(id)
+            .await
+            .expect("a passphrase link serves its wrapped scope");
+        Some(served.into_inner().to_vec())
     } else {
-        view.link_scope_b64()
-            .expect("projects")
-            .expect("a link-only record carries its scope")
+        None
     };
-    let scope = capsule_wasm::open_share(&scope, id, fragment, passphrase.map(str::to_owned))
+    let scope = view
+        .unlock(wrapped, passphrase.map(str::to_owned))
         .expect("the scope opens");
 
     let mut opened = Vec::new();
     for asset in view.assets() {
         let ciphertext = blob(&viewer, id, &asset.content_hash()).await;
         let plaintext = scope
-            .decrypt_blob(
-                &asset.asset_id(),
-                asset.amk_version(),
-                &asset.nonce_prefix_hex(),
-                &ciphertext,
-                asset.wrapped_file_key_hex(),
-            )
+            .decrypt_blob(&asset.asset_id(), &ciphertext)
             .expect("every covered asset decrypts");
         opened.push((asset.asset_id(), plaintext));
     }

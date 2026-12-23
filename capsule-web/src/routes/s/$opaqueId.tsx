@@ -1,6 +1,6 @@
-// Guest share-link viewer: `https://server.tld/s/{opaque-id}#{secret}`.
+// Guest share-link viewer: `https://server.tld/s/{opaque-id}#{fragment}`.
 //
-// No auth, no account. The `#{secret}` fragment stays in the browser (it is never sent to the
+// No auth, no account. The fragment stays in the browser (it is never sent to the
 // server); a passphrase, when the link is protected, is unwrapped entirely client-side via the
 // `capsule-wasm` module. A not-found / revoked / expired link is one indistinguishable server
 // `404`, surfaced here as a single generic "unavailable" message (SSoT: the Share Links design
@@ -26,8 +26,8 @@ import { Label } from '@/components/ui/label';
 import {
     decryptShareBlob,
     loadShare,
-    openShare,
     type ShareMetadata,
+    type ShareScope,
     shareOpenCode,
 } from '@/lib/share-open';
 import { openApi } from '@/lib/wasm';
@@ -49,8 +49,8 @@ type View =
     | {
           kind: 'passphrase';
           meta: ShareMetadata;
-          wrapped: string;
-          fragment: string;
+          /** Opens the link with a passphrase, or throws. */
+          unlock: (passphrase: string) => ShareScope;
           wrong: boolean;
           busy: boolean;
       }
@@ -73,27 +73,19 @@ function ShareViewer() {
         [],
     );
 
-    /** Attempt to open the scope client-side; move to `ready` or report a wrong secret. */
+    /** Open the link client-side with `unlock` and show it, or report a wrong secret. */
     const attemptOpen = useCallback(
         async (
             meta: ShareMetadata,
-            wrapped: string,
-            passphrase: string | null,
+            unlock: () => ShareScope,
         ): Promise<'ok' | 'wrong' | 'error'> => {
             try {
                 const api = await openApi(SHARE_BASE);
-                // Opening validates the fragment secret (and passphrase) client-side. With the
-                // scope open we decrypt each covered image blob in the browser: fetch the
-                // ciphertext, derive the per-file key from the scope, STREAM-decrypt via
-                // ShareScope.decryptBlob (fed the served nonce-prefix / AMK-epoch crypto params),
+                // With the link open we decrypt each covered image blob in the browser: fetch the
+                // ciphertext, STREAM-decrypt it under its asset's key via ShareScope.decryptBlob,
                 // and wrap the plaintext in an object URL for a thumbnail. The secret and the
                 // plaintext never leave the browser.
-                const scope = openShare(
-                    wrapped,
-                    opaqueId,
-                    fragment,
-                    passphrase,
-                );
+                const scope = unlock();
                 const thumbs: Record<string, string> = {};
                 const scopeKind =
                     scope.scopeKind() === 'album' ? 'album' : 'asset';
@@ -110,7 +102,7 @@ function ShareViewer() {
                                 );
                                 const plaintext = decryptShareBlob(
                                     scope,
-                                    asset,
+                                    asset.assetId,
                                     ciphertext,
                                 );
                                 thumbs[asset.assetId] = URL.createObjectURL(
@@ -137,7 +129,7 @@ function ShareViewer() {
                 return 'error';
             }
         },
-        [opaqueId, fragment],
+        [opaqueId],
     );
 
     useEffect(() => {
@@ -162,8 +154,7 @@ function ShareViewer() {
                     setView({
                         kind: 'passphrase',
                         meta: loaded.meta,
-                        wrapped: loaded.wrapped,
-                        fragment,
+                        unlock: loaded.unlock,
                         wrong: false,
                         busy: false,
                     });
@@ -171,17 +162,9 @@ function ShareViewer() {
                 }
                 const outcome = await attemptOpen(
                     loaded.meta,
-                    loaded.wrapped,
-                    null,
+                    () => loaded.scope,
                 );
-                if (cancelled) return;
-                if (outcome === 'wrong') {
-                    // A wrong fragment on an unprotected link is indistinguishable from a
-                    // missing link — one generic message.
-                    setView({ kind: 'unavailable' });
-                } else if (outcome === 'error') {
-                    setView({ kind: 'error' });
-                }
+                if (!cancelled && outcome !== 'ok') setView({ kind: 'error' });
             } catch {
                 if (!cancelled) setView({ kind: 'error' });
             }
@@ -281,8 +264,7 @@ function PassphraseGate({
     setView: (v: View) => void;
     onOpen: (
         meta: ShareMetadata,
-        wrapped: string,
-        passphrase: string | null,
+        unlock: () => ShareScope,
     ) => Promise<'ok' | 'wrong' | 'error'>;
 }) {
     const [passphrase, setPassphrase] = useState('');
@@ -290,7 +272,7 @@ function PassphraseGate({
     async function submit(e: React.FormEvent) {
         e.preventDefault();
         setView({ ...view, busy: true, wrong: false });
-        const outcome = await onOpen(view.meta, view.wrapped, passphrase);
+        const outcome = await onOpen(view.meta, () => view.unlock(passphrase));
         if (outcome === 'ok') return; // onOpen advances to `ready`.
         if (outcome === 'error') {
             setView({ kind: 'error' });

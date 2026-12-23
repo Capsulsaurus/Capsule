@@ -81,9 +81,9 @@ labels! {
 
         // HKDF-SHA512, under a share link's secret and salted with its opaque id.
         /// The key that wraps a share link's scope.
-        ShareScopeWrap = "share-scope-wrap/v1",
+        ShareScopeWrap = "share-scope-wrap/v2",
         /// The key that seals a share link's metadata record.
-        ShareMetadata = "share-metadata/v1",
+        ShareMetadata = "share-metadata/v2",
 
         // HKDF-SHA512, under the KEM secret of a guest drop.
         /// The key that wraps a drop's file key and name, salted with the hash of the link and the

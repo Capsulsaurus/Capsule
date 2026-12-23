@@ -102,8 +102,13 @@ walk are in the library; once they are gone, so is that context.
 
 - `capsule share create --album <id>` or `--asset <id>` issues a view-only link; `--protect`
   adds a link passphrase and `--expires-at` an expiry. The link carries its key in the URL
-  fragment, which never reaches the server.
+  fragment, which never reaches the server. It opens the assets the album holds now: share the
+  album again for ones you add later.
 - `capsule share revoke <id>` stops a link from opening.
+
+**Links made by an earlier build no longer open.** Revoke each one and issue a new link. An album
+link of that time carried the album's own keys, which open everything added under them later, so
+revoke those even if nobody uses them.
 
 ## Take files from others
 

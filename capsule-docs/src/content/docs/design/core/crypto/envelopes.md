@@ -18,10 +18,9 @@ An envelope seals a key, or a record of keys, inside another record. Photos are 
 
 ## Threat
 
-A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. Three do not answer it fully today:
+A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. Two kinds do not answer it fully today:
 
 - password wraps (4, 13) bind neither their purpose nor their owner ([#1512](https://github.com/Capsulsaurus/Capsule/issues/1512));
-- the share-scope wrap carries a suite id that is not authenticated ([#1410](https://github.com/Capsulsaurus/Capsule/issues/1410));
 - no envelope says that it is the newest: an older escrow of the same album opens ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 
 ## Inventory
@@ -32,7 +31,7 @@ Every nonce is 12 random bytes drawn for that seal, and the list is closed: a ne
 | --- | ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
 | 1   | File key of an adopted drop                    | AMK ([](/design/cryptography/encryption/#asset-key-derivation))                               | File id and nonce in the salt, and both manifest signatures |
 | 2   | A drop's `K` and file name, to the Drop Key    | HKDF of the X-Wing shared secret, `drop-key-wrap/v1`                                          | The link and the whole descriptor, in the salt              |
-| 3   | Share scope                                    | Link secret, `share-scope-wrap/v1`                                                            | The link's opaque id in the salt                            |
+| 3   | Share scope                                    | Link secret, `share-scope-wrap/v2`                                                            | The link's opaque id in the salt, and the link's signature  |
 | 4   | Share passphrase layer                         | Argon2id of the passphrase                                                                    | It contains row 3                                           |
 | 5   | Sealed identity                                | Master key, `identity-escrow`                                                                 | `user_id`                                                   |
 | 6   | Album key escrow                               | Master key, `album-escrow`                                                                    | `album_id`                                                  |
@@ -138,8 +137,7 @@ Not tested: the Argon2id bounds, which are unbuilt, and an old escrow served as 
 ## Gaps
 
 - [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): the write-tier private half is not sealed per writer.
-- [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): an album link's scope holds one key per epoch, not one per asset.
-- [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410), [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512): missing bindings.
+- [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512): missing bindings.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes carry no signature, generation or time lock.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): passphrase handling.
 - [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel.

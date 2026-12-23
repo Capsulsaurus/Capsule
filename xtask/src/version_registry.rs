@@ -288,7 +288,10 @@ const FORMATS: &[Row] = &[
     Row {
         scheme: "Share metadata",
         declared: "{SHARE_METADATA_VERSION}",
-        constants: &[("SHARE_METADATA_VERSION", "capsule-core/src/sharing/mod.rs")],
+        constants: &[(
+            "SHARE_METADATA_VERSION",
+            "capsule-core/src/sharing/record.rs",
+        )],
         bump: "Non-additive change",
         class: "R",
     },

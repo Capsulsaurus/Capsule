@@ -396,7 +396,7 @@ async fn a_reference_reappearing_during_the_window_cancels_the_mark() {
 #[tokio::test]
 async fn a_blob_a_live_share_serves_is_never_marked() {
     let h = Harness::new();
-    let record = h.store(b"a sealed share-metadata/v1 record").await;
+    let record = h.store(b"a sealed share-metadata/v2 record").await;
     let prepared = h.store(b"a blob prepared for the boundary crossing").await;
     h.share(1, &[&record, &prepared], None).await;
 

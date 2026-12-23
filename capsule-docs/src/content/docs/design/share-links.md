@@ -22,18 +22,20 @@ A user wants to show an asset or an album to someone who has no account. That pe
 
 The server serves the link to anyone who asks and must learn neither the content nor what is shared. Strangers may guess addresses, guess passphrases or use a public link to burn bandwidth. A viewer may keep what it saw.
 
-**The limit that decides whether to use this feature:** a browser viewer runs code the server serves, and that code reads the secret in the address. "The server never sees the secret" holds against a server that serves honest code. It does not hold against one that serves code to send the secret away. Subresource integrity does not close this, because the server also serves the page that names the hashes. Published hashes of the web client narrow it (:rule[L2]). Native clients that open links themselves would narrow it further, and do not exist yet (:rule[L1]).
+**The limit that decides whether to use this feature:** a browser viewer runs code the server serves, and that code reads the secret in the address. "The server never sees the secret" holds against a server that serves honest code. It does not hold against one that serves code to send the secret away. Subresource integrity does not close this, because the server also serves the page that names the hashes. Published hashes of the web client narrow it (:rule[L2]). A client that is installed and opens links itself does not depend on it (:rule[L1]), and none does yet.
 
 More limits apply today:
 
-- **An album link carries the album's keys and not one key per asset.** A viewer of an album link can decrypt everything written under those epochs, including assets added later, if it obtains the bytes ([#1365](https://github.com/Capsulsaurus/Capsule/issues/1365)).
-- The record and the scope are not signed, so a server that also has the secret can alter them unnoticed ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)), and the suite selector of the scope's seal is not authenticated ([#1410](https://github.com/Capsulsaurus/Capsule/issues/1410)).
+- **A link issued before links were signed carries more than it should.** An album link of that time holds the album's keys, which open every asset written under them, later ones included. No current viewer opens such a link, but whoever kept its address and its record still has those keys. Revoke it, and issue a new one.
+- A link says nothing about who issued it. Its signature shows that the record is the one the issuer published with that address, not whose it is.
 - A shared file is sent as it is, with whatever its camera wrote into it. Only the sidecar is stripped ([](/design/metadata/privacy/)).
 - What a viewer has fetched cannot be recalled. Revocation stops the next request.
 
 ## Design
 
-The address is `https://server.tld/s/{opaque_id}#{secret}`. Browsers do not send the fragment after `#`. Two keys are derived from the secret and bound to this one opaque id. The first opens a **record** that tells the viewer which blobs to fetch and how. The second opens the **scope**, the keys. With a passphrase, the scope is sealed a second time under it and served apart, so the fragment alone never opens what the passphrase guards.
+The address is `https://server.tld/s/{opaque_id}#{fragment}`. Browsers do not send the fragment after `#`. It holds a **secret** and the hash of a public key. Two keys are derived from the secret and bound to this one opaque id. The first opens a **record** that tells the viewer which blobs to fetch and how. The second opens the **scope**, one file key for each asset. With a passphrase, the scope is sealed a second time under it and served apart, so the fragment alone never opens what the passphrase guards.
+
+Everyone who can open a link has its secret, and with the secret alone could seal another record in its place. So the issuer also makes a signing key for this one link, signs the record with it, and throws it away. The address names that key by its hash, and a viewer accepts no record it did not sign. The key is fresh each time so that it identifies nobody: a signature by the issuer's device would tell every viewer which device and account shared the link, and a viewer has no way to check a device's key.
 
 ```mermaid title="Opening a link"
 sequenceDiagram
@@ -43,9 +45,10 @@ sequenceDiagram
     S->>S: charge source, charge link, resolve, check live
     S-->>V: record's address, whether a passphrase is needed
     V->>S: fetch record
-    V->>V: open it with the fragment
+    V->>V: open it with the fragment, check its signature
     opt passphrase
         V->>S: fetch wrapped scope
+        V->>V: check it is the one the record names
         V->>V: unwrap with Argon2id, locally
     end
     V->>S: fetch each blob the record names
@@ -58,17 +61,19 @@ Writable links are out of scope, because a guest holds no write key. [](/design/
 
 :::rules[Keys and secrecy]{complete}
 
-K1. The secret is 256 random bits and travels only in the fragment. No request carries it.
+K1. The secret is 256 random bits and travels only in the fragment. No request carries it, or the rest of the fragment.
 
-K2. A link carries file keys. An asset link carries that asset's key.
+K2. A link carries file keys and no other key. An asset link carries that asset's key.
 
-K3 (planned #1365). An album link carries one file key per asset it covers and never an album key, so a viewer can decrypt exactly what the record enumerates.
+K3. An album link carries one file key per asset it covers and never an album key, so a viewer can decrypt exactly what the record enumerates.
 
 K4. An album link covers the album's assets at issue, without those in the trash, and never grows. Assets added later need a new link.
 
 K5. The passphrase is never sent. The server stores only the wrapped scope, and the viewer unwraps it with the password-based KDF ([](/design/cryptography/primitives/#password-based-kdf)). Rate limits and the cost of Argon2id are what stand against guessing.
 
-K6 (planned #1364). The record and the scope are signed by the sealing device under a context of their own.
+K6. A hybrid key made for the one link signs the record under a context of its own, and the fragment carries the SHA-256 of its public half. The private half is discarded once the record is signed. The record holds the scope or the hash of the wrapped one, so the one signature covers both. It names no account and no device.
+
+K7. A viewer refuses a record that the fragment's key did not sign, and a wrapped scope that the record does not name. It refuses the scope before it derives a key from the passphrase.
 
 :::
 
@@ -116,19 +121,21 @@ L2. Each release publishes the web client and the hash of each of its files, fro
 
 ### The share metadata record
 
-The record is canonical CBOR, sealed under a key derived from the secret, the opaque id and the label `share-metadata/v1`.
+The record is canonical CBOR. It is sealed with its signature and the link's public key, under a key derived from the secret, the opaque id and the label `share-metadata/v2`.
 
-::source{file="capsule-core/src/sharing/mod.rs" symbol="ShareMetadata"}
+::source{file="capsule-core/src/sharing/record.rs" symbol="ShareMetadata"}
 
-::source{file="capsule-core/src/sharing/mod.rs" symbol="SharedAsset"}
+::source{file="capsule-core/src/sharing/record.rs" symbol="ScopeSource"}
+
+::source{file="capsule-core/src/sharing/record.rs" symbol="SharedAsset"}
 
 :::rules[Record]{complete}
 
 R1. A reader refuses any version but the one it knows. The expiry in the record is for display, and the server enforces its own.
 
-R2. The scope is in the record if and only if the link has no passphrase. A passphrase link's scope never appears there.
+R2. The scope is in the record if and only if the link has no passphrase. A passphrase link's scope never appears there, and its hash does. A viewer asks for a passphrase because the record says so, whatever the server says.
 
-R3. A sidecar in the record is the stripped copy and is unsigned once anything was removed, because the library's signature covered what is gone. A reader refuses one that does not decode or names another asset. A reader that predates the field ignores it.
+R3. A sidecar in the record is the stripped copy and is unsigned once anything was removed, because the library's signature covered what is gone. A reader refuses one that does not decode or names another asset.
 
 R4. A record that does not open is shown as unavailable, like a missing link.
 
@@ -140,13 +147,13 @@ The server cannot read the record and still has to store it before the link work
 
 :::rules[Issuing]{complete}
 
-I1. The record is refused unless it is base64, at most 8 MiB and hashes to the address the request names.
+I1. The record is refused unless it is base64, at most 8 MiB and hashes to the address the request names. The wrapped scope has the same limit.
 
 I2. A link is admitted as metadata growth, with or without a record, then the record is charged, then stored, and only then is the link recorded.
 
 I3. The collector treats every blob a live link serves as referenced. When the last such link is revoked or expires, the blob becomes an ordinary orphan.
 
-I4. The client builds the record from each asset's head manifest, mints id, secret and scope itself, and recovers each file key the way the manifest says, derived or unwrapped.
+I4. The client builds the record from each asset's head manifest, mints id, secret and scope itself, and recovers each file key the way the manifest says, derived or unwrapped. If one key cannot be recovered it issues no link, rather than one with an asset missing.
 
 :::
 
@@ -172,10 +179,10 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 
 ## Validation
 
-Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
+Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::a_fragment_reads_back_and_nothing_else_reads`, `sharing/record/tests.rs::a_record_or_scope_the_links_key_did_not_sign_is_refused`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/record/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/record/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/record/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
 
-`sharing/tests.rs::share_link_album_scope_with_passphrase` pins today's album-key scope, which :rule[K3] replaces. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8], and `capsule-web/src/lib/share-open.test.ts` the client's half of :rule[S9]. Nothing tests :rule[S5], :rule[K6] or :rule[L1]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
+`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8], and `capsule-web/src/lib/share-open.test.ts` the browser's half of :rule[K7] and :rule[S9]. Nothing tests :rule[S5] or :rule[L1]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
 
 ## Gaps
 
-The planned rules above, and [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410) and [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512) on the seals and password wraps a link uses.
+The planned rules above, and [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512) on the password wrap a link uses.

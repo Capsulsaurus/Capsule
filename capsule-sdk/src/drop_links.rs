@@ -218,7 +218,7 @@ impl DropLinkClient {
         Ok(())
     }
 
-    /// Every upload link of the caller's, live or not, newest first.
+    /// Every upload link of the caller's, live or not, oldest first.
     ///
     /// # Errors
     ///

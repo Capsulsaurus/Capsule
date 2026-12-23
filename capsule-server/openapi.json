@@ -41673,7 +41673,7 @@
           },
           "metadata_hash": {
             "type": "string",
-            "description": "The metadata blob a viewer starts from. Must appear in `serves`.\n\nThe blob is the issuer's sealed share metadata record (`share-metadata/v1`, built by\n`capsule_core::sharing::publish_share`), opaque to this server."
+            "description": "The metadata blob a viewer starts from. Must appear in `serves`.\n\nThe blob is the issuer's sealed share metadata record (`share-metadata/v2`, built by\n`capsule_core::sharing::publish_share`), opaque to this server."
           },
           "serves": {
             "items": {

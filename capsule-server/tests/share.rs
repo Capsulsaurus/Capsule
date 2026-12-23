@@ -217,15 +217,11 @@ fn hex(bytes: &[u8]) -> String {
 /// sequence could not complete for any link.
 #[tokio::test]
 async fn a_published_link_opens_through_the_browser_surface_from_what_the_server_serves() {
-    use capsule_core::crypto::encryption::{
-        NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, seal_file_key,
-    };
+    use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix};
     use capsule_core::crypto::hash::hash_bytes;
-    use capsule_core::crypto::keys::Amk;
     use capsule_core::crypto::primitives::Argon2Params;
-    use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
     use capsule_core::sharing::{
-        LINK_SECRET_LEN, ScopeMaterial, SharedAsset, encapsulate_scope, generate_opaque_id,
+        LinkKeys, ScopeKind, ScopeMaterial, SharedAsset, encapsulate_scope, generate_opaque_id,
         publish_share,
     };
 
@@ -238,78 +234,48 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
     };
     let plaintext = payload(b'p', 5000);
 
-    // An album holding a derived asset and an adopted drop, shared without a passphrase; and a
-    // single asset shared behind one. Between them: both scope kinds, both key modes, and both
-    // places a scope can travel.
-    let amk_bytes = [0x3C; 32];
-    let amk = Amk::from_bytes(amk_bytes);
-    let derived_id = uuid::Uuid::now_v7();
-    let derived_prefix = [0x0D; NONCE_PREFIX_LEN];
-    let derived_key = amk.derive_file_key(&derived_id, &derived_prefix);
-    let dropped_id = uuid::Uuid::now_v7();
-    let dropped_prefix = [0x0F; NONCE_PREFIX_LEN];
-    let guest_key = [0x6B; 32];
-    let single_id = uuid::Uuid::now_v7();
-    let single_prefix = [0x07; NONCE_PREFIX_LEN];
-    let single_key = [0x42; 32];
-
+    // An album of two shared without a passphrase, and a single asset shared behind one. Between
+    // them: both scope kinds, and both places a scope can travel.
     let cases = [
+        (ScopeKind::Album, None, vec![0x3C_u8, 0x6B]),
         (
-            ScopeMaterial::Album {
-                album_id: uuid::Uuid::now_v7(),
-                amks: std::collections::BTreeMap::from([(3, amk_bytes)]),
-            },
-            None,
-            vec![
-                (derived_id, derived_prefix, derived_key, 3, None),
-                (
-                    dropped_id,
-                    dropped_prefix,
-                    guest_key,
-                    3,
-                    Some(seal_file_key(&amk, &dropped_id, &guest_key)),
-                ),
-            ],
-        ),
-        (
-            ScopeMaterial::Asset {
-                file_id: single_id,
-                file_key: single_key,
-            },
+            ScopeKind::Asset,
             Some("correct horse battery staple"),
-            vec![(single_id, single_prefix, single_key, 0, None)],
+            vec![0x42],
         ),
     ];
 
-    for (material, passphrase, assets) in cases {
+    for (kind, passphrase, assets) in cases {
         let mut shared = Vec::new();
-        for (asset_id, nonce_prefix, key, amk_version, wrapped_file_key) in assets {
+        let mut material = ScopeMaterial {
+            kind,
+            file_keys: std::collections::BTreeMap::new(),
+        };
+        for tag in assets {
+            let asset_id = uuid::Uuid::now_v7();
+            let (key, nonce_prefix) = ([tag; 32], [tag; NONCE_PREFIX_LEN]);
             let (_, ciphertext) = encrypt_asset_vec_with_prefix(&key, nonce_prefix, &plaintext);
             store(&fixture, &ciphertext).await;
+            material.file_keys.insert(asset_id, key.into());
             shared.push(SharedAsset {
                 asset_id,
                 content_hash: hash_bytes(&ciphertext),
                 content_type: "image/png".to_owned(),
                 size: plaintext.len() as u64,
-                amk_version,
+                key_epoch: 0,
                 nonce_prefix,
-                key_mode: if wrapped_file_key.is_some() {
-                    KeyMode::Wrapped
-                } else {
-                    KeyMode::Derived
-                },
-                wrapped_file_key: wrapped_file_key.map(WrappedFileKey),
                 sidecar: None,
             });
         }
 
         // The issuer's side: encapsulate, publish, upload the record, register the link.
         let opaque_id = generate_opaque_id();
-        let fragment = capsule_core::crypto::rng::random_array::<LINK_SECRET_LEN>();
-        let wrapped = encapsulate_scope(&material, &fragment, &opaque_id, passphrase, fast)
+        let keys = LinkKeys::generate();
+        let fragment = keys.fragment().to_hex();
+        let wrapped = encapsulate_scope(&material, &keys.secret, &opaque_id, passphrase, fast)
             .expect("encapsulate");
         let publication =
-            publish_share(&wrapped, &fragment, &opaque_id, None, shared.clone()).expect("publish");
+            publish_share(&wrapped, &keys, &opaque_id, None, shared.clone()).expect("publish");
         let id = hex(&opaque_id);
         // The record crosses the wire in the issue request; nothing puts it in the store but
         // the server (#653).
@@ -336,31 +302,22 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
             StatusCode::OK,
         )
         .await;
-        let view = capsule_wasm::open_share_metadata_wasm(record.bytes(), &id, &hex(&fragment))
+        let view = capsule_wasm::open_share_metadata_wasm(record.bytes(), &id, &fragment)
             .expect("the served record opens with the URL alone");
 
-        let scope = if passphrase.is_some() {
-            assert_eq!(
-                view.link_scope_b64().expect("projects"),
-                None,
-                "a passphrase link's scope must not be in the fragment-sealed record"
-            );
-            let secret = fetch(&fixture, &format!("/s/{id}/wrapped-secret"), StatusCode::OK).await;
-            BASE64.encode(secret.bytes())
+        assert_eq!(view.needs_passphrase(), passphrase.is_some());
+        let expected = if passphrase.is_some() {
+            StatusCode::OK
         } else {
-            fetch(
-                &fixture,
-                &format!("/s/{id}/wrapped-secret"),
-                StatusCode::NOT_FOUND,
-            )
-            .await;
-            view.link_scope_b64()
-                .expect("projects")
-                .expect("a link-only record carries its scope")
+            StatusCode::NOT_FOUND
         };
-        let scope =
-            capsule_wasm::open_share(&scope, &id, &hex(&fragment), passphrase.map(str::to_owned))
-                .expect("the scope opens");
+        let secret = fetch(&fixture, &format!("/s/{id}/wrapped-secret"), expected).await;
+        let scope = view
+            .unlock(
+                passphrase.map(|_| secret.bytes().to_vec()),
+                passphrase.map(str::to_owned),
+            )
+            .expect("the scope opens");
 
         let listed = view.assets();
         assert_eq!(listed.len(), shared.len());
@@ -372,15 +329,9 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
             )
             .await;
             let opened = scope
-                .decrypt_blob(
-                    &asset.asset_id(),
-                    asset.amk_version(),
-                    &asset.nonce_prefix_hex(),
-                    ciphertext.bytes(),
-                    asset.wrapped_file_key_hex(),
-                )
+                .decrypt_blob(&asset.asset_id(), ciphertext.bytes())
                 .expect("every covered asset decrypts");
-            assert_eq!(opened, plaintext, "{} asset", asset.key_mode());
+            assert_eq!(opened, plaintext);
         }
     }
 }

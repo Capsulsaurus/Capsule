@@ -4,8 +4,8 @@
 //!
 //! Orchestration only. The link and everything it serves are built in `capsule-core`:
 //! [`ShareLinkIssuer::create_link`](capsule_core::sharing::ShareLinkIssuer::create_link) mints
-//! the opaque id, the fragment secret and the scope encapsulation, and
-//! `Workspace::publish_link` seals the `share-metadata/v1` record into a
+//! the opaque id, the link's keys and the scope encapsulation, and
+//! `Workspace::publish_link` seals the signed metadata record into a
 //! [`SharePublication`]. This module maps the two onto the generated `issue_share` request,
 //! calls the generated operations through [`AuthenticatedClient`] (so the bearer, the
 //! pre-flight refresh and the one `401` replay are the SDK's), and maps the generated typed

@@ -1,13 +1,12 @@
 // Cross-language share-link Known-Answer Test.
 //
-// The Rust issuer crypto (`capsule_core::sharing`) seals a fixture via `cargo xtask share-kat`;
-// this test reopens it through the `capsule-wasm` browser surface. Passing proves the two
-// implementations are byte-identical across the language boundary:
-//   • byte-exact plaintext recovery (link-only AND passphrase-wrapped),
+// The Rust issuer (`capsule_core::sharing`) publishes a fixture via `cargo xtask share-kat`; this
+// test fetches and opens it the way the viewer does, through the `capsule-wasm` browser surface:
+//   • byte-exact plaintext recovery (link-only AND passphrase-wrapped, an asset and an album),
 //   • wrong-passphrase refusal (scenario #42 — the Argon2id backstop, client-side),
 //   • wrong-fragment refusal (the URL secret is load-bearing),
-//   • tampered-ciphertext refusal (the STREAM AEAD tag),
-//   • passphrase-required detection without a passphrase.
+//   • refusal of a record or wrapped secret the link's own key did not sign (#1364),
+//   • tampered-ciphertext refusal (the STREAM AEAD tag).
 //
 // The fixture + wasm are build-time generated (`mise run share-kat` / `build-wasm`), so this test
 // is a pure function of the Rust source — no committed binaries.
@@ -18,9 +17,8 @@ import { readFileSync } from 'node:fs';
 import {
     decryptShareBlob,
     loadShare,
-    openShare,
-    type ShareLoad,
-    shareIsPassphraseProtected,
+    type ShareMetadata,
+    type ShareScope,
     shareOpenCode,
 } from './share-open';
 import { loadWasm, restoreFetch, serve, testApi } from './test-server';
@@ -34,40 +32,23 @@ interface ServedLink {
 }
 
 interface Fixture {
-    served: { linkOnly: ServedLink; passphrase: ServedLink };
+    served: {
+        linkOnly: ServedLink;
+        passphrase: ServedLink;
+        album: ServedLink;
+        /** A record sealed under the link's secret and signed by another key. */
+        forged: ServedLink;
+    };
     opaqueIdHex: string;
     fragmentHex: string;
     wrongFragmentHex: string;
     fileId: string;
-    amkVersion: number;
-    noncePrefixHex: string;
     contentType: string;
     passphrase: string;
     wrongPassphrase: string;
-    linkOnlyWrappedB64: string;
-    passphraseWrappedB64: string;
+    /** A well-formed wrapped secret of the same link that its record does not name. */
+    foreignWrappedSecretB64: string;
     plaintextB64: string;
-    ciphertextB64: string;
-    album: AlbumFixture;
-}
-
-/** One album asset as the fixture serves it. */
-interface AlbumAsset {
-    fileId: string;
-    noncePrefixHex: string;
-    ciphertextB64: string;
-}
-
-/** The album-scoped grant over a derived asset and an adopted (wrapped-key) drop (#598). */
-interface AlbumFixture {
-    served: ServedLink;
-    linkOnlyWrappedB64: string;
-    amkVersion: number;
-    derived: AlbumAsset;
-    wrapped: AlbumAsset & {
-        wrappedFileKeyHex: string;
-        foreignWrappedFileKeyHex: string;
-    };
 }
 
 const fixture: Fixture = JSON.parse(
@@ -92,287 +73,6 @@ function codeOf(fn: () => unknown): string {
 
 beforeAll(loadWasm);
 afterEach(restoreFetch);
-
-describe('share-link cross-language KAT', () => {
-    test('passphrase protection is detected client-side from the opaque material', () => {
-        expect(shareIsPassphraseProtected(fixture.linkOnlyWrappedB64)).toBe(
-            false,
-        );
-        expect(shareIsPassphraseProtected(fixture.passphraseWrappedB64)).toBe(
-            true,
-        );
-    });
-
-    test('link-only: opens with the fragment and recovers the exact plaintext', () => {
-        const scope = openShare(
-            fixture.linkOnlyWrappedB64,
-            fixture.opaqueIdHex,
-            fixture.fragmentHex,
-            null,
-        );
-        expect(scope.scopeKind()).toBe('asset');
-        const plaintext = scope.decryptBlob(
-            fixture.fileId,
-            fixture.amkVersion,
-            fixture.noncePrefixHex,
-            bytes(fixture.ciphertextB64),
-        );
-        expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
-    });
-
-    test('end-to-end asset render: the viewer helper decrypts a byte-exact image blob', () => {
-        // Mirrors the guest viewer's render path: open the scope, then decrypt the served
-        // ciphertext through the SAME `decryptShareBlob` helper the route uses, fed the serve
-        // response's crypto params (asset id, AMK epoch, nonce prefix).
-        const scope = openShare(
-            fixture.linkOnlyWrappedB64,
-            fixture.opaqueIdHex,
-            fixture.fragmentHex,
-            null,
-        );
-        const plaintext = decryptShareBlob(
-            scope,
-            {
-                assetId: fixture.fileId,
-                amkVersion: fixture.amkVersion,
-                noncePrefixHex: fixture.noncePrefixHex,
-            },
-            bytes(fixture.ciphertextB64),
-        );
-        // Byte-exact plaintext recovery, end to end (fixture ciphertext → decrypt → plaintext).
-        expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
-        // The decrypted bytes wrap into a content-typed Blob — what the viewer turns into a
-        // thumbnail object URL — and lead with the PNG signature the fixture seals.
-        const blob = new Blob([plaintext], { type: fixture.contentType });
-        expect(blob.type).toBe('image/png');
-        expect(blob.size).toBe(bytes(fixture.plaintextB64).length);
-        expect(Array.from(plaintext.slice(0, 8))).toEqual([
-            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-        ]);
-        scope.free();
-    });
-
-    test('passphrase: unwraps client-side and recovers the exact plaintext', () => {
-        const scope = openShare(
-            fixture.passphraseWrappedB64,
-            fixture.opaqueIdHex,
-            fixture.fragmentHex,
-            fixture.passphrase,
-        );
-        const plaintext = scope.decryptBlob(
-            fixture.fileId,
-            fixture.amkVersion,
-            fixture.noncePrefixHex,
-            bytes(fixture.ciphertextB64),
-        );
-        expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
-    });
-
-    test('wrong passphrase is refused (scenario #42 — Argon2id backstop)', () => {
-        expect(
-            codeOf(() =>
-                openShare(
-                    fixture.passphraseWrappedB64,
-                    fixture.opaqueIdHex,
-                    fixture.fragmentHex,
-                    fixture.wrongPassphrase,
-                ),
-            ),
-        ).toBe('wrong_secret');
-    });
-
-    test('a missing passphrase on a protected link is refused, not silently served', () => {
-        expect(
-            codeOf(() =>
-                openShare(
-                    fixture.passphraseWrappedB64,
-                    fixture.opaqueIdHex,
-                    fixture.fragmentHex,
-                    null,
-                ),
-            ),
-        ).toBe('passphrase_required');
-    });
-
-    test('a wrong URL fragment secret does not open the scope', () => {
-        expect(
-            codeOf(() =>
-                openShare(
-                    fixture.linkOnlyWrappedB64,
-                    fixture.opaqueIdHex,
-                    fixture.wrongFragmentHex,
-                    null,
-                ),
-            ),
-        ).toBe('wrong_secret');
-    });
-
-    test('a tampered ciphertext blob is rejected by the AEAD tag', () => {
-        const scope = openShare(
-            fixture.linkOnlyWrappedB64,
-            fixture.opaqueIdHex,
-            fixture.fragmentHex,
-            null,
-        );
-        const tampered = bytes(fixture.ciphertextB64);
-        tampered[0] ^= 0x01;
-        expect(
-            codeOf(() =>
-                scope.decryptBlob(
-                    fixture.fileId,
-                    fixture.amkVersion,
-                    fixture.noncePrefixHex,
-                    tampered,
-                ),
-            ),
-        ).toBe('tampered');
-    });
-});
-
-// #598: an album-scoped grant covers an adopted web-upload drop, whose key a guest chose and
-// no AMK derives. The viewer recovers it from the served `wrapped_file_key`.
-describe('album-scope share over an adopted (wrapped-key) drop', () => {
-    const album = fixture.album;
-    const openAlbum = () =>
-        openShare(
-            album.linkOnlyWrappedB64,
-            fixture.opaqueIdHex,
-            fixture.fragmentHex,
-            null,
-        );
-
-    test('a derived album asset still decrypts with no key mode given', () => {
-        const scope = openAlbum();
-        expect(scope.scopeKind()).toBe('album');
-        const plaintext = decryptShareBlob(
-            scope,
-            {
-                assetId: album.derived.fileId,
-                amkVersion: album.amkVersion,
-                noncePrefixHex: album.derived.noncePrefixHex,
-            },
-            bytes(album.derived.ciphertextB64),
-        );
-        expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
-        scope.free();
-    });
-
-    test('a wrapped asset decrypts byte-exact through the viewer helper', () => {
-        const scope = openAlbum();
-        const plaintext = decryptShareBlob(
-            scope,
-            {
-                assetId: album.wrapped.fileId,
-                amkVersion: album.amkVersion,
-                noncePrefixHex: album.wrapped.noncePrefixHex,
-                keyMode: 'wrapped',
-                wrappedFileKeyHex: album.wrapped.wrappedFileKeyHex,
-            },
-            bytes(album.wrapped.ciphertextB64),
-        );
-        expect(new Uint8Array(plaintext)).toEqual(bytes(fixture.plaintextB64));
-        scope.free();
-    });
-
-    test('the same asset read as derived fails its AEAD open, as before the fix', () => {
-        const scope = openAlbum();
-        expect(
-            codeOf(() =>
-                decryptShareBlob(
-                    scope,
-                    {
-                        assetId: album.wrapped.fileId,
-                        amkVersion: album.amkVersion,
-                        noncePrefixHex: album.wrapped.noncePrefixHex,
-                    },
-                    bytes(album.wrapped.ciphertextB64),
-                ),
-            ),
-        ).toBe('tampered');
-        scope.free();
-    });
-
-    test('a wrapped key sealed under another AMK fails closed as tampered', () => {
-        const scope = openAlbum();
-        expect(
-            codeOf(() =>
-                scope.decryptBlob(
-                    album.wrapped.fileId,
-                    album.amkVersion,
-                    album.wrapped.noncePrefixHex,
-                    bytes(album.wrapped.ciphertextB64),
-                    album.wrapped.foreignWrappedFileKeyHex,
-                ),
-            ),
-        ).toBe('tampered');
-        scope.free();
-    });
-
-    test('an epoch the grant holds no AMK for is scope_unavailable', () => {
-        const scope = openAlbum();
-        expect(
-            codeOf(() =>
-                scope.decryptBlob(
-                    album.wrapped.fileId,
-                    album.amkVersion + 1,
-                    album.wrapped.noncePrefixHex,
-                    bytes(album.wrapped.ciphertextB64),
-                    album.wrapped.wrappedFileKeyHex,
-                ),
-            ),
-        ).toBe('scope_unavailable');
-        scope.free();
-    });
-
-    test('a wrapped key of the wrong length is malformed', () => {
-        const scope = openAlbum();
-        expect(
-            codeOf(() =>
-                scope.decryptBlob(
-                    album.wrapped.fileId,
-                    album.amkVersion,
-                    album.wrapped.noncePrefixHex,
-                    bytes(album.wrapped.ciphertextB64),
-                    album.wrapped.wrappedFileKeyHex.slice(2),
-                ),
-            ),
-        ).toBe('malformed');
-        scope.free();
-    });
-
-    test('a key mode that disagrees with the wrapped key is malformed', () => {
-        const scope = openAlbum();
-        const base = {
-            assetId: album.wrapped.fileId,
-            amkVersion: album.amkVersion,
-            noncePrefixHex: album.wrapped.noncePrefixHex,
-        };
-        const ciphertext = bytes(album.wrapped.ciphertextB64);
-        expect(
-            codeOf(() =>
-                decryptShareBlob(
-                    scope,
-                    { ...base, keyMode: 'wrapped' },
-                    ciphertext,
-                ),
-            ),
-        ).toBe('malformed');
-        expect(
-            codeOf(() =>
-                decryptShareBlob(
-                    scope,
-                    {
-                        ...base,
-                        keyMode: 'derived',
-                        wrappedFileKeyHex: album.wrapped.wrappedFileKeyHex,
-                    },
-                    ciphertext,
-                ),
-            ),
-        ).toBe('malformed');
-        scope.free();
-    });
-});
 
 // #614: the viewer's fetch sequence against a link in the server's own wire shapes — the
 // `SharedMetadataResponse` JSON, the sealed record and ciphertext as octets, the wrapped secret
@@ -409,29 +109,28 @@ describe('loading a served share link', () => {
     const load = async (fragment: string = fixture.fragmentHex) =>
         loadShare(await testApi(), opaqueId, fragment);
 
-    /** Open the loaded scope and decrypt every listed asset through the viewer's helper. */
-    async function decryptAll(
-        loaded: Extract<ShareLoad, { wrapped: string }>,
+    /** Decrypt every listed asset through the viewer's helper. */
+    const decryptAll = (
+        scope: ShareScope,
+        meta: ShareMetadata,
         link: ServedLink,
-        passphrase: string | null,
-    ): Promise<Uint8Array[]> {
-        const scope = openShare(
-            loaded.wrapped,
-            opaqueId,
-            fixture.fragmentHex,
-            passphrase,
+    ): Uint8Array[] =>
+        meta.assets.map((asset) =>
+            decryptShareBlob(
+                scope,
+                asset.assetId,
+                bytes(link.blobs[asset.contentHash] ?? ''),
+            ),
         );
+
+    /** The stable code `load` rejects with. */
+    async function loadCode(fragment?: string): Promise<string> {
         try {
-            return loaded.meta.assets.map((asset) =>
-                decryptShareBlob(
-                    scope,
-                    asset,
-                    bytes(link.blobs[asset.contentHash] ?? ''),
-                ),
-            );
-        } finally {
-            scope.free();
+            await load(fragment);
+        } catch (error) {
+            return shareOpenCode(error);
         }
+        throw new Error('expected the load to throw, but it did not');
     }
 
     test('a link-only link opens from the record alone and never asks for a wrapped secret', async () => {
@@ -450,11 +149,15 @@ describe('loading a served share link', () => {
         expect(asset?.assetId).toBe(fixture.fileId);
         expect(asset?.contentType).toBe('image/png');
         expect(asset?.size).toBe(bytes(fixture.plaintextB64).length);
-        expect(asset?.keyMode).toBe('derived');
-        expect(asset?.wrappedFileKeyHex).toBeUndefined();
 
-        const [plaintext] = await decryptAll(loaded, link, null);
+        expect(loaded.scope.scopeKind()).toBe('asset');
+        const [plaintext] = decryptAll(loaded.scope, loaded.meta, link);
         expect(plaintext).toEqual(bytes(fixture.plaintextB64));
+        // The decrypted bytes wrap into a content-typed Blob — what the viewer turns into a
+        // thumbnail object URL — and lead with the PNG signature the fixture seals.
+        expect(Array.from(plaintext?.slice(0, 8) ?? [])).toEqual([
+            0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+        ]);
     });
 
     test('a passphrase link fetches its wrapped secret as octets and opens only with the passphrase', async () => {
@@ -468,33 +171,80 @@ describe('loading a served share link', () => {
             `/s/${opaqueId}/blob/${link.metadata.metadata_hash}`,
             `/s/${opaqueId}/wrapped-secret`,
         ]);
-        expect(shareIsPassphraseProtected(loaded.wrapped)).toBe(true);
-        expect(
-            codeOf(() =>
-                openShare(loaded.wrapped, opaqueId, fixture.fragmentHex, null),
-            ),
-        ).toBe('passphrase_required');
+        expect(codeOf(() => loaded.unlock(fixture.wrongPassphrase))).toBe(
+            'wrong_secret',
+        );
 
-        const [plaintext] = await decryptAll(loaded, link, fixture.passphrase);
+        // A wrong passphrase is not the end of it: the same loaded link opens with the right one.
+        const scope = loaded.unlock(fixture.passphrase);
+        const [plaintext] = decryptAll(scope, loaded.meta, link);
         expect(plaintext).toEqual(bytes(fixture.plaintextB64));
     });
 
-    test('an album link carries each asset key mode, and both modes decrypt', async () => {
-        const link = fixture.album.served;
+    test('an album link opens every asset it lists', async () => {
+        const link = fixture.served.album;
         serveLink(link);
         const loaded = await load();
         expect(loaded.kind).toBe('open');
         if (loaded.kind !== 'open') return;
-        expect(loaded.meta.assets.map((a) => a.keyMode)).toEqual([
-            'derived',
-            'wrapped',
-        ]);
-        expect(loaded.meta.assets[1]?.wrappedFileKeyHex).toBe(
-            fixture.album.wrapped.wrappedFileKeyHex,
-        );
-        for (const plaintext of await decryptAll(loaded, link, null)) {
+        expect(loaded.scope.scopeKind()).toBe('album');
+        expect(loaded.meta.assets).toHaveLength(2);
+        for (const plaintext of decryptAll(loaded.scope, loaded.meta, link)) {
             expect(plaintext).toEqual(bytes(fixture.plaintextB64));
         }
+    });
+
+    test('a file that is not the one listed, or not listed at all, is refused', async () => {
+        const link = fixture.served.album;
+        serveLink(link);
+        const loaded = await load();
+        if (loaded.kind !== 'open') throw new Error('the album link opens');
+        const [first, second] = loaded.meta.assets;
+        if (!first || !second) throw new Error('the album has two assets');
+        const own = bytes(link.blobs[first.contentHash] ?? '');
+        const altered = own.slice();
+        altered[0] ^= 0x01;
+        const { scope } = loaded;
+        for (const ciphertext of [
+            altered,
+            bytes(link.blobs[second.contentHash] ?? ''),
+        ]) {
+            expect(
+                codeOf(() =>
+                    decryptShareBlob(scope, first.assetId, ciphertext),
+                ),
+            ).toBe('tampered');
+        }
+        expect(codeOf(() => decryptShareBlob(scope, fixture.fileId, own))).toBe(
+            'scope_unavailable',
+        );
+    });
+
+    test('a record another key signed is refused, though the secret opens it (#1364)', async () => {
+        serveLink(fixture.served.forged);
+        expect(await loadCode()).toBe('tampered');
+    });
+
+    test('another wrapped secret is refused before the passphrase is tried', async () => {
+        serveLink({
+            ...fixture.served.passphrase,
+            wrappedSecretB64: fixture.foreignWrappedSecretB64,
+        });
+        const loaded = await load();
+        if (loaded.kind !== 'passphrase') throw new Error('the record opens');
+        for (const passphrase of [
+            fixture.passphrase,
+            fixture.wrongPassphrase,
+        ]) {
+            expect(codeOf(() => loaded.unlock(passphrase))).toBe('tampered');
+        }
+    });
+
+    test('a link made before records were signed is refused as malformed', async () => {
+        serveLink(fixture.served.linkOnly);
+        expect(await loadCode(fixture.fragmentHex.slice(0, 64))).toBe(
+            'malformed',
+        );
     });
 
     test('a wrong fragment is the same unavailable answer as a missing link', async () => {
@@ -519,23 +269,18 @@ describe('loading a served share link', () => {
         expect(await load()).toEqual({ kind: 'unavailable' });
     });
 
-    test('a link-only record served as passphrase-free but holding no scope is malformed', async () => {
-        // The passphrase record carries no scope; claiming it needs none must not open it.
-        const link: ServedLink = {
-            ...fixture.served.passphrase,
-            metadata: {
-                ...fixture.served.passphrase.metadata,
-                passphrase_protected: false,
-            },
-        };
-        serveLink(link);
-        let thrown: unknown;
-        try {
-            await load();
-        } catch (error) {
-            thrown = error;
+    test('the record, not the server, says whether there is a passphrase', async () => {
+        for (const [link, kind] of [
+            [fixture.served.passphrase, 'passphrase'],
+            [fixture.served.linkOnly, 'open'],
+        ] as const) {
+            const claimed = !link.metadata.passphrase_protected;
+            serveLink({
+                ...link,
+                metadata: { ...link.metadata, passphrase_protected: claimed },
+            });
+            expect((await load()).kind).toBe(kind);
         }
-        expect(shareOpenCode(thrown)).toBe('malformed');
     });
 
     test('an answer that names another server is a missing link, and sends nobody there', async () => {

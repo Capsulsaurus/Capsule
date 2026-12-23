@@ -21,9 +21,9 @@ import { readFileSync } from 'node:fs';
 
 import * as wasm from '@/generated/wasm/capsule_wasm';
 import {
-    dropPassphraseProofDerand,
     dropPassphraseVerifier,
     PassphraseProver,
+    proveDropPassphraseDerand,
     sealDrop,
     sealDropDerand,
     toWireProof,
@@ -162,7 +162,7 @@ describe('guest-drop cross-language KAT', () => {
             Buffer.from(hex, 'hex').toString('base64');
         expect(
             toWireProof(
-                dropPassphraseProofDerand(
+                proveDropPassphraseDerand(
                     vector.verifier_hex,
                     vector.opaque_id,
                     vector.sent_at,

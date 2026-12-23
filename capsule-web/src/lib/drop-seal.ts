@@ -12,9 +12,9 @@
 
 import {
     type DropPassphraseProof,
-    dropPassphraseProof,
-    dropPassphraseProofDerand,
     dropPassphraseVerifier,
+    proveDropPassphrase,
+    proveDropPassphraseDerand,
     sealDrop,
     sealDropDerand,
     type WasmPassphraseProof,
@@ -23,8 +23,8 @@ import {
 import type { DropPassphraseParams } from './drop-fragment';
 
 export {
-    dropPassphraseProofDerand,
     dropPassphraseVerifier,
+    proveDropPassphraseDerand,
     sealDrop,
     sealDropDerand,
 };
@@ -151,7 +151,7 @@ export class PassphraseProver {
     prove(): DropPassphraseProof {
         const sentAt = Math.floor(this.#now() / 1000) + this.#offset;
         return toWireProof(
-            dropPassphraseProof(this.#verifier, this.#opaqueId, sentAt),
+            proveDropPassphrase(this.#verifier, this.#opaqueId, sentAt),
         );
     }
 

@@ -170,7 +170,7 @@ A sealed key is not a blob. It is a field of a signed or server-held record, has
 
 :::rules[Envelopes]{complete}
 
-E1 (planned #1410). An envelope carries no unauthenticated selector. A suite id or KDF parameter carried with it is associated data, and Argon2id parameters may instead be bounded ([](/design/cryptography/primitives/#password-based-kdf)). The drop and share-scope wraps carry an unauthenticated suite prefix today.
+E1. An envelope carries no unauthenticated selector. A suite id or KDF parameter carried with it is associated data, and Argon2id parameters may instead be bounded ([](/design/cryptography/primitives/#password-based-kdf)).
 
 :::
 
@@ -328,5 +328,4 @@ Not tested, because unbuilt: the header, the commitment (a ciphertext that opens
 - [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal, and refusal of every spent nonce.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): production fetches do not use ranged decryption.
 - [#1409](https://github.com/Capsulsaurus/Capsule/issues/1409): the server's repeated-prefix check.
-- [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410): unauthenticated suite prefix on two wraps.
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.

@@ -158,7 +158,7 @@ People without an account hold keys too, and each kind is kept to what it needs.
 
 :::rules[Guests]{complete}
 
-N1 (planned #1365). A share link carries file keys and never an AMK: one key per asset it covers, under the link secret, with an optional passphrase layer ([](/design/share-links/#security-contract)). An asset link does this today, and an album link still carries the AMKs of the epochs it covers.
+N1. A share link carries file keys and never an AMK: one key per asset it covers, under the link secret, with an optional passphrase layer ([](/design/share-links/#security-contract)).
 
 N2. A guest cannot write into an album. A guest has no write key, so no manifest of theirs verifies.
 
@@ -337,7 +337,6 @@ Not tested, because unbuilt: master-key rotation, identity rotation and its lock
 - [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
-- [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): album links carry AMKs.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): Argon2id bounds.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

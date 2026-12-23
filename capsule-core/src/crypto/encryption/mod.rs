@@ -31,8 +31,7 @@ pub use blob::{
 pub(crate) use envelope::seal_key_envelope_with_nonce;
 pub use envelope::{KEY_ENVELOPE_OVERHEAD, open_key_envelope, seal_key_envelope};
 pub use keywrap::{
-    WRAP_NONCE_LEN, WRAPPED_FILE_KEY_LEN, recover_file_key, recover_file_key_parts, seal_file_key,
-    unseal_file_key,
+    WRAP_NONCE_LEN, WRAPPED_FILE_KEY_LEN, recover_file_key, seal_file_key, unseal_file_key,
 };
 pub use rekey::{
     RekeyStreamError, encrypt_asset_rekey, encrypt_asset_rekey_stream,

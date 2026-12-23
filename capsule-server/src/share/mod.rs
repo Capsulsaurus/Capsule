@@ -79,9 +79,10 @@ use crate::store::{StoreFuture, UserId};
 /// The opaque id as it travels in a URL: lowercase hex over 128 bits.
 pub const OPAQUE_ID_HEX_LEN: usize = OPAQUE_ID_LEN * 2;
 
-/// The largest sealed metadata record `POST /v1/shares` accepts inline, decoded (#653).
+/// The largest sealed metadata record `POST /v1/shares` accepts inline, decoded (#653), and the
+/// largest wrapped secret.
 ///
-/// A `share-metadata/v1` record carries a few hundred bytes of key-free parameters per covered
+/// A share metadata record carries a few hundred bytes of key-free parameters per covered
 /// asset, so 8 MiB holds an album link over tens of thousands of assets. Its base64 is under
 /// 11 MiB, inside the 32 MiB backstop the issue route's group carries
 /// ([`crate::limits::MAX_REQUEST_BODY_BYTES`]), so the cap is this check's and not a `413`.
