@@ -14,6 +14,8 @@ governs:
 
 A server has to decide which account a request belongs to, but it must not become able to act as that account. Capsule separates the two. A sign-in credential opens a session, and a session only lets a device talk to the server. The account itself is a set of keys that live on the user's devices and are never derived from a password. This page covers accounts, the password path, the second factor and the limits on guessing. Sign-in through an identity provider is on [](/design/oidc/), and tokens, expiry and revocation on [](/design/sessions/).
 
+A server whose operator has an identity provider should turn passwords off and use it ([](/design/oidc/#provider-only-deployments)). The password rules below then never run, and the account's keys work the same way.
+
 ## Threat
 
 The server is not trusted with content, so a password it verifies must not open anything encrypted. An attacker with a phished password, a stolen session or a copy of the database must not gain the account's write identity. A stranger who knows an address must not be able to lock its owner out.

@@ -12,13 +12,13 @@ governs:
   - capsule-cli/src/oidc.rs
 ---
 
-A deployment may already have an identity provider and want its accounts, lifecycle policy and second factors to live there. Capsule can act as an OpenID Connect relying party. The password path and the provider path mint the same sessions and differ only in who verifies the credential. A deployment may enable either or both.
+A deployment may already have an identity provider and want its accounts, lifecycle policy and second factors to live there. Capsule can act as an OpenID Connect relying party. The password path and the provider path mint the same sessions and differ only in who verifies the credential. A deployment may enable either or both. **Provider-only is the recommended way to run a server** for anyone who already has a provider, and it is the deployment this project hardens first ([](#provider-only-deployments)).
 
 ## Threat
 
 The provider decides who may sign in, so it is trusted for authentication. It is not trusted with keys: a provider sign-in opens a session and nothing more (:rule[design/authentication#A1]). The rest of the network is hostile. An attacker may try to make a victim's client finish the attacker's sign-in (login CSRF), to replay a token minted for another request, to steer the server to a different issuer (mix-up), or to fill the server with unfinished ceremonies.
 
-Two limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (:rule[O14]). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (:rule[O15]).
+Three limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (:rule[O14]). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (:rule[O15]). **And the provider cannot end a Capsule session.** An account disabled there can open no new session here, but the sessions it has live on until they expire or the person ends them ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
 
 ## Design
 
@@ -127,7 +127,7 @@ N3. The device flow binds no port and never opens a browser. It waits one interv
 
 ## Provider-Only Deployments
 
-An operator can turn the password path off. The point is a smaller surface to audit, so the refusal must come before anything else runs.
+An operator can turn the password path off, and one who runs a provider should. The provider then owns credential strength, lockout and the second factor, and Capsule stops storing password hashes for anyone. What remains here is a smaller surface to audit, so the refusal must come before anything else runs. Setting it up is in [](/guides/self-hosting/).
 
 :::rules[Passwords disabled]{complete}
 
@@ -143,6 +143,27 @@ D5. The server's discovery document says whether passwords are accepted and wher
 
 :::
 
+### What the Operator Sets Today
+
+Capsule checks that a token is genuine. It does not check who may hold an account, or how strongly they signed in. Until it does, the operator settles it, at the provider except for the last:
+
+1. Assign the application only to the people who may have an account. Anyone the provider lets through gets one (:rule[O11]).
+2. Require a phishing-resistant factor, such as a passkey.
+3. Register a confidential client and set its secret, rather than a public one.
+4. Allow the one redirect address in use, and no wildcard.
+5. Shorten `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` on the server to the longest a person who has left may keep a session. No operator command ends one account's sessions. Rotating the token key ends everyone's (:rule[design/sessions#T4]).
+
+### Hardening Order
+
+The remaining work, most valuable first ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)):
+
+1. Fresh authentication: :rule[O14] and :rule[O15].
+2. Deprovisioning: a way for a disabled account to lose its sessions. The design is open.
+3. A limit on who may sign in, by a claim the operator names.
+4. A required strength of login, by `acr` or `amr`.
+5. Budgets per source address: :rule[O4] and :rule[G7].
+6. Client authentication without a shared secret.
+
 ## Validation
 
 An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
@@ -151,4 +172,4 @@ Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_dir
 
 ## Gaps
 
-The planned rules above are the whole list. :rule[O14] and :rule[O15] are the ones that matter for security.
+The planned rules above, and the items of the hardening order that have no rule yet ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
