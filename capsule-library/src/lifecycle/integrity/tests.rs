@@ -81,6 +81,33 @@ fn a_rotten_original_is_quarantined_and_put_back() {
     assert!(ws.quarantined().is_empty());
 }
 
+/// An original this device imported stays its own through a repair, damaged or missing and with
+/// or without its cache row, so the sweep still may not take it.
+#[test]
+fn a_repaired_import_is_never_the_sweeps_to_take() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = library(&lib);
+    let path = ws.original_path(&id).unwrap();
+    let fetched = lib.path().join("fetched");
+    fs::write(&fetched, ORIGINAL).unwrap();
+    for (missing, rowless) in [(false, false), (false, true), (true, false), (true, true)] {
+        fs::write(&path, b"rot").unwrap();
+        if missing {
+            fs::remove_file(&path).unwrap();
+        }
+        if rowless {
+            ws.db().remove_representations(&id.to_string()).unwrap();
+        }
+        assert!(ws.put_back_original(&id, &fetched).unwrap());
+        let swept = crate::library::cache_sweep(ws.db(), ws.root(), 0).unwrap();
+        assert!(
+            swept.evicted.is_empty(),
+            "missing {missing}, rowless {rowless}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), ORIGINAL);
+    }
+}
+
 /// An original this device made and holds no receipt for is reported when it is gone. One the
 /// server gave it may be absent.
 #[test]

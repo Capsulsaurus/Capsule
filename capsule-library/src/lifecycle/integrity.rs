@@ -370,8 +370,12 @@ impl Workspace {
     }
 
     /// Put the original at `src`, fetched back from the server, in the place of a damaged or
-    /// missing one. The damaged file goes to quarantine first. `false` when the original here is
-    /// sound after all, which leaves it.
+    /// missing one, or back on this device after the cache sweep took it. A damaged file goes to
+    /// quarantine first. `false` when the original here is sound after all, which leaves it.
+    ///
+    /// The original keeps the owner its cache row names. With no row it is this device's own,
+    /// which the sweep never takes, unless it was absent and did not belong here: such an
+    /// original was fetched, and is the sweep's to take again.
     ///
     /// # Errors
     ///
@@ -392,6 +396,13 @@ impl Workspace {
         if hash_file(src).map_err(|e| io("read", src, &e))? != signed {
             return Err(LifecycleError::OriginalMismatch(*asset_id));
         }
+        let fetched = self.original_is_fetched(asset_id)
+            || !(path.exists() || self.should_hold_original(asset));
+        let owner = if fetched {
+            OriginalOwner::Server
+        } else {
+            OriginalOwner::Device
+        };
         if path.exists() {
             self.quarantine(&path, *asset_id, Damage::OriginalCorrupt)?;
         }
@@ -399,9 +410,9 @@ impl Workspace {
         self.index_original_representation(
             asset,
             usize::try_from(bytes).unwrap_or(usize::MAX),
-            OriginalOwner::Server,
+            owner,
         )?;
-        tracing::info!(bytes, "integrity: the original was put back");
+        tracing::info!(bytes, ?owner, "integrity: the original was put back");
         Ok(true)
     }
 

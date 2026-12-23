@@ -94,7 +94,7 @@ Capsule reclaims space itself rather than leave it to the operating system, whic
 
 :::rules[Eviction]{complete}
 
-C1. Only cached renditions and fetched, unpinned originals are evictable. An original counts as fetched only when this device adopted it from the server's feed, so the server holds what is evicted. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
+C1. Only cached renditions and fetched, unpinned originals are evictable. An original counts as fetched only when its bytes came from the server for an asset another device made, so the server holds what is evicted. One this device made stays its own, even after a repair fetched it back. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
 
 C2. Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
 
