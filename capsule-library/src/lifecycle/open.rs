@@ -712,6 +712,16 @@ impl Workspace {
         signer_binding: Option<HardwareSignerBinding>,
     ) -> Result<Self> {
         let library = crate::library::open_library(root)?;
+        // Before anything reads an asset. A record that cannot be settled does not close the
+        // library: it is read as it stands, and no asset is rewritten until the record is.
+        match super::commit::settle(root) {
+            Ok(0) => {}
+            Ok(undone) => tracing::warn!(undone, "workspace open: interrupted edits were undone"),
+            Err(error) => tracing::error!(
+                %error,
+                "workspace open: an interrupted edit could not be undone; edits are refused until it is"
+            ),
+        }
         let account_path = root.join(".library").join("account.cbor");
         let (account, device_signer) = if account_path.exists() {
             let bytes = fs::read(&account_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
@@ -798,6 +808,7 @@ impl Workspace {
         ws.restore_durable_state()?;
         // After the restore, which is what knows every bundle on disk: index the ones an
         // interrupted import left without a catalog row.
+        ws.restore_superseded();
         ws.reconcile_index();
         ws.reconcile_locations();
         tracing::info!(
@@ -1036,9 +1047,11 @@ impl Workspace {
                 .records()
                 .last()
                 .map_or(0, |head| head.manifest.core.plaintext_size);
-            if let Err(e) = self
-                .index_original_representation(asset, usize::try_from(bytes).unwrap_or(usize::MAX))
-            {
+            if let Err(e) = self.index_original_representation(
+                asset,
+                usize::try_from(bytes).unwrap_or(usize::MAX),
+                super::import::OriginalOwner::Device,
+            ) {
                 tracing::warn!(
                     asset_id = %asset.asset_id,
                     error = %e,

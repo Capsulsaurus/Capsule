@@ -30,6 +30,7 @@ use capsule_core::sidecar::sidecar_v1::{
 use jiff::Timestamp;
 use uuid::Uuid;
 
+use super::commit::Rewrite;
 use super::derivatives::{PreparedStill, StillSource};
 use super::upload::FileIdentity;
 use super::{
@@ -54,6 +55,8 @@ pub(super) enum WriteFault {
     SidecarRename,
     /// Before the provenance chain is renamed into place — the sidecar and blob already are.
     ChainRename,
+    /// The process dies at the same point: nothing after it runs, the undo of a rewrite included.
+    Crash,
     /// After a purge removed the original, before it removes anything else.
     PurgeSidecar,
 }
@@ -140,9 +143,27 @@ fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// Rename every staged file into place, in order.
+fn rename_all(staged: Vec<Staged>) -> Result<()> {
+    for file in staged {
+        #[cfg(test)]
+        {
+            let name = file.target.to_string_lossy().into_owned();
+            if name.contains(".provenance.") {
+                inject_write_fault(WriteFault::ChainRename)?;
+                inject_write_fault(WriteFault::Crash)?;
+            } else if file.target.extension().is_some_and(|ext| ext == "cbor") {
+                inject_write_fault(WriteFault::SidecarRename)?;
+            }
+        }
+        file.commit()?;
+    }
+    Ok(())
+}
+
 /// Create `dir` and every missing ancestor, fsyncing each new directory's entry in its parent,
 /// so a crash after an import cannot lose the shard directory its files were written into.
-fn create_dir_durable(dir: &Path) -> Result<()> {
+pub(super) fn create_dir_durable(dir: &Path) -> Result<()> {
     let missing: Vec<&Path> = dir.ancestors().take_while(|p| !p.is_dir()).collect();
     fs::create_dir_all(dir)
         .map_err(|e| LifecycleError::Io(format!("create {}: {e}", dir.display())))?;
@@ -155,7 +176,7 @@ fn create_dir_durable(dir: &Path) -> Result<()> {
 }
 
 /// Fsync `dir`, making the entries just written or renamed into it durable.
-fn sync_dir_entries(dir: &Path) -> Result<()> {
+pub(super) fn sync_dir_entries(dir: &Path) -> Result<()> {
     sync_dir(dir).map_err(|e| LifecycleError::Io(format!("fsync {}: {e}", dir.display())))
 }
 
@@ -589,49 +610,80 @@ impl Workspace {
     /// right call for a writer whose plaintext is already on disk and unchanged (a metadata
     /// edit), which then needs neither to read nor to write the original.
     ///
-    /// Every file is staged to `{name}.tmp` and renamed into place (the single-file atomic
-    /// write of the maintenance doc), so a crash mid-write leaves the previous file intact
-    /// rather than a torn one. All three are staged before any is renamed, and the renames run
-    /// sidecar, then sealed metadata blob, then provenance chain: the chain is what anchors an
-    /// asset ([`find_unanchored`](super::unanchored::find_unanchored)), so it lands last, and a
-    /// crash before it leaves a chainless signed sidecar that `open` reports rather than a torn
-    /// chain that counts as anchored and hides the asset. A stale `.tmp` is the startup
-    /// scrub's to remove. The per-asset *bundle* (sidecar, chain, blob renamed as one unit)
-    /// remains separate work.
+    /// See [`commit_signed_artifacts`](Self::commit_signed_artifacts), of which this is one
+    /// asset.
     pub(super) fn write_signed_artifacts(&self, asset: &AssetState) -> Result<()> {
-        let dir = media_dir(&self.root, asset.capture_utc);
-        create_dir_durable(&dir)?;
-        let prov = cbor::to_canonical_vec(&asset.chain.records().to_vec())
-            .map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        let sidecar = stage(&self.sidecar_path(asset), &asset.sidecar.to_canonical_vec())?;
-        // The sealed metadata blob. Un-regenerable (its nonce is folded into the blob
-        // key), AMK ciphertext, and required by `export_backup` and upload — so it is written
-        // beside the chain rather than held only in memory. An action that mints no blob
-        // (`delete` / `trash-restore`) leaves the previous file in place.
-        let blob = if asset.metadata_blob.is_empty() {
-            None
-        } else {
-            Some(stage(
-                &self.metadata_blob_path(asset),
-                &asset.metadata_blob,
-            )?)
-        };
-        let chain = stage(&self.provenance_path(asset), &prov)?;
+        self.commit_signed_artifacts(&[asset])
+    }
 
-        #[cfg(test)]
-        inject_write_fault(WriteFault::SidecarRename)?;
-        sidecar.commit()?;
-        if let Some(blob) = blob {
-            blob.commit()?;
+    /// Write the signed files of every asset of `assets`, all or none.
+    ///
+    /// Every file is staged to `{name}.tmp` before any is renamed, so a crash while writing
+    /// leaves the previous files. An asset's renames run sidecar, then sealed metadata blob, then
+    /// provenance chain: the chain is what anchors an asset
+    /// ([`find_unanchored`](super::unanchored::find_unanchored)), so it lands last, and an
+    /// interrupted first write leaves a chainless signed sidecar that `open` reports rather than
+    /// a torn chain that counts as anchored and hides the asset.
+    ///
+    /// When any asset is already on disk the renames are one [`Rewrite`]: what they replace is
+    /// recorded first, and a failure or a crash before the last of them puts all of it back. A
+    /// stale `.tmp` is the startup scrub's to remove.
+    pub(super) fn commit_signed_artifacts(&self, assets: &[&AssetState]) -> Result<()> {
+        let mut staged = Vec::new();
+        let mut dirs = std::collections::BTreeSet::new();
+        for asset in assets {
+            let dir = media_dir(&self.root, asset.capture_utc);
+            create_dir_durable(&dir)?;
+            dirs.insert(dir);
+            let chain = cbor::to_canonical_vec(&asset.chain.records().to_vec())
+                .map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+            staged.push(stage(
+                &self.sidecar_path(asset),
+                &asset.sidecar.to_canonical_vec(),
+            )?);
+            // The sealed metadata blob. Un-regenerable (its nonce is folded into the blob key),
+            // AMK ciphertext, and required by `export_backup` and upload — so it is written
+            // beside the chain rather than held only in memory. An action that mints no blob
+            // (`delete` / `trash-restore`) leaves the previous file in place.
+            if !asset.metadata_blob.is_empty() {
+                staged.push(stage(
+                    &self.metadata_blob_path(asset),
+                    &asset.metadata_blob,
+                )?);
+            }
+            staged.push(stage(&self.provenance_path(asset), &chain)?);
         }
-        #[cfg(test)]
-        inject_write_fault(WriteFault::ChainRename)?;
-        chain.commit()?;
-        // One directory fsync makes every rename above durable, and with them an original
-        // `write_asset_files` wrote into the same directory.
-        sync_dir_entries(&dir)?;
+        let rewrite = if assets
+            .iter()
+            .any(|asset| self.provenance_path(asset).exists())
+        {
+            let targets: Vec<std::path::PathBuf> =
+                staged.iter().map(|file| file.target.clone()).collect();
+            Some(Rewrite::begin(&self.root, &targets)?)
+        } else {
+            None
+        };
+
+        let renamed = rename_all(staged).and_then(|()| {
+            // One fsync of each directory makes its renames durable, and with them an original
+            // `write_asset_files` wrote into the same directory.
+            dirs.iter().try_for_each(|dir| sync_dir_entries(dir))
+        });
+        if let Err(error) = renamed {
+            #[cfg(test)]
+            if error.to_string().contains("Crash") {
+                return Err(error);
+            }
+            if let Some(rewrite) = rewrite {
+                rewrite.undo();
+            }
+            return Err(error);
+        }
+        if let Some(rewrite) = rewrite {
+            rewrite.commit()?;
+        }
         tracing::trace!(
-            asset_id = %asset.asset_id,
+            assets = assets.len(),
             "signed artifacts renamed into place and fsynced: sidecar, blob, chain"
         );
         Ok(())
@@ -702,7 +754,7 @@ impl Workspace {
 
     /// The row, tag and location writes [`index_asset_row`](Self::index_asset_row) wraps, unwrapped so a
     /// caller can fold them into a larger scope.
-    fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
+    pub(super) fn write_asset_row(&self, asset: &AssetState) -> rusqlite::Result<()> {
         let db = &self.library.db;
         db.upsert_asset(&asset_row_from_state(asset))?;
         let tags: Vec<String> = asset.sidecar.tags_user.value().into_iter().collect();
@@ -713,21 +765,30 @@ impl Workspace {
         )
     }
 
-    /// Record the asset's own original as a device-owned cache representation — exempt from the
-    /// automatic eviction sweep, and the real lifecycle data that sweep then operates on.
+    /// Record the asset's original in the cache index: exempt from the automatic eviction sweep
+    /// when this device is its owner, and the sweep's to take when the server is.
     pub(super) fn index_original_representation(
         &self,
         asset: &AssetState,
         bytes: usize,
+        owner: OriginalOwner,
     ) -> Result<()> {
         self.library
             .db
-            .upsert_representation(&self.original_representation_row(
-                asset,
-                bytes,
-                OriginalOwner::Device,
-            ))
+            .upsert_representation(&self.original_representation_row(asset, bytes, owner))
             .map_err(|e| LifecycleError::Db(e.to_string()))
+    }
+
+    /// Whether `asset_id`'s original was fetched from the server rather than made here. An
+    /// original with no row is taken for this device's own.
+    pub(super) fn original_is_fetched(&self, asset_id: &Uuid) -> bool {
+        self.library
+            .db
+            .representations_for(&asset_id.to_string())
+            .is_ok_and(|rows| {
+                rows.iter()
+                    .any(|row| row.tier == "original" && !row.is_owned_original)
+            })
     }
 
     fn original_representation_row(

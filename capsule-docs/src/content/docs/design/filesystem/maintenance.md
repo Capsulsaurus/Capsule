@@ -44,9 +44,9 @@ A1. A signed artifact is staged beside its target, flushed and renamed. All of a
 
 A2. An imported original is copied and hashed as it is copied, and renamed only if it matches the signed digest. The copy on disk is re-read before a Move-mode source is deleted (:rule[design/transfer/durability#W1]). It is never a hard link to its source.
 
-A3 (planned #1596). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
+A3. A rewrite of an asset's files commits as one bundle. What it replaces is recorded durably before the first rename, and removing that record is the commit. A failure puts the replaced versions back at once, and opening the library does so after a crash. While a record cannot be settled, no asset is rewritten.
 
-A4 (planned #1596). A stack edit commits every sidecar and chain it touches as one batch, or none.
+A4. An edit of several members of a stack commits every sidecar and chain it touches as one such bundle, or none.
 
 A5. An asset's index rows are written after its files are durable, in one transaction. A bulk import commits them in bounded batches, each asset a savepoint, and a batch commits before any source is released.
 
@@ -131,6 +131,7 @@ D3. The survivor takes the union of albums and tags, the highest rating and the 
 ## Validation
 
 - Write order: `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_chain_rename_leaves_a_reported_chainless_sidecar`, `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_sidecar_rename_leaves_nothing_unanchored`.
+- Bundle rewrites: `capsule-library/src/lifecycle/commit/tests.rs::a_crash_between_renames_is_undone_on_open`, `capsule-library/src/lifecycle/commit/tests.rs::a_failed_edit_puts_every_file_back`, `capsule-library/src/lifecycle/commit/tests.rs::a_stack_edit_is_all_or_none`, `capsule-library/src/lifecycle/commit/tests.rs::an_unreadable_record_refuses_edits_and_stays`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`, `capsule-library/src/library/rebuild/tests.rs::a_rebuild_does_not_index_a_sidecar_without_a_readable_chain`.
 - Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
 - Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`, `capsule-library/src/library/scrub/tests.rs::opening_removes_an_interrupted_imports_plaintext_and_no_other_staging`.
@@ -139,4 +140,4 @@ D3. The survivor takes the union of albums and tags, the highest rating and the 
 
 ## Gaps
 
-Content validation, quarantine and re-fetch are [#1595](https://github.com/Capsulsaurus/Capsule/issues/1595), bundle commits [#1596](https://github.com/Capsulsaurus/Capsule/issues/1596) and deduplication [#1597](https://github.com/Capsulsaurus/Capsule/issues/1597). Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).
+Content validation, quarantine and re-fetch are [#1595](https://github.com/Capsulsaurus/Capsule/issues/1595) and deduplication [#1597](https://github.com/Capsulsaurus/Capsule/issues/1597). Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).

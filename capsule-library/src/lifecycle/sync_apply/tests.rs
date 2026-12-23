@@ -1066,6 +1066,67 @@ fn a_remote_record_onto_the_held_head_advances_the_adopted_asset() {
     assert!(pair.b.tombstones().contains(&asset));
 }
 
+/// `b`'s signed `replace` of the asset with `original`, as the feed would serve it.
+fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
+    use capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix;
+
+    let (asset, album) = (pair.asset, pair.album);
+    let digest = capsule_core::crypto::hash::hash_bytes(original);
+    let next = pair
+        .b
+        .next_state(&asset, Action::Replace, None, |sidecar, _| {
+            sidecar.hash = digest;
+        })
+        .unwrap();
+    let mut core = next.chain.records().last().unwrap().manifest.core.clone();
+    let key = pair
+        .b
+        .original_file_key(pair.b.album(&album).unwrap(), &core)
+        .unwrap();
+    let ciphertext = encrypt_asset_vec_with_prefix(&key, core.nonce_prefix, original).1;
+    core.ciphertext_hash = capsule_core::crypto::hash::hash_bytes(&ciphertext);
+    Wire {
+        manifest_cbor: cbor::to_canonical_vec(&signed_record(&pair.b, album, core)).unwrap(),
+        metadata_blob: next.metadata_blob,
+        ciphertext,
+    }
+}
+
+/// A replacement another device signed takes the original's name here, and the original this
+/// device imported, which nothing says the server holds, is kept beside the library until the
+/// release gate passes. When its record does not land, the original is back under its name.
+#[test]
+fn a_remote_replacement_holds_the_original_it_displaces() {
+    use crate::lifecycle::import::{WriteFault, with_write_fault};
+
+    let (mut pair, _) = adopted_pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let edited = b"\xFF\xD8\xFF the original as edited elsewhere".to_vec();
+    let wire = replacement(&mut pair, &edited);
+    let head = pair.a.asset(&asset).unwrap().chain.head();
+    let plaintext = pair.staging.path().join("edited");
+    std::fs::write(&plaintext, &edited).unwrap();
+
+    with_write_fault(WriteFault::ChainRename, 0, || {
+        pair.a
+            .adopt_remote_original(entry(album, &wire, head).head(), &plaintext)
+    })
+    .expect_err("the record does not land");
+    assert_eq!(pair.a.read_plaintext(&asset).unwrap(), pair.original);
+    assert!(pair.a.superseded_originals().is_empty());
+
+    std::fs::write(&plaintext, &edited).unwrap();
+    let (_, adoption) = pair
+        .a
+        .adopt_remote_original(entry(album, &wire, head).head(), &plaintext)
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Advanced));
+    assert_eq!(pair.a.read_plaintext(&asset).unwrap(), edited);
+    let held = pair.a.superseded_originals();
+    assert_eq!(held.len(), 1);
+    assert_eq!(std::fs::read(&held[0].path).unwrap(), pair.original);
+}
+
 /// An entry whose record the held chain already contains is held already, and writes nothing.
 #[test]
 fn a_record_already_held_is_not_adopted_twice() {

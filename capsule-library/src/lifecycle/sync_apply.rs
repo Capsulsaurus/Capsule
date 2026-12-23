@@ -1363,22 +1363,25 @@ impl Workspace {
         // A replaced original is placed before anything of the asset changes, so an original
         // that is not the signed one leaves the held asset exactly as it was. It keeps the held
         // original's name: its shard and extension.
+        let mut superseded = None;
         let placed = match plaintext.filter(|_| replaces_original) {
             Some(plaintext) => {
+                superseded = self.hold_superseded(held)?;
                 let expected = facts.sidecar.as_ref().map_or(held.sidecar.hash, |s| s.hash);
-                Some(self.place_original_from(held, plaintext, expected)?)
+                Some(
+                    self.place_original_from(held, plaintext, expected)
+                        .inspect_err(|_| self.restore_superseded())?,
+                )
             }
             None => None,
         };
         // The record's sealed metadata replaces the held one, so the blob the create binds is
         // kept first, as a local edit keeps it: an upload of the create needs those bytes.
         if binds {
-            self.keep_create_metadata_blob(&asset_id)?;
+            self.keep_create_metadata_blob(&asset_id)
+                .inspect_err(|_| self.restore_superseded())?;
         }
-        let asset = self
-            .assets
-            .get_mut(&asset_id)
-            .expect("the asset is held: checked above");
+        let mut asset = self.assets[&asset_id].clone();
         if let Some(sidecar) = facts.sidecar.as_ref().filter(|_| binds) {
             asset.sidecar = sidecar.clone();
             asset.metadata_blob = metadata_blob.to_vec();
@@ -1387,15 +1390,21 @@ impl Workspace {
             }
         }
         asset.chain = chain;
-        let asset = &self.assets[&asset_id];
+        let fetched = self.original_is_fetched(&asset_id);
+        if let Err(error) = self.commit_states(vec![asset]) {
+            self.restore_superseded();
+            return Err(error);
+        }
         if let Some(bytes) = placed {
             self.index_original_representation(
-                asset,
+                &self.assets[&asset_id],
                 usize::try_from(bytes).unwrap_or(usize::MAX),
+                OriginalOwner::Server,
             )?;
         }
-        self.write_signed_artifacts(asset)?;
-        self.index_asset_row(asset)?;
+        if let Some(superseded) = &superseded {
+            self.settle_replaced(superseded, fetched)?;
+        }
         Ok(Adoption::Advanced)
     }
 }

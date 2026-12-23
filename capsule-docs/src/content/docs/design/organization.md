@@ -130,7 +130,7 @@ S2. Every member of a stack is in the same container album, whose key seals the 
 
 S3 (planned #1620). Moving a member to another album removes it from the stack.
 
-S4 (planned #1596). An edit of several members is staged and committed as one ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)). Today each member is written on its own, so an interrupted edit can leave some changed.
+S4. An edit of several members is staged and committed as one ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
 
 S5. Import detects a RAW with the JPEG of the same name, and attaches an XMP sidecar. Every type can be stacked by hand.
 

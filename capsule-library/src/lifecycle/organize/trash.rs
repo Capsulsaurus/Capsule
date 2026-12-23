@@ -382,6 +382,7 @@ impl Workspace {
     fn remove_asset_files(&self, asset_id: &Uuid) -> Result<usize> {
         let asset = &self.assets[asset_id];
         let dir = media_dir(&self.root, asset.capture_utc);
+        self.remove_superseded(asset_id)?;
         self.remove_files_in(&dir, asset_id, Some(&asset.ext))
     }
 

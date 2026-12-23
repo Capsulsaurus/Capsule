@@ -34,6 +34,7 @@
 
 mod album;
 mod backup;
+mod commit;
 mod derivatives;
 mod drops;
 mod enrollment;
@@ -47,6 +48,7 @@ mod places;
 mod provenance;
 mod reseal;
 mod sharing;
+mod superseded;
 mod sync_apply;
 mod unanchored;
 mod upload;
@@ -330,6 +332,7 @@ impl AlbumKeys {
 }
 
 /// In-memory state for one managed asset.
+#[derive(Clone)]
 pub struct AssetState {
     /// Asset id (== file_id).
     pub asset_id: Uuid,

@@ -79,7 +79,7 @@ W3 (planned #1297). Releasing a device-owned original to reclaim space ([](/desi
 
 W4. Releasing an original handed to a delegate ([](/design/peering/#delegation)). The origin fetches the receipt from the server itself, never from the delegate.
 
-W5 (planned #1603). Discarding irreplaceable working state tied to a write, such as the pre-edit copy across a `replace`. No code path consults the gate for it.
+W5. Discarding irreplaceable working state tied to a write: the original a `replace` displaced. It is held beside the library, and put back if the replacement never finished. One the server gave this device is not held.
 
 W6. The gate does not apply to a deliberate delete, which the retention window governs, to rebuildable derivative cache, or to re-fetchable server-origin blobs. The SQLite catalog is not rebuildable cache and is never evicted as one ([](/design/versioning/#client-catalog-migration)).
 
@@ -181,6 +181,7 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 - The verdict: `capsule-server/tests/storage.rs::an_unassociated_hash_is_not_stored_even_when_the_bytes_are_there`, `capsule-server/tests/storage.rs::another_owners_asset_is_not_verifiable`, `capsule-server/tests/storage.rs::a_blob_awaiting_collection_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::an_asset_whose_manifest_never_landed_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::a_deep_scan_catches_corruption_a_structural_check_calls_stored`.
 - Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`.
 - Attestations: `capsule-sdk/src/verify/tests.rs::a_replayed_attestation_is_rejected`, `capsule-library/src/library/attestations/tests.rs::appending_is_idempotent_on_the_nonce_and_keeps_arrival_order`.
+- A displaced original: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_replacement_holds_the_original_it_displaces`, `capsule-library/src/lifecycle/superseded/tests.rs::a_displaced_original_is_held_until_the_gate_passes`, `capsule-library/src/lifecycle/superseded/tests.rs::an_unfinished_replacement_is_undone_on_open`.
 - Not tested: the whole gate against a server that loses bytes between the verdict and the release.
 
 ## Gaps
