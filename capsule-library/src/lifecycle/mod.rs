@@ -512,10 +512,9 @@ pub struct Workspace {
     /// [`AlbumStore`](capsule_core::crypto::keys::AlbumStore) and restored on open — without
     /// it a reopened library could hold an AMK and still not verify a single manifest.
     authorities: HashMap<Uuid, Authority>,
-    /// The persisted authorities this build could not restore, by album, exactly as they were
-    /// read. They verify nothing here. They are kept so that the next write of the keystore
-    /// carries them on instead of erasing them.
-    refused_authorities: HashMap<Uuid, PersistedAuthority>,
+    /// What this build could not use of an album's persisted authority and signing seeds, by
+    /// album, kept so that the next write of the keystore carries it.
+    refused_capabilities: HashMap<Uuid, album::RefusedCapabilities>,
     assets: HashMap<Uuid, AssetState>,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via

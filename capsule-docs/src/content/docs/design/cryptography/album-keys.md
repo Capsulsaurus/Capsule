@@ -159,7 +159,7 @@ In an album without a group, the owner's device attests the new epoch under the 
 
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `write_tier_distribution_must_match_the_chain_attestation`.
-- Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`.
+- Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`, `capsule-library/src/lifecycle/album/tests.rs::a_recovery_keeps_a_refused_authority_beside_the_healthy_albums`.
 
 Not tested, because unbuilt: the sender checks of :rule[M1], a reader in the group (:rule[M4]), and committer roles.
 

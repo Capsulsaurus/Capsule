@@ -15,10 +15,72 @@ use capsule_core::metadata::crdt::{AddId, OrSet};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, normalize_label};
 use serde_bytes::ByteBuf;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
 use crate::utils::paths::write_durable;
+
+/// What one album's keystore entry holds that this build could not use, exactly as it was read.
+///
+/// None of it signs or verifies anything here. It is kept so that the next write of the keystore
+/// carries it on instead of erasing what another build can still read.
+#[derive(Debug, Default)]
+pub(super) struct RefusedCapabilities {
+    /// An authority that did not restore.
+    authority: Option<PersistedAuthority>,
+    /// A write-tier signing seed that did not decode.
+    write_tier_seed: Option<Zeroizing<Vec<u8>>>,
+    /// An admin signing seed that did not decode.
+    admin_seed: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl RefusedCapabilities {
+    fn holds_a_seed(&self) -> bool {
+        self.write_tier_seed.is_some() || self.admin_seed.is_some()
+    }
+
+    fn any(&self) -> bool {
+        self.authority.is_some() || self.holds_a_seed()
+    }
+
+    /// Remove from `album` everything refused, leaving what this build can use.
+    fn strip_from(&self, album: &mut PersistedAlbum) {
+        if self.authority.is_some() {
+            album.authority = None;
+        }
+        if self.write_tier_seed.is_some() {
+            album.write_tier_seed64 = None;
+        }
+        if self.admin_seed.is_some() {
+            album.admin_seed64 = None;
+        }
+    }
+}
+
+/// The signing key a persisted seed decodes to, or `None` with the seed's bytes put in `refused`.
+fn usable_seed(
+    album_id: Uuid,
+    which: &'static str,
+    key: std::result::Result<Option<HybridSigningKey>, AlbumStoreError>,
+    seed: Option<&ByteBuf>,
+    refused: &mut Option<Zeroizing<Vec<u8>>>,
+) -> Option<HybridSigningKey> {
+    match key {
+        Ok(key) => key,
+        Err(error) => {
+            tracing::warn!(
+                %album_id,
+                which,
+                %error,
+                "album store: undecodable signing seed; it is kept as it is, and the album cannot \
+                 use it"
+            );
+            *refused = seed.map(|bytes| Zeroizing::new(bytes.to_vec()));
+            None
+        }
+    }
+}
 
 /// What [`Workspace::plan_album_key_escrows`] decided, per album, in album id order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -195,7 +257,9 @@ impl Workspace {
     /// with this device ([`EscrowCoverage::Divergent`]) or does not open under this master key
     /// ([`EscrowCoverage::Unreadable`]) is left alone too, and the album is reported
     /// [`uncovered`](AlbumKeyEscrowPlan::uncovered): replacing it could lose epochs a recovery
-    /// needs, so the caller holds the album's assets back instead.
+    /// needs, so the caller holds the album's assets back instead. A seed or authority this build
+    /// could not read counts as lacking, so it never replaces one the server holds. It is still
+    /// escrowed for an album the server holds nothing for, beside the content keys.
     ///
     /// Network-free. A client fetches what the server holds, asks this, and stores
     /// [`album_key_escrow`](Self::album_key_escrow) for each album in
@@ -217,7 +281,13 @@ impl Workspace {
                 plan.to_store.push(album.album_id);
                 continue;
             };
-            match album.escrow_coverage(blob, &self.account.master) {
+            // What this build refused does not count as held: another device's escrow may carry a
+            // capability that works, and unequal bytes here must not replace it.
+            let mut usable = album.clone();
+            if let Some(refused) = self.refused_capabilities.get(&album.album_id) {
+                refused.strip_from(&mut usable);
+            }
+            match usable.escrow_coverage(blob, &self.account.master) {
                 EscrowCoverage::Current => plan.current += 1,
                 EscrowCoverage::Behind => {
                     tracing::info!(
@@ -256,12 +326,16 @@ impl Workspace {
     /// escrowed it held it, so `ensure_album` resolves the derived default album rather than
     /// minting a fresh AMK under an id the account's other devices already wrote under.
     ///
-    /// Every escrow is opened and every carried authority re-verified before the keystore is
-    /// written, and an escrow that opens but is inconsistent refuses the whole adoption with
+    /// Every escrow is opened before the keystore is written, and an escrow that opens but is inconsistent refuses the whole adoption with
     /// nothing persisted — a library that silently lacked one album would mint over it at the
     /// next `ensure_album`. An album this workspace already holds keeps its own keys and is
     /// counted in [`AdoptedAlbumKeys::already_held`]: a held content key is never swapped
     /// underneath the authority that attests it.
+    ///
+    /// An authority or signing seed this build cannot use is no inconsistency. The album is adopted
+    /// with its content keys and is read-only, and the refused bytes are kept, as when a library is
+    /// opened ([`apply_album_store`](Self::apply_album_store)). Refusing it would make one such
+    /// album cost the account every other one.
     ///
     /// An escrow that does **not open** under this master key is skipped and counted in
     /// [`AdoptedAlbumKeys::unopenable`]. It is sealed under another master key — the escrow was
@@ -273,8 +347,7 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::AlbumStore`] when an escrow opens but holds
-    /// another album than the id it was served under, or carries an authority that does not
-    /// re-verify, or when the keystore cannot be written.
+    /// another album than the id it was served under, or when the keystore cannot be written.
     #[tracing::instrument(skip_all, fields(escrowed = escrowed.len()))]
     pub fn adopt_album_key_escrows(
         &mut self,
@@ -306,13 +379,10 @@ impl Workspace {
                 already_held += 1;
                 continue;
             }
-            if let Some(authority) = &album.authority {
-                authority.restore(*album_id, &album.held_epochs())?;
-            }
             tracing::debug!(
                 album_id = %album_id,
                 epochs = album.amks.len(),
-                writable = album.write_tier_seed64.is_some(),
+                has_write_tier = album.write_tier_seed64.is_some(),
                 "album key escrow opened"
             );
             adopted.push(album);
@@ -361,6 +431,15 @@ impl Workspace {
                 "reference authority {album_id}"
             )));
         }
+        // And for one whose signing seed did not decode: the new write-tier key would take the
+        // place of bytes that a build which can read them still needs.
+        if self
+            .refused_capabilities
+            .get(&album_id)
+            .is_some_and(RefusedCapabilities::holds_a_seed)
+        {
+            return Err(AlbumStoreError::MalformedSeed(album_id).into());
+        }
         let next = {
             let album = self
                 .albums
@@ -407,12 +486,17 @@ impl Workspace {
     pub(super) fn album_store_snapshot(&self) -> Result<AlbumStore> {
         let mut store = AlbumStore::new();
         for (album_id, keys) in &self.albums {
+            let refused = self.refused_capabilities.get(album_id);
             let authority = self
                 .authorities
                 .get(album_id)
                 .map(PersistedAuthority::capture)
                 .transpose()?
-                .or_else(|| self.refused_authorities.get(album_id).cloned());
+                .or_else(|| refused.and_then(|refused| refused.authority.clone()));
+            let seed = |key: Option<&HybridSigningKey>, refused: Option<&Zeroizing<Vec<u8>>>| {
+                key.map(|key| ByteBuf::from(key.to_seed_bytes().to_vec()))
+                    .or_else(|| refused.map(|bytes| ByteBuf::from(bytes.to_vec())))
+            };
             store.upsert(PersistedAlbum {
                 album_id: *album_id,
                 name: keys.name.clone(),
@@ -422,14 +506,14 @@ impl Workspace {
                     .map(|(epoch, amk)| (*album_id, *epoch, *amk))
                     .collect(),
                 current_epoch: keys.current_epoch,
-                write_tier_seed64: keys
-                    .write_tier
-                    .as_ref()
-                    .map(|k| ByteBuf::from(k.to_seed_bytes().to_vec())),
-                admin_seed64: keys
-                    .admin
-                    .as_ref()
-                    .map(|k| ByteBuf::from(k.to_seed_bytes().to_vec())),
+                write_tier_seed64: seed(
+                    keys.write_tier.as_ref(),
+                    refused.and_then(|refused| refused.write_tier_seed.as_ref()),
+                ),
+                admin_seed64: seed(
+                    keys.admin.as_ref(),
+                    refused.and_then(|refused| refused.admin_seed.as_ref()),
+                ),
                 authority,
             });
         }
@@ -451,24 +535,29 @@ impl Workspace {
     /// make the whole library unopenable. The album's **content keys are restored regardless** —
     /// an unusable authority costs verification and new writes, never read access — so a warn here
     /// is a degraded album, not a lost one. The authority itself is kept as it was read, and every
-    /// later [`album_store_snapshot`](Self::album_store_snapshot) carries it.
+    /// later [`album_store_snapshot`](Self::album_store_snapshot) carries it. A signing seed that
+    /// does not decode is kept the same way, and the other seed stays in use.
     pub(super) fn apply_album_store(&mut self, store: &AlbumStore) {
         let mut albums = HashMap::new();
         let mut authorities = HashMap::new();
-        let mut refused_authorities = HashMap::new();
+        let mut refused_capabilities = HashMap::new();
         for persisted in store.albums() {
             let album_id = persisted.album_id;
-            let (write_tier, admin) = match (persisted.write_tier_key(), persisted.admin_key()) {
-                (Ok(w), Ok(a)) => (w, a),
-                (Err(e), _) | (_, Err(e)) => {
-                    tracing::warn!(
-                        album_id = %album_id,
-                        error = %e,
-                        "album store: undecodable signing seed; album restored read-only"
-                    );
-                    (None, None)
-                }
-            };
+            let mut refused = RefusedCapabilities::default();
+            let write_tier = usable_seed(
+                album_id,
+                "write-tier",
+                persisted.write_tier_key(),
+                persisted.write_tier_seed64.as_ref(),
+                &mut refused.write_tier_seed,
+            );
+            let admin = usable_seed(
+                album_id,
+                "admin",
+                persisted.admin_key(),
+                persisted.admin_seed64.as_ref(),
+                &mut refused.admin_seed,
+            );
             if let Some(persisted_authority) = &persisted.authority {
                 match persisted_authority.restore(album_id, &persisted.held_epochs()) {
                     Ok(authority) => {
@@ -481,9 +570,12 @@ impl Workspace {
                             "album store: authority could not be restored; it is kept as it is, and \
                              the album is readable but cannot verify or author writes"
                         );
-                        refused_authorities.insert(album_id, persisted_authority.clone());
+                        refused.authority = Some(persisted_authority.clone());
                     }
                 }
+            }
+            if refused.any() {
+                refused_capabilities.insert(album_id, refused);
             }
             albums.insert(
                 album_id,
@@ -508,7 +600,7 @@ impl Workspace {
         );
         self.albums = albums;
         self.authorities = authorities;
-        self.refused_authorities = refused_authorities;
+        self.refused_capabilities = refused_capabilities;
     }
 
     pub(super) fn album(&self, album_id: &Uuid) -> Result<&AlbumKeys> {

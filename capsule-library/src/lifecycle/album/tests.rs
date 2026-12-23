@@ -591,3 +591,83 @@ fn a_refused_authority_survives_every_write_of_the_keystore() {
     ws.create_album("A third").unwrap();
     assert_eq!(authority(&on_disk(&ws)), authority(&before));
 }
+
+/// #1763: one album whose authority this build refuses costs a recovery nothing but that album's
+/// writes. Its content keys, every other album and the refused bytes arrive.
+#[test]
+fn a_recovery_keeps_a_refused_authority_beside_the_healthy_albums() {
+    let src = TempDir::new().unwrap();
+    let mut a = fast_workspace(src.path());
+    let refused = a.create_album("Refused").unwrap();
+    let healthy = a.create_album("Healthy").unwrap();
+    let healthy_escrows = escrows_of(&a);
+    let older = encoded(&sign_as_an_earlier_build(&a, refused));
+    drop(a);
+    let a = Workspace::open(src.path(), b"passphrase", FAST_PARAMS).unwrap();
+
+    // The refused copy never takes the place of an escrow that works, and is stored where the
+    // server holds none: the content keys are in it.
+    let plan = a.plan_album_key_escrows(&healthy_escrows).unwrap();
+    assert_eq!((plan.to_store, plan.uncovered), (vec![], vec![]));
+    assert_eq!(plan.current, 2);
+    let mut both = vec![refused, healthy];
+    both.sort();
+    assert_eq!(
+        a.plan_album_key_escrows(&BTreeMap::new()).unwrap().to_store,
+        both
+    );
+
+    let dst = TempDir::new().unwrap();
+    let mut b = recovered_from(&a, dst.path());
+    let escrowed: Vec<_> = escrows_of(&a).into_iter().collect();
+    assert_eq!(b.adopt_album_key_escrows(&escrowed).unwrap().adopted, 2);
+    assert!(b.authority(&healthy).is_ok());
+    assert!(b.authority(&refused).is_err());
+    assert_eq!(b.albums[&refused].amks, a.albums[&refused].amks);
+    drop(b);
+    let mut b = Workspace::open(dst.path(), b"device b", FAST_PARAMS).unwrap();
+    b.create_album("Another").unwrap();
+    let store = AlbumStore::load(&b.root, &b.account).unwrap().unwrap();
+    assert_eq!(encoded(store.get(&refused).unwrap()), older);
+}
+
+/// #1764: a signing seed this build cannot decode is kept through every write of the keystore,
+/// and takes neither the healthy seed beside it nor the server's escrow with it.
+#[test]
+fn an_undecodable_seed_survives_every_write_of_the_keystore() {
+    type Seed = fn(&mut PersistedAlbum) -> &mut Option<ByteBuf>;
+    let seeds: [Seed; 2] = [
+        |album| &mut album.write_tier_seed64,
+        |album| &mut album.admin_seed64,
+    ];
+    for bad in seeds {
+        let lib = TempDir::new().unwrap();
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Trip").unwrap();
+        let healthy_escrows = escrows_of(&ws);
+        let mut store = ws.album_store_snapshot().unwrap();
+        let mut persisted = store.get(&album).unwrap().clone();
+        *bad(&mut persisted) = Some(ByteBuf::from(vec![7; 96]));
+        let older = encoded(&persisted);
+        store.upsert(persisted.clone());
+        store.save(&ws.root, &ws.account).unwrap();
+        drop(ws);
+
+        let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+        let keys = &ws.albums[&album];
+        assert_eq!(
+            (keys.write_tier.is_some(), keys.admin.is_some()),
+            (
+                persisted.write_tier_key().is_ok(),
+                persisted.admin_key().is_ok()
+            ),
+            "the healthy seed stays in use"
+        );
+        assert!(ws.rotate_epoch(album).is_err());
+        ws.create_album("Another").unwrap();
+        let store = AlbumStore::load(&ws.root, &ws.account).unwrap().unwrap();
+        assert_eq!(encoded(store.get(&album).unwrap()), older);
+        let plan = ws.plan_album_key_escrows(&healthy_escrows).unwrap();
+        assert!(!plan.to_store.contains(&album));
+    }
+}
