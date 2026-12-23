@@ -1665,7 +1665,7 @@ design/protocol/transfer/image-latency	W1	880a953c264cf9b2
 design/protocol/transfer/image-latency	W2	18847ed02fa3c1d9
 design/protocol/transfer/image-latency	W3	fb03adab6d147e0a
 design/protocol/transfer/image-latency	W4	018c7ed3f5eb1a48
-design/quota	A1	5be6f89d41d6ee4d
+design/quota	A1	055930154b913ae5
 design/quota	A2	9dd44acecf3af4cc
 design/quota	A3	2a47c02c83826ed5
 design/quota	A4	4d7e19d6f3b6d5d5
@@ -1673,10 +1673,10 @@ design/quota	E1	0bb96bb6cda0054e
 design/quota	E2	0dd32687e19d37cf
 design/quota	E3	7e097d5e164a0049
 design/quota	E4	4aa7cf4c224cb407
-design/quota	E5	9fbd8c9b96129754
+design/quota	E5	af3b8c5a37e7e51e
 design/quota	E6	389152d1ff1206e5
 design/quota	E7	eacac778ca0e0d2f
-design/quota	E8	54b95432bf83242d
+design/quota	E8	ef69daa4d6720794
 design/quota	F1	5e47d9fe106125a7
 design/quota	F2	557a6dbd7056f52a
 design/quota	F3	5a590cc960aae1af
@@ -2342,7 +2342,7 @@ design/web-upload	B3	e2156609fc597022
 design/web-upload	C1	a0cc1d529c0fe7bf
 design/web-upload	C2	0ae24a160579ff9d
 design/web-upload	C3	807be93f7c6a0f07
-design/web-upload	C4	fc30dcac38466979
+design/web-upload	C4	0ab6c1bd180d669d
 design/web-upload	C5	09d3fb40a0df968f
 design/web-upload	C6	9bfea62677adbdbc
 design/web-upload	C7	0b53e5436ce90378

@@ -1023,33 +1023,17 @@ pub async fn create_drop(
     };
 
     // Invariant 29: the *link owner's* quota, not the guest's — the guest has no account. The
-    // same enforcement point the album path uses, with `upload_user_id = owner_id`.
-    let usage = quota.quotas().usage(&owner).await.map_err(|error| {
-        tracing::error!(%error, %owner, "the quota ledger could not answer for a drop");
-        DropRejection::unavailable()
-    })?;
-    let limits = usage.limits(quota.limits());
-    let state = crate::quota::classify(usage, now, limits);
-    if !crate::quota::admits(
-        state,
-        crate::quota::WriteClass::Upload,
-        usage.used,
-        request.size,
-        limits,
-    ) {
-        // The reservation goes back: a drop the quota refused never happened, and leaving the
-        // cap spent would let a full account burn a guest's link down.
-        refund(&drops, &path.opaque_id, request.size).await;
-        if state == crate::quota::QuotaState::Suspended {
-            tracing::info!(%owner, "a drop was refused: the link owner's quota is suspended");
-            return Err(DropRejection::QuotaSuspended {
-                code: error_codes::QUOTA_SUSPENDED.into(),
-            });
+    // album path's own reservation, with `upload_user_id = owner_id`: concurrent drops are each
+    // charged before a byte arrives, so together they cannot pass the owner's limit. A refusal
+    // gives the link its caps back: a drop the quota refused never happened, and leaving the cap
+    // spent would let a full account burn a guest's link down.
+    let charge = match charge_owner(&quota, &owner, &address, request.size).await {
+        Ok(charge) => charge,
+        Err(rejection) => {
+            refund(&drops, &path.opaque_id, request.size).await;
+            return Err(rejection);
         }
-        return Err(DropRejection::QuotaExceeded {
-            code: error_codes::QUOTA_EXCEEDED.into(),
-        });
-    }
+    };
 
     let upload_id = UploadId::new(Uuid::new_v4().to_string());
     let record = UploadSessionRecord {
@@ -1081,10 +1065,27 @@ pub async fn create_drop(
     };
 
     let drop_id = record.asset_id.to_string();
-    if let Err(error) = drops.sessions().open(record).await {
+    // The stage first, then the record that names it, as the album path opens a session: a stage
+    // with no session is an orphan the sweeps delete, never a session that cannot take a byte.
+    if let Err(error) = drops.blobs().begin(&upload_id).await {
+        tracing::error!(%error, "the blob store could not stage a drop");
+        undo_create(&drops, &path.opaque_id, &record).await;
+        return Err(DropRejection::from_blob_store(&error, drops.clock()));
+    }
+    if let Err(error) = drops.sessions().open(record.clone()).await {
         tracing::error!(%error, "the upload session store could not open a drop");
-        refund(&drops, &path.opaque_id, request.size).await;
+        undo_create(&drops, &path.opaque_id, &record).await;
         return Err(DropRejection::unavailable());
+    }
+
+    // Charged nothing because the bytes were already attributed: that attribution may have gone
+    // while the session opened, so it is asked again now the session holds the address
+    // ([`crate::upload::reservation`], "Racing a create for the same bytes").
+    if charge == crate::quota::UploadCharge::AlreadyAttributed
+        && let Err(rejection) = charge_owner(&quota, &owner, &address, request.size).await
+    {
+        undo_create(&drops, &path.opaque_id, &record).await;
+        return Err(rejection);
     }
 
     // The guest's declaration, held until the bytes land. It has nowhere to live on the upload
@@ -1106,14 +1107,8 @@ pub async fn create_drop(
         .await
     {
         tracing::error!(%error, "a drop declaration could not be held");
-        refund(&drops, &path.opaque_id, request.size).await;
+        undo_create(&drops, &path.opaque_id, &record).await;
         return Err(DropRejection::unavailable());
-    }
-
-    if let Err(error) = drops.blobs().begin(&upload_id).await {
-        tracing::error!(%error, "the blob store could not stage a drop");
-        refund(&drops, &path.opaque_id, request.size).await;
-        return Err(DropRejection::from_blob_store(&error, drops.clock()));
     }
 
     tracing::info!(%owner, size = request.size, "a guest opened a drop session");
@@ -2050,6 +2045,52 @@ fn start_deposit(
         }
         .instrument(tracing::Span::current()),
     )
+}
+
+/// Reserve a drop's declared size against its link owner's quota, or say why it is refused.
+async fn charge_owner(
+    quota: &crate::quota::QuotaContext,
+    owner: &UserId,
+    address: &ContentAddress,
+    size: u64,
+) -> Result<crate::quota::UploadCharge, DropRejection> {
+    match crate::quota::reserve_upload(quota, owner, address, size).await {
+        Ok(
+            charge @ (crate::quota::UploadCharge::Admitted
+            | crate::quota::UploadCharge::AlreadyAttributed),
+        ) => Ok(charge),
+        Ok(crate::quota::UploadCharge::Refused) => {
+            tracing::info!(%owner, size, "a drop was refused: it would pass the link owner's quota");
+            Err(DropRejection::QuotaExceeded {
+                code: error_codes::QUOTA_EXCEEDED.into(),
+            })
+        }
+        Ok(crate::quota::UploadCharge::Suspended) => {
+            tracing::info!(%owner, "a drop was refused: the link owner's quota is suspended");
+            Err(DropRejection::QuotaSuspended {
+                code: error_codes::QUOTA_SUSPENDED.into(),
+            })
+        }
+        Err(error) => {
+            tracing::error!(%error, %owner, "the quota ledger could not answer for a drop");
+            Err(DropRejection::unavailable())
+        }
+    }
+}
+
+/// Undo a create that failed after its caps and its owner's quota were reserved: the session and
+/// its stage go, the link gets its caps back and the owner their quota. Each step is logged
+/// rather than failed; what one leaves is the sweeps' to reclaim.
+async fn undo_create(drops: &DropContext, opaque_id: &str, record: &UploadSessionRecord) {
+    let upload = &record.upload_id;
+    if let Err(error) = drops.sessions().discard(upload).await {
+        tracing::error!(%error, %upload, "a drop that was not opened could not be discarded");
+    }
+    if let Err(error) = drops.blobs().abandon(upload).await {
+        tracing::error!(%error, %upload, "the stage of a drop that was not opened was not dropped");
+    }
+    refund(drops, opaque_id, record.total_size).await;
+    crate::upload::reservation::release_logged(drops.upload(), record).await;
 }
 
 /// Put a reservation back, logging rather than failing: the caller is already refusing.

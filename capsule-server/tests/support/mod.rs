@@ -5046,6 +5046,15 @@ impl Fixture {
         let activity_context = ActivityContext::new(activity.clone(), clock.clone());
         let readiness = Arc::new(SwitchableReadiness::default());
 
+        let upload = UploadContext::new(
+            uploads.clone(),
+            claimed.clone(),
+            index_fault.clone(),
+            authority.clone(),
+            QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
+            clock.clone(),
+            UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
+        );
         // One index behind both modules, which is what makes "upload it, then read it back off
         // the feed" a test of the server rather than of two disconnected doubles.
         let app = App::new(Modules {
@@ -5065,15 +5074,7 @@ impl Fixture {
             // Every module reads the index **through** the crash seam, so an armed fault is a
             // property of the server rather than of one module's wiring — and a disarmed one is
             // a delegating pass-through, which is what every other case sees.
-            upload: UploadContext::new(
-                uploads.clone(),
-                claimed.clone(),
-                index_fault.clone(),
-                authority.clone(),
-                QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
-                clock.clone(),
-                UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
-            ),
+            upload: upload.clone(),
             sync: SyncContext::new(
                 index_fault.clone(),
                 blobs.clone(),
@@ -5136,12 +5137,7 @@ impl Fixture {
             ),
             moderation: ModerationContext::new(moderation.clone()),
             share: ShareContext::new(shares.clone(), claimed.clone(), clock.clone()),
-            drops: DropContext::new(
-                dropstore.clone(),
-                uploads.clone(),
-                claimed.clone(),
-                clock.clone(),
-            ),
+            drops: DropContext::new(dropstore.clone(), upload),
             counters: CounterContext::new(counters.clone(), clock.clone()),
             activity: activity_context.clone(),
             health: HealthContext::new(vec![readiness.clone()]),
@@ -5247,6 +5243,15 @@ impl Fixture {
         let tokens = Arc::new(signer_from(&der, clock.clone()));
         let issued = Arc::new(SwitchableRevocations::new(clock.clone()));
         let quotas = Arc::new(SwitchableQuota::new());
+        let upload = UploadContext::new(
+            Arc::new(SwitchableUploads::new(clock.clone())),
+            blobs.clone(),
+            index.clone(),
+            authority,
+            QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited()),
+            clock.clone(),
+            UploadPolicy::default(),
+        );
         let app = App::new(Modules {
             auth: AuthContext::new(AuthCollaborators {
                 sessions: Arc::new(SwitchableSessions::new(clock.clone())),
@@ -5260,15 +5265,7 @@ impl Fixture {
                 account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
             }),
-            upload: UploadContext::new(
-                Arc::new(SwitchableUploads::new(clock.clone())),
-                blobs.clone(),
-                index.clone(),
-                authority,
-                QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited()),
-                clock.clone(),
-                UploadPolicy::default(),
-            ),
+            upload: upload.clone(),
             sync: SyncContext::new(
                 index.clone(),
                 blobs.clone(),
@@ -5330,12 +5327,7 @@ impl Fixture {
                 blobs.clone(),
                 clock.clone(),
             ),
-            drops: DropContext::new(
-                Arc::new(InMemoryDrops::new()),
-                Arc::new(SwitchableUploads::new(clock.clone())),
-                blobs,
-                clock.clone(),
-            ),
+            drops: DropContext::new(Arc::new(InMemoryDrops::new()), upload),
             counters: CounterContext::new(Arc::new(InMemoryCounters::new()), clock.clone()),
             activity: ActivityContext::new(Arc::new(InMemoryActivity::new()), clock.clone()),
             health: HealthContext::new(Vec::new()),

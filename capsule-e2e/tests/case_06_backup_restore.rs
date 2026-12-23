@@ -41,6 +41,7 @@ use capsule_cli::restore::{
     AssetRestoreStatus, RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope, STAGING_DIR,
 };
 use capsule_cli::session::SessionStore;
+use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK, ciphertext_len};
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::provenance::ProvenanceChain;
@@ -936,22 +937,20 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         "B holds exactly the keys A escrowed, every epoch of every album"
     );
 
-    // An earlier restore on B was cut off halfway through one original: its part file holds
-    // the first half of that original's ciphertext.
+    // An earlier restore on B was cut off partway through one original: its staging file holds
+    // the plaintext of that original's first STREAM chunk.
     let out = tempfile::tempdir().expect("a restore directory");
     let bundle = a
         .workspace
         .upload_bundle(&resumed_asset)
         .expect("the asset's bundle");
-    let ciphertext = bundle.original.to_vec().expect("the ciphertext reads");
-    let half = ciphertext.len() / 2;
     let staging = out.path().join(STAGING_DIR);
     std::fs::create_dir_all(&staging).expect("the staging directory");
     std::fs::write(
-        staging.join(format!("{}.part", bundle.ciphertext_hash.to_hex())),
-        &ciphertext[..half],
+        staging.join(format!("{}.opening", bundle.ciphertext_hash.to_hex())),
+        &sources[&resumed_asset.to_string()][..PLAINTEXT_CHUNK],
     )
-    .expect("the part file writes");
+    .expect("the staging file writes");
 
     let options = RestoreOptions {
         scope: RestoreScope::Library,
@@ -966,8 +965,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     assert_eq!(restored.restored, sources.len(), "{restored:#?}");
     assert_eq!(restored.failed, 0, "{restored:#?}");
     assert_eq!(
-        restored.resumed_bytes, half as u64,
-        "the interrupted original resumed from its part file"
+        restored.resumed_bytes, CIPHERTEXT_CHUNK as u64,
+        "the interrupted original resumed from its staging file"
     );
     for outcome in &restored.outcomes {
         assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
@@ -979,10 +978,11 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
             outcome.asset_id
         );
         if outcome.asset_id == resumed_asset.to_string() {
-            assert_eq!(outcome.resumed_bytes, half as u64);
+            assert_eq!(outcome.resumed_bytes, CIPHERTEXT_CHUNK as u64);
             assert_eq!(
                 outcome.fetched_bytes,
-                (ciphertext.len() - half) as u64,
+                ciphertext_len(sources[&resumed_asset.to_string()].len() as u64)
+                    - CIPHERTEXT_CHUNK as u64,
                 "only the bytes past the part file were fetched"
             );
         }

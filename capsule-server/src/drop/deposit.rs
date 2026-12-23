@@ -232,6 +232,12 @@ async fn drive(drops: &DropContext, record: &UploadSessionRecord) -> Result<(), 
             return Err(failure);
         }
     }
+    // Charged to the link's owner since the session was created; the bytes are stored now, so the
+    // reservation is settled ([`crate::upload::reservation::settle`]) and the drop's place in the
+    // owner's usage stands until the blob is collected.
+    crate::upload::reservation::settle(drops.upload(), record)
+        .await
+        .map_err(unavailable("settle a filed drop's quota reservation"))?;
     // The drop is filed: a status write that fails here leaves the claim for the next boot's
     // recovery, which finds the drop filed and completes it, rather than failing a drop that
     // landed.
@@ -436,7 +442,7 @@ pub(crate) async fn storage_failed(drops: &DropContext, upload: &UploadId) {
 }
 
 /// Leave a claimed session whose drop was not filed terminal: the stage goes, the link gets its
-/// reservation back, and the session is `FailedProcessing` carrying `failure_code`. Each step is
+/// reservation back and the link's owner their quota, and the session is `FailedProcessing` carrying `failure_code`. Each step is
 /// logged rather than failed — the caller is already reporting the failure that brought it here.
 async fn fail(drops: &DropContext, upload: &UploadId, failure_code: &str) {
     match drops.blobs().abandon(upload).await {
@@ -457,7 +463,11 @@ async fn fail(drops: &DropContext, upload: &UploadId, failure_code: &str) {
         }
     }
     match drops.sessions().fail_processing(upload, failure_code).await {
-        Ok(Some(_)) => tracing::info!(%upload, failure_code, "a drop's deposit was refused"),
+        Ok(Some(failed)) => {
+            tracing::info!(%upload, failure_code, "a drop's deposit was refused");
+            // The owner's quota last, once the session is no longer live to hold it.
+            crate::upload::reservation::release_logged(drops.upload(), &failed).await;
+        }
         Ok(None) => tracing::debug!(%upload, "a failed drop's session was already gone"),
         Err(error) => {
             tracing::error!(%upload, %error, "a failed drop's session could not be marked");

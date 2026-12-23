@@ -5965,7 +5965,8 @@ async fn drops_block(
         .json(&serde_json::json!({
             "content_type": "image/jpeg",
             "size": 512 * 1024 * 1024_u64,
-            "ciphertext_hash": checksum(&dropped),
+            // Bytes nobody holds: the ones above are the owner's already, and cost nothing.
+            "ciphertext_hash": checksum(b"never sent"),
             "kem_ct": "AAAA",
         }))
         .send()

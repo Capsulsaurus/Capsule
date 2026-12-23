@@ -59,7 +59,7 @@ C2 (planned #1639). An unknown, expired, revoked or spent link and an unknown se
 
 C3. Caps on expiry, total bytes, file count, file size and single use are enforced when a drop session is created, and decided and reserved in one store operation, so two guests cannot both take the last slot.
 
-C4 (planned #1629). Quota is charged to the link's owner when the session is created ([](/design/quota/)). Today the owner's usage is checked and nothing is charged.
+C4. Quota is charged to the link's owner when the session is created ([](/design/quota/)).
 
 C5. Session creation is charged per source and then per link before the link is resolved, and a failing limiter refuses ([](/design/rate-limits/)).
 

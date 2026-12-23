@@ -19,7 +19,8 @@ use capsule_core::crypto::receipts::{
 };
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::index::{AssetIndex, BlobRecord, PendingAsset, Reservation};
-use capsule_server::store::{AssetId, BlobRole, OwnerId};
+use capsule_server::quota::{QuotaLimits, QuotaStore};
+use capsule_server::store::{AssetId, BlobRole, Clock, OwnerId};
 use jiff::{SignedDuration, Timestamp};
 use kynos::http::StatusCode;
 use serde_json::{Value, json};
@@ -2663,4 +2664,129 @@ async fn the_probe_answers_one_404_for_everything_but_the_links_own_drop() {
         probed(&fixture, &mine, &upload_id).await["status"],
         "pending"
     );
+}
+
+// ===========================================================================================
+// The link owner's quota (#1629)
+// ===========================================================================================
+
+/// Thresholds one 8 KiB drop fits under and two do not.
+fn one_drop() -> QuotaLimits {
+    QuotaLimits::new(4096, 12_288, capsule_server::quota::DEFAULT_GRACE_WINDOW)
+}
+
+/// What the link's owner is charged.
+async fn charged(fixture: &Fixture) -> u64 {
+    fixture
+        .quotas
+        .usage(&user())
+        .await
+        .expect("the ledger answers")
+        .used
+}
+
+#[tokio::test]
+async fn concurrent_drops_cannot_pass_the_owners_limit() {
+    let fixture = Fixture::with_quota(one_drop());
+    let bearer = fixture.bearer().await;
+    let (id, first) = open_drop(&fixture, &bearer, 1, &payload(b'a', 8192)).await;
+    assert_eq!(
+        charged(&fixture).await,
+        8192,
+        "the declared size is charged before a byte arrives"
+    );
+
+    // Neither drop has landed, so a check of what is stored would admit this one.
+    let refused = create_drop(&fixture, &id, &payload(b'b', 8192), StatusCode::FORBIDDEN).await;
+    assert_eq!(refused["code"], "error.quota.exceeded");
+    assert_eq!(
+        link_totals(&fixture, &id).await,
+        (1, 8192),
+        "the refused drop gave the link its caps back"
+    );
+
+    send(
+        &fixture,
+        &id,
+        &first,
+        &payload(b'a', 8192),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(terminal_status(&fixture, &first).await, "completed");
+    assert_eq!(charged(&fixture).await, 8192, "a filed drop stays charged");
+    fixture.clock.advance(SignedDuration::from_hours(48));
+    sweep_reservations(&fixture).await;
+    assert_eq!(
+        charged(&fixture).await,
+        8192,
+        "its charge was settled, so no sweep gives it back"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_or_expired_drop_gives_the_owner_the_charge_back() {
+    let fixture = Fixture::with_quota(one_drop());
+    let bearer = fixture.bearer().await;
+
+    // Bytes that are not the declared ones: the deposit refuses them.
+    let declared = payload(b'c', 8192);
+    let (id, upload) = open_drop(&fixture, &bearer, 1, &declared).await;
+    send(
+        &fixture,
+        &id,
+        &upload,
+        &payload(b'd', 8192),
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    assert_eq!(
+        terminal_status(&fixture, &upload).await,
+        "failed_processing"
+    );
+    assert_eq!(charged(&fixture).await, 0, "a refused drop costs nothing");
+
+    // A guest who never sends a byte.
+    create_drop(&fixture, &id, &declared, StatusCode::CREATED).await;
+    assert_eq!(charged(&fixture).await, 8192);
+    fixture.clock.advance(SignedDuration::from_hours(48));
+    sweep_reservations(&fixture).await;
+    assert_eq!(charged(&fixture).await, 0, "nor does one that expired");
+}
+
+#[tokio::test]
+async fn an_adopted_drop_is_charged_once() {
+    let fixture = Fixture::with_quota(one_drop());
+    let bearer = fixture.bearer().await;
+    let (drop_id, bytes, manifest) = pending_drop(&fixture, &bearer).await;
+    let charge = charged(&fixture).await;
+    assert_ne!(charge, 0);
+
+    adopt(
+        &fixture,
+        &bearer,
+        &drop_id,
+        &bytes,
+        &manifest["manifest_envelope"],
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        charged(&fixture).await,
+        charge,
+        "the adopted bytes are the ones the drop was charged for"
+    );
+}
+
+/// Run the reservation sweep over the fixture's stores at its clock's now.
+async fn sweep_reservations(fixture: &Fixture) {
+    capsule_server::upload::reservation::ReservationSweep::new(
+        fixture.quotas.clone(),
+        fixture.blobs.clone(),
+        fixture.uploads.clone(),
+        one_drop(),
+    )
+    .sweep(fixture.clock.now())
+    .await
+    .expect("the sweep answers");
 }

@@ -25,7 +25,7 @@ Limits (:rule[T4]) answer the first two, and a reserve (:rule[E6]) keeps space f
 
 :::rules[Accounting]{complete}
 
-A1 (planned #1629). Usage is the sum of the ciphertext sizes of every blob attributed to the account that uploaded it, not to the owner it was filed under. Originals, derivatives, metadata and manifests all count. A guest's drop is not counted today.
+A1. Usage is the sum of the ciphertext sizes of every blob attributed to the account that uploaded it, not to the owner it was filed under. Originals, derivatives, metadata and manifests all count, and so does a guest's drop, which its link's owner is charged for.
 
 A2. Attribution is global by content address: the first uploader is charged and the same bytes again cost nothing. Addresses are over ciphertext sealed under per-asset keys, so the same bytes mean a retry or a pull, not two people holding one photo.
 
@@ -117,7 +117,7 @@ E6. Below a free-space reserve on the blob root, by default the larger of 2% of 
 
 E7. A staged or streaming upload needs no special case: each session is charged at its own creation. Exhaustion refuses the next one, and no local original is released for an asset that did not upload.
 
-E8 (planned #1629). A guest's drop is charged to the link's owner when its session is created, so a leaked link cannot exceed the owner's limit. Adopting it charges only the new metadata and manifest. Today a drop is checked against the owner's usage and never charged.
+E8. A guest's drop is charged to the link's owner when its session is created, so a leaked link cannot exceed the owner's limit. A drop refused, expired or failed gives the charge back, and a discarded one when its blob is collected. Adopting it charges only the new metadata and manifest.
 
 :::
 
@@ -130,6 +130,7 @@ Per-album quotas and billing are out of scope; billing would only set the limits
 - Charging: `capsule-server/tests/quota.rs::an_upload_past_the_hard_limit_is_refused_at_creation`, `capsule-server/tests/quota.rs::a_blob_another_account_already_holds_costs_nothing`, `capsule-server/src/upload/reservation/tests.rs::a_session_opening_as_the_sweep_releases_gets_the_reservation_back`.
 - Transfer of a charge: `capsule-server/src/upload/reservation/tests.rs::a_finalizing_session_is_charged_past_its_limit_and_left_to_its_finalizer`, `capsule-server/src/upload/reservation/tests.rs::another_accounts_uploading_session_is_charged_past_its_limit_and_keeps_running`, `capsule-server/tests/quota.rs::a_session_failed_for_a_suspended_quota_says_so_to_its_next_chunk`.
 - States: `capsule-server/src/quota/tests.rs::a_lifecycle_write_is_admitted_in_every_state`, `capsule-server/tests/quota.rs::the_grace_window_stops_metadata_growth_but_never_a_delete`, `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`.
+- Guest drops: `capsule-server/tests/drops.rs::concurrent_drops_cannot_pass_the_owners_limit`, `capsule-server/tests/drops.rs::a_refused_or_expired_drop_gives_the_owner_the_charge_back`.
 - Limits: `capsule-server/tests/quota.rs::an_accounts_own_limit_replaces_the_deployments`, `capsule-server/src/config/tests.rs::open_registration_without_a_default_limit_is_refused_and_unlimited_is_an_answer`.
 - Credit: `capsule-server/src/gc/tests.rs::a_swept_blob_credits_its_bytes_back_to_the_account_they_were_charged_to`.
 - Pulled bytes: the conformance suites of the quota ledger and the pulled-album store, on both adapters.

@@ -1419,6 +1419,15 @@ fn compose(
     // index the rebuild and the scrub verify the ledger against (#757).
     .with_ledger(Arc::new(AnchoredLedger::new(ledger, index.clone())));
 
+    let upload = UploadContext::new(
+        uploads.clone(),
+        blobs.clone(),
+        index.clone(),
+        authority.clone(),
+        quota.clone(),
+        clock.clone(),
+        policy,
+    );
     let app = App::new(Modules {
         auth: AuthContext::new(AuthCollaborators {
             sessions,
@@ -1441,15 +1450,7 @@ fn compose(
             Arc::new(TotpCodes::new(config.server_domain.clone())),
         ),
         oidc,
-        upload: UploadContext::new(
-            uploads.clone(),
-            blobs.clone(),
-            index.clone(),
-            authority.clone(),
-            quota.clone(),
-            clock.clone(),
-            policy,
-        ),
+        upload: upload.clone(),
         sync: SyncContext::new(
             index.clone(),
             blobs.clone(),
@@ -1494,7 +1495,7 @@ fn compose(
         moderation: ModerationContext::new(moderation),
         share: ShareContext::new(shares, blobs.clone(), clock.clone())
             .with_served_budgets(config.share_served),
-        drops: DropContext::new(drops, uploads.clone(), blobs.clone(), clock.clone()),
+        drops: DropContext::new(drops, upload),
         counters,
         activity: ActivityContext::new(activity, clock.clone()),
         health: HealthContext::new(readiness),
