@@ -562,7 +562,12 @@ async fn rebuild_owner(
         report.epoch = Some(context.index.bump_sync_epoch(owner).await?);
     }
     if mode == Mode::Apply {
-        reanchor(context, owner, lower, verified_head).await?;
+        // The newest rather than the last: a clock that stepped back wrote the last one.
+        let recorded_at = verified
+            .iter()
+            .filter_map(|entry| entry.core.recorded_at.parse::<Timestamp>().ok())
+            .max();
+        reanchor(context, owner, lower, verified_head, recorded_at).await?;
         if lower {
             report.reanchored = Some(verified_head.map_or(0, |head| head.seq));
         }
@@ -584,11 +589,19 @@ async fn reanchor(
     owner: &OwnerId,
     lower: bool,
     verified: Option<super::LedgerHead>,
+    recorded_at: Option<Timestamp>,
 ) -> Result<(), RebuildError> {
     if lower {
         context.index.reset_ledger_head(owner, verified).await?;
     } else if let Some(head) = verified {
-        context.index.record_ledger_head(owner, head).await?;
+        context
+            .index
+            .record_ledger_head(
+                owner,
+                head,
+                recorded_at.unwrap_or_else(|| context.clock.now()),
+            )
+            .await?;
     }
     Ok(())
 }

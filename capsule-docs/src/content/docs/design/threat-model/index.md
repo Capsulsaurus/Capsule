@@ -123,8 +123,9 @@ links themselves is [#1469](https://github.com/Capsulsaurus/Capsule/issues/1469)
 
 A4. The server's clock is right, and is the only clock that decides anything
 ([](/design/filesystem/server/#server-clock)). _If it fails:_ a clock ahead purges trash before its retention ends, which
-is irreparable. A clock behind keeps sessions, links and counters alive too long. Nothing checks the clock yet, at boot
-or at runtime ([#1480](https://github.com/Capsulsaurus/Capsule/issues/1480)).
+is irreparable. A clock behind keeps sessions, links and counters alive too long. A clock
+behind what the server recorded is refused at boot (:rule[design/filesystem/operations#CK3]). A clock ahead is not detected
+(:rule[design/threat-model/risks#R9]).
 
 A5. A completed `fsync` is durable on the server's storage ([](/design/transfer/#assumptions)). _If it fails:_ receipts can
 name bytes that never reached the disk. The deep verify and the scrub find it afterwards.
@@ -262,4 +263,4 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 - MLS receivers do not verify the hybrid leaf binding: :rule[design/threat-model/risks#R22].
 - Escrow and second-factor writes need no fresh proof ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373)).
 - No response body is capped after decoding ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
-- The server's clock is checked nowhere ([#1480](https://github.com/Capsulsaurus/Capsule/issues/1480)).
+- A server clock that is ahead is not detected: :rule[design/threat-model/risks#R9].

@@ -40,7 +40,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, STANDARD_NO_PAD as BASE64_NO_PAD};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::auth::oidc::{ClientSecret, RedirectPolicy};
 use crate::blob::FreeSpaceReserve;
@@ -390,6 +390,10 @@ pub struct Config {
     pub protocol_max: String,
     /// The advisory semver client-build cutoff advertised on every response.
     pub min_client_build: String,
+    /// The recorded instant an operator says was stamped by a wrong clock
+    /// (`CLOCK_ACKNOWLEDGE_RECORDED`, #1480). Works for exactly that instant, once
+    /// ([`crate::clock`]).
+    pub clock_acknowledge_recorded: Option<Timestamp>,
     /// How long a blob sits at zero references before the collector may sweep it.
     pub grace_window: SignedDuration,
     /// How long an account stays locked after too many failed credential presentations.
@@ -592,6 +596,7 @@ impl fmt::Debug for Config {
             protocol_min,
             protocol_max,
             min_client_build,
+            clock_acknowledge_recorded,
             grace_window,
             lockout_window,
             lockout_attempts,
@@ -634,6 +639,7 @@ impl fmt::Debug for Config {
             .field("protocol_min", protocol_min)
             .field("protocol_max", protocol_max)
             .field("min_client_build", min_client_build)
+            .field("clock_acknowledge_recorded", clock_acknowledge_recorded)
             .field("grace_window", grace_window)
             .field("lockout_window", lockout_window)
             .field("lockout_attempts", lockout_attempts)
@@ -801,6 +807,9 @@ impl Config {
                  kept in PostgreSQL; remove it and the Valkey service"
             );
         }
+
+        let clock_acknowledge_recorded =
+            parse_number::<Timestamp>(env, crate::clock::ACKNOWLEDGE_KEY, &mut faults);
 
         // ── Backend family ──────────────────────────────────────────────────────────────
         // Only the flag selects the in-memory family. The environment is where a deployment's
@@ -1153,6 +1162,7 @@ impl Config {
                 protocol_min,
                 protocol_max,
                 min_client_build,
+                clock_acknowledge_recorded,
                 grace_window,
                 lockout_window,
                 lockout_attempts,

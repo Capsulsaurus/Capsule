@@ -17,11 +17,10 @@ You build the server from source. It stores only ciphertext and never decodes me
 
 Read this before the rest. Each of these is designed and **not built**, and the sections below do not rely on it.
 
-| Not built                           | What that means for you                              | Issue                                                        |
-| ----------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
-| Sealing of second-factor secrets    | A leaked database or backup discloses them           | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
-| A clock check                       | The server neither detects nor reports a wrong clock | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
-| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it            | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
+| Not built                           | What that means for you                    | Issue                                                        |
+| ----------------------------------- | ------------------------------------------ | ------------------------------------------------------------ |
+| Sealing of second-factor secrets    | A leaked database or backup discloses them | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
+| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it  | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 
 ## What you need
 
@@ -164,6 +163,10 @@ Start `serve` only once the clock is synchronized. Under systemd, order it after
 `time-sync.target` with `chrony-wait.service` enabled. A virtual
 machine restored from a snapshot resumes with the snapshot's clock: let chrony step it before `serve`
 starts. `makestep` steps only in the first three updates, so restart chrony after a restore.
+
+`serve` refuses to start when its clock is more than five minutes behind the newest instant it has
+recorded, and names both. It cannot detect a clock that is ahead, which looks the same as a server that
+was stopped. While it runs, a backward step of more than a second is logged at `ERROR`.
 
 ## Hardware
 

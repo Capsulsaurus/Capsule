@@ -49,11 +49,11 @@ CK1 (planned #1696). No deadline crosses the wire as an instant; each is a durat
 
 CK2. Receipts and ledger entries keep the clock's value. The server never invents a time to keep them monotonic, and durations it measures within one process use the monotonic clock. The collector's grace window is measured on the wall clock against a stored mark.
 
-CK3 (planned #1480). At boot, a clock more than five minutes behind the newest recorded receipt or entry refuses to start, naming both instants.
+CK3. At boot, a clock more than five minutes behind the newest recorded receipt or entry refuses to start, naming both instants.
 
-CK4 (planned #1480). An operator acknowledges a recorded future instant by naming exactly that instant, once. The acknowledgement is logged and stored, and a value that is not the instant read is refused, so a setting left in place cannot hide a later fault.
+CK4. An operator acknowledges a recorded future instant by naming exactly that instant, once. The acknowledgement is logged and stored, and a value that is not the instant read is refused, so a setting left in place cannot hide a later fault.
 
-CK5 (planned #1480). A backward step of more than one second at runtime is logged at `ERROR` with its size.
+CK5. A backward step of more than one second at runtime is logged at `ERROR` with its size.
 
 :::
 
@@ -133,8 +133,9 @@ By estimate, not measurement: a finalized blob costs about 4 KB for its receipt 
 - Services: `capsule-server/src/boot/tests.rs::a_durable_backend_without_a_database_url_refuses_by_name`, `capsule-server/src/boot/tests.rs::an_unmigrated_database_refuses_and_names_the_migration_command`.
 - Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`, `capsule-server/src/postgres/tests.rs::concurrent_migration_runs_are_serialized`.
 - Scrub: `capsule-server/src/boot/tests.rs::the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits` and the corruption matrix in `capsule-server/src/scrub/tests.rs`.
-- Not tested: a clock that moves, and a disk that returns different bytes from its cache.
+- Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`.
+- Not tested: a disk that returns different bytes from its cache.
 
 ## Gaps
 
-Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

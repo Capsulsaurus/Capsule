@@ -55,6 +55,8 @@ struct Inner {
     epochs: BTreeMap<OwnerId, u64>,
     /// Each owner's recorded ledger head. Absent means none was recorded.
     ledger_heads: BTreeMap<OwnerId, LedgerHead>,
+    /// The newest instant each owner's ledger recorded.
+    recorded: BTreeMap<OwnerId, Timestamp>,
 }
 
 impl Inner {
@@ -833,13 +835,30 @@ impl AssetIndex for InMemoryAssetIndex {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()> {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
+            let newest = inner.recorded.entry(owner.clone()).or_insert(recorded_at);
+            *newest = (*newest).max(recorded_at);
             let recorded = inner.ledger_heads.get(owner).map(|recorded| recorded.seq);
             if recorded.is_none_or(|seq| seq < head.seq) {
                 inner.ledger_heads.insert(owner.clone(), head);
             }
+            Ok(())
+        })
+    }
+
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>> {
+        Box::pin(async move { Ok(lock(&self.inner).recorded.values().max().copied()) })
+    }
+
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()> {
+        Box::pin(async move {
+            for at in lock(&self.inner).recorded.values_mut() {
+                *at = (*at).min(now);
+            }
+            tracing::info!(%recorded, %now, "acknowledged a recorded instant");
             Ok(())
         })
     }
@@ -853,7 +872,10 @@ impl AssetIndex for InMemoryAssetIndex {
             let mut inner = lock(&self.inner);
             match head {
                 Some(head) => inner.ledger_heads.insert(owner.clone(), head),
-                None => inner.ledger_heads.remove(owner),
+                None => {
+                    inner.recorded.remove(owner);
+                    inner.ledger_heads.remove(owner)
+                }
             };
             tracing::info!(%owner, ledger_seq = ?head.map(|head| head.seq), "re-anchored an owner ledger");
             Ok(())

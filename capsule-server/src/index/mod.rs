@@ -1241,6 +1241,9 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
 
     /// Record `head` as `owner`'s ledger head if it is past the one recorded.
     ///
+    /// `recorded_at` is the instant the entry carries. The newest one is kept, whatever order the
+    /// clock gave them in: it is what [`Self::newest_recorded`] answers.
+    ///
     /// Raise-only, in one critical section: appends for one owner may record out of order, and
     /// a lower head arriving late must not pull the anchor back below an entry the ledger
     /// durably holds. A head at the recorded position is ignored, so a second entry claiming
@@ -1249,7 +1252,19 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()>;
+
+    /// The newest instant any owner's ledger or receipt recorded, or `None` when nothing did.
+    ///
+    /// What the server's clock is checked against at boot ([`crate::clock`]).
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>>;
+
+    /// Accept that `recorded` was stamped by a wrong clock: keep a record of it, and answer no
+    /// recorded instant past `now` again.
+    ///
+    /// The entries themselves keep what they say. Only the comparison moves.
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()>;
 
     /// Set `owner`'s ledger head to `head`, lower or not; `None` clears it.
     ///

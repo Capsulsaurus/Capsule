@@ -1872,6 +1872,7 @@ impl AssetIndex for PostgresAssetIndex {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()> {
         Box::pin(async move {
             // One conditional upsert: the comparison and the write are one statement, so two
@@ -1879,19 +1880,91 @@ impl AssetIndex for PostgresAssetIndex {
             self.connection
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "INSERT INTO owner_ledger_heads (owner_id, ledger_seq, ledger_hash) \
-                     VALUES ($1, $2, $3) \
+                    "INSERT INTO owner_ledger_heads (owner_id, ledger_seq, ledger_hash, recorded_at) \
+                     VALUES ($1, $2, $3, $4) \
                      ON CONFLICT (owner_id) DO UPDATE \
-                     SET ledger_seq = EXCLUDED.ledger_seq, ledger_hash = EXCLUDED.ledger_hash \
+                     SET ledger_seq = EXCLUDED.ledger_seq, ledger_hash = EXCLUDED.ledger_hash, \
+                       recorded_at = GREATEST(owner_ledger_heads.recorded_at, EXCLUDED.recorded_at) \
                      WHERE owner_ledger_heads.ledger_seq < EXCLUDED.ledger_seq",
                     [
                         Value::from(owner.as_str().to_owned()),
                         Value::from(sequence_to(head.seq)?),
                         Value::from(head.hash.as_bytes().to_vec()),
+                        Value::from(to_micros(recorded_at)),
                     ],
                 ))
                 .await
                 .map_err(PORT.failing("recording an owner's ledger head"))?;
+            Ok(())
+        })
+    }
+
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>> {
+        Box::pin(async move {
+            let doing = "reading the newest recorded instant";
+            let newest: Option<i64> = self
+                .connection
+                .query_one_raw(Statement::from_string(
+                    DbBackend::Postgres,
+                    "SELECT MAX(recorded_at) AS newest FROM owner_ledger_heads",
+                ))
+                .await
+                .map_err(PORT.failing(doing))?
+                .map(|row| row.try_get("", "newest"))
+                .transpose()
+                .map_err(PORT.failing(doing))?
+                .flatten();
+            if let Some(newest) = newest {
+                return from_micros(newest)
+                    .map(Some)
+                    .ok_or_else(|| PORT.undecodable(format!("{newest}µs is not an instant")));
+            }
+            // No ledger has been appended to since this column was added, so the newest receipt
+            // from before it stands in, unless an operator has said that one is wrong.
+            let Some(newest) =
+                crate::attestation::postgres::newest_received(&self.connection).await?
+            else {
+                return Ok(None);
+            };
+            let acknowledged = self
+                .connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 AS found FROM clock_acknowledgements WHERE recorded_at = $1 LIMIT 1",
+                    [Value::from(to_micros(newest))],
+                ))
+                .await
+                .map_err(PORT.failing(doing))?;
+            Ok(acknowledged.is_none().then_some(newest))
+        })
+    }
+
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()> {
+        Box::pin(async move {
+            let doing = "acknowledging a recorded instant";
+            let transaction = self.connection.begin().await.map_err(PORT.failing(doing))?;
+            for (sql, values) in [
+                (
+                    "INSERT INTO clock_acknowledgements (recorded_at, acknowledged_at) \
+                     VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                    vec![to_micros(recorded), to_micros(now)],
+                ),
+                (
+                    "UPDATE owner_ledger_heads SET recorded_at = $1 WHERE recorded_at > $1",
+                    vec![to_micros(now)],
+                ),
+            ] {
+                transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        sql,
+                        values.into_iter().map(Value::from),
+                    ))
+                    .await
+                    .map_err(PORT.failing(doing))?;
+            }
+            transaction.commit().await.map_err(PORT.failing(doing))?;
+            tracing::info!(%recorded, %now, "acknowledged a recorded instant");
             Ok(())
         })
     }

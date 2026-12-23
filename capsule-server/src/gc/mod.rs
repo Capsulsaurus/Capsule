@@ -394,6 +394,11 @@ impl CollectionContext {
         self
     }
 
+    /// The index that says what is referenced.
+    pub fn index(&self) -> &dyn AssetIndex {
+        self.index.as_ref()
+    }
+
     /// Where the collectable marks live.
     pub fn marks(&self) -> &dyn CollectionStore {
         self.marks.as_ref()

@@ -162,6 +162,7 @@ async fn a_ledger_that_lost_every_entry_is_reported_from_its_anchor() {
                 seq: 2,
                 hash: hash_bytes(b"the entry that was lost"),
             },
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .await
         .expect("anchored");
@@ -209,7 +210,7 @@ async fn a_boundary_cut_is_reported_against_the_recorded_head() {
         hash: gone.chain_hash(),
     };
     h.index
-        .record_ledger_head(&owner, anchor)
+        .record_ledger_head(&owner, anchor, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("anchored");
 

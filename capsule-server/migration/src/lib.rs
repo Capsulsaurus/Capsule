@@ -49,6 +49,8 @@
 //!   position an album page carries.
 //! - `000040` (#1466): `quota_usage.soft_limit`, `hard_limit` and `grace_micros`, the limits an
 //!   operator set for one account. The ordinals between are not used.
+//! - `000041` (#1480): `owner_ledger_heads.recorded_at` and `clock_acknowledgements`, what the
+//!   server's clock is judged against at boot.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -186,6 +188,7 @@ migrations![
     m20260902_000033_asset_named_blobs,
     m20260902_000034_album_sequences,
     m20260902_000040_quota_overrides,
+    m20260902_000041_recorded_instants,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

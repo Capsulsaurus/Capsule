@@ -187,6 +187,31 @@ pub(crate) async fn issue_in(
     Ok(receipt)
 }
 
+/// When the newest receipt of the log was issued, to the microsecond the index keeps.
+pub(crate) async fn newest_received(
+    connection: &DatabaseConnection,
+) -> Result<Option<jiff::Timestamp>, StoreError> {
+    let doing = "reading the newest receipt";
+    let newest = connection
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT receipt_seq, receipt FROM custody_receipts ORDER BY receipt_seq DESC LIMIT 1",
+        ))
+        .await
+        .map_err(PORT.failing(doing))?
+        .map(|row| receipt_from(&row, doing))
+        .transpose()?;
+    let Some(newest) = newest else {
+        return Ok(None);
+    };
+    let received: jiff::Timestamp = newest.core.received_at.parse().map_err(|error| {
+        PORT.undecodable(format!(
+            "the newest receipt's instant does not parse: {error}"
+        ))
+    })?;
+    Ok(jiff::Timestamp::from_microsecond(received.as_microsecond()).ok())
+}
+
 impl ReceiptLog for PostgresReceipts {
     fn issue<'a>(
         &'a self,

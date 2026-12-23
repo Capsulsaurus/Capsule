@@ -221,11 +221,11 @@ R8 (planned #1471). The constant is exported over UniFFI and wasm, every literal
 
 :::rules[Mitigation]{complete}
 
-R9 (planned #1480). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. :rule[T5] steps the clock.
+R9 (planned #1739). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. :rule[T5] steps the clock.
 
 :::
 
-**Status.** Open: no skew detection. **Owner:** [](/design/filesystem/operations/#server-clock).
+**Status.** Open: a clock behind is refused at boot (:rule[design/filesystem/operations#CK3]), a clock ahead is not detected. **Owner:** [](/design/filesystem/operations/#server-clock).
 
 ### What fsync means
 

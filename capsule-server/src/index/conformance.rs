@@ -3622,25 +3622,33 @@ pub async fn a_ledger_head_only_rises_until_it_is_reset(index: &dyn AssetIndex) 
 
     assert_eq!(read(&owner).await, None);
     ok(
-        index.record_ledger_head(&owner, head(2, b"two")).await,
+        index
+            .record_ledger_head(&owner, head(2, b"two"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a head",
     );
     assert_eq!(read(&owner).await, Some(head(2, b"two")));
 
     // A late, lower record does not pull the anchor back below an entry the ledger holds.
     ok(
-        index.record_ledger_head(&owner, head(1, b"one")).await,
+        index
+            .record_ledger_head(&owner, head(1, b"one"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a lower head",
     );
     assert_eq!(read(&owner).await, Some(head(2, b"two")));
     // A second claim to the recorded position does not replace its hash.
     ok(
-        index.record_ledger_head(&owner, head(2, b"rival")).await,
+        index
+            .record_ledger_head(&owner, head(2, b"rival"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a rival head",
     );
     assert_eq!(read(&owner).await, Some(head(2, b"two")));
     ok(
-        index.record_ledger_head(&owner, head(5, b"five")).await,
+        index
+            .record_ledger_head(&owner, head(5, b"five"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a higher head",
     );
     assert_eq!(read(&owner).await, Some(head(5, b"five")));
@@ -3672,6 +3680,44 @@ pub async fn a_ledger_head_only_rises_until_it_is_reset(index: &dyn AssetIndex) 
         "clear an absent head",
     );
     assert_eq!(read(&other).await, None);
+}
+
+/// The newest recorded instant is the newest any owner recorded, whatever came after it, until an
+/// operator acknowledges it; then none is past the instant they did (#1480).
+///
+/// Far in the future, so the instants other cases record do not reach it.
+pub async fn the_newest_recorded_instant_holds_until_it_is_acknowledged(index: &dyn AssetIndex) {
+    let owner = OwnerId::new("recorded-owner");
+    let other = OwnerId::new("recorded-other-owner");
+    let at = |seconds: i64| Timestamp::from_second(9_000_000_000 + seconds).expect("an instant");
+    let record = |owner, seq, seconds| async move {
+        let head = LedgerHead {
+            seq,
+            hash: capsule_core::crypto::hash::hash_bytes(b"recorded"),
+        };
+        ok(
+            index.record_ledger_head(owner, head, at(seconds)).await,
+            "record a head",
+        );
+    };
+    let newest = || async { ok(index.newest_recorded().await, "read the newest instant") };
+
+    record(&owner, 1, 50).await;
+    record(&owner, 2, 20).await;
+    record(&other, 1, 30).await;
+    assert_eq!(newest().await, Some(at(50)));
+
+    ok(
+        index.acknowledge_recorded(at(50), at(10)).await,
+        "acknowledge an instant",
+    );
+    assert_eq!(newest().await, Some(at(10)));
+    record(&owner, 3, 15).await;
+    assert_eq!(newest().await, Some(at(15)));
+
+    for owner in [&owner, &other] {
+        ok(index.reset_ledger_head(owner, None).await, "clear a head");
+    }
 }
 
 /// The row a rebuild reconstructs for `case`'s asset `n`, published at `sync_seq`.
@@ -3875,6 +3921,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     the_row_walk_orders_by_the_identifiers_own_bytes(index).await;
     a_sync_epoch_starts_at_zero_and_only_rises(index).await;
     a_ledger_head_only_rises_until_it_is_reset(index).await;
+    the_newest_recorded_instant_holds_until_it_is_acknowledged(index).await;
     a_restored_row_keeps_its_number_and_the_allocator_moves_past_it(index).await;
     a_restored_row_without_a_number_takes_the_allocators_next(index).await;
     a_restored_rows_two_numbers_are_restored_apart(index).await;

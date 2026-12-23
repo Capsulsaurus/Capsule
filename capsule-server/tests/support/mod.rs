@@ -4425,11 +4425,26 @@ impl AssetIndex for SwitchableIndex {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.record_ledger_head(owner, head)
+        self.inner.record_ledger_head(owner, head, recorded_at)
+    }
+
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.newest_recorded()
+    }
+
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.acknowledge_recorded(recorded, now)
     }
 
     fn reset_ledger_head<'a>(

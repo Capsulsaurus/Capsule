@@ -129,7 +129,11 @@ impl OwnerLedger for AnchoredLedger {
                 seq: entry.core.seq,
                 hash: entry.chain_hash(),
             };
-            match self.index.record_ledger_head(owner, head).await {
+            match self
+                .index
+                .record_ledger_head(owner, head, recorded_at)
+                .await
+            {
                 Ok(()) => {
                     tracing::trace!(%owner, ledger_seq = head.seq, "anchored an owner ledger's head");
                 }

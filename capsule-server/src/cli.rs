@@ -689,6 +689,14 @@ async fn prepare(
         );
     }
     let assembled = assemble(config).await?;
+    // Before anything is judged by the clock, the sweeps and the recovery included.
+    crate::clock::check_recorded(
+        assembled.maintenance.collection.index(),
+        assembled.maintenance.quota.clock().now(),
+        config.clock_acknowledge_recorded,
+    )
+    .await?;
+    let _clock_watch = crate::clock::spawn_watch(std::sync::Arc::new(crate::store::SystemClock));
     // Awaited, and before the recovery: the recovery reads the sessions this pairs with stages.
     scrub_staged_uploads(&assembled.app).await;
     // Before the listener binds, so every claim listed belongs to a process that is gone.

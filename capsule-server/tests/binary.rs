@@ -78,6 +78,7 @@ fn server(args: &[&str]) -> Command {
         "QUOTA_HARD_LIMIT",
         "QUOTA_SOFT_LIMIT",
         "QUOTA_GRACE_DAYS",
+        "CLOCK_ACKNOWLEDGE_RECORDED",
         "UPLOAD_DIR",
         "DATABASE_URL",
         // Retired (ADR-0015), but still read for the warning that it is ignored: a developer's

@@ -1068,8 +1068,21 @@ impl AssetIndex for RacesTheListing {
         &'a self,
         owner: &'a OwnerId,
         head: crate::ledger::LedgerHead,
+        recorded_at: Timestamp,
     ) -> crate::index::IndexFuture<'a, ()> {
-        self.inner.record_ledger_head(owner, head)
+        self.inner.record_ledger_head(owner, head, recorded_at)
+    }
+
+    fn newest_recorded(&self) -> crate::index::IndexFuture<'_, Option<Timestamp>> {
+        self.inner.newest_recorded()
+    }
+
+    fn acknowledge_recorded(
+        &self,
+        recorded: Timestamp,
+        now: Timestamp,
+    ) -> crate::index::IndexFuture<'_, ()> {
+        self.inner.acknowledge_recorded(recorded, now)
     }
 
     fn reset_ledger_head<'a>(

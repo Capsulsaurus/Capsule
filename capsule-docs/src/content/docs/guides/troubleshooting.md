@@ -60,6 +60,9 @@ a private report.
   it, so there is no file to delete.
 - **The filesystem is refused.** The directory is on a kind of filesystem that breaks renames, flushes
   or locks. Move it to one of the supported ones ([](/guides/self-hosting/#blob-directory)).
+- **The clock is behind what was recorded.** The message names the clock and the newest recorded
+  instant. Correct the clock. If it is right, an earlier wrong clock stamped the record: start once with
+  `CLOCK_ACKNOWLEDGE_RECORDED` set to exactly the recorded instant, then remove it.
 - **A trusted-proxy setting is refused.** `TRUSTED_PROXIES` refuses a `/0` network, and
   `TRUSTED_PROXY_HEADER` accepts only `x-forwarded-for` or `forwarded`.
 
