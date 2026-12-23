@@ -2048,6 +2048,135 @@ async fn blobs_a_rebuild_could_not_name_are_never_collected() {
     assert_eq!(server.blob_count().await, held);
 }
 
+/// A ledger to which a running server appends as soon as it has been scanned.
+#[derive(Debug)]
+struct AppendsAfterScan {
+    inner: Arc<InMemoryLedger>,
+    index: Arc<InMemoryAssetIndex>,
+}
+
+impl OwnerLedger for AppendsAfterScan {
+    fn append<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        event: LedgerEvent,
+        recorded_at: Timestamp,
+        signer: &'a dyn crate::attestation::ReceiptSigner,
+    ) -> crate::ledger::LedgerFuture<'a, LedgerEntry> {
+        self.inner.append(owner, event, recorded_at, signer)
+    }
+
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn crate::attestation::ReceiptSigner,
+    ) -> crate::ledger::LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.checkpoint(owner, recorded_at, signer)
+    }
+
+    fn entry<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        seq: u64,
+    ) -> crate::ledger::LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.entry(owner, seq)
+    }
+
+    fn unsigned(&self) -> Vec<crate::ledger::Unsigned> {
+        self.inner.unsigned()
+    }
+
+    fn scan<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+    ) -> crate::ledger::LedgerFuture<'a, crate::ledger::LedgerScan> {
+        Box::pin(async move {
+            let scan = self.inner.scan(owner).await?;
+            let signer =
+                LocalAttestationKey::new("server.test", HybridSigningKey::from_seed64(&[9; 64]));
+            let event = LedgerEvent::Refused {
+                upload_id: "a-later-upload".to_owned(),
+                asset_id: "an-asset".to_owned(),
+                reason: "a test".to_owned(),
+            };
+            crate::ledger::AnchoredLedger::new(self.inner.clone(), self.index.clone())
+                .append(owner, event, at(), &signer)
+                .await?;
+            Ok(scan)
+        })
+    }
+
+    fn owners(&self) -> crate::ledger::LedgerFuture<'_, Vec<OwnerId>> {
+        self.inner.owners()
+    }
+
+    fn attach<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        key: Hash32,
+        bytes: Vec<u8>,
+    ) -> crate::ledger::LedgerFuture<'a, ()> {
+        self.inner.attach(owner, key, bytes)
+    }
+
+    fn attachment<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        key: &'a Hash32,
+    ) -> crate::ledger::LedgerFuture<'a, Option<Vec<u8>>> {
+        self.inner.attachment(owner, key)
+    }
+}
+
+/// The scrub and a dry run run beside a server that goes on appending. An entry that lands while a
+/// ledger is read is not a ledger cut below its anchor.
+#[tokio::test]
+async fn an_append_beside_a_scrub_or_a_dry_run_is_not_a_cut_ledger() {
+    let server = Server::new();
+    server.publish(&owner("alice"), "alice-one", false).await;
+    let busy = Arc::new(AppendsAfterScan {
+        inner: server.ledger.clone(),
+        index: server.index.clone(),
+    });
+
+    let mut context = server.rebuild_into(server.index.clone());
+    context.ledger = busy.clone();
+    let report = rebuild(&context, Mode::DryRun).await.expect("a pass");
+    let faults: Vec<_> = report
+        .owners
+        .iter()
+        .filter_map(|owner| owner.chain_fault.as_ref())
+        .collect();
+    assert!(faults.is_empty(), "{faults:?}");
+
+    let scrub = crate::scrub::ScrubContext::new(
+        crate::gc::References::new(
+            server.index.clone(),
+            Arc::new(
+                crate::store::memory::InMemoryUploadSessions::with_default_ttl(
+                    server.clock.clone(),
+                ),
+            ),
+            Arc::new(crate::drop::InMemoryDrops::new()),
+            Arc::new(crate::share::InMemoryShares::new()),
+        ),
+        server.blobs.clone(),
+        server.clock.clone(),
+        Arc::new(crate::scrub::position::InMemoryScrubPositions::default()),
+    )
+    .with_ledger(busy, server.keys());
+    let report = crate::scrub::scrub(&scrub, crate::scrub::Depth::Structural)
+        .await
+        .expect("a scrub");
+    let broken: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| matches!(finding, crate::scrub::Finding::LedgerBroken { .. }))
+        .collect();
+    assert!(broken.is_empty(), "{broken:?}");
+}
+
 /// Without the key the signatures are seen and not checked, so the host cannot tell this case
 /// from a healthy one. It collects nothing.
 #[tokio::test]

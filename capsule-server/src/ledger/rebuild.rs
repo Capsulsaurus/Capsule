@@ -372,8 +372,9 @@ async fn directory_history(
 ) -> Result<DirectoryHistory, RebuildError> {
     let mut history = DirectoryHistory::new();
     for owner in owners {
-        let scan = context.ledger.scan(owner).await?;
+        // The anchor first, as in `rebuild_owner`.
         let anchor = context.index.ledger_head(owner).await?;
+        let scan = context.ledger.scan(owner).await?;
         let chain = context.keys.verify(owner, &scan, anchor);
         history
             .record(
@@ -469,8 +470,10 @@ async fn rebuild_owner(
     directories: &DirectoryHistory,
     named: &mut BTreeSet<ContentAddress>,
 ) -> Result<OwnerReport, RebuildError> {
-    let scan = context.ledger.scan(owner).await?;
+    // The anchor first. A dry run may run beside a server, and an append between the two reads
+    // must not look like a ledger cut below its anchor.
     let anchor = context.index.ledger_head(owner).await?;
+    let scan = context.ledger.scan(owner).await?;
     let chain = context.keys.verify(owner, &scan, anchor);
     // A reported cut is re-anchored under `--apply`; a caught rewrite only when the operator
     // accepted it.
