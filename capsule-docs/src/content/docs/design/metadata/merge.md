@@ -127,8 +127,12 @@ What no reader can detect alone is an old version handed to a device that never 
 as the newest and corrects it on the next exchange.
 
 **What it means for people.** Between two edits made apart, the one accepted last wins: the device that syncs later
-re-signs on top. A clock that is wrong changes nothing, and a stamp cannot jump ahead, because its depth is checked
-against the history that carries it.
+re-signs on top. A clock that is wrong changes nothing. A photo's stamp cannot jump ahead, because its depth is checked
+against the chain that carries it.
+
+A document's stamp can. Its depth is checked against the document's version, and that number is its signer's word until a
+server checks it (:rule[R8]). So a device of the account can sign a version far ahead, and its name for the album then
+beats every later one made on a lower version. At the highest number there is, no change can follow at all.
 
 :::rules[Register order]{open="the server's half for documents"}
 
@@ -141,7 +145,8 @@ version number of the document that carries it.
 
 R3. Each album, stack and group document version names the hash of the version it replaces and its version number,
 counted from 1, both under its signature. The first names none. A merge that leaves one side with nothing new keeps the
-other version as it is signed; otherwise the result is the version after the newer of the two.
+other version as it is signed; otherwise the result is the version after the newer of the two. Where no number is left
+for the next version, the change or merge is refused and the document stands.
 
 R4. A reader refuses a write whose depth is greater than that of the record or version that carries it, and quarantines
 the carrier ([](/design/threat-model/scenarios/#quarantine-surfaces)). It tells an asset record's depth from the chain it
@@ -251,10 +256,11 @@ device's own edit, delete or restore; or the original was replaced.
 - Add ids: `capsule-core/src/metadata/crdt/counter/tests.rs::reseed_never_reuses_a_written_counter`, `capsule-library/src/lifecycle/open/tests.rs::add_id_counter_reseeds_strictly_greater_after_reopen`.
 - Regions: `capsule-core/tests/crdt_laws.rs::region_merge_is_commutative_associative_idempotent`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`.
 - Registers with their logs: `capsule-core/tests/crdt_laws.rs::register_merge_is_commutative_associative_idempotent`, `capsule-core/src/metadata/crdt/lww/tests.rs::the_deeper_write_wins_whatever_the_clocks_say`, `the_log_holds_the_highest_writes_once_each` and `a_stamp_that_does_not_parse_changes_nothing` in the same file.
-- Records: `capsule-core/tests/crdt_laws.rs::album_doc_merge_is_commutative_associative_idempotent`, `stack_doc_merge_is_commutative_associative_idempotent`, `capsule-core/src/sidecar/album_doc/tests.rs::a_history_that_cannot_be_is_refused`, `concurrent_renames_converge_in_one_exchange`.
+- Records: `capsule-core/tests/crdt_laws.rs::album_doc_merge_is_commutative_associative_idempotent`, `stack_doc_merge_is_commutative_associative_idempotent`, `capsule-core/src/sidecar/album_doc/tests.rs::a_history_that_cannot_be_is_refused`, `concurrent_renames_converge_in_one_exchange`, `no_version_follows_the_last`.
 - A remove without its add: `capsule-core/src/metadata/crdt/or_set/tests.rs::a_set_with_a_remove_of_an_add_it_never_held_does_not_decode`.
 - An old document: `capsule-core/src/sidecar/album_doc/tests.rs::a_version_taken_before_is_stale_and_a_concurrent_one_is_not`, `capsule-library/src/lifecycle/album/tests.rs::an_old_album_record_is_refused_after_a_reopen`, `capsule-library/src/lifecycle/groups/tests.rs::a_replayed_assertion_does_not_undo_leaving`.
-- Two devices: `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `a_fast_clock_wins_nothing`, `a_device_several_records_behind_catches_up_from_the_history`, `a_write_deeper_than_its_record_is_quarantined`.
+- Two devices: `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `a_fast_clock_wins_nothing`, `a_device_several_records_behind_catches_up_from_the_history`, `a_write_deeper_than_its_record_is_quarantined`, `a_write_deeper_than_its_record_is_not_rebased_onto`.
+- A write deeper than its record, on the other paths: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_history_holding_a_write_deeper_than_its_record_adopts_nothing`, `capsule-library/src/lifecycle/backup/tests.rs::a_peer_update_holding_a_write_deeper_than_its_record_is_refused_unwritten`.
 
 There is no law test for a set whose add id is issued twice, and none that drives two devices through a running server to
 one sidecar: the two-device tests hand the records over themselves.

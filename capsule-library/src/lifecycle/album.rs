@@ -837,7 +837,7 @@ impl Workspace {
     pub fn rename_album(&mut self, album_id: Uuid, name: &str) -> Result<()> {
         let name = normalize_label(name)?;
         let mut doc = self.album_doc(&album_id)?;
-        doc.revise();
+        doc.revise()?;
         doc.name.set(name, self.document_stamp(doc.version));
         doc.unsign();
         self.store_album_doc(doc)?;
@@ -850,7 +850,7 @@ impl Workspace {
     pub fn add_album_label(&mut self, album_id: Uuid, label: &str) -> Result<()> {
         let label = normalize_label(label)?;
         let mut doc = self.album_doc(&album_id)?;
-        doc.revise();
+        doc.revise()?;
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
         self.store_album_doc(doc)
@@ -862,7 +862,7 @@ impl Workspace {
     pub fn remove_album_label(&mut self, album_id: Uuid, label: &str) -> Result<usize> {
         let label = normalize_label(label)?;
         let mut doc = self.album_doc(&album_id)?;
-        doc.revise();
+        doc.revise()?;
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
             self.store_album_doc(doc)?;

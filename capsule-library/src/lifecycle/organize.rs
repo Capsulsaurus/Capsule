@@ -376,7 +376,7 @@ impl Workspace {
     pub fn add_stack_label(&mut self, stack_id: Uuid, label: &str) -> Result<()> {
         let label = normalize_label(label)?;
         let mut doc = self.stack_doc(stack_id)?;
-        doc.revise();
+        doc.revise()?;
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
         self.store_stack_doc(doc)
@@ -388,7 +388,7 @@ impl Workspace {
     pub fn remove_stack_label(&mut self, stack_id: Uuid, label: &str) -> Result<usize> {
         let label = normalize_label(label)?;
         let mut doc = self.stack_doc(stack_id)?;
-        doc.revise();
+        doc.revise()?;
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
             self.store_stack_doc(doc)?;

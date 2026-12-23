@@ -84,7 +84,7 @@ fn signed(mut doc: AlbumDocV1) -> AlbumDocV1 {
 
 fn renamed(doc: &AlbumDocV1, name: &str, by: Uuid) -> AlbumDocV1 {
     let mut doc = doc.clone();
-    doc.revise();
+    doc.revise().unwrap();
     doc.name.set(
         name.to_string(),
         Stamp::new(doc.version, "2026-05-31T11:00:00Z", by),
@@ -111,7 +111,7 @@ fn a_change_makes_the_next_version_on_the_signed_one() {
     assert!(!moved.verify(&directory));
 
     let mut unsigned = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
-    unsigned.revise();
+    unsigned.revise().unwrap();
     assert_eq!(unsigned.version, 1, "never signed is still the first");
 }
 
@@ -142,6 +142,32 @@ fn a_history_that_cannot_be_is_refused() {
         Stamp::new(2, "2026-05-31T11:00:00Z", DEV_B),
     );
     assert!(refused(&deep));
+}
+
+/// A record at the last version there is can be changed by nothing: a change and a merge that would
+/// need the next one are refused and leave it as it was.
+#[test]
+fn no_version_follows_the_last() {
+    let at = |version| {
+        let mut doc = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
+        doc.version = version;
+        doc.replaces = Some(hash_bytes(b"the one before"));
+        signed(doc)
+    };
+    let mut before = at(u64::MAX - 1);
+    before.revise().unwrap();
+    assert_eq!(before.version, u64::MAX);
+
+    let last = at(u64::MAX);
+    let mut held = last.clone();
+    assert!(matches!(held.revise(), Err(DocError::History(_))));
+    assert_eq!(held, last);
+    let other = signed(named("Lisbon", "2026-05-31T11:00:00Z", DEV_B));
+    assert!(matches!(
+        held.merge(&other, &SeenVersions::default()),
+        Err(DocError::History(_))
+    ));
+    assert_eq!(held, last);
 }
 
 #[test]
@@ -185,7 +211,7 @@ fn a_version_taken_before_is_stale_and_a_concurrent_one_is_not() {
     assert_eq!(held, newest, "not even an unknown key of it comes back");
 
     let mut concurrent = first;
-    concurrent.revise();
+    concurrent.revise().unwrap();
     concurrent.labels.add(
         "beach".into(),
         AddId {

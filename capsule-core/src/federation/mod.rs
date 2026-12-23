@@ -43,8 +43,8 @@ use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::{Lww, Stamp};
 use crate::sidecar::signed_doc::{
-    Merged, REPLACES_KEY, SIGNED_BY_DEVICE, SIGNED_BY_USER, SeenVersions, VERSION_KEY, Versioned,
-    check_history, merge_unknown, settle,
+    DocError, Merged, REPLACES_KEY, SIGNED_BY_DEVICE, SIGNED_BY_USER, SeenVersions, VERSION_KEY,
+    Versioned, check_history, merge_unknown, next_version, settle,
 };
 
 /// A sibling/member hint: where a constituent of the group is *claimed* to live. **Advisory
@@ -290,7 +290,8 @@ impl AlbumGroupAssertion {
     /// Merge another version of the **same album's** assertion into this one: the name by its
     /// register, the union of the advisory hints, both sides' unknown keys. What the two make of
     /// each other is [`Merged`]: `seen` is the versions verified before, and a combined assertion is a new, unsigned version. `None`, and
-    /// nothing changed, when `other` asserts another group.
+    /// nothing changed, when `other` asserts another group, or when the combined assertion would
+    /// need a version past the last.
     pub fn merge(&mut self, other: &Self, seen: &SeenVersions) -> Option<Merged> {
         if self.group_id != other.group_id || self.creator != other.creator {
             return None;
@@ -300,7 +301,7 @@ impl AlbumGroupAssertion {
         joined.member_hint.extend(other.member_hint.iter().cloned());
         joined.member_hint = sorted_dedup(joined.member_hint);
         merge_unknown(&mut joined.unknown, &other.unknown);
-        let (settled, merged) = settle(self, other, joined, seen);
+        let (settled, merged) = settle(self, other, joined, seen).ok()?;
         *self = settled;
         Some(merged)
     }
@@ -313,20 +314,35 @@ impl AlbumGroupAssertion {
 
     /// Begin a change: the assertion becomes the next version, on the signed one it was. One that
     /// was never signed is still its first version.
-    pub fn revise(&mut self) {
+    ///
+    /// # Errors
+    ///
+    /// [`DocError::History`] when no version can follow this one; nothing is changed.
+    pub fn revise(&mut self) -> Result<(), DocError> {
         if self.signature.is_some() {
-            let replaced = self.hash();
-            self.place(self.version + 1, replaced);
+            let next = next_version(self.version)?;
+            self.place(next, self.hash());
         }
+        Ok(())
     }
 
     /// Name the group, as `device` at `ts`: a new version (the caller signs it). Only the
     /// group's creator does this, which the caller checks.
-    pub fn rename(&mut self, name: impl Into<String>, ts: impl Into<String>, device: Uuid) {
-        self.revise();
+    ///
+    /// # Errors
+    ///
+    /// As [`revise`](Self::revise).
+    pub fn rename(
+        &mut self,
+        name: impl Into<String>,
+        ts: impl Into<String>,
+        device: Uuid,
+    ) -> Result<(), DocError> {
+        self.revise()?;
         self.group_name
             .set(name.into(), Stamp::new(self.version, ts, device));
         self.unsign();
+        Ok(())
     }
 }
 

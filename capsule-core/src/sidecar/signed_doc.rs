@@ -49,7 +49,7 @@ pub enum DocError {
     },
     /// The document's place in its own history cannot be: it has no version, or names what it
     /// replaces when it is the first, or does not when it is not, or holds a register write
-    /// deeper than its version.
+    /// deeper than its version. Or it is at the last version, and no change can follow it.
     #[error("document history: {0}")]
     History(String),
     /// Sealing or opening failed.
@@ -185,6 +185,21 @@ pub(crate) fn check_history(
     Err(DocError::History(refused))
 }
 
+/// The version after `version`. A version is its signer's word, so it can be the highest there is.
+///
+/// # Errors
+///
+/// [`DocError::History`] when nothing can follow it.
+pub(crate) fn next_version(version: u64) -> Result<u64, DocError> {
+    version.checked_add(1).ok_or_else(|| {
+        tracing::warn!(
+            version,
+            "a change to a document at the last version was refused"
+        );
+        DocError::History(format!("no version can follow {version}"))
+    })
+}
+
 /// The versions of one document a reader has verified, by hash. With it a reader tells an older
 /// version it already took from one another device made at the same time: neither says anything
 /// false, and only the first is refused.
@@ -235,12 +250,16 @@ pub(crate) trait Versioned: Clone {
 
 /// What a device that held `held` holds once it has seen `other`, given `joined`, the merge of
 /// what the two say, and `seen`, the versions it verified before.
+///
+/// # Errors
+///
+/// As [`next_version`], when the two have to be combined.
 pub(crate) fn settle<D: Versioned>(
     held: &D,
     other: &D,
     joined: D,
     seen: &SeenVersions,
-) -> (D, Merged) {
+) -> Result<(D, Merged), DocError> {
     let incoming = other.hash();
     if incoming != held.hash() && (held.replaces() == Some(incoming) || seen.contains(&incoming)) {
         tracing::warn!(
@@ -248,7 +267,7 @@ pub(crate) fn settle<D: Versioned>(
             incoming = other.version(),
             "a document older than the newest verified one was refused"
         );
-        return (held.clone(), Merged::Stale);
+        return Ok((held.clone(), Merged::Stale));
     }
     let rank = |doc: &D| (doc.version(), doc.hash());
     let newer = if rank(other) > rank(held) {
@@ -256,16 +275,18 @@ pub(crate) fn settle<D: Versioned>(
     } else {
         held
     };
-    match (joined.same_content(held), joined.same_content(other)) {
-        (true, true) if rank(other) > rank(held) => (other.clone(), Merged::Adopted),
-        (true, _) => (held.clone(), Merged::Unchanged),
-        (false, true) if other.version() >= held.version() => (other.clone(), Merged::Adopted),
-        _ => {
-            let mut joined = joined;
-            joined.place(newer.version() + 1, newer.hash());
-            (joined, Merged::Combined)
-        }
-    }
+    Ok(
+        match (joined.same_content(held), joined.same_content(other)) {
+            (true, true) if rank(other) > rank(held) => (other.clone(), Merged::Adopted),
+            (true, _) => (held.clone(), Merged::Unchanged),
+            (false, true) if other.version() >= held.version() => (other.clone(), Merged::Adopted),
+            _ => {
+                let mut joined = joined;
+                joined.place(next_version(newer.version())?, newer.hash());
+                (joined, Merged::Combined)
+            }
+        },
+    )
 }
 
 /// Remove and decode an optional field (absent or `null` is `None`).

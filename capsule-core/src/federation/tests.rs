@@ -68,7 +68,7 @@ fn assertion_signs_and_verifies_and_tamper_is_caught() {
         "an assertion verifies only in the album it was signed for"
     );
     // A rename mutates the covered bytes: the stale signature must no longer verify.
-    a.rename("Renamed", "2026-07-10T11:00:00Z", dev(1));
+    a.rename("Renamed", "2026-07-10T11:00:00Z", dev(1)).unwrap();
     assert!(!a.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
     a.sign(&dev(8), Author::TEST, &ik).unwrap();
     assert!(a.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
@@ -95,7 +95,7 @@ fn renames_on_two_devices_converge() {
     ));
     let renamed = |name: &str, device| {
         let mut a = base.clone();
-        a.rename(name, "2026-07-10T12:00:00Z", device);
+        a.rename(name, "2026-07-10T12:00:00Z", device).unwrap();
         sign(a)
     };
     let (mut one, mut two) = (renamed("One", dev(1)), renamed("Two", dev(2)));
@@ -122,6 +122,31 @@ fn renames_on_two_devices_converge() {
         Some(Merged::Unchanged)
     );
     assert_eq!(held, one);
+}
+
+/// An assertion at the last version there is can be changed by nothing: a rename and a merge that
+/// would need the next one are refused and leave it as it was.
+#[test]
+fn no_version_follows_the_last() {
+    let ik = HybridSigningKey::generate();
+    let gid = mint_group_id(TestIds::new(127).ids());
+    let named = |name: &str, device| {
+        AlbumGroupAssertion::new(gid, CREATOR, name, "2026-07-10T10:00:00Z", device, vec![])
+    };
+    let mut last = named("Trip", dev(1));
+    last.version = u64::MAX;
+    last.replaces = Some(hash_bytes(b"the one before"));
+    last.sign(&dev(8), Author::TEST, &ik).unwrap();
+    let mut held = last.clone();
+    assert!(matches!(
+        held.rename("Renamed", "2026-07-10T11:00:00Z", dev(1)),
+        Err(DocError::History(_))
+    ));
+    assert_eq!(held, last);
+    let mut other = named("Voyage", dev(2));
+    other.sign(&dev(8), Author::TEST, &ik).unwrap();
+    assert_eq!(held.merge(&other, &SeenVersions::default()), None);
+    assert_eq!(held, last);
 }
 
 /// A write deeper than the assertion that carries it, which would win over every later one, does

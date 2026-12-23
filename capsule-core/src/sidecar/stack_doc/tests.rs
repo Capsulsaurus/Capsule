@@ -73,13 +73,35 @@ fn concurrent_add_and_remove_converge() {
     );
 }
 
+/// A record at the last version there is can be changed by nothing: a change and a merge that would
+/// need the next one are refused and leave it as it was.
+#[test]
+fn no_version_follows_the_last() {
+    let mut last = StackDocV1::new(STACK, ALBUM);
+    last.labels.add("a".into(), add(DEV_A, 0));
+    last.version = u64::MAX;
+    last.replaces = Some(last.hash());
+    last.sign(Author::TEST, &ik()).unwrap();
+    let mut held = last.clone();
+    assert!(matches!(held.revise(), Err(DocError::History(_))));
+    assert_eq!(held, last);
+    let mut other = StackDocV1::new(STACK, ALBUM);
+    other.labels.add("b".into(), add(DEV_A, 1));
+    other.sign(Author::TEST, &ik()).unwrap();
+    assert!(matches!(
+        held.merge(&other, &SeenVersions::default()),
+        Err(DocError::History(_))
+    ));
+    assert_eq!(held, last);
+}
+
 #[test]
 fn an_older_version_changes_nothing_and_a_newer_one_is_held_as_it_is() {
     let mut first = StackDocV1::new(STACK, ALBUM);
     first.labels.add("a".into(), add(DEV_A, 0));
     first.sign(Author::TEST, &ik()).unwrap();
     let mut second = first.clone();
-    second.revise();
+    second.revise().unwrap();
     second.labels.remove(add(DEV_A, 0)).unwrap();
     second.sign(Author::TEST, &ik()).unwrap();
     assert_eq!((second.version, second.replaces), (2, Some(first.hash())));

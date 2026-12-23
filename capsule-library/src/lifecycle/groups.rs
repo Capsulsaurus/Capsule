@@ -112,7 +112,7 @@ impl Workspace {
             tracing::warn!(%album_id, creator = %assertion.creator, "album-group: rename refused; another account created the group");
             return Err(LifecycleError::NotGroupCreator(assertion.group_id));
         }
-        assertion.rename(new_name, ts, author.device_id);
+        assertion.rename(new_name, ts, author.device_id)?;
         assertion.sign(&album_id, author, self.device_signer.as_ref())?;
         tracing::info!(%album_id, version = assertion.version, "album-group: renamed");
         self.hold_assertion(album_id, assertion);

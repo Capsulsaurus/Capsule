@@ -274,7 +274,9 @@ fn a_merged_assertion_is_signed_and_opens() {
 
     // Another device renames the first version while this one does.
     let mut later = ws.album_group_assertion(&album).unwrap().clone();
-    later.rename("Voyage", "2026-01-01T00:00:00Z", uuid::Uuid::max());
+    later
+        .rename("Voyage", "2026-01-01T00:00:00Z", uuid::Uuid::max())
+        .unwrap();
     later.sign(&other, ws.author(), ws.device_signer()).unwrap();
     assert!(
         ws.merge_album_group_assertion(album, &later, &author)

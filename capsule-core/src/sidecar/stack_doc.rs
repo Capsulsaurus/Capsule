@@ -118,11 +118,16 @@ impl StackDocV1 {
 
     /// Begin a change: the record becomes the next version, on the signed one it was. A record
     /// that was never signed is still its first version.
-    pub fn revise(&mut self) {
+    ///
+    /// # Errors
+    ///
+    /// [`DocError::History`] when no version can follow this one; nothing is changed.
+    pub fn revise(&mut self) -> Result<(), DocError> {
         if self.signature.is_some() {
-            let replaced = self.hash();
-            self.place(self.version + 1, replaced);
+            let next = signed_doc::next_version(self.version)?;
+            self.place(next, self.hash());
         }
+        Ok(())
     }
 
     /// Drop the signature and the author it names, as every change to the record must.
@@ -179,7 +184,8 @@ impl StackDocV1 {
     /// # Errors
     ///
     /// [`DocError::IdMismatch`] when `other` speaks for another stack, or places the stack in
-    /// another album; nothing is merged.
+    /// another album, and [`DocError::History`] when the combined record would need a version
+    /// past the last; nothing is merged.
     pub fn merge(&mut self, other: &Self, seen: &SeenVersions) -> Result<Merged, DocError> {
         if other.stack_id != self.stack_id {
             return Err(DocError::IdMismatch {
@@ -196,7 +202,7 @@ impl StackDocV1 {
         let mut joined = self.clone();
         joined.labels.merge(&other.labels);
         signed_doc::merge_unknown(&mut joined.unknown, &other.unknown);
-        let (settled, merged) = signed_doc::settle(self, other, joined, seen);
+        let (settled, merged) = signed_doc::settle(self, other, joined, seen)?;
         *self = settled;
         Ok(merged)
     }
