@@ -39,12 +39,13 @@
 use std::fmt::Write as _;
 
 use capsule_core::crypto::provenance::Action as ProvenanceAction;
-use capsule_core::domain::GpsDatum;
+use capsule_core::domain::{CaptureTime, CaptureTzSource, GpsDatum};
 use capsule_core::sidecar::gps_capture::{
     AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
 };
 use capsule_core::sidecar::{
-    CameraId, CaptureSettings, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype, StackRole,
+    CameraId, CaptureSettings, CaptureTz, CullFlag, Gps, GpsCapture, GpsSource, MediaSubtype,
+    StackRole,
 };
 use capsule_library::lifecycle::{AssetState, Workspace};
 use colored::Colorize as _;
@@ -131,11 +132,13 @@ pub struct AssetView {
     pub camera: Option<CameraId>,
     /// The lens and the exposure.
     pub capture_settings: Option<CaptureSettings>,
-    /// The capture instant the asset is dated by, RFC 3339: the user's correction when one is
+    /// The capture time the asset is dated by, RFC 3339: the user's correction when one is
     /// recorded, else the as-imported value.
     pub capture_timestamp: String,
-    /// The as-imported capture instant, present only when a user correction overrides it.
+    /// The as-imported capture time, present only when a user correction overrides it.
     pub capture_timestamp_imported: Option<String>,
+    /// How the as-imported capture time got its offset.
+    pub capture_tz: Option<CaptureTz>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,
     /// The caption register's current value.
@@ -270,6 +273,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
             .capture_timestamp_user
             .get()
             .map(|_| sidecar.capture_timestamp.clone()),
+        capture_tz: sidecar.capture_tz.clone(),
         import_timestamp: sidecar.import_timestamp.clone(),
         caption: sidecar.caption.get().cloned(),
         rating: sidecar.rating.get().copied(),
@@ -351,6 +355,24 @@ pub struct DimensionsReport {
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
+}
+
+/// Where the offset of the as-imported capture time came from, as `--json` prints it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CaptureTzReport {
+    /// `offset_exif`, `gps_lookup` or `floating`.
+    pub source: CaptureTzSource,
+    /// The IANA time zone at the original's fix, when it was looked up.
+    pub zone: Option<String>,
+}
+
+impl From<&CaptureTz> for CaptureTzReport {
+    fn from(tz: &CaptureTz) -> Self {
+        Self {
+            source: tz.source,
+            zone: tz.zone.clone(),
+        }
+    }
 }
 
 /// The camera body as `--json` prints it.
@@ -511,10 +533,12 @@ pub struct ShowReport {
     pub camera: Option<CameraReport>,
     /// The lens and the exposure, as the original's EXIF records them.
     pub capture_settings: Option<CaptureSettingsReport>,
-    /// The effective capture instant, RFC 3339.
+    /// The effective capture time, RFC 3339, without an offset when nobody recorded one.
     pub capture_timestamp: String,
-    /// The as-imported capture instant, beside a user correction only.
+    /// The as-imported capture time, beside a user correction only.
     pub capture_timestamp_imported: Option<String>,
+    /// How the as-imported capture time got its offset; `null` when it is not the original's own.
+    pub capture_tz: Option<CaptureTzReport>,
     /// The signed import instant, RFC 3339.
     pub import_timestamp: String,
     /// The caption.
@@ -575,6 +599,7 @@ impl ShowReport {
                 .map(CaptureSettingsReport::from),
             capture_timestamp: view.capture_timestamp.clone(),
             capture_timestamp_imported: view.capture_timestamp_imported.clone(),
+            capture_tz: view.capture_tz.as_ref().map(CaptureTzReport::from),
             import_timestamp: view.import_timestamp.clone(),
             caption: view.caption.clone(),
             rating: view.rating,
@@ -658,6 +683,14 @@ const fn cull_name(flag: CullFlag) -> &'static str {
 
 /// How an absent value is spelled in a row.
 const UNSET: &str = "(unset)";
+
+/// A capture time for a reader, who is told when it names no moment.
+fn capture_text(recorded: &str) -> String {
+    match recorded.parse() {
+        Ok(CaptureTime::Floating(_)) => format!("{recorded} (local time, offset unknown)"),
+        _ => recorded.to_owned(),
+    }
+}
 
 /// A maker and a model as one name: makers often repeat themselves in the model.
 fn made_by(make: Option<&str>, model: &str) -> String {
@@ -777,7 +810,7 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
     let original_capture = view
         .capture_timestamp_imported
         .clone()
-        .map(|imported| ("Orig. capture:", imported));
+        .map(|imported| ("Orig. capture:", capture_text(&imported)));
     let original_gps = view
         .location_edited
         .then(|| ("Orig. GPS:", fix(view.gps_imported)));
@@ -833,7 +866,7 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
         Some(("Content type:", view.content_type.clone())),
         Some(("SHA-256:", view.hash.clone())),
         Some(("Dimensions:", dimensions)),
-        Some(("Captured:", view.capture_timestamp.clone())),
+        Some(("Captured:", capture_text(&view.capture_timestamp))),
         original_capture,
         Some(("Imported:", view.import_timestamp.clone())),
         Some(("Caption:", or_unset(view.caption.clone()))),

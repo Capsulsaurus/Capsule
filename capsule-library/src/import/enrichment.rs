@@ -137,7 +137,7 @@ impl SourceMetadataIndex {
 #[must_use]
 pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichment> {
     let enrichment = SidecarEnrichment {
-        capture_time: metadata.taken_time,
+        capture_time: metadata.taken_time.clone(),
         // Takeout publishes WGS-84 coordinates, so the datum stays the wire-absent default. The
         // fix is *not* tagged `Exif`: it was read out of the exporter's record, not out of these
         // file bytes, and the sidecar is signed — `Manual` is the honest provenance for a

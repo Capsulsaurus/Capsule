@@ -14,7 +14,7 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::capture_facts::{CaptureSettings, MediaSubtype};
+use super::capture_facts::{CaptureSettings, CaptureTz, MediaSubtype};
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
 use crate::cbor::{self, OpenValue, Unknown, closed_value, open_record};
@@ -22,7 +22,7 @@ use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
-use crate::domain::{GpsDatum, StackType};
+use crate::domain::{CaptureTime, GpsDatum, StackType};
 use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
 
 /// The current sidecar schema version.
@@ -313,15 +313,19 @@ sidecar_fields! {
         required uuid: Uuid as "UUIDv7",
         /// Canonical plaintext digest; algorithm and length are fixed by `crypto_suite_id`.
         required hash: Hash32,
-        /// Capture time **as imported** (A1). A user's correction never overwrites it.
+        /// Capture time **as imported** (A1), without an offset when nobody recorded one (A8). A
+        /// user's correction never overwrites it.
         ///
-        /// RFC3339 capture time **as imported**: what the original's own metadata (or the
+        /// A [`CaptureTime`](crate::domain::CaptureTime) **as imported**: what the original's own metadata (or the
         /// exporter's record it was folded with) said when the asset entered the library. A
         /// user's correction never overwrites it; it lands in
         /// [`capture_timestamp_user`](Self::capture_timestamp_user), and
         /// [`effective_capture_timestamp`](Self::effective_capture_timestamp) is the instant the
         /// asset is dated by.
         required capture_timestamp: String as "RFC3339",
+        /// How the as-imported capture time got its offset (A9). Absent when the time is not the
+        /// original's own.
+        optional capture_tz: Option<CaptureTz>,
         /// The user's capture-time correction (A2). Absent until first written.
         ///
         /// The user's capture-time correction: an LWW register over an RFC3339 instant, written by
@@ -479,7 +483,12 @@ fn take_required<T: for<'de> Deserialize<'de>>(
 }
 
 impl SidecarV1 {
-    /// The capture instant the asset is dated by: the user's correction when one was ever
+    /// The capture time the asset is dated by, `None` when its text is none.
+    pub fn effective_capture_time(&self) -> Option<CaptureTime> {
+        self.effective_capture_timestamp().parse().ok()
+    }
+
+    /// The capture time the asset is dated by, as written: the user's correction when one was ever
     /// written, else the as-imported [`capture_timestamp`](Self::capture_timestamp).
     pub fn effective_capture_timestamp(&self) -> &str {
         self.capture_timestamp_user

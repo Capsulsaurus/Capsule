@@ -39,7 +39,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use walkdir::WalkDir;
 
-use crate::exif::{ExifExtract, extract_exif, resolve_timezone};
+use crate::exif::{ExifExtract, ResolvedCapture, extract_exif, resolve_timezone};
 use crate::import::importers::{
     AdapterError, ExtractedImport, ExtractedMetadata, FoldSource, GeoPoint, ImportProvider,
     SourceAdapter, SourceEntry,
@@ -184,15 +184,12 @@ fn fold(
     sidecar: Option<&TakeoutSidecar>,
     mut albums: Vec<String>,
 ) -> ExtractedMetadata {
-    // Capture time: EXIF `DateTimeOriginal` (resolved to UTC) wins; else the exporter's taken-time.
-    let exif_time = exif
-        .date_time_original
-        .and_then(|_| resolve_timezone(exif).capture_timestamp)
-        .and_then(|secs| Timestamp::from_second(secs).ok());
-    let (taken_time, taken_time_source) = if let Some(t) = exif_time {
-        (Some(t), FoldSource::Embedded)
-    } else if let Some(t) = sidecar.and_then(TakeoutSidecar::taken_time) {
-        (Some(t), FoldSource::Exporter)
+    // Capture time: EXIF `DateTimeOriginal` wins, floating or not; else the exporter's taken-time,
+    // which is an instant.
+    let (taken_time, taken_time_source) = if let Some(capture) = resolve_timezone(exif) {
+        (Some(capture), FoldSource::Embedded)
+    } else if let Some(at) = sidecar.and_then(TakeoutSidecar::taken_time) {
+        (Some(ResolvedCapture::outside(at)), FoldSource::Exporter)
     } else {
         (None, FoldSource::Absent)
     };

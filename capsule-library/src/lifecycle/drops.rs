@@ -512,6 +512,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             uuid: file_id,
             hash: plaintext_hash,
             capture_timestamp,
+            capture_tz: None,
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
             // Header-derived wherever the bytes name a still Capsule models; the guest's

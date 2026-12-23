@@ -112,6 +112,7 @@ pub use self::upload::{
 pub use crate::account::HardwareSignerBinding;
 use crate::db::DatabaseDriver;
 pub use crate::db::StoredPlace;
+use crate::exif::ResolvedCapture;
 use crate::library::{Library, LibraryError};
 
 /// Errors from lifecycle operations.
@@ -424,10 +425,9 @@ impl StackPlacement {
 ///
 /// - [`capture_time`](Self::capture_time) and [`gps`](Self::gps) are **fallbacks**. The file's
 ///   own embedded EXIF wins wherever it yields a value; these are consulted only where it does
-///   not. Because the adapter already folded EXIF-over-exporter at extraction, the value carried
-///   here is the *winner* of that fold — so an EXIF capture time the write site cannot resolve
-///   to a UTC instant by itself (a floating `DateTimeOriginal` carrying no offset) still beats
-///   the exporter's record instead of silently losing to it.
+///   not. The adapter already folded EXIF-over-exporter at extraction, so what an edited file
+///   without EXIF gets here is the capture time of the photo it is an edit of, floating where
+///   that is, before the exporter's record.
 /// - [`caption`](Self::caption), [`rating`](Self::rating) and [`tags`](Self::tags) are
 ///   **exporter-authoritative** — constructs the file bytes never carried — so they are written
 ///   unconditionally, stamped `(now, device_id)` like any other register write.
@@ -440,7 +440,7 @@ impl StackPlacement {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SidecarEnrichment {
     /// The adapter's folded capture time — used only when the file's own EXIF resolves none.
-    pub capture_time: Option<Timestamp>,
+    pub capture_time: Option<ResolvedCapture>,
     /// The adapter's folded GPS fix — used only when the file's own EXIF carries none.
     pub gps: Option<Gps>,
     /// The exporter's user-typed description, bounded to the schema's caption limit.

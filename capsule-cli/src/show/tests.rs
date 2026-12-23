@@ -240,6 +240,7 @@ fn sample_view() -> AssetView {
         capture_settings: None,
         capture_timestamp: "2019-03-04T05:06:07Z".into(),
         capture_timestamp_imported: None,
+        capture_tz: None,
         import_timestamp: "2026-09-02T00:00:00Z".into(),
         caption: Some("On the beach".into()),
         rating: Some(5),
@@ -665,5 +666,19 @@ fn the_camera_and_the_exposure_are_shown() {
     assert_eq!(
         json["capture_settings"]["exposure_time"],
         serde_json::json!([10, 2500])
+    );
+}
+
+#[test]
+fn a_time_without_an_offset_is_printed_as_one() {
+    let view = AssetView {
+        capture_timestamp: "2019-03-04T05:06:07".into(),
+        ..sample_view()
+    };
+    let page = render(&view);
+    let captured = page.lines().find(|line| line.contains("Captured:"));
+    assert!(
+        captured.is_some_and(|line| line.ends_with("05:06:07 (local time, offset unknown)")),
+        "{page}"
     );
 }

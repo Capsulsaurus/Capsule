@@ -38,8 +38,9 @@ use super::{
     SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted, media_dir,
     media_file_path, now_rfc3339,
 };
+use crate::db::rows::CaptureColumns;
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
-use crate::exif::{ExifExtract, extract_exif, resolve_timezone};
+use crate::exif::{ExifExtract, ResolvedCapture, extract_exif, resolve_timezone};
 use crate::library::{
     ReleaseDecision, RetainReason, StorageVerifier, release_blobs, release_move_source,
 };
@@ -291,13 +292,6 @@ impl Drop for StagedOriginal {
     }
 }
 
-/// Render a Unix-second capture time as the sidecar's RFC 3339 `capture_timestamp`.
-fn capture_rfc3339(secs: i64) -> String {
-    Timestamp::from_second(secs)
-        .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_string()
-}
-
 /// The sidecar `stack_membership` register an import starts life with.
 ///
 /// A standalone import returns the **never-written** register, which is wire-absent — the
@@ -319,11 +313,11 @@ fn stack_membership_register(
 /// can be reconstructed after the fact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CaptureSource {
-    /// This file's own EXIF, resolved to a UTC instant at the write site.
+    /// This file's own EXIF, floating or not.
     Embedded,
-    /// The adapter's folded value: an EXIF time the write site could not resolve on
-    /// its own, else the exporter's taken-time. Which of the two is recorded by the executor's
-    /// `taken_time_source` log line for the same file.
+    /// The adapter's folded value: the EXIF time of the file this one is an edit of, else the
+    /// exporter's taken-time. Which of the two is recorded by the executor's `taken_time_source`
+    /// log line for the same file.
     Folded,
     /// Neither side carried a capture time — the import's own clock.
     ImportTime,
@@ -339,15 +333,23 @@ impl CaptureSource {
     }
 }
 
-/// Capture-time [precedence] at the write site: the file's own embedded EXIF wins; the
-/// adapter's folded value is the fallback; the import clock is the last resort.
+/// Capture-time [precedence] at the write site: the file's own embedded EXIF wins, whether or not
+/// it records an offset; the adapter's folded value is the fallback; the import clock is the last
+/// resort.
 ///
 /// [precedence]: https://docs/design/import/pipeline/#third-party-importers
-fn folded_capture(embedded_utc: Option<i64>, folded: Option<Timestamp>) -> (i64, CaptureSource) {
-    match (embedded_utc, folded) {
-        (Some(secs), _) => (secs, CaptureSource::Embedded),
-        (None, Some(t)) => (t.as_second(), CaptureSource::Folded),
-        (None, None) => (Timestamp::now().as_second(), CaptureSource::ImportTime),
+fn folded_capture(
+    embedded: Option<ResolvedCapture>,
+    folded: Option<ResolvedCapture>,
+) -> (ResolvedCapture, CaptureSource) {
+    match (embedded, folded) {
+        (Some(capture), _) => (capture, CaptureSource::Embedded),
+        (None, Some(capture)) => (capture, CaptureSource::Folded),
+        (None, None) => {
+            let now = Timestamp::now();
+            let whole = Timestamp::from_second(now.as_second()).unwrap_or(now);
+            (ResolvedCapture::outside(whole), CaptureSource::ImportTime)
+        }
     }
 }
 
@@ -446,24 +448,13 @@ fn asset_row_from_state(asset: &AssetState) -> AssetRow {
     // timeline on the wrong date until the next rebuild while the rebuild read the right one.
     // The instant projected is the *effective* one: the user's correction when one was written,
     // else the as-imported value.
-    let capture = asset.sidecar.effective_capture_timestamp();
-    let capture_utc = capture.parse::<Timestamp>().map_or_else(
-        |_| {
-            tracing::warn!(
-                asset_id = %asset.asset_id,
-                capture_timestamp = %capture,
-                "index: unparseable capture timestamp; indexing it as the epoch"
-            );
-            0
-        },
-        Timestamp::as_second,
-    );
+    let capture = CaptureColumns::of(&asset.sidecar);
     AssetRow {
         uuid: asset.asset_id.to_string(),
         asset_type: asset_type_for(&asset.sidecar.content_type),
-        capture_timestamp: capture_utc,
-        capture_utc: Some(capture_utc),
-        capture_tz_source: None,
+        capture_timestamp: capture.local,
+        capture_utc: capture.utc,
+        capture_tz_source: capture.tz_source,
         import_timestamp: rfc3339_to_secs(&asset.sidecar.import_timestamp),
         hash_sha256: asset.sidecar.hash.to_hex(),
         width: asset.sidecar.dimensions.as_ref().map(|d| d.width as i64),
@@ -987,13 +978,14 @@ impl Workspace {
         // Scan & extract: capture time, dimensions, and GPS from the file's EXIF. Missing values
         // degrade cleanly (capture → now; dimensions/GPS → absent).
         let exif = scan_exif(src, size);
-        let tz = resolve_timezone(&exif);
         // A third-party import arrives with the adapter's folded exporter record. Its
         // capture time and GPS are *fallbacks* — the file's own EXIF wins wherever it yields a
         // value, which is the pipeline doc's precedence rule applied at the write site.
         let enrichment = opts.enrichment.as_ref();
-        let (capture_utc, capture_source) =
-            folded_capture(tz.capture_utc, enrichment.and_then(|e| e.capture_time));
+        let (capture, capture_source) = folded_capture(
+            resolve_timezone(&exif),
+            enrichment.and_then(|e| e.capture_time.clone()),
+        );
         // The EXIF fix is stored in the datum the file stated (metadata doc, Geolocation): WGS-84
         // when it stated none, GCJ-02 verbatim, a BD-09 fix folded to GCJ-02. Its capture
         // metadata (altitude, accuracy, GPS time, direction) belongs to that fix alone, so it
@@ -1073,7 +1065,8 @@ impl Workspace {
             asset_id = %asset_id,
             enriched = enrichment.is_some(),
             capture_source = capture_source.as_str(),
-            capture_utc,
+            capture_time = %capture.time,
+            capture_tz = capture.tz.as_ref().map(|tz| tz.source.as_str()),
             gps_source = ?gps.as_ref().map(|g| g.source),
             caption_bytes = enrichment.and_then(|e| e.caption.as_ref()).map_or(0, String::len),
             rating = ?enrichment.and_then(|e| e.rating),
@@ -1085,7 +1078,7 @@ impl Workspace {
         let epoch = album.current_epoch;
         let amk = Amk::from_bytes(album.amks[&epoch]);
         // The media bucket every file of this asset resolves to: the resolved capture time.
-        let bucket = capture_utc;
+        let bucket = capture.time.order().as_second();
         let media_path = media_file_path(&self.root, bucket, asset_id, &ext);
         // The original is copied to `{media}.tmp` in the same pass that encrypts it. The asset
         // id is fresh, so its media path cannot already name the source.
@@ -1190,7 +1183,8 @@ impl Workspace {
             crypto_suite_id: CRYPTO_SUITE_ID,
             uuid: asset_id,
             hash: plaintext_hash,
-            capture_timestamp: capture_rfc3339(capture_utc),
+            capture_timestamp: capture.time.to_string(),
+            capture_tz: capture.tz,
             // An import records what the file says; a user correction is a later write.
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),

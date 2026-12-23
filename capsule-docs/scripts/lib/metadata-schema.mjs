@@ -59,7 +59,7 @@ export const SECTIONS = [
     },
     {
         title: 'Capture and Video Facts',
-        types: ['CaptureSettings', 'VideoInfo'],
+        types: ['CaptureTz', 'CaptureSettings', 'VideoInfo'],
     },
     { title: 'Edits', types: ['EditRecipe', 'CropRect'] },
     {
@@ -71,6 +71,7 @@ export const SECTIONS = [
             'StackType',
             'StackRole',
             'GpsSource',
+            'CaptureTzSource',
             'GpsDatum',
             'HeightReference',
             'AccuracyKind',

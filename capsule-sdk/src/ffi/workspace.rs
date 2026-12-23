@@ -577,7 +577,8 @@ pub struct FfiAssetMetadata {
     /// The original's MIME type.
     pub content_type: String,
     /// RFC3339 capture time the asset is dated by: the user's correction when one is recorded,
-    /// else the as-imported value.
+    /// else the as-imported value. Without an offset when nobody recorded one: such a time is
+    /// what the camera's clock showed, and is shown as that.
     pub capture_timestamp: String,
     /// Pixel width, when the sidecar records dimensions.
     pub width: Option<u32>,

@@ -20,7 +20,9 @@ fn no_exporter_record_yields_no_enrichment() {
 #[test]
 fn taken_time_and_gps_carry_across_as_fallbacks() {
     let m = ExtractedMetadata {
-        taken_time: Timestamp::from_second(1_622_505_600).ok(),
+        taken_time: Timestamp::from_second(1_622_505_600)
+            .ok()
+            .map(crate::exif::ResolvedCapture::outside),
         taken_time_source: FoldSource::Exporter,
         gps: Some(GeoPoint {
             lat: 21.3,
@@ -31,7 +33,7 @@ fn taken_time_and_gps_carry_across_as_fallbacks() {
     };
     let e = sidecar_enrichment(&m).expect("a record with values enriches");
     assert_eq!(
-        e.capture_time.map(Timestamp::as_second),
+        e.capture_time.and_then(|c| c.time.instant_seconds()),
         Some(1_622_505_600)
     );
     let gps = e.gps.expect("gps carried");

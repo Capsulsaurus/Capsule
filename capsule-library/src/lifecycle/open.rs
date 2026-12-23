@@ -16,6 +16,7 @@ use capsule_core::crypto::keys::{
     Account, AccountFile, DeviceDirectory, HardwareKeyAgreement, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord};
+use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use jiff::civil::Date;
@@ -1118,8 +1119,8 @@ impl Workspace {
         // the paths keep resolving, and say so.
         let mut capture_utc = sidecar
             .capture_timestamp
-            .parse::<jiff::Timestamp>()
-            .map_or(0, |t: jiff::Timestamp| t.as_second());
+            .parse::<CaptureTime>()
+            .map_or(0, |time| time.order().as_second());
         if media_dir(&self.root, capture_utc) != dir {
             let from_dir = month_dir_timestamp(dir);
             tracing::warn!(

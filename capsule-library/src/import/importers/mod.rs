@@ -31,8 +31,9 @@ pub(crate) mod takeout;
 use std::path::{Path, PathBuf};
 
 use capsule_core::import::scan::{ImportCandidate, ScanResult};
-use jiff::Timestamp;
 use thiserror::Error;
+
+use crate::exif::ResolvedCapture;
 
 /// The exporting service an adapter migrates from (for logs / telemetry / user-facing labels).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +96,7 @@ pub struct GeoPoint {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedMetadata {
     /// Capture time: embedded EXIF `DateTimeOriginal` if present, else the exporter's taken-time.
-    pub taken_time: Option<Timestamp>,
+    pub taken_time: Option<ResolvedCapture>,
     /// Which side [`taken_time`](Self::taken_time) came from.
     pub taken_time_source: FoldSource,
     /// GPS fix: embedded EXIF GPS if present, else the exporter's coordinates.

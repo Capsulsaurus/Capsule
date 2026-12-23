@@ -14,7 +14,7 @@ use serde::de::{DeserializeOwned, Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, forward_to_deserialize_any};
 use serde_json::{Map, Value};
 
-use super::capture_facts::CaptureSettings;
+use super::capture_facts::{CaptureSettings, CaptureTz};
 use super::gps_capture::{Altitude, Bearing, GpsAccuracy, GpsCapture};
 use super::planned::{self, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity, VideoInfo};
 use super::region::Region;
@@ -233,6 +233,7 @@ fn record_orders() -> BTreeMap<String, Vec<&'static str>> {
         LwwLatest<Placeholder>,
         OrSet<Placeholder>,
         CaptureSettings,
+        CaptureTz,
         VideoInfo,
         EditRecipe,
         CropRect,
@@ -576,7 +577,7 @@ pub fn describe() -> Result<Description, String> {
 fn modules() -> BTreeMap<String, String> {
     use super::capture_facts::MediaSubtype;
     use super::{CullFlag, GpsSource, RegionShape, StackRole};
-    use crate::domain::{GpsDatum, StackType};
+    use crate::domain::{CaptureTzSource, GpsDatum, StackType};
     use crate::sidecar::gps_capture::{
         AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
     };
@@ -612,6 +613,7 @@ fn modules() -> BTreeMap<String, String> {
         LwwLatest<Placeholder>,
         OrSet<Placeholder>,
         CaptureSettings,
+        CaptureTz,
         VideoInfo,
         EditRecipe,
         CropRect,
@@ -622,6 +624,7 @@ fn modules() -> BTreeMap<String, String> {
         GpsSource,
         RegionShape,
         StackRole,
+        CaptureTzSource,
         GpsDatum,
         StackType,
         AccuracyKind,

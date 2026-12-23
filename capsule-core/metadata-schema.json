@@ -4,16 +4,17 @@
   "sources": {
     "capsule-core/src/content_type.rs": "e095199a232d68dd868b6fa0b6b411a9a266c604a15f350972eb5e74ca01f07a",
     "capsule-core/src/crypto/keys/hybrid_sig.rs": "97930f4d968a16d51e27f4eb6ee752fa9a5d513a4744e4622562b4ae9cf95148",
+    "capsule-core/src/domain/capture_tz_source.rs": "fb9b06bd8461e5a360c42fefcef57234f28a3111f528496ffaa8a34beb6ebb20",
     "capsule-core/src/domain/gps_datum.rs": "a616340cdd2a6e435180bcbbccb20c1549b564db15ad7952fcf950beefd2e0ff",
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "8b01ca6a6e387cf049ba31f8124378f024326e7cea3675f4d318813862ca4a44",
-    "capsule-core/src/sidecar/capture_facts.rs": "4392a0354cc8f2c42012ad7f98c93c9e276492789a129ca31770474638052c26",
+    "capsule-core/src/sidecar/capture_facts.rs": "4137897aa87ee59edcce35b7eb669784575274b518c53ddd0c5c869e32da5fac",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
-    "capsule-core/src/sidecar/schema.rs": "f0c9fd702efe4a2eed16628af578bd8e52cdbbee320c9ec73ea7f426e3c795e9",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "fc6011cc90e24006e59a00797fb1d705bce47bf4c34f8cc07894dc46c1eb9fe5",
+    "capsule-core/src/sidecar/schema.rs": "0e60167865399a8c5c01ae28b7308ad367d2089d5b9a51ededb61efc2913dd84",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "4218a549b19ad844a6f3dd89ab2ed19fdd1fce8274f93200584f75b7e15ddc5c",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -60,7 +61,15 @@
           "group": "Identity and import",
           "type": "RFC3339",
           "presence": "required",
-          "doc": "Capture time **as imported** (A1). A user's correction never overwrites it.",
+          "doc": "Capture time **as imported** (A1), without an offset when nobody recorded one (A8). A user's correction never overwrites it.",
+          "status": "live"
+        },
+        {
+          "key": "capture_tz",
+          "group": "Identity and import",
+          "type": "CaptureTz",
+          "presence": "optional",
+          "doc": "How the as-imported capture time got its offset (A9). Absent when the time is not the original's own.",
           "status": "live"
         },
         {
@@ -513,6 +522,55 @@
           "presence": "optional",
           "doc": "EXIF `Flash`, bit 0.",
           "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CaptureTz",
+      "doc": "How the capture time got its offset.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "source",
+          "type": "CaptureTzSource",
+          "presence": "required",
+          "doc": "Where the offset came from.",
+          "status": "live"
+        },
+        {
+          "key": "zone",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The IANA name of the time zone at the original's fix, when it was looked up.",
+          "status": "live"
+        },
+        {
+          "key": "zone_db",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The version of the zone boundaries `zone` was looked up in.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CaptureTzSource",
+      "doc": "Where the offset of a capture time came from.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "offset_exif",
+          "doc": "The original records it."
+        },
+        {
+          "value": "gps_lookup",
+          "doc": "The time zone at the original's own fix had it then."
+        },
+        {
+          "value": "floating",
+          "doc": "Nobody knows it: the time is what the clock showed."
         }
       ]
     },

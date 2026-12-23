@@ -15,8 +15,8 @@ use super::*;
 //
 // [precedence rule]: https://docs/design/import/pipeline/#third-party-importers
 
-fn ts(secs: i64) -> Timestamp {
-    Timestamp::from_second(secs).expect("in-range timestamp")
+fn at(secs: i64) -> ResolvedCapture {
+    ResolvedCapture::outside(Timestamp::from_second(secs).expect("in-range timestamp"))
 }
 
 fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
@@ -34,23 +34,28 @@ fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
 #[test]
 fn embedded_exif_capture_wins_over_the_folded_record() {
     assert_eq!(
-        folded_capture(Some(1_622_505_600), Some(ts(1_000_000_000))),
-        (1_622_505_600, CaptureSource::Embedded)
+        folded_capture(Some(at(1_622_505_600)), Some(at(1_000_000_000))),
+        (at(1_622_505_600), CaptureSource::Embedded)
     );
 }
 
 #[test]
 fn the_folded_record_fills_capture_when_the_bytes_resolve_none() {
     assert_eq!(
-        folded_capture(None, Some(ts(1_609_502_400))),
-        (1_609_502_400, CaptureSource::Folded)
+        folded_capture(None, Some(at(1_609_502_400))),
+        (at(1_609_502_400), CaptureSource::Folded)
     );
 }
 
 #[test]
 fn capture_falls_back_to_import_time_when_neither_side_has_one() {
     let before = Timestamp::now().as_second();
-    let (secs, source) = folded_capture(None, None);
+    let (capture, source) = folded_capture(None, None);
+    let secs = capture
+        .time
+        .instant_seconds()
+        .expect("a clock reads an instant");
+    assert_eq!(capture.tz, None);
     assert_eq!(source, CaptureSource::ImportTime);
     assert!(secs >= before, "the import clock, not the epoch");
 }
@@ -785,7 +790,7 @@ fn the_live_index_row_projects_capture_time_from_the_sidecar() {
 
     // Drive them apart in memory: the sidecar says 2001, the shard still says now.
     let corrected = 1_000_000_000;
-    ws.assets.get_mut(&id).unwrap().sidecar.capture_timestamp = capture_rfc3339(corrected);
+    ws.assets.get_mut(&id).unwrap().sidecar.capture_timestamp = at(corrected).time.to_string();
     let asset = ws.assets.get(&id).unwrap();
     assert_ne!(asset.capture_utc, corrected, "the shard is untouched");
     let row = asset_row_from_state(asset);

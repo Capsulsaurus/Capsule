@@ -58,6 +58,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         uuid: Uuid::from_u128(0xB14),
         hash: Hash32([0xAB; 32]),
         capture_timestamp: "2026-08-29T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-08-29T11:00:00Z".into(),
         content_type: "image/jpeg".into(),

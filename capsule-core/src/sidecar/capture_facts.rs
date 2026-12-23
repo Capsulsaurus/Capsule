@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::cbor::{Unknown, closed_value, open_record};
+use crate::domain::CaptureTzSource;
 
 /// The longest stored EXIF string, in bytes (K4).
 pub const MAX_EXIF_TEXT_BYTES: usize = 128;
@@ -27,7 +28,7 @@ pub enum MediaSubtype {
     ScreenRecording,
 }
 
-closed_value!(MediaSubtype);
+closed_value!(CaptureTzSource, MediaSubtype);
 
 /// The lens and the exposure, from the original's EXIF. Every rational is kept as stored
 /// (K3) and every string cleaned and bounded (K4).
@@ -82,6 +83,39 @@ open_record!(CaptureSettings {
     optional exposure_bias,
     optional flash_fired,
 });
+
+/// How the capture time got its offset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CaptureTz {
+    /// Where the offset came from.
+    pub source: CaptureTzSource,
+    /// The IANA name of the time zone at the original's fix, when it was looked up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
+    /// The version of the zone boundaries `zone` was looked up in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone_db: Option<String>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+open_record!(CaptureTz { required source, optional zone, optional zone_db, });
+
+impl CaptureTz {
+    /// An offset from `source`, with no zone looked up.
+    #[must_use]
+    pub fn new(source: CaptureTzSource) -> Self {
+        Self {
+            source,
+            zone: None,
+            zone_db: None,
+            unknown: Unknown::default(),
+        }
+    }
+}
 
 /// The first `max` bytes of `text`, cut back to a character boundary.
 fn cut(text: &str, max: usize) -> &str {

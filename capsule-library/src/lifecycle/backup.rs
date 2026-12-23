@@ -22,6 +22,7 @@ use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
 use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
+use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, STACK_DOC_SCHEMA_V1, StackDocV1};
@@ -801,9 +802,10 @@ impl Workspace {
             None => (
                 sidecar
                     .capture_timestamp
-                    .parse::<Timestamp>()
-                    .or_else(|_| head.core.timestamp.parse::<Timestamp>())
-                    .map_or_else(|_| Timestamp::now().as_second(), Timestamp::as_second),
+                    .parse::<CaptureTime>()
+                    .or_else(|_| head.core.timestamp.parse::<CaptureTime>())
+                    .map_or_else(|_| Timestamp::now(), |time| time.order())
+                    .as_second(),
                 "bin".to_string(),
                 None,
             ),
@@ -1131,6 +1133,7 @@ impl Workspace {
             uuid: restored.asset_id,
             hash: restored.plaintext_hash,
             capture_timestamp: head.core.timestamp.clone(),
+            capture_tz: None,
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
             content_type: "application/octet-stream".into(),

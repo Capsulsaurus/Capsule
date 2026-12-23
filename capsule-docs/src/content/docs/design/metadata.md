@@ -175,8 +175,8 @@ every client view use it.
 A5. The `media/{YYYY}/{YYYY-MM}` shard is fixed at import from `capture_timestamp`. A correction does not move the
 bundle.
 
-A6. Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` only, and never touches the
-user's register.
+A6. Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` and `capture_tz` only, and
+never touches the user's register.
 
 A7. `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
 horizontal accuracy, the receiver's time, direction, and the datum-ambiguity signal (:rule[J6]). It is written once at import,
@@ -184,7 +184,22 @@ only beside a fix from the original's own tags, and a user's location edit never
 because an older reader keeps an unknown top-level key, and a key it does not know inside `gps_capture` as :rule[S2]
 says.
 
+A8. A capture time whose offset nobody recorded is written without one, as `2024-07-15T10:30:00`: what the camera's clock
+showed. No reader gives it an offset. Where assets are ordered by time it takes the place its reading would have in UTC,
+and a client that prints it says that the offset is unknown.
+
+A9. `capture_tz.source` says where the offset came from: the original records it (`offset_exif`), the time zone at the
+original's own fix had it at that time (`gps_lookup`), or nobody knows it (`floating`). A looked-up zone is named, with
+the version of the boundary data. The key is absent when `capture_timestamp` is not the original's own, but an exporter's
+or the import clock's.
+
+A10. On the night the clocks change, a zone shows one hour twice and skips another. A time in either stays floating, with
+the zone recorded, because choosing one of the two moments would be a guess inside a signed record.
+
 :::
+
+Most cameras write the time their clock shows and no offset. Taking that for UTC moves the photo by up to fourteen hours,
+and taking the import clock instead loses the time altogether.
 
 ### Batch Time Corrections
 
@@ -490,6 +505,7 @@ as-imported fix only, never a pin the user set.
 - Additive keys: `capsule-core/src/sidecar/sidecar_v1/tests.rs::wgs84_datum_is_wire_absent_and_byte_identical`, `absent_gps_capture_is_wire_absent_and_byte_stable`, `an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign` and `a_planned_key_is_unknown_and_survives_a_re_sign`.
 - Nested unknown keys: `unknown_keys_at_every_depth_survive_an_edit_and_a_re_sign`, `a_whole_value_write_keeps_the_unknown_keys_of_the_value_it_replaces` and `an_unknown_key_in_an_add_id_or_a_signature_refuses_the_sidecar` in the same file, and `capsule-core/src/sidecar/export/tests.rs::unknown_keys_inside_known_values_leave_under_no_opt_in`.
 - Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
+- Capture times: `capsule-core/src/exif/timezone/tests.rs::the_offset_the_camera_wrote_makes_an_instant_and_is_kept`, `the_zone_at_the_fix_gives_the_offset_it_had_that_day`, `a_time_the_zone_showed_twice_or_never_stays_floating` and `a_time_with_neither_stays_what_the_clock_showed`; `capsule-library/src/import/enrichment/archive_tests.rs::a_capture_time_without_an_offset_is_kept_as_the_clock_showed_it`; `capsule-cli/src/repair/tests.rs::a_floating_time_an_earlier_import_lost_is_recovered`.
 - Capture facts: `capsule-core/src/exif/camera/tests.rs::the_body_the_lens_and_the_exposure_are_read_as_stored`, `a_value_the_original_does_not_know_is_absent` and `only_the_comment_a_phone_writes_marks_a_screenshot`; `capsule-core/src/sidecar/capture_facts/tests.rs::a_file_name_keeps_its_extension_and_no_separator`; `capsule-library/src/lifecycle/import/stream_tests.rs::an_import_records_the_camera_and_the_file_name`.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
@@ -501,7 +517,6 @@ Nothing tests a round trip between readers of two schemas, because there is one.
 
 ## Gaps
 
-- A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
 - Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
 - Video facts ([#1777](https://github.com/Capsulsaurus/Capsule/issues/1777)), the platform's screenshot flag ([#1779](https://github.com/Capsulsaurus/Capsule/issues/1779)), and the camera facts of assets imported before they were recorded ([#1778](https://github.com/Capsulsaurus/Capsule/issues/1778)).
 - The caption's 4096-byte bound is documented and not enforced (:rule[design/threat-model/schema-rules#E5]).

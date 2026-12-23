@@ -71,7 +71,8 @@ CLI reference ([](/reference/cli/)) lists them all.
   detail. It asks public mirrors for those files, which tells them this machine's address and the
   countries you picked, and sends nothing of yours. `capsule places credits` lists the data's sources.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
-  EXIF and, with `--apply`, corrects them. `capsule edit location` and
+  EXIF and, with `--apply`, corrects them. It also recovers the time of photos whose camera wrote no
+  time zone, which earlier versions dated by the import. `capsule edit location` and
   `capsule edit capture-time` correct one asset.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance

@@ -152,6 +152,7 @@ fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
         uuid: Uuid::from_u128(u128::from(tag)),
         hash: crate::crypto::hash::Hash32([tag; 32]),
         capture_timestamp: "2026-05-31T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-05-31T11:00:00Z".into(),
         content_type: "image/png".into(),

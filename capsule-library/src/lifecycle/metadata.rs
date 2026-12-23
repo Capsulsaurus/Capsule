@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::album::remove_label;
 use super::{LifecycleError, Result, Workspace};
 use crate::db::DatabaseDriver;
+use crate::exif::ResolvedCapture;
 
 impl Workspace {
     /// Add a user tag (OR-set) and emit a `metadata-update` provenance record.
@@ -137,11 +138,11 @@ impl Workspace {
     /// parser could not read `DateTimeOriginal`. It is not a user edit: a user's correction goes
     /// through [`set_capture_timestamp`](Self::set_capture_timestamp), which this never
     /// displaces. One signed `metadata-update`; the bundle is not relocated.
-    #[tracing::instrument(skip(self), fields(asset_id = %asset_id, capture = %capture))]
+    #[tracing::instrument(skip_all, fields(asset_id = %asset_id, capture = %capture.time))]
     pub fn correct_imported_capture_timestamp(
         &mut self,
         asset_id: &Uuid,
-        capture: Timestamp,
+        capture: ResolvedCapture,
     ) -> Result<()> {
         let recorded = self
             .assets
@@ -150,14 +151,15 @@ impl Workspace {
             .sidecar
             .capture_timestamp
             .clone();
-        let corrected = capture.to_string();
+        let ResolvedCapture { time, tz } = capture;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
-            s.capture_timestamp = corrected;
+            s.capture_timestamp = time.to_string();
+            s.capture_tz = tz;
         })?;
         tracing::info!(
             asset_id = %asset_id,
             recorded = %recorded,
-            corrected = %capture,
+            corrected = %time,
             chain_head = ?self.assets[asset_id].chain.head(),
             "as-imported capture timestamp re-derived as a signed metadata-update"
         );

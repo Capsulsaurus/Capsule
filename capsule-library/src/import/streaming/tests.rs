@@ -595,7 +595,9 @@ fn covering_index(path: &Path) -> SourceMetadataIndex {
             members: vec![(path.to_path_buf(), MemberRole::Primary)],
         },
         metadata: ExtractedMetadata {
-            taken_time: Timestamp::from_second(1_609_502_400).ok(),
+            taken_time: Timestamp::from_second(1_609_502_400)
+                .ok()
+                .map(crate::exif::ResolvedCapture::outside),
             taken_time_source: FoldSource::Exporter,
             gps: Some(GeoPoint {
                 lat: 21.3,

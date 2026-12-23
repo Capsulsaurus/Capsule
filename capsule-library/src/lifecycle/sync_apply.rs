@@ -124,8 +124,8 @@ use capsule_core::crypto::verify_asset::{
     BindingReject, PendingReason, RejectReason, VerifyOutcome, diagnose_misattributed_signer,
     verify_asset_hashed,
 };
+use capsule_core::domain::CaptureTime;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
-use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::open::original_extension;
@@ -1338,9 +1338,9 @@ impl Workspace {
         // (`restore_one_asset` step 3) and as a restore files a new asset.
         let capture_utc = sidecar
             .capture_timestamp
-            .parse::<Timestamp>()
-            .or_else(|_| facts.timestamp.parse::<Timestamp>())
-            .map_or(0, Timestamp::as_second);
+            .parse::<CaptureTime>()
+            .or_else(|_| facts.timestamp.parse::<CaptureTime>())
+            .map_or(0, |time| time.order().as_second());
         let stack = sidecar
             .stack_membership
             .get()

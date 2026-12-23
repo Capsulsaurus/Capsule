@@ -270,7 +270,8 @@ fn re_deriving_the_imported_capture_time_never_displaces_a_user_correction() {
     let user = Timestamp::from_second(1_500_000_000).unwrap();
     let exif = Timestamp::from_second(1_000_000_000).unwrap();
     ws.set_capture_timestamp(&id, user).unwrap();
-    ws.correct_imported_capture_timestamp(&id, exif).unwrap();
+    ws.correct_imported_capture_timestamp(&id, ResolvedCapture::outside(exif))
+        .unwrap();
 
     let sidecar = &ws.asset(&id).unwrap().sidecar;
     assert_eq!(sidecar.capture_timestamp, exif.to_string());
@@ -284,7 +285,7 @@ fn re_deriving_the_imported_capture_time_never_displaces_a_user_correction() {
     );
 
     let err = ws
-        .correct_imported_capture_timestamp(&Uuid::now_v7(), exif)
+        .correct_imported_capture_timestamp(&Uuid::now_v7(), ResolvedCapture::outside(exif))
         .unwrap_err();
     assert!(matches!(err, LifecycleError::NotFound(_)), "{err:?}");
 }

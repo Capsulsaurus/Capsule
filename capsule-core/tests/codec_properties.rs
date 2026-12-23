@@ -228,6 +228,7 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
             uuid: Uuid::from_u128(0x7777),
             hash: Hash32(hash),
             capture_timestamp: "2026-05-31T10:00:00Z".into(),
+            capture_tz: None,
             capture_timestamp_user: Lww::new(),
             import_timestamp: "2026-05-31T11:00:00Z".into(),
             content_type: "image/jpeg".into(),

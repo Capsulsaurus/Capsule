@@ -1042,7 +1042,7 @@ design/import/camera-import	P3	6cfec1a4882173ca
 design/import/camera-import	P4	54ddb5f3b0f78517
 design/import/camera-import	P5	150cdaa4027719bb
 design/import/pipeline	A1	6d1d8430f093d781
-design/import/pipeline	A2	1d3865e9e6484ae8
+design/import/pipeline	A2	287a22d0b62068a3
 design/import/pipeline	A3	ba82af4bcc76ed40
 design/import/pipeline	E1	e38bf3bcbd098d7b
 design/import/pipeline	E2	0a98905b3b33770c
@@ -1122,8 +1122,11 @@ design/metadata	A2	9ac77c6cd551fdca
 design/metadata	A3	797132eb4d7b2a7f
 design/metadata	A4	96bc91b847c95614
 design/metadata	A5	9860d4c536e8fd75
-design/metadata	A6	81460703d2b29ca7
+design/metadata	A6	dbaa6227bbb17695
 design/metadata	A7	df7a0006ff24ee06
+design/metadata	A8	675f81998e073eca
+design/metadata	A9	856c6d2057bd831d
+design/metadata	A10	56be42ef74719573
 design/metadata	B1	5ddf10a9ad0df550
 design/metadata	B2	2527051ec6708fc9
 design/metadata	B3	91ccc61708dc65e9
@@ -1216,7 +1219,7 @@ design/metadata/merge	W1	32e00dc625f21c7c
 design/metadata/merge	W2	98b3d98668da72f7
 design/metadata/merge	W3	a075d8c0d74c94dc
 design/metadata/merge	W4	04187a424d97f247
-design/metadata/privacy	E1	933125a7726eb240
+design/metadata/privacy	E1	6ec07161582e503e
 design/metadata/privacy	E2	cb9b824c778d861e
 design/metadata/privacy	E3	59637b1bb590485c
 design/metadata/privacy	E4	87d1cc8db6a3874b

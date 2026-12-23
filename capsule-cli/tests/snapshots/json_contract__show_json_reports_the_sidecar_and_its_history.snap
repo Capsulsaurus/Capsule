@@ -12,6 +12,7 @@ status: 0
   "capture_settings": null,
   "capture_timestamp": "[CAPTURE_TIMESTAMP]",
   "capture_timestamp_imported": null,
+  "capture_tz": null,
   "content_type": "image/jpeg",
   "cull": "neutral",
   "dimensions": null,

@@ -16,7 +16,7 @@ fn type_doc<'a>(d: &'a Description, name: &str) -> &'a TypeDoc {
 /// Every listed value is one the enum accepts, so a rename cannot leave a stale name published.
 #[test]
 fn every_listed_enum_value_is_one_the_type_reads() {
-    use crate::domain::{GpsDatum, StackType};
+    use crate::domain::{CaptureTzSource, GpsDatum, StackType};
     use crate::sidecar::gps_capture::{
         AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
     };
@@ -39,6 +39,7 @@ fn every_listed_enum_value_is_one_the_type_reads() {
         CullFlag,
         GpsSource,
         StackRole,
+        CaptureTzSource,
         GpsDatum,
         StackType,
         AccuracyKind,

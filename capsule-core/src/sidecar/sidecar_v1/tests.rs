@@ -1,6 +1,7 @@
 use super::*;
 use crate::crypto::keys::HybridSigningKey;
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
+use crate::domain::CaptureTzSource;
 use crate::metadata::crdt::Stamp;
 
 pub(in crate::sidecar) fn minimal() -> SidecarV1 {
@@ -10,6 +11,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         uuid: Uuid::from_u128(0x7777),
         hash: Hash32([0xAB; 32]),
         capture_timestamp: "2026-05-31T10:00:00Z".into(),
+        capture_tz: None,
         capture_timestamp_user: Lww::new(),
         import_timestamp: "2026-05-31T11:00:00Z".into(),
         content_type: "image/jpeg".into(),
@@ -842,6 +844,12 @@ pub(in crate::sidecar) fn populated() -> SidecarV1 {
     let mut s = with_capture();
     s.regions = with_region.regions;
     s.original_filename = Some("IMG_0042.HEIC".into());
+    s.capture_timestamp = "2026-05-31T12:00:00+02:00".into();
+    s.capture_tz = Some(CaptureTz {
+        zone: Some("Europe/Berlin".into()),
+        zone_db: Some("2025b".into()),
+        ..CaptureTz::new(CaptureTzSource::GpsLookup)
+    });
     s.media_subtype = Some(MediaSubtype::Screenshot);
     s.capture_settings = Some(CaptureSettings {
         camera_make: Some("Apple".into()),
