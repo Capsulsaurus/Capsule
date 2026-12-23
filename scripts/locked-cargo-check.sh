@@ -26,7 +26,7 @@ awk '
     function check(text, line,    parts, n, i, call) {
         sub(/^[[:space:]]*(#|\/\/).*/, "", text)
         sub(/[[:space:]]#[[:space:]].*/, "", text)
-        if (text ~ /^[[:space:]]*(description|echo|if-no-files-found|- name:|name:)/) return
+        if (text ~ /^[[:space:]]*(description|if-no-files-found|- name:|name:)/) return
         gsub(/"[[:space:]]*,[[:space:]]*"/, " ", text)
         n = split(text, parts, /[;|&]/)
         for (i = 1; i <= n; i++) {
