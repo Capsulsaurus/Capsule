@@ -8,7 +8,7 @@ audit:
 governs: none # the pages below govern the code
 ---
 
-`capsule-sdk` wraps the generated REST client in Capsule’s workflows, and is the interface the native apps call. What every client can rely on is stated in [](/design/sdk/network-path/). Direct sync between a user's own devices is [](/design/peering/).
+`capsule-sdk` wraps the generated REST client in Capsule’s workflows. The command line links it, and the native apps call it through generated Swift and Kotlin bindings, for the network and for the workspace that seals and verifies. The Apple app also reads its local catalog through a second set of bindings, `capsule-core-ffi`, which is no network path. What every client can rely on is stated in [](/design/sdk/network-path/). Direct sync between a user's own devices is [](/design/peering/).
 
 <!-- map:start -->
 
