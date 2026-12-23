@@ -316,6 +316,113 @@ mod postgres_conformance {
         assert_eq!(applied, expected);
     }
 
+    /// Roll `name` and every later ordinal back.
+    async fn roll_back_to_before(
+        connection: &sea_orm::DatabaseConnection,
+        name: &str,
+    ) -> Result<(), sea_orm::DbErr> {
+        let at = EXPECTED_MIGRATIONS
+            .iter()
+            .position(|migration| migration.name == name)
+            .expect("an expected migration");
+        let steps = u32::try_from(EXPECTED_MIGRATIONS.len() - at).expect("the count fits a u32");
+        server_migration::Migrator::down(connection, Some(steps)).await
+    }
+
+    /// `000042` keeps every receipt of the server-wide chain, byte for byte, and gives it its
+    /// owner (#1242). It rolls back until a receipt exists that the old table cannot hold.
+    #[tokio::test]
+    async fn the_receipt_chain_migration_keeps_every_old_receipt() {
+        use capsule_core::crypto::keys::HybridSigningKey;
+
+        use crate::attestation::{
+            LocalAttestationKey, PostgresReceipts, ReceiptLog as _, ReceiptPlace,
+            ReceiptSigner as _, sign_receipt,
+        };
+        use crate::index::postgres::PostgresAssetIndex;
+        use crate::index::{AssetIndex as _, conformance};
+
+        const NAME: &str = "m20260902_000042_receipt_chains";
+        let Some(database) = testing::start("the receipt chain migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        let row = conformance::pending("chains", 1);
+        let (asset, owner) = (row.asset_id.clone(), row.owner_id.clone());
+        PostgresAssetIndex::new(connection.clone())
+            .reserve(row)
+            .await
+            .expect("an asset to receipt");
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect("an unused table rolls back");
+
+        let key = LocalAttestationKey::new("capsule.test", HybridSigningKey::from_seed64(&[3; 64]));
+        let old = |name: &str, seq| {
+            let mut draft = crate::attestation::conformance::draft("chains", name, "x", b"one");
+            draft.asset_id = asset.clone();
+            let mut receipt = sign_receipt(draft, &key, seq, None);
+            receipt.core.version = "custody-receipt/v1".to_owned();
+            receipt.core.owner_id = None;
+            receipt.server_sig = key.sign(&receipt.core.signing_bytes());
+            receipt
+        };
+        let receipts = [old("1", 41), old("2", 97)];
+        for receipt in &receipts {
+            connection
+                .execute_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Postgres,
+                    "INSERT INTO custody_receipts (receipt_seq, upload_id, asset_id, receipt) \
+                     VALUES ($1, $2, $3, $4)",
+                    [
+                        sea_orm::Value::from(i64::try_from(receipt.core.receipt_seq).unwrap()),
+                        sea_orm::Value::from(receipt.core.upload_id.clone()),
+                        sea_orm::Value::from(receipt.core.asset_id.clone()),
+                        sea_orm::Value::from(receipt.to_canonical_cbor()),
+                    ],
+                ))
+                .await
+                .expect("a receipt of the old chain");
+        }
+
+        for _ in 0..2 {
+            server_migration::Migrator::up(connection, None)
+                .await
+                .expect("the migration applies over receipts");
+            let filed = PostgresReceipts::new(connection.clone())
+                .page(&owner, None, 10)
+                .await
+                .expect("the receipts read back under their owner");
+            let kept: Vec<_> = filed
+                .into_iter()
+                .map(|filed| (filed.version, filed.seq, filed.place))
+                .collect();
+            assert_eq!(
+                kept,
+                receipts.clone().map(|receipt| (
+                    1,
+                    receipt.core.receipt_seq,
+                    ReceiptPlace::Held(Box::new(receipt))
+                ))
+            );
+            roll_back_to_before(connection, NAME)
+                .await
+                .expect("version 1 receipts fit the old table");
+        }
+
+        server_migration::Migrator::up(connection, None)
+            .await
+            .expect("the migration applies again");
+        let draft = crate::attestation::conformance::draft("chains", "3", "x", b"three");
+        PostgresReceipts::new(connection.clone())
+            .issue(draft, &key)
+            .await
+            .expect("a receipt of the owner's own chain");
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect_err("the old table cannot hold it, so the rollback refuses");
+    }
+
     /// The versions `ledger` records, oldest first.
     async fn ledger_versions(
         connection: &sea_orm::DatabaseConnection,

@@ -243,3 +243,47 @@ async fn a_boundary_cut_is_reported_against_the_recorded_head() {
         "the scrub moved the anchor"
     );
 }
+
+/// Check 9: a receipt a crash kept from the ledger is appended by a host with the key and reported
+/// by one without, and one that neither side holds is a finding (#1602).
+#[tokio::test]
+async fn a_receipt_the_ledger_lacks_is_appended_or_reported() {
+    use crate::attestation::conformance::draft;
+    use crate::attestation::{AttestationContext, InMemoryReceipts, ReceiptLog as _};
+
+    let h = Harness::new();
+    let key = signer(9);
+    let keys = keys(&key);
+    let ledger = Arc::new(InMemoryLedger::new());
+    let receipts = Arc::new(InMemoryReceipts::new());
+    let issued = receipts
+        .issue(draft("scrub", "1", "asset", b"one"), &key)
+        .await
+        .expect("issued");
+    let attestation =
+        AttestationContext::new(receipts.clone(), Arc::new(key), Timestamp::UNIX_EPOCH)
+            .with_ledger(ledger.clone());
+    let scrubbed = async |attestation| {
+        let context = h
+            .context
+            .clone()
+            .with_ledger(ledger.clone(), keys.clone())
+            .with_receipts(receipts.clone(), attestation);
+        scrub(&context, Depth::Structural).await.expect("a pass")
+    };
+
+    h.clock
+        .advance(jiff::SignedDuration::from_hours(24 * 365 * 60));
+    let report = scrubbed(None).await;
+    assert_eq!(report.count("receipt_unledgered"), 1);
+    assert_eq!(report.receipts_ledgered, 0);
+
+    let report = scrubbed(Some(attestation)).await;
+    assert_eq!(report.count("receipt_unledgered"), 0);
+    assert_eq!(report.receipts_ledgered, 1);
+    let owner = OwnerId::new(issued.core.owner_id.expect("version 2"));
+    assert!(scrubbed(None).await.is_clean());
+
+    ledger.replace_raw(&owner, Vec::new());
+    assert_eq!(scrubbed(None).await.count("receipt_lost"), 1);
+}

@@ -712,8 +712,7 @@ pub(super) async fn ledger_refused(
         reason,
     };
     match attestation
-        .ledger()
-        .append(owner, event, context.clock().now(), attestation.signer())
+        .append_to_ledger(owner, event, context.clock().now())
         .await
     {
         Ok(entry) => tracing::debug!(
@@ -754,8 +753,7 @@ pub(super) async fn ledger_custody(
         received_at: draft.received_at.clone(),
     };
     let entry = attestation
-        .ledger()
-        .append(owner, event, context.clock().now(), attestation.signer())
+        .append_to_ledger(owner, event, context.clock().now())
         .await
         .map_err(|error| {
             tracing::error!(
@@ -794,8 +792,7 @@ pub(super) async fn ledger_indexed(
         receipt: receipt.map(Box::new),
     };
     match attestation
-        .ledger()
-        .append(owner, event, context.clock().now(), attestation.signer())
+        .append_to_ledger(owner, event, context.clock().now())
         .await
     {
         Ok(entry) => tracing::debug!(
@@ -832,6 +829,7 @@ fn receipt_draft(
         FinalizeFailure::Unavailable("a computed address is not a digest".to_owned())
     })?;
     Ok(ReceiptDraft {
+        owner_id: record.owner_id.clone(),
         crypto_suite_id: record.crypto_suite_id,
         protocol_version: record.protocol_version.clone(),
         upload_id: record.upload_id.clone(),
@@ -879,7 +877,8 @@ fn log_receipt(record: &UploadSessionRecord, receipt: Option<&CustodyReceipt>) {
         tracing::debug!(
             upload = %record.upload_id,
             asset = %record.asset_id,
-            "the index refused the write, so no custody receipt was written"
+            "no custody receipt was written: the index refused the write, or the ledger holds an \
+             earlier try's"
         );
     }
 }
@@ -1048,13 +1047,13 @@ async fn apply_replace(
             .await
             .map_err(custody_unavailable(record, "issue the custody receipt"))?
             .map_err(|fault| unauthorized(record, fault))?;
-        log_receipt(record, Some(&receipt));
+        log_receipt(record, receipt.as_ref());
         tracing::debug!(
             asset = %record.asset_id,
             role = record.blob_role.as_str(),
             "a replace's bytes landed; the manifest is what applies them"
         );
-        return Ok((None, Some(receipt)));
+        return Ok((None, receipt));
     }
 
     let manifest_hash = manifest_sha256.ok_or_else(|| {

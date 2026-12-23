@@ -61,8 +61,10 @@ pub enum ReceiptStoreError {
 }
 
 /// Append a verified receipt to the asset's on-disk log (`{uuid}.receipts.cbor`), idempotent on
-/// `receipt_seq`: re-persisting a receipt already present is a no-op, so a retried fetch never
-/// duplicates the log. The log is stored as canonical CBOR of the receipt `Vec` in chain order.
+/// its signed core: re-persisting a receipt already present is a no-op, so a retried fetch never
+/// duplicates the log. A position does not identify one, because version 1 counts over the whole
+/// server and version 2 over the owner. The log is stored as canonical CBOR of the receipt `Vec`,
+/// each version's chain in order and the older version first.
 pub fn append_receipt(
     root: &Path,
     capture_utc: Option<i64>,
@@ -73,12 +75,14 @@ pub fn append_receipt(
     let mut log = load_receipts(root, &uuid, capture_utc)?;
     if log
         .iter()
-        .any(|r| r.core.receipt_seq == receipt.core.receipt_seq)
+        .any(|held| held.core.signing_bytes() == receipt.core.signing_bytes())
     {
         return Ok(());
     }
     log.push(receipt.clone());
-    log.sort_by_key(|r| r.core.receipt_seq);
+    log.sort_by(|a, b| {
+        (&a.core.version, a.core.receipt_seq).cmp(&(&b.core.version, b.core.receipt_seq))
+    });
     let path = receipts_path(root, &uuid, capture_utc);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| ReceiptStoreError::Io(e.to_string()))?;

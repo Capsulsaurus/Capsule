@@ -66,8 +66,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::{
     ChainFault, LedgerEntry, LedgerError, LedgerEvent, LedgerFuture, LedgerHead, LedgerScan,
-    OwnerLedger, Unsigned, UnsignedLedgers, check_attachment_size, check_owner_id, decode_frames,
-    encode_frame, link_check, next_entry, trailing_unsigned,
+    MAX_FRAME_BYTES, OwnerLedger, Unsigned, UnsignedLedgers, check_attachment_size, check_owner_id,
+    decode_frames, encode_frame, entry_in, link_check, next_entry, trailing_unsigned,
 };
 use crate::attestation::ReceiptSigner;
 use crate::blob::RootFaults;
@@ -487,6 +487,38 @@ impl FilesystemLedger {
     }
 }
 
+/// The body of the frame `skip` frames into the segment at `path`, or `None` past its end.
+///
+/// Reads the lengths of the frames before it and not their bodies.
+fn nth_frame(path: &Path, skip: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    let mut file = std::fs::File::open(path)?;
+    let length = |file: &mut std::fs::File| -> std::io::Result<Option<u32>> {
+        let mut prefix = [0_u8; 4];
+        match file.read_exact(&mut prefix) {
+            Ok(()) => Ok(Some(u32::from_be_bytes(prefix)).filter(|len| *len <= MAX_FRAME_BYTES)),
+            Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    for _ in 0..skip {
+        let Some(len) = length(&mut file)? else {
+            return Ok(None);
+        };
+        file.seek(SeekFrom::Current(i64::from(len)))?;
+    }
+    let Some(len) = length(&mut file)? else {
+        return Ok(None);
+    };
+    let mut body = vec![0; len as usize];
+    match file.read_exact(&mut body) {
+        Ok(()) => Ok(Some(body)),
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// `{first_seq}.log` segments in `dir`, in chain order. An absent directory has none.
 async fn segments(dir: &Path) -> Result<Vec<(u64, PathBuf)>, LedgerError> {
     let mut reader = match tokio::fs::read_dir(dir).await {
@@ -636,6 +668,29 @@ impl OwnerLedger for FilesystemLedger {
             }
             self.write(owner, LedgerEvent::Checkpoint, recorded_at, signer)
                 .await
+        })
+    }
+
+    fn entry<'a>(&'a self, owner: &'a OwnerId, seq: u64) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        Box::pin(async move {
+            check_owner_id(owner)?;
+            let segments = segments(&self.owner_dir(owner)).await?;
+            let Some((first, path)) = segments.into_iter().rev().find(|(first, _)| *first <= seq)
+            else {
+                return Ok(None);
+            };
+            // No lock: a segment's whole frames never change, and a torn tail is not one.
+            tokio::task::spawn_blocking(move || nth_frame(&path, seq - first))
+                .await
+                .map_err(|error| LedgerError::Backend {
+                    operation: "read a ledger entry",
+                    detail: error.to_string(),
+                })?
+                .map_err(|error| backend("read a ledger entry", &error))
+                .map(|body| {
+                    body.and_then(|body| entry_in(&body))
+                        .filter(|entry| entry.core.seq == seq)
+                })
         })
     }
 

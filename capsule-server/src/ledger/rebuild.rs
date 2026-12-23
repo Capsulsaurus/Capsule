@@ -85,6 +85,7 @@ use super::directory::{DirectoryFault, DirectoryHistory, Position, Refusal};
 use super::manifest::{self, ManifestFault};
 use super::replay::{self, Custody, LedgerKeys, PurgeProof, Resolution};
 use super::{ChainFault, LedgerError, OwnerLedger};
+use crate::attestation::ReceiptLog;
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
 use crate::index::{
@@ -121,6 +122,8 @@ pub struct RebuildContext {
     clock: Arc<dyn Clock>,
     /// Whether `--apply` also re-anchors an owner whose ledger the anchor caught rewritten.
     accept_rewrites: bool,
+    /// The receipt log the ledgers' receipts are filed in again.
+    receipts: Option<Arc<dyn ReceiptLog>>,
 }
 
 impl RebuildContext {
@@ -141,6 +144,7 @@ impl RebuildContext {
             keys,
             clock,
             accept_rewrites: false,
+            receipts: None,
         }
     }
 
@@ -155,6 +159,16 @@ impl RebuildContext {
     #[must_use]
     pub fn accepting_rewrites(mut self) -> Self {
         self.accept_rewrites = true;
+        self
+    }
+
+    /// Also file every receipt the ledgers hold in `receipts`, where it is missing.
+    ///
+    /// Without it a rebuilt database answers that no blob was ever receipted, and starts each
+    /// owner's receipt chain again from 1.
+    #[must_use]
+    pub fn with_receipts(mut self, receipts: Arc<dyn ReceiptLog>) -> Self {
+        self.receipts = Some(receipts);
         self
     }
 }
@@ -216,6 +230,8 @@ pub struct OwnerReport {
     pub reanchored: Option<u64>,
     /// The entries no signature vouches for, and whether each was replayed ([`replay::admit`]).
     pub unvouched: Vec<replay::Unvouched>,
+    /// How many of the ledger's receipts were missing from the database and were filed again.
+    pub receipts_filed: usize,
 }
 
 impl OwnerReport {
@@ -471,6 +487,7 @@ async fn rebuild_owner(
         epoch: None,
         reanchored: None,
         unvouched: Vec::new(),
+        receipts_filed: 0,
     };
 
     // Ledger order, uploads and lifecycle ops interleaved as the server accepted them, and
@@ -578,6 +595,17 @@ async fn rebuild_owner(
         compare_or_restore(context, mode, row, &facts, &mut report).await?;
     }
 
+    if mode == Mode::Apply
+        && let Some(receipts) = &context.receipts
+    {
+        for entry in verified {
+            if let Some(receipt) = entry.core.event.receipt()
+                && receipts.refile(owner, receipt, entry.core.seq).await?
+            {
+                report.receipts_filed += 1;
+            }
+        }
+    }
     if mode == Mode::Apply && report.epoch_bump_needed {
         report.epoch = Some(context.index.bump_sync_epoch(owner).await?);
     }

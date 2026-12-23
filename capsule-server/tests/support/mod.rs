@@ -3563,6 +3563,10 @@ impl OwnerLedger for SwitchableLedger {
         self.inner.checkpoint(owner, recorded_at, signer)
     }
 
+    fn entry<'a>(&'a self, owner: &'a OwnerId, seq: u64) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.entry(owner, seq)
+    }
+
     fn unsigned(&self) -> Vec<capsule_server::ledger::Unsigned> {
         self.inner.unsigned()
     }
@@ -4246,7 +4250,7 @@ impl AssetIndex for SwitchableIndex {
     ) -> capsule_server::index::IndexFuture<
         'a,
         Result<
-            capsule_core::crypto::receipts::CustodyReceipt,
+            Option<capsule_core::crypto::receipts::CustodyReceipt>,
             capsule_server::index::authority::AuthorityFault,
         >,
     > {

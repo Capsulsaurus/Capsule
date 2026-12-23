@@ -26,6 +26,7 @@
 //! | 6. Ledger ⇄ index: each owner ledger verifies, and each entry has its row | done |
 //! | 7. Debris and quarantine inventory | done |
 //! | 8. Quota ledger: each stored pulled total equals its derivation | done |
+//! | 9. Receipts ⇄ ledger: each receipt is in its owner's ledger, in one unbroken chain | done |
 //!
 //! Checks 4 and 5 decode manifests, and they do it through [`crate::ledger::manifest`], the
 //! server's one manifest parser, shared with the index rebuild and fuzzed. The write path never
@@ -45,6 +46,7 @@ use std::sync::Arc;
 
 use capsule_core::crypto::hash::Sha256Hasher;
 
+use crate::attestation::{AttestationContext, ReceiptLog, fill};
 use crate::blob::{BlobStore, ContentAddress};
 use crate::gc::HeldBlobs;
 use crate::index::{AssetIndex, AssetState};
@@ -197,6 +199,35 @@ pub enum Finding {
         /// The asset the entry names.
         asset: AssetId,
     },
+    /// A custody receipt that is neither in the database nor in the owner ledger (check 9).
+    ///
+    /// Evidence that is gone. A client that kept its copy still holds it.
+    ReceiptLost {
+        /// Whose receipt it was.
+        owner: OwnerId,
+        /// Its position in its chain.
+        receipt_seq: u64,
+        /// The asset it covered.
+        asset: AssetId,
+    },
+    /// A custody receipt only the database holds, on a host that cannot append it to the owner
+    /// ledger (check 9).
+    ReceiptUnledgered {
+        /// Whose receipt it is.
+        owner: OwnerId,
+        /// Its position in its chain.
+        receipt_seq: u64,
+        /// The asset it covers.
+        asset: AssetId,
+    },
+    /// A position of an owner's receipt chain that is missing, or that does not name its
+    /// predecessor (check 9).
+    ReceiptChainBroken {
+        /// Whose chain it is.
+        owner: OwnerId,
+        /// The first position after the break.
+        receipt_seq: u64,
+    },
     /// A staged upload with no live session behind it.
     StaleStage {
         /// The upload the stage belongs to.
@@ -236,11 +267,18 @@ impl Finding {
             Self::Quarantined { .. } => "quarantined",
             Self::LedgerBroken { .. } => "ledger_broken",
             Self::LedgerEntryUnindexed { .. } => "ledger_entry_unindexed",
+            Self::ReceiptLost { .. } => "receipt_lost",
+            Self::ReceiptUnledgered { .. } => "receipt_unledgered",
+            Self::ReceiptChainBroken { .. } => "receipt_chain_broken",
             Self::StaleStage { .. } => "stale_stage",
             Self::PulledQuotaDrift { .. } => "pulled_quota_drift",
         }
     }
 }
+
+/// How long after its receipt a finalization has to reach the ledger before check 9 calls the
+/// receipt missing.
+const RECEIPT_SETTLES: jiff::SignedDuration = jiff::SignedDuration::from_mins(1);
 
 /// What one pass found.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -260,6 +298,8 @@ pub struct ScrubReport {
     /// or torn entry, and only the signatures catch an edit re-linked behind it. Reported so a
     /// clean pass is not read as more than it checked.
     pub ledger_links_only: bool,
+    /// How many receipts the ledgers lacked and this pass appended to them (check 9).
+    pub receipts_ledgered: usize,
 }
 
 impl ScrubReport {
@@ -309,6 +349,8 @@ pub struct ScrubContext {
     ledger: Option<(Arc<dyn OwnerLedger>, LedgerKeys)>,
     /// The pulled albums' claims on metadata blobs (#1141). `None` counts none as a reference.
     held: Option<Arc<dyn HeldBlobs>>,
+    /// The receipt log, for check 9, and what appends a receipt the ledger lacks (#1602).
+    receipts: Option<(Arc<dyn ReceiptLog>, Option<AttestationContext>)>,
     /// The quota ledger, for check 8 (#1183). `None` skips the check.
     quotas: Option<Arc<dyn QuotaStore>>,
 }
@@ -332,6 +374,7 @@ impl ScrubContext {
             shares,
             clock,
             ledger: None,
+            receipts: None,
             held: None,
             quotas: None,
         }
@@ -352,6 +395,20 @@ impl ScrubContext {
     #[must_use]
     pub fn with_ledger(mut self, ledger: Arc<dyn OwnerLedger>, keys: LedgerKeys) -> Self {
         self.ledger = Some((ledger, keys));
+        self
+    }
+
+    /// Also run check 9 over `receipts`, beside the ledgers of [`Self::with_ledger`].
+    ///
+    /// `attestation` appends to the ledger what it lacks. A host without the attestation key passes
+    /// `None`, and the receipts are reported instead.
+    #[must_use]
+    pub fn with_receipts(
+        mut self,
+        receipts: Arc<dyn ReceiptLog>,
+        attestation: Option<AttestationContext>,
+    ) -> Self {
+        self.receipts = Some((receipts, attestation));
         self
     }
 
@@ -816,12 +873,19 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
         ledger.owners().await.map_err(ledger_failure)?,
         context.index.anchored_owners().await?,
     );
+    let filed = match &context.receipts {
+        Some((receipts, _)) => receipts.owners(false).await?,
+        None => Vec::new(),
+    };
+    // An owner with receipts and no ledger directory has lost the ledger that held them.
+    let owners: BTreeSet<OwnerId> = owners.into_iter().chain(filed).collect();
     for owner in owners {
         let scan = ledger.scan(&owner).await.map_err(ledger_failure)?;
         // The head the index recorded: without it a tail cut at an entry boundary reads as a
         // shorter, valid ledger.
         let anchor = context.index.ledger_head(&owner).await?;
         let chain = keys.verify(&owner, &scan, anchor);
+        let intact = chain.fault.is_none();
         if let Some(fault) = chain.fault {
             report.findings.push(Finding::LedgerBroken {
                 owner: owner.clone(),
@@ -829,6 +893,15 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
                 fault,
             });
         }
+        receipts_agree(
+            context,
+            ledger.as_ref(),
+            &owner,
+            &scan.entries[..chain.verified],
+            intact,
+            report,
+        )
+        .await?;
         let mut seen = BTreeSet::new();
         for record in replay::custody(&scan.entries[..chain.verified]) {
             if record.resolution == Resolution::Refused || !seen.insert(record.asset_id.clone()) {
@@ -844,6 +917,65 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
             }
         }
     }
+    Ok(())
+}
+
+/// Check 9: each receipt filed for `owner` is in its ledger, and the owner's own chain is whole.
+///
+/// The one check that writes: with the attestation key, and into an unbroken ledger, it appends a
+/// receipt the ledger lacks. That only adds, and it is what lets the database keep no second copy.
+async fn receipts_agree(
+    context: &ScrubContext,
+    ledger: &dyn OwnerLedger,
+    owner: &OwnerId,
+    entries: &[crate::ledger::LedgerEntry],
+    intact: bool,
+    report: &mut ScrubReport,
+) -> Result<(), StoreError> {
+    let Some((receipts, attestation)) = &context.receipts else {
+        return Ok(());
+    };
+    let found = fill::reconcile(
+        &fill::Reconciliation {
+            receipts: receipts.as_ref(),
+            ledger,
+            attestation: attestation.as_ref().filter(|_| intact),
+            clock: context.clock.as_ref(),
+            settled: context.clock.now() - RECEIPT_SETTLES,
+        },
+        owner,
+        entries,
+    )
+    .await?;
+    report.receipts_ledgered += found.appended;
+    report
+        .findings
+        .extend(found.lost.into_iter().map(|receipt| Finding::ReceiptLost {
+            owner: owner.clone(),
+            receipt_seq: receipt.seq,
+            asset: receipt.asset_id,
+        }));
+    report
+        .findings
+        .extend(
+            found
+                .unledgered
+                .into_iter()
+                .map(|receipt| Finding::ReceiptUnledgered {
+                    owner: owner.clone(),
+                    receipt_seq: receipt.seq,
+                    asset: receipt.asset_id,
+                }),
+        );
+    report.findings.extend(
+        found
+            .broken
+            .into_iter()
+            .map(|at| Finding::ReceiptChainBroken {
+                owner: owner.clone(),
+                receipt_seq: at,
+            }),
+    );
     Ok(())
 }
 

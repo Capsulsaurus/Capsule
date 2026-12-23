@@ -910,7 +910,7 @@ impl AssetIndex for RacesTheListing {
     ) -> crate::index::IndexFuture<
         'a,
         Result<
-            capsule_core::crypto::receipts::CustodyReceipt,
+            Option<capsule_core::crypto::receipts::CustodyReceipt>,
             crate::index::authority::AuthorityFault,
         >,
     > {
@@ -1412,6 +1412,14 @@ impl OwnerLedger for RefusingLedger {
         _owner: &'a OwnerId,
         _recorded_at: Timestamp,
         _signer: &'a dyn crate::attestation::ReceiptSigner,
+    ) -> crate::ledger::LedgerFuture<'a, Option<crate::ledger::LedgerEntry>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn entry<'a>(
+        &'a self,
+        _owner: &'a OwnerId,
+        _seq: u64,
     ) -> crate::ledger::LedgerFuture<'a, Option<crate::ledger::LedgerEntry>> {
         Box::pin(async { Ok(None) })
     }

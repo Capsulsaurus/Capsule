@@ -345,6 +345,13 @@ pub enum LedgerEvent {
         album_seq: Option<u64>,
     },
 
+    /// A receipt the ledger lacked, appended from the database's copy
+    /// ([`crate::attestation::fill`]).
+    Receipt {
+        /// The receipt, as it was signed.
+        receipt: Box<CustodyReceipt>,
+    },
+
     /// Nothing happened: the signature over this entry covers the ones before it
     /// ([`checkpoint`]).
     Checkpoint,
@@ -359,7 +366,21 @@ impl LedgerEvent {
             Self::Refused { .. } => "refused",
             Self::Directory { .. } => "directory",
             Self::Lifecycle { .. } => "lifecycle",
+            Self::Receipt { .. } => "receipt",
             Self::Checkpoint => "checkpoint",
+        }
+    }
+
+    /// The custody receipt this entry holds.
+    pub fn receipt(&self) -> Option<&CustodyReceipt> {
+        match self {
+            Self::Indexed { receipt, .. } => receipt.as_deref(),
+            Self::Receipt { receipt } => Some(receipt),
+            Self::Custody { .. }
+            | Self::Refused { .. }
+            | Self::Directory { .. }
+            | Self::Lifecycle { .. }
+            | Self::Checkpoint => None,
         }
     }
 
@@ -638,6 +659,11 @@ pub trait OwnerLedger: fmt::Debug + Send + Sync {
         recorded_at: Timestamp,
         signer: &'a dyn ReceiptSigner,
     ) -> LedgerFuture<'a, Option<LedgerEntry>>;
+
+    /// The entry at `seq` of `owner`'s ledger, or `None` when there is none.
+    ///
+    /// Reads that entry and no other, and checks neither its links nor its signature.
+    fn entry<'a>(&'a self, owner: &'a OwnerId, seq: u64) -> LedgerFuture<'a, Option<LedgerEntry>>;
 
     /// The ledgers this process knows to end in unsigned entries.
     fn unsigned(&self) -> Vec<Unsigned>;

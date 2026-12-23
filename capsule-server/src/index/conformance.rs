@@ -39,7 +39,7 @@ use super::{
     Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
 };
 use crate::album::{AlbumRecord, AlbumStore};
-use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptSigner};
+use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptPlace, ReceiptSigner};
 use crate::blob::ContentAddress;
 use crate::blob::address::CONTENT_ADDRESS_LEN;
 use crate::directory::{DeviceDirectoryStore, PublishedDirectory};
@@ -2981,6 +2981,7 @@ pub async fn a_lifecycle_write_moves_the_names_it_repoints(index: &dyn AssetInde
 /// The draft a finalization of `upload` against `case`'s asset `n` hands the index.
 pub(crate) fn draft(case: &str, n: u32, upload: &str, record: &BlobRecord) -> ReceiptDraft {
     ReceiptDraft {
+        owner_id: OwnerId::new(format!("{case}-owner")),
         crypto_suite_id: 1,
         protocol_version: "2026-01-01".to_owned(),
         upload_id: UploadId::new(format!("{case}-{upload}")),
@@ -2997,8 +2998,11 @@ pub(crate) fn draft(case: &str, n: u32, upload: &str, record: &BlobRecord) -> Re
 
 /// What the log holds for `upload` — the read a client's receipt request makes.
 async fn logged(receipts: &dyn ReceiptLog, upload: &UploadId) -> Option<CustodyReceipt> {
-    match receipts.for_upload(upload).await {
-        Ok(found) => found,
+    match receipts.filed_for_upload(upload).await {
+        Ok(found) => found.map(|filed| match filed.place {
+            ReceiptPlace::Held(receipt) => *receipt,
+            ReceiptPlace::Ledger(at) => panic!("nothing ledgered {upload}, and it is at {at}"),
+        }),
         Err(error) => panic!("the receipt log could not answer for {upload}: {error}"),
     }
 }
@@ -3429,7 +3433,7 @@ pub async fn a_retried_custody_write_returns_the_same_receipt(
     );
     assert_eq!(
         ok(
-            receipts.for_asset(&asset).await,
+            receipts.filed_for_asset(&asset).await,
             "list the asset's receipts"
         )
         .len(),

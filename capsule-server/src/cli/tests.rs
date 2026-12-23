@@ -410,6 +410,7 @@ fn a_scrub_groups_findings_by_the_class_an_operator_alerts_on() {
         bytes_hashed: 0,
         budget_exhausted: false,
         ledger_links_only: false,
+        receipts_ledgered: 0,
     };
     let rendered = render_scrub(&report).to_string();
     assert!(rendered.contains("3 findings"), "{rendered}");
@@ -428,6 +429,7 @@ fn a_truncated_deep_pass_is_not_a_clean_one() {
         bytes_hashed: 1024,
         budget_exhausted: true,
         ledger_links_only: false,
+        receipts_ledgered: 0,
     };
     let rendered = render_scrub(&report).to_string();
     assert!(rendered.contains("budget exhausted"), "{rendered}");
@@ -438,6 +440,7 @@ fn a_truncated_deep_pass_is_not_a_clean_one() {
 fn a_scrub_that_checked_ledger_links_only_says_so() {
     let report = ScrubReport {
         ledger_links_only: true,
+        receipts_ledgered: 0,
         ..ScrubReport::default()
     };
     let rendered = render_scrub(&report).to_string();
@@ -565,6 +568,7 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
                 applied: false,
             },
         ],
+        receipts_filed: 2,
     };
     let report = RebuildReport {
         applied: false,
@@ -604,6 +608,7 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         "ledger entry 3 (the directory copy is missing)",
         "entry 7 (custody): applied",
         "entry 8 (delete): ignored",
+        "receipts filed again: 2",
         "needs a new sync epoch",
         "orphans, left to gc (1)",
         "pulled quota totals that drifted, would rebuild (2)",
@@ -647,6 +652,7 @@ fn a_rebuild_report_names_the_way_out_of_a_caught_rewrite() {
         epoch: Some(1),
         reanchored,
         unvouched: Vec::new(),
+        receipts_filed: 0,
     };
     let report = RebuildReport {
         applied: true,

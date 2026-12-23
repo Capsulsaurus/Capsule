@@ -712,6 +712,10 @@ async fn prepare(
         assembled.app.provide(),
         std::sync::Arc::new(crate::store::SystemClock),
     );
+    let _receipts_moved = tokio::spawn(crate::attestation::fill::at_boot(
+        assembled.app.provide(),
+        std::sync::Arc::new(crate::store::SystemClock),
+    ));
     // Awaited, and before the recovery: the recovery reads the sessions this pairs with stages.
     scrub_staged_uploads(&assembled.app).await;
     // Before the listener binds, so every claim listed belongs to a process that is gone.
@@ -1526,6 +1530,9 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
                      ledger as it stands: rebuild --apply --accept-rewrites"
                 )?;
             }
+            if owner.receipts_filed > 0 {
+                writeln!(f, "    receipts filed again: {}", owner.receipts_filed)?;
+            }
             if !owner.unvouched.is_empty() {
                 writeln!(
                     f,
@@ -1658,7 +1665,8 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
 
 /// Render an integrity scrub.
 ///
-/// A scrub never writes, so it has no posture; the mode is carried and ignored.
+/// A scrub has no dry run: all it writes is a receipt a ledger lacks. The mode is carried and
+/// ignored.
 fn render_scrub(report: &ScrubReport) -> Rendered<'_, ScrubReport> {
     Rendered(report, Mode::DryRun)
 }
@@ -1698,6 +1706,13 @@ impl std::fmt::Display for Rendered<'_, ScrubReport> {
                 f,
                 "  owner ledgers: links and positions checked, signatures not (no \
                  ATTESTATION_KEY_SEED on this host)"
+            )?;
+        }
+        if report.receipts_ledgered > 0 {
+            writeln!(
+                f,
+                "  {} receipt(s) the owner ledgers lacked were added to them",
+                report.receipts_ledgered
             )?;
         }
         if report.is_clean() {

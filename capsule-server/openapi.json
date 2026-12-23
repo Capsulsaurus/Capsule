@@ -40053,7 +40053,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "Strictly monotonic per server. The chain position this receipt cannot be moved from."
+            "description": "The receipt's position, signed into it: counted from 1 in the owner's chain, or over the\nwhole server in a `custody-receipt/v1` receipt."
           },
           "server_id": {
             "type": "string",

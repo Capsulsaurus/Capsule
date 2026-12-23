@@ -12,6 +12,7 @@ fn signing_key(seed: u8) -> HybridSigningKey {
 fn core(seq: u64, ct: Hash32, size: u64) -> CustodyReceiptCore {
     CustodyReceiptCore {
         version: "custody-receipt/v1".into(),
+        owner_id: None,
         crypto_suite_id: 1,
         protocol_version: "2026-07-10".into(),
         server_id: "capsule.example".into(),
@@ -211,4 +212,26 @@ fn missing_log_is_empty() {
     let dir = TempDir::new().unwrap();
     let log = load_receipts(dir.path(), &Uuid::from_u128(1), None).unwrap();
     assert!(log.is_empty());
+}
+
+/// #1242: position 1 of the server's old chain and position 1 of the owner's own chain are two
+/// receipts, and the log keeps both.
+#[test]
+fn two_versions_at_one_position_are_both_kept() {
+    let dir = TempDir::new().unwrap();
+    let key = signing_key(1);
+    let old = sign(&key, core(1, Hash32([0xAB; 32]), 4096));
+    let mut owned = core(1, Hash32([0xCD; 32]), 512);
+    owned.version = "custody-receipt/v2".into();
+    owned.owner_id = Some(Uuid::from_u128(7).to_string());
+    let owned = sign(&key, owned);
+    for receipt in [&owned, &old, &owned] {
+        append_receipt(dir.path(), None, receipt).unwrap();
+    }
+    let uuid = Uuid::parse_str(&old.core.asset_id).unwrap();
+    assert_eq!(
+        load_receipts(dir.path(), &uuid, None).unwrap(),
+        [old, owned.clone()]
+    );
+    assert!(owned.verify_under(&key.verifying_key()));
 }

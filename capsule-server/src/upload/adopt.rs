@@ -287,6 +287,7 @@ fn draft(
         FinalizeFailure::Unavailable("a content address is not a digest".to_owned())
     })?;
     Ok(ReceiptDraft {
+        owner_id: adoption.owner.clone(),
         crypto_suite_id: adoption.crypto_suite_id,
         protocol_version: adoption.protocol_version.to_owned(),
         upload_id: UploadId::new(Uuid::now_v7().to_string()),

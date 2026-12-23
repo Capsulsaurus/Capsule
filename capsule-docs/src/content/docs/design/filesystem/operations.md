@@ -79,7 +79,7 @@ The scrub compares the database with the blob store on a code path separate from
 
 :::rules[Scrub]{complete}
 
-K1. The scrub is read-only, except for the quarantine of :rule[K6]. It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
+K1. The scrub is read-only, except for the quarantine of :rule[K6] and for a receipt it finds missing from an unbroken owner ledger, which it appends when the host holds the attestation key (:rule[design/transfer/durability#R8]). It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
 
 K2. Every committed reference resolves to a blob, except the original of an asset still awaiting it, and every blob is referenced by something the collector counts.
 
@@ -99,6 +99,8 @@ K9 (planned #1598). The quarantine's count, bytes and oldest entry are reported 
 
 K10. Every account's stored pulled quota total equals what its subscriptions derive. A drift is reported here and repaired by `rebuild --apply`.
 
+K12. Every receipt is in its owner's ledger, and the owner's own chain counts from 1 without a gap or a wrong link. A receipt that is in neither place is reported as lost.
+
 K11. Findings are logged structured, and a non-zero count is the exit signal.
 
 :::
@@ -117,7 +119,7 @@ G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_m
 | ------------------- | ------------------ | ----------------------------------------------------------------------------------- |
 | `blobs/`            | Finalized blobs    | Referenced blobs; the rest are collected                                            |
 | `ledger/`           | Every write        | Never rewritten; grows with the owner's lifetime writes and goes with the account   |
-| `custody_receipts`  | Blob finalizations | One row each                                                                        |
+| `custody_receipts`  | Blob finalizations | One row each, without the receipt's bytes (:rule[design/transfer/durability#R8])    |
 | `applied_manifests` | Lifecycle writes   | :rule[G2]                                                                           |
 | `asset_superseded`  | Edits              | Until purge, or a checkpoint (:rule[design/filesystem/server#U3])                   |
 | `moderation_events` | Operator actions   | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record)) |
@@ -126,13 +128,14 @@ G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_m
 
 ## Per-Blob Overhead
 
-By estimate, not measurement: a finalized blob costs about 4 KB for its receipt and about 7 KB for two signed ledger entries, because each carries a 3,309-byte ML-DSA-65 signature; plus a 16-byte tag per 65,520-byte chunk, about half a kilobyte of rows, and filesystem slack. Signed checkpoints (:rule[design/filesystem/ledger#L2]) are the saving that matters.
+By estimate, not measurement: a finalized blob costs about 5 KB in its owner's ledger. About 4 KB of that is its receipt, most of it one 3,309-byte ML-DSA-65 signature, and the ledger's own signature is shared by up to 64 entries (:rule[design/filesystem/ledger#L2]). Add a 16-byte tag per 65,520-byte chunk, about half a kilobyte of rows, and filesystem slack.
 
 ## Validation
 
 - Services: `capsule-server/src/boot/tests.rs::a_durable_backend_without_a_database_url_refuses_by_name`, `capsule-server/src/boot/tests.rs::an_unmigrated_database_refuses_and_names_the_migration_command`.
 - Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`, `capsule-server/src/postgres/tests.rs::concurrent_migration_runs_are_serialized`.
 - Scrub: `capsule-server/src/boot/tests.rs::the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits` and the corruption matrix in `capsule-server/src/scrub/tests.rs`.
+- Receipts: `capsule-server/src/scrub/tests/ledger_check.rs::a_receipt_the_ledger_lacks_is_appended_or_reported`.
 - Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`.
 - Not tested: a disk that returns different bytes from its cache.
 

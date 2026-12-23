@@ -873,6 +873,7 @@ design/filesystem/ledger	R6	e572726a05da502d
 design/filesystem/ledger	R7	cea8ff69781d1bd5
 design/filesystem/ledger	R8	3b7e0802f8d976cf
 design/filesystem/ledger	R9	8c9517d1208645a7
+design/filesystem/ledger	R10	529bb41bc1262a42
 design/filesystem/ledger	U1	2c3f053c636699d2
 design/filesystem/ledger	U2	01793cbaf01956b7
 design/filesystem/ledger	U3	84d3e3df971f8a3d
@@ -907,7 +908,7 @@ design/filesystem/operations	CK4	ba74b0e0e76b5266
 design/filesystem/operations	CK5	204ecfca792e3e50
 design/filesystem/operations	G1	1845109a4e81bbd2
 design/filesystem/operations	G2	83742573700ff7bf
-design/filesystem/operations	K1	2ef00152668938d1
+design/filesystem/operations	K1	902c10ce48982436
 design/filesystem/operations	K2	3fa8fe9699d7ea1a
 design/filesystem/operations	K3	29dd055f6e9ca8fc
 design/filesystem/operations	K4	f628ddec7fb99ef9
@@ -918,6 +919,7 @@ design/filesystem/operations	K8	addab3cc93e1aabf
 design/filesystem/operations	K9	b9f8d9a71a9c3192
 design/filesystem/operations	K10	54af8e24781c241e
 design/filesystem/operations	K11	fcb6bcce498dc2cc
+design/filesystem/operations	K12	f72fb634c2437d31
 design/filesystem/operations	M1	899d8765a3d05ba2
 design/filesystem/operations	M2	8135d4f355533ebc
 design/filesystem/operations	M3	9a6e89f21f199311
@@ -2134,13 +2136,13 @@ design/transfer/durability	L1	7fcf837d870a2f40
 design/transfer/durability	L2	dde9b61c531ad88b
 design/transfer/durability	L3	6265362a516f82e4
 design/transfer/durability	R1	1343005015bb1f96
-design/transfer/durability	R2	209f60b687dbc14d
-design/transfer/durability	R3	1797cca53e2cf6a1
+design/transfer/durability	R2	1635e82b4c9df595
+design/transfer/durability	R3	7e42019afd9fe48c
 design/transfer/durability	R4	ae0b27ca4b5c88d3
 design/transfer/durability	R5	68d975d963958739
 design/transfer/durability	R6	814121906af571cc
 design/transfer/durability	R7	49d8c08c64debd5b
-design/transfer/durability	R8	e5ca1d962ffa69e4
+design/transfer/durability	R8	566ea495be4ca4e8
 design/transfer/durability	R9	37a242922c13afad
 design/transfer/durability	R10	829add0cb15fc923
 design/transfer/durability	S1	9a8f87955b313c31

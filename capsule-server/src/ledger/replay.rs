@@ -118,6 +118,7 @@ pub fn admit(
             LedgerEvent::Custody { .. }
             | LedgerEvent::Indexed { .. }
             | LedgerEvent::Directory { .. }
+            | LedgerEvent::Receipt { .. }
             | LedgerEvent::Checkpoint => true,
         };
         if applied {
@@ -198,6 +199,7 @@ pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Cu
             }
             LedgerEvent::Directory { .. }
             | LedgerEvent::Lifecycle { .. }
+            | LedgerEvent::Receipt { .. }
             | LedgerEvent::Checkpoint => {}
         }
     }

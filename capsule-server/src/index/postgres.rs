@@ -1239,14 +1239,11 @@ impl AssetIndex for PostgresAssetIndex {
             log_publication(asset, &outcome);
             tracing::info!(
                 %asset,
-                upload_id = %receipt.core.upload_id,
-                receipt_seq = receipt.core.receipt_seq,
+                upload_id = %custody.draft.upload_id,
+                receipt_seq = receipt.as_ref().map(|receipt| receipt.core.receipt_seq),
                 "recorded a blob and its custody receipt in one transaction"
             );
-            Ok(Receipted {
-                outcome,
-                receipt: Some(receipt),
-            })
+            Ok(Receipted { outcome, receipt })
         })
     }
 
@@ -1409,7 +1406,7 @@ impl AssetIndex for PostgresAssetIndex {
     fn issue_receipt<'a>(
         &'a self,
         custody: Custody<'a>,
-    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>> {
+    ) -> IndexFuture<'a, Result<Option<CustodyReceipt>, AuthorityFault>> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
             if let Err(fault) = authority_held(&transaction, custody.authority).await? {
@@ -1447,7 +1444,7 @@ impl AssetIndex for PostgresAssetIndex {
                     .await?;
                     commit(transaction).await?;
                     log_application(&op, *sync_seq);
-                    Some(receipt)
+                    receipt
                 }
                 OpOutcome::Replayed { .. } => {
                     // The op committed in an earlier transaction, so there is nothing of this
@@ -1462,7 +1459,7 @@ impl AssetIndex for PostgresAssetIndex {
                     )
                     .await?;
                     commit(receipt).await?;
-                    Some(issued)
+                    issued
                 }
                 OpOutcome::StaleChain { .. }
                 | OpOutcome::AmkRegressed { .. }

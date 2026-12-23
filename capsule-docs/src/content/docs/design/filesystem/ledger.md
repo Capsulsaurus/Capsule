@@ -85,6 +85,7 @@ The table is closed: it names every kind of entry. "Covered" means that a signat
 | ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `custody`                          | Applied                  | Applied and reported. The manifest it names must still verify (:rule[R4])                             |
 | `indexed`                          | Applied                  | Applied and reported                                                                                  |
+| `receipt`                          | Applied                  | Applied and reported. A receipt carries its own signature                                             |
 | `directory`                        | Applied                  | Applied and reported. The document must still verify                                                  |
 | `lifecycle`, a metadata edit       | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
 | `lifecycle`, a restore from trash  | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
@@ -150,6 +151,8 @@ R4. Each manifest's device signature is verified against the directory version i
 R5. A manifest that fails, or falls under a version with no usable copy, is reported and its asset not restored. If the index lacks that row the owner moves to a new sync epoch, so a client that holds the manifest can re-announce it.
 
 R6. An op with no recorded position is replayed only if it chains onto the head reached, and a restore only if no confirmed purge precedes it. The album-wide epoch check (invariant 18) is not re-run.
+
+R10. Every receipt a ledger holds is filed again in the index where it is missing, and the owner's receipt chain goes on from the last one ([](/design/transfer/durability/#custody-receipts)).
 
 R7. Quota attribution is recomputed. References need nothing: they are a query over the restored rows.
 

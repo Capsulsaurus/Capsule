@@ -506,7 +506,8 @@ impl AssetIndex for InMemoryAssetIndex {
                 let outcome = inner.record(asset, blob, verdict);
                 let receipt = outcome
                     .holds_the_blob()
-                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer))
+                    .flatten();
                 Receipted { outcome, receipt }
             })
         })
@@ -616,7 +617,7 @@ impl AssetIndex for InMemoryAssetIndex {
     fn issue_receipt<'a>(
         &'a self,
         custody: Custody<'a>,
-    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>> {
+    ) -> IndexFuture<'a, Result<Option<CustodyReceipt>, AuthorityFault>> {
         Box::pin(async move {
             self.decided(custody.authority, |_, verdict| {
                 verdict.map(|()| self.receipts.append(custody.draft.clone(), custody.signer))
@@ -635,7 +636,8 @@ impl AssetIndex for InMemoryAssetIndex {
                 let outcome = inner.apply(op, verdict);
                 let receipt = outcome
                     .is_applied()
-                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer))
+                    .flatten();
                 Receipted { outcome, receipt }
             })
         })

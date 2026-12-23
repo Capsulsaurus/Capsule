@@ -1106,7 +1106,6 @@ async fn an_adoption_onto_an_asset_holding_another_original_is_refused_and_keeps
 
 /// Every custody receipt the log holds for [`ADOPTED`].
 async fn adopted_receipts(fixture: &Fixture) -> Vec<CustodyReceipt> {
-    use capsule_server::attestation::ReceiptLog as _;
     fixture
         .receipts
         .for_asset(&AssetId::new(ADOPTED))
@@ -1283,7 +1282,6 @@ async fn a_retried_adoption_naming_another_asset_is_refused_and_indexes_nothing(
         "no second asset was reserved or indexed for the drop's blob"
     );
     {
-        use capsule_server::attestation::ReceiptLog as _;
         assert!(
             fixture
                 .receipts

@@ -170,6 +170,10 @@ impl OwnerLedger for AnchoredLedger {
         })
     }
 
+    fn entry<'a>(&'a self, owner: &'a OwnerId, seq: u64) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.entry(owner, seq)
+    }
+
     fn unsigned(&self) -> Vec<super::Unsigned> {
         self.inner.unsigned()
     }

@@ -188,6 +188,7 @@ fn a_custody_receipt_signature_does_not_verify_as_an_attestation() {
     let key = key(1);
     let receipt_core = CustodyReceiptCore {
         version: "custody-receipt/v1".to_owned(),
+        owner_id: None,
         crypto_suite_id: 1,
         protocol_version: "2026-07-10".to_owned(),
         server_id: "capsule.example".to_owned(),

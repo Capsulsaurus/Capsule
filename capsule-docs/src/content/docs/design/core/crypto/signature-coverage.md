@@ -113,17 +113,17 @@ A merge that changes an assertion drops its signature, and whoever emits the mer
 
 A server's signature proves what the server said. No client acts on one as authority over content.
 
-| Object                                 | Signer                   | Signed bytes                                      | Verifier           | Status                                                                                   |
-| -------------------------------------- | ------------------------ | ------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
-| Custody receipt (`custody-receipt/v1`) | Attestation key, hybrid  | Core                                              | Client, pinned key | Built. Per-owner chains are [#1242](https://github.com/Capsulsaurus/Capsule/issues/1242) |
-| Storage attestation                    | Attestation key, hybrid  | Core, with the client's nonce                     | Client, pinned key | Built                                                                                    |
-| Owner-ledger entry                     | Attestation key, hybrid  | Core, and through the chain every entry before it | Server             | Built                                                                                    |
-| Attestation-key succession             | Attestation key          |                                                   | Client             | Planned [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)                     |
-| Federation requests, hints and reports | Operational key, Ed25519 | Context and claims                                | Peer server        | Built, off by default                                                                    |
-| Federation capability                  | Operational key, Ed25519 | Claims                                            | Server             | Built, off by default                                                                    |
-| Access token                           | Token key, Ed25519       | Claims. Its `device_id` is advisory               | Server             | Built                                                                                    |
-| Moderation record                      | Server                   |                                                   |                    | Planned [#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)                     |
-| Relay wake (`capsule/relay-wake/v1`)   | Server                   | Relay origin, handle and time                     | Push relay         | Planned [#1618](https://github.com/Capsulsaurus/Capsule/issues/1618)                     |
+| Object                                 | Signer                   | Signed bytes                                      | Verifier           | Status                                                               |
+| -------------------------------------- | ------------------------ | ------------------------------------------------- | ------------------ | -------------------------------------------------------------------- |
+| Custody receipt                        | Attestation key, hybrid  | Core                                              | Client, pinned key | Built; `custody-receipt/v2` since version 1's server-wide chain      |
+| Storage attestation                    | Attestation key, hybrid  | Core, with the client's nonce                     | Client, pinned key | Built                                                                |
+| Owner-ledger entry                     | Attestation key, hybrid  | Core, and through the chain every entry before it | Server             | Built                                                                |
+| Attestation-key succession             | Attestation key          |                                                   | Client             | Planned [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376) |
+| Federation requests, hints and reports | Operational key, Ed25519 | Context and claims                                | Peer server        | Built, off by default                                                |
+| Federation capability                  | Operational key, Ed25519 | Claims                                            | Server             | Built, off by default                                                |
+| Access token                           | Token key, Ed25519       | Claims. Its `device_id` is advisory               | Server             | Built                                                                |
+| Moderation record                      | Server                   |                                                   |                    | Planned [#1456](https://github.com/Capsulsaurus/Capsule/issues/1456) |
+| Relay wake (`capsule/relay-wake/v1`)   | Server                   | Relay origin, handle and time                     | Push relay         | Planned [#1618](https://github.com/Capsulsaurus/Capsule/issues/1618) |
 
 Release artifacts are not in these tables. The release workflow attests their provenance and SBOM keylessly through
 Sigstore, so the project holds no long-lived signing key ([](/development/supply-chain/)).

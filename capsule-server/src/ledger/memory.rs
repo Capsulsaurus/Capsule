@@ -169,6 +169,16 @@ impl OwnerLedger for InMemoryLedger {
         Box::pin(async move { self.write(owner, LedgerEvent::Checkpoint, recorded_at, signer) })
     }
 
+    fn entry<'a>(&'a self, owner: &'a OwnerId, seq: u64) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        Box::pin(async move {
+            check_owner_id(owner)?;
+            Ok(decode_frames(&self.raw(owner))
+                .entries
+                .into_iter()
+                .find(|entry| entry.core.seq == seq))
+        })
+    }
+
     fn unsigned(&self) -> Vec<Unsigned> {
         self.unsigned.list()
     }

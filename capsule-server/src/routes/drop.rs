@@ -1846,7 +1846,7 @@ async fn adopted_as(
 ) -> Result<Option<String>, AdoptRejection> {
     let receipt = attestation
         .receipts()
-        .for_upload(&UploadId::new(&entry.drop_id))
+        .filed_for_upload(&UploadId::new(&entry.drop_id))
         .await
         .map_err(|error| {
             tracing::error!(
@@ -1856,7 +1856,7 @@ async fn adopted_as(
             );
             AdoptRejection::unavailable()
         })?;
-    Ok(receipt.map(|receipt| receipt.core.asset_id))
+    Ok(receipt.map(|receipt| receipt.asset_id.as_str().to_owned()))
 }
 
 /// The custody receipt an adoption commits with its index rows.
@@ -1886,6 +1886,7 @@ fn adoption_receipt(
             AdoptRejection::unavailable()
         })?;
     Ok(crate::attestation::ReceiptDraft {
+        owner_id: OwnerId::new(owner.as_str()),
         crypto_suite_id: request.crypto_suite_id,
         protocol_version: request.protocol_version.clone(),
         upload_id: UploadId::new(&entry.drop_id),

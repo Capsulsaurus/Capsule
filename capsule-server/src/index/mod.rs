@@ -521,6 +521,8 @@ pub struct Receipted<T> {
     /// What the index did.
     pub outcome: T,
     /// The receipt that committed with it.
+    ///
+    /// `None` as well for a retry whose receipt already moved to the owner ledger.
     pub receipt: Option<CustodyReceipt>,
 }
 
@@ -1067,7 +1069,7 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     fn issue_receipt<'a>(
         &'a self,
         custody: Custody<'a>,
-    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>>;
+    ) -> IndexFuture<'a, Result<Option<CustodyReceipt>, AuthorityFault>>;
 
     /// [`apply_op`](Self::apply_op), with the custody receipt appended in the same critical
     /// section (#693).

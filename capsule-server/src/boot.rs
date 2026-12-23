@@ -582,6 +582,9 @@ struct Stores {
     /// The owner ledgers under the blob root, on both backends.
     ledger: Arc<FilesystemLedger>,
     index: Arc<dyn AssetIndex>,
+    /// The receipt log the index issues into: read by the application, compared with the ledgers by
+    /// the scrub, and filled again by the rebuild.
+    receipts: Arc<dyn ReceiptLog>,
     uploads: Arc<dyn UploadSessionStore>,
     marks: Arc<dyn CollectionStore>,
     quotas: Arc<dyn QuotaStore>,
@@ -666,7 +669,7 @@ impl Stores {
         // The pull worker writes pulled metadata blobs into the same blob store, and no asset
         // row names them, so the collector must count the pulled albums' claims (#1141).
         .with_held_blobs(self.held.clone());
-        if let Some(attestation) = purge_signer {
+        if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
         }
         Maintenance {
@@ -683,6 +686,7 @@ impl Stores {
                 self.clock.clone(),
             )
             .with_ledger(self.ledger.clone(), keys.clone())
+            .with_receipts(self.receipts.clone(), purge_signer)
             .with_held_blobs(self.held.clone())
             // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
             .with_quotas(self.quotas.clone()),
@@ -693,7 +697,8 @@ impl Stores {
                 self.quotas.clone(),
                 keys,
                 self.clock.clone(),
-            ),
+            )
+            .with_receipts(self.receipts.clone()),
             quota: QuotaContext::new(self.quotas.clone(), self.clock.clone(), self.quota_limits),
             peers: PeerAdministration::new(
                 self.peers.clone(),
@@ -731,12 +736,11 @@ fn ledger_keys(config: &Config) -> LedgerKeys {
 /// The attestation context an applied retention purge signs its owner-ledger entries with
 /// (#767), when the host was given `ATTESTATION_KEY_SEED`.
 ///
-/// The one place the maintenance assembly keeps a signing half, and only to append purge
-/// entries to the same ledgers under the blob root the server appends to. A host given no seed
+/// The one place the maintenance assembly keeps a signing half, and only to append to the same
+/// ledgers under the blob root the server appends to: a purge's entries, and the receipts a scrub
+/// finds missing from them (#1602). A host given no seed
 /// gets `None`, and its `purge --apply` refuses rather than purging what no ledger records;
-/// `gc`, `scrub`, `rebuild` and a dry-run purge sign nothing.
-///
-/// The receipt log is a log of its own, as the in-memory arm's is: a purge issues no receipt.
+/// `gc`, `rebuild` and a dry-run purge sign nothing.
 fn purge_attestation(config: &Config, stores: &Stores) -> Option<AttestationContext> {
     let seed = config.attestation_key_seed?;
     let key = LocalAttestationKey::new(
@@ -745,7 +749,7 @@ fn purge_attestation(config: &Config, stores: &Stores) -> Option<AttestationCont
     );
     Some(
         AttestationContext::new(
-            Arc::new(InMemoryReceipts::new()),
+            stores.receipts.clone(),
             Arc::new(key),
             Timestamp::UNIX_EPOCH,
         )
@@ -786,6 +790,7 @@ impl Base {
             InMemoryPulledAlbums::new().with_budget(subscriptions.clone(), self.pulled_budget),
         );
         Stores {
+            receipts: receipts.clone(),
             index: Arc::new(
                 InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts.clone())),
             ),
@@ -820,6 +825,7 @@ impl Base {
                 .with_charge(Arc::new(PeerBudgetCharge::new(self.pulled_budget))),
         );
         Stores {
+            receipts: Arc::new(PostgresReceipts::new(connection.clone())),
             index: Arc::new(PostgresAssetIndex::new(connection.clone())),
             uploads: state.uploads(),
             marks: Arc::new(PostgresCollection::new(connection.clone())),

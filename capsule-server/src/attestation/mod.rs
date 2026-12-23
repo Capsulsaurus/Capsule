@@ -16,8 +16,8 @@
 //!
 //! # The chain is the log, and it is minted where it is written
 //!
-//! Every receipt carries a `receipt_seq` strictly monotonic per server and a
-//! `prior_receipt_hash` over its predecessor. Both are **inside the signed core**, so the
+//! Every owner's receipts are one chain (#1242): a receipt carries its owner, a `receipt_seq` that
+//! counts from 1 in that owner's chain, and a `prior_receipt_hash` over its predecessor. Both are **inside the signed core**, so the
 //! signature cannot be computed until the position is allocated — which is why
 //! [`ReceiptLog::issue`] takes a [`ReceiptSigner`] and does the whole thing in one operation
 //! rather than handing a caller a sequence number to sign against. A caller that read the head,
@@ -50,13 +50,20 @@
 //! a `replace` bundle other than its manifest, whose bytes the manifest applies later. With
 //! nothing else to commit, the receipt is the whole durable write and is atomic on its own.
 //!
+//! # One durable copy, in the owner ledger
+//!
+//! The `indexed` ledger entry that follows the transaction carries the receipt, and once it is
+//! durable the log drops its bytes and keeps where they are ([`ReceiptLog::ledgered`]). So a
+//! receipt is read through [`AttestationContext::receipts_for_asset`], which knows both places.
+//! [`fill`] finishes a move that a crash cut short. Version 1 receipts, whose one chain spanned the
+//! server, are filed beside the owner's own chain and still verify.
+//!
 //! # Adapters
 //!
 //! [`InMemoryReceipts`] is the deterministic double, [`postgres::PostgresReceipts`] the durable
 //! log, and [`conformance`] the suite both pass. Both build the receipt through one shared
 //! function, so the signed shape cannot differ between them.
 
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
@@ -68,10 +75,21 @@ use capsule_core::crypto::storage_attestation::{
 };
 use jiff::Timestamp;
 
-use crate::store::{AssetId, StoreFuture, UploadId};
+use crate::store::{AssetId, OwnerId, StoreError, StoreFuture, UploadId};
 
 /// The schema version every receipt this server issues carries.
-pub const RECEIPT_VERSION: &str = "custody-receipt/v1";
+pub const RECEIPT_VERSION: &str = "custody-receipt/v2";
+
+/// The version number a receipt is filed under, from its signed version.
+///
+/// `None` for a version this server never issued.
+pub(crate) fn version_number(receipt: &CustodyReceipt) -> Option<i16> {
+    match receipt.core.version.as_str() {
+        "custody-receipt/v1" => Some(1),
+        RECEIPT_VERSION => Some(2),
+        _ => None,
+    }
+}
 
 /// Whatever can sign a receipt core under the server's attestation key.
 ///
@@ -191,6 +209,8 @@ impl ReceiptSigner for LocalAttestationKey {
 /// `size` are what finalization recomputed and stored, which is the whole evidentiary value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReceiptDraft {
+    /// Whose chain the receipt extends: the owner of the asset it covers.
+    pub owner_id: OwnerId,
     /// The primitive bundle the write used.
     pub crypto_suite_id: u16,
     /// The album's pinned protocol date.
@@ -215,6 +235,32 @@ pub struct ReceiptDraft {
     pub received_at: String,
 }
 
+/// Where a filed receipt's bytes are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReceiptPlace {
+    /// In the log, because the owner ledger is not known to hold them yet.
+    Held(Box<CustodyReceipt>),
+    /// In the owner ledger, at this position, and nowhere else.
+    Ledger(u64),
+}
+
+/// What the log keeps of a receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FiledReceipt {
+    /// Whose receipt it is. `None` for a version 1 receipt whose asset has no row.
+    pub owner: Option<OwnerId>,
+    /// Its version: positions of two versions are of two chains.
+    pub version: u16,
+    /// Its position in its chain.
+    pub seq: u64,
+    /// The hash of its signed bytes.
+    pub hash: Hash32,
+    /// The asset it covers.
+    pub asset_id: AssetId,
+    /// Where its bytes are.
+    pub place: ReceiptPlace,
+}
+
 /// The append-only receipt log.
 ///
 /// Append-only is a property of the port, not a convention: there is no operation that replaces
@@ -230,25 +276,77 @@ pub trait ReceiptLog: std::fmt::Debug + Send + Sync {
         signer: &'a dyn ReceiptSigner,
     ) -> StoreFuture<'a, CustodyReceipt>;
 
-    /// The receipt issued for `upload`, if one was.
-    fn for_upload<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, Option<CustodyReceipt>>;
+    /// The receipt issued for `upload`, or `None`.
+    fn filed_for_upload<'a>(
+        &'a self,
+        upload: &'a UploadId,
+    ) -> StoreFuture<'a, Option<FiledReceipt>>;
 
-    /// Every receipt issued for `asset`, in chain order.
-    fn for_asset<'a>(&'a self, asset: &'a AssetId) -> StoreFuture<'a, Vec<CustodyReceipt>>;
+    /// Every receipt covering `asset`, the version 1 ones first and each chain in order.
+    fn filed_for_asset<'a>(&'a self, asset: &'a AssetId) -> StoreFuture<'a, Vec<FiledReceipt>>;
+
+    /// Note that the owner ledger holds the receipt that hashes to `hash`, at `ledger_seq`, and drop
+    /// the bytes held here. A receipt whose bytes are dropped already is left as it is.
+    fn ledgered<'a>(&'a self, hash: &'a Hash32, ledger_seq: u64) -> StoreFuture<'a, ()>;
+
+    /// File `receipt`, which `owner`'s ledger holds at `ledger_seq`, if it is not filed, and raise
+    /// the head of the owner's chain to it. Answers whether it was missing. For a rebuild.
+    fn refile<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        receipt: &'a CustodyReceipt,
+        ledger_seq: u64,
+    ) -> StoreFuture<'a, bool>;
+
+    /// The owners with receipts, or with `held` only those with one whose bytes are still here.
+    fn owners(&self, held: bool) -> StoreFuture<'_, Vec<OwnerId>>;
+
+    /// Up to `limit` of `owner`'s receipts past the version and position `after`, in that order.
+    fn page<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        after: Option<(u16, u64)>,
+        limit: usize,
+    ) -> StoreFuture<'a, Vec<FiledReceipt>>;
 }
 
-/// A deterministic in-memory log.
+/// A deterministic in-memory receipt log.
+///
+/// It keeps every receipt it issued even after [`ReceiptLog::ledgered`], which a durable log does
+/// not, so a test can read what was signed ([`Self::for_upload`]). The port never answers from that
+/// copy.
 #[derive(Debug, Default)]
 pub struct InMemoryReceipts {
-    inner: Mutex<Inner>,
+    inner: Mutex<Vec<Filed>>,
 }
 
-#[derive(Debug, Default)]
-struct Inner {
-    /// Every receipt in issue order. The chain, materialised.
-    chain: Vec<CustodyReceipt>,
-    /// Which position each upload's receipt sits at, so a lookup is not a scan.
-    by_upload: BTreeMap<UploadId, usize>,
+/// One filed receipt.
+#[derive(Debug)]
+struct Filed {
+    owner: OwnerId,
+    version: u16,
+    receipt: CustodyReceipt,
+    ledger_seq: Option<u64>,
+}
+
+impl Filed {
+    fn view(&self) -> FiledReceipt {
+        FiledReceipt {
+            owner: Some(self.owner.clone()),
+            version: self.version,
+            seq: self.receipt.core.receipt_seq,
+            hash: chain_hash(&self.receipt),
+            asset_id: AssetId::new(self.receipt.core.asset_id.as_str()),
+            place: self.ledger_seq.map_or_else(
+                || ReceiptPlace::Held(Box::new(self.receipt.clone())),
+                ReceiptPlace::Ledger,
+            ),
+        }
+    }
+
+    fn position(&self) -> (u16, u64) {
+        (self.version, self.receipt.core.receipt_seq)
+    }
 }
 
 impl InMemoryReceipts {
@@ -257,41 +355,87 @@ impl InMemoryReceipts {
         Self::default()
     }
 
-    /// Allocate, sign and append in one step, synchronously.
+    /// Allocate the next position in the owner's chain, sign and append, or answer the receipt
+    /// already issued for this upload — `None` when the owner ledger already holds that one.
     ///
-    /// The body of [`ReceiptLog::issue`], exposed so the in-memory asset index can append a
-    /// receipt while it holds its own lock — which is what makes the index rows and the receipt
-    /// one critical section in the double, as one transaction makes them one in Postgres. It
-    /// cannot fail, so there is no state in which the rows landed and the receipt did not.
-    ///
-    /// Idempotent per upload: a retried finalization gets the receipt it already has.
-    pub(crate) fn append(&self, draft: ReceiptDraft, signer: &dyn ReceiptSigner) -> CustodyReceipt {
-        let mut inner = lock(&self.inner);
-
+    /// Synchronous and infallible, so the in-memory index can call it under its own lock.
+    pub(crate) fn append(
+        &self,
+        draft: ReceiptDraft,
+        signer: &dyn ReceiptSigner,
+    ) -> Option<CustodyReceipt> {
+        let mut filed = lock(&self.inner);
         // A retried finalization must not mint a second receipt for one custody event: the
         // chain would then carry two signed statements about the same bytes, which is
         // indistinguishable from the server double-counting.
-        if let Some(index) = inner.by_upload.get(&draft.upload_id) {
-            return inner.chain[*index].clone();
+        if let Some(existing) = filed
+            .iter()
+            .find(|filed| filed.receipt.core.upload_id == draft.upload_id.as_str())
+        {
+            return existing
+                .ledger_seq
+                .is_none()
+                .then(|| existing.receipt.clone());
         }
-
         // Position and predecessor, allocated under the lock the append happens under.
-        let receipt_seq = inner.chain.len() as u64 + 1;
-        let prior_receipt_hash = inner.chain.last().map(chain_hash);
-
-        let upload_id = draft.upload_id.clone();
-        let receipt = sign_receipt(draft, signer, receipt_seq, prior_receipt_hash);
-
+        let owner = draft.owner_id.clone();
+        let head = filed
+            .iter()
+            .filter(|filed| filed.owner == owner && filed.version == 2)
+            .max_by_key(|filed| filed.position());
+        let receipt_seq = head.map_or(1, |head| head.receipt.core.receipt_seq + 1);
+        let prior = head.map(|head| chain_hash(&head.receipt));
+        let receipt = sign_receipt(draft, signer, receipt_seq, prior);
         tracing::info!(
-            upload_id = %upload_id,
+            upload_id = %receipt.core.upload_id,
             asset = %receipt.core.asset_id,
+            %owner,
             receipt_seq,
             "issued a custody receipt"
         );
-        let position = inner.chain.len();
-        inner.by_upload.insert(upload_id, position);
-        inner.chain.push(receipt.clone());
-        receipt
+        filed.push(Filed {
+            owner,
+            version: 2,
+            receipt: receipt.clone(),
+            ledger_seq: None,
+        });
+        Some(receipt)
+    }
+
+    /// The receipt issued for `upload`, wherever its bytes are now. For a test.
+    ///
+    /// # Errors
+    ///
+    /// Never; the signature is the port's.
+    #[expect(
+        clippy::unused_async,
+        reason = "it reads like the port it stands in for"
+    )]
+    pub async fn for_upload(
+        &self,
+        upload: &UploadId,
+    ) -> Result<Option<CustodyReceipt>, StoreError> {
+        Ok(lock(&self.inner)
+            .iter()
+            .find(|filed| filed.receipt.core.upload_id == upload.as_str())
+            .map(|filed| filed.receipt.clone()))
+    }
+
+    /// Every receipt issued for `asset`, wherever its bytes are now. For a test.
+    ///
+    /// # Errors
+    ///
+    /// Never; the signature is the port's.
+    #[expect(
+        clippy::unused_async,
+        reason = "it reads like the port it stands in for"
+    )]
+    pub async fn for_asset(&self, asset: &AssetId) -> Result<Vec<CustodyReceipt>, StoreError> {
+        Ok(lock(&self.inner)
+            .iter()
+            .filter(|filed| filed.receipt.core.asset_id == asset.as_str())
+            .map(|filed| filed.receipt.clone())
+            .collect())
     }
 }
 
@@ -302,35 +446,132 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What [`ReceiptLog::issue`] answers when the upload's receipt left the log.
+fn already_ledgered() -> StoreError {
+    StoreError::Rejected {
+        store: "receipts",
+        detail: "the upload's receipt is in the owner ledger already".to_owned(),
+    }
+}
+
 impl ReceiptLog for InMemoryReceipts {
     fn issue<'a>(
         &'a self,
         draft: ReceiptDraft,
         signer: &'a dyn ReceiptSigner,
     ) -> StoreFuture<'a, CustodyReceipt> {
-        Box::pin(async move { Ok(self.append(draft, signer)) })
+        Box::pin(async move { self.append(draft, signer).ok_or_else(already_ledgered) })
     }
 
-    fn for_upload<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, Option<CustodyReceipt>> {
-        Box::pin(async move {
-            let inner = lock(&self.inner);
-            Ok(inner
-                .by_upload
-                .get(upload)
-                .map(|index| inner.chain[*index].clone()))
-        })
-    }
-
-    fn for_asset<'a>(&'a self, asset: &'a AssetId) -> StoreFuture<'a, Vec<CustodyReceipt>> {
+    fn filed_for_upload<'a>(
+        &'a self,
+        upload: &'a UploadId,
+    ) -> StoreFuture<'a, Option<FiledReceipt>> {
         Box::pin(async move {
             Ok(lock(&self.inner)
-                .chain
                 .iter()
-                .filter(|receipt| receipt.core.asset_id == asset.as_str())
-                .cloned()
-                .collect())
+                .find(|filed| filed.receipt.core.upload_id == upload.as_str())
+                .map(Filed::view))
         })
     }
+
+    fn filed_for_asset<'a>(&'a self, asset: &'a AssetId) -> StoreFuture<'a, Vec<FiledReceipt>> {
+        Box::pin(async move {
+            let filed = lock(&self.inner);
+            let mut found: Vec<&Filed> = filed
+                .iter()
+                .filter(|filed| filed.receipt.core.asset_id == asset.as_str())
+                .collect();
+            found.sort_by_key(|filed| filed.position());
+            Ok(found.into_iter().map(Filed::view).collect())
+        })
+    }
+
+    fn ledgered<'a>(&'a self, hash: &'a Hash32, ledger_seq: u64) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            for filed in lock(&self.inner).iter_mut() {
+                if filed.ledger_seq.is_none() && chain_hash(&filed.receipt) == *hash {
+                    filed.ledger_seq = Some(ledger_seq);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn refile<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        receipt: &'a CustodyReceipt,
+        ledger_seq: u64,
+    ) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let version = filable(owner, receipt)?;
+            let mut filed = lock(&self.inner);
+            if filed
+                .iter()
+                .any(|filed| filed.receipt.core.upload_id == receipt.core.upload_id)
+            {
+                return Ok(false);
+            }
+            filed.push(Filed {
+                owner: owner.clone(),
+                version: version.unsigned_abs(),
+                receipt: receipt.clone(),
+                ledger_seq: Some(ledger_seq),
+            });
+            Ok(true)
+        })
+    }
+
+    fn owners(&self, held: bool) -> StoreFuture<'_, Vec<OwnerId>> {
+        Box::pin(async move {
+            let owners: std::collections::BTreeSet<OwnerId> = lock(&self.inner)
+                .iter()
+                .filter(|filed| !held || filed.ledger_seq.is_none())
+                .map(|filed| filed.owner.clone())
+                .collect();
+            Ok(owners.into_iter().collect())
+        })
+    }
+
+    fn page<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        after: Option<(u16, u64)>,
+        limit: usize,
+    ) -> StoreFuture<'a, Vec<FiledReceipt>> {
+        Box::pin(async move {
+            let filed = lock(&self.inner);
+            let mut found: Vec<&Filed> = filed
+                .iter()
+                .filter(|filed| {
+                    filed.owner == *owner && after.is_none_or(|after| filed.position() > after)
+                })
+                .collect();
+            found.sort_by_key(|filed| filed.position());
+            Ok(found.into_iter().take(limit).map(Filed::view).collect())
+        })
+    }
+}
+
+/// The version `receipt` is filed under in `owner`'s name, refused when it says another owner's.
+pub(crate) fn filable(owner: &OwnerId, receipt: &CustodyReceipt) -> Result<i16, StoreError> {
+    let refused = |detail: String| StoreError::Rejected {
+        store: "receipts",
+        detail,
+    };
+    let version = version_number(receipt).ok_or_else(|| {
+        refused(format!(
+            "`{}` is not a version known here",
+            receipt.core.version
+        ))
+    })?;
+    if version > 1 && receipt.core.owner_id.as_deref() != Some(owner.as_str()) {
+        return Err(refused(format!(
+            "a receipt in {owner}'s ledger is another owner's"
+        )));
+    }
+    Ok(version)
 }
 
 /// Sign `draft` at chain position `receipt_seq`, after the receipt `prior_receipt_hash` names.
@@ -351,6 +592,7 @@ pub(crate) fn sign_receipt(
         protocol_version: draft.protocol_version,
         server_id: signer.server_id().to_owned(),
         server_key_id: signer.key_id(),
+        owner_id: Some(draft.owner_id.as_str().to_owned()),
         receipt_seq,
         prior_receipt_hash,
         upload_id: draft.upload_id.as_str().to_owned(),
@@ -482,6 +724,19 @@ impl AttestationContext {
             .append(owner, event, recorded_at, self.signer.as_ref())
             .await?;
         tracing::debug!(%owner, kind, ledger_seq = entry.core.seq, "appended an owner-ledger entry");
+        if let Some(receipt) = entry.core.event.receipt()
+            && let Err(error) = self
+                .receipts
+                .ledgered(&chain_hash(receipt), entry.core.seq)
+                .await
+        {
+            tracing::warn!(
+                %owner,
+                ledger_seq = entry.core.seq,
+                %error,
+                "the database keeps a receipt the ledger now holds; the next start drops it"
+            );
+        }
         Ok(entry)
     }
 
@@ -515,6 +770,74 @@ impl AttestationContext {
         self.receipts.as_ref()
     }
 
+    /// The receipt issued for `upload`, from wherever its bytes are.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a store failure, and [`StoreError::Undecodable`]-class errors when a filed receipt
+    /// is not where the log says: a lost receipt is never answered as one that was never issued.
+    pub async fn receipt_for_upload(
+        &self,
+        upload: &UploadId,
+    ) -> Result<Option<CustodyReceipt>, StoreError> {
+        match self.receipts.filed_for_upload(upload).await? {
+            Some(filed) => self.receipt_of(filed).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// Every receipt covering `asset`, from wherever their bytes are.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::receipt_for_upload`].
+    pub async fn receipts_for_asset(
+        &self,
+        asset: &AssetId,
+    ) -> Result<Vec<CustodyReceipt>, StoreError> {
+        let mut found = Vec::new();
+        for filed in self.receipts.filed_for_asset(asset).await? {
+            found.push(self.receipt_of(filed).await?);
+        }
+        Ok(found)
+    }
+
+    /// The bytes of `filed`, checked against the hash it was filed under.
+    async fn receipt_of(&self, filed: FiledReceipt) -> Result<CustodyReceipt, StoreError> {
+        let ledger_seq = match filed.place {
+            ReceiptPlace::Held(receipt) => return Ok(*receipt),
+            ReceiptPlace::Ledger(ledger_seq) => ledger_seq,
+        };
+        let entry = match &filed.owner {
+            Some(owner) => self
+                .ledger
+                .entry(owner, ledger_seq)
+                .await
+                .map_err(|error| StoreError::Unavailable {
+                    store: "ledger",
+                    detail: error.to_string(),
+                })?,
+            None => None,
+        };
+        entry
+            .as_ref()
+            .and_then(|entry| entry.core.event.receipt())
+            .filter(|receipt| chain_hash(receipt) == filed.hash)
+            .cloned()
+            .ok_or_else(|| {
+                tracing::error!(
+                    owner = ?filed.owner,
+                    receipt_seq = filed.seq,
+                    ledger_seq,
+                    "a custody receipt is not where the owner ledger should hold it"
+                );
+                StoreError::Unavailable {
+                    store: "receipts",
+                    detail: format!("receipt {} is not at ledger entry {ledger_seq}", filed.seq),
+                }
+            })
+    }
+
     /// The attestation key.
     pub fn signer(&self) -> &dyn ReceiptSigner {
         self.signer.as_ref()
@@ -522,6 +845,7 @@ impl AttestationContext {
 }
 
 pub mod conformance;
+pub mod fill;
 pub mod postgres;
 
 pub use self::postgres::PostgresReceipts;

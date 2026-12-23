@@ -877,7 +877,6 @@ async fn a_second_asset_refused_as_a_duplicate_adopts_the_blob() {
     // #672: the client resolves the `409` as a merge and never uploads these bytes, so the
     // requesting asset must come to name the blob — with a receipt, as any indexed blob has —
     // or the collector counts one holder where two depend on the bytes.
-    use capsule_server::attestation::ReceiptLog as _;
     use capsule_server::blob::ContentAddress;
     use capsule_server::index::AssetIndex as _;
     use capsule_server::store::{AssetId, BlobRole};
@@ -3969,7 +3968,6 @@ async fn verified_ledger(fixture: &Fixture) -> Vec<capsule_server::ledger::Ledge
 /// and receipt after it.
 #[tokio::test]
 async fn finalization_ledgers_custody_then_the_index_write() {
-    use capsule_server::attestation::ReceiptLog as _;
     use capsule_server::ledger::LedgerEvent;
     use capsule_server::store::UploadId;
 
@@ -4566,7 +4564,6 @@ async fn change_between_battery_and_index(
 /// What a finalization refused inside its index transaction leaves: the session's code, a
 /// resolved custody entry, no receipt, and a blob the collector takes.
 async fn owes_nothing(fixture: &Fixture, id: &str, request: &serde_json::Value) {
-    use capsule_server::attestation::ReceiptLog as _;
     use capsule_server::blob::{BlobStore as _, ContentAddress};
     use capsule_server::gc::{CollectionContext, Mode, collect};
     use capsule_server::ledger::OwnerLedger as _;

@@ -43,21 +43,24 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 
 ::source{file="capsule-server/src/scrub/mod.rs" symbol="Finding"}
 
-| Finding                   | Class | Automatic response                         | Command                              | State                                                                          |
-| ------------------------- | ----- | ------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------ |
-| `dangling_reference`      | A     | Row kept                                   | Restore the blob                     | Built; re-upload [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)  |
-| `orphan`                  | S     | Collected after the grace window           | `capsule-server gc --apply`          | Built                                                                          |
-| `byte_mismatch`           | A     | Reported; the bytes stay and stay servable | Restore the blob from backup         | Built; quarantine [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
-| `chain_head_unresolvable` | A     | None                                       | Restore the blob; client re-announce | Built                                                                          |
-| `manifest_unreadable`     | A     | Kept; it may be a newer client's record    | Upgrade the server, else restore     | Built                                                                          |
-| `chain_broken`            | A     | None                                       | Restore; investigate first           | Built                                                                          |
-| `mirrored_fact_mismatch`  | A     | None; neither side is trusted              | Investigate; restore the database    | Built                                                                          |
-| `ledger_broken`           | A     | The owner's writes are refused             | `rebuild`, then `rebuild --apply`    | Built                                                                          |
-| `ledger_entry_unindexed`  | A     | None                                       | `rebuild --apply`                    | Built                                                                          |
-| `pulled_quota_drift`      | A     | None                                       | `rebuild --apply`                    | Built                                                                          |
-| `stale_stage`             | S     | Removed at next boot                       | —                                    | Built                                                                          |
-| `debris`                  | A     | None                                       | Inspect by hand                      | Built                                                                          |
-| `quarantined`             | A     | None                                       | Inspect by hand                      | Built; retention :rule[design/filesystem/server#Q3]                            |
+| Finding                   | Class | Automatic response                           | Command                              | State                                                                          |
+| ------------------------- | ----- | -------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------ |
+| `dangling_reference`      | A     | Row kept                                     | Restore the blob                     | Built; re-upload [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)  |
+| `orphan`                  | S     | Collected after the grace window             | `capsule-server gc --apply`          | Built                                                                          |
+| `byte_mismatch`           | A     | Reported; the bytes stay and stay servable   | Restore the blob from backup         | Built; quarantine [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
+| `chain_head_unresolvable` | A     | None                                         | Restore the blob; client re-announce | Built                                                                          |
+| `manifest_unreadable`     | A     | Kept; it may be a newer client's record      | Upgrade the server, else restore     | Built                                                                          |
+| `chain_broken`            | A     | None                                         | Restore; investigate first           | Built                                                                          |
+| `mirrored_fact_mismatch`  | A     | None; neither side is trusted                | Investigate; restore the database    | Built                                                                          |
+| `ledger_broken`           | A     | The owner's writes are refused               | `rebuild`, then `rebuild --apply`    | Built                                                                          |
+| `ledger_entry_unindexed`  | A     | None                                         | `rebuild --apply`                    | Built                                                                          |
+| `receipt_unledgered`      | S     | Appended at boot, or by a scrub with the key | —                                    | Built                                                                          |
+| `receipt_lost`            | A     | None                                         | Restore the ledger from backup       | Built                                                                          |
+| `receipt_chain_broken`    | A     | None                                         | Investigate; restore the ledger      | Built                                                                          |
+| `pulled_quota_drift`      | A     | None                                         | `rebuild --apply`                    | Built                                                                          |
+| `stale_stage`             | S     | Removed at next boot                         | —                                    | Built                                                                          |
+| `debris`                  | A     | None                                         | Inspect by hand                      | Built                                                                          |
+| `quarantined`             | A     | None                                         | Inspect by hand                      | Built; retention :rule[design/filesystem/server#Q3]                            |
 
 ## Server: Other
 

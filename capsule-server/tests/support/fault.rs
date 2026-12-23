@@ -187,7 +187,7 @@ impl AssetIndex for CrashBeforeCommit {
     ) -> capsule_server::index::IndexFuture<
         'a,
         Result<
-            capsule_core::crypto::receipts::CustodyReceipt,
+            Option<capsule_core::crypto::receipts::CustodyReceipt>,
             capsule_server::index::authority::AuthorityFault,
         >,
     > {

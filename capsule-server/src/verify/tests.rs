@@ -18,6 +18,7 @@ fn the_server_can_sign_a_receipt_from_cores_own_type() {
     let key = HybridSigningKey::generate();
     let core = CustodyReceiptCore {
         version: "custody-receipt/v1".to_owned(),
+        owner_id: None,
         crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
         server_id: "capsule.example".to_owned(),

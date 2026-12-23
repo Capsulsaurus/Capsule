@@ -44,7 +44,7 @@ mod postgres_conformance {
     async fn a_change_of_authority_in_flight_is_waited_for_and_refuses_the_write() {
         use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait, Value};
 
-        use crate::attestation::{PostgresReceipts, ReceiptLog};
+        use crate::attestation::{PostgresReceipts, ReceiptLog as _};
         use crate::index::authority::AuthorityFault;
         use crate::index::{AssetIndex, BlobOutcome, Custody, OpAction, OpOutcome};
         use crate::store::BlobRole;
@@ -174,7 +174,7 @@ mod postgres_conformance {
             assert_eq!(refused.receipt, None);
             assert_eq!(
                 conformance::ok(
-                    receipts.for_upload(&refused_draft.upload_id).await,
+                    receipts.filed_for_upload(&refused_draft.upload_id).await,
                     "read the log"
                 ),
                 None
@@ -353,7 +353,7 @@ mod postgres_conformance {
     /// A receipt that cannot be written takes the index rows down with it (#693).
     ///
     /// The failure is planted below the port, where only the database can put it: a chain
-    /// head that does not decode, so the receipt append inside the finalization transaction
+    /// head at the last position a column holds, so the receipt append inside the finalization transaction
     /// fails after the rows were written in it. Both must be gone — the blob unrecorded, no
     /// sequence number minted, and no receipt for the upload.
     #[tokio::test]
@@ -394,12 +394,15 @@ mod postgres_conformance {
             .connection()
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO custody_receipts (receipt_seq, upload_id, asset_id, receipt) \
-                     VALUES (1, 'planted', 'planted', $1)",
-                [Value::from(b"not a receipt".to_vec())],
+                "INSERT INTO custody_receipt_heads (owner_id, receipt_seq, receipt_hash) \
+                     VALUES ($1, 9223372036854775807, $2)",
+                [
+                    Value::from(owner.as_str().to_owned()),
+                    Value::from(vec![0_u8; 32]),
+                ],
             ))
             .await
-            .expect("plant an undecodable chain head");
+            .expect("plant a chain head with no next position");
 
         let metadata = conformance::blob(BlobRole::Metadata, "rollback-m");
         let draft = conformance::draft(case, 1, "u1", &metadata);
@@ -416,7 +419,7 @@ mod postgres_conformance {
             .await;
         assert!(
             failed.is_err(),
-            "a receipt append over a corrupt chain must fail, and answered {failed:?}"
+            "a receipt append past the last position must fail, and answered {failed:?}"
         );
 
         let row =
@@ -436,7 +439,10 @@ mod postgres_conformance {
             "the number minted for it is rolled back with it"
         );
         assert_eq!(
-            conformance::ok(receipts.for_upload(&draft.upload_id).await, "read the log"),
+            conformance::ok(
+                receipts.filed_for_upload(&draft.upload_id).await,
+                "read the log"
+            ),
             None,
         );
     }
