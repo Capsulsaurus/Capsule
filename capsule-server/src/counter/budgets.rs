@@ -318,3 +318,17 @@ pub const FEDERATED_HINT_NONCE: Budget =
 /// Sixty an hour. An owner sharing an album mints one grant per peer; sixty is an owner sharing
 /// with a peer a minute for an hour, and a script writing capability rows meets it at once.
 pub const CAPABILITY_MINTS: Budget = Budget::new(60, SignedDuration::from_hours(1));
+
+/// Codes checked for one account, across the sign-in, the enrolment and the removal.
+///
+/// Ten an hour. Six digits with one step of drift is three in a million per guess, so ten an hour
+/// is one success in about four years of guessing by somebody who already holds the password, and
+/// a person needs two or three.
+pub const SECOND_FACTOR_ACCOUNT: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// The one session a second-factor challenge opens. As long as the challenge lives.
+pub const SECOND_FACTOR_SPENT: Budget = Budget::new(1, SignedDuration::from_mins(5));
+
+/// Authenticator enrolments begun by one account. Each mints a secret and replaces the pending
+/// one, and a person who mis-scans needs two or three.
+pub const SECOND_FACTOR_ENROLMENT: Budget = Budget::new(10, SignedDuration::from_hours(1));

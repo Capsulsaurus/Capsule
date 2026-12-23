@@ -7807,6 +7807,10 @@
     "message": "This account is locked after too many failed sign-in attempts.",
     "context": "HTTP 423 on POST /v1/auth/login: the account is refusing attempts after too many failures, so a correct password is refused too. Distinct from `error.auth.invalid_credentials` precisely because retrying the password cannot help — the user needs to know the account, not the password, is the problem."
   },
+  "error.auth.at_capacity": {
+    "message": "Too many people are using this right now. Please try again in a little while.",
+    "context": "HTTP 429 on the account routes (two-factor codes, sign-in, token refresh, recovery fetches): the limiter that protects the route is counting as many callers as it can hold, so a new one is refused until the time in Retry-After. Not the caller's fault and not an outage."
+  },
   "error.auth.credential_stale": {
     "message": "Confirm it's you by signing in again, then retry.",
     "context": "HTTP 403 on POST /v1/auth/totp/enroll, PUT /v1/auth/escrow and PUT /v1/auth/escrow/identity: the session is valid, but nobody has presented a credential on it in the last few minutes, and turning on two-factor authentication or replacing the recovery backup asks for one. The client asks for the password (or the identity provider sign-in) again and retries."

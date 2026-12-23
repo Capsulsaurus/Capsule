@@ -578,6 +578,9 @@ fn one_key_per_variant() -> Vec<CounterKey> {
         CounterKey::PeerPullErrors(String::new()),
         CounterKey::PeerPullCpu(String::new()),
         CounterKey::CapabilityMints(UserId::new("u")),
+        CounterKey::SecondFactorAccount(UserId::new("u")),
+        CounterKey::SecondFactorSpent(String::new()),
+        CounterKey::SecondFactorEnrolment(UserId::new("u")),
     ]
 }
 

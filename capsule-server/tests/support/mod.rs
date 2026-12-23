@@ -55,7 +55,7 @@ use capsule_server::blob::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, ContentAddress, InMemoryBlobStore,
     Placement, QuarantineReason, QuarantinedBlob,
 };
-use capsule_server::counter::{CounterContext, InMemoryCounters};
+use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
     DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory, PublishOutcome,
     PublishedDirectory,
@@ -4632,6 +4632,14 @@ impl Fixture {
         Self::build(QuotaLimits::unlimited(), Some(provider), None, true, false)
     }
 
+    /// Give `key` a fresh window.
+    pub(crate) async fn refill(&self, key: &CounterKey) {
+        self.counters
+            .reset(key)
+            .await
+            .expect("the in-memory counters answer");
+    }
+
     /// The working server whose rate-limit counters hold at most `ceiling` keys **per
     /// partition**.
     ///
@@ -5079,7 +5087,6 @@ impl Fixture {
         key: &capsule_server::counter::CounterKey,
         budget: capsule_server::counter::Budget,
     ) {
-        use capsule_server::counter::CounterStore as _;
         for _ in 0..budget.limit {
             self.counters
                 .hit(key, budget, self.clock.now())

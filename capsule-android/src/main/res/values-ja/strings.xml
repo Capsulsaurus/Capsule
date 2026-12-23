@@ -1929,6 +1929,7 @@
     <string name="error_album_upgrade_not_found">そのアルバムはあなたのものではないか、存在しません。</string>
     <string name="error_album_upgrade_proposer">アルバムをアップグレードできるのは、このアカウントの管理者デバイスのみです。</string>
     <string name="error_auth_account_locked">サインインの失敗が多すぎるため、このアカウントはロックされています。</string>
+    <string name="error_auth_at_capacity">現在、利用者が多すぎます。しばらくしてからもう一度お試しください。</string>
     <string name="error_auth_credential_stale">もう一度サインインして本人確認を行ってから、再試行してください。</string>
     <string name="error_auth_current_password_invalid">現在のパスワードが正しくありません。</string>
     <string name="error_auth_invalid_credentials">メールアドレスまたはパスワードが正しくありません。</string>

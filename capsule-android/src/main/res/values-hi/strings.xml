@@ -1929,6 +1929,7 @@
     <string name="error_album_upgrade_not_found">वह एल्बम आपका नहीं है, या मौजूद नहीं है।</string>
     <string name="error_album_upgrade_proposer">केवल इस खाते का कोई एडमिन डिवाइस ही एल्बम को अपग्रेड कर सकता है।</string>
     <string name="error_auth_account_locked">साइन इन के बहुत अधिक विफल प्रयासों के बाद यह खाता लॉक हो गया है।</string>
+    <string name="error_auth_at_capacity">अभी बहुत से लोग इसका उपयोग कर रहे हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।</string>
     <string name="error_auth_credential_stale">फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।</string>
     <string name="error_auth_current_password_invalid">यह आपका वर्तमान पासवर्ड नहीं है।</string>
     <string name="error_auth_invalid_credentials">ईमेल या पासवर्ड ग़लत है।</string>

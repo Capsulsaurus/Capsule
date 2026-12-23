@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.at_capacity": {
+    "message": "지금 이용자가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+    "origin": "machine",
+    "source": "04dfc26dbb300bd5"
+  },
   "error.auth.credential_stale": {
     "message": "다시 로그인하여 본인임을 확인한 후 다시 시도해 주세요.",
     "origin": "machine",

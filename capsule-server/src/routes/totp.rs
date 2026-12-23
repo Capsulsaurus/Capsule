@@ -31,7 +31,9 @@
 //! | verify-login `200` | the pair, at last |
 //! | verify-login `401 error.auth.totp_challenge_invalid` | the half-finished sign-in did not verify, expired, or was another kind of token |
 //! | verify-login `401 error.auth.totp_invalid_code` | the code did not verify or had been used |
-//! | verify-login `429 error.auth.rate_limited` | five attempts per challenge |
+//! | verify-login `401 error.auth.totp_challenge_invalid`, once more | the challenge already opened its one session |
+//! | confirm / disable / verify-login `429 error.auth.rate_limited` | five codes per ceremony, and ten an hour per account over the three |
+//! | enroll `429 error.auth.rate_limited` | ten enrolments an hour per account |
 //! | `503 error.auth.unavailable` | a collaborator could not answer |
 //!
 //! **There is no `enabled` field on any response and no "is TOTP on" endpoint.** A client learns
@@ -60,7 +62,7 @@ use crate::auth::{
     AccessToken, ActivateOutcome, AuthContext, BeginOutcome, ConsumeOutcome, DirectoryError,
     EnrollmentState, TotpCodes, TotpContext, TotpEnrollment,
 };
-use crate::counter::{CounterContext, CounterKey, budgets};
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::routes::auth::TokenResponse;
 use crate::store::UserId;
 
@@ -185,6 +187,18 @@ pub enum EnrollRejection {
         code: crate::problem::Code,
     },
 
+    /// Too many attempts: this ceremony's budget is spent, or the account's.
+    #[error("too many attempts; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// A collaborator could not answer.
     #[error("the enrollment could not be started")]
     #[problem(status = 503, title = "Service unavailable")]
@@ -219,6 +233,18 @@ pub enum ConfirmRejection {
         code: crate::problem::Code,
     },
 
+    /// Too many attempts: this ceremony's budget is spent, or the account's.
+    #[error("too many attempts; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// A collaborator could not answer.
     #[error("the enrollment could not be confirmed")]
     #[problem(status = 503, title = "Service unavailable")]
@@ -248,6 +274,18 @@ pub enum DisableRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+    },
+
+    /// Too many attempts: this ceremony's budget is spent, or the account's.
+    #[error("too many attempts; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// A collaborator could not answer.
@@ -281,13 +319,16 @@ pub enum VerifyLoginRejection {
         code: crate::problem::Code,
     },
 
-    /// Too many codes have been tried against this one challenge.
-    #[error("too many attempts; enter your password again")]
+    /// Too many attempts: this ceremony's budget is spent, or the account's.
+    #[error("too many attempts; try again later")]
     #[problem(status = 429, title = "Too many attempts")]
-    TooManyAttempts {
+    RateLimited {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// A collaborator could not answer.
@@ -298,6 +339,34 @@ pub enum VerifyLoginRejection {
         #[problem(extension)]
         code: crate::problem::Code,
     },
+}
+
+super::limited_on_accounts!(EnrollRejection);
+super::limited_on_accounts!(ConfirmRejection);
+super::limited_on_accounts!(DisableRejection);
+super::limited_on_accounts!(VerifyLoginRejection);
+
+/// Charge one code check against its ceremony and then against its account, before the code is
+/// looked at and whatever the outcome (T4, T5).
+///
+/// The ceremony first, so a client stuck on one challenge spends that and not the hour's budget.
+async fn charge_code(
+    counters: &CounterContext,
+    ceremony: &str,
+    user: &UserId,
+) -> Result<(), Refusal> {
+    counters
+        .admit(
+            &CounterKey::SecondFactor(ceremony.to_owned()),
+            budgets::SECOND_FACTOR,
+        )
+        .await?;
+    counters
+        .admit(
+            &CounterKey::SecondFactorAccount(user.clone()),
+            budgets::SECOND_FACTOR_ACCOUNT,
+        )
+        .await
 }
 
 // ===========================================================================================
@@ -314,6 +383,7 @@ pub async fn totp_enroll(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<TotpContext>,
+    Inject(counters): Inject<CounterContext>,
 ) -> Result<Json<EnrollmentResponse>, EnrollRejection> {
     let user = UserId::new(credential.user.as_str());
     let now = auth.clock().now();
@@ -323,6 +393,12 @@ pub async fn totp_enroll(
             code: error_codes::AUTH_CREDENTIAL_STALE.into(),
         });
     }
+    counters
+        .admit(
+            &CounterKey::SecondFactorEnrolment(user.clone()),
+            budgets::SECOND_FACTOR_ENROLMENT,
+        )
+        .await?;
     let secret = TotpCodes::generate_secret();
 
     // The URI is built *before* the write, so a secret this server cannot turn into a usable
@@ -383,11 +459,13 @@ pub async fn totp_verify_enrollment(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<TotpContext>,
+    Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
     Json(request): Json<CodeRequest>,
 ) -> Result<NoContent, ConfirmRejection> {
     let user = UserId::new(credential.user.as_str());
     let now = auth.clock().now();
+    charge_code(&counters, credential.session.as_str(), &user).await?;
 
     let held = totp
         .enrollments()
@@ -468,11 +546,13 @@ pub async fn totp_disable(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<TotpContext>,
+    Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
     Json(request): Json<CodeRequest>,
 ) -> Result<NoContent, DisableRejection> {
     let user = UserId::new(credential.user.as_str());
     let now = auth.clock().now();
+    charge_code(&counters, credential.session.as_str(), &user).await?;
 
     let held = totp
         .enrollments()
@@ -585,28 +665,9 @@ pub async fn totp_verify_login(
         })?;
     let user = verified.user;
 
-    // Charged **before** the code is checked, and on every attempt whatever the outcome. Keyed on
-    // the challenge rather than the account: keying on the account would let
-    // a stream of first-factor sign-ins from an attacker exhaust the budget of the person whose
-    // password they do not have.
-    let key = CounterKey::SecondFactor(verified.challenge.as_str().to_owned());
-    let verdict = counters
-        .hit(&key, budgets::SECOND_FACTOR)
-        .await
-        .map_err(|error| {
-            // Fail closed. A limiter an attacker turns off by loading the counter store is not a
-            // limiter — and the thing being guessed here is six digits.
-            tracing::error!(%error, "the second-factor attempt counter could not be reached");
-            VerifyLoginRejection::Unavailable {
-                code: error_codes::AUTH_UNAVAILABLE.into(),
-            }
-        })?;
-    if !verdict.admits() {
-        tracing::warn!(%user, challenge_id = %verified.challenge, "a second factor was rate-limited");
-        return Err(VerifyLoginRejection::TooManyAttempts {
-            code: error_codes::AUTH_RATE_LIMITED.into(),
-        });
-    }
+    // The account's budget cannot be spent by a stranger: a challenge exists only because the
+    // password was right.
+    charge_code(&counters, verified.challenge.as_str(), &user).await?;
 
     let held = totp
         .enrollments()
@@ -676,6 +737,27 @@ pub async fn totp_verify_login(
         }
     }
 
+    // The challenge is spent by the session it opens, and by nothing else (T3). One charge is the
+    // decision, so two fresh codes racing on one challenge open one session. It comes before the
+    // session: failing after it costs the caller a new sign-in, and failing before it would cost
+    // the guarantee.
+    match counters
+        .admit(
+            &CounterKey::SecondFactorSpent(verified.challenge.as_str().to_owned()),
+            budgets::SECOND_FACTOR_SPENT,
+        )
+        .await
+    {
+        Ok(()) => {}
+        Err(Refusal::Limited { .. }) => {
+            tracing::warn!(%user, challenge_id = %verified.challenge, "a second factor was refused: its challenge already opened a session");
+            return Err(VerifyLoginRejection::ChallengeInvalid {
+                code: error_codes::AUTH_TOTP_CHALLENGE_INVALID.into(),
+            });
+        }
+        Err(refusal) => return Err(refusal.into()),
+    }
+
     // The session at last, opened exactly as a password-only sign-in opens one.
     let issued = super::auth::open_session_for(
         &auth,
@@ -698,13 +780,6 @@ pub async fn totp_verify_login(
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     })?;
-
-    // The challenge is finished with, so its attempt budget is released. A caller who signs in
-    // correctly on the fifth try should not carry a spent counter into their next sign-in — and
-    // the counter is keyed on a challenge that will never be presented again.
-    if let Err(error) = counters.reset(&key).await {
-        tracing::warn!(%error, "a spent second-factor counter could not be cleared");
-    }
 
     tracing::info!(%user, "completed a sign-in with a second factor");
     Ok(Json(TokenResponse::from(issued)))

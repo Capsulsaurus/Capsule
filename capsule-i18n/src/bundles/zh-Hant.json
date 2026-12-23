@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "該相簿不屬於您，或不存在。",
   "error.album.upgrade_proposer": "只有此帳號上的管理裝置才能升級相簿。",
   "error.auth.account_locked": "由於登入失敗次數過多，此帳號已被鎖定。",
+  "error.auth.at_capacity": "目前使用的人太多，請稍後再試。",
   "error.auth.credential_stale": "請重新登入以確認是您本人，然後再試一次。",
   "error.auth.current_password_invalid": "這不是您目前的密碼。",
   "error.auth.invalid_credentials": "電子郵件或密碼無效。",

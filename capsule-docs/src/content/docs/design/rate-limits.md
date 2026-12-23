@@ -69,6 +69,8 @@ The number, the window and the argument for each are in the code, which is the o
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="SECOND_FACTOR"}
 
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SECOND_FACTOR_ACCOUNT"}
+
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="ENROLLMENT_REDEMPTION"}
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="SHARE_SOURCE"}
@@ -87,15 +89,15 @@ The number, the window and the argument for each are in the code, which is the o
 
 A signed-in route without a budget is bounded by its structural caps: body size, live sessions, slots and quota. Four routes that need no session have no budget either: login, token refresh, the provider callback and the device-grant poll. Login is bounded only by the account lockout ([](/design/authentication/#sign-in-limits)). The rules below close that gap.
 
-## What is missing
+## The numbers
 
-Each rule names a budget the design calls for and the server does not enforce. The numbers are the design's starting point.
+Each rule states a budget. One marked planned is not enforced yet. The numbers are the design's starting point.
 
-:::rules[Budgets to add]{open="numbers are unmeasured"}
+:::rules[Budgets]{open="numbers are unmeasured"}
 
 B1 (planned #1374). Login and re-authentication share 60 attempts per source per 15 minutes. A presented address has 5 free failures, then a delay doubling from 1 second to 15 minutes that decays after 24 hours. A sign-in device token has 10 failures per 24 hours. Re-authentication and password change have 5 failures per session per 15 minutes.
 
-B2 (planned #1577). Checking a TOTP code is 5 per challenge per 5 minutes on every route that checks one, and 10 an hour per account across them. Beginning an enrolment is 10 an hour per account.
+B2. Checking a TOTP code is 5 per ceremony per 5 minutes on every route that checks one, and 10 an hour per account across them. A ceremony is a login challenge, or the session that confirms or removes a factor. Beginning an enrolment is 10 an hour per account.
 
 B3 (planned #1542). Refreshes are 20 an hour per lineage, and global sign-out challenges 10 an hour per account.
 

@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "That album isn't yours, or doesn't exist.",
   "error.album.upgrade_proposer": "Only an admin device on this account can upgrade an album.",
   "error.auth.account_locked": "This account is locked after too many failed sign-in attempts.",
+  "error.auth.at_capacity": "Too many people are using this right now. Please try again in a little while.",
   "error.auth.credential_stale": "Confirm it's you by signing in again, then retry.",
   "error.auth.current_password_invalid": "That is not your current password.",
   "error.auth.invalid_credentials": "Invalid email or password.",

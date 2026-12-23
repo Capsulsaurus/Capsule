@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.at_capacity": {
+    "message": "Demasiadas personas están usando esto ahora mismo. Inténtalo de nuevo dentro de un momento.",
+    "origin": "machine",
+    "source": "04dfc26dbb300bd5"
+  },
   "error.auth.credential_stale": {
     "message": "Confirma que eres tú iniciando sesión de nuevo y vuelve a intentarlo.",
     "origin": "machine",

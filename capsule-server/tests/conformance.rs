@@ -18,6 +18,7 @@
 mod support;
 
 use capsule_server::blob::BlobStore;
+use capsule_server::counter::{CounterKey, budgets};
 use capsule_server::index::AssetIndex;
 use capsule_server::routes::auth::TokenResponse;
 use capsule_server::routes::version::VersionResponse;
@@ -5171,7 +5172,43 @@ async fn totp_block(client: &support::Client, fixture: &Fixture) {
         .await
         .assert_status(StatusCode::OK);
 
-    // 500 on all four, from the one collaborator all four reach.
+    // 429 on the three a session reaches: the account's hour is spent.
+    let codes = CounterKey::SecondFactorAccount(user.clone());
+    let enrolments = CounterKey::SecondFactorEnrolment(user.clone());
+    let session = fixture
+        .tokens
+        .verify(
+            tokens["access_token"].as_str().expect("an access token"),
+            capsule_server::auth::TokenKind::Access,
+        )
+        .expect("this server minted it")
+        .session;
+    let ceremony = CounterKey::SecondFactor(session.as_str().to_owned());
+    fixture.refill(&codes).await;
+    fixture
+        .spend_budget(&codes, budgets::SECOND_FACTOR_ACCOUNT)
+        .await;
+    fixture
+        .spend_budget(&enrolments, budgets::SECOND_FACTOR_ENROLMENT)
+        .await;
+    for path in [
+        "/v1/auth/totp/enroll",
+        "/v1/auth/totp/verify-enrollment",
+        "/v1/auth/totp/disable",
+    ] {
+        client
+            .post(path)
+            .header("authorization", &bearer)
+            .json(&json!({ "totp_code": "000000" }))
+            .send()
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    }
+    fixture.refill(&ceremony).await;
+    fixture.refill(&codes).await;
+    fixture.refill(&enrolments).await;
+
+    // 503 on all four, from the one collaborator all four reach.
     fixture.totp.set_unavailable(true);
     client
         .post("/v1/auth/totp/enroll")

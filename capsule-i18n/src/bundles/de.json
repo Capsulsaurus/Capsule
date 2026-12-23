@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "Dieses Album gehört nicht dir oder existiert nicht.",
   "error.album.upgrade_proposer": "Nur ein Administratorgerät in diesem Konto kann ein Album aktualisieren.",
   "error.auth.account_locked": "Dieses Konto ist nach zu vielen fehlgeschlagenen Anmeldeversuchen gesperrt.",
+  "error.auth.at_capacity": "Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.",
   "error.auth.credential_stale": "Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.",
   "error.auth.current_password_invalid": "Das ist nicht dein aktuelles Passwort.",
   "error.auth.invalid_credentials": "Ungültige E-Mail-Adresse oder ungültiges Passwort.",

@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.at_capacity": {
+    "message": "目前使用的人太多，请稍后重试。",
+    "origin": "machine",
+    "source": "04dfc26dbb300bd5"
+  },
   "error.auth.credential_stale": {
     "message": "请重新登录以确认是你本人，然后重试。",
     "origin": "machine",

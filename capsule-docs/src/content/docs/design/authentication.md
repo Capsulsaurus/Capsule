@@ -101,11 +101,11 @@ T1. No session, refresh token or cohort record exists until the challenge is com
 
 T2. A login challenge lives 5 minutes, and a factor removed elsewhere invalidates it.
 
-T3 (planned #1577). A challenge is spent by the session it opens, and no later code reopens it. Today only the code is spent, and success clears the attempt budget, so the same challenge accepts a later code and opens another session.
+T3. A challenge is spent by the session it opens, and no later code reopens it.
 
 T4. Verifying a login is charged per challenge before the code is checked, whatever the outcome.
 
-T5 (planned #1577). Verifying an enrolment and disabling a factor are charged too, and all three routes are charged per account as well. The first bounds one ceremony and the second bounds minting fresh challenges. A stranger cannot spend the account budget, because each route needs the password or a session first.
+T5. Verifying an enrolment and disabling a factor are charged too, and all three routes are charged per account as well. The first bounds one ceremony and the second bounds minting fresh challenges. A stranger cannot spend the account budget, because each route needs the password or a session first.
 
 T6. Enrolment gates nothing until a code confirms it. It is refused over a confirmed factor and replaces a pending one.
 
@@ -215,7 +215,7 @@ A directory or session store that cannot answer is a server error, never a refus
 
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.
-- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
+- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::a_challenge_opens_one_session_and_a_later_code_reopens_nothing`, `totp.rs::confirming_and_removing_a_factor_are_charged_like_a_sign_in`, `totp.rs::fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
 - Profile: `profile.rs::an_email_cannot_be_changed_through_the_profile` and `profile.rs::a_password_change_ends_every_other_session_and_keeps_this_one`.
 - Refusals: `auth.rs::a_wrong_password_and_an_unknown_account_are_the_same_answer`.
 

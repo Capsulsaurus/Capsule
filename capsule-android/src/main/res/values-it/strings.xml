@@ -1929,6 +1929,7 @@
     <string name="error_album_upgrade_not_found">Questo album non è tuo o non esiste.</string>
     <string name="error_album_upgrade_proposer">Solo un dispositivo amministratore di questo account può aggiornare un album.</string>
     <string name="error_auth_account_locked">Questo account è bloccato dopo troppi tentativi di accesso non riusciti.</string>
+    <string name="error_auth_at_capacity">Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.</string>
     <string name="error_auth_credential_stale">Conferma la tua identità accedendo di nuovo, poi riprova.</string>
     <string name="error_auth_current_password_invalid">Questa non è la tua password attuale.</string>
     <string name="error_auth_invalid_credentials">E-mail o password non validi.</string>

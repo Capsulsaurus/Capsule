@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.at_capacity": {
+    "message": "Сейчас этим пользуется слишком много людей. Повторите попытку немного позже.",
+    "origin": "machine",
+    "source": "04dfc26dbb300bd5"
+  },
   "error.auth.credential_stale": {
     "message": "Подтвердите, что это вы, войдя снова, и повторите попытку.",
     "origin": "machine",

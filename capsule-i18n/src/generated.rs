@@ -71,6 +71,9 @@ pub mod error_codes {
     /// `error.auth.account_locked`
     pub const AUTH_ACCOUNT_LOCKED: &str = "error.auth.account_locked";
 
+    /// `error.auth.at_capacity`
+    pub const AUTH_AT_CAPACITY: &str = "error.auth.at_capacity";
+
     /// `error.auth.credential_stale`
     pub const AUTH_CREDENTIAL_STALE: &str = "error.auth.credential_stale";
 

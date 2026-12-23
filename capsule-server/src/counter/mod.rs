@@ -338,6 +338,20 @@ pub enum CounterKey {
     /// Keyed on the authenticated owner: every mint writes a capability row, and nothing else
     /// bounds how many an account can write.
     CapabilityMints(UserId),
+    /// Codes checked for one account, over every route that checks one (T5).
+    ///
+    /// Beside [`Self::SecondFactor`], which bounds one ceremony: a caller who holds the password
+    /// mints a fresh challenge at will, and only a key that ignores the challenge bounds that.
+    /// Reached only behind the password or a session, so a stranger cannot spend it.
+    SecondFactorAccount(UserId),
+    /// The one session a second-factor challenge may open, keyed on the challenge (T3).
+    ///
+    /// A one-hit budget as long as the challenge lives is exactly "already used", for the reason
+    /// [`Self::FederatedReportNonce`] is: charging it is the decision, so two codes racing on one
+    /// challenge open one session.
+    SecondFactorSpent(String),
+    /// Authenticator enrolments begun by one account.
+    SecondFactorEnrolment(UserId),
 }
 
 /// Which of the two spellings an enrollment code was presented in.
@@ -403,6 +417,9 @@ impl CounterKey {
             Self::PeerPullErrors(_) => "peer_pull_errors",
             Self::PeerPullCpu(_) => "peer_pull_cpu",
             Self::CapabilityMints(_) => "capability_mints",
+            Self::SecondFactorEnrolment(_) => "second_factor_enrolment",
+            Self::SecondFactorSpent(_) => "second_factor_spent",
+            Self::SecondFactorAccount(_) => "second_factor_account",
         }
     }
 
@@ -443,6 +460,9 @@ impl CounterKey {
             Self::PeerPullErrors(_) => Slot::PeerPullErrors,
             Self::PeerPullCpu(_) => Slot::PeerPullCpu,
             Self::CapabilityMints(_) => Slot::CapabilityMints,
+            Self::SecondFactorEnrolment(_) => Slot::SecondFactorEnrolment,
+            Self::SecondFactorSpent(_) => Slot::SecondFactorSpent,
+            Self::SecondFactorAccount(_) => Slot::SecondFactorAccount,
         }
     }
 
@@ -469,7 +489,7 @@ impl CounterKey {
             Self::UploadChunksSource(_) => ceilings::UPLOAD_CHUNKS_SOURCE,
             Self::DeepVerify(_) => ceilings::DEEP_VERIFY,
             Self::UploadSessions(_) | Self::UploadChunks(_) => ceilings::UPLOADING_ACCOUNT,
-            Self::SecondFactor(_) => ceilings::SECOND_FACTOR,
+            Self::SecondFactor(_) | Self::SecondFactorSpent(_) => ceilings::SECOND_FACTOR,
             Self::OidcAuthorize(_) => ceilings::OIDC_AUTHORIZE,
             Self::OidcAuthorizeRefused => ceilings::OIDC_AUTHORIZE_REFUSED,
             Self::OidcDevice => ceilings::OIDC_DEVICE,
@@ -485,6 +505,9 @@ impl CounterKey {
             Self::FederatedHints(_) => ceilings::FEDERATED_HINTS,
             Self::FederatedHintNonce(_) => ceilings::FEDERATED_HINT_NONCE,
             Self::CapabilityMints(_) => ceilings::CAPABILITY_MINTS,
+            Self::SecondFactorAccount(_) | Self::SecondFactorEnrolment(_) => {
+                ceilings::SECOND_FACTOR_ACCOUNT
+            }
         }
     }
 
@@ -493,6 +516,8 @@ impl CounterKey {
     pub fn scope(&self) -> &str {
         match self {
             Self::LoginAttempts(user)
+            | Self::SecondFactorEnrolment(user)
+            | Self::SecondFactorAccount(user)
             | Self::DeepVerify(user)
             | Self::UploadSessions(user)
             | Self::UploadChunks(user)
@@ -517,6 +542,7 @@ impl CounterKey {
             | Self::FederatedRequestNonce(scope)
             | Self::FederatedHints(scope)
             | Self::FederatedHintNonce(scope)
+            | Self::SecondFactorSpent(scope)
             | Self::RegistrationSource(scope) => scope,
             // The two unit variants are each **one** global bucket by construction — that is why
             // they are unit variants rather than a scoped one carrying a sentinel string (see
@@ -847,6 +873,12 @@ pub mod ceilings {
     /// [`CounterKey::CapabilityMints`](super::CounterKey::CapabilityMints) — 1-hour window, keyed
     /// on an authenticated account. Bounded by the directory, as `LOGIN_ATTEMPTS` is.
     pub const CAPABILITY_MINTS: usize = 10_000;
+
+    /// [`CounterKey::SecondFactorAccount`](super::CounterKey::SecondFactorAccount) and
+    /// [`CounterKey::SecondFactorEnrolment`](super::CounterKey::SecondFactorEnrolment) — 1-hour
+    /// windows, keyed on an authenticated account and so bounded by the directory, as
+    /// [`LOGIN_ATTEMPTS`] is.
+    pub const SECOND_FACTOR_ACCOUNT: usize = 10_000;
 }
 
 /// A deterministic in-memory adapter.
@@ -928,6 +960,9 @@ partition_slots!(
     PeerPullErrors,
     PeerPullCpu,
     CapabilityMints,
+    SecondFactorEnrolment,
+    SecondFactorSpent,
+    SecondFactorAccount,
 );
 
 /// One variant's windows, behind that variant's own lock, with a lock-free hint of when the
@@ -1257,6 +1292,41 @@ impl CounterContext {
         self.counters.hit(key, budget, self.clock.now()).await
     }
 
+    /// Charge one hit and answer only what a route has to refuse with, already logged.
+    ///
+    /// The three refusals every limited route owes: over budget, a full partition (F3), and a
+    /// store that could not answer, which refuses too (F1).
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn admit(&self, key: &CounterKey, budget: Budget) -> Result<(), Refusal> {
+        self.settle(key, budget, self.hit(key, budget).await)
+    }
+
+    /// The [`Refusal`] a charge or a peek against `key` amounts to.
+    fn settle(
+        &self,
+        key: &CounterKey,
+        budget: Budget,
+        answer: Result<Verdict, crate::store::StoreError>,
+    ) -> Result<(), Refusal> {
+        match answer {
+            Ok(Verdict::Admitted { .. }) => Ok(()),
+            // The store logged it, with the key's name.
+            Ok(Verdict::Limited { retry_after }) => Err(Refusal::Limited { retry_after }),
+            Err(error) => Err(
+                if let Some(retry_after) = self.capacity_refusal(&error, budget) {
+                    tracing::warn!(%error, limiter = key.as_str(), "a limiter is at capacity");
+                    Refusal::AtCapacity { retry_after }
+                } else {
+                    tracing::error!(%error, limiter = key.as_str(), "a limiter could not be reached");
+                    Refusal::Unreachable
+                },
+            ),
+        }
+    }
+
     /// Charge `units` and decide: the weighted [`Self::hit`] (see [`CounterStore::charge`]).
     ///
     /// # Errors
@@ -1310,6 +1380,23 @@ impl CounterContext {
     ) -> Option<Timestamp> {
         is_at_capacity(error).then(|| capacity_retry_after(self.clock.now(), budget))
     }
+}
+
+/// Why [`CounterContext::admit`] did not let a request through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The key's budget is spent until `retry_after`.
+    Limited {
+        /// When the window ends.
+        retry_after: Timestamp,
+    },
+    /// The key's partition is full until, at the latest, `retry_after`.
+    AtCapacity {
+        /// When every window open now has ended.
+        retry_after: Timestamp,
+    },
+    /// The counter store could not answer.
+    Unreachable,
 }
 
 /// Whether a [`CounterStore`] failure was the partition ceiling rather than a broken store.

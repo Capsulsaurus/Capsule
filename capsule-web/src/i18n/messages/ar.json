@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "هذا الألبوم ليس لك، أو غير موجود.",
   "error.album.upgrade_proposer": "لا يمكن ترقية الألبوم إلا من جهاز مسؤول على هذا الحساب.",
   "error.auth.account_locked": "هذا الحساب مقفل بعد محاولات تسجيل دخول فاشلة كثيرة جدًا.",
+  "error.auth.at_capacity": "يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.",
   "error.auth.credential_stale": "أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة.",
   "error.auth.current_password_invalid": "هذه ليست كلمة المرور الحالية.",
   "error.auth.invalid_credentials": "البريد الإلكتروني أو كلمة المرور غير صحيحة.",
