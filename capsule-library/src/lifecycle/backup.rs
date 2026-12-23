@@ -815,10 +815,7 @@ impl Workspace {
             &restored.create_metadata_blob,
             held.map(|h| h.metadata_blob.as_slice()),
         )?;
-        if let Some(original) = original {
-            original.commit()?;
-        }
-        self.write_signed_artifacts(&asset)?;
+        self.write_staged_asset(&asset, original)?;
         self.index_asset_with_original(
             &asset,
             usize::try_from(restored.plaintext_size).unwrap_or(usize::MAX),
@@ -843,7 +840,8 @@ impl Workspace {
             tracing::debug!(asset_id = %asset.asset_id, "restore: the original is already in place");
             return Ok(None);
         }
-        let (staged, mut file) = self.stage_original(asset)?;
+        let (staged, mut file) =
+            self.stage_original(asset.capture_utc, asset.asset_id, &asset.ext)?;
         artifact.write_plaintext(&restored.asset_id, &mut file)?;
         file.sync_all()
             .map_err(|e| LifecycleError::Io(format!("fsync the staged original: {e}")))?;

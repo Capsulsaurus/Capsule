@@ -1,7 +1,7 @@
 //! Recovery-first rebuild of the SQLite index from the artifacts on disk.
 //!
 //! One sidecar shape is read here: the signed [`SidecarV1`] every write path emits
-//! (`write_asset_files`, behind [`import_asset`](crate::lifecycle::Workspace::import_asset)
+//! (`write_signed_artifacts`, behind [`import_asset`](crate::lifecycle::Workspace::import_asset)
 //! and every later metadata write). It carries the CRDT registers (`hidden`, `cull`,
 //! `stack_membership`, rating, tags), and it is the write path's own output, so a rebuild
 //! reconstructs exactly what the write path indexed.

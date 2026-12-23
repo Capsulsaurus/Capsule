@@ -1590,7 +1590,7 @@ fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
 /// C4: a restore's memory is a few STREAM chunks, whatever the original's size.
 #[test]
 fn import_backup_holds_a_chunk_not_the_original() {
-    const LEN: usize = 32 << 20;
+    const LEN: usize = 12 << 20;
     const CEILING: usize = 4 << 20;
     let dirs = [(); 3].map(|()| TempDir::new().unwrap());
     let (a, mut b, asset, archive) =

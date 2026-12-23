@@ -26,7 +26,7 @@ fn fast_params() -> Argon2Params {
 
 // ── the signed shape ────────────────────────────────────────────────────
 
-/// A signed sidecar as `lifecycle::write_asset_files` would leave it on disk, minus the
+/// A signed sidecar as `lifecycle::write_signed_artifacts` would leave it on disk, minus the
 /// signature: `rebuild_index` holds no keys and verifies nothing, so a fixture does not
 /// need a valid one to exercise the path faithfully.
 fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
