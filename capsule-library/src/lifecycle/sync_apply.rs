@@ -401,6 +401,28 @@ pub(super) fn too_deep(sidecar: &SidecarV1, depth: u64) -> Option<SyncApplyOutco
     ))
 }
 
+/// What a client that keeps no records remembers of the head it verified for an asset, so that it
+/// can judge the records after it ([`Workspace::verify_remote_chain`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VerifiedHead {
+    /// The record's hash, which the next record names.
+    pub record: Hash32,
+    /// What the head says about a wrapped file key
+    /// ([`wrapped_key_binding`](ManifestCore::wrapped_key_binding)).
+    pub wrapped_key: Option<Hash32>,
+}
+
+impl VerifiedHead {
+    /// What to remember of `record`.
+    #[must_use]
+    pub fn of(record: &ProvenanceRecord) -> Self {
+        Self {
+            record: record.record_hash(),
+            wrapped_key: record.manifest.core.wrapped_key_binding(),
+        }
+    }
+}
+
 impl Workspace {
     /// The position from 1 of the record with `core` in its asset's chain, as far as this
     /// workspace can tell: a create is the first, and any other follows a record held here.
@@ -511,8 +533,9 @@ impl Workspace {
     /// Verify an asset's records in chain order, oldest first and the served head last, without
     /// its metadata: what a client that lists an asset and applies nothing asks before it lists
     /// it. The first record follows `held`, the head the caller has already verified, or is the
-    /// asset's `create` when it has none. `original` is the address the feed gives for the
-    /// original, compared with the one the head commits to.
+    /// asset's `create` when it has none. Each keeps the file key of the one before it, or replaces
+    /// the bytes ([Provenance — M6](https://docs/design/cryptography/provenance/)). `original` is
+    /// the address the feed gives for the original, compared with the one the head commits to.
     ///
     /// `Ok(Err(verdict))` is the first record that did not verify. Never `Applied`.
     ///
@@ -525,24 +548,31 @@ impl Workspace {
         album_id: Uuid,
         records: &[Vec<u8>],
         original: Option<Hash32>,
-        held: Option<Hash32>,
+        held: Option<VerifiedHead>,
     ) -> Result<std::result::Result<(), SyncApplyOutcome>> {
+        let malformed = |why: &str| {
+            tracing::warn!(why, "sync-apply: the chain is refused");
+            Ok(Err(SyncApplyOutcome::Quarantined(
+                QuarantineReason::MalformedManifest(why.to_owned()),
+            )))
+        };
         let mut head = held;
         let mut asset = None;
         for (index, bytes) in records.iter().enumerate() {
             let claimed = original.filter(|_| index + 1 == records.len());
-            let record = match self.check_record(album_id, bytes, claimed, head)? {
+            let local = head.map(|head| head.record);
+            let record = match self.check_record(album_id, bytes, claimed, local)? {
                 Ok(record) => record,
                 Err(refused) => return Ok(Err(refused)),
             };
             if *asset.get_or_insert(record.asset_id) != record.asset_id {
-                return Ok(Err(SyncApplyOutcome::Quarantined(
-                    QuarantineReason::MalformedManifest(
-                        "the chain holds records of two assets".to_owned(),
-                    ),
-                )));
+                return malformed("the chain holds records of two assets");
             }
-            head = Some(record.record_hash());
+            let core = &record.manifest.core;
+            if head.is_some_and(|head| !core.keeps_file_key(head.wrapped_key.as_ref())) {
+                return malformed("a record changes the file key without replacing the file");
+            }
+            head = Some(VerifiedHead::of(&record));
         }
         Ok(Ok(()))
     }

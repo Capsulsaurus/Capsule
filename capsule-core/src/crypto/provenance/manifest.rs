@@ -298,14 +298,35 @@ impl ManifestCore {
     /// repeats the key with them, unchanged, so that the head alone still opens the asset; one
     /// that replaces the bytes derives its key ([`structural_ok`](AssetManifest::structural_ok)).
     pub fn keeps_file_key_of(&self, prior: &Self) -> bool {
+        self.keeps_file_key(prior.wrapped_key_binding().as_ref())
+    }
+
+    /// [`keeps_file_key_of`](Self::keeps_file_key_of) for a reader that kept only the
+    /// [`wrapped_key_binding`](Self::wrapped_key_binding) of the manifest this one follows.
+    pub fn keeps_file_key(&self, prior: Option<&Hash32>) -> bool {
         if self.action == Action::Replace {
             return self.key_mode == KeyMode::Derived;
         }
-        self.key_mode == prior.key_mode
-            && self.wrapped_file_key == prior.wrapped_file_key
-            && (self.key_mode == KeyMode::Derived
-                || (self.ciphertext_hash, self.nonce_prefix, self.amk_version)
-                    == (prior.ciphertext_hash, prior.nonce_prefix, prior.amk_version))
+        self.wrapped_key_binding().as_ref() == prior
+    }
+
+    /// One hash over the wrapped file key and the bytes it opens, or `None` for a derived key: all
+    /// that a manifest after this one has to repeat. A client that keeps no records stores it, so
+    /// what it covers never changes.
+    #[must_use]
+    pub fn wrapped_key_binding(&self) -> Option<Hash32> {
+        if self.key_mode == KeyMode::Derived && self.wrapped_file_key.is_none() {
+            return None;
+        }
+        let bound = (
+            self.key_mode,
+            &self.wrapped_file_key,
+            self.ciphertext_hash,
+            self.nonce_prefix,
+            self.amk_version,
+        );
+        let bytes = crate::cbor::to_canonical_vec(&bound).expect("manifest fields encode");
+        Some(crate::crypto::hash::hash_bytes(&bytes))
     }
 
     /// Which sealing of the original the manifest names. A wrapped key comes from no album key,

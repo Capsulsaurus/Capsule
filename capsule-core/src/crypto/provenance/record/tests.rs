@@ -294,3 +294,36 @@ fn only_the_create_introduces_a_wrapped_file_key() {
     ];
     assert_eq!(refused, [const { Err(ChainError::FileKeyChanged) }; 5]);
 }
+
+/// A client's database keeps the binding of a head, so its value for given fields never moves.
+#[test]
+fn the_wrapped_key_binding_is_fixed_and_covers_every_kept_field() {
+    let mut core = record(Action::Create, None).manifest.core;
+    assert_eq!(
+        core.wrapped_key_binding(),
+        None,
+        "a derived key binds nothing"
+    );
+    core.ciphertext_hash = Hash32([1; 32]);
+    core.nonce_prefix = [2; 7];
+    core.amk_version = crate::crypto::keys::AmkVersion(3);
+    wrap(&mut core);
+    let binding = core.wrapped_key_binding().unwrap();
+    assert_eq!(
+        binding.to_hex(),
+        "2beea2555561c69ade53db18a1a2bfa2d9fb87c53d1dcb7eae315f1f6aae8087"
+    );
+    let changes: [fn(&mut ManifestCore); 4] = [
+        |core| core.ciphertext_hash = Hash32([9; 32]),
+        |core| core.nonce_prefix = [9; 7],
+        |core| core.amk_version = crate::crypto::keys::AmkVersion(9),
+        |core| {
+            core.wrapped_file_key = Some(crate::crypto::provenance::WrappedFileKey(vec![9; 60]));
+        },
+    ];
+    for change in changes {
+        let mut other = core.clone();
+        change(&mut other);
+        assert_ne!(other.wrapped_key_binding(), Some(binding));
+    }
+}

@@ -11,7 +11,7 @@ use super::*;
 const STEP_FINGERPRINTS: &[&str] = &[
     "305f683eb803a3c66af88948bf388571eedefc87b9ced828d2b4c743dce1a226",
     "6d8664762888e8677fd8801a3c2d537847e176fb2dfe68b2371ab7d4066ffb00",
-    "458d44dc8df45e8cfbd172dc205eef77ce46854f22817839f53b57abb099f14d",
+    "57c48ee34e6023aca54a0550f97e39ad789ff7cebfae02e2eef7c67b08ea6bcf",
 ];
 
 fn render(step: &Step) -> String {

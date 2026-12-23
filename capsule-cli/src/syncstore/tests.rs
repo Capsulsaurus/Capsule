@@ -24,8 +24,18 @@ fn ts(text: &str) -> Timestamp {
 
 /// The canonical CBOR of `asset`'s signed provenance record for `action`, naming `retention_until`.
 fn record(asset: Uuid, action: Action, retention_until: Option<&str>) -> Vec<u8> {
+    capsule_core::cbor::to_canonical_vec(&signed(core(asset, action, retention_until)))
+        .expect("encodes")
+}
+
+fn signed(core: ManifestCore) -> ProvenanceRecord {
     let signer = HybridSigningKey::from_seed64(&[7; 64]);
-    let core = ManifestCore {
+    let (asset, prior) = (core.file_id, core.prior_provenance_hash);
+    ProvenanceRecord::new(asset, core.sign(&signer, &signer).expect("signs"), prior)
+}
+
+fn core(asset: Uuid, action: Action, retention_until: Option<&str>) -> ManifestCore {
+    ManifestCore {
         version: ASSET_MANIFEST_VERSION.into(),
         crypto_suite_id: CRYPTO_SUITE_ID,
         protocol_version: PROTOCOL_VERSION.into(),
@@ -51,10 +61,7 @@ fn record(asset: Uuid, action: Action, retention_until: Option<&str>) -> Vec<u8>
         retention_until: retention_until.map(str::to_string),
         upgraded_from: None,
         unknown: Default::default(),
-    };
-    let manifest = core.sign(&signer, &signer).expect("signs");
-    let record = ProvenanceRecord::new(asset, manifest, Some(Hash32([2; 32])));
-    capsule_core::cbor::to_canonical_vec(&record).expect("encodes")
+    }
 }
 
 /// A `Deleted` entry for `asset` carrying `manifest_cbor`, changed at `changed_at`.
@@ -824,5 +831,36 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
             .map(|held| held.hash),
         Some(head)
     );
+    let _ = std::fs::remove_file(path);
+}
+
+/// A verified head is remembered with the wrapped key it binds, so that the record after it can be
+/// held to M6. A replace that leaves the wrapped key leaves its binding too.
+#[tokio::test]
+async fn a_verified_head_is_remembered_with_its_wrapped_key() {
+    let (db, path) = temp_db().await;
+    let asset = Uuid::from_u128(5);
+    let mut wrapped = core(asset, Action::MetadataUpdate, None);
+    wrapped.key_mode = KeyMode::Wrapped;
+    wrapped.wrapped_file_key = Some(capsule_core::crypto::provenance::WrappedFileKey(vec![
+        1;
+        60
+    ]));
+    let derived = core(asset, Action::Replace, None);
+
+    for (seq, core, binds) in [(1, wrapped, true), (2, derived, false)] {
+        let record = signed(core);
+        let entry = FeedEntry {
+            manifest_cbor: capsule_core::cbor::to_canonical_vec(&record).expect("encodes"),
+            ..entry(b"album", asset.as_bytes(), seq, ChangeKind::Updated)
+        };
+        let page = page(vec![entry], seq as u8);
+        persist_page(&db, &page, &HashSet::new(), &HashMap::new())
+            .await
+            .unwrap();
+        let held = verified_heads(&db).await.unwrap()[asset.as_bytes().as_slice()];
+        assert_eq!(held, VerifiedHead::of(&record));
+        assert_eq!(held.wrapped_key.is_some(), binds);
+    }
     let _ = std::fs::remove_file(path);
 }

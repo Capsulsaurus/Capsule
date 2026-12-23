@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine as _;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
+use capsule_library::lifecycle::VerifiedHead;
 use capsule_sdk::sync::{
     ChangeKind, FeedEntry, HeldHead, SyncCursor, SyncPage, SyncState, served_head,
 };
@@ -350,6 +351,7 @@ pub async fn persist_page<S: std::hash::BuildHasher, H: std::hash::BuildHasher>(
             tombstoned: entry.kind == ChangeKind::Deleted,
             retention_until: retention_of(entry).stored(),
             head: served_head(entry).map(|head| head.as_bytes().to_vec()),
+            wrapped_key: wrapped_key_of(&entry.manifest_cbor),
             verified: !is_bare_purge(entry),
         })
         .collect();
@@ -467,6 +469,13 @@ pub async fn record_elapsed_purges(db: &LocalDb, at: Timestamp) -> Result<usize,
     Ok(elapsed.len())
 }
 
+/// What the record `cbor` binds of a wrapped file key, as stored beside the head it is.
+fn wrapped_key_of(cbor: &[u8]) -> Option<Vec<u8>> {
+    let record = ProvenanceRecord::decode(cbor).ok()?;
+    let binding = record.manifest.core.wrapped_key_binding()?;
+    Some(binding.as_bytes().to_vec())
+}
+
 /// A `synced_assets` row as stored: ids in their base64 text form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SyncedAssetRow {
@@ -478,6 +487,8 @@ pub(crate) struct SyncedAssetRow {
     pub(crate) tombstoned: bool,
     pub(crate) retention_until: Option<i64>,
     pub(crate) head: Option<Vec<u8>>,
+    /// The wrapped key the head binds, and `None` for a derived one.
+    pub(crate) wrapped_key: Option<Vec<u8>>,
     pub(crate) verified: bool,
 }
 
@@ -488,14 +499,16 @@ impl SyncedAssetRow {
         conn.prepare_cached(
             "INSERT INTO synced_assets \
              (asset_id, album_id, sync_seq, kind, original_held, tombstoned, \
-              retention_until, head, verified) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
+              retention_until, head, verified, wrapped_key) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
              ON CONFLICT (asset_id) DO UPDATE SET \
              album_id = excluded.album_id, sync_seq = excluded.sync_seq, \
              kind = excluded.kind, original_held = excluded.original_held, \
              tombstoned = excluded.tombstoned, retention_until = excluded.retention_until, \
              head = CASE WHEN excluded.verified OR synced_assets.verified \
                     THEN COALESCE(excluded.head, synced_assets.head) END, \
+             wrapped_key = CASE WHEN excluded.head IS NULL \
+                    THEN synced_assets.wrapped_key ELSE excluded.wrapped_key END, \
              verified = MAX(excluded.verified, synced_assets.verified)",
         )?
         .execute(rusqlite::params![
@@ -508,6 +521,7 @@ impl SyncedAssetRow {
             self.retention_until,
             self.head,
             self.verified,
+            self.wrapped_key,
         ])?;
         Ok(())
     }
@@ -530,6 +544,7 @@ pub(crate) fn query_synced_assets<P: rusqlite::Params>(
             tombstoned: row.get("tombstoned")?,
             retention_until: row.get("retention_until")?,
             head: row.get("head")?,
+            wrapped_key: row.get("wrapped_key")?,
             verified: row.get("verified")?,
         })
     })?
@@ -666,6 +681,7 @@ impl HeldRow {
                     .as_bytes()
                     .to_vec(),
             ),
+            wrapped_key: wrapped_key_of(&self.claim.record),
             verified: true,
         }
     }
@@ -825,22 +841,28 @@ pub(crate) async fn record_verdict(
     Ok(())
 }
 
-/// The head of every asset that verified, by the feed's own id bytes.
+/// What is remembered of the head of every asset that verified, by the feed's own id bytes.
 pub(crate) async fn verified_heads(
     db: &LocalDb,
-) -> Result<HashMap<Vec<u8>, Hash32>, SyncStoreError> {
-    let rows: Vec<(String, [u8; 32])> = db
+) -> Result<HashMap<Vec<u8>, VerifiedHead>, SyncStoreError> {
+    let rows: Vec<(String, [u8; 32], Option<[u8; 32]>)> = db
         .call(|conn| {
             let mut stmt = conn.prepare(
-                "SELECT asset_id, head FROM synced_assets \
+                "SELECT asset_id, head, wrapped_key FROM synced_assets \
                  WHERE verified = 1 AND head IS NOT NULL",
             )?;
-            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
                 .collect()
         })
         .await?;
     rows.into_iter()
-        .map(|(asset, head)| Ok((decode_id(&asset)?, Hash32::from_bytes(head))))
+        .map(|(asset, head, wrapped_key)| {
+            let head = VerifiedHead {
+                record: Hash32::from_bytes(head),
+                wrapped_key: wrapped_key.map(Hash32::from_bytes),
+            };
+            Ok((decode_id(&asset)?, head))
+        })
         .collect()
 }
 

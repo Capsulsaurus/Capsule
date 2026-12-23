@@ -175,7 +175,8 @@ const STEP_1_TO_2: Step = Step {
     ddl: &[Ddl::Always(SYNC_CONTINUITY)],
 };
 
-/// Whether each asset was verified ([`crate::syncverify`]), and the entries that were not.
+/// Whether each asset was verified ([`crate::syncverify`]), the wrapped file key its head binds,
+/// which the record after it has to keep, and the entries that were not verified.
 ///
 /// An asset synced before this step was listed unverified, and the store did not keep its record. So
 /// it starts as not verified, and the feed is drained again from its start, as a resync is: the next
@@ -183,6 +184,7 @@ const STEP_1_TO_2: Step = Step {
 /// served: its record, what else the row needs once it verifies, and why it does not yet.
 const SYNC_VERDICT: &str = "
 ALTER TABLE synced_assets ADD COLUMN verified BOOLEAN NOT NULL DEFAULT 0;
+ALTER TABLE synced_assets ADD COLUMN wrapped_key BLOB;
 CREATE TABLE IF NOT EXISTS synced_held (
     asset_id TEXT NOT NULL PRIMARY KEY,
     album_id TEXT NOT NULL,

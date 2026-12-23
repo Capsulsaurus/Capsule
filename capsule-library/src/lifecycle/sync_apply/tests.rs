@@ -1958,7 +1958,8 @@ fn a_remote_chain_verifies_from_its_create_or_from_a_held_head() {
 
     assert_eq!(verify(&whole, None, None), Ok(()));
     let tail = std::slice::from_ref(&head);
-    assert_eq!(verify(tail, None, last_hash(&history)), Ok(()));
+    let held = VerifiedHead::of(&ProvenanceRecord::decode(history.last().unwrap()).unwrap());
+    assert_eq!(verify(tail, None, Some(held)), Ok(()));
     assert!(pair.b.asset(&asset).is_none(), "nothing is applied");
 
     let forged_chain = SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
@@ -1968,4 +1969,69 @@ fn a_remote_chain_verifies_from_its_create_or_from_a_held_head() {
     let gap = [history[0].clone(), head];
     assert_eq!(verify(&gap, None, None), Err(forged_chain));
     assert!(verify(&whole, Some(Hash32([9; 32])), None).is_err());
+}
+
+/// M6: a record that keeps the bytes keeps their key. One that gains a wrapped key, loses it or
+/// swaps it is refused, though a device and a writer of the album signed it, whether it follows
+/// another fetched record or the head held from before. A replace may leave the wrapped key.
+#[test]
+fn a_remote_chain_that_changes_its_file_key_is_refused() {
+    use capsule_core::crypto::provenance::{KeyMode, ManifestCore, WrappedFileKey};
+
+    let mut pair = pair();
+    let (asset, album) = (pair.asset, pair.album);
+    pair.a.tag_add(&asset, "dusk").unwrap();
+    let edit = pair.a.asset(&asset).unwrap().chain.records()[1]
+        .manifest
+        .core
+        .clone();
+    let wrapped = |core: &ManifestCore, key: u8| {
+        let mut core = core.clone();
+        core.key_mode = KeyMode::Wrapped;
+        core.wrapped_file_key = Some(WrappedFileKey(vec![key; 60]));
+        core
+    };
+    let derived_create = pair.a.asset(&asset).unwrap().chain.records()[0].clone();
+    let adopted_create = signed_record(&pair.a, album, wrapped(&derived_create.manifest.core, 1));
+    let after = |create: &ProvenanceRecord, mut core: ManifestCore| {
+        core.prior_provenance_hash = Some(create.record_hash());
+        signed_record(&pair.a, album, core)
+    };
+    let verdicts = |create: &ProvenanceRecord, next: ProvenanceRecord| {
+        let bytes = [create, &next].map(|record| cbor::to_canonical_vec(record).unwrap());
+        let verify = |records: &[Vec<u8>], held| {
+            pair.b
+                .verify_remote_chain(album, records, None, held)
+                .unwrap()
+        };
+        let whole = verify(&bytes, None);
+        let from_held = verify(&bytes[1..], Some(VerifiedHead::of(create)));
+        assert_eq!(whole, from_held);
+        whole
+    };
+
+    let kept = after(&adopted_create, wrapped(&edit, 1));
+    assert_eq!(verdicts(&adopted_create, kept), Ok(()));
+    let mut replace = edit.clone();
+    replace.action = Action::Replace;
+    replace.ciphertext_hash = Hash32([7; 32]);
+    let replaced = after(&adopted_create, replace);
+    assert_eq!(verdicts(&adopted_create, replaced), Ok(()));
+
+    for (create, core) in [
+        (&derived_create, wrapped(&edit, 1)),
+        (&adopted_create, edit.clone()),
+        (&adopted_create, wrapped(&edit, 2)),
+    ] {
+        let verdict = verdicts(create, after(create, core));
+        assert!(
+            matches!(
+                verdict,
+                Err(SyncApplyOutcome::Quarantined(
+                    QuarantineReason::MalformedManifest(_)
+                ))
+            ),
+            "{verdict:?}"
+        );
+    }
 }

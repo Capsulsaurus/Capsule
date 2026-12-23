@@ -13,7 +13,7 @@
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord, RecordDecodeError};
-use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, Workspace};
+use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::sync::{ChangeKind, FeedEntry, fetch_history};
 use serde::Serialize;
@@ -141,7 +141,11 @@ impl Judge<'_> {
     /// # Errors
     ///
     /// The [`Hold`] to keep it under.
-    pub(crate) async fn judge(&self, claim: &Claim, verified: Option<Hash32>) -> Result<(), Hold> {
+    pub(crate) async fn judge(
+        &self,
+        claim: &Claim,
+        verified: Option<VerifiedHead>,
+    ) -> Result<(), Hold> {
         let library = self.library.ok_or_else(Hold::no_library)?;
         if claim.record.is_empty() {
             return Err(Hold::pending(
@@ -169,13 +173,14 @@ impl Judge<'_> {
                 "the feed and the signed record disagree on whether the asset is deleted",
             ));
         }
-        if verified == Some(hash_bytes(&claim.record)) {
+        let head = verified.map(|verified| verified.record);
+        if head == Some(hash_bytes(&claim.record)) {
             return Ok(());
         }
         let album = feed_asset_uuid(&claim.album)
             .ok_or_else(|| Hold::quarantined("wrong_album", "the album's id is not a UUID"))?;
         let records = self
-            .chain(claim, record.prior_provenance_hash, verified)
+            .chain(claim, record.prior_provenance_hash, head)
             .await?;
         self.verdict(library, album, &records, claim, verified)
     }
@@ -212,7 +217,7 @@ impl Judge<'_> {
         album: Uuid,
         records: &[Vec<u8>],
         claim: &Claim,
-        verified: Option<Hash32>,
+        verified: Option<VerifiedHead>,
     ) -> Result<(), Hold> {
         // What only this workspace can fail at says nothing about the entry.
         let judged = library
