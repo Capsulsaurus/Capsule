@@ -109,6 +109,9 @@ Three records of one act are harder to dispute than one. The pull request that a
 the only one that passes without it. The owner and the repository's own bots are exempt. Pull requests
 land as merge commits, because a squash would replace the signer's commit.
 
+O5. Every page of the web client links to its source, the guest pages included, because section 13 of the AGPL offers it
+to every remote user. An operator who changes the client builds it with `PUBLIC_SOURCE_URL` naming their own tree.
+
 :::
 
 ## Inbound
@@ -239,7 +242,7 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 `mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI.
 `mise run deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. The `CLA` workflow
 runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
-short. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
+short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
 [#1452](https://github.com/Capsulsaurus/Capsule/issues/1452).
 
 ## Gaps
@@ -247,7 +250,7 @@ short. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by r
 - `CLA.md` names Google Play beside Apple as a store whose terms conflict with the AGPL. This page finds no such conflict.
 - The `CLA` check runs but is not yet a required check of `master`: that is a repository setting.
 - A contributor under the Corporate CLA fails the `CLA` check, and the owner clears the pull request by hand.
-- `capsule-web` has no AGPL section 13 source link, so self-hosters carry that duty ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
+- The server's own API offers no source link, so an operator who changes the server alone carries that duty.
 - No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
 - No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
 - The OpenAPI document states no licence.

@@ -9,6 +9,7 @@ import {
 import React, { Suspense, useEffect } from 'react';
 import { AppSidebar } from '@/components/app-sidebar';
 import { Header } from '@/components/header';
+import { SourceLink } from '@/components/source-link';
 import { AuthProvider, useAuth } from '@/lib/auth-context';
 
 const queryClient = new QueryClient();
@@ -89,9 +90,12 @@ export const Route = createRootRoute({
             <QueryClientProvider client={queryClient}>
                 <AuthProvider>
                     {isGuest ? (
-                        <main className="min-h-screen bg-background">
-                            <Outlet />
-                        </main>
+                        <div className="min-h-screen flex flex-col bg-background">
+                            <main className="flex-1">
+                                <Outlet />
+                            </main>
+                            <SourceLink />
+                        </div>
                     ) : (
                         <AuthGuard>
                             <div className="flex flex-col h-screen">
@@ -100,6 +104,7 @@ export const Route = createRootRoute({
                                     <AppSidebar className="hidden md:flex flex-shrink-0" />
                                     <main className="flex-1 overflow-y-auto bg-background">
                                         <Outlet />
+                                        <SourceLink />
                                     </main>
                                 </div>
                             </div>

@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">사진 검색...</string>
     <string name="nav_security">보안</string>
     <string name="nav_sharing">공유</string>
+    <string name="nav_source_code">소스 코드</string>
     <string name="nav_storage_usage">2TB 중 15GB 사용</string>
     <string name="nav_trash">휴지통</string>
     <string name="no_data_available">표시할 데이터가 없습니다</string>

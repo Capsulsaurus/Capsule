@@ -10889,6 +10889,11 @@
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
   },
+  "nav.source_code": {
+    "message": "Исходный код",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
+  },
   "nav.storage_usage": {
     "message": "Использовано 15 ГБ из 2 ТБ",
     "origin": "machine",

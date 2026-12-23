@@ -25,6 +25,7 @@ import { renderToString } from 'react-dom/server';
 import { AppSidebar } from '@/components/app-sidebar';
 import { Header } from '@/components/header';
 import { TotpSignInCard } from '@/components/mfa/totp-sign-in';
+import { SourceLink } from '@/components/source-link';
 import { AuthProvider } from '@/lib/auth-context';
 import { APP_NAME } from '@/lib/constant';
 import { Route as AlbumsRoute } from '@/routes/albums/index';
@@ -136,6 +137,7 @@ async function render(
                 <AppSidebar />
                 <main>
                     <Screen />
+                    <SourceLink />
                 </main>
                 <DirectionProbe />
             </>

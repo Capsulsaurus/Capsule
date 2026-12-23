@@ -10889,6 +10889,11 @@
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
   },
+  "nav.source_code": {
+    "message": "소스 코드",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
+  },
   "nav.storage_usage": {
     "message": "2TB 중 15GB 사용",
     "origin": "machine",

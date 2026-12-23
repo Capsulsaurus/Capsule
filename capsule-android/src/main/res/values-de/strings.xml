@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">Deine Fotos durchsuchen …</string>
     <string name="nav_security">Sicherheit</string>
     <string name="nav_sharing">Teilen</string>
+    <string name="nav_source_code">Quellcode</string>
     <string name="nav_storage_usage">15 GB von 2 TB belegt</string>
     <string name="nav_trash">Papierkorb</string>
     <string name="no_data_available">Keine Daten verfügbar</string>

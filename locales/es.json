@@ -10889,6 +10889,11 @@
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
   },
+  "nav.source_code": {
+    "message": "Código fuente",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
+  },
   "nav.storage_usage": {
     "message": "15 GB usados de 2 TB",
     "origin": "machine",

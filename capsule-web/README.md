@@ -89,6 +89,10 @@ bun run build      # production build
 bun run preview    # preview the production build locally
 ```
 
+A build is configured by variables set when it is made: `PUBLIC_API_URL`, `PUBLIC_SHARE_URL` and
+`PUBLIC_SOURCE_URL` (`src/env.d.ts`). If you change the client and let others use it, the AGPL has
+you offer them your source: set `PUBLIC_SOURCE_URL` to it, and the link on every page follows.
+
 Lint, format, test, and build together (matches CI):
 
 ```bash
