@@ -1797,6 +1797,46 @@ pub async fn restore(
     outcome
 }
 
+/// Fetch the damaged originals `report` names and put them back
+/// ([`crate::integrity::fetch_back`]).
+///
+/// # Errors
+///
+/// As [`restore`].
+#[instrument(skip_all)]
+pub async fn fetch_back(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &Workspace,
+    options: &RestoreOptions,
+    report: &mut crate::integrity::CheckReport,
+) -> Result<(), RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = async {
+        let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
+        crate::integrity::fetch_back(
+            workspace,
+            &blob_source(remote, session.clone()),
+            entries,
+            options,
+            report,
+        )
+        .await
+        .map_err(RemoteError::RestoreOutput)
+    }
+    .await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
+fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
+    // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
+    HttpBlobSource::new(
+        session,
+        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
+    )
+}
+
 /// The restore itself, over a session somebody else is responsible for persisting.
 async fn restore_with(
     remote: &RemoteConfig,
@@ -1806,11 +1846,7 @@ async fn restore_with(
 ) -> Result<RestoreSummary, RemoteError> {
     let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
     tracing::info!(entries = entries.len(), "restore: the feed is drained");
-    // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
-    let source = HttpBlobSource::new(
-        session,
-        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    );
+    let source = blob_source(remote, session);
     restore::restore_entries(workspace, &source, entries, options)
         .await
         .map_err(RemoteError::RestoreOutput)

@@ -13,7 +13,8 @@
 //! `cache sweep`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
-//! `places fetch`, `places credits`, `library list`, `camera import`,
+//! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
+//! `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
 //! `server-info` and `docs`; each has its offline cases
 //! here, and every `--json`
@@ -1415,6 +1416,11 @@ const MINTED: &[&str] = &[
     "timestamp",
     "device",
     "client_version",
+    "path",
+    "file",
+    "origin",
+    "at",
+    "id",
 ];
 
 /// `run`, with stdout parsed as one JSON document and its [`MINTED`] values redacted.
@@ -1605,6 +1611,37 @@ fn library_list_json_lists_the_timeline() {
     let scratch = Scratch::new();
     library(&scratch, 2);
     insta::assert_snapshot!(library_list(&scratch, &[]));
+}
+
+/// A damaged sidecar is reported, repaired with `--repair`, and then listed in quarantine. A run
+/// that leaves damage exits non-zero with its report on stdout all the same.
+#[test]
+fn library_check_json_reports_repairs_and_lists_the_quarantine() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let library = scratch.library();
+    let sidecar = {
+        let ws = Workspace::open(&library, PASSPHRASE.as_bytes(), FAST_KDF).expect("open");
+        let id = ws.asset_ids()[0];
+        let original = ws.original_path(&id).expect("its original");
+        original.with_file_name(format!("{}.cbor", id.simple()))
+    };
+    std::fs::write(&sidecar, b"torn").expect("damage it");
+    let verb = |verb: &str, extra: &[&str]| {
+        let mut args = vec![
+            "library",
+            verb,
+            "--library",
+            path(&library),
+            "--passphrase-stdin",
+            "--json",
+        ];
+        args.extend_from_slice(extra);
+        run_document(&scratch, &args)
+    };
+    insta::assert_snapshot!("library_check_damaged", verb("check", &[]));
+    insta::assert_snapshot!("library_check_repaired", verb("check", &["--content", "--repair"]));
+    insta::assert_snapshot!("library_quarantine", verb("quarantine", &[]));
 }
 
 #[test]

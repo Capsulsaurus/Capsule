@@ -60,7 +60,7 @@ L7 (planned #1638). One process at a time opens a library, held by its lock file
 
 L8. A label record is plaintext on disk like a sidecar and sealed under the album's key whenever it leaves the device.
 
-L9 (planned #1595). `.library/quarantine/` keeps irreplaceable bytes that failed validation, verbatim and with the reason ([](/design/threat-model/scenarios/#quarantine-surfaces)).
+L9. `.library/quarantine/` keeps irreplaceable bytes that failed validation, verbatim and with the reason ([](/design/threat-model/scenarios/#quarantine-surfaces)). Only a person deletes from it.
 
 :::
 

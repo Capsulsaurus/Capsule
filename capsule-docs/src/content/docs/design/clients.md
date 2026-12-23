@@ -53,7 +53,7 @@ A2. A remote head resolves to applied, held or quarantined. There is no fourth o
 
 A3. A client sends `X-Capsule-Protocol` on every write. After a `426` it stops writing to that server and never retries under an older date ([](/design/versioning/)).
 
-A4 (planned #1595). A client runs the recovery check on its schedule ([](/design/backup-recovery/#recovery-verification-cadence)), and never stores the recovery passphrase or anything that could pass the check without it.
+A4 (planned #1760). A client runs the recovery check on its schedule ([](/design/backup-recovery/#recovery-verification-cadence)), and never stores the recovery passphrase or anything that could pass the check without it.
 
 :::
 

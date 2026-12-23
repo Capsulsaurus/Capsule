@@ -62,6 +62,9 @@ impl std::fmt::Debug for HardwareDekBinding {
     }
 }
 
+/// How far past the highest counter read the next one starts when a sidecar did not read.
+const UNREAD_COUNTER_GAP: u64 = 1 << 32;
+
 /// Recover `device`'s `add_id` high-water mark by sweeping the signed sidecars under
 /// `root/media` — the maximum `add_id.counter` this device has ever written, across every
 /// `AddId`-bearing OR-set of every sidecar.
@@ -75,9 +78,9 @@ impl std::fmt::Debug for HardwareDekBinding {
 /// The sweep reads the sidecars **without re-verifying their signatures**, for the same reason
 /// [`rebuild_index`](crate::library::rebuild_index) does not: these are the device's own
 /// local plaintext files, and the value recovered is only ever a *floor* on the next counter.
-/// An unreadable or foreign-schema sidecar is warned about and skipped rather than failing the
-/// open — but note that skipping can only lower the floor, so the warning is load-bearing for
-/// after-the-fact recovery, not cosmetic.
+/// A sidecar that does not read may have carried this
+/// device's highest counter. The floor is then raised by [`UNREAD_COUNTER_GAP`], more adds than
+/// one library issues, so no counter it could have carried is issued again.
 ///
 /// [Metadata — Add-id Binding § Counter durability across restarts]: https://docs/design/metadata/#add-id-binding
 #[tracing::instrument(skip_all, fields(root = %root.display(), device = %device))]
@@ -130,6 +133,10 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
                 tracing::warn!(sidecar = %path.display(), error = %e, "add-id reseed: undecodable sidecar; skipping");
             }
         }
+    }
+    if skipped > 0 {
+        max = Some(max.unwrap_or(0).saturating_add(UNREAD_COUNTER_GAP));
+        tracing::warn!(skipped, max_issued = ?max, "add-id reseed: unread sidecars; the counter starts past any they could carry");
     }
     tracing::debug!(scanned, skipped, max_issued = ?max, "add-id reseed: sidecar sweep complete");
     max
@@ -1066,7 +1073,11 @@ impl Workspace {
         );
     }
 
-    fn restore_one_asset(&self, provenance_path: &Path, stem: &str) -> Result<AssetState> {
+    pub(super) fn restore_one_asset(
+        &self,
+        provenance_path: &Path,
+        stem: &str,
+    ) -> Result<AssetState> {
         let asset_id = Uuid::parse_str(stem)
             .map_err(|e| LifecycleError::NotFound(format!("asset id in {stem}: {e}")))?;
         let dir = provenance_path
@@ -1087,6 +1098,12 @@ impl Workspace {
             .map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
         let sidecar = SidecarV1::from_canonical_slice(&sidecar_bytes, SIDECAR_SCHEMA_V1)
             .map_err(LifecycleError::Cbor)?;
+        if sidecar.uuid != asset_id {
+            return Err(LifecycleError::Cbor(format!(
+                "sidecar: it names asset {}",
+                sidecar.uuid
+            )));
+        }
 
         // (3) `capture_utc` decides which media directory every subsequent write for this asset
         // resolves to, so it must reproduce the directory the files were actually found in. The

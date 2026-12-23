@@ -989,3 +989,68 @@ fn a_media_type_names_its_extension_and_anything_else_is_bin() {
     assert_eq!(extension_for("video/quicktime"), "mov");
     assert_eq!(extension_for("application/x-unknown"), "bin");
 }
+
+/// `library check --repair` over the same server: a damaged and a missing original come back
+/// byte for byte, one the server does not list says so, and the damaged bytes are kept.
+#[tokio::test]
+async fn a_library_check_fetches_damaged_originals_back() {
+    let mut fx = fixture("check", 3);
+    let sound: Vec<_> = fx
+        .assets
+        .iter()
+        .map(|id| fx.workspace.read_plaintext(id).unwrap())
+        .collect();
+    let path = |ws: &Workspace, id: &Uuid| ws.original_path(id).unwrap();
+    std::fs::write(path(&fx.workspace, &fx.assets[0]), b"rot").unwrap();
+    std::fs::remove_file(path(&fx.workspace, &fx.assets[1])).unwrap();
+    std::fs::remove_file(path(&fx.workspace, &fx.assets[2])).unwrap();
+
+    let mut report = crate::integrity::check(&mut fx.workspace, true, true).unwrap();
+    assert_eq!(report.originals_wanted().len(), 3);
+    let out = Scratch::new("check-out");
+    let source = MockSource::new(fx.blobs.clone());
+    crate::integrity::fetch_back(
+        &fx.workspace,
+        &source,
+        fx.entries[..2].to_vec(),
+        &options(out.path(), RestoreScope::Library),
+        &mut report,
+    )
+    .await
+    .unwrap();
+
+    let state = |id: &Uuid| {
+        report
+            .findings
+            .iter()
+            .find(|found| found.asset_id == *id)
+            .unwrap()
+    };
+    for at in 0..2 {
+        assert!(state(&fx.assets[at]).repaired, "{report:#?}");
+        assert_eq!(
+            fx.workspace.read_plaintext(&fx.assets[at]).unwrap(),
+            sound[at]
+        );
+    }
+    assert_eq!(
+        state(&fx.assets[2]).reason.as_deref(),
+        Some("the server does not list it")
+    );
+    let shown = crate::integrity::render(&report, true);
+    assert!(
+        shown.contains("THIS MAY HAVE BEEN THE ONLY COPY"),
+        "{shown}"
+    );
+    assert_eq!(
+        crate::integrity::failed_run_reason(&report).as_deref(),
+        Some("1 damaged file(s) left")
+    );
+    let held = fx.workspace.quarantined();
+    assert_eq!(std::fs::read(&held[0].file).unwrap(), b"rot");
+    assert!(
+        crate::restore::present_stems(out.path())
+            .unwrap()
+            .is_empty()
+    );
+}

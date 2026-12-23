@@ -1,0 +1,224 @@
+use tempfile::TempDir;
+
+use super::*;
+use crate::db::rows::CachedRepresentationRow;
+use crate::lifecycle::{FAST_PARAMS, fast_workspace};
+
+const ORIGINAL: &[u8] = b"\xFF\xD8\xFF the original";
+
+fn library(lib: &TempDir) -> (Workspace, Uuid) {
+    let src = TempDir::new().unwrap();
+    let img = src.path().join("photo.jpg");
+    fs::write(&img, ORIGINAL).unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let id = ws.import_asset(album, &img).unwrap();
+    ws.tag_add(&id, "coast").unwrap();
+    (ws, id)
+}
+
+fn reopen(lib: &TempDir) -> Workspace {
+    Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap()
+}
+
+fn damage(report: &IntegrityReport) -> Vec<(Uuid, Damage)> {
+    report
+        .findings
+        .iter()
+        .map(|found| (found.asset_id, found.damage))
+        .collect()
+}
+
+fn sidecar_file(ws: &Workspace, id: &Uuid) -> PathBuf {
+    ws.sidecar_path(ws.asset(id).unwrap())
+}
+
+#[test]
+fn a_sound_library_reports_nothing() {
+    let lib = TempDir::new().unwrap();
+    let (ws, _) = library(&lib);
+    let report = ws.check(true);
+    assert_eq!((report.assets, report.originals_hashed), (1, 1));
+    assert_eq!(damage(&report), vec![]);
+}
+
+/// A flipped byte in an original is found by hashing it and by nothing else. The damaged file is
+/// kept, and only the signed original takes its place.
+#[test]
+fn a_rotten_original_is_quarantined_and_put_back() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = library(&lib);
+    let path = ws.original_path(&id).unwrap();
+    let rotten = b"\xFF\xD8\xFF the 0riginal";
+    fs::write(&path, rotten).unwrap();
+    assert_eq!(damage(&ws.check(false)), vec![]);
+    let report = ws.check(true);
+    assert_eq!(damage(&report), vec![(id, Damage::OriginalCorrupt)]);
+    assert!(!report.findings[0].server_copy, "no receipt: the only copy");
+
+    let fetched = lib.path().join("fetched");
+    fs::write(&fetched, b"something else").unwrap();
+    assert!(matches!(
+        ws.put_back_original(&id, &fetched),
+        Err(LifecycleError::OriginalMismatch(_))
+    ));
+    assert_eq!(fs::read(&path).unwrap(), rotten, "nothing moved");
+
+    fs::write(&fetched, ORIGINAL).unwrap();
+    assert!(ws.put_back_original(&id, &fetched).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), ORIGINAL);
+    assert_eq!(damage(&ws.check(true)), vec![]);
+    let held = ws.quarantined();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].damage, Damage::OriginalCorrupt);
+    assert_eq!(fs::read(&held[0].file).unwrap(), rotten);
+    assert_eq!(lib.path().join(&held[0].origin), path);
+
+    // A sound original is never moved, whatever the caller believes.
+    assert!(!ws.put_back_original(&id, &fetched).unwrap());
+    assert_eq!(ws.quarantined().len(), 1);
+    ws.discard_quarantined(&held[0].id).unwrap();
+    assert!(ws.quarantined().is_empty());
+}
+
+/// An original this device made and holds no receipt for is reported when it is gone. One the
+/// server gave it may be absent.
+#[test]
+fn a_missing_original_is_damage_only_when_it_belongs_here() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = library(&lib);
+    fs::remove_file(ws.original_path(&id).unwrap()).unwrap();
+    drop(ws);
+    let ws = reopen(&lib);
+    assert_eq!(
+        damage(&ws.check(false)),
+        vec![(id, Damage::OriginalMissing)]
+    );
+}
+
+/// A sidecar that does not decode hides the asset. The one its chain commits to is sealed beside
+/// it, so the repair brings the asset and its edit back and keeps the damaged file.
+#[test]
+fn a_damaged_sidecar_is_rebuilt_from_the_sealed_metadata() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = library(&lib);
+    let path = sidecar_file(&ws, &id);
+    let sound = fs::read(&path).unwrap();
+    drop(ws);
+    fs::write(&path, b"torn").unwrap();
+
+    let mut ws = reopen(&lib);
+    assert!(ws.asset(&id).is_none());
+    let report = ws.check(false);
+    assert_eq!(damage(&report), vec![(id, Damage::SidecarUnreadable)]);
+    assert!(ws.repair(&report.findings[0]).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), sound);
+    let tags = &ws.asset(&id).unwrap().sidecar.tags_user;
+    assert!(tags.value().contains("coast"));
+    assert_eq!(fs::read(&ws.quarantined()[0].file).unwrap(), b"torn");
+    assert_eq!(damage(&ws.check(true)), vec![]);
+
+    // The report has aged: the sidecar is sound now and stays.
+    assert!(!ws.repair(&report.findings[0]).unwrap());
+    assert_eq!(ws.quarantined().len(), 1);
+}
+
+/// A sidecar edited behind the library's back still decodes, and its signature gives it away.
+#[test]
+fn a_forged_sidecar_is_refused_and_rebuilt() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, id) = library(&lib);
+    let path = sidecar_file(&ws, &id);
+    let mut forged = ws.asset(&id).unwrap().sidecar.clone();
+    forged.content_type = "image/png".into();
+    fs::write(&path, forged.to_canonical_vec()).unwrap();
+    let report = ws.check(false);
+    assert_eq!(damage(&report), vec![(id, Damage::SidecarRefused)]);
+    assert!(ws.repair(&report.findings[0]).unwrap());
+    assert_eq!(damage(&ws.check(false)), vec![]);
+}
+
+#[test]
+fn an_original_without_a_record_is_set_aside_whole() {
+    let lib = TempDir::new().unwrap();
+    let (mut ws, id) = library(&lib);
+    let stray = Uuid::now_v7();
+    let path = ws
+        .original_path(&id)
+        .unwrap()
+        .with_file_name(format!("{}.jpg", stray.simple()));
+    fs::write(&path, b"nobody's photo").unwrap();
+    let report = ws.check(false);
+    assert_eq!(
+        damage(&report),
+        vec![(stray, Damage::OriginalWithoutRecord)]
+    );
+    assert!(ws.repair(&report.findings[0]).unwrap());
+    assert!(!path.exists());
+    assert_eq!(
+        fs::read(&ws.quarantined()[0].file).unwrap(),
+        b"nobody's photo"
+    );
+    assert_eq!(damage(&ws.check(false)), vec![]);
+}
+
+/// Cache rows and files of an asset nobody knows go. Those of an asset that merely failed to
+/// open stay, and nothing under `media/` is deleted whatever a row names.
+#[test]
+fn only_the_cache_of_an_unknown_asset_is_pruned() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = library(&lib);
+    let original = ws.original_path(&id).unwrap();
+    let relative = |path: &Path| {
+        path.strip_prefix(lib.path())
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let unknown = Uuid::now_v7();
+    let cached = lib.path().join("index").join("stray.jxl");
+    fs::write(&cached, b"thumbnail").unwrap();
+    for (tier, path) in [
+        ("thumbnail", relative(&cached)),
+        ("original", relative(&original)),
+    ] {
+        ws.db()
+            .upsert_representation(&CachedRepresentationRow {
+                uuid: unknown.to_string(),
+                tier: tier.into(),
+                format: Some("jxl".into()),
+                bytes: 9,
+                path,
+                last_accessed_at: 0,
+                pinned: false,
+                is_owned_original: false,
+            })
+            .unwrap();
+    }
+    fs::write(sidecar_file(&ws, &id), b"torn").unwrap();
+    drop(ws);
+
+    let ws = reopen(&lib);
+    assert!(ws.asset(&id).is_none(), "damaged, but known");
+    assert_eq!(ws.prune_cache_entries().unwrap(), 1);
+    assert!(!cached.exists());
+    assert!(original.exists());
+    assert_eq!(
+        ws.db().represented_assets().unwrap(),
+        vec![id.to_string()],
+        "the damaged asset keeps its rows"
+    );
+}
+
+/// A sidecar that does not read may have carried this device's highest counter, so no counter it
+/// could have carried is issued again.
+#[test]
+fn an_unread_sidecar_never_repeats_an_add_counter() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = library(&lib);
+    let issued = ws.counter.peek();
+    let path = sidecar_file(&ws, &id);
+    drop(ws);
+    fs::write(&path, b"torn").unwrap();
+    assert!(reopen(&lib).counter.peek() > issued);
+}

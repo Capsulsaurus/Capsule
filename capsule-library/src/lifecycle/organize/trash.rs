@@ -490,7 +490,7 @@ impl Workspace {
     /// Every local cache path `asset_id` may occupy: the `index/` tree's fixed layout and every
     /// path the cache table recorded for it. A recorded path outside this library is skipped
     /// rather than trusted, so a corrupt row cannot point a purge at someone else's file.
-    fn cache_paths(&self, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
+    pub(in crate::lifecycle) fn cache_paths(&self, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
         for size in [
             ThumbnailSize::Xs,

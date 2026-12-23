@@ -40,6 +40,7 @@ mod drops;
 mod enrollment;
 mod groups;
 mod import;
+mod integrity;
 mod locate;
 mod metadata;
 mod open;
@@ -88,6 +89,7 @@ pub use self::enrollment::{
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
 };
 pub use self::import::ReadBackSource;
+pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};

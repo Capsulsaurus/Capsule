@@ -1255,6 +1255,60 @@
       "name": "library",
       "subcommands": [
         {
+          "about": "Check every asset's files for damage, and with --repair put back what can be: a damaged sidecar from its sealed metadata, a damaged original from the server. Damaged files are moved to quarantine, never deleted. Exits non-zero while damage is left",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Also hash every original against its signed digest, which reads the whole library",
+              "id": "content",
+              "long": "content",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Repair what is found. Without this flag nothing is changed",
+              "id": "repair",
+              "long": "repair",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the report as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "check"
+        },
+        {
           "about": "Show library information",
           "args": [
             {
@@ -1391,6 +1445,54 @@
             }
           ],
           "name": "list"
+        },
+        {
+          "about": "List the damaged files set aside, with the reason and where each one is, or delete one for good",
+          "args": [
+            {
+              "help": "Path to the Capsule library",
+              "id": "library",
+              "long": "library",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "PATH"
+              ]
+            },
+            {
+              "help": "Delete this entry for good",
+              "id": "discard",
+              "long": "discard",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": true,
+              "value_names": [
+                "ID"
+              ]
+            },
+            {
+              "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+              "id": "passphrase_stdin",
+              "long": "passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print what is held as one JSON document on stdout",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "quarantine"
         },
         {
           "about": "Rebuild the SQLite index from sidecar files",

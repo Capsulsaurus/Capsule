@@ -1,0 +1,22 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "verb(\"check\", &[\"--content\", \"--repair\"])"
+---
+status: 0
+--- stdout ---
+{
+  "assets": 0,
+  "cache_pruned": 0,
+  "findings": [
+    {
+      "asset_id": "[ASSET_ID]",
+      "damage": "sidecar_unreadable",
+      "path": "[PATH]",
+      "reason": null,
+      "repaired": true,
+      "server_copy": false
+    }
+  ],
+  "originals_hashed": 0
+}
+--- stderr ---

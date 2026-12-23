@@ -219,11 +219,11 @@ B5. Each asset's ciphertext is hashed and decrypted, and every record of its cha
 
 B6. An earlier record of an epoch whose key is not held stands once its signatures and place verify. A record pending for any other reason refuses the asset. Without the account's directory every asset is refused.
 
-B7 (planned #1595). The dry run decodes each asset in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)) and reports what it would do. Today each asset is verified as it is committed, with no separate report.
+B7 (planned #1760). The dry run decodes each asset in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)) and reports what it would do. Today each asset is verified as it is committed, with no separate report.
 
 B8. A restore never overwrites newer local state. An identical head is a no-op, any other held head is left alone, and only an absent asset is applied, with its chain.
 
-B9 (planned #1595). A divergent head is set aside as a conflict and an older one offered read-only, both shown to the user ([](/design/threat-model/scenarios/#quarantine-surfaces)). Today they are left out without a report.
+B9 (planned #1760). A divergent head is set aside as a conflict and an older one offered read-only, both shown to the user ([](/design/threat-model/scenarios/#quarantine-surfaces)). Today they are left out without a report.
 
 B10. The MANIFEST records the exporter, the source version and every chain head. Its export time is audit-only.
 
@@ -301,7 +301,7 @@ O3 (planned #1444). Online, the same check also compares the server's generation
 
 Q1. A check is due 7 days after setup, then at 90 days, backing off to 180 after two successes in a row. It can be snoozed, at most three times running.
 
-Q2 (planned #1595). A client runs this schedule, re-arms it on a new device, a rotated secret or a restore, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
+Q2 (planned #1760). A client runs this schedule, re-arms it on a new device, a rotated secret or a restore, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
 
 :::
 

@@ -155,7 +155,7 @@ Rotted or lost bytes are found by a deep verify, the scrub, a failed read, or th
 
 F14. A committed row that names a missing blob is reported and never deleted to hide it.
 
-F15 (planned #1595). A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not.
+F15. A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not ([](/design/filesystem/maintenance/#repair)).
 
 :::
 

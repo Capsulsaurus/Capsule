@@ -52,6 +52,7 @@ pub mod federation;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
+pub mod integrity;
 pub mod oidc;
 pub mod peer;
 pub mod peering_state;
@@ -377,6 +378,33 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", "Index rebuilt successfully.".green());
                 lib.close()
                     .map_err(|e| eyre!("Failed to close library: {e}"))?;
+            }
+            LibraryCommands::Check {
+                library,
+                content,
+                repair,
+                passphrase_stdin,
+                json,
+            } => {
+                let mut ws = open_workspace(&library, passphrase_stdin)?;
+                check_workspace(&mut ws, content, repair, json).await?;
+            }
+            LibraryCommands::Quarantine {
+                library,
+                discard,
+                passphrase_stdin,
+                json,
+            } => {
+                let ws = open_workspace(&library, passphrase_stdin)?;
+                if let Some(id) = discard {
+                    ws.discard_quarantined(&id)?;
+                }
+                let held = ws.quarantined();
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&held)?);
+                } else {
+                    print!("{}", integrity::render_quarantine(&held));
+                }
             }
             LibraryCommands::List {
                 library,
@@ -2833,6 +2861,42 @@ async fn restore_workspace(
     }
     match restore::failed_run_reason(&summary) {
         Some(reason) => Err(eyre!("restore failed: {reason}")),
+        None => Ok(()),
+    }
+}
+
+/// `capsule library check`: check, repair when asked, and fail while damage is left.
+async fn check_workspace(
+    workspace: &mut Workspace,
+    content: bool,
+    repair: bool,
+    json: bool,
+) -> Result<()> {
+    let mut report = integrity::check(workspace, content, repair)
+        .map_err(|error| eyre!("library check failed: {error}"))?;
+    if repair && !report.originals_wanted().is_empty() {
+        let options = restore_options(
+            restore::RestoreScope::Library,
+            workspace.root().join(".library").join("fetch"),
+        );
+        let remote = remote::RemoteConfig::from_env();
+        let fetched =
+            remote::fetch_back(&remote, &session_store()?, workspace, &options, &mut report).await;
+        match fetched {
+            Ok(()) => {}
+            Err(remote::RemoteError::NotAuthenticated) => {
+                report.originals_unavailable(NOT_AUTHENTICATED);
+            }
+            Err(error) => report.originals_unavailable(&describe_remote_error(&error)),
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", integrity::render(&report, repair));
+    }
+    match integrity::failed_run_reason(&report) {
+        Some(reason) => Err(eyre!("library check: {reason}")),
         None => Ok(()),
     }
 }

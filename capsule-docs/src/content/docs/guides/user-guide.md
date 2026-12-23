@@ -48,6 +48,10 @@ CLI reference ([](/reference/cli/)) lists them all.
   later `import --move --push` over the same files releases them.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
+- `capsule library check --content` re-reads every photo in the library and reports files that were
+  damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
+  record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
+  them.
 
 ## Organize
 
