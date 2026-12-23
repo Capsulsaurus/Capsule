@@ -72,6 +72,7 @@ pub mod boot;
 pub mod cli;
 pub mod client_addr;
 pub mod clock;
+pub mod compression;
 pub mod config;
 pub mod counter;
 pub mod directory;
@@ -317,9 +318,18 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .intercept(negotiation::ProtocolReadGate::new())
                 .mount(kynos::routes![
                     routes::subscriptions::list_subscriptions,
-                    routes::subscriptions::list_pulled_assets,
                     routes::subscriptions::get_pulled_asset_metadata,
                 ]),
+        )
+        // The one federation read that is compressed, in a group of its own because an
+        // interceptor covers its whole group. See [`compression`].
+        .group(
+            Group::<App>::new("/")
+                .intercept(routes::federation::FederationGate::new())
+                .intercept(limits::bounded_body_size())
+                .intercept(negotiation::ProtocolReadGate::new())
+                .intercept(compression::lists())
+                .mount(kynos::routes![routes::subscriptions::list_pulled_assets]),
         )
         // The reads: every gated `GET` and `HEAD`. Held to the handshake's grammar, admitted at
         // any protocol date, and declaring the `400` alone. None takes a body, so the bounded cap.
@@ -328,7 +338,6 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .intercept(limits::bounded_body_size())
                 .intercept(negotiation::ProtocolReadGate::new())
                 .mount(kynos::routes![
-                    routes::devices::list_devices,
                     routes::directory::fetch_device_directory,
                     routes::escrow::fetch_escrow,
                     routes::escrow::fetch_sealed_identity,
@@ -338,11 +347,8 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::quota::get_quota,
                     routes::moderation::moderation_record,
                     routes::upload::head_upload,
-                    routes::sessions::list_upload_sessions,
                     routes::receipts::get_upload_receipt,
-                    routes::sync::sync_feed,
                     routes::blob::get_blob,
-                    routes::assets::get_asset_receipts,
                     routes::drop::list_inbox,
                 ])
                 // The reads past the tuple ceiling of the mount above: the recovery surface's
@@ -350,6 +356,21 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .mount(kynos::routes![
                     routes::escrow::list_album_keys,
                     routes::activity::list_activity,
+                ]),
+        )
+        // The gated reads whose answers are compressed: the lists and the feed on the allowlist,
+        // and nothing else. Moving an operation in here is a decision about what its compressed
+        // length reveals. See [`compression`].
+        .group(
+            Group::<App>::new("/")
+                .intercept(limits::bounded_body_size())
+                .intercept(negotiation::ProtocolReadGate::new())
+                .intercept(compression::lists())
+                .mount(kynos::routes![
+                    routes::devices::list_devices,
+                    routes::sessions::list_upload_sessions,
+                    routes::sync::sync_feed,
+                    routes::assets::get_asset_receipts,
                 ]),
         )
         // **The fifteen operations the design exempts from the gate**, in a group of their

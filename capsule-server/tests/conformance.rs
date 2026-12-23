@@ -381,6 +381,23 @@ async fn walk_every_declared_response() {
             .assert_status(StatusCode::TOO_EARLY);
     }
 
+    // 406 is declared on every operation whose answer is compressed, for a request that takes no
+    // coding the server has and refuses the answer as it is.
+    for (method, template, operation) in operations(&document) {
+        if operation.pointer("/responses/406").is_none() {
+            continue;
+        }
+        let verb = kynos::http::Method::from_bytes(method.as_bytes()).expect("a method");
+        let refused = client
+            .method(verb, &concrete(&template))
+            .header("accept-encoding", "*;q=0")
+            .send()
+            .await;
+        refused.assert_status(StatusCode::NOT_ACCEPTABLE);
+        let body: serde_json::Value = refused.json();
+        assert_eq!(body["code"], "error.request.not_acceptable", "{body}");
+    }
+
     // A valid handshake and no credential: the bearer scheme's 401, carrying the window like
     // every other refusal — the gate admitted the request and authentication refused it, in
     // that order.

@@ -743,6 +743,7 @@ impl SyncConsumer {
         album_id: Option<&str>,
     ) -> Result<SyncPage, SyncError> {
         let mut engine: RetryEngine = RetryClass::Interactive.engine();
+        let mut page_size = page_size;
         let response = loop {
             match self
                 .call(cursor, page_size, album_id, self.signature()?)
@@ -760,6 +761,17 @@ impl SyncConsumer {
                     }
                     SyncAuth::Static | SyncAuth::Signed { .. } => return Err(map_error(error)),
                 },
+                // A page of large manifests may pass the cap on an answer. Asked for again as it was,
+                // it would be cut again and the feed would never move, so fewer entries are.
+                Err(rest::Error::Protocol(error))
+                    if page_size > 1 && crate::net::ceiling::is_over(&error) =>
+                {
+                    page_size /= 2;
+                    tracing::info!(
+                        page_size,
+                        "a feed page passed the cap; asking for a shorter one"
+                    );
+                }
                 Err(error) if is_transient(&error) => match engine.next_backoff(None) {
                     RetryDecision::GiveUp => {
                         tracing::info!("the feed is unavailable; retry budget spent");
@@ -907,7 +919,12 @@ fn is_unauthenticated(error: &rest::Error<rest::SyncFeedError>) -> bool {
 /// a `403` (wrong credential kind) is not — retrying either changes nothing.
 fn is_transient(error: &rest::Error<rest::SyncFeedError>) -> bool {
     match error {
-        rest::Error::Transport(_) | rest::Error::Timeout(_) | rest::Error::Protocol(_) => true,
+        rest::Error::Transport(_)
+        | rest::Error::Timeout(_)
+        // A connection that gave out partway through the page.
+        | rest::Error::InterruptedBody(_) => true,
+        // An answer that is not HTTP is retried; one that is too long would be cut again.
+        rest::Error::Protocol(error) => !crate::net::ceiling::is_over(error),
         rest::Error::Api(response) => {
             matches!(response.inner(), rest::SyncFeedError::Status503(_))
         }
@@ -939,6 +956,8 @@ fn map_error(error: rest::Error<rest::SyncFeedError>) -> SyncError {
                 rest::SyncFeedError::Status400(problem)
                 | rest::SyncFeedError::Status401(problem)
                 | rest::SyncFeedError::Status403(problem)
+                // Answered only to a client that refuses every coding and the plain answer too.
+                | rest::SyncFeedError::Status406(problem)
                 | rest::SyncFeedError::Status429(problem)
                 | rest::SyncFeedError::Status503(problem) => (
                     Some(problem.code.clone()),

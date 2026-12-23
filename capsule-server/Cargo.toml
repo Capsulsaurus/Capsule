@@ -32,8 +32,9 @@ doctest = false
 test-egress = []
 
 [dependencies]
-# The framework. Pinned once in the root manifest, where its rationale sits.
-kynos = { workspace = true }
+# The framework. Pinned once in the root manifest, where its rationale sits. `compression` is its
+# response coder, mounted on the operations `compression.rs` lists and on no other.
+kynos = { workspace = true, features = ["compression"] }
 # The shared, key-free validation invariants. The envelope gate does not
 # reimplement invariants 1-8 and 15: `capsule_core::validation` owns them, the client's own
 # `verify_asset` mirrors them, and a second implementation here would be a second answer to a

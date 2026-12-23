@@ -708,9 +708,21 @@ where
     if len > MAX_FRAME {
         return Err(PeeringError::Codec("hello frame too large".into()));
     }
-    let mut buf = vec![0u8; len];
-    r.read_exact(&mut buf).await.map_err(io_err)?;
-    Ok(buf)
+    read_declared(r, len).await.map_err(io_err)
+}
+
+/// The `len` bytes a peer said follow. The buffer grows with what arrives, so a peer that states
+/// a length and sends nothing has had nothing allocated for it.
+async fn read_declared<R>(r: &mut R, len: usize) -> std::io::Result<Vec<u8>>
+where
+    R: AsyncReadExt + Unpin,
+{
+    let mut held = Vec::new();
+    r.take(len as u64).read_to_end(&mut held).await?;
+    if held.len() < len {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(held)
 }
 
 fn encode(hello: &PeerHello) -> Result<Vec<u8>, PeeringError> {
@@ -931,7 +943,7 @@ impl PeerChannel {
                 "an offer of {pages} pages exceeds the {MAX_OFFER_PAGES}-page ceiling"
             )));
         }
-        let mut decoded = Vec::with_capacity(pages);
+        let mut decoded = Vec::new();
         for _ in 0..pages {
             let page = self.recv_data(MAX_OFFER_PAGE_BYTES).await?;
             decoded.push(decode_offer_page(&page)?);
@@ -1085,9 +1097,7 @@ impl PeerChannel {
                     "a {len}-byte frame exceeds the {max}-byte ceiling"
                 )));
             }
-            let mut payload = vec![0u8; len];
-            stream.read_exact(&mut payload).await.map_err(io_err)?;
-            Ok(payload)
+            read_declared(stream, len).await.map_err(io_err)
         })
         .await
     }

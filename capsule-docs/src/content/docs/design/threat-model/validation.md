@@ -215,7 +215,7 @@ C13 (planned #1357). A blob that will not open is classified into exactly one st
 [](/design/cryptography/encryption/#reading-a-blob). It is never decrypted on a commitment mismatch, and a failed ranged
 read is never reported as sealed bad at source before a whole-blob address check.
 
-C14 (planned #1461). Every response body is capped after content decoding, per operation, before it is parsed. No
+C14. Every response body is capped after content decoding, per operation, before it is parsed. No
 allocation is sized from a length the server or a peer states.
 
 C15 (planned #1360). An `AlbumKeyDistribution` is accepted only if it equals the receiver's own export for that epoch,

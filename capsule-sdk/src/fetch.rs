@@ -929,9 +929,8 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         hash: &str,
         expected_len: u64,
     ) -> Result<(Vec<u8>, Vec<TransferSignal>), FetchError> {
-        // The length is the server's claim, so no more than one window is reserved on its word.
-        let mut buffer: Vec<u8> =
-            Vec::with_capacity(usize::try_from(expected_len.min(SINK_WINDOW)).unwrap_or(0));
+        // The length is the server's claim, so nothing is reserved on its word.
+        let mut buffer: Vec<u8> = Vec::new();
         let signals = self
             .run_into(source, hash, expected_len, self.sink_window(), &mut buffer)
             .await?;

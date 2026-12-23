@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use capsule_library::import::UploadTier;
 use tracing::instrument;
 
+pub(crate) mod ceiling;
 pub mod h3;
 pub mod negotiation;
 pub mod path;
@@ -1371,16 +1372,14 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
 
 /// The generated client's transport over `http`: [`crate::rest::ReqwestBackend`] in a default
 /// build, and under the `http3` feature the router (`h3::route::RoutedBackend`), which may carry
-/// a request over QUIC. Every request the SDK sends to a Capsule server leaves here.
+/// a request over QUIC. Every request the SDK sends to a Capsule server leaves here, and every
+/// answer passes its operation's cap ([`ceiling`]) on the way back.
 pub(crate) fn backend(http: reqwest::Client) -> Arc<dyn crate::rest::HttpBackend> {
     #[cfg(feature = "http3")]
-    {
-        Arc::new(h3::route::RoutedBackend::new(http))
-    }
+    let transport = h3::route::RoutedBackend::new(http);
     #[cfg(not(feature = "http3"))]
-    {
-        Arc::new(crate::rest::ReqwestBackend::new(http))
-    }
+    let transport = crate::rest::ReqwestBackend::new(http);
+    Arc::new(ceiling::Ceiling::over(Arc::new(transport)))
 }
 
 /// A copy of a request crossing the generated client's transport seam, to send again: method,

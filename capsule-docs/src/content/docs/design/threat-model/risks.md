@@ -304,15 +304,15 @@ R14 (planned #1379). An unreported path is treated as metered, and each shell fe
 
 **Medium.** A small compressed body inflates without bound, or a stated length sizes an allocation. The client runs out of memory mid-operation.
 
-**Why the checks miss it.** Nothing is compressed yet, so no test sends a bomb. **What would show it:** :rule[T4], with bombs and oversized lengths at every decoder.
+**Why the checks miss it.** Tests send well-formed bodies of ordinary size. **What would show it:** :rule[T4], with bombs and oversized lengths at every decoder.
 
 :::rules[Mitigation]{complete}
 
-R15 (planned #1461). Every decoded body is capped per operation before it is parsed.
+R15. Every decoded body is capped per operation before it is parsed.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/networking/#compression).
+**Status.** Partly: a bomb is cut (`capsule-sdk/src/net/ceiling/tests.rs::a_small_body_that_decodes_past_the_cap_is_cut`), and nothing fuzzes the decoders with stated lengths. **Owner:** [](/design/networking/#compression).
 
 ### Search index corruption
 

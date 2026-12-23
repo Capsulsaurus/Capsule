@@ -18,6 +18,7 @@ use crate::upload::{StaticToken, UploadClient, UploadTransport};
 pub(crate) struct MockRequest {
     pub(crate) method: String,
     pub(crate) path: String,
+    pub(crate) query: String,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
 }
@@ -78,6 +79,11 @@ impl MockResponse {
     }
     pub(crate) fn header(mut self, k: &str, v: impl Into<String>) -> Self {
         self.headers.push((k.to_string(), v.into()));
+        self
+    }
+    /// `bytes` as they are, for a body that is not text.
+    pub(crate) fn raw_body(mut self, bytes: Vec<u8>) -> Self {
+        self.body = bytes;
         self
     }
     pub(crate) fn json_body(mut self, body: impl Into<String>) -> Self {
@@ -204,7 +210,8 @@ where
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let raw_path = parts.next().unwrap_or_default();
-    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+    let (path, query) = raw_path.split_once('?').unwrap_or((raw_path, ""));
+    let (path, query) = (path.to_string(), query.to_string());
 
     let mut headers = Vec::new();
     let mut content_length = 0usize;
@@ -233,6 +240,7 @@ where
     let req = MockRequest {
         method,
         path,
+        query,
         headers,
         body,
     };

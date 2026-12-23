@@ -25,7 +25,6 @@ The path may be hostile. It can drop, delay, throttle, reset, replay and observe
 
 Three limits apply today:
 
-- **No response is bounded after decoding**, so a hostile server can exhaust a client's memory ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
 - The web client writes its own calls beside the generated client ([#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
 - TLS to the server ends at the operator's proxy. Its version and key exchange are the operator's configuration, which Capsule documents and cannot enforce.
 
@@ -77,7 +76,7 @@ H5. Parallel bulk transfers use several connections where the platform allows it
 
 H6 (planned #1458). Each origin has an interactive and a bulk connection pool, so a queue of chunks never holds the connection that a login or a visible thumbnail waits for.
 
-H7 (planned #1461). Every response body is capped after content decoding, per operation, before a byte is parsed. A body past the cap is malformed and is not retried as it is.
+H7. Every response body is capped after content decoding, per operation, before a byte is parsed. A body past the cap is malformed and is not retried as it is: a feed page is asked for again with fewer entries. A streamed blob is held to the length its signed record lists instead.
 
 :::
 
@@ -103,17 +102,17 @@ Q5. Flow-control windows cover the target bandwidth times the round trip, within
 
 ## Compression
 
-Compression saves bytes on lists and feeds. It also leaks: when a response holds a secret next to text an attacker chose, its compressed length reveals the secret, which is the BREACH attack. The server therefore decides per operation, and silence means no. The trade is recorded in :adr[0019]. Nothing is compressed today.
+Compression saves bytes on lists and feeds. It also leaks: when a response holds a secret next to text an attacker chose, its compressed length reveals the secret, which is the BREACH attack. The server therefore decides per operation, and silence means no. The trade is recorded in :adr[0019].
 
-:::rules[Content coding]{complete planned="#1461"}
+:::rules[Content coding]{complete}
 
-C1. The server compresses only operations on an explicit list, each a list or feed in JSON or CBOR, above a size threshold. An operation that is not on it is sent unencoded.
+C1. The server compresses only operations on an explicit list, each a list or feed in JSON or CBOR, above a size threshold: the sync feed, a pulled album's assets, an asset's receipts, the upload sessions, and the sessions and devices. An operation that is not on it is sent unencoded.
 
 C2. An octet-stream response is never compressed. Sealed bytes do not compress, and range offsets name unencoded bytes.
 
 C3. An operation whose response carries a token, a code, a capability, a TOTP secret or wrapped key material is never on the list. That excludes sign-in, TOTP, provider sign-in, enrollment, escrow, capability minting and refresh, and share and drop provisioning.
 
-C4. SDK clients send `Accept-Encoding: zstd, gzip`, and the server prefers zstd. A browser negotiates its own. No client compresses a request body. Every covered response carries `Vary: Accept-Encoding`.
+C4. SDK clients send `Accept-Encoding` naming zstd and gzip, and `identity` with a range. The server prefers zstd. A browser negotiates its own. No client compresses a request body. Every covered response carries `Vary: Accept-Encoding`.
 
 C5. A proxy in front of Capsule adds, removes and changes no content coding ([](/guides/self-hosting/)). The cap of :rule[H7] applies to the decoded length, so a response is never a decompression bomb.
 
@@ -151,7 +150,7 @@ A response the generated client cannot decode is a typed error, and an unknown s
 
 `client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers :rule[G4]. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. TLS: `trust/tests.rs::a_client_and_a_server_agree_on_the_hybrid_group` and `net/tests.rs::building_an_sdk_client_installs_the_post_quantum_provider` cover :rule[T4], `trust/tests.rs::a_private_ca_vouches_for_its_own_server_alone`, `transport/tests.rs::a_private_ca_is_trusted_over_quic_for_its_own_server` and `remote/tests.rs::a_private_ca_vouches_for_its_own_peer_alone` cover :rule[T5], and `trust/tests.rs::a_redirect_is_followed_only_within_its_origin` covers :rule[T6]. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
 
-`client/wire/tests.rs::only_the_transport_names_the_http_library` holds the SDK to :rule[G1] and :rule[G3]. Nothing tests compression, the decoded cap or `425`.
+`client/wire/tests.rs::only_the_transport_names_the_http_library` holds the SDK to :rule[G1] and :rule[G3]. `compression.rs::only_the_listed_operations_are_compressed` and `compression.rs::the_feed_is_encoded_and_a_blob_and_an_unlisted_list_are_not` cover :rule[C1] to :rule[C4], and `ceiling/tests.rs::a_small_body_that_decodes_past_the_cap_is_cut` and `ceiling/tests.rs::a_feed_page_past_the_cap_is_asked_for_shorter` cover :rule[H7]. `conformance.rs::every_declared_response_is_exercised` sends every write that answers `425` as early data. Nothing checks a deployment's proxy against :rule[C5].
 
 ## Gaps
 

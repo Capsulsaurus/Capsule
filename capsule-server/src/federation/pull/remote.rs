@@ -474,6 +474,7 @@ impl PeerClient {
                     E::Status400(problem) => (400, Some(problem.code.clone())),
                     E::Status401(problem) => (401, Some(problem.code.clone())),
                     E::Status403(problem) => (403, Some(problem.code.clone())),
+                    E::Status406(problem) => (406, Some(problem.code.clone())),
                     E::Status409(problem) => (409, Some(problem.code.clone())),
                     E::Status413(problem) => (413, Some(problem.code.clone())),
                     E::Status429(problem) => (429, Some(problem.code.clone())),

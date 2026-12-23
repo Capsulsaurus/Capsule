@@ -61,7 +61,7 @@ T1. Retry, stall and marking follow [](/design/networking-adverse/), and the pla
 
 T2. In a native app, no upload or download starts on a connection that was dialled on an earlier path: the app reports each path change, and a new path generation builds a new client. Those in flight keep theirs until they end. The command line reports no path and keeps one client.
 
-T3 (planned #1461). Response bodies are bounded after decoding.
+T3. Response bodies are bounded after decoding ([](/design/networking/#http-transport)).
 
 :::
 
@@ -81,4 +81,4 @@ E3. An event holds offsets, sizes, counts, waits, content addresses, and asset a
 
 ## Gaps
 
-[#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1461](https://github.com/Capsulsaurus/Capsule/issues/1461) and [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), the transfer scheduler.
+[#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), the transfer scheduler.
