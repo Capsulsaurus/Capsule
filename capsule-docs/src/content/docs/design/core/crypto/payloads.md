@@ -33,10 +33,10 @@ The list is closed. Formulas and labels are [](/design/cryptography/encryption/#
 | Derivative                           | STREAM       | AMK, under the original's label                                             | Source asset id | Its manifest, through the address                                      |
 | Guest drop                           | STREAM       | The guest's random key                                                      | None            | Nothing, until adopted                                                 |
 | Adopted drop                         | STREAM       | The same key, wrapped ([](/design/core/crypto/envelopes/#inventory), row 1) | None            | The adopter's manifest                                                 |
-| Sidecar                              | Single-shot  | AMK                                                                         | Asset id        | User IK inside, manifest outside                                       |
-| Album document                       | Single-shot  | AMK                                                                         | Album id        | User IK                                                                |
-| Stack document                       | Single-shot  | AMK                                                                         | Stack id        | User IK                                                                |
-| Group assertion                      | Single-shot  | AMK                                                                         | Album id        | User IK, for that album                                                |
+| Sidecar                              | Single-shot  | AMK                                                                         | Asset id        | DSK inside, manifest outside                                           |
+| Album document                       | Single-shot  | AMK                                                                         | Album id        | DSK                                                                    |
+| Stack document                       | Single-shot  | AMK                                                                         | Stack id        | DSK                                                                    |
+| Group assertion                      | Single-shot  | AMK                                                                         | Album id        | DSK, for that album                                                    |
 | Share record                         | Single-shot  | Link secret, `share-metadata/v1`                                            | Opaque id       | Nothing ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)) |
 | Library-settings operation (planned) | Single-shot  | A master-key subkey ([](/design/metadata/#the-library-settings-document))   | Document id     | Device                                                                 |
 
@@ -159,4 +159,4 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 - [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693): the signed root of chunk hashes.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
-- [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): unsigned share records, stale documents, unresolved authors.
+- [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364): unsigned share records.

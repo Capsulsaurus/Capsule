@@ -1,0 +1,309 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::metadata::crdt::Stamp;
+use capsule_core::sidecar::RegionShape;
+use capsule_core::sidecar::sidecar_v1::CullFlag;
+use uuid::Uuid;
+
+use super::super::sync_apply::tests::{
+    Pair, Wire, adopted_pair, entry, head_wire, history_of, live_wire,
+};
+use super::*;
+
+/// What the server and the two devices do about `wire`, a record `a` had accepted: `b` pulls it.
+fn pull(pair: &mut Pair, wire: &Wire, head: Option<Hash32>) -> Option<Adoption> {
+    let (outcome, adoption) = pair
+        .b
+        .adopt_remote_head(entry(pair.album, wire, head).head())
+        .unwrap();
+    assert!(outcome.facts().is_some(), "{outcome:?}");
+    adoption
+}
+
+fn head(ws: &Workspace, asset: Uuid) -> Option<Hash32> {
+    ws.asset(&asset).unwrap().chain.head()
+}
+
+fn caption(ws: &Workspace, asset: Uuid) -> Option<String> {
+    ws.asset(&asset).unwrap().sidecar.caption.get().cloned()
+}
+
+/// `a` takes the records `b` signed on top of its own, as it would from the feed.
+fn a_takes_bs_records(pair: &mut Pair) {
+    let known = pair.a.asset(&pair.asset).unwrap().chain.records().len();
+    let records = pair.b.asset(&pair.asset).unwrap().chain.records().to_vec();
+    assert_eq!(
+        records[known - 1].record_hash(),
+        head(&pair.a, pair.asset).unwrap(),
+        "b builds on what a had accepted"
+    );
+    let wire = live_wire(&pair.b, pair.asset);
+    let history = history_of(&pair.b, pair.asset);
+    let prior = records.last().unwrap().prior_provenance_hash;
+    let (_, adoption) = pair
+        .a
+        .adopt_remote_history(
+            entry(pair.album, &wire, prior).head(),
+            &history,
+            Path::new("/nonexistent"),
+        )
+        .unwrap();
+    assert!(adoption.is_some_and(Adoption::holds), "{adoption:?}");
+}
+
+/// Two devices edit one photo apart. The one the server took second makes its edits again on the
+/// other's, and both hold the same photo with nothing lost.
+#[test]
+fn two_devices_edit_apart_and_converge() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    let shared = head(&pair.b, asset);
+
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let from_a = head_wire(&pair.a, asset);
+    pair.a.tag_add(&asset, "a-only").unwrap();
+
+    pair.b.tag_add(&asset, "b-only").unwrap();
+    pair.b.set_caption(&asset, "Pond").unwrap();
+    pair.b.set_cull(&asset, CullFlag::Pick).unwrap();
+    let region = pair
+        .b
+        .add_region(
+            &asset,
+            RegionShape::Circle {
+                cx: 0.5,
+                cy: 0.5,
+                r: 0.1,
+            },
+        )
+        .unwrap();
+
+    // Only a's caption was accepted when b pulls.
+    assert_eq!(pull(&mut pair, &from_a, shared), Some(Adoption::Rebased));
+    let held = pair.b.asset(&asset).unwrap();
+    assert_eq!(
+        held.chain.records().len(),
+        3,
+        "create, a's edit, b's edits in one"
+    );
+    assert!(held.sidecar.deepest_write() <= 3);
+    assert_eq!(held.sidecar.caption.superseded[0].value, "Lake");
+    assert_eq!(caption(&pair.b, asset).as_deref(), Some("Pond"));
+    assert_eq!(pair.b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+
+    // Then a pulls b's, while holding a tag the server had not taken.
+    let wire = live_wire(&pair.b, asset);
+    let prior = pair.b.asset(&asset).unwrap().chain.records()[2].prior_provenance_hash;
+    let (_, adoption) = pair
+        .a
+        .adopt_remote_head(entry(pair.album, &wire, prior).head())
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Rebased));
+
+    // And b takes a's new record, which has everything.
+    let wire = live_wire(&pair.a, asset);
+    let prior = head(&pair.b, asset);
+    assert_eq!(pull(&mut pair, &wire, prior), Some(Adoption::Advanced));
+    assert_eq!(head(&pair.a, asset), head(&pair.b, asset));
+    for ws in [&pair.a, &pair.b] {
+        assert_eq!(caption(ws, asset).as_deref(), Some("Pond"));
+        assert_eq!(ws.cull_flag(&asset), CullFlag::Pick);
+        assert_eq!(ws.regions(&asset)[0].0, region);
+        assert_eq!(
+            ws.asset(&asset).unwrap().sidecar.tags_user.value(),
+            BTreeSet::from(["harbour", "a-only", "b-only"].map(String::from))
+        );
+        assert_eq!(ws.verify(&asset).unwrap(), VerifyOutcome::Accept);
+    }
+}
+
+/// A clock years ahead does not decide: the device that syncs second wins, and the edit that
+/// follows wins over both.
+#[test]
+fn a_fast_clock_wins_nothing() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    let shared = head(&pair.b, asset);
+    let device = pair.a.account.device.device_id;
+    pair.a
+        .append_lifecycle(&asset, Action::MetadataUpdate, None, |s, _| {
+            s.caption.set(
+                "from 2099".into(),
+                Stamp::new(2, "2099-01-01T00:00:00Z", device),
+            );
+        })
+        .unwrap();
+    let from_a = head_wire(&pair.a, asset);
+    pair.b.set_caption(&asset, "now").unwrap();
+    assert_eq!(pull(&mut pair, &from_a, shared), Some(Adoption::Rebased));
+    assert_eq!(caption(&pair.b, asset).as_deref(), Some("now"));
+}
+
+/// The rebased state is the one on disk: a reopened library holds it and goes on from it.
+#[test]
+fn a_rebased_asset_survives_a_reopen() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    let shared = head(&pair.b, asset);
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let from_a = head_wire(&pair.a, asset);
+    pair.b.set_cull(&asset, CullFlag::Reject).unwrap();
+    assert_eq!(pull(&mut pair, &from_a, shared), Some(Adoption::Rebased));
+    let expected = head(&pair.b, asset);
+
+    let root = pair.b.root().to_path_buf();
+    let Pair { b, _libs, .. } = pair;
+    drop(b);
+    let mut b = Workspace::open(&root, b"device b", crate::lifecycle::FAST_PARAMS).unwrap();
+    assert_eq!(head(&b, asset), expected);
+    assert_eq!(caption(&b, asset).as_deref(), Some("Lake"));
+    assert_eq!(b.cull_flag(&asset), CullFlag::Reject);
+    b.set_caption(&asset, "again").unwrap();
+    assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+}
+
+/// An edit the accepted record already has needs no record of its own.
+#[test]
+fn nothing_to_make_again_signs_nothing() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    let shared = head(&pair.b, asset);
+    pair.a.soft_delete(&asset, 30).unwrap();
+    pair.b.soft_delete(&asset, 7).unwrap();
+    let mut from_a = head_wire(&pair.a, asset);
+    // The feed serves the live metadata blob beside a record that binds none.
+    from_a.metadata_blob = live_wire(&pair.a, asset).metadata_blob;
+    assert_eq!(pull(&mut pair, &from_a, shared), Some(Adoption::Rebased));
+    assert_eq!(head(&pair.a, asset), head(&pair.b, asset));
+    assert!(pair.b.is_trashed(&asset));
+}
+
+/// A delete made apart from an edit is signed again on the edit, and keeps its retention.
+#[test]
+fn a_delete_is_made_again_on_the_other_devices_edit() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    let shared = head(&pair.b, asset);
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let from_a = head_wire(&pair.a, asset);
+    pair.b.soft_delete(&asset, 7).unwrap();
+    let until = pair.b.trash_entry(&asset).unwrap().retention_until;
+    assert_eq!(pull(&mut pair, &from_a, shared), Some(Adoption::Rebased));
+    assert!(pair.b.is_trashed(&asset));
+    assert_eq!(pair.b.trash_entry(&asset).unwrap().retention_until, until);
+    assert_eq!(caption(&pair.b, asset).as_deref(), Some("Lake"));
+    a_takes_bs_records(&mut pair);
+    assert!(pair.a.is_trashed(&asset));
+}
+
+/// Several records behind, with an edit of its own: the fetched history fills the gap.
+#[test]
+fn a_device_several_records_behind_catches_up_from_the_history() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    pair.b.set_caption(&asset, "Pond").unwrap();
+    for tag in ["one", "two", "three"] {
+        pair.a.tag_add(&asset, tag).unwrap();
+    }
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let wire = live_wire(&pair.a, asset);
+    let mut history = history_of(&pair.a, asset);
+    let prior = pair.a.asset(&asset).unwrap().chain.records()[4].prior_provenance_hash;
+    // Without the history the entry cannot be placed, and nothing changes.
+    let before = head(&pair.b, asset);
+    assert_eq!(pull(&mut pair, &wire, prior), Some(Adoption::Diverged));
+    assert_eq!(head(&pair.b, asset), before);
+
+    // A history with a record missing does not fill it either.
+    let whole = history.clone();
+    history.remove(2);
+    let none = Path::new("/nonexistent");
+    let album = pair.album;
+    let (outcome, adoption) = pair
+        .b
+        .adopt_remote_history(entry(album, &wire, prior).head(), &history, none)
+        .unwrap();
+    assert!(outcome.facts().is_none() && adoption.is_none());
+    assert_eq!(head(&pair.b, asset), before);
+
+    let (_, adoption) = pair
+        .b
+        .adopt_remote_history(entry(album, &wire, prior).head(), &whole, none)
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Rebased));
+    assert_eq!(caption(&pair.b, asset).as_deref(), Some("Pond"));
+    a_takes_bs_records(&mut pair);
+    assert_eq!(head(&pair.a, asset), head(&pair.b, asset));
+}
+
+/// `ws` signs an edit of `asset` whose caption claims the depth `by` past the record's own.
+fn sign_a_deeper_write(ws: &mut Workspace, asset: Uuid, by: u64) {
+    let device = ws.account.device.device_id;
+    let depth = ws.asset(&asset).unwrap().chain.records().len() as u64 + 1 + by;
+    ws.append_lifecycle(&asset, Action::MetadataUpdate, None, |s, _| {
+        s.caption.set(
+            "forever".into(),
+            Stamp::new(depth, "2026-01-01T00:00:00Z", device),
+        );
+    })
+    .unwrap();
+}
+
+/// A held asset several records behind is caught up from the history, where the depth of the
+/// accepted write is known only once the records are placed. One deeper than its record is not
+/// built on; one exactly as deep is.
+#[test]
+fn a_write_deeper_than_its_record_is_not_rebased_onto() {
+    for (by, expected) in [(1, Adoption::Diverged), (0, Adoption::Rebased)] {
+        let (mut pair, _) = adopted_pair();
+        let (asset, album) = (pair.asset, pair.album);
+        pair.b.tag_add(&asset, "b-only").unwrap();
+        let before = head(&pair.b, asset);
+        pair.a.tag_add(&asset, "a-only").unwrap();
+        sign_a_deeper_write(&mut pair.a, asset, by);
+
+        let wire = live_wire(&pair.a, asset);
+        let history = history_of(&pair.a, asset);
+        let prior = pair.a.asset(&asset).unwrap().chain.records()[2].prior_provenance_hash;
+        let (_, adoption) = pair
+            .b
+            .adopt_remote_history(
+                entry(album, &wire, prior).head(),
+                &history,
+                Path::new("/nonexistent"),
+            )
+            .unwrap();
+        assert_eq!(adoption, Some(expected), "{by} past its record");
+        if by > 0 {
+            assert_eq!(head(&pair.b, asset), before);
+            assert_eq!(caption(&pair.b, asset), None);
+        }
+    }
+}
+
+/// A write deeper than its record would win over every later one. The record that carries it is
+/// quarantined where it follows a record held here; the other paths have a test each.
+#[test]
+fn a_write_deeper_than_its_record_is_quarantined() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    let shared = head(&pair.b, asset);
+    sign_a_deeper_write(&mut pair.a, asset, 1);
+    let forged = head_wire(&pair.a, asset);
+    let (outcome, adoption) = pair
+        .b
+        .adopt_remote_head(entry(pair.album, &forged, shared).head())
+        .unwrap();
+    assert!(
+        matches!(
+            &outcome,
+            SyncApplyOutcome::Quarantined(super::super::QuarantineReason::MalformedSidecar(_))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(adoption, None);
+    assert_eq!(head(&pair.b, asset), shared);
+    assert_eq!(caption(&pair.b, asset), None);
+}

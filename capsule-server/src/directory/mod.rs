@@ -4,8 +4,9 @@
 //! durable store (#446); both pass the one suite in [`conformance`].
 //!
 //! A user publishes a master-signed
-//! [`DeviceDirectory`](capsule_core::crypto::keys::DeviceDirectory) as opaque canonical CBOR; any
-//! authenticated caller fetches it to pin and to verify manifests against. Nothing downstream
+//! [`DeviceDirectory`](capsule_core::crypto::keys::DeviceDirectory) as opaque canonical CBOR; the
+//! accounts it shares an album with fetch it to pin and to verify manifests against
+//! ([`crate::routes::directory`] says who may). Nothing downstream
 //! of this works without it: a sync consumer cannot check who signed a manifest, and
 //! revoke-all has no identity to anchor against.
 //!

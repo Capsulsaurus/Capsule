@@ -3,10 +3,11 @@
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{open_document, seal_document};
-use capsule_core::crypto::keys::{Amk, DocKind, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, DocKind};
 use capsule_core::federation::{
     AggregateAsset, AlbumGroupAssertion, AlbumGroupInvite, Constituent, MemberHint, mint_group_id,
 };
+use capsule_core::sidecar::Merged;
 use uuid::Uuid;
 
 use super::{LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339};
@@ -39,6 +40,7 @@ impl Workspace {
         let group_id = mint_group_id(crate::ambient::system_ids());
         let mut assertion = AlbumGroupAssertion::new(
             group_id,
+            self.account.user_id,
             group_name,
             now_rfc3339(),
             self.account.device.device_id,
@@ -48,11 +50,12 @@ impl Workspace {
                 unknown: Default::default(),
             }],
         );
-        assertion.sign(&album_id, &self.account.user_ik);
-        self.group_assertions.insert(album_id, assertion);
+        assertion.sign(&album_id, self.author(), self.device_signer.as_ref())?;
+        self.hold_assertion(album_id, assertion);
         tracing::info!(%group_id, "album-group: created");
         Ok(AlbumGroupInvite {
             group_id,
+            creator: self.account.user_id,
             group_name: group_name.to_string(),
             siblings: vec![MemberHint {
                 album_id,
@@ -81,54 +84,90 @@ impl Workspace {
             now_rfc3339(),
             self.account.device.device_id,
         );
-        assertion.sign(&album_id, &self.account.user_ik);
-        self.group_assertions.insert(album_id, assertion);
+        assertion.sign(&album_id, self.author(), self.device_signer.as_ref())?;
+        self.hold_assertion(album_id, assertion);
         tracing::info!("album-group: joined");
         Ok(())
     }
 
-    /// LWW-rename the group on this workspace's own `album_id` constituent (a fresh stamped write),
-    /// re-signing the assertion. Concurrent renames on sibling constituents converge by LWW.
+    /// Rename the group, in a new version of the assertion of the creator's own `album_id`.
+    /// Concurrent renames on two of the creator's devices converge by the register order.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] when `album_id` asserts no group, and
+    /// [`LifecycleError::NotGroupCreator`] on an account that did not create the group: the name
+    /// it is shown under is its creator's.
     pub fn rename_album_group(&mut self, album_id: Uuid, new_name: &str) -> Result<()> {
-        let device = self.account.device.device_id;
+        let author = self.author();
         let ts = now_rfc3339();
-        let assertion = self.group_assertions.get_mut(&album_id).ok_or_else(|| {
-            LifecycleError::NotFound(format!("group assertion for album {album_id}"))
-        })?;
-        assertion.rename(new_name, ts, device);
-        let assertion = self
+        let mut assertion = self
             .group_assertions
-            .get_mut(&album_id)
-            .expect("assertion present above");
-        assertion.sign(&album_id, &self.account.user_ik);
+            .get(&album_id)
+            .cloned()
+            .ok_or_else(|| {
+                LifecycleError::NotFound(format!("group assertion for album {album_id}"))
+            })?;
+        if assertion.creator != author.user_id {
+            tracing::warn!(%album_id, creator = %assertion.creator, "album-group: rename refused; another account created the group");
+            return Err(LifecycleError::NotGroupCreator(assertion.group_id));
+        }
+        assertion.rename(new_name, ts, author.device_id)?;
+        assertion.sign(&album_id, author, self.device_signer.as_ref())?;
+        tracing::info!(%album_id, version = assertion.version, "album-group: renamed");
+        self.hold_assertion(album_id, assertion);
         Ok(())
     }
 
     /// Fold a peer constituent's assertion (read from the feed for `their_album_id`) into the
-    /// reconciled local view: LWW-converges the group name and unions the advisory hints. If the
+    /// reconciled local view: the newer version of the two, or a new one that holds what each had
+    /// and the other did not, which this device signs when the album is its account's. If the
     /// local user already holds a reconciled assertion for that album it merges in place; otherwise
     /// the peer assertion is adopted verbatim. A peer assertion for a *different* group than an
-    /// existing local one is refused (no cross-talk). Returns whether it was applied.
+    /// existing local one is refused (no cross-talk), and so is a version this device verified
+    /// before and has since replaced or removed. Returns whether it was applied.
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::UnverifiedDocument`] when `remote` does not verify under `author`, the
-    /// identity key of the album's writer. Nothing is merged.
+    /// [`LifecycleError::UnverifiedDocument`] when `remote` does not verify under a device of
+    /// `author`, the account whose album it is, and [`LifecycleError::UnknownAuthor`] when this
+    /// device does not hold that account's devices ([`trust_author`](Self::trust_author)).
+    /// Nothing is merged.
     pub fn merge_album_group_assertion(
         &mut self,
         their_album_id: Uuid,
         remote: &AlbumGroupAssertion,
-        author: &HybridVerifyingKey,
+        author: &Uuid,
     ) -> Result<bool> {
-        require_signed(&their_album_id, remote, author)?;
-        Ok(
-            if let Some(local) = self.group_assertions.get_mut(&their_album_id) {
-                local.merge(remote)
-            } else {
-                self.group_assertions.insert(their_album_id, remote.clone());
-                true
-            },
-        )
+        self.require_signed(&their_album_id, remote, author)?;
+        let own = self.author();
+        let seen = self
+            .group_versions
+            .get(&their_album_id)
+            .cloned()
+            .unwrap_or_default();
+        let Some(mut local) = self.group_assertions.get(&their_album_id).cloned() else {
+            // Left, and handed over again: an assertion that was removed does not come back.
+            if seen.contains(&remote.version_hash()) {
+                tracing::warn!(%their_album_id, "album-group: an assertion verified before the group was left was refused");
+                return Ok(false);
+            }
+            self.hold_assertion(their_album_id, remote.clone());
+            return Ok(true);
+        };
+        let Some(merged) = local.merge(remote, &seen) else {
+            return Ok(false);
+        };
+        if merged == Merged::Combined && *author == own.user_id {
+            local.sign(&their_album_id, own, self.device_signer.as_ref())?;
+        }
+        tracing::debug!(%their_album_id, version = local.version, ?merged, "album-group: assertion merged");
+        self.group_versions
+            .entry(their_album_id)
+            .or_default()
+            .insert(remote.version_hash());
+        self.hold_assertion(their_album_id, local);
+        Ok(merged != Merged::Stale)
     }
 
     /// Leave the group from this workspace's `album_id` constituent: **remove the assertion**, so
@@ -157,7 +196,8 @@ impl Workspace {
     /// server (and any non-member) learns nothing of the group: the plaintext `group_id`/name never
     /// appears in these bytes. This is the write half of the op path.
     ///
-    /// An assertion a merge changed carries no signature; this device signs what it emits.
+    /// An assertion this device signed under the account id it had before the server's names an
+    /// account that is gone, and is signed again as it is emitted.
     pub fn seal_album_group_op(&self, album_id: &Uuid) -> Result<Vec<u8>> {
         let assertion = self.group_assertions.get(album_id).ok_or_else(|| {
             LifecycleError::NotFound(format!("group assertion for album {album_id}"))
@@ -165,8 +205,8 @@ impl Workspace {
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
         let mut emitted = assertion.clone();
-        if emitted.signature.is_none() {
-            emitted.sign(album_id, &self.account.user_ik);
+        if emitted.signature.is_none() || self.is_former_self(emitted.author().as_ref()) {
+            emitted.sign(album_id, self.author(), self.device_signer.as_ref())?;
         }
         let plaintext =
             cbor::to_canonical_vec(&emitted).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
@@ -185,20 +225,20 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::Crypto`] when the album's AMK does not open `wire` as a group assertion,
-    /// and [`LifecycleError::UnverifiedDocument`] when what it opens to does not verify under
-    /// `author`, the identity key of the album's writer.
+    /// and what [`merge_album_group_assertion`](Self::merge_album_group_assertion) answers when
+    /// what it opens to is not signed by a device of `author`.
     pub fn open_album_group_op(
         &self,
         album_id: &Uuid,
         wire: &[u8],
-        author: &HybridVerifyingKey,
+        author: &Uuid,
     ) -> Result<AlbumGroupAssertion> {
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
         let plaintext = open_document(&amk, DocKind::GroupAssertion, album_id, wire)?;
         let assertion: AlbumGroupAssertion =
             cbor::from_slice(&plaintext).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        require_signed(album_id, &assertion, author)?;
+        self.require_signed(album_id, &assertion, author)?;
         Ok(assertion)
     }
 
@@ -224,6 +264,7 @@ impl Workspace {
             .collect();
         Constituent {
             album_id,
+            contributor: self.account.user_id,
             home_server: home_server.to_string(),
             is_member: true,
             assertion: self.group_assertions.get(&album_id).cloned(),
@@ -232,19 +273,29 @@ impl Workspace {
             assets,
         }
     }
-}
 
-/// Refuse an assertion that does not verify under `author`.
-fn require_signed(
-    album_id: &Uuid,
-    assertion: &AlbumGroupAssertion,
-    author: &HybridVerifyingKey,
-) -> Result<()> {
-    if assertion.verify(album_id, author) {
-        return Ok(());
+    /// Hold `assertion` as `album_id`'s, and remember its version as verified.
+    fn hold_assertion(&mut self, album_id: Uuid, assertion: AlbumGroupAssertion) {
+        self.group_versions
+            .entry(album_id)
+            .or_default()
+            .insert(assertion.version_hash());
+        self.group_assertions.insert(album_id, assertion);
     }
-    tracing::warn!(%album_id, "album-group: assertion does not verify; refused");
-    Err(LifecycleError::UnverifiedDocument(*album_id))
+
+    /// Refuse an assertion no device of the account `author` signed.
+    fn require_signed(
+        &self,
+        album_id: &Uuid,
+        assertion: &AlbumGroupAssertion,
+        author: &Uuid,
+    ) -> Result<()> {
+        if assertion.verify(album_id, &self.author_directory(author)?) {
+            return Ok(());
+        }
+        tracing::warn!(%album_id, %author, "album-group: assertion does not verify; refused");
+        Err(LifecycleError::UnverifiedDocument(*album_id))
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,7 @@
 //! [`ReferenceAuthority`]: capsule_core::crypto::authority::ReferenceAuthority
 
 mod album;
+mod authors;
 mod backup;
 mod commit;
 mod derivatives;
@@ -47,6 +48,7 @@ mod open;
 mod organize;
 mod places;
 mod provenance;
+mod rebase;
 mod reseal;
 mod sharing;
 mod superseded;
@@ -62,9 +64,9 @@ use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAuthority};
+use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use capsule_core::crypto::keys::{
-    Account, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
+    Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain};
@@ -75,13 +77,14 @@ use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
 use capsule_core::sidecar::sidecar_v1::{Gps, SidecarV1, StackMembership, StackRole};
-use capsule_core::sidecar::{DocError, LabelError, RegionError};
+use capsule_core::sidecar::{DocError, LabelError, RegionError, SeenVersions};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
 use zeroize::Zeroize;
 
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
+pub use self::authors::AuthorRefusal;
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
@@ -253,10 +256,26 @@ pub enum LifecycleError {
     /// A stack or album label document could not be decoded, sealed or opened.
     #[error(transparent)]
     Document(#[from] DocError),
-    /// A stack or album label document does not verify under this account's user IK. Nothing
-    /// is merged.
-    #[error("document {0} does not verify under this account's identity key")]
+    /// A signed document does not verify under the device it names, in the directory of the
+    /// account it was expected from. Nothing is merged.
+    #[error("document {0} does not verify under a device of the account it is expected from")]
     UnverifiedDocument(Uuid),
+    /// [`trust_author`](Workspace::trust_author) refused another account's identity key or
+    /// device directory. What this device held of that account is unchanged.
+    #[error("account {user_id} is not trusted: {reason}")]
+    UntrustedAuthor {
+        /// The account.
+        user_id: Uuid,
+        /// Why it was refused.
+        reason: AuthorRefusal,
+    },
+    /// Something is expected from an account whose devices this device has never seen
+    /// ([`trust_author`](Workspace::trust_author)).
+    #[error("this device does not know the devices of account {0}")]
+    UnknownAuthor(Uuid),
+    /// A rename of an aggregated album that another account created.
+    #[error("group {0} was created by another account, which names it")]
+    NotGroupCreator(Uuid),
     /// Joining the asset to the stack would split the stack across container albums: every
     /// member of a stack belongs to the same album.
     #[error("stack {stack_id} lives in album {stack_album}; asset is in album {asset_album}")]
@@ -526,10 +545,9 @@ pub struct Workspace {
     /// [`AlbumStore`](capsule_core::crypto::keys::AlbumStore) and restored on open — without
     /// it a reopened library could hold an AMK and still not verify a single manifest.
     authorities: HashMap<Uuid, Authority>,
-    /// The persisted authorities this build could not restore, by album, exactly as they were
-    /// read. They verify nothing here. They are kept so that the next write of the keystore
-    /// carries them on instead of erasing them.
-    refused_authorities: HashMap<Uuid, PersistedAuthority>,
+    /// What this build could not use of an album's persisted authority and signing seeds, by
+    /// album, kept so that the next write of the keystore carries it.
+    refused_capabilities: HashMap<Uuid, album::RefusedCapabilities>,
     assets: HashMap<Uuid, AssetState>,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via
@@ -542,6 +560,9 @@ pub struct Workspace {
     /// assertion that the federation feed re-delivers, so it is a cache of reconcilable state,
     /// not key material. Losing it on close costs one reconcile, not access.
     group_assertions: HashMap<Uuid, AlbumGroupAssertion>,
+    /// Every version of each album's group assertion this device signed or verified, kept past a
+    /// [`leave_album_group`](Self::leave_album_group), so an old one handed over again is refused.
+    group_versions: HashMap<Uuid, SeenVersions>,
     /// The open, locked library — its `library.sqlite` is the queryable index the crypto
     /// lifecycle writes through to. Held for the workspace's lifetime so the lock is retained.
     library: Library,
@@ -653,8 +674,7 @@ impl Workspace {
         self.account.user_id
     }
 
-    /// This account's user identity **public** key — the key an album-group assertion (and any
-    /// user-IK-signed artifact this workspace authors) verifies against.
+    /// This account's user identity **public** key — what its device directory verifies under.
     pub fn user_ik_public(&self) -> HybridVerifyingKey {
         self.account.user_ik.verifying_key()
     }
@@ -673,6 +693,38 @@ impl Workspace {
     /// leaves the signer; this lends the signing capability, not the key.
     pub fn device_signer(&self) -> &dyn Signer {
         self.device_signer.as_ref()
+    }
+
+    /// Who this workspace signs an everyday write as: this device, of this account.
+    pub(super) fn author(&self) -> Author {
+        Author {
+            user_id: self.account.user_id,
+            device_id: self.account.device.device_id,
+        }
+    }
+
+    /// Whether `author` is this device under another account id: what it signed before
+    /// [`bind_account_id`](Self::bind_account_id) gave the library the server's.
+    pub(super) fn is_former_self(&self, author: Option<&Author>) -> bool {
+        author.is_some_and(|author| {
+            author.device_id == self.account.device.device_id
+                && author.user_id != self.account.user_id
+        })
+    }
+
+    /// This device's directory entry under `author`'s account id, to verify what
+    /// [`is_former_self`](Self::is_former_self) says it signed.
+    pub(super) fn former_directory(&self, author: Option<&Author>) -> DeviceDirectory {
+        let mut directory = self.directory.clone();
+        let own = self.account.device.device_id;
+        directory
+            .core
+            .devices
+            .retain(|entry| entry.device_id == own);
+        if let Some(author) = author {
+            directory.core.user_id = author.user_id;
+        }
+        directory
     }
 
     /// This workspace's **signed device directory** — the user-IK-signed list of enrolled

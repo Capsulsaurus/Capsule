@@ -31,7 +31,9 @@ pub use albumstore::{
     ALBUM_STORE_FILE, AlbumStore, AlbumStoreError, AmkRow, EscrowCoverage, PersistedAlbum,
     PersistedAuthority,
 };
-pub use directory::{DekPublic, DeviceDirectory, DeviceEntry, DirectoryCore, DirectoryError};
+pub use directory::{
+    Author, DekPublic, DeviceDirectory, DeviceEntry, DirectoryCore, DirectoryError,
+};
 // The in-memory secure-element doubles, for `capsule-library`'s and the FFI's tests. Never in a
 // shipping build: `test-support` rides dev-dependencies only.
 #[cfg(any(test, feature = "test-support"))]

@@ -97,12 +97,12 @@ F2. Signs for an epoch whose write-tier key it lacks ([](/design/cryptography/wr
 
 F3. Overwrites or truncates a provenance chain ([](/design/cryptography/provenance/#chained-append-only-structure)).
 
-F4 (planned #1606). Removes an OR-set `add_id` it never observed ([](/design/metadata/#add-id-binding)).
+F4. Removes an OR-set `add_id` it never observed ([](/design/metadata/#add-id-binding)).
 
 F5 (planned #1503). Strips an unknown key, or a caption's `superseded` log, when it writes back
 ([](/design/metadata/#collaborative-metadata)).
 
-F6 (planned #1534). Orders a merge or authorizes a write by a self-asserted `ts` or `timestamp`
+F6. Orders a merge or authorizes a write by a self-asserted `ts` or `timestamp`
 ([](/design/metadata/#collaborative-metadata)).
 
 F7. Promotes an AI tag to a user tag except by a signed operation ([](/design/metadata/#tag-provenance-and-namespacing)).

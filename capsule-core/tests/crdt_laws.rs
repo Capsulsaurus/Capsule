@@ -15,9 +15,9 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use capsule_core::metadata::crdt::{AddId, Lww, OrSet};
+use capsule_core::metadata::crdt::{AddId, Lww, OrSet, Stamp};
 use capsule_core::sidecar::{
-    AlbumDocV1, Region, RegionShape, Regions, StackDocV1, merge_regions, write_region,
+    AlbumDocV1, Region, RegionShape, Regions, SeenVersions, StackDocV1, merge_regions, write_region,
 };
 use ciborium::value::Value;
 use proptest::prelude::*;
@@ -63,12 +63,16 @@ fn or_set() -> impl Strategy<Value = OrSet<String>> {
     })
 }
 
-/// A name register after a few writes; the value is a function of its stamp.
+/// A name register after some writes. Two of them may share a depth and a device, and one may
+/// carry two times; some logs are longer than the cap.
 fn name_register() -> impl Strategy<Value = Lww<String>> {
-    proptest::collection::vec((0u8..6, 0u8..3), 0..4).prop_map(|writes| {
+    proptest::collection::vec((1u64..9, 0u8..3, 0u8..3, 0u8..4), 0..24).prop_map(|writes| {
         let mut reg = Lww::new();
-        for (second, dev) in writes {
-            reg.set(format!("name-{second}-{dev}"), stamp(second), device(dev));
+        for (depth, dev, value, second) in writes {
+            reg.set(
+                format!("name-{value}"),
+                Stamp::new(depth, stamp(second), device(dev)),
+            );
         }
         reg
     })
@@ -86,19 +90,23 @@ fn shape(n: u8) -> RegionShape {
 
 /// One region register: unwritten, deleted, or live with a labels set.
 fn region_register() -> impl Strategy<Value = Lww<Option<Region>>> {
-    (0u8..3, 0u8..6, 0u8..3, 0u8..4, or_set()).prop_map(|(kind, second, dev, s, labels)| {
+    let written = (1u64..4, 0u8..3, 0u8..3);
+    (0u8..3, written, 0u8..4, or_set()).prop_map(|(kind, (depth, dev, second), s, labels)| {
         let mut reg = Lww::new();
         match kind {
             0 => {}
-            1 => write_region(&mut reg, None, stamp(second), device(dev)),
+            1 => write_region(
+                &mut reg,
+                None,
+                Stamp::new(depth, stamp(second), device(dev)),
+            ),
             _ => write_region(
                 &mut reg,
                 Some(Region {
                     shape: shape(s),
                     labels,
                 }),
-                stamp(second),
-                device(dev),
+                Stamp::new(depth, stamp(second), device(dev)),
             ),
         }
         reg
@@ -154,24 +162,26 @@ fn regions_merge(a: &Regions, b: &Regions) -> Regions {
 
 fn album_merge(a: &AlbumDocV1, b: &AlbumDocV1) -> AlbumDocV1 {
     let mut out = a.clone();
-    out.merge(b).expect("same album");
+    out.merge(b, &SeenVersions::default()).expect("same album");
     out
 }
 
 fn stack_merge(a: &StackDocV1, b: &StackDocV1) -> StackDocV1 {
     let mut out = a.clone();
-    out.merge(b).expect("same stack");
+    out.merge(b, &SeenVersions::default()).expect("same stack");
     out
 }
 
-/// What an album record converges on: its labels, its name and its preserved unknown keys.
-/// (The name register's superseded log is a recovery surface, not converged state.)
-fn album_state(doc: &AlbumDocV1) -> (OrSet<String>, Option<String>, BTreeMap<String, Value>) {
-    (
-        doc.labels.clone(),
-        doc.current_name().map(str::to_string),
-        doc.unknown.clone(),
-    )
+fn name_merge(a: &Lww<String>, b: &Lww<String>) -> Lww<String> {
+    let mut out = a.clone();
+    out.merge(b);
+    out
+}
+
+/// What an album record converges on: its labels, its name with the names it displaced, and its
+/// preserved unknown keys.
+fn album_state(doc: &AlbumDocV1) -> (OrSet<String>, Lww<String>, BTreeMap<String, Value>) {
+    (doc.labels.clone(), doc.name.clone(), doc.unknown.clone())
 }
 
 fn stack_state(doc: &StackDocV1) -> (OrSet<String>, BTreeMap<String, Value>) {
@@ -188,6 +198,18 @@ proptest! {
         prop_assert_eq!(or_merge(&a, &b), or_merge(&b, &a));
         prop_assert_eq!(or_merge(&or_merge(&a, &b), &c), or_merge(&a, &or_merge(&b, &c)));
         prop_assert_eq!(or_merge(&a, &a), a);
+    }
+
+    #[test]
+    fn register_merge_is_commutative_associative_idempotent(
+        a in name_register(), b in name_register(), c in name_register()
+    ) {
+        prop_assert_eq!(name_merge(&a, &b), name_merge(&b, &a));
+        prop_assert_eq!(
+            name_merge(&name_merge(&a, &b), &c),
+            name_merge(&a, &name_merge(&b, &c))
+        );
+        prop_assert_eq!(name_merge(&a, &a), a);
     }
 
     #[test]

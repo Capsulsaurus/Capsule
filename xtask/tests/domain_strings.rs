@@ -144,8 +144,11 @@ fn every_domain_string_is_a_registered_one() {
 #[test]
 fn the_pattern_knows_a_label_from_other_text() {
     for text in registered() {
-        // The draft that defines X-Wing fixes its label, which has no version.
-        if text != Label::XWing.as_str() {
+        // A draft fixes the text of each KEM combiner's label, which has no version.
+        if ![Label::XWing, Label::Mlkem768P256]
+            .map(Label::as_str)
+            .contains(&text)
+        {
             let line = format!("let x = b\"{text}\";");
             assert_eq!(literals(&line).len(), 1, "{line}");
         }

@@ -256,7 +256,7 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 
 - Default album and scopes: `capsule-core/src/import/default_album/tests.rs::explicit_pick_wins`, `capsule-core/src/import/default_album/tests.rs::unbound_context_is_refused`, `capsule-core/src/import/scope/tests.rs::separator_in_locator_cannot_forge_another_scope`.
 - Order: `capsule-library/src/db/album_order/tests.rs::an_album_ranks_by_its_latest_capture`, `capsule-library/src/db/album_order/tests.rs::ties_break_by_ascending_album_id`.
-- Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/organize/tests.rs::remote_regions_converge_in_either_order`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_an_edit_stamped_after_it`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
+- Labels and regions: `capsule-library/src/lifecycle/organize/tests.rs::stack_labels_live_in_the_record_and_members_share_one_album`, `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `capsule-core/src/sidecar/region/tests.rs::a_delete_absorbs_a_deeper_edit`, `capsule-core/src/sidecar/smart_album/tests.rs::ignores_a_stack_the_asset_does_not_belong_to`.
 - Culling and hiding: `capsule-library/src/lifecycle/organize/tests.rs::cull_flag_filter_sweep_loop_round_trips`, `capsule-library/src/lifecycle/organize/tests.rs::hidden_written_through_the_api_leaves_default_views_and_survives_rebuild`.
 - Not tested: an interruption between the members of a stack edit. Near-duplicate review has no code. Its tests must show the merge applied before any trash, and no purge.
 

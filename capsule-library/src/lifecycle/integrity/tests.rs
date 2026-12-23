@@ -165,6 +165,28 @@ fn a_forged_sidecar_is_refused_and_rebuilt() {
     assert_eq!(damage(&ws.check(false)), vec![]);
 }
 
+/// A sidecar another device of the account signed is sound here, and one that is damaged is rebuilt
+/// under that device's signature, not this one's.
+#[test]
+fn another_devices_sidecar_is_sound_and_rebuilt_as_it_signed_it() {
+    let (pair, _) = crate::lifecycle::sync_apply::tests::adopted_pair();
+    let (mut ws, id) = (pair.b, pair.asset);
+    assert_eq!(damage(&ws.check(true)), vec![]);
+    let author = ws.asset(&id).unwrap().sidecar.author();
+    assert_ne!(author, Some(ws.author()));
+
+    let path = sidecar_file(&ws, &id);
+    let sound = fs::read(&path).unwrap();
+    let mut forged = ws.asset(&id).unwrap().sidecar.clone();
+    forged.content_type = "image/png".into();
+    fs::write(&path, forged.to_canonical_vec()).unwrap();
+    let report = ws.check(false);
+    assert_eq!(damage(&report), vec![(id, Damage::SidecarRefused)]);
+    assert!(ws.repair(&report.findings[0]).unwrap());
+    assert_eq!(fs::read(&path).unwrap(), sound);
+    assert_eq!(damage(&ws.check(false)), vec![]);
+}
+
 #[test]
 fn an_original_without_a_record_is_set_aside_whole() {
     let lib = TempDir::new().unwrap();

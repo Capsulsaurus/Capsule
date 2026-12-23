@@ -106,6 +106,8 @@ K5. An account's slots are bounded in size, number and total. A store past a bou
 
 K6. Recovery fetches the escrows first and adopts every album before anything creates one, so a recovered library cannot mint fresh keys under an album its other devices already use.
 
+K8. A seed or an authority that this build refuses costs that album its writes and nothing else. The album is recovered with its content keys, the refused bytes are kept (:rule[design/filesystem/client#L10]), and they never replace a copy the server holds.
+
 K7. An escrow that opens but is inconsistent refuses the recovery and the new library is removed. One that does not open under this master key is skipped: it belongs to an earlier library, and refusing it would lock the account out for good.
 
 :::

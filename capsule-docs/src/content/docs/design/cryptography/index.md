@@ -123,7 +123,7 @@ No advisory against these crates is accepted. Those accepted against other crate
 **What Capsule composes itself**, and what a review should read first:
 
 - the X-Wing KEM for device and drop keys, over `ml-kem`, `x25519-dalek` and SHA-3 (MLS uses libcrux's own);
-- a P-256 variant of that KEM, which is **not** a published construction and is to be replaced by one ([#1712](https://github.com/Capsulsaurus/Capsule/issues/1712));
+- the MLKEM768-P256 KEM of a device whose secure element holds the classical half, a draft construction like X-Wing, over `ml-kem`, `p256` and SHA-3;
 - the hybrid signature, which is two signatures over the same bytes, both required;
 - the key schedule, the blob format, the wraps and the enrollment safety code.
 
@@ -153,7 +153,7 @@ G5. A signed or stored structure is one canonical encoding. The canonical encode
 
 ## Gaps
 
-- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), [#1712](https://github.com/Capsulsaurus/Capsule/issues/1712): hybrid signatures everywhere, a published P-256 KEM.
+- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): blob header and key commitment.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): production albums on MLS.
 - [#1484](https://github.com/Capsulsaurus/Capsule/issues/1484): the shared hasher has no independent check.

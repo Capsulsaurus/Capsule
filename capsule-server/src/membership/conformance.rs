@@ -23,7 +23,9 @@
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use super::{MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord};
+use super::{
+    Listing, MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord,
+};
 use crate::moderation::{ModerationAction, ModerationEvent, ModerationStore, Standing};
 use crate::store::{AlbumId, StoreError, UserId};
 
@@ -669,6 +671,38 @@ pub async fn membership_does_not_leak_between_albums(h: &dyn Harness) {
     );
 }
 
+/// An account's listings are every album it is or was on, and no other account's.
+pub async fn an_accounts_listings_keep_the_albums_it_left(h: &dyn Harness) {
+    let (left, stays) = ("listings-a", "listings-b");
+    let bob = user(left, "bob");
+    let carol = user(left, "carol");
+    let listings = async |user: &UserId| ok(h.members().listings(user).await, "list albums");
+    assert_eq!(listings(&bob).await, vec![]);
+    for case in [left, stays] {
+        apply(
+            h,
+            roster(case, 1, 1, ""),
+            vec![(bob.clone(), MemberRole::Reader)],
+        )
+        .await;
+    }
+    apply(h, roster(left, 2, 2, ""), vec![]).await;
+    assert_eq!(
+        listings(&bob).await,
+        vec![
+            Listing {
+                album: album(left),
+                live: false,
+            },
+            Listing {
+                album: album(stays),
+                live: true,
+            },
+        ]
+    );
+    assert_eq!(listings(&carol).await, vec![]);
+}
+
 // ===========================================================================================
 // The owner's standing
 // ===========================================================================================
@@ -777,6 +811,7 @@ pub async fn run_all(h: &dyn Harness) {
     a_continuing_members_role_changes_and_their_grant_does_not(h).await;
     an_unlisted_account_is_never_a_member(h).await;
     membership_does_not_leak_between_albums(h).await;
+    an_accounts_listings_keep_the_albums_it_left(h).await;
 }
 
 #[cfg(test)]

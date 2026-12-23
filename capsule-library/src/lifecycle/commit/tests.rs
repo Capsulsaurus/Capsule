@@ -116,6 +116,12 @@ fn a_stack_edit_is_all_or_none() {
     assert_eq!(ws.flag_stack(stack_id, CullFlag::Pick).unwrap(), ids);
     for id in &ids {
         assert_eq!(ws.cull_flag(id), CullFlag::Pick);
+        let asset = ws.asset(id).unwrap();
+        assert_eq!(
+            asset.sidecar.deepest_write(),
+            asset.chain.records().len() as u64,
+            "each member's write has the depth of its own record"
+        );
     }
 }
 

@@ -230,9 +230,7 @@ impl Workspace {
         // The file is read again: the held state is what it was when the library opened.
         match self.read_sidecar(&self.sidecar_path(asset)) {
             None => return Some(Damage::SidecarUnreadable),
-            Some(sidecar)
-                if sidecar.uuid != asset.asset_id || !sidecar.verify(&self.user_ik_public()) =>
-            {
+            Some(sidecar) if sidecar.uuid != asset.asset_id || !sidecar.verify(&self.directory) => {
                 return Some(Damage::SidecarRefused);
             }
             Some(_) => {}
@@ -335,7 +333,7 @@ impl Workspace {
         };
         if self
             .read_sidecar(&finding.path)
-            .is_some_and(|held| held.uuid == id && held.verify(&self.user_ik_public()))
+            .is_some_and(|held| held.uuid == id && held.verify(&self.directory))
         {
             return Ok(false);
         }
@@ -348,13 +346,14 @@ impl Workspace {
         let Some(album) = chain.records().last().map(|r| r.manifest.core.album_id) else {
             return Ok(false);
         };
-        let sidecar = match self.open_sealed_sidecar(id, album, chain.records(), &blob) {
-            Ok(sidecar) => sidecar,
-            Err(error) => {
-                tracing::error!(%error, "integrity: the sealed metadata does not stand either");
-                return Ok(false);
-            }
-        };
+        let sidecar =
+            match self.open_sealed_sidecar(id, album, chain.records(), &blob, &self.directory) {
+                Ok(sidecar) => sidecar,
+                Err(error) => {
+                    tracing::error!(%error, "integrity: the sealed metadata does not stand either");
+                    return Ok(false);
+                }
+            };
         if finding.path.exists() {
             self.quarantine(&finding.path, id, finding.damage)?;
         }

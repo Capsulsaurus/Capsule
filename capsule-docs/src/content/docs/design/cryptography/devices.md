@@ -16,21 +16,23 @@ governs:
   - capsule-core/src/crypto/keys/p256/**
   - capsule-core/src/crypto/keys/safety_code.rs
   - capsule-core/src/crypto/keys/safety_code/**
+  - capsule-library/src/lifecycle/authors.rs
   - capsule-core/src/crypto/keys/signer.rs
   - capsule-core/src/crypto/keys/software.rs
   - capsule-core/src/enrollment.rs
   - capsule-library/src/signers/**
 ---
 
-A photo's authorship is a device's signature. For that to mean anything, a stranger must be able to learn which device keys belong to a user, from a server that would gain by lying about it. And when a device is lost, the same stranger must learn that too.
+A photo's authorship is a device's signature. For that to mean anything, the people a user shares with must be able to learn which device keys belong to that user, from a server that would gain by lying about it. And when a device is lost, they must learn that too.
 
 ## Threat
 
-The server can serve an old directory, hide a revocation, or offer a device key of its own. An enrollment relay can swap the keys that two devices show each other. A thief can copy what a device's storage holds. Five limits:
+The server can serve an old directory, hide a revocation, or offer a device key of its own. An enrollment relay can swap the keys that two devices show each other. A thief can copy what a device's storage holds. Six limits:
 
 - **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (:rule[D6]).
+- **Being listed on an album is not consent.** An owner alone says who is on an album, so an account that knows another's id can list it and then fetch its directory (:rule[D11], [#1769](https://github.com/Capsulsaurus/Capsule/issues/1769)).
 - **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
-- **Only peering refuses a rolled-back directory.** Other client fetches check the signature and not the version (:rule[D4]).
+- **A device does not refuse a rolled-back directory of its own account.** Peering does, and so does a reader of another account's directory (:rule[D4]).
 - **No client runs the enrollment ceremony.** Its parts are built and run in tests, and it does not transfer the master key ([](/design/device-enrollment/)).
 - **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS. Only the Android app creates a hardware signing key today. The Apple and Windows code exists and no app calls it, so there both halves are software ([#1716](https://github.com/Capsulsaurus/Capsule/issues/1716)).
 
@@ -75,9 +77,10 @@ sequenceDiagram
     D->>D: sign directory, version n+1, with the IK
     D->>S: directory and the IK public key
     S->>S: the IK is the account's anchor, n+1 is above the stored version
-    P->>S: fetch
-    S->>P: directory
-    P->>P: verify under the pinned IK, version not below the highest seen
+    P->>S: fetch, as an account that shares an album
+    S->>P: directory and the anchor
+    P->>P: the anchor is the pinned IK, or is pinned now
+    P->>P: verify under it, version not below the highest seen
 ```
 
 The document omits the identity key, because a document that names its own signer proves nothing. Publishing sends the key beside it, in `X-Capsule-Identity-Key`, and the server checks it against the account's **anchor**: the key pinned by the account's first publish. Global sign-out depends on the same anchor ([](/design/authentication/#explicit-revocation)).
@@ -90,7 +93,7 @@ D2. `directory_version` rises on every change. The server refuses a publish that
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
-D4 (planned #1580). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake does this today.
+D4 (planned #1580). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake and a reader of another account's directory (:rule[D10]) do this today. A device that fetches its own account's does not.
 
 D5 (planned #1441). Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
@@ -101,6 +104,10 @@ D7. An unset `dek_public` or `revoked_at` is an absent key, never a `null`. Pres
 D8. A device that signs a directory refuses to add an id or a signing key that is already listed, on a revoked entry too. Otherwise a manifest's `created_by_device` could name either of two entries.
 
 D9 (planned #1359). Adding a user to an album adds all of their unrevoked devices. MLS orders concurrent commits and the loser proposes again.
+
+D10. The server names the account's anchor beside a directory it serves, in `X-Capsule-Identity-Key`. The first key a reader sees for an account is pinned with its directory, across restarts. From then on the reader refuses another key, a directory that does not verify under the pinned one or names another account, and one that is older than the newest it holds. A pin that cannot be read is an error and not a first contact.
+
+D11. The server serves a directory to the account itself and to an account that shares an album with it: one that is on an album the other is on or once was, either of them possibly as its owner. A former member's directory stays readable to the album, because the album holds what they signed, and the former member can no longer read the others'. Any other caller gets the answer for an account that never published one, though not in the same time: refusing takes longer for an account listed on many albums. The list names every device of the account and when it came and went.
 
 :::
 
@@ -171,8 +178,10 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 - Directory: `capsule-core/src/crypto/keys/directory/tests.rs::tampering_with_a_device_key_breaks_the_signature`, `an_unset_revoked_at_is_wire_absent`, `a_directory_signed_before_dek_public_existed_still_verifies`, `a_revoked_entry_still_reserves_its_id`, `encapsulating_to_a_revoked_device_is_refused`.
 - Anchor: `capsule-server/src/directory/tests.rs::the_first_publish_anchors_the_account_and_later_keys_are_refused`, `a_mismatch_refusal_discloses_nothing_about_the_anchor`.
 - Rollback, in peering: `capsule-sdk/src/peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`.
+- Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
+- Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
-- Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests` and `capsule-library/src/signers/tbs/backend/smoke.rs`.
+- Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.
 
 ## Gaps
 

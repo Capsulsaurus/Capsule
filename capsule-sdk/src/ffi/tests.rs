@@ -351,15 +351,14 @@ fn ffi_manifest_envelope_carries_the_derivative_pair_both_ways() {
 /// A sidecar with an as-imported capture time and, when `corrected` is given, a user correction
 /// in `capture_timestamp_user`.
 fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::SidecarV1 {
-    use capsule_core::metadata::crdt::{Lww, OrSet};
+    use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
     use capsule_core::sidecar::{Regions, SIDECAR_SCHEMA_V1, SidecarV1};
 
     let mut capture_timestamp_user = Lww::new();
     if let Some(corrected) = corrected {
         capture_timestamp_user.set(
             corrected.to_string(),
-            "2026-06-01T00:00:00Z",
-            uuid::Uuid::from_u128(0xD1),
+            Stamp::new(1, "2026-06-01T00:00:00Z", uuid::Uuid::from_u128(0xD1)),
         );
     }
     SidecarV1 {
@@ -388,6 +387,8 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
+        signed_by_user: None,
+        signed_by_device: None,
         unknown: std::collections::BTreeMap::new(),
         signature: None,
     }
@@ -3521,6 +3522,80 @@ fn remote_head(
         },
         ciphertext,
     )
+}
+
+/// A device several records behind, with an edit of its own the server never accepted, catches up
+/// through the history verb: the app passes the head it last saw and what it fetched, and the edit
+/// is signed again on the entry's record.
+#[test]
+fn ffi_a_held_asset_with_its_own_edit_catches_up_from_the_history() {
+    let (lib, other_lib, blobs, out) = (
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+        tempfile::TempDir::new().unwrap(),
+    );
+    let workspace = enroll(lib.path());
+    let album = workspace.create_album("Trip".into()).unwrap();
+    let mut other = other_device(&workspace, &album, other_lib.path());
+    let photo = blobs.path().join("IMG_0004.JPG");
+    std::fs::write(&photo, original_plaintext(4096)).unwrap();
+    let asset = other
+        .import_asset(uuid::Uuid::parse_str(&album).unwrap(), &photo)
+        .unwrap();
+    let (create, ciphertext) = remote_head(&other, asset, None, blobs.path());
+    let seen = match workspace
+        .open_synced_original(
+            create,
+            path_string(&ciphertext),
+            path_string(&out.path().join("create")),
+        )
+        .unwrap()
+    {
+        FfiOpenedOriginal::Opened { facts } => facts.provenance_head,
+        other => panic!("expected the create to open, got {other:?}"),
+    };
+
+    workspace
+        .with(|ws| Ok(ws.set_caption(&asset, "Pond")?))
+        .unwrap();
+    other.tag_add(&asset, "one").unwrap();
+    other.tag_add(&asset, "two").unwrap();
+    other.set_caption(&asset, "Lake").unwrap();
+    let records: Vec<Vec<u8>> = other
+        .asset(&asset)
+        .unwrap()
+        .chain
+        .records()
+        .iter()
+        .map(|record| capsule_core::cbor::to_canonical_vec(record).unwrap())
+        .collect();
+    let (head, ciphertext) = remote_head(&other, asset, Some(seen), blobs.path());
+    match workspace
+        .open_synced_history(
+            head,
+            records[..records.len() - 1].to_vec(),
+            path_string(&ciphertext),
+            path_string(&out.path().join("edit")),
+        )
+        .unwrap()
+    {
+        FfiOpenedOriginal::Opened { facts } => assert!(facts.adopted),
+        other => panic!("expected the edit to open, got {other:?}"),
+    }
+    let (caption, tags, chain) = workspace
+        .with(|ws| {
+            let held = ws.asset(&asset).unwrap();
+            Ok((
+                held.sidecar.caption.get().cloned(),
+                held.sidecar.tags_user.value(),
+                held.chain.records().len(),
+            ))
+        })
+        .unwrap();
+    assert_eq!(caption.as_deref(), Some("Pond"));
+    assert_eq!(tags.len(), 2);
+    assert_eq!(chain, records.len() + 1);
 }
 
 /// **Synced assets are held.** A create another device of the account imported is opened and

@@ -1773,6 +1773,12 @@ async fn the_sdk_publishes_and_fetches_a_device_directory_over_a_socket() {
         .await
         .expect("the published directory is served and verifies");
     assert_eq!(fetched, published, "the document round-trips verbatim");
+    let (named, fetched) = client
+        .fetch_author(user_id)
+        .await
+        .expect("the server names the key it anchored");
+    assert_eq!(named, identity.verifying_key());
+    assert_eq!(fetched, published);
 
     // Invariant 23's first clause: a version that does not advance is the typed conflict.
     let err = client

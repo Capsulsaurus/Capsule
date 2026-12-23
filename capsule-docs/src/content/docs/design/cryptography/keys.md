@@ -123,7 +123,7 @@ I3 (planned #1581). Contacts compare identity keys by safety numbers. The enroll
 
 I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
 
-I5 (planned #1591). The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it ([](/design/cryptography/devices/)). A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation. Today the identity key signs sidecars and documents too.
+I5. The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof, an account revocation certificate and a moderation appeal, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it and names that device and its account. A reader verifies it under the key the account's directory lists for the device ([](/design/cryptography/devices/#device-directory)), and refuses one whose device is not listed. A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation.
 
 :::
 
@@ -305,6 +305,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 - A wrong passphrase, a swapped seal or another account's id never unlocks: `capsule-core/src/crypto/keys/keystore/tests.rs::wrong_passphrase_fails_to_unlock`, `exchanged_identity_and_device_seals_do_not_unlock`, `an_account_file_naming_other_ids_does_not_unlock`, `a_sealed_identity_refuses_another_account_id`.
 - The escrow keeps what it must: `capsule-core/src/crypto/keys/albumstore/tests.rs::a_read_only_album_never_supersedes_an_escrow_that_carries_its_seeds`.
 - Recovery adopts albums first: `capsule-library/src/lifecycle/album/tests.rs::a_recovered_library_adopts_every_escrowed_album_before_ensure_album`.
+- An everyday write verifies only under the device it names: `capsule-core/src/crypto/keys/directory/tests.rs::an_authored_object_verifies_only_under_the_device_it_names`, `capsule-library/src/lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer`.
 
 Not tested, because unbuilt: master-key rotation, identity rotation and its lock, and the stored default album id.
 

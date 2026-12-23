@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID};
-use capsule_core::metadata::crdt::{Lww, OrSet};
+use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{CullFlag, Dimensions};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -59,6 +59,8 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
+        signed_by_user: None,
+        signed_by_device: None,
         unknown: BTreeMap::new(),
         signature: None,
     }
@@ -154,9 +156,10 @@ fn an_unsigned_sidecar_is_skipped_not_indexed() {
     .unwrap();
     let signed_id = Uuid::from_u128(0x11D);
     let mut signed = signed_sidecar(signed_id, 0x44);
-    signed
-        .hidden
-        .set(true, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1));
+    signed.hidden.set(
+        true,
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
+    );
     write_signed(&media_dir, &signed);
 
     rebuild_index(&lib).unwrap();
@@ -189,9 +192,10 @@ fn signed_rebuild_keeps_a_hidden_asset_hidden() {
     let hidden_id = Uuid::from_u128(0xA1DE);
     let visible_id = Uuid::from_u128(0x5EE);
     let mut hidden = signed_sidecar(hidden_id, 0xAA);
-    hidden
-        .hidden
-        .set(true, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1));
+    hidden.hidden.set(
+        true,
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
+    );
     let visible = signed_sidecar(visible_id, 0xBB);
 
     let dir = root.join(FIXTURE_MEDIA);
@@ -232,9 +236,10 @@ fn signed_rebuild_keeps_a_visible_asset_visible() {
 
     let id = Uuid::from_u128(0x5E1);
     let mut sidecar = signed_sidecar(id, 0xCC);
-    sidecar
-        .rating
-        .set(4, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1));
+    sidecar.rating.set(
+        4,
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
+    );
     write_signed(&root.join(FIXTURE_MEDIA), &sidecar);
 
     rebuild_index(&lib).unwrap();
@@ -270,8 +275,7 @@ fn signed_rebuild_projects_stack_membership_into_the_index() {
             role: StackRole::Primary,
             member_index: Some(0),
         }),
-        "2026-08-01T00:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
     let mut member = signed_sidecar(member_id, 0x22);
     member.stack_membership.set(
@@ -281,8 +285,7 @@ fn signed_rebuild_projects_stack_membership_into_the_index() {
             role: StackRole::Member,
             member_index: Some(1),
         }),
-        "2026-08-01T00:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
 
     let dir = root.join(FIXTURE_MEDIA);
@@ -376,9 +379,10 @@ fn signed_rebuild_clears_placement_when_the_register_says_the_asset_left() {
     let id = Uuid::from_u128(0x1EF7);
     let mut sidecar = signed_sidecar(id, 0x1E);
     // Stamped `None`: this asset was in a stack and was taken out of it.
-    sidecar
-        .stack_membership
-        .set(None, "2026-08-02T00:00:00Z", Uuid::from_u128(0xD1));
+    sidecar.stack_membership.set(
+        None,
+        Stamp::new(1, "2026-08-02T00:00:00Z", Uuid::from_u128(0xD1)),
+    );
     write_signed(&root.join(FIXTURE_MEDIA), &sidecar);
 
     // An index row still carrying the placement from before it left.
@@ -413,9 +417,10 @@ fn signed_rebuild_is_idempotent() {
 
     let id = Uuid::from_u128(0x1D);
     let mut sidecar = signed_sidecar(id, 0xDD);
-    sidecar
-        .hidden
-        .set(true, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1));
+    sidecar.hidden.set(
+        true,
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
+    );
     sidecar.stack_membership.set(
         Some(StackMembership {
             stack_id: Uuid::from_u128(0x57AC2),
@@ -423,8 +428,7 @@ fn signed_rebuild_is_idempotent() {
             role: StackRole::Primary,
             member_index: None,
         }),
-        "2026-08-01T00:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
     write_signed(&root.join(FIXTURE_MEDIA), &sidecar);
 
@@ -546,7 +550,8 @@ fn hidden_survives_index_loss_on_a_real_signed_library() {
         let hidden = ws.import_asset(album, &hidden_src).unwrap();
         let device = ws.device_id();
         mutate_signed_sidecar_on_disk(lib_dir.path(), &hidden, |s| {
-            s.hidden.set(true, "2026-08-01T00:00:00Z", device);
+            s.hidden
+                .set(true, Stamp::new(1, "2026-08-01T00:00:00Z", device));
         });
         (visible, hidden)
     };

@@ -9,10 +9,12 @@ use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::provenance::DerivativeManifest;
 use capsule_core::crypto::signed_kind::SignedKind;
+use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use tempfile::TempDir;
 
 use super::*;
 use crate::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
+use crate::lifecycle::sync_apply::tests::{adopted_pair, entry, head_wire};
 use crate::lifecycle::{FAST_PARAMS, fast_workspace};
 
 /// A workspace with one plain (non-decodable) asset imported at the album's first epoch.
@@ -105,7 +107,7 @@ fn a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces() {
     let (mut ws, album, asset) = imported(&lib, &src);
     let before = head_core(&ws, &asset);
     let old_bundle = ws.upload_bundle(&asset).unwrap();
-    let old_sidecar = ws.asset(&asset).unwrap().sidecar.to_canonical_vec();
+    let old_sidecar = ws.asset(&asset).unwrap().sidecar.signing_bytes();
     let plaintext = ws.read_plaintext(&asset).unwrap();
 
     let epoch = ws.rotate_epoch(album).unwrap();
@@ -158,11 +160,14 @@ fn a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces() {
         plaintext
     );
     let blob_key = amk.derive_blob_key(&asset, &blob_nonce(&bundle.metadata_blob).unwrap());
+    let sealed = open_blob(&blob_key, &bundle.metadata_blob).unwrap();
+    let sealed = SidecarV1::from_canonical_slice(&sealed, SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(
-        open_blob(&blob_key, &bundle.metadata_blob).unwrap(),
+        sealed.signing_bytes(),
         old_sidecar,
-        "the same signed sidecar, sealed again"
+        "the same sidecar, signed and sealed again"
     );
+    assert!(sealed.verify(&ws.directory));
 
     // Durable: a reopened library holds the re-sealed create, not the refused one.
     drop(ws);
@@ -173,6 +178,42 @@ fn a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces() {
         reopened.upload_bundle(&asset).unwrap().metadata_blob,
         bundle.metadata_blob
     );
+}
+
+/// **A create from another device.** The device that re-seals it signs the new record, so it signs
+/// the sidecar too: the other device adopts nothing of a record whose sidecar names someone else.
+#[test]
+fn a_create_from_another_device_is_resealed_under_this_ones_name() {
+    let (mut pair, _) = adopted_pair();
+    let (asset, album) = (pair.asset, pair.album);
+    let made_by = pair.b.asset(&asset).unwrap().sidecar.clone();
+    assert_eq!(made_by.author(), Some(pair.a.author()));
+
+    pair.b.rotate_epoch(album).unwrap();
+    pair.b.reseal_create(&asset).unwrap();
+
+    let resealed = &pair.b.asset(&asset).unwrap().sidecar;
+    assert_eq!(resealed.author(), Some(pair.b.author()));
+    let mut unchanged = resealed.clone();
+    (unchanged.signed_by_user, unchanged.signed_by_device) =
+        (made_by.signed_by_user, made_by.signed_by_device);
+    assert_eq!(
+        unchanged.signing_bytes(),
+        made_by.signing_bytes(),
+        "only the author changes, not what the sidecar says"
+    );
+
+    // The other device, once it holds the new epoch, takes the record as any reader does.
+    pair.a
+        .apply_album_store(&pair.b.album_store_snapshot().unwrap());
+    let wire = head_wire(&pair.b, asset);
+    let outcome = pair
+        .a
+        .apply_remote_head(entry(album, &wire, None).head())
+        .unwrap();
+    let facts = outcome.facts().unwrap_or_else(|| panic!("{outcome:?}"));
+    assert_eq!(facts.created_by_device, pair.b.author().device_id);
+    assert_eq!(facts.sidecar.as_ref(), Some(resealed));
 }
 
 /// **The derivatives move with it.** Every regenerated derivative manifest names the new

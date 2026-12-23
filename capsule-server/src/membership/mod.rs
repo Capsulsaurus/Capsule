@@ -76,7 +76,8 @@ pub use capsule_core::crypto::membership::MemberRole;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use crate::store::{AlbumId, StoreFuture, UserId};
+use crate::album::AlbumStore;
+use crate::store::{AlbumId, StoreError, StoreFuture, UserId};
 
 pub mod conformance;
 pub mod memory;
@@ -297,6 +298,19 @@ pub trait MembershipStore: fmt::Debug + Send + Sync {
 
     /// The roster the server holds for `album`, if any.
     fn current_roster<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<RosterRecord>>;
+
+    /// Every album a roster has ever listed `user` on, in album order. An album `user` owns is
+    /// not one: the owner is never a member here.
+    fn listings<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<Listing>>;
+}
+
+/// One album a roster lists, or once listed, an account on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    /// The album.
+    pub album: AlbumId,
+    /// Whether the current roster still lists the account.
+    pub live: bool,
 }
 
 /// The membership module's collaborators.
@@ -318,6 +332,52 @@ impl MembershipContext {
     /// The store.
     pub fn members(&self) -> &dyn MembershipStore {
         self.members.as_ref()
+    }
+
+    /// Whether `reader` is on an album that `author` is on or once was, either of them possibly
+    /// as its owner.
+    ///
+    /// A former member counts as an author and not as a reader: the album still holds what they
+    /// signed, and whoever reads it needs their device keys, while they themselves have left.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`] when either store cannot answer.
+    pub async fn shares_an_album(
+        &self,
+        albums: &dyn AlbumStore,
+        reader: &UserId,
+        author: &UserId,
+    ) -> Result<bool, StoreError> {
+        let read: Vec<AlbumId> = self
+            .members
+            .listings(reader)
+            .await?
+            .into_iter()
+            .filter_map(|listing| listing.live.then_some(listing.album))
+            .collect();
+        let written: Vec<AlbumId> = self
+            .members
+            .listings(author)
+            .await?
+            .into_iter()
+            .map(|listing| listing.album)
+            .collect();
+        if read.iter().any(|album| written.contains(album)) {
+            return Ok(true);
+        }
+        for (listed_on, owner) in [(&read, author), (&written, reader)] {
+            for album in listed_on {
+                if albums
+                    .read(album)
+                    .await?
+                    .is_some_and(|record| record.owner_id.as_str() == owner.as_str())
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     /// The clock a roster's `received_at` is stamped from.

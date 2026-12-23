@@ -37,10 +37,15 @@ use uuid::Uuid;
 use crate::ambient::IdSource;
 use crate::cbor;
 use crate::cbor::OpenMap;
-use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::CryptoError;
+use crate::crypto::hash::{Hash32, hash_bytes};
+use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
-use crate::metadata::crdt::Lww;
-use crate::sidecar::signed_doc::merge_unknown;
+use crate::metadata::crdt::{Lww, Stamp};
+use crate::sidecar::signed_doc::{
+    DocError, Merged, REPLACES_KEY, SIGNED_BY_DEVICE, SIGNED_BY_USER, SeenVersions, VERSION_KEY,
+    Versioned, check_history, merge_unknown, next_version, settle,
+};
 
 /// A sibling/member hint: where a constituent of the group is *claimed* to live. **Advisory
 /// discovery only, never trusted** — it tells a client where to *ask* for an album, but
@@ -78,20 +83,34 @@ impl<'de> Deserialize<'de> for MemberHint {
 /// [Federation — The Album-Group Assertion]).
 ///
 /// The union of per-album assertions *is* the group; there is no shared mutable group object.
-/// `group_name` converges across participants by LWW exactly like `caption`, so a concurrent
-/// rename on two constituents reconciles to one name regardless of arrival order.
+/// Only the group's creator names it: a contributor's assertion carries a copy of the name it was
+/// invited under, and the view shows the creator's ([`render_aggregate`]). The assertions of two
+/// albums have two histories, so no order between two contributors' names could be checked.
 ///
 /// [Federation — The Album-Group Assertion]: https://docs/design/federation/#the-album-group-assertion
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AlbumGroupAssertion {
     /// The group this constituent asserts membership of (UUIDv7, minted by the creator).
     pub group_id: Uuid,
-    /// The group's display name — an LWW register that converges across every participant's
-    /// assertion, like `caption` (SSoT: Metadata — Collaborative Metadata).
+    /// The account that created the group, the only one that names it.
+    pub creator: Uuid,
+    /// The group's display name, a register that converges across the devices of the album's
+    /// contributor (SSoT: Metadata — Collaborative Metadata).
     pub group_name: Lww<String>,
     /// Advisory sibling hints — where the *other* constituents are claimed to live. Never
     /// trusted for admission; only used to know where to ask.
     pub member_hint: Vec<MemberHint>,
+    /// The version of the album's assertion, counted from 1.
+    pub version: u64,
+    /// The hash of the version this one replaces, absent on the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<Hash32>,
+    /// The account whose device signed. Covered by the signature, and absent with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_by_user: Option<Uuid>,
+    /// The device that signed. Covered by the signature, and absent with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_by_device: Option<Uuid>,
     /// Device signature over the assertion's canonical bytes — the assertion is a device-signed
     /// operation on the collaborative-metadata op path, provenance-tracked like a
     /// `metadata-update`. `None` until [`sign`](Self::sign) is called.
@@ -114,10 +133,20 @@ impl<'de> Deserialize<'de> for AlbumGroupAssertion {
                 "an album-group assertion does not carry its album id",
             ));
         }
+        let group_name: Lww<String> = m.take("group_name")?;
+        let version = m.take(VERSION_KEY)?;
+        let replaces: Option<Hash32> = m.take_opt(REPLACES_KEY)?;
+        check_history(version, replaces.as_ref(), group_name.deepest())
+            .map_err(serde::de::Error::custom)?;
         Ok(Self {
             group_id: m.take("group_id")?,
-            group_name: m.take("group_name")?,
+            creator: m.take("creator")?,
+            group_name,
+            version,
+            replaces,
             member_hint: m.take("member_hint")?,
+            signed_by_user: m.take_opt(SIGNED_BY_USER)?,
+            signed_by_device: m.take_opt(SIGNED_BY_DEVICE)?,
             signature: m.take_opt("signature")?,
             unknown: m.into_unknown(),
         })
@@ -131,29 +160,43 @@ impl<'de> Deserialize<'de> for AlbumGroupAssertion {
 struct AssertionSigningView<'a> {
     album_id: &'a Uuid,
     group_id: &'a Uuid,
+    creator: &'a Uuid,
     group_name: &'a Lww<String>,
     member_hint: &'a [MemberHint],
+    version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replaces: Option<&'a Hash32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_by_user: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_by_device: Option<Uuid>,
     #[serde(flatten)]
     unknown: &'a BTreeMap<String, Value>,
 }
 
 impl AlbumGroupAssertion {
-    /// A fresh assertion for `group_id` naming the group `name` (stamped by `(ts, device)` for
-    /// LWW convergence) with the given advisory sibling hints. Unsigned — the caller
-    /// [`sign`](Self::sign)s it.
+    /// A fresh assertion for `group_id`, created by the account `creator`, naming the group
+    /// `name` (written by `device` at `ts`) with the given advisory sibling hints. Unsigned — the
+    /// caller [`sign`](Self::sign)s it.
     pub fn new(
         group_id: Uuid,
+        creator: Uuid,
         name: impl Into<String>,
         ts: impl Into<String>,
         device: Uuid,
         member_hint: Vec<MemberHint>,
     ) -> Self {
         let mut group_name = Lww::new();
-        group_name.set(name.into(), ts, device);
+        group_name.set(name.into(), Stamp::new(1, ts, device));
         Self {
             group_id,
+            creator,
             group_name,
             member_hint: sorted_dedup(member_hint),
+            version: 1,
+            replaces: None,
+            signed_by_user: None,
+            signed_by_device: None,
             signature: None,
             unknown: BTreeMap::new(),
         }
@@ -167,30 +210,69 @@ impl AlbumGroupAssertion {
         cbor::to_canonical_vec(&AssertionSigningView {
             album_id,
             group_id: &self.group_id,
+            creator: &self.creator,
             group_name: &self.group_name,
             member_hint: &self.member_hint,
+            version: self.version,
+            replaces: self.replaces.as_ref(),
+            signed_by_user: self.signed_by_user,
+            signed_by_device: self.signed_by_device,
             unknown: &self.unknown,
         })
         .expect("assertion signing view serializes")
     }
 
-    /// Sign the assertion with the author's identity key, setting `signature`. Re-signable after
-    /// a mutation (a rename or hint merge) — the caller clears and re-signs.
-    pub fn sign(&mut self, album_id: &Uuid, ik: &HybridSigningKey) {
-        self.signature = None;
-        self.signature = Some(ik.sign(SignedKind::GroupAssertion, &self.signing_bytes(album_id)));
+    /// Who the assertion says signed it: a claim until [`verify`](Self::verify) resolves it.
+    #[must_use]
+    pub fn author(&self) -> Option<Author> {
+        Some(Author {
+            user_id: self.signed_by_user?,
+            device_id: self.signed_by_device?,
+        })
     }
 
-    /// Verify the assertion's signature against the author's identity public key.
-    pub fn verify(&self, album_id: &Uuid, ik_public: &HybridVerifyingKey) -> bool {
-        match &self.signature {
-            Some(sig) => ik_public.verify(
-                SignedKind::GroupAssertion,
-                &self.signing_bytes(album_id),
-                sig,
-            ),
-            None => false,
+    /// Sign as `by`, whose device key `key` is. Every change drops the signature, so whoever
+    /// emits a changed assertion signs it again as itself.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError`] when a hardware key refuses. The assertion is then unsigned.
+    pub fn sign(
+        &mut self,
+        album_id: &Uuid,
+        by: Author,
+        key: &dyn Signer,
+    ) -> Result<(), CryptoError> {
+        self.signed_by_user = Some(by.user_id);
+        self.signed_by_device = Some(by.device_id);
+        self.signature = None;
+        match key.sign(SignedKind::GroupAssertion, &self.signing_bytes(album_id)) {
+            Ok(signature) => self.signature = Some(signature),
+            Err(e) => {
+                self.unsign();
+                return Err(e);
+            }
         }
+        Ok(())
+    }
+
+    /// Drop the signature and the author it names, as every change to the assertion must.
+    pub fn unsign(&mut self) {
+        self.signed_by_user = None;
+        self.signed_by_device = None;
+        self.signature = None;
+    }
+
+    /// Verify under the device `directory` lists for the author the assertion names. An unsigned
+    /// assertion never verifies.
+    #[must_use]
+    pub fn verify(&self, album_id: &Uuid, directory: &DeviceDirectory) -> bool {
+        directory.verify_authored(
+            self.author().as_ref(),
+            SignedKind::GroupAssertion,
+            &self.signing_bytes(album_id),
+            self.signature.as_ref(),
+        )
     }
 
     /// The converged group name, if any writer has set one.
@@ -205,29 +287,90 @@ impl AlbumGroupAssertion {
         self.group_id == group_id
     }
 
-    /// Merge another constituent's assertion **for the same group** into this one: LWW-merge the
-    /// group name (rename convergence), union the advisory sibling hints and keep both sides'
-    /// unknown keys. A mismatched
-    /// `group_id` is ignored (returns `false`) — assertions for different groups never cross-talk.
-    /// The result is unsigned (the merged value is this reader's reconciled local state, not a new
-    /// authored write); [`sign`](Self::sign) before re-emitting it as an operation.
-    pub fn merge(&mut self, other: &Self) -> bool {
-        if self.group_id != other.group_id {
-            return false;
+    /// Merge another version of the **same album's** assertion into this one: the name by its
+    /// register, the union of the advisory hints, both sides' unknown keys. What the two make of
+    /// each other is [`Merged`]: `seen` is the versions verified before, and a combined assertion is a new, unsigned version. `None`, and
+    /// nothing changed, when `other` asserts another group, or when the combined assertion would
+    /// need a version past the last.
+    pub fn merge(&mut self, other: &Self, seen: &SeenVersions) -> Option<Merged> {
+        if self.group_id != other.group_id || self.creator != other.creator {
+            return None;
         }
-        self.group_name.merge(&other.group_name);
-        let mut hints = std::mem::take(&mut self.member_hint);
-        hints.extend(other.member_hint.iter().cloned());
-        self.member_hint = sorted_dedup(hints);
-        merge_unknown(&mut self.unknown, &other.unknown);
-        self.signature = None;
-        true
+        let mut joined = self.clone();
+        joined.group_name.merge(&other.group_name);
+        joined.member_hint.extend(other.member_hint.iter().cloned());
+        joined.member_hint = sorted_dedup(joined.member_hint);
+        merge_unknown(&mut joined.unknown, &other.unknown);
+        let (settled, merged) = settle(self, other, joined, seen).ok()?;
+        *self = settled;
+        Some(merged)
     }
 
-    /// LWW-rename the group, stamped `(ts, device)`. Clears the signature (the caller re-signs).
-    pub fn rename(&mut self, name: impl Into<String>, ts: impl Into<String>, device: Uuid) {
-        self.group_name.set(name.into(), ts, device);
-        self.signature = None;
+    /// The hash that names this version, over its whole encoding.
+    #[must_use]
+    pub fn version_hash(&self) -> Hash32 {
+        hash_bytes(&cbor::to_canonical_vec(self).expect("an assertion serializes"))
+    }
+
+    /// Begin a change: the assertion becomes the next version, on the signed one it was. One that
+    /// was never signed is still its first version.
+    ///
+    /// # Errors
+    ///
+    /// [`DocError::History`] when no version can follow this one; nothing is changed.
+    pub fn revise(&mut self) -> Result<(), DocError> {
+        if self.signature.is_some() {
+            let next = next_version(self.version)?;
+            self.place(next, self.hash());
+        }
+        Ok(())
+    }
+
+    /// Name the group, as `device` at `ts`: a new version (the caller signs it). Only the
+    /// group's creator does this, which the caller checks.
+    ///
+    /// # Errors
+    ///
+    /// As [`revise`](Self::revise).
+    pub fn rename(
+        &mut self,
+        name: impl Into<String>,
+        ts: impl Into<String>,
+        device: Uuid,
+    ) -> Result<(), DocError> {
+        self.revise()?;
+        self.group_name
+            .set(name.into(), Stamp::new(self.version, ts, device));
+        self.unsign();
+        Ok(())
+    }
+}
+
+impl Versioned for AlbumGroupAssertion {
+    fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn replaces(&self) -> Option<Hash32> {
+        self.replaces
+    }
+
+    fn hash(&self) -> Hash32 {
+        self.version_hash()
+    }
+
+    fn place(&mut self, version: u64, replaces: Hash32) {
+        self.unsign();
+        self.version = version;
+        self.replaces = Some(replaces);
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.group_id == other.group_id
+            && self.creator == other.creator
+            && self.group_name == other.group_name
+            && self.member_hint == other.member_hint
+            && self.unknown == other.unknown
     }
 }
 
@@ -246,7 +389,9 @@ pub fn mint_group_id(ids: IdSource<'_>) -> Uuid {
 pub struct AlbumGroupInvite {
     /// The group being joined.
     pub group_id: Uuid,
-    /// The group name at invite time (seeds the joiner's LWW register; later renames converge).
+    /// The account that created the group: whose name for it is shown.
+    pub creator: Uuid,
+    /// The group name at invite time.
     pub group_name: String,
     /// The sibling constituents the joiner should try to read (advisory; membership still admits).
     pub siblings: Vec<MemberHint>,
@@ -270,7 +415,14 @@ impl AlbumGroupInvite {
             home_server: own_server.into(),
             unknown: Default::default(),
         });
-        AlbumGroupAssertion::new(self.group_id, self.group_name.clone(), ts, device, hints)
+        AlbumGroupAssertion::new(
+            self.group_id,
+            self.creator,
+            self.group_name.clone(),
+            ts,
+            device,
+            hints,
+        )
     }
 }
 
@@ -310,6 +462,8 @@ pub struct AggregateAsset {
 pub struct Constituent {
     /// The constituent album id.
     pub album_id: Uuid,
+    /// The account whose album it is, as the viewer knows it and not as the assertion says.
+    pub contributor: Uuid,
     /// The home server this constituent lives on (the per-origin identity).
     pub home_server: String,
     /// Whether the local user is a **member** (holds this album's AMK) — the admitting fact.
@@ -376,7 +530,8 @@ pub struct OriginStatus {
 pub struct AggregateView {
     /// The group rendered.
     pub group_id: Uuid,
-    /// The LWW-converged group name across every included constituent's assertion.
+    /// The name the group's creator gave it, from an included album of theirs. `None` when the
+    /// view includes none; the name a contributor was invited under is on their own assertion.
     pub group_name: Option<String>,
     /// Merged, capture-time-ordered entries (`asset_id` tiebreak) from every included
     /// constituent — including unreachable origins, whose entries are flagged `degraded`.
@@ -396,24 +551,25 @@ pub struct AggregateView {
 /// newest included asset).
 ///
 /// Pure and deterministic: membership + assertion admit each constituent, entries merge by
-/// `(capture_timestamp, asset_id)`, and the group name is the LWW-convergence of the included
-/// assertions. Recomputation is idempotent and identical across devices (grouping-convergence).
+/// `(capture_timestamp, asset_id)`, and the group name is the one `creator` gave, the account the
+/// viewer's own assertion or invite names. Recomputation is idempotent and identical across devices (grouping-convergence).
 #[tracing::instrument(skip(constituents), fields(group_id = %group_id, constituents = constituents.len()))]
 pub fn render_aggregate(
     group_id: Uuid,
+    creator: Uuid,
     constituents: &[Constituent],
     cover_override: Option<Uuid>,
 ) -> AggregateView {
     let included: Vec<&Constituent> = constituents.iter().filter(|c| c.admits(group_id)).collect();
 
-    // LWW-converge the group name across every included assertion (rename convergence).
-    let mut name_reg: Lww<String> = Lww::new();
-    for c in &included {
-        if let Some(a) = &c.assertion {
-            name_reg.merge(&a.group_name);
-        }
-    }
-    let group_name = name_reg.get().cloned();
+    // The creator's name for the group. Two albums of theirs have two histories, so the album id
+    // decides between the two.
+    let group_name = included
+        .iter()
+        .filter(|c| c.contributor == creator)
+        .min_by_key(|c| c.album_id)
+        .and_then(|c| c.assertion.as_ref()?.name())
+        .map(str::to_owned);
 
     // Merge entries; an unreachable origin's entries render degraded, never removed.
     let mut entries: Vec<AggregateEntry> = included

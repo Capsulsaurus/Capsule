@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::album::remove_label;
-use super::{LifecycleError, Result, Workspace, now_rfc3339};
+use super::{LifecycleError, Result, Workspace};
 use crate::db::DatabaseDriver;
 
 impl Workspace {
@@ -80,10 +80,9 @@ impl Workspace {
     #[tracing::instrument(skip(self, caption), fields(asset_id = %asset_id, len = caption.len()))]
     pub fn set_caption(&mut self, asset_id: &Uuid, caption: &str) -> Result<()> {
         let caption = caption.to_string();
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
-            s.caption.set(caption, ts, device);
+            s.caption.set(caption, stamp);
         })
     }
 
@@ -91,9 +90,8 @@ impl Workspace {
     /// `metadata-update` record, with the sidecar re-signed and its sealed blob re-sealed under a
     /// fresh nonce, exactly as any other metadata edit lands.
     ///
-    /// The correction is written to the `capture_timestamp_user` LWW register, stamped with this
-    /// device id and now, so concurrent corrections from two devices converge under the
-    /// `(ts, device_id)` rule. The as-imported `capture_timestamp` is **never overwritten**: it
+    /// The correction is written to the `capture_timestamp_user` register, so concurrent corrections
+    /// from two devices converge by the register order. The as-imported `capture_timestamp` is **never overwritten**: it
     /// stays what the original said, and the effective instant
     /// ([`SidecarV1::effective_capture_timestamp`](capsule_core::sidecar::SidecarV1::effective_capture_timestamp))
     /// is the correction.
@@ -117,10 +115,9 @@ impl Workspace {
             .effective_capture_timestamp()
             .to_owned();
         let corrected = capture.to_string();
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
-            s.capture_timestamp_user.set(corrected, ts, device);
+            s.capture_timestamp_user.set(corrected, stamp);
         })?;
         let head = self.assets[asset_id].chain.head();
         tracing::info!(
@@ -230,10 +227,9 @@ impl Workspace {
             return Err(LifecycleError::NotFound(format!("asset {asset_id}")));
         }
         let set = location.is_some();
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
-            s.gps_user.set(location, ts, device);
+            s.gps_user.set(location, stamp);
         })?;
         tracing::info!(
             asset_id = %asset_id,

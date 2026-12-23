@@ -1027,6 +1027,55 @@ fn a_peer_update_whose_metadata_blob_does_not_bind_is_refused_unwritten() {
     assert!(!b.assets[&held].sidecar.tags_user.value().contains("keeper"));
 }
 
+/// A peer update whose sealed sidecar holds a write deeper than its record is refused, for an
+/// asset held here and for a new one, and the held one is left as it was. The same write at its
+/// record's depth is written.
+#[test]
+fn a_peer_update_holding_a_write_deeper_than_its_record_is_refused_unwritten() {
+    use capsule_core::crypto::provenance::Action;
+    use capsule_core::metadata::crdt::Stamp;
+
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (mut a, mut b, album) = paired(lib_a.path(), lib_b.path(), src.path(), 2);
+    let held: Vec<Uuid> = b.asset_ids();
+    let (forged, sound) = (held[0], held[1]);
+    let photo = src.path().join("new.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF taken after the pairing").unwrap();
+    let new = a.import_asset(album, &photo).unwrap();
+    let device = a.account.device.device_id;
+    for (asset, depth) in [(forged, 3), (new, 3), (sound, 2)] {
+        a.append_lifecycle(&asset, Action::MetadataUpdate, None, |s, _| {
+            s.caption.set(
+                "forever".into(),
+                Stamp::new(depth, "2026-01-01T00:00:00Z", device),
+            );
+        })
+        .unwrap();
+    }
+    let before = b.local_heads();
+    let (restored, mut artifact) = restored_from(&a, src.path());
+
+    for asset in [forged, new] {
+        let refused = b
+            .apply_peer_restored(&restored[&asset], &mut artifact, &a.directory)
+            .unwrap_err();
+        assert!(
+            matches!(&refused, LifecycleError::RestoredMetadata(why) if why.contains("deeper")),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(b.local_heads(), before);
+    assert!(b.asset(&new).is_none());
+
+    b.apply_peer_restored(&restored[&sound], &mut artifact, &a.directory)
+        .unwrap();
+    assert_eq!(b.local_heads().get(&sound), a.local_heads().get(&sound));
+}
+
 // ── The create's superseded metadata blob ─────────────────────────────────────
 
 /// The content address `asset_id`'s `create` binds for its metadata blob.

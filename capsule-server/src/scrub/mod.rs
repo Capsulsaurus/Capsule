@@ -1033,10 +1033,11 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
     // An owner with receipts and no ledger directory has lost the ledger that held them.
     let owners: BTreeSet<OwnerId> = owners.into_iter().chain(filed).collect();
     for owner in owners {
-        let scan = ledger.scan(&owner).await.map_err(ledger_failure)?;
         // The head the index recorded: without it a tail cut at an entry boundary reads as a
-        // shorter, valid ledger.
+        // shorter, valid ledger. Read before the scan, so that an append of a running server
+        // between the two is not taken for a cut.
         let anchor = context.references.index().ledger_head(&owner).await?;
+        let scan = ledger.scan(&owner).await.map_err(ledger_failure)?;
         let chain = keys.verify(&owner, &scan, anchor);
         let intact = chain.fault.is_none();
         if let Some(fault) = chain.fault {

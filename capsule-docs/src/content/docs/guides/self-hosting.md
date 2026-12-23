@@ -477,6 +477,11 @@ verifies the ledgers' signatures.
    first release, a new build may refuse what an older one signed. The rebuild restores nothing after
    that entry, but the photos behind it are still in `BLOB_ROOT`, and `gc` deletes no blob until every
    ledger verifies. Restore the ledger from a backup, or go back to the build that signed it.
+5. If you have neither, `gc` prints a line for that ledger with the option that accepts the break:
+   `capsule-server gc --apply --accept-ledger-break OWNER@N`. Photos recorded after entry N that the
+   database does not hold are then given up, and `gc` deletes their blobs. Take a copy of `BLOB_ROOT`
+   first. Pass the option on every run: the server does not store it. A lost `ATTESTATION_KEY_SEED`
+   leaves every ledger it signed in this state, so back the seed up.
 
 A server that applied lifecycle ops (delete, restore, metadata update, derivative, replace) before
 it recorded their blobs' sizes holds those references at size 0. Run
