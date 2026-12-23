@@ -168,7 +168,7 @@ impl rest::HttpBackend for Watch {
                 if request.body().as_bytes().is_some() {
                     pace.progress.on_sent_all();
                 } else {
-                    pace.progress.on_sent();
+                    pace.progress.on_sending();
                 }
             }
             *lock(&seen) = Seen {

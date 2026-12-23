@@ -164,7 +164,7 @@ W4 (planned #1387). Every range in flight reserves its length against one device
 
 W5. Lanes are served round-robin, and a lane serves its lowest tier first and never skips its own head, so one server's originals cannot starve another's index tier.
 
-W6. A lane that holds budget for the stall bound (2 minutes) while no byte moves on it has its reservations revoked: its work returns to the front of its queue and it waits one more bound. A failed range sent again does not restart the bound, and a lane that only waits, for the budget, a `Retry-After` or a finalization, is not stalled.
+W6. A lane that holds budget for the stall bound (2 minutes) while no byte moves on it has its reservations revoked: its work returns to the front of its queue and it waits one more bound. Sending a failed range again does not restart the bound unless a byte of it moves, and a lane that only waits, for the budget, a `Retry-After` or a finalization, is not stalled.
 
 W7. A lane's queue is rebuilt from the local index and its own server's truth, never from another's. Losing it loses no work.
 
@@ -180,7 +180,7 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 - Guards: `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_changed_since_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_library_original_edited_mid_upload_is_never_re_sent`.
 - Re-seal: `capsule-library/src/lifecycle/reseal/tests.rs::a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces`, `capsule-library/src/lifecycle/reseal/tests.rs::the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source`.
 - Staging: `capsule-sdk/src/staged/tests.rs::staged_plan_is_always_a_ladder_prefix`, `capsule-sdk/src/staged/tests.rs::staged_release_gate_refuses_until_t2_is_durable`.
-- Queue: `capsule-sdk/src/upload/queue/tests.rs::lanes_are_served_round_robin`, `capsule-sdk/src/upload/queue/tests.rs::the_byte_budget_bounds_every_range_in_flight_across_lanes`.
+- Queue: `capsule-sdk/src/upload/queue/tests.rs::lanes_are_served_round_robin`, `capsule-sdk/src/upload/queue/tests.rs::the_byte_budget_bounds_every_range_in_flight_across_lanes`, `capsule-sdk/src/push/tests.rs::a_lane_whose_retries_send_nothing_is_revoked`.
 - Not tested: several lanes pushing to several real servers.
 
 ## Gaps

@@ -170,6 +170,86 @@ impl MockServer {
     }
 }
 
+/// `der` as a PEM certificate.
+pub(crate) fn pem(der: &[u8]) -> Vec<u8> {
+    use base64::Engine as _;
+
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n").into_bytes()
+}
+
+/// TLS for `https://localhost` under a certificate no public root vouches for, and that
+/// certificate as the PEM a user adds ([`crate::net::trust::trust_ca`]).
+pub(crate) fn tls_acceptor() -> (tokio_rustls::TlsAcceptor, Vec<u8>) {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        // The library's own defaults, as a proxy in front of a Capsule server runs them.
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![certified.cert.der().clone()],
+        rustls::pki_types::PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into()),
+    )
+    .unwrap();
+    (
+        tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+        pem(certified.cert.der()),
+    )
+}
+
+/// A TLS proxy in front of a [`MockServer`], at an `https` origin whose private CA the process
+/// trusts for it alone.
+pub(crate) struct TlsFront {
+    pub(crate) origin: String,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TlsFront {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+impl TlsFront {
+    /// Stand in front of `server`. A connection `answers` says no to is accepted and never spoken
+    /// to, so its handshake cannot finish and no byte of its request ever leaves the client.
+    pub(crate) async fn start(
+        server: &MockServer,
+        answers: impl Fn() -> bool + Send + 'static,
+    ) -> Self {
+        let (acceptor, ca) = tls_acceptor();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("https://localhost:{port}");
+        crate::net::trust::trust_ca(&origin, &ca).unwrap();
+        let upstream = server.addr;
+        let handle = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if !answers() {
+                    connections.spawn(async move {
+                        // Held until the client gives up on it.
+                        let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+                    });
+                    continue;
+                }
+                let acceptor = acceptor.clone();
+                connections.spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let mut server = tokio::net::TcpStream::connect(upstream).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut tls, &mut server).await;
+                });
+            }
+        });
+        Self { origin, handle }
+    }
+}
+
 /// One row of `GET /v1/assets/{id}/receipts` holding `cbor`: the signed bytes a client reads, and
 /// the contract's other required members, which it does not trust.
 pub(crate) fn receipt_row(seq: impl std::fmt::Display, cbor: &[u8]) -> String {

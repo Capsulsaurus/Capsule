@@ -1,18 +1,13 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use base64::Engine as _;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::testmock::pem;
 
 /// The PEM file an operator would hand out for `der`.
-fn pem(der: &[u8]) -> Vec<u8> {
-    let body = base64::engine::general_purpose::STANDARD.encode(der);
-    format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n").into_bytes()
-}
-
 /// Read one request's head and answer it with `response`.
 async fn answer(mut stream: impl AsyncRead + AsyncWrite + Unpin, response: &str) {
     let mut head = Vec::new();
@@ -29,20 +24,7 @@ async fn answer(mut stream: impl AsyncRead + AsyncWrite + Unpin, response: &str)
 /// A server on `https://localhost:{port}` behind a private CA, which it returns as PEM. It
 /// answers `200` to everything and reports the key-exchange group of each completed handshake.
 async fn private_front() -> (String, Vec<u8>, mpsc::UnboundedReceiver<rustls::NamedGroup>) {
-    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        // The library's own defaults, as a proxy in front of a Capsule server runs them.
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .unwrap()
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![certified.cert.der().clone()],
-        rustls::pki_types::PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into()),
-    )
-    .unwrap();
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let (acceptor, ca) = crate::testmock::tls_acceptor();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!(
         "https://localhost:{}",
@@ -59,7 +41,7 @@ async fn private_front() -> (String, Vec<u8>, mpsc::UnboundedReceiver<rustls::Na
             answer(tls, "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n").await;
         }
     });
-    (origin, pem(certified.cert.der()), seen)
+    (origin, ca, seen)
 }
 
 /// **Client TLS is post-quantum.** A client the SDK builds and a server on the library's

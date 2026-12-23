@@ -1059,7 +1059,15 @@ impl ExchangeProgress {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The body started sending, or a piece of it left, now.
+    /// The request started now, with a body to send. Nothing has moved yet, so the lane is not
+    /// told: a request that gets no further leaves a stalled lane counted as one.
+    pub fn on_sending(&self) {
+        self.set(Phase::Sending {
+            last: tokio::time::Instant::now(),
+        });
+    }
+
+    /// A piece of the body left, now.
     pub fn on_sent(&self) {
         self.lane.mark(std::time::Instant::now());
         self.set(Phase::Sending {
@@ -1143,7 +1151,7 @@ impl PacedBody {
     /// A body of `bytes` that reports to `progress`. Starts the send clock now.
     #[must_use]
     pub fn new(bytes: bytes::Bytes, progress: ExchangeProgress) -> Self {
-        progress.on_sent();
+        progress.on_sending();
         Self {
             remaining: bytes,
             progress,
@@ -1165,10 +1173,9 @@ impl http_body::Body for PacedBody {
         }
         let take = self.remaining.len().min(PACED_PIECE);
         let piece = self.remaining.split_to(take);
+        self.progress.on_sent();
         if self.remaining.is_empty() {
             self.progress.on_sent_all();
-        } else {
-            self.progress.on_sent();
         }
         std::task::Poll::Ready(Some(Ok(http_body::Frame::data(piece))))
     }

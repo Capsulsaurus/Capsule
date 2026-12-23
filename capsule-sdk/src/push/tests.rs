@@ -1726,6 +1726,110 @@ async fn a_stalled_lane_is_revoked_and_runs_again() {
     );
 }
 
+/// **A retry that sends nothing leaves the lane stalled.** The server answers the session's
+/// create, then takes connections without speaking, so each attempt at the range is cut and sent
+/// again and no byte ever moves. The lane is revoked after the bound for all that, and its
+/// bundle starts over; the server speaks again before then, which an unrevoked lane would have
+/// used to finish the session it had.
+#[tokio::test]
+async fn a_lane_whose_retries_send_nothing_is_revoked() {
+    const STALL: Duration = Duration::from_millis(800);
+    let (_dir, bundle) = real_bundle();
+    let created: Arc<Mutex<Vec<String>>> = Arc::default();
+    let first_create: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
+    let server = MockServer::start({
+        let (created, first_create) = (created.clone(), first_create.clone());
+        move |req: &MockRequest| {
+            if req.method == "POST" {
+                let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+                let mut created = created.lock().unwrap();
+                created.push(body["hash"].as_str().unwrap().to_owned());
+                first_create
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(std::time::Instant::now);
+                let id = format!("s-{}", created.len());
+                return MockResponse::new(201, "Created")
+                    .header("X-Capsule-Offset", "0")
+                    .json_body(format!(
+                        r#"{{"id":{id:?},"upload_url":"/upload/{id}","suggested_chunk_size":262144}}"#
+                    ));
+            }
+            let offset: u64 = req
+                .header("X-Capsule-Offset")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            MockResponse::new(204, "No Content").header(
+                "X-Capsule-Offset",
+                (offset + req.body.len() as u64).to_string(),
+            )
+        }
+    })
+    .await;
+    let unspoken = Arc::new(AtomicUsize::new(0));
+    let front = crate::testmock::TlsFront::start(&server, {
+        let unspoken = unspoken.clone();
+        move || {
+            // Revoked by one and a quarter bounds, served again after two.
+            let speaks = first_create
+                .lock()
+                .unwrap()
+                .is_none_or(|at| at.elapsed() >= STALL * 7 / 4);
+            if !speaks {
+                unspoken.fetch_add(1, Ordering::SeqCst);
+            }
+            speaks
+        }
+    })
+    .await;
+    let client =
+        crate::upload::UploadClient::new(crate::upload::UploadTransport::with_static_token(
+            crate::net::trust::http_client_for(&front.origin).unwrap(),
+            front.origin.clone(),
+            &bundle.protocol_version,
+            crate::upload::StaticToken("test-token".into()),
+        ))
+        .with_request_bounds(crate::net::RequestBounds::new(
+            STALL / 8,
+            Duration::from_secs(5),
+        ));
+    let scheduler = StagedScheduler::new(
+        capsule_library::import::UploadPolicy::Full,
+        ConnectionClass::Unmetered,
+    );
+    let held = HashSet::new();
+    let lanes = [LanePush {
+        server: ServerKey::new(front.origin.clone()),
+        client: &client,
+        bundles: vec![LaneBundle {
+            bundle: &bundle,
+            held: &held,
+        }],
+        session_cap: None,
+    }];
+
+    let results = push_lanes_within(
+        &scheduler,
+        &lanes,
+        false,
+        PUSH_BYTE_BUDGET,
+        LaneWindows::new(1, 1),
+        STALL,
+    )
+    .await;
+
+    results[0][0].as_ref().expect("the bundle ran again");
+    assert!(
+        unspoken.load(Ordering::SeqCst) >= 2,
+        "the range was sent again before the lane was stopped"
+    );
+    let created = created.lock().unwrap();
+    assert_eq!(
+        created[0], created[1],
+        "the revoked bundle started over: {created:?}"
+    );
+}
+
 #[tokio::test]
 async fn an_empty_push_run_returns_nothing() {
     fn assert_send<T: Send>(value: T) -> T {

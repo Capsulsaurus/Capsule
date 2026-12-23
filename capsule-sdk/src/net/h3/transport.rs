@@ -590,7 +590,7 @@ async fn exchange(
 ) -> Result<http::Response<Bytes>, TransportError> {
     let failed = |e: &dyn std::fmt::Display| TransportError::Exchange(e.to_string());
     let (parts, mut body) = request.into_parts();
-    progress.on_sent();
+    progress.on_sending();
     let mut stream = send
         .send_request(http::Request::from_parts(parts, ()))
         .await
