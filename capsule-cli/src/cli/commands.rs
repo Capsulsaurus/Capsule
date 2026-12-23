@@ -1096,6 +1096,24 @@ pub(crate) enum ShareCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Open a share link somebody sent you, and save the files it shows. Needs no account: the
+    /// files are decrypted here, and the server that has them learns neither the link's secret nor
+    /// its passphrase
+    Open {
+        /// The whole URL you were sent, with everything after its #. Quote it
+        #[arg(value_name = "URL")]
+        url: String,
+        /// Folder to save the files in; made if missing. A file already there is left alone
+        #[arg(long, value_name = "DIR")]
+        out: PathBuf,
+        /// Read the link's passphrase from stdin instead of prompting, if it has one
+        #[arg(long)]
+        link_passphrase_stdin: bool,
+        /// Print the outcome as one JSON document on stdout: what was shared, and each file's asset
+        /// id, content type, size, path, and whether it was written
+        #[arg(long)]
+        json: bool,
+    },
     /// Revoke a share link, so its URL stops opening
     Revoke {
         /// The link's opaque id: the 32 hex characters after /s/ in its URL

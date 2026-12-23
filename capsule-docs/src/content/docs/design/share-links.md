@@ -22,7 +22,7 @@ A user wants to show an asset or an album to someone who has no account. That pe
 
 The server serves the link to anyone who asks and must learn neither the content nor what is shared. Strangers may guess addresses, guess passphrases or use a public link to burn bandwidth. A viewer may keep what it saw.
 
-**The limit that decides whether to use this feature:** a browser viewer runs code the server serves, and that code reads the secret in the address. "The server never sees the secret" holds against a server that serves honest code. It does not hold against one that serves code to send the secret away. Subresource integrity does not close this, because the server also serves the page that names the hashes. Published hashes of the web client narrow it (:rule[L2]). A client that is installed and opens links itself does not depend on it (:rule[L1]), and none does yet.
+**The limit that decides whether to use this feature:** a browser viewer runs code the server serves, and that code reads the secret in the address. "The server never sees the secret" holds against a server that serves honest code. It does not hold against one that serves code to send the secret away. Subresource integrity does not close this, because the server also serves the page that names the hashes. Published hashes of the web client narrow it (:rule[L2]). A client that is installed and opens the link itself does not depend on it (:rule[L1]). The command line does, and the apps do not yet ([#1780](https://github.com/Capsulsaurus/Capsule/issues/1780)).
 
 More limits apply today:
 
@@ -113,7 +113,7 @@ P3. Capture metadata travels only in the stripped sidecar inside the record. A f
 
 :::rules[Clients that do not trust served code]{complete}
 
-L1 (planned #1469). An installed native client opens share links itself, so the link never runs code from the server.
+L1. A native client that opens a share link opens it itself, with every check the browser viewer makes, and never by showing the server's page. It needs no account, and its requests carry no credential, so the server cannot tell which account opened the link.
 
 L2. Each release publishes the web client and the hash of each of its files, from a build anyone can repeat, so a third party can check what a server serves. `scripts/web-bundle.sh check` compares a server with that list. It proves what the server sent to whoever asked, at that moment: a server can still send one visitor other code. An operator who changes the client publishes their own list or fails the check.
 
@@ -181,8 +181,8 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 
 Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::a_fragment_reads_back_and_nothing_else_reads`, `sharing/record/tests.rs::a_record_or_scope_the_links_key_did_not_sign_is_refused`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/record/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/record/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/record/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
 
-`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8], and `capsule-web/src/lib/share-open.test.ts` the browser's half of :rule[K7] and :rule[S9]. Nothing tests :rule[S5] or :rule[L1]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
+`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8], and `capsule-web/src/lib/share-open.test.ts` the browser's half of :rule[K7] and :rule[S9]. `capsule-sdk/src/share/open/tests.rs` holds :rule[L1], and :rule[K1] for a native client. Nothing tests :rule[S5]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
 
 ## Gaps
 
-The planned rules above, and [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512) on the password wrap a link uses.
+The planned rules above, [#1780](https://github.com/Capsulsaurus/Capsule/issues/1780) for the apps, and [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512) on the password wrap a link uses.

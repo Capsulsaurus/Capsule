@@ -1,4 +1,5 @@
-//! The owner's two share-link operations over the generated client (#622): register a link
+//! Share links. [`open`] is the recipient's side; the rest of this module is the owner's: the
+//! two share-link operations over the generated client (#622): register a link
 //! the issuing client published (`POST /v1/shares`), and revoke one (`DELETE
 //! /v1/shares/{opaque_id}`).
 //!
@@ -18,6 +19,8 @@
 //!
 //! The fragment secret never reaches this module's requests: [`issue_request`] reads the opaque
 //! id, the publication and the expiry, and the URL is assembled locally by [`share_url`].
+
+pub mod open;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;

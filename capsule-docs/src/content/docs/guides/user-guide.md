@@ -105,6 +105,10 @@ walk are in the library; once they are gone, so is that context.
   fragment, which never reaches the server. It opens the assets the album holds now: share the
   album again for ones you add later.
 - `capsule share revoke <id>` stops a link from opening.
+- `capsule share open '<url>' --out ./from-alex` saves the files of a link somebody sent you. It
+  needs no account, and it runs no code from their server, which opening the link in a browser
+  does. It asks for the link passphrase if there is one. Files already in the folder are left
+  alone, so running it again goes on after an interruption.
 
 **Links made by an earlier build no longer open.** Revoke each one and issue a new link. An album
 link of that time carried the album's own keys, which open everything added under them later, so

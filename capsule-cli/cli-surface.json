@@ -2965,6 +2965,53 @@
           "name": "create"
         },
         {
+          "about": "Open a share link somebody sent you, and save the files it shows. Needs no account: the files are decrypted here, and the server that has them learns neither the link's secret nor its passphrase",
+          "args": [
+            {
+              "help": "The whole URL you were sent, with everything after its #. Quote it",
+              "id": "url",
+              "positional": true,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "URL"
+              ]
+            },
+            {
+              "help": "Folder to save the files in; made if missing. A file already there is left alone",
+              "id": "out",
+              "long": "out",
+              "positional": false,
+              "repeatable": false,
+              "required": true,
+              "takes_value": true,
+              "value_names": [
+                "DIR"
+              ]
+            },
+            {
+              "help": "Read the link's passphrase from stdin instead of prompting, if it has one",
+              "id": "link_passphrase_stdin",
+              "long": "link-passphrase-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout: what was shared, and each file's asset id, content type, size, path, and whether it was written",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "name": "open"
+        },
+        {
           "about": "Revoke a share link, so its URL stops opening",
           "args": [
             {

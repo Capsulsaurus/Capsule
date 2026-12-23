@@ -17,11 +17,12 @@
 use capsule_cli::remote::RemoteConfig;
 use capsule_cli::session::SessionStore;
 use capsule_cli::share::{self, CreateRequest, IssuedShare, ShareCommandError};
-use capsule_core::sharing::ShareScope;
+use capsule_core::sharing::{ShareScope, SharingError};
 use capsule_e2e::fixtures::{large_synthetic_jpeg, synthetic_jpeg};
 use capsule_e2e::push::push_asset;
 use capsule_e2e::{Device, PROTOCOL_VERSION, Server};
 use capsule_sdk::rest;
+use capsule_sdk::share::open::OpenShareError;
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -235,6 +236,49 @@ async fn e2e_case_14_a_link_the_cli_issues_opens_from_its_url_and_stops_when_rev
         vec![(large.to_string(), source_bytes(&owner, "large.jpg"))]
     );
 
+    // The native client opens the same links, with neither a library nor a session, and leaves what
+    // it already saved alone (#1469).
+    let folder = tempfile::tempdir().expect("a folder to save in");
+    let no_passphrase = || Err("an album link without a passphrase asks for none");
+    let first = share::open(&album_link.url, folder.path(), no_passphrase)
+        .await
+        .expect("`capsule share open` opens the album link");
+    assert_eq!(first.kind, capsule_core::sharing::ScopeKind::Album);
+    let mut saved: Vec<_> = first
+        .files
+        .iter()
+        .map(|file| {
+            assert!(file.written);
+            let bytes = std::fs::read(&file.path).expect("the file is saved");
+            assert_eq!(bytes.len() as u64, file.size);
+            (file.asset_id.to_string(), bytes)
+        })
+        .collect();
+    saved.sort();
+    assert_eq!(saved, expected);
+    let again = share::open(&album_link.url, folder.path(), no_passphrase)
+        .await
+        .expect("opening it again succeeds");
+    assert!(again.files.iter().all(|file| !file.written));
+    assert_eq!(
+        std::fs::read_dir(folder.path()).expect("lists").count(),
+        2,
+        "nothing unfinished is left behind"
+    );
+    let protected = tempfile::tempdir().expect("a folder to save in");
+    let answer = |passphrase: &'static str| move || Ok::<_, String>(passphrase.to_owned());
+    match share::open(&asset_link.url, protected.path(), answer("a guess")).await {
+        Err(ShareCommandError::Open(OpenShareError::Sharing(SharingError::WrongPassphrase))) => {}
+        other => panic!("a wrong passphrase opens nothing: {other:?}"),
+    }
+    let one = share::open(&asset_link.url, protected.path(), answer(LINK_PASSPHRASE))
+        .await
+        .expect("the passphrase opens it");
+    assert_eq!(
+        std::fs::read(&one.files[0].path).expect("the file is saved"),
+        source_bytes(&owner, "large.jpg")
+    );
+
     // Revocation turns the link into the same 404 an id that never existed gets.
     let never_issued = Uuid::now_v7().simple().to_string();
     let baseline = not_found(&server, &never_issued).await;
@@ -247,6 +291,11 @@ async fn e2e_case_14_a_link_the_cli_issues_opens_from_its_url_and_stops_when_rev
         baseline,
         "a revoked link is indistinguishable from one that never existed"
     );
+
+    match share::open(&album_link.url, folder.path(), no_passphrase).await {
+        Err(ShareCommandError::Open(OpenShareError::NotFound)) => {}
+        other => panic!("a revoked link does not open: {other:?}"),
+    }
 
     // The other link is untouched, and revoking it again answers the same.
     assert_eq!(

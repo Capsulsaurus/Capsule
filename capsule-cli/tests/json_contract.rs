@@ -10,7 +10,8 @@
 //! part of the contract.
 //!
 //! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
-//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `share create`, `share revoke`,
+//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `share create`, `share open`,
+//! `share revoke`,
 //! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
@@ -96,6 +97,8 @@
 //!   false`), and with no server the login itself fails.
 //! - `share_create_json_over_an_empty_scope_prints_nothing_on_stdout` — a local refusal before
 //!   any request: non-zero exit, empty stdout, the reason on stderr.
+//! - `share_open_json_of_a_cut_link_prints_nothing_on_stdout` — a URL without its fragment: a local
+//!   refusal, no folder made.
 //! - `share_revoke_json_with_a_malformed_id_prints_nothing_on_stdout` — a local refusal before
 //!   any request, as for create.
 //! - `drop_link_create_json_with_a_past_expiry_prints_nothing_on_stdout` and
@@ -991,6 +994,18 @@ fn share_create_json_over_an_empty_scope_prints_nothing_on_stdout() {
             "--json",
         ],
     ));
+}
+
+#[test]
+fn share_open_json_of_a_cut_link_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    let out = scratch.library();
+    let url = "https://capsule.example/s/0192f1a0000070008000000000000000";
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["share", "open", url, "--out", path(&out), "--json"]
+    ));
+    assert!(!out.exists());
 }
 
 #[test]

@@ -998,6 +998,12 @@ async fn dispatch(command: Commands) -> Result<()> {
                 })
                 .await?;
             }
+            ShareCommands::Open {
+                url,
+                out,
+                link_passphrase_stdin,
+                json,
+            } => share_open(&url, &out, link_passphrase_stdin, json).await?,
             ShareCommands::Revoke { opaque_id, json } => share_revoke(&opaque_id, json).await?,
         },
 
@@ -3235,6 +3241,36 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
         }
         Err(error) => Err(eyre!(
             "Share link not issued: {}",
+            share::describe_error(&error)
+        )),
+    }
+}
+
+/// `capsule share open`: save the files the link at `url` shows to the folder `out`.
+///
+/// With `json`, stdout carries exactly one document, the [`share::OpenedShare`].
+async fn share_open(url: &str, out: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
+    let passphrase = || {
+        if passphrase_stdin {
+            read_password(Some("--link-passphrase-stdin"), String::new())
+        } else {
+            Password::new()
+                .with_prompt("Link passphrase (whoever sent you the link has it)")
+                .interact()
+                .map_err(|e| eyre!("Failed to read password: {e}"))
+        }
+    };
+    match share::open(url, out, passphrase).await {
+        Ok(opened) if json => {
+            println!("{}", serde_json::to_string_pretty(&opened)?);
+            Ok(())
+        }
+        Ok(opened) => {
+            share::render_opened(&opened, out);
+            Ok(())
+        }
+        Err(error) => Err(eyre!(
+            "Share link not opened: {}",
             share::describe_error(&error)
         )),
     }

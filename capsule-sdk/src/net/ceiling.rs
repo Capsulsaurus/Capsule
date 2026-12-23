@@ -19,7 +19,8 @@ pub(crate) const RECORD_BYTES: usize = 2 * 1024 * 1024;
 /// The cap on a page, and on a list the account's own data makes long.
 pub(crate) const LIST_BYTES: usize = 64 * 1024 * 1024;
 
-/// The cap on a sealed metadata blob answered whole: the largest the SDK opens.
+/// The cap on a sealed metadata blob answered whole, and on a share link's wrapped secret, which
+/// holds a key for each file of an album.
 const METADATA_BYTES: usize = 16 * 1024 * 1024;
 
 /// The operations whose answer grows with an account or a page.
@@ -49,7 +50,11 @@ fn of(operation: Option<&ops::Operation>) -> Option<usize> {
     match operation {
         Some(operation) if BLOBS.contains(operation) => None,
         Some(operation) if LISTS.contains(operation) => Some(LIST_BYTES),
-        Some(operation) if *operation == ops::GET_PULLED_ASSET_METADATA => Some(METADATA_BYTES),
+        Some(operation)
+            if [ops::GET_PULLED_ASSET_METADATA, ops::SHARE_WRAPPED_SECRET].contains(operation) =>
+        {
+            Some(METADATA_BYTES)
+        }
         _ => Some(RECORD_BYTES),
     }
 }
