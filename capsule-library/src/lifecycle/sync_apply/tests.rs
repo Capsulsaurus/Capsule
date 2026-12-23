@@ -897,7 +897,7 @@ pub(in crate::lifecycle) struct Pair {
     pub(in crate::lifecycle) _libs: (TempDir, TempDir),
 }
 
-fn pair() -> Pair {
+pub(in crate::lifecycle) fn pair() -> Pair {
     use capsule_core::crypto::keys::MasterKey;
 
     use crate::lifecycle::{FAST_PARAMS, SidecarEnrichment, SignedImportOptions};
@@ -987,7 +987,7 @@ impl Pair {
     }
 
     /// Adopt `a`'s create of the asset on `b`, from its opened original.
-    fn adopt_create(&mut self) -> Wire {
+    pub(in crate::lifecycle) fn adopt_create(&mut self) -> Wire {
         let wire = head_wire(&self.a, self.asset);
         let plaintext = self.open_on_b(&wire, None);
         let (outcome, adoption) = self

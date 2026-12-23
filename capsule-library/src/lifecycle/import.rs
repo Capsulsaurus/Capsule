@@ -1444,7 +1444,8 @@ impl Workspace {
             blobs: release_blobs(asset),
             verify_asset_accepted: self
                 .verify(&asset_id)
-                .is_ok_and(|outcome| outcome == VerifyOutcome::Accept),
+                .is_ok_and(|outcome| outcome == VerifyOutcome::Accept)
+                && self.create_is_admitted(asset),
         }))
     }
 

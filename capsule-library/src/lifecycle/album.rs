@@ -441,6 +441,7 @@ impl Workspace {
         {
             return Err(AlbumStoreError::MalformedSeed(album_id).into());
         }
+        self.record_creates(album_id)?;
         let next = {
             let album = self
                 .albums

@@ -441,7 +441,7 @@ design/cryptography/album-keys	M1	972b253e4ad57fc3
 design/cryptography/album-keys	M2	42558579825e6f77
 design/cryptography/album-keys	M3	adeae46b3bf843c3
 design/cryptography/album-keys	M4	73d97c79f80256b1
-design/cryptography/album-keys	M5	3889c80e22d020a6
+design/cryptography/album-keys	M5	b6efeb7cdaea597e
 design/cryptography/album-keys	R1	6aa6b7db00273a25
 design/cryptography/album-keys	R2	854df68617ead320
 design/cryptography/album-keys	R3	8c2986bb032f0706
@@ -650,10 +650,13 @@ design/cryptography/write-authorization	A1	301d05a96bf02ed0
 design/cryptography/write-authorization	A2	275035f4d5b2df1a
 design/cryptography/write-authorization	A3	9257ef1afa514720
 design/cryptography/write-authorization	A4	04e9e306080c3e7b
-design/cryptography/write-authorization	C1	ac58697d4b9c1e9f
-design/cryptography/write-authorization	C2	1cb985c4a5ee40a1
+design/cryptography/write-authorization	C1	39b4108b4fa33a8b
+design/cryptography/write-authorization	C2	e00eef990eedec19
 design/cryptography/write-authorization	C3	5e589e28132cedd5
 design/cryptography/write-authorization	C4	fb839885f0377513
+design/cryptography/write-authorization	C5	0d95b6b84f1d8ba3
+design/cryptography/write-authorization	C6	782e7b5243aa7cc2
+design/cryptography/write-authorization	C7	d3cacec321601110
 design/cryptography/write-authorization	O1	d4d34ad56709a0da
 design/cryptography/write-authorization	O2	49be6ac6aeb3a0a3
 design/cryptography/write-authorization	O3	108abeacab4884e6

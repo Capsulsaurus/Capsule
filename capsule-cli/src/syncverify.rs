@@ -13,6 +13,7 @@
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord, RecordDecodeError};
+use capsule_core::crypto::verify_asset::PendingReason;
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::sync::{ChangeKind, FeedEntry, fetch_history};
@@ -244,7 +245,13 @@ impl Judge<'_> {
                 Ok(())
             }
             Err(SyncApplyOutcome::Pending(reason)) => {
-                Err(Hold::pending("awaiting_keys", format!("{reason:?}")))
+                let code = match reason {
+                    PendingReason::NotAdmitted => "not_admitted",
+                    PendingReason::AmkNotYetLocal | PendingReason::NewerManifestVersion => {
+                        "awaiting_keys"
+                    }
+                };
+                Err(Hold::pending(code, format!("{reason:?}")))
             }
             Err(SyncApplyOutcome::Quarantined(reason)) => Err(hold_of(&reason)),
         }

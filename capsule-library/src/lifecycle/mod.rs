@@ -32,6 +32,7 @@
 //! [`verify_asset`]: capsule_core::crypto::verify_asset::verify_asset
 //! [`ReferenceAuthority`]: capsule_core::crypto::authority::ReferenceAuthority
 
+mod admission;
 mod album;
 mod authors;
 mod backup;
@@ -122,6 +123,9 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
+    /// The album did not take this device's admission of a late create.
+    #[error(transparent)]
+    Admission(#[from] capsule_core::crypto::authority::AdmissionRefused),
     /// The asset is held, and its original is not on this device: the server holds it, or it was
     /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
     /// other.

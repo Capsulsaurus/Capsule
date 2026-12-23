@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use openmls::prelude::{BasicCredential, KeyPackage, LeafNodeParameters};
 use uuid::Uuid;
 
+use super::super::super::admission::Admission;
 use super::super::messages::HistoryPolicy;
 use super::super::tests::{
     Device, add_and_join_relaying, album, known, known_except, leaf_of, to_in,
@@ -42,9 +43,11 @@ impl Hostile {
         by: &mut OpenMlsAuthority,
         edit: impl FnOnce(&mut AlbumContext),
     ) -> (SignedHandshake, Option<SignedHandshake>) {
+        let closing = by.admissions.open().closing();
         let mut context = AlbumContext {
             amk_version: by.next_version().unwrap(),
             write_tier_pub: HybridSigningKey::generate().verifying_key(),
+            history: by.history_after(closing).unwrap(),
             ..by.context.clone()
         };
         edit(&mut context);
@@ -55,6 +58,7 @@ impl Hostile {
             adds.push(key_package);
         }
         let aad = crate::cbor::to_canonical_vec(&CommitAad {
+            closing,
             tombstone: self.tombstone,
         })
         .unwrap();
@@ -214,6 +218,56 @@ fn a_commit_that_attests_another_epoch_is_refused_before_it_is_merged() {
     ));
     assert_eq!(album.writer.export_state().unwrap(), before);
     assert_eq!(album.writer.is_tombstoned(), None);
+}
+
+/// The context a commit leaves behind has to carry on both chains, whoever opens the epoch.
+#[test]
+fn a_commit_that_does_not_carry_on_the_history_is_refused() {
+    let mut album = album();
+    let forged = Hash32::from_bytes([7; 32]);
+    let keys = Hostile::default().commit(&mut album.owner, |context| context.history.keys = forged);
+    let closings = Hostile::default().commit(&mut album.owner, |context| {
+        context.history.closings = forged;
+    });
+    let kept = album.owner.context.history;
+    let stale = Hostile::default().commit(&mut album.owner, |context| context.history = kept);
+    for commit in [keys, closings, stale] {
+        let refusal = refused_for_nothing(&mut album.writer, &commit);
+        assert!(
+            matches!(refusal, OpenMlsAuthorityError::Context(_)),
+            "{refusal}"
+        );
+    }
+}
+
+/// The commit closes the epoch over what its committer saw. A member that saw the same holds the
+/// set. One that saw something else knows only that it does not, until it is told.
+#[test]
+fn a_commit_closes_the_epoch_it_leaves_over_what_its_committer_saw() {
+    let mut album = album();
+    let create = |n: u8| (Uuid::from_u128(n.into()), Hash32::from_bytes([n; 32]));
+    let epoch = album.owner.epoch_ceiling();
+    album.owner.admissions.record([create(1), create(2)]);
+    album.writer.admissions.record([create(2), create(1)]);
+    album.reader.admissions.record([create(1), create(3)]);
+    let commit = to_in(album.owner.rotate_epoch().unwrap().commit);
+    album.writer.process_commit(&commit, &known()).unwrap();
+    album.reader.process_commit(&commit, &known()).unwrap();
+
+    let dsk = album.writer.identity.dsk.clone();
+    let writer =
+        OpenMlsAuthority::import_state(&album.writer.export_state().unwrap(), dsk).unwrap();
+    let judge = |member: &OpenMlsAuthority, n| member.admission(epoch, &create(n).0, &create(n).1);
+    for member in [&album.owner, &writer] {
+        // Nobody recorded a create in the two epochs before, whose members closed them alike.
+        assert_eq!(judge(member, 1), Admission::Admitted);
+        assert_eq!(judge(member, 3), Admission::Late);
+    }
+    assert_eq!(judge(&album.reader, 3), Admission::Unknown);
+    let creates = album.owner.admissions.creates_of(epoch.0).unwrap().clone();
+    assert!(album.reader.admissions.learn(epoch.0, creates));
+    assert_eq!(judge(&album.reader, 1), Admission::Admitted);
+    assert_eq!(judge(&album.reader, 3), Admission::Late);
 }
 
 #[test]

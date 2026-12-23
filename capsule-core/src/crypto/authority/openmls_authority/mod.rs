@@ -47,6 +47,7 @@ mod accept;
 mod commit;
 mod context;
 mod delivery;
+mod history;
 mod identity;
 mod messages;
 mod provider;
@@ -59,6 +60,7 @@ use std::sync::Arc;
 use accept::{Accepted, Expected};
 use commit::CommitPlan;
 use context::{ALBUM_CONTEXT, AlbumContext};
+use history::{HistoryHeads, PastEpoch};
 use identity::LeafIdentity;
 pub use identity::MlsDeviceIdentity;
 use messages::LeafSignatures;
@@ -89,7 +91,9 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::AlbumAuthority;
+use super::admission::{Admission, Admissions, EpochClosing};
 use crate::ambient::IdSource;
+use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{
     AmkVersion, HybridSigningKey, HybridVerifyingKey, Signer, VerifiedDirectories,
 };
@@ -193,6 +197,10 @@ pub enum OpenMlsAuthorityError {
     /// Two different keys claim one epoch. What this member holds stays.
     #[error("the keys of epoch {0} diverge from the ones this member holds or was told of")]
     KeyDivergence(u32),
+    /// The history a joiner was handed is not the one the album commits to, or gives it more than
+    /// the album's policy does. None of it is taken.
+    #[error("album history refused: {0}")]
+    History(String),
     /// An in-band key-delivery message could not be encoded/decoded or applied.
     #[error("mls key-delivery message: {0}")]
     Message(String),
@@ -247,7 +255,9 @@ type Result<T> = std::result::Result<T, OpenMlsAuthorityError>;
 struct EpochState {
     write_tier_pub: HybridVerifyingKey,
     write_tier_priv: Option<HybridSigningKey>,
-    amk: [u8; AMK_LEN],
+    /// The content key. `None` for an earlier epoch the album's history policy withholds.
+    amk: Option<[u8; AMK_LEN]>,
+    amk_commitment: Hash32,
 }
 
 /// How a member who did not found the album came to it.
@@ -261,9 +271,11 @@ struct Joined {
 
 /// The authenticated data of every commit: what is said of the commit and does not stay with the
 /// group, as the [album context](context) does.
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CommitAad {
+    /// What the epoch this commit closes admitted.
+    closing: EpochClosing,
     /// On the one commit that freezes an album for an upgrade: the freeze every receiving member
     /// recomputes and checks.
     tombstone: Option<upgrade::TombstoneMark>,
@@ -382,6 +394,8 @@ pub struct OpenMlsAuthority {
     opened_by: LeafIdentity,
     /// How this member came to the album, unless it founded it.
     joined: Option<Joined>,
+    /// What each epoch admitted.
+    pub(super) admissions: Admissions,
     /// This member's own commit while it is staged and not yet merged.
     staged: Option<commit::StagedEpoch>,
     /// The device signature of every leaf in the tree, kept to hand on to whoever joins next.
@@ -435,6 +449,7 @@ impl OpenMlsAuthority {
             history_policy,
             amk_version: 1,
             write_tier_pub: write_tier.verifying_key(),
+            history: HistoryHeads::genesis(),
         };
         let group = MlsGroup::builder()
             .ciphersuite(PINNED_CIPHERSUITE)
@@ -456,6 +471,7 @@ impl OpenMlsAuthority {
             ceiling: 0,
             opened_by,
             joined: None,
+            admissions: Admissions::default(),
             staged: None,
             leaf_sigs: LeafSignatures::default(),
             proposed_leaves: LeafSignatures::default(),
@@ -994,6 +1010,7 @@ impl OpenMlsAuthority {
             ceiling: 0,
             opened_by,
             joined: None,
+            admissions: Admissions::default(),
             staged: None,
             leaf_sigs: LeafSignatures::default(),
             proposed_leaves: LeafSignatures::default(),
@@ -1098,7 +1115,8 @@ impl OpenMlsAuthority {
             EpochState {
                 write_tier_pub: context.write_tier_pub.clone(),
                 write_tier_priv: minted,
-                amk,
+                amk: Some(amk),
+                amk_commitment: history::amk_commitment(self.album_id, version, &amk),
             },
         );
         if amk_present {
@@ -1109,6 +1127,22 @@ impl OpenMlsAuthority {
         self.opened_by = opened_by;
         self.proposed_leaves = LeafSignatures::default();
         Ok(AmkVersion(version))
+    }
+
+    /// The commitment to the album's past once the current epoch is closed too, with `closing`.
+    fn history_after(&self, closing: EpochClosing) -> Result<HistoryHeads> {
+        let current = self.epochs.get(&self.ceiling).ok_or_else(|| {
+            OpenMlsAuthorityError::Context(format!("no state for epoch {}", self.ceiling))
+        })?;
+        Ok(self.context.history.extended(
+            self.album_id,
+            &PastEpoch {
+                version: self.ceiling,
+                write_tier_pub: &current.write_tier_pub,
+                amk_commitment: current.amk_commitment,
+                closing,
+            },
+        ))
     }
 
     /// Export the AMK content key for the group's **current** epoch from the RFC 9420 exporter.
@@ -1169,9 +1203,9 @@ impl OpenMlsAuthority {
             .collect()
     }
 
-    /// The cached AMK content key for `epoch`, or `None` if this member holds no state for it.
+    /// The cached AMK content key for `epoch`, or `None` if this member does not hold it.
     pub fn amk(&self, epoch: AmkVersion) -> Option<[u8; AMK_LEN]> {
-        self.epochs.get(&epoch.0).map(|e| e.amk)
+        self.epochs.get(&epoch.0).and_then(|e| e.amk)
     }
 
     /// Mark an epoch's AMK content key as locally delivered — mirrors
@@ -1237,6 +1271,7 @@ impl OpenMlsAuthority {
                     .map(|k| serde_bytes::ByteBuf::from(k.to_seed_bytes().to_vec())),
                 write_tier_pub: state.write_tier_pub.clone(),
                 amk: state.amk,
+                amk_commitment: state.amk_commitment,
                 held: self.amk_held.contains(version),
             })
             .collect();
@@ -1259,6 +1294,7 @@ impl OpenMlsAuthority {
             ceiling: self.ceiling,
             opened_by: self.opened_by,
             joined: self.joined,
+            admissions: self.admissions.clone(),
             upgraded_from: self.upgraded_from.clone(),
             tombstoned: self.tombstoned,
             quiescence: self.quiescence.clone(),
@@ -1323,6 +1359,7 @@ impl OpenMlsAuthority {
                     write_tier_pub: pe.write_tier_pub,
                     write_tier_priv,
                     amk: pe.amk,
+                    amk_commitment: pe.amk_commitment,
                 },
             );
         }
@@ -1336,6 +1373,7 @@ impl OpenMlsAuthority {
             ceiling: persisted.ceiling,
             opened_by: persisted.opened_by,
             joined: persisted.joined,
+            admissions: persisted.admissions,
             staged: None,
             leaf_sigs: persisted.leaf_sigs,
             proposed_leaves: persisted.proposed_leaves,
@@ -1367,7 +1405,8 @@ struct PersistedEpoch {
     version: u32,
     write_tier_priv_seed64: Option<serde_bytes::ByteBuf>,
     write_tier_pub: HybridVerifyingKey,
-    amk: [u8; AMK_LEN],
+    amk: Option<[u8; AMK_LEN]>,
+    amk_commitment: Hash32,
     held: bool,
 }
 
@@ -1386,6 +1425,7 @@ struct PersistedState {
     ceiling: u32,
     opened_by: LeafIdentity,
     joined: Option<Joined>,
+    admissions: Admissions,
     // ── Upgrade ceremony state ───────────────────────────────────────────────
     upgraded_from: Option<UpgradeLineage>,
     tombstoned: Option<Uuid>,
@@ -1437,6 +1477,11 @@ impl AlbumAuthority for OpenMlsAuthority {
 
     fn write_tier_pubkey(&self, epoch: AmkVersion) -> Option<HybridVerifyingKey> {
         self.epochs.get(&epoch.0).map(|e| e.write_tier_pub.clone())
+    }
+
+    fn admission(&self, epoch: AmkVersion, asset_id: &Uuid, create_hash: &Hash32) -> Admission {
+        self.admissions
+            .judge(self.ceiling, epoch.0, asset_id, create_hash)
     }
 
     fn has_amk(&self, epoch: AmkVersion) -> bool {

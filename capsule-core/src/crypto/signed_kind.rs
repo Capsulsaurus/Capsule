@@ -87,6 +87,9 @@ signed_kinds! {
         KeyPackage = "capsule/mls-key-package/v1",
         /// An album admin key's attestation of one epoch's write key.
         EpochAttestation = "capsule/epoch-attestation/v1",
+        /// The admission of a create that came after its epoch closed, by an admitting device and
+        /// by the current epoch's write key.
+        LateCreateAdmission = "capsule/late-create-admission/v1",
         /// The manifest of a backup artifact.
         BackupManifest = "capsule/backup-manifest/v1",
         /// A peering hello's proof of its device key, over the TLS exporter.

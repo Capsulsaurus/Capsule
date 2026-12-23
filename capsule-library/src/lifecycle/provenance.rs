@@ -10,7 +10,7 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::{
-    MetadataBinding, RejectReason, VerifyOutcome, verify_asset, verify_metadata_binding,
+    MetadataBinding, RejectReason, VerifyOutcome, verify_metadata_binding,
 };
 use capsule_core::metadata::crdt::{AddId, Stamp};
 use capsule_core::sidecar::SidecarV1;
@@ -121,13 +121,13 @@ impl Workspace {
             .len()
             .checked_sub(2)
             .map(|i| asset.chain.records()[i].record_hash());
-        let outcome = verify_asset(
+        let outcome = self.judge_record(
+            &asset.album_id,
             head,
-            ciphertext.as_deref().unwrap_or_default(),
+            &capsule_core::crypto::hash::hash_bytes(ciphertext.as_deref().unwrap_or_default()),
             &self.directory,
-            self.authority(&asset.album_id)?,
             prior,
-        );
+        )?;
         // No STREAM ciphertext is empty, so an accept here is unreachable; refuse it anyway
         // rather than accept content that was never regenerated.
         Ok(match (ciphertext, outcome) {

@@ -68,7 +68,7 @@ B4. The directory a leaf is verified against is itself verified under its user's
 
 ## Membership Operations
 
-Every commit also writes the album context again: the owner, the roles, the history policy and the public half of the new epoch's write-tier key. It is an extension of the group context, so members learn it from the commit itself and a joiner from its Welcome, and no other message can substitute it. Members judge a commit by it before they merge ([](/design/cryptography/album-keys/#who-may-commit)).
+Every commit also writes the album context again: the owner, the roles, the history policy, the public half of the new epoch's write-tier key and a commitment to every earlier epoch. It is an extension of the group context, so members learn it from the commit itself and a joiner from its Welcome, and no other message can substitute it. Members judge a commit by it before they merge ([](/design/cryptography/album-keys/#who-may-commit)).
 
 ```mermaid title="Adding Bob (planned in production)"
 sequenceDiagram
@@ -143,7 +143,7 @@ Four application messages, in canonical CBOR, carry what a member cannot compute
 
 ::source{file="capsule-core/src/crypto/authority/openmls_authority/messages.rs" symbol="MlsAppPayload"}
 
-A key receipt and the write key are per epoch. The history bundle is sent at joining and carries earlier epochs' AMKs with their public write keys, and no private half. An upgrade intent goes to the upgrade path ([](/design/versioning/#album-upgrade-ceremony)) and key delivery refuses it. The messages are `AlbumKeyDistribution`, `WriteTierDistribution` and `AlbumHistoryBundle`. Who may send each is [](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it).
+A key receipt and the write key are per epoch. The history bundle is sent at joining and carries every earlier epoch's public write key, the AMKs the policy below opens, and no private half. An upgrade intent goes to the upgrade path ([](/design/versioning/#album-upgrade-ceremony)) and key delivery refuses it. The messages are `AlbumKeyDistribution`, `WriteTierDistribution` and `AlbumHistoryBundle`. Who may send each is [](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it).
 
 :::rules[History]{complete planned="#1359"}
 
@@ -187,4 +187,3 @@ All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 
 - [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): commits, messages and the GroupInfo under a hybrid signature.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums in production.
-- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key history in the group context.

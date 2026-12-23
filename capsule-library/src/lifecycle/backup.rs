@@ -21,7 +21,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
 use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
 use capsule_core::crypto::pwkdf::WrappedSecret;
-use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
+use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome};
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
@@ -666,10 +666,6 @@ impl Workspace {
             why,
             pending: false,
         };
-        let authority = self.authority(&album_id).map_err(|error| ChainFault {
-            why: error.to_string(),
-            pending: true,
-        })?;
         let last = records.len();
         let head_epoch = records
             .last()
@@ -683,13 +679,18 @@ impl Workspace {
             {
                 return Err(refuse(format!("record {position} is not one of its chain")));
             }
-            let outcome = verify_asset_hashed(
-                &record.manifest,
-                &core.ciphertext_hash,
-                directory,
-                authority,
-                head,
-            );
+            let outcome = self
+                .judge_record(
+                    &album_id,
+                    &record.manifest,
+                    &core.ciphertext_hash,
+                    directory,
+                    head,
+                )
+                .map_err(|error| ChainFault {
+                    why: error.to_string(),
+                    pending: true,
+                })?;
             match outcome {
                 VerifyOutcome::Accept => {}
                 // Reached only once every signature and the placement have verified, so all that
@@ -880,6 +881,7 @@ impl Workspace {
             OriginalOwner::Device,
         )?;
         self.assets.insert(restored.asset_id, asset);
+        self.admit_if_late(&restored.asset_id)?;
         if let Some(superseded) = &superseded {
             self.settle_replaced(superseded, fetched)?;
         }

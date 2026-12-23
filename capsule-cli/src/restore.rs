@@ -33,6 +33,7 @@ use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::{Unreadable, held_plaintext};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
+use capsule_core::crypto::verify_asset::PendingReason;
 use capsule_library::lifecycle::{
     LifecycleError, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, Workspace,
@@ -897,6 +898,12 @@ fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
                 format!("this library holds no keys for album {album}"),
             )
         }
+        SyncApplyOutcome::Pending(PendingReason::NotAdmitted) => AssetRestoreFailure::new(
+            "not_admitted",
+            "the asset came after its album epoch closed, from a device that is not a live one of \
+             this account"
+                .to_owned(),
+        ),
         SyncApplyOutcome::Pending(reason) => AssetRestoreFailure::new(
             "keys_unavailable",
             format!("the album key for this asset's epoch is not held here ({reason:?})"),

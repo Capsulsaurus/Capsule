@@ -64,6 +64,10 @@ pub const ALBUM_STORE_FILE: &str = "albums.cbor";
 /// Length of the album id an escrow carries ahead of its seal.
 const ALBUM_ID_LEN: usize = 16;
 
+/// The most bytes the creates of closed epochs take in an escrow, about 5 000 of them. A server
+/// refuses an escrow of more than 512 KiB, and the keys have to fit whatever the album holds.
+const ESCROWED_CREATES_LEN: usize = 256 * 1024;
+
 /// How an album key escrow the server holds stands against the album a device holds
 /// ([`PersistedAlbum::escrow_coverage`]). Only [`Superseded`](Self::Superseded) is a state the
 /// device may overwrite: every other one either needs nothing or would lose an epoch.
@@ -305,7 +309,8 @@ impl PersistedAlbum {
     /// sealed under the account master key for that album ([`SealPurpose::AlbumEscrow`]).
     ///
     /// Everything the album holds travels — every epoch's AMK, the write-tier and admin seeds,
-    /// and the authority — so a device recovered from the master key alone holds the album as
+    /// and the authority, less the oldest sets of admitted creates when they take too much room
+    /// ([`SignedEpochLedger::trim_creates`]) — so a device recovered from the master key alone holds the album as
     /// the device that escrowed it did. It adds no root: only the master key opens it, and the
     /// master key already opens the keystore file this is a slice of. The seal draws a fresh
     /// nonce, so two escrows of one state differ in their bytes;
@@ -412,12 +417,23 @@ impl PersistedAlbum {
         }
     }
 
-    /// Whether `other` holds a write-tier seed, an admin seed or an authority this album does
-    /// not, so that replacing `other` with this album would drop a capability.
+    /// Whether `other` holds a write-tier seed, an admin seed, an authority or the creates of a
+    /// closed epoch that this album does not, so that replacing `other` with this album would drop
+    /// it.
     fn lacks_capability_of(&self, other: &Self) -> bool {
         (other.write_tier_seed64.is_some() && self.write_tier_seed64.is_none())
             || (other.admin_seed64.is_some() && self.admin_seed64.is_none())
             || (other.authority.is_some() && self.authority.is_none())
+            || match (&other.authority, &self.authority) {
+                (
+                    Some(PersistedAuthority::Reference(other)),
+                    Some(PersistedAuthority::Reference(own)),
+                ) => other
+                    .creates
+                    .keys()
+                    .any(|epoch| !own.creates.contains_key(epoch)),
+                _ => false,
+            }
     }
 
     /// The bytes [`seal_escrow`](Self::seal_escrow) seals: the album's canonical CBOR in its
@@ -425,6 +441,9 @@ impl PersistedAlbum {
     fn escrow_plaintext(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut album = self.clone();
         album.normalize();
+        if let Some(PersistedAuthority::Reference(ledger)) = &mut album.authority {
+            ledger.trim_creates(ESCROWED_CREATES_LEN);
+        }
         cbor::to_canonical_vec(&album)
             .map(Zeroizing::new)
             .map_err(|e| AlbumStoreError::Cbor(e.to_string()))

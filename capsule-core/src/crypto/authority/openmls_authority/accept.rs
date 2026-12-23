@@ -9,6 +9,7 @@ use openmls::prelude::{
 };
 use openmls_traits::OpenMlsProvider as _;
 
+use super::super::admission::EpochClosing;
 use super::context::{AlbumContext, Change, ChangeKind};
 use super::identity::{self, LeafIdentity};
 use super::messages::{LeafSignatures, SignedHandshake};
@@ -110,7 +111,7 @@ impl OpenMlsAuthority {
             }
         };
         let aad = aad?;
-        let context = self.judge_commit(&staged, committer)?;
+        let context = self.judge_commit(&staged, committer, aad.closing)?;
         self.judge_tombstone(&staged, device, aad.tombstone.as_ref(), expected)?;
         self.verify_new_leaves(&staged, &handshake.leaves, directories)?;
 
@@ -122,6 +123,8 @@ impl OpenMlsAuthority {
             tracing::info!(album_id = %self.album_id, by = %device.device_id, "OpenMLS: evicted by processed commit");
             return Ok(Accepted::Evicted);
         }
+        let seen = self.admissions.open().clone();
+        self.admissions.close(self.ceiling, aad.closing, seen);
         let version = self.enter_epoch(context, device, None, false)?;
         self.keep_leaf_signatures(handshake.leaves.clone())?;
         tracing::debug!(album_id = %self.album_id, epoch = version.0, by = %device.device_id, "OpenMLS peer commit merged (AMK + write-tier private pending)");
@@ -129,12 +132,14 @@ impl OpenMlsAuthority {
     }
 
     /// Judge what a staged commit does, against the context in force. It is asked of this device's
-    /// own commits too, so one the others would refuse never leaves. Returns the context the commit
+    /// own commits too, so one the others would refuse never leaves. `closing` is what the commit
+    /// says the current epoch admitted. Returns the context the commit
     /// puts in place.
     pub(super) fn judge_commit(
         &self,
         staged: &StagedCommit,
         committer: LeafNodeIndex,
+        closing: EpochClosing,
     ) -> Result<AlbumContext> {
         let device = self.device_at(committer)?;
         let mut members: Vec<(LeafNodeIndex, LeafIdentity)> = self
@@ -183,6 +188,11 @@ impl OpenMlsAuthority {
                 "the commit attests epoch {}, but opens {opened}",
                 next.amk_version
             )));
+        }
+        if next.history != self.history_after(closing)? {
+            return Err(OpenMlsAuthorityError::Context(
+                "the commit does not carry on the album's history".into(),
+            ));
         }
         Ok(next)
     }

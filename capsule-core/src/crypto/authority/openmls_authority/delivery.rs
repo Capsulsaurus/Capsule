@@ -14,6 +14,7 @@ use openmls_traits::types::{HpkeCiphertext, HpkePrivateKey};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::history::{HistoryHeads, PastEpoch, amk_commitment};
 use super::identity::LeafIdentity;
 use super::messages::{
     AlbumHistoryBundle, AlbumKeyDistribution, AmkHistoryEntry, MlsAppPayload, SealedWriteKey,
@@ -40,13 +41,9 @@ impl OpenMlsAuthority {
 
     /// Build the steady-state [`AlbumKeyDistribution`] application message for `version`.
     pub(super) fn build_key_distribution(&mut self, version: AmkVersion) -> Result<MlsMessageOut> {
-        let amk = self
-            .epochs
-            .get(&version.0)
-            .ok_or_else(|| {
-                OpenMlsAuthorityError::Message(format!("no AMK for epoch {}", version.0))
-            })?
-            .amk;
+        let amk = self.amk(version).ok_or_else(|| {
+            OpenMlsAuthorityError::Message(format!("no AMK for epoch {}", version.0))
+        })?;
         self.create_app_message(&MlsAppPayload::KeyDistribution(AlbumKeyDistribution {
             amk_version: version.0,
             amk_bytes: amk,
@@ -84,24 +81,27 @@ impl OpenMlsAuthority {
         }))
     }
 
-    /// Build the joiner's [`AlbumHistoryBundle`]: the prior epochs (strictly below `current`) the
-    /// album's history policy entitles a joiner to, each with its AMK and write-tier public key
-    /// (read-only — prior epochs never carry the private half; nobody signs new writes under an
-    /// old epoch).
+    /// Build the joiner's [`AlbumHistoryBundle`]: every epoch below `current`, each with its AMK
+    /// where the album's history policy opens it.
     pub(super) fn build_history_bundle(&mut self, current: AmkVersion) -> Result<MlsMessageOut> {
-        let entries = self
-            .context
-            .history_policy
-            .entitled_range(current.0)
-            .filter(|v| *v < current.0)
-            .filter_map(|v| {
-                self.epochs.get(&v).map(|e| AmkHistoryEntry {
-                    amk_version: v,
-                    amk_bytes: e.amk,
-                    write_tier_pub: e.write_tier_pub.clone(),
+        let entitled = self.context.history_policy.entitled_range(current.0);
+        let entries = (1..current.0)
+            .map(|version| {
+                let missing = || {
+                    OpenMlsAuthorityError::Message(format!(
+                        "this member does not hold the history of epoch {version}"
+                    ))
+                };
+                let epoch = self.epochs.get(&version).ok_or_else(missing)?;
+                Ok(AmkHistoryEntry {
+                    amk_version: version,
+                    write_tier_pub: epoch.write_tier_pub.clone(),
+                    amk_commitment: epoch.amk_commitment,
+                    amk_bytes: epoch.amk.filter(|_| entitled.contains(&version)),
+                    closing: self.admissions.closing_of(version).ok_or_else(missing)?,
                 })
             })
-            .collect();
+            .collect::<Result<_>>()?;
         self.create_app_message(&MlsAppPayload::History(AlbumHistoryBundle { entries }))
     }
 
@@ -172,7 +172,7 @@ impl OpenMlsAuthority {
     /// commit that opened it — and the delivered bytes must match what this member derived.
     fn apply_key_distribution(&mut self, kd: &AlbumKeyDistribution) -> Result<()> {
         match self.epochs.get(&kd.amk_version) {
-            Some(state) if state.amk == kd.amk_bytes => {
+            Some(state) if state.amk == Some(kd.amk_bytes) => {
                 self.amk_held.insert(kd.amk_version);
                 Ok(())
             }
@@ -220,34 +220,59 @@ impl OpenMlsAuthority {
         Ok(())
     }
 
-    /// Apply the inviter's [`AlbumHistoryBundle`]: install the read-only state (AMK + write-tier
-    /// public key) of the epochs before the one this member joined at. All of it or none of it:
-    /// an epoch at or above the ceiling, one the policy withholds, and one that disagrees with
-    /// what is held each refuse the whole bundle.
+    /// Apply the inviter's [`AlbumHistoryBundle`]: install the read-only state of every epoch
+    /// before the one this member joined at. The bundle is checked against the history the album
+    /// context commits to, and all of it is taken or none.
     fn apply_history(&mut self, bundle: &AlbumHistoryBundle) -> Result<()> {
+        let refused = |why: String| Err(OpenMlsAuthorityError::History(why));
         let entitled = self.context.history_policy.entitled_range(self.ceiling);
+        let mut heads = HistoryHeads::genesis();
+        let mut expected = 1;
         for entry in &bundle.entries {
-            if entry.amk_version >= self.ceiling || !entitled.contains(&entry.amk_version) {
-                return Err(OpenMlsAuthorityError::Message(format!(
-                    "the history holds epoch {}, which a member who joined at epoch {} is not given",
-                    entry.amk_version, self.ceiling
-                )));
+            let version = entry.amk_version;
+            if version != expected {
+                return refused(format!("epoch {version} stands where {expected} belongs"));
             }
-            if self.epochs.get(&entry.amk_version).is_some_and(|held| {
-                held.amk != entry.amk_bytes || held.write_tier_pub != entry.write_tier_pub
-            }) {
-                return Err(OpenMlsAuthorityError::KeyDivergence(entry.amk_version));
+            expected += 1;
+            if let Some(amk) = &entry.amk_bytes {
+                if !entitled.contains(&version) {
+                    return refused(format!(
+                        "the album's policy withholds the AMK of epoch {version}"
+                    ));
+                }
+                if amk_commitment(self.album_id, version, amk) != entry.amk_commitment {
+                    return refused(format!(
+                        "the AMK of epoch {version} is not the one committed to"
+                    ));
+                }
             }
+            heads = heads.extended(
+                self.album_id,
+                &PastEpoch {
+                    version,
+                    write_tier_pub: &entry.write_tier_pub,
+                    amk_commitment: entry.amk_commitment,
+                    closing: entry.closing,
+                },
+            );
         }
+        if expected != self.ceiling || heads != self.context.history {
+            return refused("it is not the history the album context commits to".into());
+        }
+        // Committed to by the group, so an epoch this member holds already is the same one.
         for entry in &bundle.entries {
-            self.epochs
-                .entry(entry.amk_version)
-                .or_insert_with(|| EpochState {
-                    write_tier_pub: entry.write_tier_pub.clone(),
-                    write_tier_priv: None,
-                    amk: entry.amk_bytes,
-                });
-            self.amk_held.insert(entry.amk_version);
+            let version = entry.amk_version;
+            let state = self.epochs.entry(version).or_insert_with(|| EpochState {
+                write_tier_pub: entry.write_tier_pub.clone(),
+                write_tier_priv: None,
+                amk: None,
+                amk_commitment: entry.amk_commitment,
+            });
+            if entry.amk_bytes.is_some() {
+                state.amk = entry.amk_bytes;
+                self.amk_held.insert(version);
+            }
+            self.admissions.note_closed(version, entry.closing);
         }
         Ok(())
     }

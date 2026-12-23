@@ -146,6 +146,14 @@ labels! {
         MlsWriteTier = "capsule write-tier v1",
 
         // Tagged SHA-256.
+        /// The set of creates an epoch of an album admitted.
+        EpochCreates = "capsule epoch creates v1",
+        /// The chain over what every earlier epoch of an album admitted.
+        ClosingHistory = "capsule closing history v1",
+        /// The chain over the keys of every earlier epoch of an album.
+        KeyHistory = "capsule key history v1",
+        /// The commitment to an epoch's content key inside that chain.
+        AmkCommitment = "capsule amk commitment v1",
         /// The safety code two devices show during enrollment.
         SafetyCode = "capsule/enrollment/safety-code/v1",
         /// The enrollee's commitment to its keys.

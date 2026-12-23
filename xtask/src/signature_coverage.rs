@@ -310,13 +310,13 @@ const CLIENT: &[Row<5>] = &[
     },
     Row {
         object: "Admission of a late create",
-        kinds: &[],
+        kinds: &[SignedKind::LateCreateAdmission],
         cells: &[
-            "Current writer",
-            "Asset id and create hash",
-            "Current epoch's write key",
-            "",
-            "Planned [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505)",
+            "Admitting device **and** current epoch's write key",
+            "Album, asset id, create hash, epoch, account and device",
+            "Both, the epoch current and the device unrevoked",
+            "Not sent",
+            "Built on clients",
         ],
     },
     Row {

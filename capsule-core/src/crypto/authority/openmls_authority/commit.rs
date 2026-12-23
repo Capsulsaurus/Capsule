@@ -8,6 +8,7 @@ use openmls::group::MlsGroup;
 use openmls::prelude::{KeyPackage, LeafNodeIndex, Proposal, Sender};
 use openmls_traits::OpenMlsProvider as _;
 
+use super::super::admission::AdmittedCreates;
 use super::context::AlbumContext;
 use super::identity::{self, VerifiedKeyPackage};
 use super::messages::{LeafSignatures, SignedHandshake};
@@ -49,6 +50,8 @@ pub(super) struct StagedEpoch {
     context: AlbumContext,
     /// The signatures of the leaves the commit brings.
     leaves: LeafSignatures,
+    /// The creates it closes the current epoch over. One recorded after this is late.
+    creates: AdmittedCreates,
 }
 
 impl OpenMlsAuthority {
@@ -74,13 +77,17 @@ impl OpenMlsAuthority {
             OpenMlsAuthorityError::Commit(format!("{step}: {e:?}"))
         };
         let write_tier = HybridSigningKey::generate();
+        let creates = self.admissions.open().clone();
+        let closing = creates.closing();
         let context = AlbumContext {
             roles: plan.roles.unwrap_or_else(|| self.context.roles.clone()),
             amk_version: self.next_version()?,
             write_tier_pub: write_tier.verifying_key(),
+            history: self.history_after(closing)?,
             ..self.context.clone()
         };
         let aad = CommitAad {
+            closing,
             tombstone: plan.tombstone,
         };
         let aad = crate::cbor::to_canonical_vec(&aad)
@@ -120,7 +127,7 @@ impl OpenMlsAuthority {
             .group
             .pending_commit()
             .ok_or_else(|| OpenMlsAuthorityError::Commit("no commit is pending".into()))?;
-        self.judge_commit(staged, self.group.own_leaf_index())?;
+        self.judge_commit(staged, self.group.own_leaf_index(), closing)?;
         let own_leaf = staged.update_path_leaf_node().ok_or_else(|| {
             OpenMlsAuthorityError::Commit("the commit carries no leaf of its own".into())
         })?;
@@ -151,6 +158,7 @@ impl OpenMlsAuthority {
             write_tier,
             context,
             leaves,
+            creates,
         });
         Ok(CommitMessages { commit, welcome })
     }
@@ -167,6 +175,8 @@ impl OpenMlsAuthority {
             .map_err(|e| OpenMlsAuthorityError::Commit(format!("merge: {e:?}")))?;
         self.keep_leaf_signatures(staged.leaves)?;
         let me = self.identity.leaf_identity();
+        self.admissions
+            .close(self.ceiling, staged.creates.closing(), staged.creates);
         self.enter_epoch(staged.context, me, Some(staged.write_tier), true)
     }
 

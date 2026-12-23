@@ -15,13 +15,11 @@
 //!   write-tier signing keypair the committer *minted* for the fresh epoch, sealed once to the leaf
 //!   of each writer. The public half is in the album context, so readers can verify manifests
 //!   without ever holding the private half.
-//! - [`AlbumHistoryBundle`] — the join-time batch a committer sends a freshly-added member, one
-//!   [`AmkHistoryEntry`] per prior epoch the album's [`HistoryPolicy`] entitles them to. Each entry
-//!   carries that epoch's AMK **and** its write-tier public key, because a joiner cannot re-derive
-//!   either for an epoch it never held (it joined after those epochs closed) — so without the
-//!   bundle it could neither decrypt nor authorization-check a pre-join asset. Prior epochs are
-//!   delivered **read-only** (no private write-tier halves — nobody signs new writes under an old
-//!   epoch).
+//! - [`AlbumHistoryBundle`] — the join-time batch a committer sends a freshly added member, one
+//!   [`AmkHistoryEntry`] for every earlier epoch: its public values always, and its AMK where the
+//!   album's [`HistoryPolicy`] opens it to the joiner. A joiner can compute none of it, and checks
+//!   all of it against the [history](super::history) the album context commits to. No earlier
+//!   write-tier private half travels: nobody signs new writes under an old epoch.
 //!
 //! All are wrapped in [`MlsAppPayload`] so one deprotected application message self-describes which
 //! kind it is. The AMK content key itself is owned by
@@ -34,6 +32,7 @@ use openmls::prelude::tls_codec::Deserialize as _;
 use openmls::prelude::{MlsMessageIn, MlsMessageOut};
 use serde::{Deserialize, Serialize};
 
+use super::super::admission::EpochClosing;
 use super::AMK_LEN;
 use super::upgrade::SignedUpgradeIntent;
 use crate::crypto::hash::Hash32;
@@ -110,26 +109,27 @@ pub struct SealedWriteKey {
     pub ciphertext: Vec<u8>,
 }
 
-/// One prior-epoch record in a join-time [`AlbumHistoryBundle`]. Carries both halves a joiner
-/// needs but cannot re-derive for a pre-join epoch: the AMK (to decrypt) and the write-tier public
-/// key (to authorization-check the epoch's manifests through `verify_asset`).
+/// One earlier epoch in a join-time [`AlbumHistoryBundle`]. Its public values are what the album
+/// context commits to, so a joiner checks them against the group and not against the sender.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AmkHistoryEntry {
-    /// The prior epoch.
+    /// The earlier epoch.
     pub amk_version: u32,
-    /// The 32-byte AMK content key for that epoch.
-    pub amk_bytes: [u8; AMK_LEN],
-    /// The write-tier public key attested for that epoch (what a manifest's `write_sig` is
-    /// verified against).
+    /// The write-tier public key of that epoch, which a manifest's `write_sig` is verified against.
     pub write_tier_pub: HybridVerifyingKey,
+    /// The commitment to that epoch's AMK.
+    pub amk_commitment: Hash32,
+    /// The AMK itself, for an epoch the album's [`HistoryPolicy`] opens to the joiner.
+    pub amk_bytes: Option<[u8; AMK_LEN]>,
+    /// What the epoch admitted.
+    pub closing: EpochClosing,
 }
 
-/// The join-time history batch a committer sends a newly-added member: the prior epochs the
-/// album's [`HistoryPolicy`] entitles them to, current epoch excluded (the joiner derives that
-/// from the group state delivered in its Welcome).
+/// The join-time history a committer sends a newly added member: every epoch before the current
+/// one, whose keys the joiner derives from the group state in its Welcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlbumHistoryBundle {
-    /// One entry per entitled prior epoch, ascending by `amk_version`.
+    /// One entry for each earlier epoch, from the first, in order.
     pub entries: Vec<AmkHistoryEntry>,
 }
 

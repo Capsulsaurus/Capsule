@@ -13,6 +13,7 @@ governs:
   - capsule-core/src/crypto/keys/albumstore.rs
   - capsule-core/src/crypto/keys/albumstore/**
   - capsule-core/src/crypto/authority/openmls_authority/messages.rs
+  - capsule-core/src/crypto/authority/openmls_authority/history.rs
   - capsule-library/src/lifecycle/album.rs
 ---
 
@@ -90,7 +91,7 @@ sequenceDiagram
 | ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `AlbumKeyDistribution`  | Any member                                                                                | The bytes equal the receiver's own export. It is a receipt and carries no authority                                                                 |
 | `WriteTierDistribution` | The leaf that committed the epoch                                                         | The private half derives the public half the commit attested. A joiner takes the attestation from its Welcome, whose GroupInfo the committer signed |
-| `AlbumHistoryBundle`    | The leaf that signed the receiver's Welcome, while the receiver is at the epoch it joined | Entries are strictly below the receiver's ceiling and within the album's history policy                                                             |
+| `AlbumHistoryBundle`    | The leaf that signed the receiver's Welcome, while the receiver is at the epoch it joined | Every earlier epoch is there, and together they are the history the group context commits to. AMKs are within the album's history policy            |
 
 :::rules[Delivery]{complete}
 
@@ -102,11 +103,18 @@ M3. A delivered AMK of an earlier epoch is also checked by the key commitment of
 
 M4. A write-tier private half never travels where a member who is not a writer can read it. The committer seals it to each writer device's leaf encryption key.
 
-M5 (planned #1505). The group context commits to the whole key history, and a joiner recomputes it over the bundle it was handed and refuses a mismatch.
+M5. The group context commits to every earlier epoch: its write-tier public key, a commitment to its AMK, and what it admitted. Every commit carries that on, and members refuse one that does not. A joiner recomputes it over the bundle it was handed and refuses a mismatch, whoever sent it.
 
 :::
 
 ::source{file="capsule-core/src/crypto/authority/openmls_authority/messages.rs" symbol="WriteTierDistribution"}
+
+The history of :rule[M5] is two hash chains, over the keys and over the closings ([](/design/cryptography/write-authorization/#closing-an-epoch)). They stop at the epoch before the current one, because the current AMK comes from the key schedule that the context itself feeds.
+
+```text
+H(n) = SHA-256("capsule key history v1" || H(n-1) || album_id || n || write_tier_pub || amk_commitment)
+C(n) = SHA-256("capsule closing history v1" || C(n-1) || album_id || n || digest || count)
+```
 
 The seal of :rule[M4] is MLS's own labelled encryption, under the suite's X-Wing HPKE, carried as one application message for all writers of the epoch:
 
@@ -170,11 +178,10 @@ In an album without a group, the owner's device attests the new epoch under the 
 
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `openmls_authority/delivery/tests.rs::a_reader_is_never_handed_a_write_key_it_can_open`, `a_sealed_write_key_opens_for_its_epoch_alone`, `a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.
-- Other deliveries: the same file's `history_is_taken_only_from_the_inviter_at_the_epoch_of_joining`, `a_history_outside_its_bounds_or_against_a_held_key_is_refused_whole`, `history_the_policy_withholds_is_refused` and `a_receipt_that_disagrees_with_the_receivers_own_export_is_refused`.
-- Committers: `capsule-core/src/crypto/authority/openmls_authority/accept/tests.rs::a_commit_beyond_the_role_of_its_committer_changes_nothing`, `a_commit_that_attests_another_epoch_is_refused_before_it_is_merged`, `a_writer_adds_and_removes_only_its_own_devices`, `a_writer_commits_a_readers_change_to_its_own_devices`, `a_block_leaves_out_the_proposals_of_the_account_it_removes`, `a_refused_commit_can_be_presented_again` and `a_joiner_refuses_an_inviter_who_may_not_invite_and_an_account_with_no_role`; `openmls_authority/context/tests.rs::only_the_owner_changes_the_devices_of_another_account`.
+- Other deliveries: the same file's `history_is_taken_only_from_the_inviter_at_the_epoch_of_joining`, `a_history_the_album_does_not_commit_to_is_refused_whole`, `history_the_policy_withholds_is_refused` and `a_receipt_that_disagrees_with_the_receivers_own_export_is_refused`.
+- Committers: `capsule-core/src/crypto/authority/openmls_authority/accept/tests.rs::a_commit_beyond_the_role_of_its_committer_changes_nothing`, `a_commit_that_attests_another_epoch_is_refused_before_it_is_merged`, `a_commit_that_does_not_carry_on_the_history_is_refused`, `a_writer_adds_and_removes_only_its_own_devices`, `a_writer_commits_a_readers_change_to_its_own_devices`, `a_block_leaves_out_the_proposals_of_the_account_it_removes`, `a_refused_commit_can_be_presented_again` and `a_joiner_refuses_an_inviter_who_may_not_invite_and_an_account_with_no_role`; `openmls_authority/context/tests.rs::only_the_owner_changes_the_devices_of_another_account`.
 - Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`, `capsule-library/src/lifecycle/album/tests.rs::a_recovery_keeps_a_refused_authority_beside_the_healthy_albums`.
 
 ## Gaps
 
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): albums on MLS.
-- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key-history commitment (:adr[0036]).

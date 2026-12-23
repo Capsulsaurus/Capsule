@@ -5,6 +5,7 @@ use super::super::AlbumAuthority as _;
 use super::super::messages::HistoryPolicy;
 use super::super::tests::{Album, Device, add_and_join, album, known, to_in};
 use super::*;
+use crate::crypto::hash::Hash32;
 
 /// Rotate as the owner, with everyone at the new epoch and no key delivered yet.
 fn rotated(album: &mut Album) -> (AmkVersion, Vec<MlsMessageIn>) {
@@ -145,12 +146,17 @@ fn a_receipt_that_disagrees_with_the_receivers_own_export_is_refused() {
     assert!(album.reader.has_amk(epoch));
 }
 
-fn entry(epoch: u32, seed: u8) -> AmkHistoryEntry {
-    AmkHistoryEntry {
-        amk_version: epoch,
-        amk_bytes: [seed; 32],
-        write_tier_pub: HybridSigningKey::from_seed_bytes(&[seed; 32], &[seed; 32]).verifying_key(),
-    }
+/// The entries the owner would hand a joiner of the current epoch.
+fn honest_history(owner: &OpenMlsAuthority) -> Vec<AmkHistoryEntry> {
+    (1..owner.epoch_ceiling().0)
+        .map(|epoch| AmkHistoryEntry {
+            amk_version: epoch,
+            write_tier_pub: owner.write_tier_pubkey(AmkVersion(epoch)).unwrap(),
+            amk_commitment: owner.epochs[&epoch].amk_commitment,
+            amk_bytes: owner.amk(AmkVersion(epoch)),
+            closing: owner.admissions.closing_of(epoch).unwrap(),
+        })
+        .collect()
 }
 
 fn history(entries: Vec<AmkHistoryEntry>) -> MlsAppPayload {
@@ -162,58 +168,83 @@ fn history(entries: Vec<AmkHistoryEntry>) -> MlsAppPayload {
 #[test]
 fn history_is_taken_only_from_the_inviter_at_the_epoch_of_joining() {
     let mut album = album();
-    let honest = history(vec![AmkHistoryEntry {
-        amk_version: 1,
-        amk_bytes: album.owner.amk(AmkVersion(1)).unwrap(),
-        write_tier_pub: album.owner.write_tier_pubkey(AmkVersion(1)).unwrap(),
-    }]);
+    let honest = honest_history(&album.owner);
     assert!(matches!(
-        delivered(&mut album.writer, &mut album.reader, &honest),
+        delivered(
+            &mut album.writer,
+            &mut album.reader,
+            &history(honest.clone())
+        ),
         Err(OpenMlsAuthorityError::WrongSender(_))
     ));
-    delivered(&mut album.owner, &mut album.reader, &honest).unwrap();
+    delivered(
+        &mut album.owner,
+        &mut album.reader,
+        &history(honest.clone()),
+    )
+    .unwrap();
 
     // Past that epoch, and to a member who founded the album, it says nothing, true or false.
     rotated(&mut album);
-    let false_one = history(vec![entry(1, 1)]);
-    for told in [&honest, &false_one] {
+    let mut forged = honest.clone();
+    forged[0].write_tier_pub = HybridSigningKey::generate().verifying_key();
+    for told in [&history(honest), &history(forged)] {
         delivered(&mut album.owner, &mut album.reader, told).unwrap();
         delivered(&mut album.writer, &mut album.owner, told).unwrap();
     }
-    for member in [&album.owner, &album.reader] {
-        assert_eq!(member.amk(AmkVersion(1)), album.writer.amk(AmkVersion(1)));
+    for epoch in [AmkVersion(1), AmkVersion(2)] {
+        let key = album.writer.write_tier_pubkey(epoch);
+        assert_eq!(album.reader.write_tier_pubkey(epoch), key);
+        assert_eq!(album.owner.write_tier_pubkey(epoch), key);
     }
 }
 
-/// One bad entry refuses the whole bundle, and an epoch already held is never overwritten.
+type Edit = fn(&mut Vec<AmkHistoryEntry>);
+
+/// The group commits to the whole history, so the inviter cannot misstate any part of it.
 #[test]
-fn a_history_outside_its_bounds_or_against_a_held_key_is_refused_whole() {
+fn a_history_the_album_does_not_commit_to_is_refused_whole() {
     let mut album = album();
-    let ceiling = album.reader.epoch_ceiling().0;
-    for bad in [ceiling, ceiling + 1] {
-        assert!(matches!(
-            delivered(
-                &mut album.owner,
-                &mut album.reader,
-                &history(vec![entry(bad, 1)])
+    let honest = honest_history(&album.owner);
+    assert_eq!(honest.len(), 2);
+    let edits: [(&str, Edit); 9] = [
+        ("another write key", |h| {
+            h[0].write_tier_pub = HybridSigningKey::generate().verifying_key();
+        }),
+        ("another AMK", |h| h[0].amk_bytes = Some([7; 32])),
+        ("another commitment", |h| {
+            h[1].amk_bytes = None;
+            h[1].amk_commitment = Hash32::from_bytes([7; 32]);
+        }),
+        ("another count of creates", |h| h[0].closing.count += 1),
+        ("another set of creates", |h| {
+            h[1].closing.digest = Hash32::from_bytes([7; 32]);
+        }),
+        ("the first epoch left out", |h| drop(h.remove(0))),
+        ("the last epoch left out", |h| drop(h.pop())),
+        ("the epochs swapped", |h| h.swap(0, 1)),
+        ("the current epoch too", |h| {
+            let mut more = h[1].clone();
+            more.amk_version = 3;
+            more.amk_bytes = None;
+            h.push(more);
+        }),
+    ];
+    for (what, edit) in edits {
+        let mut told = honest.clone();
+        edit(&mut told);
+        assert!(
+            matches!(
+                delivered(&mut album.owner, &mut album.reader, &history(told)),
+                Err(OpenMlsAuthorityError::History(_))
             ),
-            Err(OpenMlsAuthorityError::Message(_))
-        ));
+            "{what}"
+        );
     }
-    assert!(matches!(
-        delivered(
-            &mut album.owner,
-            &mut album.reader,
-            &history(vec![entry(1, 1)])
-        ),
-        Err(OpenMlsAuthorityError::KeyDivergence(1))
-    ));
-    assert_eq!(
-        album.reader.amk(AmkVersion(1)),
-        album.owner.amk(AmkVersion(1))
-    );
+    delivered(&mut album.owner, &mut album.reader, &history(honest)).unwrap();
 }
 
+/// A capped joiner learns every epoch's public values, and the AMKs its album opens to it only.
 #[test]
 fn history_the_policy_withholds_is_refused() {
     let mut owner = OpenMlsAuthority::create_album(
@@ -223,9 +254,16 @@ fn history_the_policy_withholds_is_refused() {
     )
     .unwrap();
     let mut joiner = add_and_join(&mut owner, &Device::new(2, 0x22, 2));
+    assert_eq!(joiner.amk(AmkVersion(1)), None);
+    assert!(!joiner.has_amk(AmkVersion(1)));
+    assert_eq!(
+        joiner.write_tier_pubkey(AmkVersion(1)),
+        owner.write_tier_pubkey(AmkVersion(1))
+    );
+    let told = history(honest_history(&owner));
     assert!(matches!(
-        delivered(&mut owner, &mut joiner, &history(vec![entry(1, 1)])),
-        Err(OpenMlsAuthorityError::Message(_))
+        delivered(&mut owner, &mut joiner, &told),
+        Err(OpenMlsAuthorityError::History(_))
     ));
     assert_eq!(joiner.amk(AmkVersion(1)), None);
 }

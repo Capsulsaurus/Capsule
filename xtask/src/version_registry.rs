@@ -609,6 +609,11 @@ const NOT_A_SCHEME: &[(&str, &str, &str)] = &[
         "a limit on an album's own counter",
     ),
     (
+        "ALBUM_CONTEXT",
+        "capsule-core/src/crypto/authority/openmls_authority/context.rs",
+        "the codepoint of a group-context extension",
+    ),
+    (
         "NO_IMAGE_PROTOCOL",
         "capsule-cli/src/tui/library.rs",
         "a message",

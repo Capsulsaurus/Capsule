@@ -391,6 +391,13 @@ impl ManifestCore {
 }
 
 impl AssetManifest {
+    /// SHA-256 over the bytes both signatures cover: what an epoch admits a create by. Signing the
+    /// same statement twice gives the same hash.
+    #[must_use]
+    pub fn statement_hash(&self) -> Hash32 {
+        crate::crypto::hash::hash_bytes(&self.signing_bytes())
+    }
+
     /// The canonical bytes both signatures cover.
     pub fn signing_bytes(&self) -> Vec<u8> {
         self.core.signing_bytes()

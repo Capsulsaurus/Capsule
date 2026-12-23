@@ -494,3 +494,51 @@ fn an_album_holding_every_escrowed_capability_still_supersedes_it() {
         "a read-only album adds an epoch to a read-only escrow"
     );
 }
+
+/// The creates an album admitted grow with it, and the escrow has a limit. The newest sets go
+/// with the keys, and an escrow that holds more of them is not replaced by one that holds fewer.
+#[test]
+fn an_escrow_leaves_out_the_oldest_creates_and_keeps_every_key() {
+    let master = MasterKey::generate();
+    let admin = HybridSigningKey::from_seed_bytes(&[1; 32], &[1; 32]);
+    let write = HybridSigningKey::from_seed_bytes(&[2; 32], &[2; 32]);
+    let album_id = Uuid::from_u128(0xA1);
+    let mut ledger = ReferenceAuthority::new(album_id, admin.verifying_key());
+    let creates = |epoch: u128| {
+        (0..3_000_u128).map(move |n| {
+            let id = Uuid::from_u128(epoch << 64 | n);
+            (id, crate::crypto::hash::hash_bytes(id.as_bytes()))
+        })
+    };
+    for epoch in 1..=4_u32 {
+        ledger.attest_epoch(&admin, AmkVersion(epoch), &write.verifying_key(), true);
+        ledger.record_creates(creates(epoch.into()));
+    }
+    let album = PersistedAlbum::recovered(
+        album_id,
+        "Trip",
+        (1..=4).map(|epoch| (album_id, epoch, [7; 32])).collect(),
+        Some(PersistedAuthority::Reference(Box::new(ledger.to_ledger()))),
+    );
+    let blob = album.seal_escrow(&master).unwrap();
+    assert!(blob.len() < 512 * 1024);
+    let opened = PersistedAlbum::open_escrow(&blob, &master, album_id).unwrap();
+    assert_eq!(opened.amks, album.amks);
+    let Some(PersistedAuthority::Reference(kept)) = &opened.authority else {
+        panic!("the escrow holds the ledger");
+    };
+    assert_eq!(kept.creates.keys().copied().collect::<Vec<_>>(), [3]);
+    assert_eq!(
+        album.escrow_coverage(&blob, &master),
+        EscrowCoverage::Current
+    );
+
+    let mut without = opened.clone();
+    if let Some(PersistedAuthority::Reference(ledger)) = &mut without.authority {
+        ledger.creates.clear();
+    }
+    assert_eq!(
+        without.escrow_coverage(&blob, &master),
+        EscrowCoverage::Behind
+    );
+}

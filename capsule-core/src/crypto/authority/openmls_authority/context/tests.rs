@@ -14,6 +14,7 @@ fn context(epoch: u8) -> AlbumContext {
         amk_version: epoch.into(),
         write_tier_pub: HybridSigningKey::from_seed_bytes(&[epoch; 32], &[epoch; 32])
             .verifying_key(),
+        history: HistoryHeads::genesis(),
     }
 }
 

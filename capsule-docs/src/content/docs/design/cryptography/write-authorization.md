@@ -15,6 +15,10 @@ governs:
   - capsule-core/src/crypto/authority/mod.rs
   - capsule-core/src/crypto/authority/reference.rs
   - capsule-core/src/crypto/authority/reference/**
+  - capsule-core/src/crypto/authority/admission.rs
+  - capsule-core/src/crypto/authority/admission/**
+  - capsule-library/src/lifecycle/admission.rs
+  - capsule-library/src/lifecycle/admission/**
   - capsule-core/src/crypto/membership.rs
   - capsule-core/src/crypto/membership/**
 ---
@@ -25,7 +29,7 @@ A server tells a client that an album has a new photo. The client must decide wh
 
 The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Four limits of what is built:
 
-- **A removed writer can still create under a closed epoch.** It keeps that epoch's write key, and nothing yet fixes what the epoch admitted ([](#closing-an-epoch)).
+- **A recovered device may not know what an old epoch admitted.** It then accepts a create of that epoch from a removed writer ([#1784](https://github.com/Capsulsaurus/Capsule/issues/1784)).
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 - **"The album attests" means the owner's signed ledger.** In production no MLS group stands behind it ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
@@ -44,10 +48,12 @@ flowchart TB
     F --> G["Epoch is within the attested ceiling"]
     G --> H["write_sig verifies under that epoch's attested key"]
     H --> I["Create is new, or the link is the known head"]
-    I --> J{"AMK held?"}
+    I --> A2["A create is of the current epoch, or admitted"]
+    A2 --> J{"AMK held?"}
     J -->|yes| K["accept"]:::accent
     J -->|no| L["pending"]:::client
     C -->|later schema| L
+    A2 -->|came late| L
     H -->|fails| M["terminal reject"]:::server
 ```
 
@@ -83,7 +89,7 @@ A verifier with two answers would either drop photos whose key is late or accept
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
 | **Accept**          | Every step passes and the AMK is held                                                                                   | Acknowledge                                |
 | **Terminal reject** | Any step fails: wrong album, suite, structure, hash, device, epoch, write key or chain; or an older or malformed schema | Quarantine and show, never drop in silence |
-| **Pending**         | Everything authorizes and the AMK has not arrived, or the schema is a later one                                         | Keep it verbatim and try again             |
+| **Pending**         | Everything authorizes and the AMK has not arrived, the schema is a later one, or the create came after its epoch closed | Keep it verbatim and try again             |
 
 ::source{file="capsule-core/src/crypto/verify_asset.rs" symbol="RejectReason"}
 
@@ -99,7 +105,7 @@ O3 (planned #1586). A pending asset whose key does not arrive within a timeout i
 
 ## Write Authority Interface
 
-`verify_asset` asks the album five questions and knows nothing else about membership.
+`verify_asset` asks the album six questions and knows nothing else about membership.
 
 ::source{file="capsule-core/src/crypto/authority/mod.rs" symbol="AlbumAuthority"}
 
@@ -123,19 +129,31 @@ A4 (planned #1444). A ledger that was rewound to an earlier valid state, or sign
 
 A photo stays valid when its author leaves later, so an old epoch's write key must go on verifying. That leaves a hole for creates, which have no chain head to be judged by. A removed writer can sign a new photo under the epoch they once belonged to, and it verifies.
 
-The answer, accepted in :adr[0036], is that closing an epoch fixes what it admitted. The commit that opens the next epoch carries a digest over every create accepted in the one before.
+So closing an epoch fixes what it admitted (:adr[0036]). Whoever opens the next epoch states a digest over every create admitted in the one before. A create is named by its asset id and the SHA-256 of the bytes its two signatures cover.
 
-:::rules[Closed epochs]{complete planned="#1505"}
+::source{file="capsule-core/src/crypto/authority/admission.rs" symbol="EpochClosing"}
 
-C1. The opening commit, or under a ledger the epoch attestation, carries a digest and a count over the sorted pairs of asset id and create-manifest hash admitted under the epoch it closes.
+A photo taken offline, or one the closing device had not synced, comes after its epoch closed. It is not suspicious, and it looks exactly like a forged one. So it waits until somebody who may write now says that it belongs.
 
-C2. A create at the current epoch is judged by :rule[W3]. One at a closed epoch is accepted only if that epoch admitted it or a later admission names it.
+:::rules[Closed epochs]{complete}
+
+C1. The opening commit, or under a ledger the epoch attestation, carries a digest and a count over the sorted pairs of asset id and create-manifest hash admitted under the epoch it closes. A create admitted late counts as admitted under the epoch that was open when it was.
+
+C2. A create at the current epoch is judged by :rule[W3]. One at a closed epoch is accepted only if that epoch admitted it or a later admission names it. A device that does not hold every set closed since cannot tell, and accepts it.
 
 C3. A create that arrives late is held, never refused and never deleted. A current writer who can open it, and has checked it, signs an admission under the current epoch. The blob is not sealed again.
 
 C4. A client releases a local original only once its create is admitted.
 
+C5. An admission needs the current epoch's write key and a device its account has not revoked. The key of a closed epoch admits nothing, or a removed writer would admit its own photos.
+
+C6. A device admits a late create of its own account by itself, if the device that made it is not revoked. Any other waits for the user.
+
+C7. A set of admitted creates is taken from anyone, and only if it has the digest and the count the epoch was closed with.
+
 :::
+
+The sets are stored beside the epochs they belong to and travel with them, in the album store, a backup and an escrow. An escrow has a limit of size, so it leaves out the oldest sets when they take too much of it.
 
 ## Failure Handling
 
@@ -145,6 +163,7 @@ C4. A client releases a local original only once its create is admitted.
 | A fabricated future epoch                       | Terminal reject: above the ceiling                                            |
 | An old version served as new                    | Terminal reject: not the chain head                                           |
 | A derivative of another asset                   | Terminal reject: `source_asset_id` is another                                 |
+| A create came after its epoch closed            | Pending, until it is admitted                                                 |
 | The AMK is late                                 | Pending                                                                       |
 | The album was recovered with no authority       | A typed refusal: its assets are readable and cannot be verified as authorized |
 
@@ -157,11 +176,14 @@ The negative cases are the point of this page, and each rejection has a test.
 - Both authorities agree over one history: `authority/openmls_authority/tests.rs::parity_with_reference_authority_over_equivalent_history`.
 - A synced entry before it is listed: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies` and `an_entry_that_does_not_verify_replaces_nothing`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
+- Closed epochs, in the core: `verify_asset/tests.rs::a_create_signed_after_its_epoch_closed_is_held`, `an_admitted_create_cannot_be_exchanged_for_another_of_the_asset`, `a_later_action_of_a_closed_epoch_is_judged_by_its_chain`; `authority/admission/tests.rs::a_create_is_judged_by_every_epoch_closed_since`, `an_admission_needs_the_current_write_key_and_a_live_device`; `authority/reference/tests.rs::a_ledger_carries_what_each_epoch_admitted`; `authority/openmls_authority/accept/tests.rs::a_commit_closes_the_epoch_it_leaves_over_what_its_committer_saw`.
+- Closed epochs, in a library: `capsule-library/src/lifecycle/admission/tests.rs::a_late_create_of_an_own_device_is_admitted_as_it_is_adopted`, `a_late_create_of_a_revoked_device_waits_for_the_users_decision`, `an_original_is_kept_until_its_create_is_admitted`.
+- An escrow's limit: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_escrow_leaves_out_the_oldest_creates_and_keeps_every_key`.
 
-`verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids (:rule[design/cryptography/devices#J2]) and changes with it. Closed epochs are not tested, because they are unbuilt.
+`verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids (:rule[design/cryptography/devices#J2]) and changes with it.
 
 ## Gaps
 
-- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): closed epochs.
+- [#1784](https://github.com/Capsulsaurus/Capsule/issues/1784): a command that admits a late create, and rebuilding the sets a recovery lost.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): the MLS authority in production.
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.

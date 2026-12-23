@@ -76,12 +76,13 @@ fn attestation_signed_by_wrong_admin_fails() {
     let wt = w1.verifying_key();
     let sig = imposter.sign(
         SignedKind::EpochAttestation,
-        &attestation_bytes(album, AmkVersion(1), &wt, &BTreeMap::new()),
+        &attestation_bytes(album, AmkVersion(1), &wt, None, &BTreeMap::new()),
     );
     auth.entries.insert(
         1,
         Entry {
             write_tier_pub: wt,
+            closes: None,
             admin_sig: sig,
             amk_present: true,
             unknown: BTreeMap::new(),
@@ -146,6 +147,50 @@ fn tampered_ledger_is_rejected_on_reload() {
     assert!(ReferenceAuthority::from_ledger(&ledger, &BTreeSet::from([1])).is_none());
 }
 
+/// The admin key signs what the epoch before admitted, and the ledger carries the creates beside
+/// it. Neither can be changed, and neither travels without the other being checked.
+#[test]
+fn a_ledger_carries_what_each_epoch_admitted() {
+    let (album, admin, w1, w2) = setup();
+    let create = |n: u8| (Uuid::from_u128(n.into()), Hash32::from_bytes([n; 32]));
+    let mut auth = ReferenceAuthority::new(album, admin.verifying_key()).with_epoch(
+        &admin,
+        AmkVersion(1),
+        &w1.verifying_key(),
+        true,
+    );
+    auth.record_creates([create(1), create(2)]);
+    auth.attest_epoch(&admin, AmkVersion(2), &w2.verifying_key(), true);
+    auth.record_creates([create(3)]);
+
+    let held = BTreeSet::from([1, 2]);
+    let ledger = auth.to_ledger();
+    let wire = cbor::to_canonical_vec(&ledger).unwrap();
+    let ledger: SignedEpochLedger = cbor::from_slice(&wire).unwrap();
+    let judge = |ledger: &SignedEpochLedger, n: u8| {
+        let restored = ReferenceAuthority::from_ledger(ledger, &held)?;
+        let (id, hash) = create(n);
+        Some(restored.admission(AmkVersion(1), &id, &hash))
+    };
+    assert_eq!(judge(&ledger, 2), Some(Admission::Admitted));
+    assert_eq!(judge(&ledger, 3), Some(Admission::Admitted));
+    assert_eq!(judge(&ledger, 4), Some(Admission::Late));
+
+    let mut without = ledger.clone();
+    without.creates.clear();
+    assert_eq!(judge(&without, 4), Some(Admission::Unknown));
+
+    let mut more = ledger.clone();
+    more.creates
+        .get_mut(&1)
+        .unwrap()
+        .insert(create(4).0, create(4).1);
+    assert_eq!(judge(&more, 4), None);
+    let mut closed_otherwise = more;
+    closed_otherwise.entries[1].closes = Some(closed_otherwise.creates[&1].closing());
+    assert_eq!(judge(&closed_otherwise, 4), None);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
@@ -161,6 +206,7 @@ proptest! {
             album,
             AmkVersion(1),
             &w1.verifying_key(),
+            None,
             &BTreeMap::new(),
         ))
         .unwrap();

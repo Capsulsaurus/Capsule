@@ -12,6 +12,7 @@ use openmls::group::GroupContext;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::history::HistoryHeads;
 use super::identity::LeafIdentity;
 use super::messages::HistoryPolicy;
 use super::{OpenMlsAuthorityError, Result};
@@ -37,6 +38,8 @@ pub(super) struct AlbumContext {
     pub amk_version: u32,
     /// The public half of that epoch's write-tier key.
     pub write_tier_pub: HybridVerifyingKey,
+    /// The commitment to every earlier epoch: its keys, and what it admitted.
+    pub history: HistoryHeads,
 }
 
 impl AlbumContext {
