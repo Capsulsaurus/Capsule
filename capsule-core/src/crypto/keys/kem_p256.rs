@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use ml_kem::kem::Decapsulate;
 use ml_kem::{B32, DecapsulationKey, EncapsulationKey, Key, KeyExport, MlKem768, Seed};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use sha3::{Digest, Sha3_256};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
@@ -79,7 +79,7 @@ fn parse_p256_public(point: &[u8]) -> Result<p256::PublicKey, CryptoError> {
 
 /// Uncompressed-SEC1 bytes for a P-256 public key (`0x04‖x‖y`, 65 bytes).
 fn uncompressed(pk: &p256::PublicKey) -> Vec<u8> {
-    pk.to_encoded_point(false).as_bytes().to_vec()
+    pk.to_sec1_point(false).as_bytes().to_vec()
 }
 
 /// The hybrid combiner: bind both shared secrets, the P-256 ciphertext (ephemeral public key), and

@@ -73,11 +73,7 @@ impl HardwareSigner for MockP256Signer {
         self.guard()?;
         let keys = self.keys.lock().unwrap();
         let key = keys.get(&key_alias).ok_or(HardwareSignerError::NotFound)?;
-        Ok(key
-            .verifying_key()
-            .to_encoded_point(false)
-            .as_bytes()
-            .to_vec())
+        Ok(key.verifying_key().to_sec1_point(false).as_bytes().to_vec())
     }
 
     fn sign_classical(

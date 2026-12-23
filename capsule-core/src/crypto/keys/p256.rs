@@ -138,7 +138,7 @@ impl HardwareSigner for MockP256Element {
         Ok(self
             .sk
             .verifying_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .to_vec())
     }

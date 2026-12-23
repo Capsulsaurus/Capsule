@@ -245,7 +245,7 @@ impl HybridVerifyingKey {
     fn classical_bytes(&self) -> Vec<u8> {
         match &self.classical {
             ClassicalVerifyingKey::Ed25519(vk) => vk.to_bytes().to_vec(),
-            ClassicalVerifyingKey::EcdsaP256(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
+            ClassicalVerifyingKey::EcdsaP256(vk) => vk.to_sec1_point(true).as_bytes().to_vec(),
         }
     }
 
@@ -311,7 +311,7 @@ impl std::fmt::Debug for HybridVerifyingKey {
             ClassicalVerifyingKey::EcdsaP256(vk) => write!(
                 f,
                 "HybridVerifyingKey(p256={})",
-                hex::encode(vk.to_encoded_point(true).as_bytes())
+                hex::encode(vk.to_sec1_point(true).as_bytes())
             ),
         }
     }

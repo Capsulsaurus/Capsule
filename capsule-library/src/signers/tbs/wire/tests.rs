@@ -134,7 +134,7 @@ fn signing_template_declares_ecdsa_p256_and_hardware_binding() {
 fn read_public_round_trips_the_point_and_attributes() {
     let point = {
         let sk = SigningKey::from_slice(&[7u8; 32]).unwrap();
-        let enc = sk.verifying_key().to_encoded_point(false);
+        let enc = sk.verifying_key().to_sec1_point(false);
         let mut p = [0u8; 64];
         p[..32].copy_from_slice(enc.x().unwrap());
         p[32..].copy_from_slice(enc.y().unwrap());

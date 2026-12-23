@@ -201,7 +201,7 @@ ed25519-dalek = "2"
 # (`crypto::keys::kem_p256`). Already in the workspace tree via `jsonwebtoken`; the
 # software `p256` element is the reference/mock a real secure element replaces. DER ECDSA over
 # SHA-256 — `default-features = false` drops the unused `pem`/`pkcs8`/`std` surface.
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"] }
 # RustCrypto FIPS-204 (ML-DSA-65), the PQ signature half. `zeroize` clears its keys on drop.
 ml-dsa = { version = "0.1", features = ["zeroize"] }
 # RustCrypto FIPS-203 (ML-KEM-768), the PQ half of the X-Wing device KEM. As above.
