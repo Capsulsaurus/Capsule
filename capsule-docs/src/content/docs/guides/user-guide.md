@@ -112,7 +112,9 @@ walk are in the library; once they are gone, so is that context.
 
 **Links made by an earlier build no longer open.** Revoke each one and issue a new link. An album
 link of that time carried the album's own keys, which open everything added under them later, so
-revoke those even if nobody uses them.
+revoke those even if nobody uses them. The id to revoke is the 32 characters after `/s/` in the
+link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` shows the id in the
+`share_link.created` entry of each link you issued in the last 90 days.
 
 ## Take files from others
 
