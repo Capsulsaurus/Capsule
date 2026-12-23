@@ -301,10 +301,10 @@ pub async fn restore_entries<B: BlobSource + Sync>(
     restore_entries_on(&File::sync_all, workspace, source, entries, options).await
 }
 
-/// How a complete staging file is flushed: [`File::sync_all`], or a test's refusing disk.
+/// How a staging file is flushed: [`File::sync_all`], or a test's refusing disk.
 type Flush<'a> = dyn Fn(&File) -> io::Result<()> + Sync + 'a;
 
-/// [`restore_entries`], flushing each complete original with `flush`.
+/// [`restore_entries`], flushing each original with `flush`.
 async fn restore_entries_on<B: BlobSource + Sync>(
     flush: &Flush<'_>,
     workspace: &Workspace,
@@ -537,7 +537,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             .len();
         let begun = self
             .workspace
-            .begin_remote_original(remote, StagedOriginal::new(file))
+            .begin_remote_original(remote, StagedOriginal::new(file, self.flush))
             .map_err(|error| lifecycle_failure(&error));
         let mut opening = match begun {
             Ok(Ok(opening)) => opening,
@@ -639,7 +639,7 @@ enum Attempt {
 
 /// Cut the staging file at `staged` back to its first `held` bytes and take them up again.
 fn take_up(
-    opening: &mut OriginalOpening<StagedOriginal>,
+    opening: &mut OriginalOpening<StagedOriginal<'_>>,
     staged: &Path,
     held: u64,
 ) -> io::Result<HeldPrefix> {
@@ -656,25 +656,30 @@ const FLUSH_EVERY: u64 = RESTORE_RANGE_WINDOW;
 /// The staging file an original is decrypted into: appended to, and flushed every
 /// [`FLUSH_EVERY`] bytes. A flush the disk refuses is reported apart from a write it refuses
 /// ([`is_failed_flush`]), because after it nothing says which bytes were saved.
-struct StagedOriginal {
+struct StagedOriginal<'a> {
     file: File,
+    flush: &'a Flush<'a>,
     unflushed: u64,
 }
 
-impl StagedOriginal {
-    fn new(file: File) -> Self {
-        Self { file, unflushed: 0 }
+impl<'a> StagedOriginal<'a> {
+    fn new(file: File, flush: &'a Flush<'a>) -> Self {
+        Self {
+            file,
+            flush,
+            unflushed: 0,
+        }
     }
 }
 
-impl Write for StagedOriginal {
+impl Write for StagedOriginal<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         // The cut in `take_up` moved the end, so the position is taken from it, not kept.
         self.file.seek(SeekFrom::End(0))?;
         let written = self.file.write(buf)?;
         self.unflushed += written as u64;
         if self.unflushed >= FLUSH_EVERY {
-            self.file.sync_data().map_err(failed_flush)?;
+            (self.flush)(&self.file).map_err(failed_flush)?;
             self.unflushed = 0;
         }
         Ok(written)

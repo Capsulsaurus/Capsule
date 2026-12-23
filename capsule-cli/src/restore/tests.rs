@@ -990,7 +990,7 @@ fn a_media_type_names_its_extension_and_anything_else_is_bin() {
     assert_eq!(extension_for("application/x-unknown"), "bin");
 }
 
-/// Restore `fx`'s one asset with a disk that answers each flush of the complete original from
+/// Restore `fx`'s one asset with a disk that answers each flush of the original from
 /// `flushes`, in order.
 async fn restore_on_a_disk(
     fx: &Fixture,
@@ -1061,6 +1061,45 @@ async fn a_refused_flush_starts_the_original_over_once() {
     );
     assert_eq!(source.requests_for(&hash), [0, 0], "and never a third time");
     assert!(!staged_original(&out, &hash).exists());
+    assert!(present_stems(out.path()).unwrap().is_empty());
+}
+
+/// A flush refused while the original is still arriving is the same fault: the download starts
+/// over once, and a second refusal fails the asset.
+#[tokio::test]
+async fn a_refused_flush_mid_download_starts_the_original_over_once() {
+    let len = usize::try_from(FLUSH_EVERY).unwrap() + 150_000;
+    let fx = fixture_sized("refused-mid-flush", 1, len);
+    let hash = fx.entries[0]
+        .blobs
+        .original
+        .clone()
+        .unwrap()
+        .ciphertext_hash;
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-mid-flush-recovers");
+    let flushes = vec![refused_flush(), Ok(()), Ok(())];
+    let summary = restore_on_a_disk(&fx, &source, &out, flushes).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
+    assert_eq!(
+        restored_bytes(outcome),
+        fx.workspace.read_plaintext(&fx.assets[0]).unwrap()
+    );
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-mid-flush-fails");
+    let summary =
+        restore_on_a_disk(&fx, &source, &out, vec![refused_flush(), refused_flush()]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(
+        outcome.error.as_ref().expect("the asset failed").kind,
+        "local_storage"
+    );
+    let starts = source.requests_for(&hash);
+    let from_the_first_byte = starts.iter().filter(|start| **start == 0).count();
+    assert_eq!(from_the_first_byte, 2, "started over once: {starts:?}");
     assert!(present_stems(out.path()).unwrap().is_empty());
 }
 
