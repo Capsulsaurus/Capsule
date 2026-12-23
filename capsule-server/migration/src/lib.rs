@@ -47,13 +47,13 @@
 //!   manifest names.
 //! - `000034` (#1498): `album_sequences`, `assets.album_seq` and `assets.album_first_seq`, the
 //!   position an album page carries.
-//! - `000040` (#1466): `quota_usage.soft_limit`, `hard_limit` and `grace_micros`, the limits an
+//! - `000036` (#1466): `quota_usage.soft_limit`, `hard_limit` and `grace_micros`, the limits an
 //!   operator set for one account. The ordinals between are not used.
-//! - `000041` (#1480): `owner_ledger_heads.recorded_at` and `clock_acknowledgements`, what the
+//! - `000037` (#1480): `owner_ledger_heads.recorded_at` and `clock_acknowledgements`, what the
 //!   server's clock is judged against at boot.
-//! - `000042` (#1242, #1602): `custody_receipts` gains its owner, version, hash and ledger position,
+//! - `000038` (#1242, #1602): `custody_receipts` gains its owner, version, hash and ledger position,
 //!   and may drop its bytes; `custody_receipt_heads`, the row each owner's chain is locked on.
-//! - `000043` (#1366): an index on `drop_inbox.address`, for the collector's reference check.
+//! - `000039` (#1366): an index on `drop_inbox.address`, for the collector's reference check.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -190,13 +190,13 @@ migrations![
     m20260902_000032_quota_pulled_total_in_writers,
     m20260902_000033_asset_named_blobs,
     m20260902_000034_album_sequences,
-    m20260902_000040_quota_overrides,
-    m20260902_000041_recorded_instants,
-    m20260902_000042_receipt_chains,
-    m20260902_000043_inbox_by_address,
-    m20260902_000044_lost_blobs,
-    m20260902_000045_applied_manifest_age,
-    m20260902_000046_binary_addresses,
+    m20260902_000036_quota_overrides,
+    m20260902_000037_recorded_instants,
+    m20260902_000038_receipt_chains,
+    m20260902_000039_inbox_by_address,
+    m20260902_000040_lost_blobs,
+    m20260902_000041_applied_manifest_age,
+    m20260902_000042_binary_addresses,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

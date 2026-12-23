@@ -329,7 +329,7 @@ mod postgres_conformance {
         server_migration::Migrator::down(connection, Some(steps)).await
     }
 
-    /// `000042` keeps every receipt of the server-wide chain, byte for byte, and gives it its
+    /// `000038` keeps every receipt of the server-wide chain, byte for byte, and gives it its
     /// owner (#1242). It rolls back until a receipt exists that the old table cannot hold.
     #[tokio::test]
     async fn the_receipt_chain_migration_keeps_every_old_receipt() {
@@ -342,7 +342,7 @@ mod postgres_conformance {
         use crate::index::postgres::PostgresAssetIndex;
         use crate::index::{AssetIndex as _, conformance};
 
-        const NAME: &str = "m20260902_000042_receipt_chains";
+        const NAME: &str = "m20260902_000038_receipt_chains";
         let Some(database) = testing::start("the receipt chain migration").await else {
             return;
         };
@@ -423,12 +423,12 @@ mod postgres_conformance {
             .expect_err("the old table cannot hold it, so the rollback refuses");
     }
 
-    /// `000046` turns every hex address into its 32 bytes and back without losing one, and changes
+    /// `000042` turns every hex address into its 32 bytes and back without losing one, and changes
     /// nothing at all when a value is no address (#1600). Which columns those are is read from the
     /// checks it leaves behind, so the test covers each of them.
     #[tokio::test]
     async fn addresses_become_bytes_and_go_back_without_loss() {
-        const NAME: &str = "m20260902_000046_binary_addresses";
+        const NAME: &str = "m20260902_000042_binary_addresses";
         let Some(database) = testing::start("the binary address migration").await else {
             return;
         };
