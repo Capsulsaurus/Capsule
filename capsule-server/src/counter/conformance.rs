@@ -271,6 +271,35 @@ pub async fn a_fresh_window_admits_a_charge_larger_than_its_limit(counters: &dyn
     );
 }
 
+/// A clock stepped backwards inside a window admits nothing the window had refused, and does not
+/// move the instant it ends.
+///
+/// A deployment's clock is corrected while windows are open (threat-model/risks, "Server clock
+/// jumps"). The budget is what must survive it: an adapter that read an instant before the
+/// window's start as "no window" would hand out a fresh budget on every correction.
+pub async fn a_clock_stepped_back_admits_nothing_more(counters: &dyn CounterStore) {
+    let key = fresh(counters, "stepped-back").await;
+    let ends = at(30);
+    ok(counters.hit(&key, budget(), at(20)).await, "hit");
+    ok(counters.hit(&key, budget(), at(21)).await, "hit");
+    assert_eq!(
+        ok(counters.hit(&key, budget(), at(5)).await, "hit"),
+        Verdict::Admitted { remaining: 0 },
+        "a hit before the window's own start is charged to it"
+    );
+    for earlier in [21, 5, 0] {
+        assert_eq!(
+            ok(counters.hit(&key, budget(), at(earlier)).await, "hit"),
+            Verdict::Limited { retry_after: ends },
+            "minute {earlier}"
+        );
+    }
+    assert!(
+        ok(counters.hit(&key, budget(), ends).await, "hit").admits(),
+        "and the window still ends when it was to end"
+    );
+}
+
 /// A charge of zero units writes nothing and answers what a peek answers.
 pub async fn a_zero_charge_writes_nothing(counters: &dyn CounterStore) {
     let key = fresh(counters, "zero").await;
@@ -401,6 +430,7 @@ pub async fn run_all(counters: Arc<dyn CounterStore>) {
     no_sequence_of_calls_admits_more_than_the_budget(&*counters).await;
     a_weighted_charge_is_all_or_nothing(&*counters).await;
     a_fresh_window_admits_a_charge_larger_than_its_limit(&*counters).await;
+    a_clock_stepped_back_admits_nothing_more(&*counters).await;
     a_zero_charge_writes_nothing(&*counters).await;
     concurrent_charges_admit_exactly_what_fits(counters.clone()).await;
     concurrent_hits_admit_exactly_the_budget(counters).await;

@@ -101,7 +101,7 @@ jobs:
           install: false
       # Exits 2 when a mutant survives and 3 when one times out: a surviving mutant is a
       # behaviour no test constrains, and the job says so rather than passing.
-      - name: Mutation-test the CRDT, transfer and provenance code
+      - name: Mutation-test the CRDT, transfer, provenance and acceptance code
         run: mise run mutants -- --shard ${{ matrix.shard }}/8 --sharding round-robin
       - name: Summarize survivors
         if: always()

@@ -36,8 +36,8 @@ hk = "2.14.0"
 # new party, which osv-scanner would. Move to a release once one carries those readers.
 "cargo:https://github.com/getkono/dependable" = { version = "rev:22ff17d0e0985683792e8bd401021512b0445453", crate = "dependable", locked = true }
 # The testing plan's slow tiers: `mise run fuzz` drives cargo-fuzz over `capsule-core/fuzz`, and
-# `mise run mutants` drives cargo-mutants over the CRDT, transfer and provenance code. CI runs
-# both from `.github/workflows/scheduled-tests.yml`, installing these same versions.
+# `mise run mutants` drives cargo-mutants over the CRDT, transfer, provenance and acceptance
+# code. CI runs both from `.github/workflows/scheduled-tests.yml`, installing these same versions.
 "cargo:cargo-fuzz" = "0.13.2"
 "cargo:cargo-mutants" = "27.1.0"
 # Cross-target tooling. `zig` is the any-host C compiler behind `check-targets`
@@ -325,7 +325,7 @@ for crate in capsule-core capsule-server; do
 done
 '''
 
-# Mutation testing on the CRDT, transfer and provenance code (testing plan, `capsule-core` row):
+# Mutation testing on the CRDT, transfer, provenance and acceptance code (testing plan, `capsule-core` row):
 # a mutant no test kills is a behaviour no test constrains. Too slow for a pull request, so the
 # scheduled workflow runs it and publishes `mutants.out`; locally, narrow it with extra
 # arguments (`mise run mutants -- --file capsule-core/src/metadata/crdt/lww.rs`). cargo-mutants
@@ -336,13 +336,14 @@ done
 # nothing turns those features on, so without them the library suite runs on the AVIF-only build
 # its JXL-thumbnail tests do not describe and the unmutated baseline fails (#1355).
 [tasks.mutants]
-description = "Mutation-test the CRDT, transfer and provenance code (needs cargo-mutants)"
+description = "Mutation-test the CRDT, transfer, provenance and acceptance code (needs cargo-mutants)"
 run = """
 cargo mutants --cargo-arg=--locked --test-tool nextest --timeout-multiplier 3 \
   --package capsule-core --package capsule-library --package capsule-sdk \
   --features capsule-core/media-linked-codecs,capsule-core/media-avif-decode \
   --file 'capsule-core/src/metadata/crdt/**' \
   --file 'capsule-core/src/crypto/provenance/**' \
+  --file capsule-core/src/crypto/verify_asset.rs \
   --file capsule-library/src/lifecycle/provenance.rs \
   --file capsule-library/src/library/storage_verify.rs \
   --file capsule-library/src/library/receipts.rs \
