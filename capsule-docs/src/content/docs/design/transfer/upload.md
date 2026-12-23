@@ -263,7 +263,7 @@ G3. A full session nobody claimed is claimed by the first request that meets it:
 
 G4. Before the listener accepts a request, boot lists every claimed session, and drives each through the same steps beside serving, re-hashing the committed blob where the stage is gone. It finalizes every full unclaimed one once it is serving. A claim with neither stage nor blob fails.
 
-G5 (planned #1243). There is no claim lease, because exactly one process serves a blob root and holds its lock ([](/design/filesystem/server/#blob-root-ownership)). Nothing takes that lock yet, so this rests on the operator.
+G5. There is no claim lease, because exactly one process serves a blob root and holds its lock ([](/design/filesystem/server/#blob-root-ownership)).
 
 :::
 
@@ -354,8 +354,9 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 - Adoption: `capsule-server/tests/upload.rs::a_second_asset_refused_as_a_duplicate_adopts_the_blob`, `capsule-server/tests/upload.rs::a_duplicate_whose_bytes_are_gone_opens_a_session_instead_of_adopting`.
 - Slow bodies: `capsule-server/tests/upload.rs::a_chunk_body_that_trickles_below_the_minimum_rate_is_refused`.
 - Failed flush: `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
-- Not tested: a handler panic, and two processes on one root.
+- One process: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`.
+- Not tested: a handler panic.
 
 ## Gaps
 
-Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

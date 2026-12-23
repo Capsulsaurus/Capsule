@@ -110,6 +110,7 @@ pub mod conformance;
 pub mod faults;
 pub mod fs;
 pub mod memory;
+pub mod root;
 
 use std::fmt;
 use std::future::Future;
@@ -121,6 +122,7 @@ pub use self::address::{ContentAddress, MalformedAddress};
 pub use self::faults::RootFaults;
 pub use self::fs::FilesystemBlobStore;
 pub use self::memory::InMemoryBlobStore;
+pub use self::root::{RootError, RootLock};
 use crate::store::UploadId;
 
 /// The future every blob-store operation returns.

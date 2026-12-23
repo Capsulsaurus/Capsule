@@ -164,4 +164,4 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 
 ## Gaps
 
-Checkpoints [#1695](https://github.com/Capsulsaurus/Capsule/issues/1695), root lock during rebuild [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243).
+Checkpoints [#1695](https://github.com/Capsulsaurus/Capsule/issues/1695).

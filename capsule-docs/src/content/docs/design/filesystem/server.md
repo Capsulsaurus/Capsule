@@ -24,7 +24,7 @@ The server holds ciphertext blobs and a key-free index that maps assets to them.
 
 Two systems must agree, a filesystem and a database, and no transaction spans them. A crash, a full disk or a race can leave them apart in two ways, and only one is dangerous. A blob with no row wastes space. A row with no blob is a lost photo. Every rule below is arranged so that a fault produces the first and never the second, and so that a doubt keeps bytes rather than removing them.
 
-Three limits apply today: the collector can still race a commit (:rule[GC5]), a guest's photo waiting for review can be collected (:rule[GC3]), and nothing stops two servers on one root (:rule[RO1]).
+Two limits apply today: the collector can still race a commit (:rule[GC5]), and a guest's photo waiting for review can be collected (:rule[GC3]).
 
 ## Blob Store Layout
 
@@ -34,7 +34,8 @@ Three limits apply today: the collector can still race a commit (:rule[GC5]), a 
 ├── blobs/{hash[0:2]}/{hash[2:4]}/{hash}.bin      # final, content-addressed, immutable
 ├── ledger/{owner_id}/{first_seq}.log             # owner ledger, append-only, signed
 ├── ledger/{owner_id}/attachments/{hash}          # documents a ledger entry names by hash
-└── quarantine/                                   # objects set aside, each with a .reason.json
+├── quarantine/                                   # objects set aside, each with a .reason.json
+└── .server/lock                                  # held by the one serving process
 ```
 
 The layout is a contract: rebuilding the index from blob bytes depends on it.
@@ -88,9 +89,9 @@ In-flight claims and chunk budgets are process memory, and boot recovery assumes
 
 :::rules[One process per root]{complete}
 
-RO1 (planned #1243). Exactly one `serve` process owns a blob root. It takes an exclusive lock on `.server/lock` before it lists sessions and holds it for its lifetime, and a second one refuses to start.
+RO1. Exactly one `serve` process owns a blob root. It takes an exclusive lock on `.server/lock` before it lists sessions and holds it for its lifetime, and a second one refuses to start.
 
-RO2 (planned #1243). `rebuild --apply` takes the same lock. `gc`, `purge` and `scrub` may run beside the server and do not.
+RO2. `rebuild --apply` takes the same lock. `gc`, `purge` and `scrub` may run beside the server and do not.
 
 :::
 
@@ -108,7 +109,7 @@ FC3. Advisory file locks shared by every process and host that writes the tree.
 
 FC4. Positional reads and writes at arbitrary offsets of an existing file.
 
-FC5 (planned #1599). At boot `serve` refuses a filesystem type known to break this, a probe file that does not rename atomically, and a second descriptor that can take a lock the first holds. Nothing checks today, and firmware that lies about flushes can never be detected from inside.
+FC5. At boot `serve` refuses a filesystem type known to break this, a probe file that a rename from `incoming/` to `blobs/` to `quarantine/` does not replace whole, and a second descriptor that can take a lock the first holds. Passing is not proof of crash safety: a probe cannot cut the power, and firmware that lies about flushes can never be detected from inside.
 
 :::
 
@@ -238,8 +239,9 @@ Every write is structurally validated before any state is persisted ([](/design/
 - Crash windows: `capsule-server/tests/upload.rs::finalization_crash_between_rename_and_commit_leaves_no_dangling_reference`.
 - Collection: `capsule-server/src/gc/tests.rs::an_orphan_is_marked_then_swept_after_the_window`, `capsule-server/src/gc/tests.rs::a_reference_reappearing_during_the_window_cancels_the_mark`, `capsule-server/src/gc/tests.rs::a_dangling_reference_is_reported_and_never_deleted`, `capsule-server/src/gc/tests.rs::a_claim_that_cannot_be_read_fails_the_pass_closed`.
 - Purge: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`.
-- Not tested: a sweep interleaved with a finalization, a failing flush, a hostile filesystem, two servers on one root.
+- One process, and the filesystem probe: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`, `capsule-server/src/blob/root/tests.rs::a_lock_that_can_be_taken_twice_is_refused`, `capsule-server/src/blob/root/tests.rs::the_filesystems_the_guide_rules_out_are_refused_and_the_supported_ones_are_not`.
+- Not tested: a sweep interleaved with a finalization, and a hostile filesystem.
 
 ## Gaps
 
-Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), drops and sessions as references [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).
+Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), drops and sessions as references [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).

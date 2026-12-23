@@ -112,8 +112,9 @@
 //! There is no claim lease. A lease would let a second finalizer take over a claim whose holder
 //! is merely slow, and the slow holder's own terminal write — `FailedProcessing` on a refusal —
 //! would then race the taker's `Completed` with nothing to order them. Recovery at boot needs no
-//! lease because a deployment runs one process over its blob root, and the snapshot is taken
-//! before that process has claimed anything.
+//! lease because one process serves a blob root and holds its lock
+//! ([`crate::blob::RootLock`]), and the snapshot is taken before that process has claimed
+//! anything.
 //!
 //! # Nothing here produces manifest bytes
 //!

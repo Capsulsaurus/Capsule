@@ -23,7 +23,6 @@ Read this before the rest. Each of these is designed and **not built**, and the 
 | A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
 | Sealing of second-factor secrets    | A leaked database or backup discloses them                    | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
 | A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
-| A lock on the blob directory        | Nothing stops two servers from sharing one                    | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
 | Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 
 ## What you need
@@ -64,9 +63,9 @@ PostgreSQL may live on a different filesystem, disk or host from `BLOB_ROOT`.
   each owner's `ledger/<owner>/.lock` before appending
   ([](/design/filesystem/server/#concurrent-appenders)).
 - **One `serve` per blob directory.** Upload chunks and finalization are claimed inside the serving
-  process ([](/design/transfer/upload/)), so two `serve` processes on one tree, on one host or on
-  two, are not supported. `gc`, `purge` and `scrub` may run beside it; `rebuild --apply` needs it
-  stopped ([](#maintenance)).
+  process ([](/design/transfer/upload/)), so it locks `.server/lock` and a second `serve` on the tree
+  refuses to start, on the same host or another. `gc`, `purge` and `scrub` may run beside it;
+  `rebuild --apply` takes the same lock, so it needs the server stopped ([](#maintenance)).
 
 | Concern       | Supported                                                                                       | Not supported                                                                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -76,6 +75,10 @@ PostgreSQL may live on a different filesystem, disk or host from `BLOB_ROOT`.
 | NFS           | NFSv4, or NFSv3 with its lock manager, exported `sync`                                          | Exported `async`, which acknowledges writes the NFS server has not stored; mounted `nolock`, `local_lock=flock` or `local_lock=all`, which keep locks to one host |
 | Several disks | One filesystem over RAID, LVM, ZFS or btrfs                                                     | Pooling and union filesystems (mergerfs, Unraid user shares under `/mnt/user`): a rename between member disks is a copy, not an atomic rename                     |
 | Containers    | A Kubernetes PersistentVolume or a container volume, on a filesystem supported above            | A container's own writable layer; a macOS or Windows host directory bind-mounted into a container VM. Use a volume inside the VM                                  |
+
+`serve` refuses to start on a FUSE, SMB, 9P, VirtualBox shared or FAT filesystem, and where a trial rename or lock
+does not behave. It cannot see the rest of the table: a wrong mount option, a disabled barrier, a disk that
+lies about flushes. Starting is not proof that the directory is safe.
 
 On Linux, `flock` over NFS is emulated with byte-range locks, which the lock manager shares between
 hosts. With locking disabled, `serve` and `purge --apply` on different hosts can interleave their

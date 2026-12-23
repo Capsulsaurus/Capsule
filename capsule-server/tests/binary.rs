@@ -258,6 +258,51 @@ async fn it_binds_serves_the_generated_client_and_drains_on_sigterm() {
     );
 }
 
+/// One process owns a blob root: a second `serve` and a `rebuild --apply` are refused while it
+/// runs, the passes that may run beside it are not, and a stopped server lets go.
+#[test]
+fn a_blob_root_has_one_serving_process() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let serving = Serving::spawn(root.path());
+
+    let path = root.path().display().to_string();
+    let mut second = server(&[
+        "serve",
+        "--listen",
+        EPHEMERAL,
+        "--blob-root",
+        &path,
+        "--memory",
+    ]);
+    let (code, stdout, stderr) = run(second.env("JWT_ED25519_DER", EXAMPLE_DER));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(!stdout.contains("listening on"), "it never binds");
+    assert!(
+        stderr.contains("another capsule-server process"),
+        "{stderr}"
+    );
+
+    let (code, _, stderr) = run(&mut operator("rebuild", root.path(), &["--apply"]));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("another capsule-server process"),
+        "{stderr}"
+    );
+    for (beside, extra) in [
+        ("rebuild", &[][..]),
+        ("gc", &["--apply"][..]),
+        ("purge", &[][..]),
+        ("scrub", &[][..]),
+    ] {
+        let (code, _, stderr) = run(&mut operator(beside, root.path(), extra));
+        assert_eq!(code, Some(0), "{beside}: {stderr}");
+    }
+
+    assert_eq!(serving.terminate(), Some(0));
+    let (code, _, stderr) = run(&mut operator("rebuild", root.path(), &["--apply"]));
+    assert_eq!(code, Some(0), "a stopped server lets go: {stderr}");
+}
+
 #[tokio::test]
 async fn an_account_registers_and_signs_in_against_the_running_binary() {
     // The whole reason the development profile ships a real account adapter rather than a

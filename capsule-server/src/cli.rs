@@ -603,6 +603,15 @@ async fn maintenance(config: &Config) -> Result<Maintenance> {
 /// first drains and a second stops without waiting.
 async fn serve(config: &Config) -> Result<ExitCode> {
     let stop = stop::Stop::listen().context("listening for termination signals")?;
+    // Before anything reads a session: recovery takes over every claim it finds, so it must be
+    // certain that no other process holds one.
+    if let Some(root) = &config.blob_root {
+        let lock = crate::blob::RootLock::acquire(root)?;
+        lock.probe()?;
+        // Held to the end of the process, not of this function: a detached finalization may
+        // still be running when it returns.
+        std::mem::forget(lock);
+    }
     let (assembled, bound) = tokio::select! {
         biased;
         () = stop.clone().requested() => {
@@ -899,6 +908,12 @@ async fn scrub(config: &Config, depth: Depth) -> Result<ExitCode> {
 /// with the index, a dangling entry, a quarantined manifest — and zero when the only news is rows
 /// to restore or drifted pulled quota totals to rebuild (#1183), which is what a rebuild is for.
 async fn rebuild(config: &Config, mode: Mode, accept_rewrites: bool) -> Result<ExitCode> {
+    // An applied rebuild rewrites the index under any server that is running, so it takes the
+    // server's own lock. A dry run only reads.
+    let _lock = match &config.blob_root {
+        Some(root) if mode == Mode::Apply => Some(crate::blob::RootLock::acquire(root)?),
+        _ => None,
+    };
     let maintenance = maintenance(config).await?;
     let context = if accept_rewrites {
         maintenance.rebuild.accepting_rewrites()

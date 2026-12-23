@@ -55,6 +55,11 @@ a private report.
 - **The database schema is older than the binary.** `serve` never migrates. Run
   `capsule-server-migration up` on every upgrade, before `serve`
   ([](/guides/self-hosting/#migrate-then-start)).
+- **Another process owns the blob root.** One `serve` runs per blob directory, and
+  `rebuild --apply` counts as one. Stop the other process. The lock ends with the process that held
+  it, so there is no file to delete.
+- **The filesystem is refused.** The directory is on a kind of filesystem that breaks renames, flushes
+  or locks. Move it to one of the supported ones ([](/guides/self-hosting/#blob-directory)).
 - **A trusted-proxy setting is refused.** `TRUSTED_PROXIES` refuses a `/0` network, and
   `TRUSTED_PROXY_HEADER` accepts only `x-forwarded-for` or `forwarded`.
 
