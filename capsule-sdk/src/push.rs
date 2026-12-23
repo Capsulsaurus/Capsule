@@ -55,6 +55,8 @@
 //! server (`capsule_library::library::pin_attestation_keys`), never a fetch trusted on its own. Only then is the asset reported as pushed, and
 //! the verified receipts are what the caller persists beside the provenance chain.
 
+pub mod custody;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};

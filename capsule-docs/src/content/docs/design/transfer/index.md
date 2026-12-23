@@ -75,7 +75,7 @@ I6. Custody and receipt are one fact. A receipt is written in the transaction th
 
 I7 (planned #1358). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. One of the conditions is not checked yet.
 
-I8 (planned #1632). Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
+I8. Resume is driven by server truth, not client state. The committed set comes from `HEAD`, a session in flight from re-creating it, held blobs from the sync feed or a storage verdict. Client queues are rebuildable caches.
 
 I9. Every transfer step is idempotent. Re-creating a session, re-sending a chunk, re-finalizing, re-fetching a range and re-verifying all converge on the same state.
 

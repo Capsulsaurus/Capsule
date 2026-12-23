@@ -58,8 +58,9 @@ use crate::directory::{DirectoryClient, DirectoryError};
 use crate::events::TransferEvents;
 use crate::fetch::{FetchError, HttpBlobSource, RangedFetcher};
 use crate::net::path::{GenerationPool, PathMonitor, PathSample};
+use crate::push::custody::{self, SealedEscrows, ServerKeysError};
 use crate::push::{
-    AssetPushReport, LaneBundle, LanePush, PUSH_BATCH_BUNDLES, PUSH_BYTE_BUDGET, PushError,
+    self, AssetPushReport, LaneBundle, LanePush, PUSH_BATCH_BUNDLES, PUSH_BYTE_BUDGET, PushError,
     PushedBlob, push_lanes,
 };
 use crate::recovery::{EscrowStored, RecoveryClient, RecoveryError};
@@ -72,6 +73,7 @@ use crate::upload::{
     BlobRole, CreateUploadRequest, HeadInfo, ManifestEnvelope, UploadClient, UploadError,
     UploadOutcome, UploadTransport,
 };
+use crate::verify::{StorageVerifyClient, VerifyTransport};
 
 /// The `capsule-core`-facing workspace verbs: enroll/open, albums, seal + import,
 /// verify, sync-apply, escrow minting, the signed device directory, and labels and regions. Separated from the
@@ -153,7 +155,7 @@ pub use ops::{FfiLifecycleOpOutcome, MAX_OP_RECORD_BYTES};
 /// localize it) and the English `detail` (stays English), mirroring the
 /// SDK's `{ error, code }` contract so foreign apps switch on the code, never a
 /// bare HTTP status.
-#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[derive(Debug, Clone, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
     /// An authentication flow (login/register/refresh/logout) failed.
     #[error("authentication failed ({code:?}): {detail}")]
@@ -218,7 +220,9 @@ pub enum FfiError {
     Escrow {
         /// Stable `error.*` catalog code, when the server supplied one — `error.escrow.*`
         /// separates "you have no recovery backup" (a setup prompt) from "we could not read
-        /// it" (a retry), which is the whole reason the catalog distinguishes them.
+        /// it" (a retry), which is the whole reason the catalog distinguishes them. A push
+        /// that holds an asset back because its album's keys are not escrowed answers
+        /// `album_keys_not_escrowed`: the asset is only on this device and not yet recoverable.
         code: Option<String>,
         /// English detail (developer/log message).
         detail: String,
@@ -342,6 +346,20 @@ impl From<PushError> for FfiError {
         Self::Upload {
             code: err.error_code().map(str::to_string),
             detail: err.to_string(),
+        }
+    }
+}
+
+impl From<ServerKeysError> for FfiError {
+    fn from(err: ServerKeysError) -> Self {
+        match err {
+            ServerKeysError::Fetch(source) => PushError::from(source).into(),
+            ServerKeysError::Origin { .. } => Self::InvalidArgument {
+                detail: err.to_string(),
+            },
+            ServerKeysError::Pin(_) => Self::Workspace {
+                detail: err.to_string(),
+            },
         }
     }
 }
@@ -1197,6 +1215,11 @@ impl FfiSession {
     /// transfer window whatever the original's size. The workspace lock is held only while the
     /// bundle is built, never across the network.
     ///
+    /// The albums' keys are escrowed before anything is sent, and an asset whose album stays
+    /// uncovered is held back ([`FfiError::Escrow`]). What the server already holds is not sent.
+    /// The push succeeds only once the server's custody is confirmed under its pinned keys and
+    /// the receipts are kept in the library.
+    ///
     /// Every blob the reported path admits is driven ([`set_path`](Self::set_path)); the tiers
     /// it holds back are counted in [`FfiPushReport::deferred`] and wait for the next push. A
     /// blob the server already holds answers `duplicate_blob` and comes back
@@ -1594,8 +1617,10 @@ impl FfiSession {
     /// the order of `asset_ids`. The workspace lock is held only while a bundle is built or
     /// re-sealed, or its upload guard released, never across the network.
     ///
-    /// A bundle whose push ends with every blob `Completed` or already held, and no tier
-    /// deferred, has its original's upload source guard released.
+    /// The album keys are escrowed first, and an asset whose album stays uncovered is held back.
+    /// A blob the server already holds for its asset is not sent again. An asset ends `Ok` only
+    /// once the server's custody of every blob it relied on is confirmed and the receipts are
+    /// kept ([`settle`](Self::settle)).
     ///
     /// Every bundle that builds goes through one [`push_bundles`](Self::push_bundles) run. A
     /// create the server refused for good is re-sealed at the album's current epoch (issue
@@ -1606,12 +1631,27 @@ impl FfiSession {
         workspace: &FfiWorkspace,
         asset_ids: &[String],
     ) -> Vec<Result<AssetPushReport, FfiError>> {
+        if asset_ids.is_empty() {
+            return Vec::new();
+        }
+        // Before any byte of any asset: the album keys, and the keys its receipts are checked
+        // under. Without either, nothing this batch sends could be confirmed or recovered.
+        let mut server = match self.push_server(workspace).await {
+            Ok(server) => server,
+            Err(error) => {
+                tracing::warn!(%error, "ffi: the server is not ready for a push; nothing was sent");
+                return asset_ids.iter().map(|_| Err(error.clone())).collect();
+            }
+        };
         let mut outcomes: Vec<Option<Result<AssetPushReport, FfiError>>> =
             Vec::with_capacity(asset_ids.len());
         let mut bundles = Vec::with_capacity(asset_ids.len());
         let mut bundled_at = Vec::with_capacity(asset_ids.len());
         for (at, asset_id) in asset_ids.iter().enumerate() {
-            match workspace.bundle(asset_id) {
+            match workspace
+                .bundle(asset_id)
+                .and_then(|bundle| server.admit(bundle))
+            {
                 Ok(bundle) => {
                     bundles.push(bundle);
                     bundled_at.push(at);
@@ -1624,7 +1664,17 @@ impl FfiSession {
             }
         }
 
-        let pushed = self.push_bundles(&bundles).await;
+        let held = match custody::held_blobs(&server.verify, &bundles).await {
+            Ok(held) => held,
+            Err(error) => {
+                let error = FfiError::from(PushError::from(error));
+                for at in bundled_at {
+                    outcomes[at] = Some(Err(error.clone()));
+                }
+                return collect_batch(outcomes);
+            }
+        };
+        let pushed = self.push_bundles(&bundles, &held).await;
         let mut resealed = Vec::new();
         let mut resealed_at = Vec::new();
         // The first run's bundles are consumed one by one, each dropped before its re-sealed
@@ -1633,8 +1683,7 @@ impl FfiSession {
             let refused = match pushed {
                 Err(PushError::CreateRefused { source, .. }) => source,
                 other => {
-                    release_if_complete(workspace, &bundle, &other);
-                    outcomes[at] = Some(other.map_err(FfiError::from));
+                    outcomes[at] = Some(self.settle(workspace, &server, &bundle, other).await);
                     continue;
                 }
             };
@@ -1661,16 +1710,98 @@ impl FfiSession {
                 resealed = resealed.len(),
                 "ffi: pushing the re-sealed creates again, once"
             );
-            let retried = self.push_bundles(&resealed).await;
-            for ((bundle, at), pushed) in resealed.iter().zip(resealed_at).zip(retried) {
-                release_if_complete(workspace, bundle, &pushed);
-                outcomes[at] = Some(pushed.map_err(FfiError::from));
+            // The album may have reached its new epoch after the batch began, so its escrow is
+            // brought level again before anything sealed at that epoch leaves.
+            match self.push_server(workspace).await {
+                Ok(level) => server = level,
+                Err(error) => {
+                    for at in resealed_at {
+                        outcomes[at] = Some(Err(error.clone()));
+                    }
+                    return collect_batch(outcomes);
+                }
+            }
+            let (mut admitted, mut admitted_at) = (Vec::new(), Vec::new());
+            for (bundle, at) in resealed.into_iter().zip(resealed_at) {
+                match server.admit(bundle) {
+                    Ok(bundle) => {
+                        admitted.push(bundle);
+                        admitted_at.push(at);
+                    }
+                    Err(error) => outcomes[at] = Some(Err(error)),
+                }
+            }
+            let retried = self.push_bundles(&admitted, &HashSet::new()).await;
+            for ((bundle, at), pushed) in admitted.iter().zip(admitted_at).zip(retried) {
+                outcomes[at] = Some(self.settle(workspace, &server, bundle, pushed).await);
             }
         }
-        outcomes
-            .into_iter()
-            .map(|outcome| outcome.expect("every asset of the batch ended exactly once"))
-            .collect()
+        collect_batch(outcomes)
+    }
+
+    /// Ready the server for a push of `workspace`: every album's keys escrowed
+    /// ([`custody::escrow_album_keys`]), and the attestation keys its receipts are checked under
+    /// read against this library's pin ([`custody::pinned_attestation_keys`]). The workspace
+    /// lock is held only while keys are sealed.
+    async fn push_server(&self, workspace: &FfiWorkspace) -> Result<PushServer, FfiError> {
+        let session = self.path_session();
+        let v1_root = self
+            .upload_base_url
+            .strip_suffix("/upload")
+            .unwrap_or(&self.upload_base_url);
+        let recovery = RecoveryClient::new(session.clone(), &crate::fetch::api_root(v1_root))?;
+        let escrows = custody::escrow_album_keys(&recovery, |held| {
+            workspace.with(|ws| Ok(SealedEscrows::plan(ws, held)?))
+        })
+        .await?;
+        let verify = StorageVerifyClient::new(VerifyTransport::with_session(session, v1_root));
+        let root = workspace.with(|ws| Ok(ws.root().to_owned()))?;
+        let attestation_keys = custody::pinned_attestation_keys(&verify, v1_root, &root).await?;
+        Ok(PushServer {
+            root,
+            verify,
+            attestation_keys,
+            uncovered: escrows.uncovered,
+        })
+    }
+
+    /// End one asset's push: confirm the server's custody of every blob the push relied on, keep
+    /// the verified receipts in the library, and release the original's upload source guard once
+    /// no tier is left to send.
+    async fn settle(
+        &self,
+        workspace: &FfiWorkspace,
+        server: &PushServer,
+        bundle: &UploadBundle,
+        pushed: Result<AssetPushReport, PushError>,
+    ) -> Result<AssetPushReport, FfiError> {
+        let report = pushed?;
+        let custody = push::verify_custody_with_events(
+            &server.verify,
+            &server.attestation_keys,
+            bundle,
+            &report,
+            jiff::Timestamp::now().as_second(),
+            &self.events,
+        )
+        .await?;
+        let capture_utc =
+            workspace.with(|ws| Ok(ws.asset(&bundle.asset_id).map(|asset| asset.capture_utc)))?;
+        custody::keep_receipts(&server.root, capture_utc, &custody.receipts).map_err(|error| {
+            FfiError::Workspace {
+                detail: format!("the custody receipts could not be kept: {error}"),
+            }
+        })?;
+        tracing::info!(
+            asset_id = %bundle.asset_id,
+            receipts = custody.receipts.len(),
+            "ffi: custody verified and receipts kept"
+        );
+        // A deferred tier keeps the guard: the original is still to be sent under its nonces.
+        if report.deferred == 0 {
+            workspace.release_upload_guard(&bundle.asset_id);
+        }
+        Ok(report)
     }
 
     /// Drive `bundles` through one run of this server's lane, returning each bundle's result
@@ -1685,6 +1816,7 @@ impl FfiSession {
     async fn push_bundles(
         &self,
         bundles: &[UploadBundle],
+        held: &HashSet<String>,
     ) -> Vec<Result<AssetPushReport, PushError>> {
         if bundles.is_empty() {
             return Vec::new();
@@ -1699,11 +1831,9 @@ impl FfiSession {
         }
         // Full ordering where the path allows it; the plan stages the push where it holds bulk
         // back, and a path change that closes a running tier cancels and re-plans the push.
-        let held = HashSet::<String>::new();
         let started_on = self.path.snapshot().generation;
         let pushed = run_under_path(&self.path, UploadPolicy::Full, false, |scheduler| {
             let client = self.upload_client();
-            let held = &held;
             async move {
                 let lanes = [LanePush {
                     server: ServerKey::new(self.upload_base_url.clone()),
@@ -1747,19 +1877,50 @@ impl FfiSession {
     }
 }
 
-/// Release `bundle`'s upload source guard once `pushed` shows every blob of it `Completed` or
-/// already held. A deferred tier keeps it, since the original is still to be sent under its
-/// nonces, and so does a failed push, which a retry resumes under the same ones.
-fn release_if_complete(
-    workspace: &FfiWorkspace,
-    bundle: &UploadBundle,
-    pushed: &Result<AssetPushReport, PushError>,
-) {
-    if let Ok(report) = pushed
-        && report.deferred == 0
-    {
-        workspace.release_upload_guard(&bundle.asset_id);
+/// What a push of one batch relies on at the server ([`FfiSession::push_server`]).
+struct PushServer {
+    /// The library the receipts are kept in.
+    root: std::path::PathBuf,
+    verify: StorageVerifyClient,
+    attestation_keys: Vec<capsule_core::crypto::keys::HybridVerifyingKey>,
+    /// Albums whose keys the server's escrow does not cover.
+    uncovered: HashSet<uuid::Uuid>,
+}
+
+impl PushServer {
+    /// `bundle`, unless its album's keys are not escrowed: sent, it would be an asset a
+    /// recovered device could never open.
+    fn admit(&self, bundle: UploadBundle) -> Result<UploadBundle, FfiError> {
+        if !self.uncovered.contains(&bundle.album_id) {
+            return Ok(bundle);
+        }
+        tracing::warn!(
+            asset_id = %bundle.asset_id,
+            album_id = %bundle.album_id,
+            "ffi: the album's keys are not escrowed; the asset is held back"
+        );
+        Err(FfiError::Escrow {
+            code: Some(KEYS_NOT_ESCROWED.to_owned()),
+            detail: format!(
+                "album {}'s keys are not escrowed on the server, so the asset was not sent",
+                bundle.album_id
+            ),
+        })
     }
+}
+
+/// The [`FfiError::Escrow`] code of an asset held back because its album's keys are not
+/// escrowed: the name the CLI's push reports it under.
+const KEYS_NOT_ESCROWED: &str = "album_keys_not_escrowed";
+
+/// Every slot of a batch, once each has ended.
+fn collect_batch(
+    outcomes: Vec<Option<Result<AssetPushReport, FfiError>>>,
+) -> Vec<Result<AssetPushReport, FfiError>> {
+    outcomes
+        .into_iter()
+        .map(|outcome| outcome.expect("every asset of the batch ended exactly once"))
+        .collect()
 }
 
 /// The most [`FfiSession::fetch_metadata_blob`] reads of a metadata blob whose size the feed

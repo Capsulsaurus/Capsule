@@ -143,7 +143,7 @@ U3. Staged and streaming import are mutually exclusive per import; the planner r
 
 U4 (planned #1698). Deleting an asset whose upload has not finished cancels every open session listed for it and opens no pending tier, before its `delete` is sent ([](/design/organization/#deletion-state-machine)). A session already finalizing is not a failure: the `delete` supersedes the create it completes. Only the CLI cancels them.
 
-U5 (planned #1632). Resume re-derives the tiers left from server truth: held roles on the feed and the session list. Today resume relies on the idempotent create; nothing reads the list.
+U5. Resume re-derives what is left from server truth, never from client state. The blobs the server holds come from the feed, or for the assets of one push from its storage verdict. A session still open is found by creating it again: the server answers the live session for the same blob, and `HEAD` answers the ranges it has.
 
 :::
 

@@ -41,7 +41,7 @@ I1. Every recovery path ends at the one account master key, and the recovery sec
 
 I2. The escrow, the artifact's wrap key and the shares derive from that secret. Album key escrows, drop-key escrows and the sealed identity are wraps reachable from the master key, not roots.
 
-I3 (planned #1632). The server never holds an asset whose album key it does not also hold in escrow. An asset held back for that reason exists only on its device and is shown as not yet recoverable.
+I3. The server never holds an asset whose album key it does not also hold in escrow. An asset held back for that reason exists only on its device and is shown as not yet recoverable.
 
 I4. An artifact stays bound to the secret in force when it was exported, so rotating the secret ends with guidance to re-export or destroy old artifacts.
 
@@ -96,9 +96,9 @@ The master key opens the account, but not its photos: an album's keys are export
 
 K1. One blob per album holds every epoch's key, the write and admin seeds, and the album's authority, sealed under the master key and bound to the album's id. A recovered device can read and write as the one that escrowed it.
 
-K2 (planned #1632). Every push first lists the escrows and stores each album the server lacks or that this device strictly extends, before it sends any asset.
+K2. Every push first lists the escrows and stores each album the server lacks or that this device strictly extends, before it sends any asset.
 
-K3 (planned #1632). An asset whose album is not covered is held back (`album_keys_not_escrowed`), never sent unrecoverable.
+K3. An asset whose album is not covered is held back (`album_keys_not_escrowed`), never sent unrecoverable.
 
 K4 (planned #1444). An escrow is replaced only by one holding every epoch it holds, under the same keys. A slot is never deleted. Today only the pushing client enforces it.
 

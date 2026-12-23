@@ -34,6 +34,8 @@ use super::*;
 use crate::net::ConnectionClass;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
+mod custody;
+
 /// The session handle from a login that finished.
 ///
 /// Panics rather than returning a `Result`: a fixture that answers a second-factor challenge
@@ -794,41 +796,49 @@ type ReceivedChunk = (String, u64, Vec<u8>);
 /// An upload mock that opens a distinct session per `POST /upload` and records every chunk,
 /// so a test can reassemble one blob and measure the largest window the client sent.
 async fn recording_upload_server(chunks: Arc<std::sync::Mutex<Vec<ReceivedChunk>>>) -> MockServer {
-    let sessions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    MockServer::start(
-        move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-            ("POST", "/upload") => {
-                let id = format!(
-                    "sess-{}",
-                    sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                );
-                MockResponse::new(201, "Created")
-                    .header("X-Capsule-Offset", "0")
-                    .json_body(
-                        serde_json::json!({
-                            "id": id,
-                            "upload_url": format!("/upload/{id}"),
-                            "suggested_chunk_size": 262_144,
-                        })
-                        .to_string(),
-                    )
-            }
-            ("PATCH", path) if path.starts_with("/upload/sess-") => {
-                let offset = req
-                    .header("X-Capsule-Offset")
-                    .and_then(|o| o.parse().ok())
-                    .unwrap_or(u64::MAX);
-                let session = path.trim_start_matches("/upload/").to_string();
-                if let Ok(mut chunks) = chunks.lock() {
-                    chunks.push((session, offset, req.body.clone()));
-                }
-                MockResponse::new(200, "OK")
-            }
-            _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
-        },
-    )
+    MockServer::start(custody::with_custody(
+        Arc::default(),
+        recording_uploads(chunks),
+    ))
     .await
+}
+
+/// The upload half of [`recording_upload_server`].
+fn recording_uploads(
+    chunks: Arc<std::sync::Mutex<Vec<ReceivedChunk>>>,
+) -> impl Fn(&MockRequest) -> MockResponse + Send + Sync + 'static {
+    let sessions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
+        ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+        ("POST", "/upload") => {
+            let id = format!(
+                "sess-{}",
+                sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            );
+            MockResponse::new(201, "Created")
+                .header("X-Capsule-Offset", "0")
+                .json_body(
+                    serde_json::json!({
+                        "id": id,
+                        "upload_url": format!("/upload/{id}"),
+                        "suggested_chunk_size": 262_144,
+                    })
+                    .to_string(),
+                )
+        }
+        ("PATCH", path) if path.starts_with("/upload/sess-") => {
+            let offset = req
+                .header("X-Capsule-Offset")
+                .and_then(|o| o.parse().ok())
+                .unwrap_or(u64::MAX);
+            let session = path.trim_start_matches("/upload/").to_string();
+            if let Ok(mut chunks) = chunks.lock() {
+                chunks.push((session, offset, req.body.clone()));
+            }
+            MockResponse::new(200, "OK")
+        }
+        _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
+    }
 }
 
 async fn login(server: &MockServer) -> Arc<FfiSession> {
@@ -1137,8 +1147,9 @@ async fn lane_upload_server(
     let seen = log.clone();
     let sessions: std::sync::Mutex<std::collections::HashMap<String, (String, u64)>> =
         std::sync::Mutex::default();
-    let server = MockServer::start(move |req: &MockRequest| {
-        match (req.method.as_str(), req.path.as_str()) {
+    let server = MockServer::start(custody::with_custody(
+        Arc::default(),
+        move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
             ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
             ("POST", "/upload") => {
                 let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
@@ -1183,8 +1194,8 @@ async fn lane_upload_server(
                 MockResponse::new(204, "No Content").header("X-Capsule-Offset", next.to_string())
             }
             _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
-        }
-    })
+        },
+    ))
     .await;
     (server, log)
 }

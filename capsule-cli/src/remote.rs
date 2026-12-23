@@ -8,7 +8,7 @@
 //! the SDK's, not re-implemented here. These functions are the testable core the
 //! binary's command arms call and the E2E round-trip drives directly.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -16,9 +16,7 @@ use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::keys::{HybridVerifyingKey, MasterKey};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_library::import::UploadPolicy;
-use capsule_library::library::{
-    KeyPinError, ReleaseDecision, StorageVerdict, StorageVerifier, pin_attestation_keys,
-};
+use capsule_library::library::{KeyPinError, ReleaseDecision, StorageVerdict, StorageVerifier};
 use capsule_library::lifecycle::{LifecycleError, ReadBackSource, ResealRefusal, Workspace};
 use capsule_sdk::albums::{AlbumClient, AlbumTransport, LifecycleOpError};
 use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOptions};
@@ -28,6 +26,9 @@ use capsule_sdk::events::TransferEvents;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::net::path::TransferPlan;
+use capsule_sdk::push::custody::{
+    self, AlbumKeyEscrows, SealedEscrows, ServerKeysError, server_origin,
+};
 use capsule_sdk::push::{self, PushError};
 use capsule_sdk::recovery::{MintedSecret, RecoveryClient, RecoveryError};
 use capsule_sdk::staged::{StagedScheduler, TierSessionOutcome, held_from_feed};
@@ -209,6 +210,16 @@ pub enum RemoteError {
     /// `capsule restore` could not prepare its output directory.
     #[error("the restore output directory could not be prepared: {0}")]
     RestoreOutput(#[source] std::io::Error),
+}
+
+impl From<ServerKeysError> for RemoteError {
+    fn from(error: ServerKeysError) -> Self {
+        match error {
+            ServerKeysError::Origin { endpoint, reason } => Self::ServerOrigin { endpoint, reason },
+            ServerKeysError::Fetch(source) => Self::AttestationKeys(source),
+            ServerKeysError::Pin(source) => Self::AttestationKeyPin(source),
+        }
+    }
 }
 
 impl RemoteError {
@@ -793,76 +804,6 @@ fn discard_new_library(root: &std::path::Path, existed: bool) {
             "recover: the new library could not be fully removed"
         ),
     }
-}
-
-/// What [`escrow_album_keys`] left on the server.
-#[derive(Debug, Default)]
-struct AlbumKeyEscrows {
-    /// Albums whose escrow was stored this run.
-    stored: usize,
-    /// Albums whose epochs the server's escrow does not cover: it disagrees with this device,
-    /// does not open under its master key, or the account's escrows are full. Their assets must
-    /// not be sent.
-    uncovered: HashSet<Uuid>,
-}
-
-/// Bring the server's album key escrows (#741) level with `workspace`: list what the account
-/// holds (`GET /v1/auth/escrow/albums`), ask the workspace for its plan
-/// (`Workspace::plan_album_key_escrows`), and store each album the plan names
-/// (`PUT /v1/auth/escrow/albums/{album_id}`). An escrow is never shrunk: one that holds epochs
-/// this device lacks is left alone, and one that disagrees with it is left alone and the album
-/// reported uncovered.
-///
-/// Run before any asset leaves the device, so the server never holds an asset whose album key
-/// it does not also hold sealed under the master key — the property that lets
-/// `capsule auth recover` open every album the account has pushed.
-///
-/// # Errors
-///
-/// [`RemoteError::Recovery`] when the listing or a store is refused (except a full account,
-/// which leaves that album uncovered), and [`RemoteError::Lifecycle`] when an album cannot be
-/// sealed.
-async fn escrow_album_keys(
-    recovery: &RecoveryClient,
-    workspace: &Workspace,
-) -> Result<AlbumKeyEscrows, RemoteError> {
-    let held: BTreeMap<Uuid, Vec<u8>> = recovery
-        .list_album_keys()
-        .await?
-        .into_iter()
-        .map(|escrowed| (escrowed.album_id, escrowed.blob))
-        .collect();
-    let plan = workspace.plan_album_key_escrows(&held)?;
-    let mut outcome = AlbumKeyEscrows {
-        stored: 0,
-        uncovered: plan.uncovered.iter().copied().collect(),
-    };
-    for album_id in &plan.to_store {
-        let sealed = workspace.album_key_escrow(album_id)?;
-        match recovery.store_album_keys(*album_id, &sealed).await {
-            Ok(stored) => {
-                outcome.stored += 1;
-                tracing::info!(
-                    %album_id,
-                    replaced = stored.replaced,
-                    "album keys: the album's key escrow is current on the server"
-                );
-            }
-            Err(error @ RecoveryError::AlbumKeysFull { .. }) => {
-                tracing::warn!(%album_id, %error, "album keys: the account's escrows are full");
-                outcome.uncovered.insert(*album_id);
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    tracing::info!(
-        escrowed = held.len(),
-        stored = outcome.stored,
-        current = plan.current,
-        uncovered = outcome.uncovered.len(),
-        "album keys: the server's album key escrows are brought level"
-    );
-    Ok(outcome)
 }
 
 /// The signed-in account's id, as the server assigned it.
@@ -2206,46 +2147,25 @@ async fn push_in_windows(
     Ok(summary)
 }
 
-/// The canonical origin (`scheme://host[:port]`, default port elided, host lowercased) of the
-/// server endpoint: the key its attestation-key history is pinned under, so the same server
-/// reached through a differently written endpoint shares one pin.
-fn server_origin(endpoint: &str) -> Result<String, RemoteError> {
-    let refuse = |reason: String| RemoteError::ServerOrigin {
-        endpoint: endpoint.to_owned(),
-        reason,
-    };
-    let url = url::Url::parse(endpoint).map_err(|e| refuse(e.to_string()))?;
-    let origin = url.origin();
-    if !origin.is_tuple() {
-        return Err(refuse("the URL has no network origin".to_owned()));
-    }
-    Ok(origin.ascii_serialization())
-}
-
 /// Fetch the server's published attestation-key history and check it against the history this
-/// library pinned for the server's origin: pinned on first contact, re-pinned when only
-/// extended, refused when a pinned key was dropped or replaced
-/// ([`capsule_library::library::pin_attestation_keys`]). The returned pinned history is what every
-/// receipt and signed attestation of the run is verified under.
+/// library pinned for the server's origin ([`custody::pinned_attestation_keys`]).
 pub(crate) async fn pinned_attestation_keys(
     remote: &RemoteConfig,
     workspace: &Workspace,
     verify: &StorageVerifyClient,
 ) -> Result<Vec<HybridVerifyingKey>, RemoteError> {
-    let origin = server_origin(&remote.sync_endpoint)?;
-    let published = verify
-        .fetch_attestation_keys()
-        .await
-        .map_err(RemoteError::AttestationKeys)?;
-    let pinned = pin_attestation_keys(workspace.root(), &origin, &published)?;
-    tracing::info!(
-        %origin,
-        published = published.len(),
-        pinned = pinned.keys.len(),
-        outcome = ?pinned.outcome,
-        "attestation keys checked against the pin"
-    );
-    Ok(pinned.keys)
+    Ok(custody::pinned_attestation_keys(verify, &remote.sync_endpoint, workspace.root()).await?)
+}
+
+/// Bring the server's album key escrows level with `workspace` ([`custody::escrow_album_keys`]).
+async fn escrow_album_keys(
+    recovery: &RecoveryClient,
+    workspace: &Workspace,
+) -> Result<AlbumKeyEscrows, RemoteError> {
+    custody::escrow_album_keys(recovery, |held| {
+        SealedEscrows::plan(workspace, held).map_err(RemoteError::from)
+    })
+    .await
 }
 
 /// A dry run's plan for one asset: what would be sent, from server truth, with nothing sent.
@@ -2659,10 +2579,8 @@ impl AssetPusher<'_> {
             .workspace
             .asset(&bundle.asset_id)
             .map(|asset| asset.capture_utc);
-        for receipt in &custody.receipts {
-            capsule_library::library::append_receipt(self.workspace.root(), capture_utc, receipt)?;
-            outcome.receipts += 1;
-        }
+        custody::keep_receipts(self.workspace.root(), capture_utc, &custody.receipts)?;
+        outcome.receipts = custody.receipts.len();
         tracing::info!(
             receipts = outcome.receipts,
             checked_at = %custody.checked_at,

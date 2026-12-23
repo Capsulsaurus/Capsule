@@ -131,7 +131,7 @@ R4. `envelope_hash`, the SHA-256 of the signed manifest bytes, is present only o
 
 R5. The client verifies the signature under a key it pinned for that server, that hash, size, role and `envelope_hash` match what it sent, and a gross drift bound on the server's clock. A receipt under an unpinned key is unverified, never accepted.
 
-R6 (planned #1632). The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key. Today only the CLI pins them.
+R6. The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key.
 
 R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
 
@@ -139,7 +139,7 @@ R8 (planned #1602). The owner ledger holds the only copy of a receipt's bytes; P
 
 R9. Receipts are fetched for a session, or durably for an asset by its owner alone; anyone else gets the unknown-asset `404`.
 
-R10 (planned #1632). The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge. Today only the CLI keeps them.
+R10. The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge.
 
 :::
 
