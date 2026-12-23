@@ -29,7 +29,7 @@ pub const SHARE_METADATA_VERSION: &str = "share-metadata/v2";
 
 /// One covered asset as a share viewer is served it: every **key-free** parameter it needs to
 /// fetch the asset's ciphertext and decrypt it under the opened
-/// [`ScopeMaterial`](super::ScopeMaterial), which holds its key. Nothing here is a key.
+/// [`ScopeMaterial`], which holds its key. Nothing here is a key.
 ///
 /// The asset's capture metadata travels only in [`sidecar`](Self::sidecar), the copy the issuing
 /// client already passed through the [Privacy on Export] strip (`sidecar_for_export`, a
