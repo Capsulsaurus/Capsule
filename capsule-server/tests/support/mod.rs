@@ -6108,3 +6108,47 @@ pub(crate) async fn read_response(stream: &mut tokio::net::TcpStream) -> String 
     .expect("a whole response arrived within the patience bound");
     String::from_utf8_lossy(&received).into_owned()
 }
+
+/// Hashing brought to a standstill: every core's permit is held by work that ends when this is
+/// dropped. Whatever hashes on the async threads instead does not notice.
+///
+/// Take one at a time in a test binary: two would each wait for the permits the other holds.
+pub(crate) struct NoHashing(Vec<std::sync::mpsc::Sender<()>>);
+
+impl NoHashing {
+    /// Hold every permit, returning once none is left.
+    pub(crate) async fn begin() -> Self {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let mut held = Vec::new();
+        for _ in 0..cores {
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let (running, started) = tokio::sync::oneshot::channel();
+            tokio::spawn(capsule_server::hashing::on_a_core(move || {
+                let _ = running.send(());
+                let _ = released.recv();
+            }));
+            started.await.expect("a permit came free");
+            held.push(release);
+        }
+        Self(held)
+    }
+
+    /// Whether `work` is still waiting for a hash after a moment, `other` having answered
+    /// meanwhile. Then hashing goes on, and what `work` answers is returned.
+    pub(crate) async fn stalls<T>(
+        self,
+        work: impl std::future::Future<Output = T>,
+        other: impl std::future::Future<Output = ()>,
+    ) -> T {
+        let mut work = std::pin::pin!(work);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut work)
+                .await
+                .is_err(),
+            "the bytes were hashed on an async thread"
+        );
+        other.await;
+        drop(self.0);
+        work.await
+    }
+}

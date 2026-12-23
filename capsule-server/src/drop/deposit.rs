@@ -418,7 +418,7 @@ async fn recompute_hash(
             break;
         }
         offset += window.len() as u64;
-        hasher.update(&window);
+        (hasher, _) = crate::hashing::update(hasher, window).await;
     }
     if offset != expected_len {
         return Err(DepositFailure::StorageInconsistent {

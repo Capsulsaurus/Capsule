@@ -696,3 +696,64 @@ async fn condemning_old_bytes_never_takes_the_ones_that_replaced_them() {
         );
     }
 }
+
+/// The measurement #1244 asks for: a 1 GiB upload written chunk by chunk through the store, which
+/// flushes each, and the same writes with one flush at the end. Prints; asserts nothing.
+///
+/// Run it on the disk in question, which `/tmp` often is not:
+/// `CAPSULE_MEASURE_DIR=/srv/blobs cargo test --release -p capsule-server --lib -- --ignored
+/// --nocapture measure_the_flush_of_each_chunk`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn measure_the_flush_of_each_chunk() {
+    use std::time::Instant;
+
+    use tokio::io::AsyncWriteExt as _;
+
+    const MIB: usize = 1024 * 1024;
+    let dir = std::env::var_os("CAPSULE_MEASURE_DIR").expect("CAPSULE_MEASURE_DIR names a disk");
+    let root = tempfile::tempdir_in(dir).expect("a directory on that disk");
+    let store = FilesystemBlobStore::open(root.path())
+        .await
+        .expect("a store");
+    for (total, chunk) in [
+        (64 * MIB, 64 * 1024),
+        (1024 * MIB, MIB),
+        (1024 * MIB, 4 * MIB),
+        (1024 * MIB, 16 * MIB),
+    ] {
+        let bytes = vec![0xA5_u8; chunk];
+        let chunks = total / chunk;
+
+        let upload = UploadId::new(format!("each-{chunk}"));
+        store.begin(&upload).await.expect("a stage");
+        let started = Instant::now();
+        for n in 0..chunks {
+            store
+                .write_staged(&upload, (n * chunk) as u64, &bytes)
+                .await
+                .expect("a chunk");
+        }
+        let each = started.elapsed();
+        store.abandon(&upload).await.expect("the stage goes");
+
+        let path = root.path().join("one-flush");
+        let started = Instant::now();
+        let mut file = tokio::fs::File::create(&path).await.expect("a file");
+        for _ in 0..chunks {
+            file.write_all(&bytes).await.expect("a chunk");
+            file.flush().await.expect("the write is handed over");
+        }
+        file.sync_all().await.expect("one flush");
+        let once = started.elapsed();
+        tokio::fs::remove_file(&path).await.expect("the file goes");
+
+        let rate = |took: std::time::Duration| chunks as f64 / took.as_secs_f64();
+        println!(
+            "{chunks} chunks of {} KiB: {:.0}/s flushed each ({each:?}), {:.0}/s flushed once ({once:?})",
+            chunk / 1024,
+            rate(each),
+            rate(once),
+        );
+    }
+}

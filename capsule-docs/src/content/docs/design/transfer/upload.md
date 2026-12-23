@@ -203,11 +203,22 @@ T1. Bytes are written at their offset and fsynced, and only then recorded and ac
 
 T2. Recording may commit without flushing the database's log: a crash then forgets the last records, and `HEAD` says so. Creating, claiming, failing and discarding a session commit synchronously.
 
-T3. Every acknowledged chunk costs one flush. Moving it would weaken :rule[design/transfer#I3] and is a protocol change, to be made only if a measurement shows the flush limits real uploads ([#1244](https://github.com/Capsulsaurus/Capsule/issues/1244)).
+T3. Every acknowledged chunk costs one flush, whatever its size. Moving it to finalization would weaken :rule[design/transfer#I3], and gains nothing at the chunk sizes a fast link uses.
 
-T4 (planned #1377). Hashing of upload bytes runs on a blocking pool sized to the host's cores, never on the async workers.
+T4. Hashing of upload bytes runs on a blocking pool, on no more threads at once than the host has cores, and never on the async workers. A window of 16 KiB or less is hashed in place, because handing it over costs as much.
 
 :::
+
+:rule[T3] was measured on one virtual disk under btrfs, with `measure_the_flush_of_each_chunk` in `capsule-server/src/blob/fs/tests.rs`:
+
+| Chunk  | Flushed each | Flushed once |
+| ------ | ------------ | ------------ |
+| 64 KiB | 227/s        | 14,556/s     |
+| 1 MiB  | 187/s        | 707/s        |
+| 4 MiB  | 86/s         | 126/s        |
+| 16 MiB | 30/s         | 27/s         |
+
+With a flush each, that disk takes 14 MB/s in 64 KiB chunks and over 180 MB/s from 1 MiB up. A client sends small chunks only on a link slower than that. A disk whose flush takes far longer could change the answer, so measure it there.
 
 ## Finalization and Integrity
 
@@ -355,8 +366,9 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 - Slow bodies: `capsule-server/tests/upload.rs::a_chunk_body_that_trickles_below_the_minimum_rate_is_refused`.
 - Failed flush: `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
 - One process: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`.
+- Hashing: `capsule-server/tests/upload.rs::a_chunk_and_a_finalization_wait_for_a_hashing_thread_and_nothing_else_does`, `capsule-server/tests/drops.rs::a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread`.
 - Not tested: a handler panic.
 
 ## Gaps
 
-Hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

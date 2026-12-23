@@ -45,7 +45,6 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use capsule_core::crypto::hash::hash_bytes;
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
 use kynos::response::status::NoContent;
@@ -1166,8 +1165,8 @@ pub async fn append_drop_chunk(
             "the chunk is past the ceiling",
         ));
     }
-    let received_hash = hash_bytes(bytes).to_hex();
-    if received_hash != checksum {
+    let (received_hash, body) = crate::hashing::digest(body).await;
+    if received_hash.to_hex() != checksum {
         return Err(DropChunkRejection::refused("the chunk is not its checksum"));
     }
 

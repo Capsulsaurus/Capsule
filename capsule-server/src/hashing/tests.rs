@@ -3,17 +3,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use capsule_core::crypto::hash::{Sha256Hasher, hash_bytes};
 
-use super::{on_a_core, update};
+use super::{INLINE_BYTES, digest, on_a_core, update};
 
 #[tokio::test]
 async fn windows_hash_to_the_digest_of_the_whole() {
     let mut hasher = Sha256Hasher::new();
-    for window in [b"one ".to_vec(), b"two".to_vec()] {
+    for window in [vec![1; INLINE_BYTES], vec![2; INLINE_BYTES + 1]] {
         let (next, back) = update(hasher, window.clone()).await;
         assert_eq!(back, window);
         hasher = next;
     }
-    assert_eq!(hasher.finalize(), hash_bytes(b"one two"));
+    let whole = [vec![1; INLINE_BYTES], vec![2; INLINE_BYTES + 1]].concat();
+    assert_eq!(hasher.finalize(), hash_bytes(&whole));
+    assert_eq!(digest(whole.clone()).await, (hash_bytes(&whole), whole));
 }
 
 /// However many are asked for together, no more run than there are cores, and none of them runs

@@ -1253,7 +1253,8 @@ async fn recompute_hash(
             break;
         }
         offset += window.len() as u64;
-        hasher.update(&window);
+        let (next, window) = crate::hashing::update(hasher, window).await;
+        hasher = next;
         if let Some(kept) = kept.as_mut() {
             kept.extend_from_slice(&window);
         }

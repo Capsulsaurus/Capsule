@@ -2209,6 +2209,32 @@ async fn a_drop_deposit_whose_process_died_is_recovered_at_boot_and_never_finali
     }
 }
 
+/// A guest's bytes are hashed on the blocking pool too, on arrival and at the deposit (#1377).
+#[tokio::test]
+async fn a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, last) = (payload(b'b', 65_536), payload(b'c', 65_536));
+    let both: Vec<u8> = first.iter().chain(last.iter()).copied().collect();
+    let (id, upload_id) = open_drop(&fixture, &bearer, 63, &both).await;
+    let other = || async { drop(inbox(&fixture, &bearer).await) };
+
+    support::NoHashing::begin()
+        .await
+        .stalls(chunk_at(&fixture, &id, &upload_id, 0, &first), other())
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    record_without_depositing(&fixture, &upload_id, 65_536, &last).await;
+    fixture.uploads.claim_for_test(&upload_id).await;
+    let (_, deposits) = support::NoHashing::begin()
+        .await
+        .stalls(recover_at_boot(&fixture), other())
+        .await;
+    assert_eq!(deposits.completed.len(), 1, "{deposits:?}");
+    assert_one_drop(&fixture, &bearer, &both).await;
+}
+
 /// A deposit that filed its drop and then lost the status write is not failed: the drop landed.
 /// The claim is left for boot recovery, which finds the drop filed and completes the session
 /// without filing it twice.

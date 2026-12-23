@@ -82,7 +82,6 @@
 //! cancellation gives its reservation back through [`crate::upload::reservation`], as every
 //! other way a session ends without its bytes does.
 
-use capsule_core::crypto::hash::hash_bytes;
 use capsule_i18n::error_codes;
 use kynos::extract::params::header::Headers;
 use kynos::prelude::*;
@@ -1569,8 +1568,8 @@ pub async fn append_chunk(
 
     // Before any write: the bytes must be the bytes the header names. A mismatch persists
     // nothing and leaves the offset where it was, so the client re-sends the same chunk.
-    let received_hash = hash_bytes(bytes).to_hex();
-    if received_hash != checksum {
+    let (received_hash, body) = crate::hashing::digest(body).await;
+    if received_hash.to_hex() != checksum {
         tracing::info!(upload_id = %id, offset, "a chunk was refused: checksum mismatch");
         return Err(ChunkRejection::checksum_mismatch());
     }

@@ -2879,7 +2879,7 @@ async fn strand(fixture: &Fixture, id: &str, second: &[u8], whole: &[u8], commit
     use capsule_server::store::UploadId;
 
     let upload = UploadId::new(id);
-    record_last_chunk(fixture, id, second).await;
+    record_chunk_at(fixture, id, whole.len() - second.len(), second).await;
     fixture.uploads.claim_for_test(id).await;
     if committed {
         let address = ContentAddress::parse(&checksum(whole)).expect("the digest is an address");
@@ -2894,13 +2894,18 @@ async fn strand(fixture: &Fixture, id: &str, second: &[u8], whole: &[u8], commit
 /// Stage and record `second` at offset 4096 the way the completing chunk does, and nothing more:
 /// the session is left full and unclaimed, as a request lost before its claim leaves it.
 async fn record_last_chunk(fixture: &Fixture, id: &str, second: &[u8]) {
+    record_chunk_at(fixture, id, CHUNK, second).await;
+}
+
+/// The same, at `offset`.
+async fn record_chunk_at(fixture: &Fixture, id: &str, offset: usize, second: &[u8]) {
     use capsule_server::blob::BlobStore as _;
     use capsule_server::store::{Clock as _, CommittedRange, UploadId, UploadSessionStore as _};
 
     let upload = UploadId::new(id);
     fixture
         .blobs
-        .write_staged(&upload, 4096, second)
+        .write_staged(&upload, offset as u64, second)
         .await
         .expect("the stage takes the range");
     fixture
@@ -2908,8 +2913,8 @@ async fn record_last_chunk(fixture: &Fixture, id: &str, second: &[u8]) {
         .record_range(
             &upload,
             CommittedRange {
-                start: 4096,
-                end: 8192,
+                start: offset as u64,
+                end: (offset + second.len()) as u64,
                 accepted_at: fixture.clock.now(),
             },
         )
@@ -3626,6 +3631,40 @@ async fn plant_orphan_stage(fixture: &Fixture, id: &str) {
         .begin(&capsule_server::store::UploadId::new(id))
         .await
         .expect("the in-memory store stages");
+}
+
+/// Upload bytes are hashed on the blocking pool, both as a chunk arrives and as its blob is
+/// finalized, so the async threads answer other requests meanwhile (#1377).
+#[tokio::test]
+async fn a_chunk_and_a_finalization_wait_for_a_hashing_thread_and_nothing_else_does() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second) = (payload(b'a', 65_536), payload(b'b', 65_536));
+    let whole = [first.clone(), second.clone()].concat();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    let head = || async {
+        fixture
+            .client
+            .head(&format!("/v1/upload/{id}"))
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", PROTOCOL_VERSION)
+            .send()
+            .await
+            .assert_status(StatusCode::OK);
+    };
+
+    support::NoHashing::begin()
+        .await
+        .stalls(fixture.chunk(&id, 0, &first, &bearer).send(), head())
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    strand(&fixture, &id, &second, &whole, false).await;
+    let recovery = support::NoHashing::begin()
+        .await
+        .stalls(recover_at_boot(&fixture), head())
+        .await;
+    assert_eq!(recovery.completed.len(), 1, "{recovery:?}");
 }
 
 #[tokio::test]
