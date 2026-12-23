@@ -349,10 +349,12 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::drop::list_inbox,
                 ])
                 // The reads past the tuple ceiling of the mount above: the recovery surface's
-                // third, the account's album key escrows (#741), and the account activity log.
+                // third, the account's album key escrows (#741), the account activity log, and the chunk
+                // hashes of a file.
                 .mount(kynos::routes![
                     routes::escrow::list_album_keys,
                     routes::activity::list_activity,
+                    routes::blob::get_blob_chunk_hashes,
                 ]),
         )
         // **The fifteen operations the design exempts from the gate**, in a group of their

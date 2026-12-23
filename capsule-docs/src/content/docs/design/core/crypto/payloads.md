@@ -21,7 +21,7 @@ Opening a file is easy to get wrong in a way that no cipher prevents. A 4 GB vid
 The server serves a truncated, swapped or old blob. A member seals a hostile file. An image decoder has a bug that such a file reaches. A process is killed between writing plaintext and checking it. The limits:
 
 - **Plaintext reaches the caller before the last check.** The decryptor writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then ([#1508](https://github.com/Capsulsaurus/Capsule/issues/1508)).
-- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. A signed root over the chunks closes this ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)).
+- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. The signed root over the chunks closes this for a reader that checks it ([](/design/cryptography/encryption/#chunk-root)). The readers that release plaintext do not yet ask for it ([#1388](https://github.com/Capsulsaurus/Capsule/issues/1388)).
 
 ## Payloads
 
@@ -83,7 +83,7 @@ flowchart LR
 
 :::rules[Release]{complete planned="#1508"}
 
-L1 (planned #1693). A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
+L1. A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
 
 L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after :rule[L1].
 
@@ -156,7 +156,6 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 ## Gaps
 
 - [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508): release only after the check.
-- [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693): the signed root of chunk hashes.
-- [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
+- [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption, and the check against the chunk root, in production fetches.
+- [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal.
 - [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364): unsigned share records.

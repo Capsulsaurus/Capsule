@@ -61,7 +61,7 @@ N7.2. Signing and verifying take the kind as an argument with no default, so cod
 
 C1. A blob is signed through its address. The manifest signs the addresses of the original and the metadata blob, and a derivative manifest its own. A valid blob is one whose address a valid manifest names.
 
-C2 (planned #1357). An address fixes the header under it, so a manifest holder checks both without a key ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
+C2. An address fixes the header under it, so a manifest holder checks both without a key ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
 
 C3. The signer is the device that sealed. Under delegation the uploader is another device of the account ([](/design/peering/#delegation)). Every verifier resolves the device the manifest names, and the server requires it to be in the uploader's own directory.
 
@@ -165,6 +165,5 @@ Not tested: a leaf binding a receiver must refuse, and a derivative manifest no 
 
 ## Gaps
 
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header and manifest agreement.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): MLS.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483), [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): missing checks.

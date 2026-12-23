@@ -275,6 +275,8 @@ pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDeriva
 /// prevent.
 struct AlbumSealer<'a> {
     amk: &'a Amk,
+    /// The epoch `amk` is of.
+    epoch: AmkVersion,
     asset_id: Uuid,
     /// Prefixes already spoken for on this `file_id`. `RefCell` because [`DerivativeSealer`]
     /// takes `&self` — the seam is shared, and each seal has to see what the last one used.
@@ -355,16 +357,19 @@ impl DerivativeSealer for AlbumSealer<'_> {
                 );
                 continue;
             }
-            let (enc, _ciphertext, _file_key) =
-                encrypt_asset_rekey_with_prefix(self.amk, &self.asset_id, plaintext, prefix, None)
-                    .map_err(|e| MediaError::Sign {
-                        detail: format!("sealing the derivative: {e}"),
-                    })?;
+            let (enc, _ciphertext, _file_key) = encrypt_asset_rekey_with_prefix(
+                self.amk,
+                self.epoch,
+                &self.asset_id,
+                plaintext,
+                prefix,
+                None,
+            )
+            .map_err(|e| MediaError::Sign {
+                detail: format!("sealing the derivative: {e}"),
+            })?;
             self.used.borrow_mut().insert(enc.nonce_prefix);
-            return Ok(SealedDerivative {
-                ciphertext_hash: enc.ciphertext_hash,
-                nonce_prefix: enc.nonce_prefix,
-            });
+            return Ok((&enc).into());
         }
         Err(MediaError::Sign {
             detail: format!(
@@ -506,6 +511,7 @@ impl Workspace {
             write_tier_signer: album.write_tier_signer()?,
             sealer: &AlbumSealer {
                 amk,
+                epoch: AmkVersion(album.current_epoch),
                 asset_id,
                 // Seeded with the original's own prefix and every prefix the existing bundle
                 // already spent on this `file_id`.
@@ -516,10 +522,7 @@ impl Workspace {
             prior_heads: &heads,
             // The `original` sentinel references the original blob rather than encrypting
             // anything, so it signs what the original's own manifest signs.
-            original: SealedDerivative {
-                ciphertext_hash: original.ciphertext_hash,
-                nonce_prefix: original.nonce_prefix,
-            },
+            original: original.into(),
         };
         // Guarded, and **not** propagated on failure. A codec refusing a frame the decoder just
         // produced is a real defect, but it is this asset's derivative that is broken, not the

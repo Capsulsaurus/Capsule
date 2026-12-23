@@ -83,11 +83,11 @@ _Failed_ means the session ends as `FailedProcessing`. One test is named per che
 | 29  | owner quota                                 | 403                | Built                                                                                          | `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`        |
 | 30  | drop descriptor                             | 400                | Built                                                                                          | `capsule-server/tests/drops.rs::a_drop_that_names_an_album_is_refused_rather_than_ignored`                          |
 | 31  | drop rate limits                            | 429                | Built                                                                                          | `capsule-server/tests/drops.rs::drop_session_creation_is_rate_limited_per_source_independently_of_the_link`         |
-| 32  | adoption                                    | 400, 403, 409      | Partly: the header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)          | `capsule-server/tests/drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`                          |
+| 32  | adoption                                    | 400, 403, 409      | Built                                                                                          | `capsule-server/tests/drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`                          |
 | 33  | receipt with the finalization               | 409                | Built                                                                                          | `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`                        |
 | 34  | attestation echoes the nonce                | —                  | Built                                                                                          | `capsule-server/tests/storage.rs::a_signed_verdict_verifies_under_the_attestation_key_and_binds_the_nonce`          |
 | 35  | album roster                                | 400, 403, 404, 409 | Built                                                                                          | `capsule-server/tests/roster.rs::a_roster_not_attested_by_a_live_owner_device_is_refused`                           |
-| 36  | blobs are the manifest's, and headers agree | failed             | Partly: hashes only [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)               | `capsule-server/tests/upload.rs::an_adoption_contradicting_a_held_original_is_an_envelope_mismatch`                 |
+| 36  | blobs are the manifest's, and headers agree | failed             | Partly: not derivatives [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)           | `capsule-server/tests/upload.rs::a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order`               |
 | 37  | identity key at registration                | 400                | Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)                           | —                                                                                                                   |
 
 ### On `POST /v1/upload` (session creation)
@@ -211,7 +211,7 @@ C12 (planned #1614). Bytes of remote origin are decoded only in the sandboxed de
 Until a platform has one, guest drops are decoded only by the core's codecs, in process like all other remote bytes. Most of those are
 memory-safe Rust ([](/design/clients/#sandboxed-decoder)).
 
-C13 (planned #1357). A blob that will not open is classified into exactly one state of
+C13. A blob that will not open is classified into exactly one state of
 [](/design/cryptography/encryption/#reading-a-blob). It is never decrypted on a commitment mismatch, and a failed ranged
 read is never reported as sealed bad at source before a whole-blob address check.
 
@@ -353,6 +353,6 @@ The index names one test for each server check. For the rest:
 
 - **7** reads `added_at` instead of the directory version in force at receipt ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
 - **14** has no independent counterpart ([#1484](https://github.com/Capsulsaurus/Capsule/issues/1484)).
-- **36** compares hashes only, and only for the original and metadata blobs, because blobs carry no header ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)).
+- **36** covers the original and the metadata blob. Derivative manifests are stored unread ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **37** is not enforced: a password account's anchor is pinned by its first directory publish ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 - Derivative manifests reach the index without their signer being checked ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).

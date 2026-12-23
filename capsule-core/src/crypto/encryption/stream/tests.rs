@@ -3,13 +3,14 @@ use std::io::Cursor;
 use super::*;
 
 const KEY: [u8; 32] = [0x11; 32];
+const BODY: usize = HEADER_LEN;
 
 fn round_trip(plaintext: &[u8]) {
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, plaintext);
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, plaintext);
     assert_eq!(meta.plaintext_size, plaintext.len() as u64);
     assert_eq!(meta.chunk_size, PLAINTEXT_CHUNK as u32);
     assert_eq!(ct.len() as u64, ciphertext_len(plaintext.len() as u64));
-    let back = decrypt_asset_vec(&KEY, &meta.nonce_prefix, &ct).unwrap();
+    let back = decrypt_asset_vec(&KEY, &meta.id(), &ct).unwrap();
     assert_eq!(back, plaintext);
     // Content hash matches a fresh hash of the ciphertext.
     assert_eq!(meta.ciphertext_hash, crate::crypto::hash::hash_bytes(&ct));
@@ -23,11 +24,11 @@ fn patterned(len: usize) -> Vec<u8> {
 /// Decrypt `ct` through a [`StreamDecryptor`] fed `piece`-byte slices.
 fn decrypt_in_pieces(
     key: &[u8; 32],
-    prefix: &[u8; NONCE_PREFIX_LEN],
+    id: &StreamId,
     ct: &[u8],
     piece: usize,
 ) -> Result<Vec<u8>, StreamError> {
-    let mut decryptor = StreamDecryptor::new(key, prefix, Vec::new());
+    let mut decryptor = StreamDecryptor::new(key, id, Vec::new());
     for slice in ct.chunks(piece.max(1)) {
         decryptor.update(slice)?;
     }
@@ -45,9 +46,9 @@ fn round_trip_various_sizes() {
 
 #[test]
 fn full_chunk_ciphertext_is_64_kib() {
-    let (_, ct) = encrypt_asset_vec_full(&KEY, &vec![0u8; PLAINTEXT_CHUNK * 2]);
+    let (_, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &vec![0u8; PLAINTEXT_CHUNK * 2]);
     // Two full plaintext chunks → two 64 KiB ciphertext chunks.
-    assert_eq!(ct.len(), CIPHERTEXT_CHUNK * 2);
+    assert_eq!(ct.len(), BODY + CIPHERTEXT_CHUNK * 2);
 }
 
 #[test]
@@ -60,64 +61,64 @@ fn chunk_geometry() {
     assert_eq!(chunk_count(1), 1);
     assert_eq!(chunk_count(PLAINTEXT_CHUNK as u64), 1);
     assert_eq!(chunk_count(PLAINTEXT_CHUNK as u64 + 1), 2);
-    assert_eq!(ciphertext_len(0), TAG_LEN as u64);
+    assert_eq!(ciphertext_len(0), (BODY + TAG_LEN) as u64);
     assert_eq!(
         ciphertext_len(PLAINTEXT_CHUNK as u64 * 2),
-        CIPHERTEXT_CHUNK as u64 * 2
+        (BODY + CIPHERTEXT_CHUNK * 2) as u64
     );
     // 4 GiB: the size the server accepts, without overflow.
     let four_gib = 4u64 << 30;
     assert_eq!(
         ciphertext_len(four_gib),
-        four_gib + four_gib.div_ceil(PLAINTEXT_CHUNK as u64) * TAG_LEN as u64
+        BODY as u64 + four_gib + four_gib.div_ceil(PLAINTEXT_CHUNK as u64) * TAG_LEN as u64
     );
 }
 
-/// Known-answer vectors, computed with an independent AES-256-GCM implementation (Python
-/// `cryptography`) from the STREAM-BE32 nonce layout `prefix(7) ‖ counter_be32(4) ‖
-/// last_flag(1)` and 65,520-byte plaintext chunks. They pin the format: any change to the chunk
-/// size, the nonce layout, the last flag or the cipher fails here.
+/// Known-answer vectors from an independent implementation (`tests/vectors/generate.py`, which uses
+/// OpenSSL's AES-GCM and Python's hashes). They pin the format: any change to the header, the
+/// derivations, the associated data, the chunk size, the nonce layout, the last flag or the chunk
+/// root fails here.
 #[test]
 fn known_answer_vectors() {
-    let key: [u8; 32] = std::array::from_fn(|i| i as u8);
-    let prefix: [u8; NONCE_PREFIX_LEN] = std::array::from_fn(|i| 0xa0 + i as u8);
-
-    let (_, empty) = encrypt_asset_vec_with_prefix(&key, prefix, b"");
-    assert_eq!(hex::encode(&empty), "4d34eaed9250e09e52907c89588102a2");
-
-    let (_, short) = encrypt_asset_vec_with_prefix(&key, prefix, b"capsule");
-    assert_eq!(
-        hex::encode(&short),
-        "1400396dcd6a85837fad72f96ca25730cf8f522b87764e"
-    );
-
-    let plaintext = patterned(PLAINTEXT_CHUNK + 100);
-    let (meta, two) = encrypt_asset_vec_with_prefix(&key, prefix, &plaintext);
-    assert_eq!(two.len(), 65_652);
-    assert_eq!(
-        meta.ciphertext_hash.to_hex(),
-        "14e8b82470b8a3335f3552cb01ffccfd5db446ed71ae1c182669dc59bdfbc138"
-    );
-    assert_eq!(hex::encode(&two[..16]), "0ad01eaa9251433a642ace8b950d5864");
-    assert_eq!(
-        hex::encode(&two[two.len() - 16..]),
-        "dbce2cbb8f31c10328c1407651a600d7"
-    );
-    assert_eq!(decrypt_asset_vec(&key, &prefix, &two).unwrap(), plaintext);
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/vectors/vectors.json")).unwrap();
+    let cases = vectors["stream_blobs"].as_array().unwrap();
+    assert!(cases.len() >= 6);
+    for case in cases {
+        let text = |name: &str| case[name].as_str().unwrap().to_owned();
+        let key: [u8; 32] = hex::decode(text("key")).unwrap().try_into().unwrap();
+        let id = StreamId {
+            key_epoch: u32::try_from(case["key_epoch"].as_u64().unwrap()).unwrap(),
+            nonce_prefix: hex::decode(text("nonce_prefix"))
+                .unwrap()
+                .try_into()
+                .unwrap(),
+        };
+        let plaintext = patterned(case["plaintext_length"].as_u64().unwrap() as usize);
+        let (meta, blob) = encrypt_asset_vec_with_prefix(&key, id, &plaintext);
+        assert_eq!(hex::encode(&blob[..HEADER_LEN]), text("header"));
+        assert_eq!(blob.len() as u64, case["blob_length"].as_u64().unwrap());
+        assert_eq!(hex::encode(&blob[blob.len() - TAG_LEN..]), text("last_tag"));
+        assert_eq!(meta.ciphertext_hash.to_hex(), text("ciphertext_hash"));
+        assert_eq!(meta.chunk_root.to_hex(), text("chunk_root"));
+        if let Some(whole) = case.get("blob") {
+            assert_eq!(hex::encode(&blob), whole.as_str().unwrap());
+        }
+        assert_eq!(decrypt_asset_vec(&key, &id, &blob).unwrap(), plaintext);
+    }
 }
 
 #[test]
 fn ranged_read_matches_sequential() {
     let plaintext = patterned(PLAINTEXT_CHUNK * 3 + 500);
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    let n_chunks = ct.len().div_ceil(CIPHERTEXT_CHUNK);
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let n_chunks = (ct.len() - BODY).div_ceil(CIPHERTEXT_CHUNK);
 
     for i in 0..n_chunks {
-        let start = i * CIPHERTEXT_CHUNK;
+        let start = BODY + i * CIPHERTEXT_CHUNK;
         let end = (start + CIPHERTEXT_CHUNK).min(ct.len());
         let is_last = i == n_chunks - 1;
-        let pt =
-            decrypt_chunk(&KEY, &meta.nonce_prefix, i as u32, is_last, &ct[start..end]).unwrap();
+        let pt = decrypt_chunk(&KEY, &meta.id(), i as u32, is_last, &ct[start..end]).unwrap();
 
         let p_start = i * PLAINTEXT_CHUNK;
         let p_end = (p_start + PLAINTEXT_CHUNK).min(plaintext.len());
@@ -125,27 +126,14 @@ fn ranged_read_matches_sequential() {
     }
 }
 
-#[test]
-fn encrypt_chunk_matches_sequential() {
-    let plaintext = patterned(PLAINTEXT_CHUNK * 2 + 7);
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    for (i, pt) in plaintext.chunks(PLAINTEXT_CHUNK).enumerate() {
-        let is_last = i == 2;
-        let start = i * CIPHERTEXT_CHUNK;
-        let end = (start + CIPHERTEXT_CHUNK).min(ct.len());
-        assert_eq!(
-            encrypt_chunk(&KEY, &meta.nonce_prefix, i as u32, is_last, pt),
-            &ct[start..end],
-            "chunk {i}"
-        );
-    }
-}
-
 /// The re-derivation an upload resumes from: every window, at every alignment, is the same
 /// bytes the sequential encryption produced.
 #[test]
 fn ciphertext_reader_windows_match_sequential() {
-    let prefix = [3u8; NONCE_PREFIX_LEN];
+    let id = StreamId {
+        key_epoch: 4,
+        nonce_prefix: [3; NONCE_PREFIX_LEN],
+    };
     for size in [
         0,
         1,
@@ -154,12 +142,12 @@ fn ciphertext_reader_windows_match_sequential() {
         PLAINTEXT_CHUNK * 3 + 17,
     ] {
         let plaintext = patterned(size);
-        let (_, ct) = encrypt_asset_vec_with_prefix(&KEY, prefix, &plaintext);
-        let mut reader = CiphertextReader::new(KEY, prefix, Cursor::new(&plaintext), size as u64);
+        let (_, ct) = encrypt_asset_vec_with_prefix(&KEY, id, &plaintext);
+        let mut reader = CiphertextReader::new(&KEY, &id, Cursor::new(&plaintext), size as u64);
         assert_eq!(reader.ciphertext_size(), ct.len() as u64);
 
         // A tiny window re-encrypts a whole chunk per read, so it only runs on tiny inputs.
-        let tiny: &[usize] = if size <= 1 { &[1, 15] } else { &[] };
+        let tiny: &[usize] = if size <= 1 { &[1, 15, HEADER_LEN] } else { &[] };
         let windows = [4093, CIPHERTEXT_CHUNK - 1, CIPHERTEXT_CHUNK, 200_000];
         for &window in tiny.iter().chain(&windows) {
             let mut offset = 0u64;
@@ -185,9 +173,13 @@ fn ciphertext_reader_windows_match_sequential() {
 #[test]
 fn ciphertext_reader_refuses_a_short_source() {
     let plaintext = patterned(100);
-    let mut reader =
-        CiphertextReader::new(KEY, [0; NONCE_PREFIX_LEN], Cursor::new(&plaintext), 200);
-    let err = reader.read_at(0, 50).unwrap_err();
+    let mut reader = CiphertextReader::new(
+        &KEY,
+        &StreamId::without_epoch([0; NONCE_PREFIX_LEN]),
+        Cursor::new(&plaintext),
+        200,
+    );
+    let err = reader.read_at(0, HEADER_LEN + 50).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
 }
 
@@ -201,7 +193,7 @@ fn stream_decryptor_accepts_any_piece_size() {
         PLAINTEXT_CHUNK * 3 + 9,
     ] {
         let plaintext = patterned(size);
-        let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
+        let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
         for piece in [
             1,
             17,
@@ -210,7 +202,7 @@ fn stream_decryptor_accepts_any_piece_size() {
             CIPHERTEXT_CHUNK + 1,
             1 << 20,
         ] {
-            let back = decrypt_in_pieces(&KEY, &meta.nonce_prefix, &ct, piece).unwrap();
+            let back = decrypt_in_pieces(&KEY, &meta.id(), &ct, piece).unwrap();
             assert_eq!(back, plaintext, "size {size} piece {piece}");
         }
     }
@@ -219,27 +211,27 @@ fn stream_decryptor_accepts_any_piece_size() {
 #[test]
 fn stream_decryptor_is_an_io_sink() {
     let plaintext = patterned(PLAINTEXT_CHUNK + 3);
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    let mut decryptor = StreamDecryptor::new(&KEY, &meta.nonce_prefix, Vec::new());
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let mut decryptor = StreamDecryptor::new(&KEY, &meta.id(), Vec::new());
     io::copy(&mut ct.as_slice(), &mut decryptor).unwrap();
     assert_eq!(decryptor.finish().unwrap(), plaintext);
 
     let mut tampered = ct.clone();
-    tampered[3] ^= 1;
-    let mut decryptor = StreamDecryptor::new(&KEY, &meta.nonce_prefix, Vec::new());
+    tampered[BODY + 3] ^= 1;
+    let mut decryptor = StreamDecryptor::new(&KEY, &meta.id(), Vec::new());
     let err = io::copy(&mut tampered.as_slice(), &mut decryptor).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
 }
 
 /// Every way of damaging a ciphertext fails both the whole-buffer and the incremental path.
-fn assert_rejected(prefix: &[u8; NONCE_PREFIX_LEN], ct: &[u8], what: &str) {
+fn assert_rejected(id: &StreamId, ct: &[u8], what: &str) {
     assert!(
-        decrypt_asset_vec(&KEY, prefix, ct).is_err(),
+        decrypt_asset_vec(&KEY, id, ct).is_err(),
         "{what}: decrypt_asset"
     );
     for piece in [1, 4096, CIPHERTEXT_CHUNK + 1] {
         assert!(
-            decrypt_in_pieces(&KEY, prefix, ct, piece).is_err(),
+            decrypt_in_pieces(&KEY, id, ct, piece).is_err(),
             "{what}: StreamDecryptor, piece {piece}"
         );
     }
@@ -248,60 +240,75 @@ fn assert_rejected(prefix: &[u8; NONCE_PREFIX_LEN], ct: &[u8], what: &str) {
 #[test]
 fn tamper_in_each_chunk_is_detected() {
     let plaintext = vec![0x5Au8; PLAINTEXT_CHUNK * 2 + 10];
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
 
     let mut t = ct.clone();
-    t[10] ^= 0x01;
-    assert_rejected(&meta.nonce_prefix, &t, "bit flip in the first chunk");
+    t[BODY + 10] ^= 0x01;
+    assert_rejected(&meta.id(), &t, "bit flip in the first chunk");
 
     let mut t = ct.clone();
     let last = t.len() - 1;
     t[last] ^= 0x01;
-    assert_rejected(&meta.nonce_prefix, &t, "bit flip in the last chunk");
+    assert_rejected(&meta.id(), &t, "bit flip in the last chunk");
+
+    for byte in 0..BODY {
+        let mut t = ct.clone();
+        t[byte] ^= 0x01;
+        assert_rejected(&meta.id(), &t, "bit flip in the header");
+    }
 }
 
 #[test]
 fn truncation_is_detected() {
     let plaintext = patterned(PLAINTEXT_CHUNK * 3);
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    let prefix = &meta.nonce_prefix;
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let id = &meta.id();
 
-    assert_rejected(prefix, &[], "empty ciphertext");
-    assert_rejected(prefix, &ct[..CIPHERTEXT_CHUNK], "cut at a chunk boundary");
-    assert_rejected(prefix, &ct[..CIPHERTEXT_CHUNK * 2], "final chunk dropped");
-    assert_rejected(prefix, &ct[..ct.len() - 1], "one byte short");
-    assert_rejected(prefix, &ct[..CIPHERTEXT_CHUNK + 5], "cut mid-chunk");
+    assert_rejected(id, &[], "empty ciphertext");
+    assert_rejected(
+        id,
+        &ct[..BODY + CIPHERTEXT_CHUNK],
+        "cut at a chunk boundary",
+    );
+    assert_rejected(
+        id,
+        &ct[..BODY + CIPHERTEXT_CHUNK * 2],
+        "final chunk dropped",
+    );
+    assert_rejected(id, &ct[..ct.len() - 1], "one byte short");
+    assert_rejected(id, &ct[..BODY + CIPHERTEXT_CHUNK + 5], "cut mid-chunk");
 
     // Extension: an extra byte, or a whole chunk appended after the last.
     let mut longer = ct.clone();
     longer.push(0);
-    assert_rejected(prefix, &longer, "trailing byte");
+    assert_rejected(id, &longer, "trailing byte");
     let mut doubled = ct.clone();
-    doubled.extend_from_slice(&ct[..CIPHERTEXT_CHUNK]);
-    assert_rejected(prefix, &doubled, "chunk appended after the last");
+    doubled.extend_from_slice(&ct[BODY..BODY + CIPHERTEXT_CHUNK]);
+    assert_rejected(id, &doubled, "chunk appended after the last");
 }
 
 #[test]
 fn chunk_reorder_and_drop_are_detected() {
     let plaintext = patterned(PLAINTEXT_CHUNK * 3);
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    let chunk = |i: usize| &ct[i * CIPHERTEXT_CHUNK..(i + 1) * CIPHERTEXT_CHUNK];
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let chunk = |i: usize| &ct[BODY + i * CIPHERTEXT_CHUNK..BODY + (i + 1) * CIPHERTEXT_CHUNK];
+    let head = &ct[..BODY];
 
     // Swap the first two chunks (reorder) — STREAM counter mismatch.
-    let swapped = [chunk(1), chunk(0), chunk(2)].concat();
-    assert_rejected(&meta.nonce_prefix, &swapped, "first two chunks swapped");
+    let swapped = [head, chunk(1), chunk(0), chunk(2)].concat();
+    assert_rejected(&meta.id(), &swapped, "first two chunks swapped");
 
     // Move the last chunk forward — last-block flag out of place.
-    let moved = [chunk(0), chunk(2), chunk(1)].concat();
-    assert_rejected(&meta.nonce_prefix, &moved, "last chunk moved forward");
+    let moved = [head, chunk(0), chunk(2), chunk(1)].concat();
+    assert_rejected(&meta.id(), &moved, "last chunk moved forward");
 
     // Drop a middle chunk.
-    let dropped = [chunk(0), chunk(2)].concat();
-    assert_rejected(&meta.nonce_prefix, &dropped, "middle chunk dropped");
+    let dropped = [head, chunk(0), chunk(2)].concat();
+    assert_rejected(&meta.id(), &dropped, "middle chunk dropped");
 
     // Duplicate a chunk in place of another.
-    let duplicated = [chunk(0), chunk(0), chunk(2)].concat();
-    assert_rejected(&meta.nonce_prefix, &duplicated, "chunk duplicated");
+    let duplicated = [head, chunk(0), chunk(0), chunk(2)].concat();
+    assert_rejected(&meta.id(), &duplicated, "chunk duplicated");
 }
 
 /// A chunk lifted from another file — even one under the same key at the same index — does not
@@ -310,13 +317,24 @@ fn chunk_reorder_and_drop_are_detected() {
 fn segment_swap_between_files_is_detected() {
     let a = patterned(PLAINTEXT_CHUNK * 2);
     let b: Vec<u8> = a.iter().map(|x| x ^ 0xff).collect();
-    let (ma, ca) = encrypt_asset_vec_with_prefix(&KEY, [1; NONCE_PREFIX_LEN], &a);
-    let (_, cb) = encrypt_asset_vec_with_prefix(&KEY, [2; NONCE_PREFIX_LEN], &b);
+    let (ma, ca) =
+        encrypt_asset_vec_with_prefix(&KEY, StreamId::without_epoch([1; NONCE_PREFIX_LEN]), &a);
+    let (_, cb) =
+        encrypt_asset_vec_with_prefix(&KEY, StreamId::without_epoch([2; NONCE_PREFIX_LEN]), &b);
 
-    let spliced = [&cb[..CIPHERTEXT_CHUNK], &ca[CIPHERTEXT_CHUNK..]].concat();
-    assert_rejected(&ma.nonce_prefix, &spliced, "first chunk from another file");
-    let spliced = [&ca[..CIPHERTEXT_CHUNK], &cb[CIPHERTEXT_CHUNK..]].concat();
-    assert_rejected(&ma.nonce_prefix, &spliced, "last chunk from another file");
+    let spliced = [
+        &ca[..BODY],
+        &cb[BODY..BODY + CIPHERTEXT_CHUNK],
+        &ca[BODY + CIPHERTEXT_CHUNK..],
+    ]
+    .concat();
+    assert_rejected(&ma.id(), &spliced, "first chunk from another file");
+    let spliced = [
+        &ca[..BODY + CIPHERTEXT_CHUNK],
+        &cb[BODY + CIPHERTEXT_CHUNK..],
+    ]
+    .concat();
+    assert_rejected(&ma.id(), &spliced, "last chunk from another file");
 }
 
 /// The last-block flag is authenticated: a non-final chunk does not open as final, nor the final
@@ -324,21 +342,21 @@ fn segment_swap_between_files_is_detected() {
 #[test]
 fn last_flag_toggle_is_detected() {
     let plaintext = patterned(PLAINTEXT_CHUNK * 2);
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    let prefix = &meta.nonce_prefix;
-    assert!(decrypt_chunk(&KEY, prefix, 0, true, &ct[..CIPHERTEXT_CHUNK]).is_err());
-    assert!(decrypt_chunk(&KEY, prefix, 1, false, &ct[CIPHERTEXT_CHUNK..]).is_err());
-    assert!(decrypt_chunk(&KEY, prefix, 0, false, &ct[..CIPHERTEXT_CHUNK]).is_ok());
-    assert!(decrypt_chunk(&KEY, prefix, 1, true, &ct[CIPHERTEXT_CHUNK..]).is_ok());
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let id = &meta.id();
+    assert!(decrypt_chunk(&KEY, id, 0, true, &ct[BODY..BODY + CIPHERTEXT_CHUNK]).is_err());
+    assert!(decrypt_chunk(&KEY, id, 1, false, &ct[BODY + CIPHERTEXT_CHUNK..]).is_err());
+    assert!(decrypt_chunk(&KEY, id, 0, false, &ct[BODY..BODY + CIPHERTEXT_CHUNK]).is_ok());
+    assert!(decrypt_chunk(&KEY, id, 1, true, &ct[BODY + CIPHERTEXT_CHUNK..]).is_ok());
 }
 
 #[test]
 fn stream_decryptor_stays_failed() {
     let plaintext = patterned(PLAINTEXT_CHUNK * 3);
-    let (meta, mut ct) = encrypt_asset_vec_full(&KEY, &plaintext);
-    ct[0] ^= 1;
-    let mut decryptor = StreamDecryptor::new(&KEY, &meta.nonce_prefix, Vec::new());
-    let split = CIPHERTEXT_CHUNK + 1;
+    let (meta, mut ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    ct[BODY] ^= 1;
+    let mut decryptor = StreamDecryptor::new(&KEY, &meta.id(), Vec::new());
+    let split = BODY + CIPHERTEXT_CHUNK + 1;
     assert!(decryptor.update(&ct[..split]).is_err());
     assert!(decryptor.update(&ct[split..]).is_err());
     assert!(decryptor.update(&[]).is_err(), "even an empty write");
@@ -347,17 +365,17 @@ fn stream_decryptor_stays_failed() {
 
 #[test]
 fn wrong_key_or_prefix_is_rejected() {
-    let (meta, ct) = encrypt_asset_vec_full(&KEY, b"secret bytes");
-    assert!(decrypt_asset_vec(&[0x22; 32], &meta.nonce_prefix, &ct).is_err());
-    let mut bad_prefix = meta.nonce_prefix;
-    bad_prefix[0] ^= 0xff;
-    assert!(decrypt_asset_vec(&KEY, &bad_prefix, &ct).is_err());
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, b"secret bytes");
+    assert!(decrypt_asset_vec(&[0x22; 32], &meta.id(), &ct).is_err());
+    let mut other = meta.id();
+    other.nonce_prefix[0] ^= 0xff;
+    assert!(decrypt_asset_vec(&KEY, &other, &ct).is_err());
 }
 
 #[test]
 fn distinct_files_get_distinct_prefixes() {
-    let a = encrypt_asset_vec(&KEY, b"x");
-    let b = encrypt_asset_vec(&KEY, b"x");
+    let a = encrypt_asset_vec_full(&KEY, NO_EPOCH, b"x").0;
+    let b = encrypt_asset_vec_full(&KEY, NO_EPOCH, b"x").0;
     assert_ne!(a.nonce_prefix, b.nonce_prefix);
 }
 
@@ -365,14 +383,14 @@ fn distinct_files_get_distinct_prefixes() {
 fn fixed_prefix_regenerates_identical_ciphertext() {
     // The client stores plaintext; re-encrypting with the manifest's recorded prefix
     // reproduces the exact ciphertext (and hash) for backup/upload.
-    let prefix = [9u8; NONCE_PREFIX_LEN];
+    let id = StreamId::without_epoch([9; NONCE_PREFIX_LEN]);
     let plaintext = b"regenerable bytes";
-    let (m1, c1) = encrypt_asset_vec_with_prefix(&KEY, prefix, plaintext);
-    let (m2, c2) = encrypt_asset_vec_with_prefix(&KEY, prefix, plaintext);
+    let (m1, c1) = encrypt_asset_vec_with_prefix(&KEY, id, plaintext);
+    let (m2, c2) = encrypt_asset_vec_with_prefix(&KEY, id, plaintext);
     assert_eq!(c1, c2);
     assert_eq!(m1.ciphertext_hash, m2.ciphertext_hash);
-    assert_eq!(m1.nonce_prefix, prefix);
-    assert_eq!(decrypt_asset_vec(&KEY, &prefix, &c1).unwrap(), plaintext);
+    assert_eq!(m1.id(), id);
+    assert_eq!(decrypt_asset_vec(&KEY, &id, &c1).unwrap(), plaintext);
 }
 
 /// The reader yields what [`decrypt_asset`] writes, at every size around a chunk boundary and
@@ -389,9 +407,9 @@ fn plaintext_reader_yields_the_plaintext() {
         3 * PLAINTEXT_CHUNK,
     ] {
         let plaintext: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
-        let (meta, ciphertext) = encrypt_asset_vec_full(&key, &plaintext);
+        let (meta, ciphertext) = encrypt_asset_vec_full(&key, NO_EPOCH, &plaintext);
         for piece in [7_000, PLAINTEXT_CHUNK * 4] {
-            let mut reader = PlaintextReader::new(&key, &meta.nonce_prefix, ciphertext.as_slice());
+            let mut reader = PlaintextReader::new(&key, &meta.id(), ciphertext.as_slice());
             let mut got = Vec::new();
             let mut buf = vec![0; piece];
             loop {
@@ -410,14 +428,16 @@ fn plaintext_reader_yields_the_plaintext() {
 #[test]
 fn plaintext_reader_never_ends_early_on_a_failure() {
     let key = [7; 32];
-    let (meta, ciphertext) = encrypt_asset_vec_full(&key, &vec![0x5A; 3 * PLAINTEXT_CHUNK]);
+    let (meta, ciphertext) =
+        encrypt_asset_vec_full(&key, NO_EPOCH, &vec![0x5A; 3 * PLAINTEXT_CHUNK]);
     let mut flipped = ciphertext.clone();
-    flipped[CIPHERTEXT_CHUNK + 5] ^= 1;
+    flipped[BODY + CIPHERTEXT_CHUNK + 5] ^= 1;
     let cuts = [
         0,
         10,
-        CIPHERTEXT_CHUNK,
-        2 * CIPHERTEXT_CHUNK,
+        BODY,
+        BODY + CIPHERTEXT_CHUNK,
+        BODY + 2 * CIPHERTEXT_CHUNK,
         ciphertext.len() - 1,
     ];
     for damaged in cuts
@@ -425,10 +445,90 @@ fn plaintext_reader_never_ends_early_on_a_failure() {
         .map(|cut| &ciphertext[..*cut])
         .chain([flipped.as_slice()])
     {
-        let mut reader = PlaintextReader::new(&key, &meta.nonce_prefix, damaged);
+        let mut reader = PlaintextReader::new(&key, &meta.id(), damaged);
         for _ in 0..2 {
             let error = io::copy(&mut reader, &mut io::sink()).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         }
     }
+}
+
+/// A blob names its key: another key is told apart from damage, and nothing is decrypted under it.
+#[test]
+fn another_key_epoch_or_commitment_is_told_apart_from_damage() {
+    let (meta, blob) = encrypt_asset_vec_full(&KEY, 7, b"photo");
+    let refused = |key: &[u8; 32], id: &StreamId| match decrypt_asset_vec(key, id, &blob) {
+        Err(StreamError::Header(error)) => error,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(refused(&[0x22; 32], &meta.id()), HeaderError::WrongKey);
+    let other_epoch = StreamId {
+        key_epoch: 8,
+        ..meta.id()
+    };
+    assert_eq!(
+        refused(&KEY, &other_epoch),
+        HeaderError::Disagrees("key epoch")
+    );
+
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_commitment(Hash32([0; 32]));
+    assert!(matches!(
+        decryptor.update(&blob),
+        Err(StreamError::Header(HeaderError::Disagrees(
+            "key commitment"
+        )))
+    ));
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_commitment(meta.key_commitment);
+    decryptor.update(&blob).unwrap();
+    assert_eq!(decryptor.finish().unwrap(), b"photo");
+}
+
+/// Every member holds the file key, so a member can seal another file under the very values the
+/// manifest records. Its tags verify. Held to the signed chunk hashes, none of it is opened.
+#[test]
+fn a_member_cannot_substitute_a_chunk_under_the_signed_root() {
+    let plaintext = patterned(PLAINTEXT_CHUNK * 2 + 9);
+    let (meta, blob) = encrypt_asset_vec_full(&KEY, 1, &plaintext);
+    let hashes = |blob: &[u8]| {
+        let mut hasher = super::super::chunks::ChunkHasher::default();
+        hasher.update(blob);
+        let leaves: Vec<u8> = hasher.finish().iter().flat_map(|leaf| leaf.0).collect();
+        ChunkHashes::verified(&leaves, plaintext.len() as u64, &meta.chunk_root)
+    };
+    let signed = hashes(&blob).expect("the blob's own chunk hashes make the signed root");
+
+    let mut crafted = plaintext.clone();
+    crafted[PLAINTEXT_CHUNK + 1] ^= 1;
+    let (_, forged) = encrypt_asset_vec_with_prefix(&KEY, meta.id(), &crafted);
+    assert_eq!(
+        decrypt_asset_vec(&KEY, &meta.id(), &forged).unwrap(),
+        crafted,
+        "its tags verify"
+    );
+    assert!(
+        hashes(&forged).is_none(),
+        "and its list is not the signed one"
+    );
+
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_chunk_hashes(signed.clone());
+    assert!(matches!(
+        decryptor.update(&forged).and_then(|()| decryptor.finish()),
+        Err(StreamError::Chunk(1))
+    ));
+
+    // Cut at a chunk boundary, the last chunk there is another than the last one signed.
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_chunk_hashes(signed.clone());
+    decryptor
+        .update(&blob[..BODY + CIPHERTEXT_CHUNK * 2])
+        .unwrap();
+    assert!(matches!(decryptor.finish(), Err(StreamError::Chunk(1))));
+
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_chunk_hashes(signed);
+    decryptor.update(&blob).unwrap();
+    assert_eq!(decryptor.finish().unwrap(), plaintext);
 }

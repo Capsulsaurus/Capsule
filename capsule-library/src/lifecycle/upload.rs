@@ -21,8 +21,9 @@ use std::sync::Arc;
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
-    AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, NONCE_PREFIX_LEN, StreamError, TAG_LEN,
-    blob_ciphertext_hash, ciphertext_len, encrypt_asset_vec_with_prefix, encrypt_asset_with_prefix,
+    AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, HEADER_LEN, StreamError, StreamId,
+    TAG_LEN, blob_ciphertext_hash, ciphertext_len, encrypt_asset_vec_with_prefix,
+    encrypt_asset_with_prefix,
 };
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{
@@ -217,7 +218,7 @@ impl UploadBundle {
 pub struct OriginalCiphertext {
     path: PathBuf,
     file_key: [u8; 32],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
     plaintext_size: u64,
     identity: FileIdentity,
     /// Every STREAM chunk's tag, in chunk order, as the verifying pass sealed it.
@@ -227,12 +228,14 @@ pub struct OriginalCiphertext {
 /// One STREAM chunk's authentication tag.
 type ChunkTag = [u8; TAG_LEN];
 
-/// A writer that passes a STREAM ciphertext through to `inner` and records the tag that ends
-/// each chunk: the last [`TAG_LEN`] bytes of every [`CIPHERTEXT_CHUNK`], and of the shorter
+/// A writer that passes a STREAM blob through to `inner` and records the tag that ends
+/// each chunk after the header: the last [`TAG_LEN`] bytes of every [`CIPHERTEXT_CHUNK`], and of the shorter
 /// final chunk.
 struct TagRecorder<W> {
     inner: W,
-    /// Ciphertext bytes seen so far.
+    /// Header bytes still to come.
+    header: usize,
+    /// Chunk bytes seen so far.
     offset: u64,
     /// The last (up to [`TAG_LEN`]) bytes of the chunk being written.
     tail: Vec<u8>,
@@ -243,6 +246,7 @@ impl<W: Write> TagRecorder<W> {
     fn new(inner: W) -> Self {
         Self {
             inner,
+            header: HEADER_LEN,
             offset: 0,
             tail: Vec::with_capacity(TAG_LEN),
             tags: Vec::new(),
@@ -250,6 +254,9 @@ impl<W: Write> TagRecorder<W> {
     }
 
     fn record(&mut self, mut bytes: &[u8]) {
+        let skipped = self.header.min(bytes.len());
+        self.header -= skipped;
+        bytes = &bytes[skipped..];
         while !bytes.is_empty() {
             let in_chunk = (self.offset % CIPHERTEXT_CHUNK as u64) as usize;
             let room = CIPHERTEXT_CHUNK - in_chunk;
@@ -411,17 +418,17 @@ impl OriginalCiphertext {
     fn seal(
         path: PathBuf,
         file_key: [u8; 32],
-        nonce_prefix: [u8; NONCE_PREFIX_LEN],
+        id: StreamId,
         plaintext_size: u64,
     ) -> io::Result<(Self, AssetEncryption)> {
         let identity = FileIdentity::of(&path)?;
         let mut recorder = TagRecorder::new(io::sink());
-        let sealed = encrypt_with(&path, &file_key, nonce_prefix, &mut recorder)?;
+        let sealed = encrypt_with(&path, &file_key, id, &mut recorder)?;
         let tags = recorder.finish()?;
         let original = Self {
             path,
             file_key,
-            nonce_prefix,
+            id,
             plaintext_size,
             identity,
             tags: tags.into(),
@@ -433,7 +440,7 @@ impl OriginalCiphertext {
     fn guard_row(&self, asset_id: &Uuid, recorded_at: i64) -> UploadGuardRow {
         UploadGuardRow {
             asset_id: asset_id.to_string(),
-            nonce_prefix: self.nonce_prefix.to_vec(),
+            nonce_prefix: self.id.nonce_prefix.to_vec(),
             plaintext_size: self.plaintext_size as i64,
             source_len: self.identity.len as i64,
             modified_ns: self.identity.modified_ns(),
@@ -491,23 +498,31 @@ impl OriginalCiphertext {
         if offset >= end {
             return Ok(Vec::new());
         }
-        let chunk = CIPHERTEXT_CHUNK as u64;
-        let first = offset / chunk;
-        let last = (end - 1) / chunk;
-        let from = first * chunk;
-        let to = ((last + 1) * chunk).min(total);
+        let (chunk, header) = (CIPHERTEXT_CHUNK as u64, HEADER_LEN as u64);
+        // The chunks begin after the header. The header is a function of the key and the
+        // recorded values, not of the plaintext, so a window inside it touches no chunk.
+        let chunks = if end <= header {
+            0..0
+        } else {
+            offset.saturating_sub(header) / chunk..(end - header).div_ceil(chunk)
+        };
+        let from = if offset < header {
+            0
+        } else {
+            header + chunks.start * chunk
+        };
+        let to = (header + chunks.end * chunk).min(total);
         let file = fs::File::open(&self.path)?;
-        let mut whole =
-            CiphertextReader::new(self.file_key, self.nonce_prefix, file, self.plaintext_size)
-                .read_at(from, (to - from) as usize)?;
+        let mut whole = CiphertextReader::new(&self.file_key, &self.id, file, self.plaintext_size)
+            .read_at(from, (to - from) as usize)?;
         if whole.len() as u64 != to - from {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "the original re-derived to fewer bytes than its chunks hold",
             ));
         }
-        for index in first..=last {
-            let at = (((index + 1) * chunk).min(total) - from) as usize;
+        for index in chunks.clone() {
+            let at = ((header + (index + 1) * chunk).min(total) - from) as usize;
             let sealed = &whole[at - TAG_LEN..at];
             let recorded = usize::try_from(index)
                 .ok()
@@ -525,7 +540,7 @@ impl OriginalCiphertext {
         tracing::trace!(
             offset,
             len = whole.len(),
-            chunks = last - first + 1,
+            chunks = chunks.end - chunks.start,
             "re-derived window checked against its chunk tags"
         );
         Ok(whole)
@@ -560,21 +575,21 @@ impl OriginalCiphertext {
     }
 
     fn encrypt_into<W: Write>(&self, writer: W) -> io::Result<AssetEncryption> {
-        encrypt_with(&self.path, &self.file_key, self.nonce_prefix, writer)
+        encrypt_with(&self.path, &self.file_key, self.id, writer)
     }
 }
 
-/// STREAM-encrypt the plaintext at `path` into `writer` under `file_key` and `nonce_prefix`.
+/// STREAM-encrypt the plaintext at `path` into `writer` under `file_key` as `id` says.
 fn encrypt_with<W: Write>(
     path: &std::path::Path,
     file_key: &[u8; 32],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
     writer: W,
 ) -> io::Result<AssetEncryption> {
     let file = io::BufReader::new(fs::File::open(path)?);
-    encrypt_asset_with_prefix(file_key, nonce_prefix, file, writer).map_err(|error| match error {
+    encrypt_asset_with_prefix(file_key, id, file, writer).map_err(|error| match error {
         StreamError::Io(io) => io,
-        other @ StreamError::Auth(_) => io::Error::other(other),
+        other => io::Error::other(other),
     })
 }
 
@@ -850,7 +865,7 @@ impl Workspace {
         let (original, rederived) = OriginalCiphertext::seal(
             path.clone(),
             self.original_file_key(album, core)?,
-            core.nonce_prefix,
+            core.stream_id(),
             core.plaintext_size,
         )
         .map_err(|e| LifecycleError::Io(format!("{}: {e}", path.display())))?;
@@ -1009,8 +1024,14 @@ impl Workspace {
                 continue;
             }
             let file_key = self.file_key(album, key_epoch, &asset.asset_id, &core.nonce_prefix);
-            let (_, ciphertext) =
-                encrypt_asset_vec_with_prefix(&file_key, core.nonce_prefix, &plaintext);
+            let (_, ciphertext) = encrypt_asset_vec_with_prefix(
+                &file_key,
+                StreamId {
+                    key_epoch,
+                    nonce_prefix: core.nonce_prefix,
+                },
+                &plaintext,
+            );
 
             let observed = hash::hash_bytes(&ciphertext);
             if observed != core.ciphertext_hash {

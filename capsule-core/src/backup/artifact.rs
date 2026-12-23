@@ -49,7 +49,7 @@ use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::authority::{ReferenceAuthority, SignedEpochLedger};
 use crate::crypto::encryption::{
-    NONCE_PREFIX_LEN, StreamDecryptor, StreamError, blob_ciphertext_hash, recover_file_key,
+    StreamDecryptor, StreamError, StreamId, blob_ciphertext_hash, recover_file_key,
 };
 use crate::crypto::hash::{self, Hash32, Sha256Hasher};
 use crate::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey, Signer};
@@ -1008,7 +1008,8 @@ struct OpenedOriginal {
     /// Its `blobs/` entry.
     path: String,
     file_key: Zeroizing<[u8; 32]>,
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
+    key_commitment: Hash32,
     plaintext_hash: Hash32,
     plaintext_size: u64,
 }
@@ -1042,11 +1043,8 @@ struct Checking {
 
 impl Checking {
     fn new(asset_id: Uuid, original: OpenedOriginal) -> Self {
-        let decryptor = StreamDecryptor::new(
-            &original.file_key,
-            &original.nonce_prefix,
-            Digest::default(),
-        );
+        let decryptor = StreamDecryptor::new(&original.file_key, &original.id, Digest::default())
+            .with_commitment(original.key_commitment);
         Self {
             asset_id,
             original,
@@ -1372,7 +1370,8 @@ impl<S: Read + Seek> BackupArtifact<S> {
         Ok(OpenedOriginal {
             path,
             file_key: Zeroizing::new(file_key),
-            nonce_prefix: head.nonce_prefix,
+            id: head.stream_id(),
+            key_commitment: head.key_commitment,
             plaintext_hash: Hash32([0; 32]),
             plaintext_size: head.plaintext_size,
         })
@@ -1485,7 +1484,8 @@ impl<S: Read + Seek> BackupArtifact<S> {
     ) -> Result<(), BackupError> {
         let original = self.original(asset_id)?;
         let path = original.path.clone();
-        let mut decryptor = StreamDecryptor::new(&original.file_key, &original.nonce_prefix, out);
+        let mut decryptor = StreamDecryptor::new(&original.file_key, &original.id, out)
+            .with_commitment(original.key_commitment);
         let mut failed: Option<StreamError> = None;
         let streamed = self.entries.stream(&path, |chunk| {
             if failed.is_none() {
@@ -1500,7 +1500,8 @@ impl<S: Read + Seek> BackupArtifact<S> {
         };
         finished.map_err(|error| match error {
             StreamError::Io(error) => BackupError::Format(format!("writing an original: {error}")),
-            StreamError::Auth(_) => changed_since(BackupError::Corrupt(path)),
+            // The verifying pass opened it with this key, so whatever fails now has changed.
+            _ => changed_since(BackupError::Corrupt(path)),
         })
     }
 

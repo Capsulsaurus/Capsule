@@ -244,7 +244,7 @@ F3. Envelope checks re-run before the commit against the current clock and autho
 
 F4. A provenance blob is admitted only as the canonical encoding of a manifest that agrees with the envelope and whose device signature verifies under the key the uploader's published directory holds for an unrevoked device.
 
-F5 (planned #1357). Each blob's header is compared with the manifest that names it ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
+F5. The header of an original and of a metadata blob is compared with the manifest that names it, when the later of the two finalizes ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
 
 F6. The stage is renamed onto its content address and the directory synced before anything names it.
 
@@ -371,4 +371,4 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 
 ## Gaps
 
-Header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

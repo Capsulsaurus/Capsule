@@ -112,7 +112,8 @@ use std::path::Path;
 
 use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::{
-    CIPHERTEXT_CHUNK, StreamDecryptor, StreamError, blob_ciphertext_hash, blob_nonce, open_blob,
+    AddressCheck, CIPHERTEXT_CHUNK, StreamDecryptor, StreamError, Unreadable, blob_ciphertext_hash,
+    blob_nonce, open_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, Author, DeviceDirectory};
@@ -121,7 +122,7 @@ use capsule_core::crypto::provenance::{
 };
 use capsule_core::crypto::verify_asset::{
     BindingReject, PendingReason, RejectReason, VerifyOutcome, diagnose_misattributed_signer,
-    verify_asset_hashed,
+    metadata_header_agrees, verify_asset_hashed,
 };
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use jiff::Timestamp;
@@ -131,6 +132,7 @@ use super::open::original_extension;
 use super::{
     AssetState, LifecycleError, Result, StackPlacement, Workspace, media_dir, media_file_path,
 };
+use crate::library::receipts::load_receipts;
 
 /// One remote feed entry, exactly as a sync feed delivers it: opaque bytes plus the album the
 /// entry claims and the head the receiving catalog already holds. Borrowed rather than owned so
@@ -697,17 +699,30 @@ impl Workspace {
                 PendingReason::AmkNotYetLocal,
             )));
         };
+        let unreadable = |state: Unreadable| {
+            tracing::warn!(
+                state = state.as_str(),
+                "sync-apply: the metadata blob does not open"
+            );
+            Ok(Err(SyncApplyOutcome::Quarantined(Binding(
+                BindingReject::Unreadable(state),
+            ))))
+        };
+        if let Err(state) = metadata_header_agrees(core, metadata_blob) {
+            return unreadable(state);
+        }
         let Some(nonce) = blob_nonce(metadata_blob) else {
-            return Ok(Err(SyncApplyOutcome::Quarantined(Binding(
-                BindingReject::Undecryptable,
-            ))));
+            return unreadable(Unreadable::BadStructure);
         };
         let blob_key = Amk::from_bytes(amk_bytes).derive_blob_key(&core.file_id, &nonce);
-        let Ok(plaintext) = open_blob(&blob_key, metadata_blob) else {
-            tracing::warn!("sync-apply: metadata blob failed to open under the derived blob key");
-            return Ok(Err(SyncApplyOutcome::Quarantined(Binding(
-                BindingReject::Undecryptable,
-            ))));
+        let plaintext = match open_blob(&blob_key, metadata_blob) {
+            Ok(plaintext) => plaintext,
+            Err(error) => {
+                return unreadable(
+                    Unreadable::of_blob(&error, AddressCheck::Matches)
+                        .unwrap_or(Unreadable::SealedBad),
+                );
+            }
         };
 
         // `from_canonical_slice` is also where the **forward-version refusal** lives: a
@@ -784,12 +799,15 @@ impl Workspace {
     ) -> Result<RemoteOriginal<W>> {
         let facts = match self.apply_remote_head(entry)? {
             SyncApplyOutcome::Applied(facts) => facts,
-            refused => return Ok(RemoteOriginal::Refused(refused)),
+            refused => return Ok(self.refused_original(entry.manifest_cbor, refused)),
         };
         // The apply decoded these exact bytes a moment ago, so this cannot fail; answered as a
         // verdict rather than unwrapped all the same.
         let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor) else {
-            return Ok(RemoteOriginal::Undecryptable { facts });
+            return Ok(RemoteOriginal::Undecryptable {
+                facts,
+                state: Unreadable::BadStructure,
+            });
         };
         let core = &record.manifest.core;
         let album = self.album(&facts.album_id)?;
@@ -797,18 +815,25 @@ impl Workspace {
             Ok(key) => key,
             Err(error) => {
                 tracing::warn!(asset_id = %facts.asset_id, %error, "open-remote: the file key could not be recovered");
-                return Ok(RemoteOriginal::Undecryptable { facts });
+                // A wrapped key that its album key does not open is another key's.
+                let state = if matches!(error, LifecycleError::Crypto(_)) {
+                    Unreadable::WrongKey
+                } else {
+                    Unreadable::KeyNotHeld
+                };
+                return Ok(RemoteOriginal::Undecryptable { facts, state });
             }
         };
         // One pass over the ciphertext: every byte read is hashed, and fed to the decryptor
         // until a chunk fails authentication. The rest is still read and hashed, so bytes that
         // are not the committed ciphertext earn the chokepoint's verdict, not a decrypt failure.
         let mut ciphertext_hash = Sha256Hasher::new();
-        let mut decryptor = Some(StreamDecryptor::new(
-            &file_key,
-            &core.nonce_prefix,
-            DigestWriter::new(plaintext),
-        ));
+        let mut decryptor = Some(
+            StreamDecryptor::new(&file_key, &core.stream_id(), DigestWriter::new(plaintext))
+                .with_commitment(core.key_commitment),
+        );
+        // What stopped the decryption, should the bytes turn out to be the committed ones.
+        let mut state = Unreadable::SealedBad;
         let mut window = vec![0u8; CIPHERTEXT_CHUNK];
         let mut read: u64 = 0;
         loop {
@@ -827,14 +852,16 @@ impl Workspace {
             if let Some(open) = decryptor.as_mut() {
                 match open.update(&window[..n]) {
                     Ok(()) => {}
-                    Err(StreamError::Auth(chunk)) => {
-                        tracing::warn!(asset_id = %facts.asset_id, chunk, "open-remote: a chunk of the original failed authentication");
-                        decryptor = None;
-                    }
                     Err(StreamError::Io(error)) => {
                         return Err(LifecycleError::Io(format!(
                             "writing the original's plaintext: {error}"
                         )));
+                    }
+                    Err(refused) => {
+                        tracing::warn!(asset_id = %facts.asset_id, error = %refused, "open-remote: the original does not open");
+                        state =
+                            Unreadable::of_stream(&refused, AddressCheck::Matches).unwrap_or(state);
+                        decryptor = None;
                     }
                 }
             }
@@ -845,23 +872,27 @@ impl Workspace {
                 bytes = read,
                 "open-remote: the streamed ciphertext does not hash to the manifest's content address"
             );
-            return Ok(RemoteOriginal::Refused(SyncApplyOutcome::Quarantined(
-                QuarantineReason::Rejected(RejectReason::CiphertextHashMismatch),
-            )));
+            return Ok(self.refused_original(
+                entry.manifest_cbor,
+                SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+                    RejectReason::CiphertextHashMismatch,
+                )),
+            ));
         }
         let Some(decryptor) = decryptor else {
-            return Ok(RemoteOriginal::Undecryptable { facts });
+            return Ok(RemoteOriginal::Undecryptable { facts, state });
         };
         let opened = match decryptor.finish() {
             Ok(opened) => opened,
-            Err(StreamError::Auth(chunk)) => {
-                tracing::warn!(asset_id = %facts.asset_id, chunk, "open-remote: the original's last chunk failed authentication");
-                return Ok(RemoteOriginal::Undecryptable { facts });
-            }
             Err(StreamError::Io(error)) => {
                 return Err(LifecycleError::Io(format!(
                     "writing the original's plaintext: {error}"
                 )));
+            }
+            Err(refused) => {
+                tracing::warn!(asset_id = %facts.asset_id, error = %refused, "open-remote: the original's end does not open");
+                let state = Unreadable::of_stream(&refused, AddressCheck::Matches).unwrap_or(state);
+                return Ok(RemoteOriginal::Undecryptable { facts, state });
             }
         };
         let (plaintext, digest, written) = opened.into_parts();
@@ -881,6 +912,50 @@ impl Workspace {
             "open-remote: original verified and decrypted"
         );
         Ok(RemoteOriginal::Opened { facts, plaintext })
+    }
+
+    /// `refused`, unless what was refused is bytes a server signed a receipt for and they are not
+    /// the ones it signed for. That is a disagreement about an address and not a damaged copy, so
+    /// it is told apart: fetching again cannot explain it.
+    fn refused_original<P>(
+        &self,
+        manifest_cbor: &[u8],
+        refused: SyncApplyOutcome,
+    ) -> RemoteOriginal<P> {
+        let mismatch = SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+            RejectReason::CiphertextHashMismatch,
+        ));
+        if refused == mismatch
+            && let Ok(record) = ProvenanceRecord::decode(manifest_cbor)
+            && self.holds_receipt_for(&record.asset_id, &record.manifest.core.ciphertext_hash)
+        {
+            return RemoteOriginal::AddressDisagreement {
+                asset_id: record.asset_id,
+                expected: record.manifest.core.ciphertext_hash,
+            };
+        }
+        RemoteOriginal::Refused(refused)
+    }
+
+    /// Whether this library holds a custody receipt that names `address` for `asset_id`. Only
+    /// receipts that verified are ever written to its log.
+    #[must_use]
+    pub fn holds_receipt_for(&self, asset_id: &Uuid, address: &Hash32) -> bool {
+        let Some(asset) = self.assets.get(asset_id) else {
+            return false;
+        };
+        let receipts = load_receipts(&self.root, asset_id, Some(asset.capture_utc))
+            .inspect_err(
+                |error| tracing::warn!(%asset_id, %error, "the receipt log could not be read"),
+            )
+            .unwrap_or_default();
+        let named = receipts
+            .iter()
+            .any(|receipt| receipt.core.ciphertext_hash == *address);
+        if named {
+            tracing::error!(%asset_id, address = %address.to_hex(), "bytes served for an address do not hash to it, and a custody receipt names it");
+        }
+        named
     }
 }
 
@@ -1400,11 +1475,21 @@ pub enum RemoteOriginal<P = Vec<u8>> {
     /// [`Workspace::open_remote_original_from`] is not the one its head named
     /// ([`RejectReason::CiphertextHashMismatch`]). Nothing decrypted is to be kept.
     Refused(SyncApplyOutcome),
-    /// The entry applied, but its file key could not be recovered or its ciphertext failed
-    /// authentication under it.
+    /// The entry applied and the bytes are the ones it names, but they do not open.
     Undecryptable {
         /// The verified facts of the entry.
         facts: Box<RemoteAssetFacts>,
+        /// Why, which decides what can be done about it.
+        state: Unreadable,
+    },
+    /// The bytes are not the ones the head names, and a custody receipt this library holds says
+    /// the server did hold those. Keep the bytes and report it: either the server lies, or two
+    /// files share an address. Nothing was decrypted.
+    AddressDisagreement {
+        /// The asset.
+        asset_id: Uuid,
+        /// The address the head and the receipt name.
+        expected: Hash32,
     },
     /// The ciphertext opened, but the plaintext does not hash to the signed sidecar's digest.
     DigestMismatch {

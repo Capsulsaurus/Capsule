@@ -63,7 +63,10 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, WRAPPED_FILE_KEY_LEN, decrypt_asset_vec};
+use capsule_core::crypto::encryption::{
+    AddressCheck, NO_EPOCH, NONCE_PREFIX_LEN, StreamId, Unreadable, WRAPPED_FILE_KEY_LEN,
+    decrypt_asset_vec,
+};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
 use capsule_core::crypto::pwkdf;
@@ -91,6 +94,8 @@ mod err {
     pub(crate) const SCOPE_UNAVAILABLE: &str = "scope_unavailable";
     /// The served ciphertext failed authentication (tamper, truncation, wrong key/prefix).
     pub(crate) const TAMPERED: &str = "tampered";
+    /// The served file is of a format, kind or suite newer than this module reads.
+    pub(crate) const UNSUPPORTED: &str = "unsupported";
     /// Sealing a guest drop failed — the Drop Key (URL fragment) is malformed, so encapsulation
     /// could not run. Distinct from [`MALFORMED`] only in provenance; the viewer maps both to the
     /// same "this link is broken" surface.
@@ -210,8 +215,8 @@ impl ShareScope {
     /// Derive the covered asset's per-file key and STREAM-decrypt `ciphertext` to plaintext.
     ///
     /// - `file_id` — the asset/file UUID (the served `asset_id`).
-    /// - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters. For an
-    ///   asset-scoped grant the file key is carried directly and both are unused; for an
+    /// - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters, which its
+    ///   file's header repeats. For an asset-scoped grant the file key is carried directly; for an
     ///   album-scoped grant the key is derived from the epoch AMK with the nonce prefix folded in.
     /// - `ciphertext` — the octets from `/s/{opaque-id}/blob/{hash}`.
     /// - `wrapped_file_key_hex` — lowercase hex of the asset's AMK-sealed `wrapped_file_key`,
@@ -220,8 +225,8 @@ impl ShareScope {
     ///   trailing optional argument, so an existing three-plus-ciphertext call is unchanged.
     ///
     /// Throws: `scope_unavailable` (the scope does not cover this asset/epoch), `tampered` (the
-    /// AEAD tag failed — tamper/truncation/wrong key — or the wrapped key did not open), or
-    /// `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
+    /// header or an AEAD tag does not fit — tamper/truncation/wrong key — or the wrapped key did
+    /// not open), `unsupported` (a file of a newer format than this viewer reads), or `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
     #[wasm_bindgen(js_name = decryptBlob)]
     pub fn decrypt_blob(
         &self,
@@ -253,8 +258,22 @@ impl ShareScope {
                 wrapped.as_ref(),
             )
             .map_err(|e| JsError::new(recovery_code(&e)))?;
-        decrypt_asset_vec(&file_key, &nonce_prefix, ciphertext)
-            .map_err(|_| JsError::new(err::TAMPERED))
+        let id = StreamId {
+            // A wrapped key comes from no album key, and its file says so.
+            key_epoch: if key_mode == KeyMode::Wrapped {
+                NO_EPOCH
+            } else {
+                amk_version
+            },
+            nonce_prefix,
+        };
+        decrypt_asset_vec(&file_key, &id, ciphertext).map_err(|error| {
+            // The viewer checks no address, so it can tell only a newer format from damage.
+            match Unreadable::of_stream(&error, AddressCheck::NotChecked) {
+                Some(Unreadable::Unsupported) => JsError::new(err::UNSUPPORTED),
+                _ => JsError::new(err::TAMPERED),
+            }
+        })
     }
 }
 

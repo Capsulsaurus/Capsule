@@ -24,6 +24,7 @@ fn sealer<'a>(
 ) -> AlbumSealer<'a> {
     AlbumSealer {
         amk,
+        epoch: AmkVersion(1),
         asset_id: Uuid::from_u128(0xDEF),
         used: RefCell::new(used),
         draw,
@@ -126,6 +127,9 @@ fn existing_derivatives_reports_every_persisted_prefix() {
             format: "image/jxl".into(),
             ciphertext_hash: hash::hash_bytes(b"bytes"),
             nonce_prefix: prefix,
+            plaintext_size: 1,
+            key_commitment: Hash32([0; 32]),
+            chunk_root: Hash32([0; 32]),
             generated_by_device: Uuid::from_u128(0xD1),
             generated_by_client: "capsule-core/test".into(),
             model_id: None,

@@ -14,7 +14,7 @@ use crate::crypto::provenance::{
 use crate::crypto::verify_asset::{VerifyOutcome, verify_asset};
 
 /// Expected KEM-DEM `kem_ct` length under suite `V1`: the X-Wing ciphertext
-/// (`DEK_CIPHERTEXT_LEN`) followed by `seal_blob(ss, K)` = suite(2) ‖ nonce(12) ‖ K(32)
+/// (`DEK_CIPHERTEXT_LEN`) followed by `seal_blob(ss, NO_EPOCH, K)` = suite(2) ‖ nonce(12) ‖ K(32)
 /// ‖ tag(16) = 62 bytes.
 const EXPECTED_KEM_CT_LEN: usize = DEK_CIPHERTEXT_LEN + 2 + 12 + 32 + 16;
 
@@ -40,7 +40,7 @@ fn drop_seal_round_trip() {
 
     // The Drop Key holder recovers K, and STREAM-decrypt returns the exact plaintext.
     let k = open_drop_key(&drop_key, &sealed.descriptor.kem_ct).unwrap();
-    let back = decrypt_asset_vec(&k, &sealed.descriptor.nonce_prefix, &sealed.ciphertext).unwrap();
+    let back = decrypt_asset_vec(&k, &sealed.descriptor.stream_id(), &sealed.ciphertext).unwrap();
     assert_eq!(back, plaintext);
 
     // The descriptor round-trips byte-identically through canonical CBOR.
@@ -144,9 +144,12 @@ fn adoption_rewrap_verifies_and_decrypts() {
         plaintext_size: sealed.descriptor.plaintext_size,
         chunk_size: sealed.descriptor.chunk_size,
         nonce_prefix: sealed.descriptor.nonce_prefix,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Wrapped,
         wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
         metadata_blob_hash: Some(hash::hash_bytes(b"the adopter's freshly authored sidecar")),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: f.user_id,
         created_by_device: f.device_id,
         client_version: "capsule-core/0.1.0".into(),
@@ -182,7 +185,7 @@ fn adoption_rewrap_verifies_and_decrypts() {
     assert_eq!(
         decrypt_asset_vec(
             &recovered,
-            &sealed.descriptor.nonce_prefix,
+            &sealed.descriptor.stream_id(),
             &sealed.ciphertext
         )
         .unwrap(),
@@ -235,7 +238,7 @@ fn seal_drop_derand_is_reproducible_and_adoptable() {
     // deterministic seal is adoptable just like the CSPRNG path.
     let recovered = open_drop_key(&drop_key, &a.descriptor.kem_ct).unwrap();
     assert_eq!(recovered, k);
-    let back = decrypt_asset_vec(&recovered, &a.descriptor.nonce_prefix, &a.ciphertext).unwrap();
+    let back = decrypt_asset_vec(&recovered, &a.descriptor.stream_id(), &a.ciphertext).unwrap();
     assert_eq!(back, plaintext);
 }
 

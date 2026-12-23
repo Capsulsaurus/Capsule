@@ -205,8 +205,11 @@ const FORMATS: &[Row] = &[
     },
     Row {
         scheme: "Blob header",
-        declared: "planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357))",
-        constants: &[],
+        declared: "{BLOB_FORMAT_VERSION}",
+        constants: &[(
+            "BLOB_FORMAT_VERSION",
+            "capsule-core/src/crypto/encryption/header.rs",
+        )],
         bump: "Layout, geometry or AAD change",
         class: "R",
     },

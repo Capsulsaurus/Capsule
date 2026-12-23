@@ -11,6 +11,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use capsule_core::crypto::encryption::{NO_EPOCH, blob_commitment};
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -751,7 +752,7 @@ fn no_keys() -> BTreeMap<AmkVersion, Amk> {
 
 const EPOCH: AmkVersion = AmkVersion(3);
 const SOURCE_ASSET: uuid::Uuid = uuid::Uuid::from_u128(0x000A_55E7);
-const PREFIX: [u8; NONCE_PREFIX_LEN] = [7, 6, 5, 4, 3, 2, 1];
+const PREFIX: [u8; 7] = [7, 6, 5, 4, 3, 2, 1];
 
 fn album_key() -> Amk {
     Amk::from_bytes([0x5A; 32])
@@ -765,7 +766,15 @@ fn reader_keys() -> BTreeMap<AmkVersion, Amk> {
 /// `AMK(epoch).derive_file_key(source_asset_id, nonce_prefix)`.
 fn seal(amk: &Amk, plaintext: &[u8]) -> Vec<u8> {
     let file_key = amk.derive_file_key(&SOURCE_ASSET, &PREFIX);
-    capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix(&file_key, PREFIX, plaintext).1
+    capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix(
+        &file_key,
+        StreamId {
+            key_epoch: EPOCH.0,
+            nonce_prefix: PREFIX,
+        },
+        plaintext,
+    )
+    .1
 }
 
 /// A signed derivative manifest for `role`, committing to `ciphertext` in `format`.
@@ -785,6 +794,9 @@ fn manifest(role: DerivativeRole, format: &str, ciphertext: &[u8]) -> Derivative
         format: format.into(),
         ciphertext_hash: capsule_core::crypto::hash::hash_bytes(ciphertext),
         nonce_prefix: PREFIX,
+        plaintext_size: 1,
+        key_commitment: blob_commitment(ciphertext).unwrap_or(Hash32([0; 32])),
+        chunk_root: Hash32([0; 32]),
         generated_by_device: uuid::Uuid::from_u128(0xD1),
         generated_by_client: "capsule-cli/0.1.0".into(),
         model_id: None,
@@ -928,7 +940,7 @@ async fn authentication_failure_is_a_corrupt_blob() {
         resolution,
         FetchResolution::Degraded {
             shown: Representation::Lqip,
-            reason: DegradeReason::Corrupt,
+            reason: DegradeReason::Unreadable(Unreadable::WrongKey),
         }
     );
     assert_eq!(
@@ -970,7 +982,7 @@ async fn corrupt_after_resync_is_reported_as_corrupt() {
     assert!(matches!(
         resolution,
         FetchResolution::Degraded {
-            reason: DegradeReason::Corrupt,
+            reason: DegradeReason::Unreadable(Unreadable::WrongKey),
             ..
         }
     ));
@@ -1227,6 +1239,9 @@ mod admission {
             format: "image/jxl".into(),
             ciphertext_hash: capsule_core::crypto::hash::hash_bytes(ciphertext),
             nonce_prefix: PREFIX,
+            plaintext_size: 1,
+            key_commitment: blob_commitment(ciphertext).unwrap_or(Hash32([0; 32])),
+            chunk_root: Hash32([0; 32]),
             generated_by_device: uuid::Uuid::from_u128(0xD1),
             generated_by_client: "capsule-cli/0.1.0".into(),
             model_id: None,
@@ -1474,10 +1489,10 @@ async fn fetch_into_restores_an_original_in_bounded_windows() {
 
     let key = [0x24; 32];
     let plaintext = bytes(PLAINTEXT_CHUNK * 6 + 99);
-    let (meta, ciphertext) = encrypt_asset_vec_full(&key, &plaintext);
+    let (meta, ciphertext) = encrypt_asset_vec_full(&key, NO_EPOCH, &plaintext);
     let source = RecordingSource::new(ciphertext.clone());
 
-    let mut restore = StreamDecryptor::new(&key, &meta.nonce_prefix, Vec::new());
+    let mut restore = StreamDecryptor::new(&key, &meta.id(), Vec::new());
     RangedFetcher::new(ConnectionClass::Adverse)
         .fetch_into(
             &source,
@@ -1538,11 +1553,12 @@ async fn fetch_into_surfaces_a_refusing_sink() {
     };
 
     let key = [0x24; 32];
-    let (meta, mut ciphertext) = encrypt_asset_vec_full(&key, &bytes(PLAINTEXT_CHUNK * 3));
+    let (meta, mut ciphertext) =
+        encrypt_asset_vec_full(&key, NO_EPOCH, &bytes(PLAINTEXT_CHUNK * 3));
     ciphertext[7] ^= 1;
     // Addressed as the tampered bytes, so only the AEAD can catch it.
     let source = RecordingSource::new(ciphertext.clone());
-    let mut restore = StreamDecryptor::new(&key, &meta.nonce_prefix, Vec::new());
+    let mut restore = StreamDecryptor::new(&key, &meta.id(), Vec::new());
     let err = RangedFetcher::new(ConnectionClass::Adverse)
         .fetch_into(
             &source,
@@ -1985,5 +2001,49 @@ async fn a_damaged_derivative_is_an_integrity_failure_not_a_corrupt_blob() {
     assert!(matches!(
         fetch(&damaged).await,
         Err(FetchError::IntegrityFailed { .. })
+    ));
+}
+
+/// The hashes of a file's chunks come from beside the file, resume like any other bytes, and are
+/// believed only when they make the root the manifest signs. With them, a chunk another holder of
+/// the key sealed is refused before it is opened.
+#[tokio::test]
+async fn chunk_hashes_are_believed_only_under_the_signed_root() {
+    use capsule_core::crypto::encryption::{
+        ChunkHasher, PLAINTEXT_CHUNK, StreamDecryptor, encrypt_asset_vec_full,
+    };
+
+    let key = [0x24; 32];
+    let plaintext = bytes(PLAINTEXT_CHUNK * 2 + 5);
+    let size = plaintext.len() as u64;
+    let (meta, file) = encrypt_asset_vec_full(&key, 1, &plaintext);
+    let mut hasher = ChunkHasher::default();
+    hasher.update(&file);
+    let wire: Vec<u8> = hasher.finish().iter().flat_map(|leaf| leaf.0).collect();
+    let fetch = async |served: Vec<u8>| {
+        RangedFetcher::new(ConnectionClass::Adverse)
+            .fetch_chunk_hashes(
+                &ChunkedSource {
+                    window: 40,
+                    ..serving(&served)
+                },
+                &sha(&file),
+                size,
+                &meta.chunk_root,
+            )
+            .await
+    };
+
+    let hashes = fetch(wire.clone()).await.unwrap();
+    assert_eq!(hashes.count(), 3);
+    let mut opened = StreamDecryptor::new(&key, &meta.id(), Vec::new()).with_chunk_hashes(hashes);
+    opened.update(&file).unwrap();
+    assert_eq!(opened.finish().unwrap(), plaintext);
+
+    let mut forged = wire;
+    forged[33] ^= 1;
+    assert!(matches!(
+        fetch(forged).await,
+        Err(FetchError::ChunkHashesRefused { .. })
     ));
 }

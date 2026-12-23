@@ -1,6 +1,6 @@
 //! The parser's contract: a manifest decodes, everything else is a typed refusal, nothing panics.
 
-use capsule_core::crypto::hash::hash_bytes;
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, PROVENANCE_RECORD_VERSION,
@@ -22,9 +22,12 @@ fn core() -> ManifestCore {
         plaintext_size: 1024,
         chunk_size: 65_536,
         nonce_prefix: [0; 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: Some(hash_bytes(b"metadata")),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: uuid::Uuid::from_u128(7),
         created_by_device: uuid::Uuid::from_u128(8),
         client_version: "capsule-cli/0.1.0".to_owned(),

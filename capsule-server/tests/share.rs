@@ -16,6 +16,7 @@ use std::net::SocketAddr;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::encryption::StreamId;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::client_addr::ProxyTrust;
 use capsule_server::counter::{CounterKey, budgets};
@@ -284,7 +285,18 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
     for (material, passphrase, assets) in cases {
         let mut shared = Vec::new();
         for (asset_id, nonce_prefix, key, amk_version, wrapped_file_key) in assets {
-            let (_, ciphertext) = encrypt_asset_vec_with_prefix(&key, nonce_prefix, &plaintext);
+            let (_, ciphertext) = encrypt_asset_vec_with_prefix(
+                &key,
+                StreamId {
+                    key_epoch: if wrapped_file_key.is_some() {
+                        0
+                    } else {
+                        amk_version
+                    },
+                    nonce_prefix,
+                },
+                &plaintext,
+            );
             store(&fixture, &ciphertext).await;
             shared.push(SharedAsset {
                 asset_id,

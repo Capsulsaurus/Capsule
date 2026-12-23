@@ -1,4 +1,6 @@
 use capsule_core::cbor;
+use capsule_core::crypto::encryption::blob_commitment;
+use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 
@@ -320,12 +322,19 @@ fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
     let signed = ws.asset(&asset).unwrap().sidecar.clone();
     let amk = Amk::from_bytes(ws.album(&album).unwrap().amks[&1]);
     let verdict = |sidecar: &SidecarV1| {
-        let (blob, _) =
-            seal_metadata_blob(&amk, &asset, &sidecar.to_canonical_vec(), None).unwrap();
+        let (blob, _) = seal_metadata_blob(
+            &amk,
+            AmkVersion(1),
+            &asset,
+            &sidecar.to_canonical_vec(),
+            None,
+        )
+        .unwrap();
         // The second device writes the record, whoever signed the sidecar.
         let mut core = core.clone();
         core.created_by_device = ws.device_id();
         core.metadata_blob_hash = Some(blob_ciphertext_hash(&blob));
+        core.metadata_key_commitment = blob_commitment(&blob);
         let wire = Wire {
             manifest_cbor: cbor::to_canonical_vec(&signed_record(&ws, album, core)).unwrap(),
             metadata_blob: blob,
@@ -1692,4 +1701,65 @@ fn a_held_asset_adopts_with_the_history_unread() {
         held.chain.records()[2].record_hash(),
         pair.a.asset(&asset).unwrap().chain.head().unwrap()
     );
+}
+
+/// Bytes that are not the ones a receipt names are told apart from a damaged copy, whether the
+/// disagreement shows in the head's digest or in the stream. Without a receipt they are refused.
+#[test]
+fn bytes_that_disagree_with_a_receipt_are_an_address_disagreement() {
+    use capsule_core::crypto::keys::HybridSigningKey;
+    use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
+    use capsule_core::crypto::signed_kind::SignedKind;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (ws, album, asset, wire) = seeded(&lib, &src);
+    let expected = hash_bytes(&wire.ciphertext);
+    let mut other = wire.ciphertext.clone();
+    *other.last_mut().unwrap() ^= 1;
+    let mut lying = entry(album, &wire, None).head();
+    lying.original_ciphertext_hash = hash_bytes(&other);
+    let open = |head, bytes: &[u8]| {
+        ws.open_remote_original_from(head, bytes, Vec::new())
+            .unwrap()
+    };
+    let honest = entry(album, &wire, None).head();
+    assert!(matches!(open(lying, &other), RemoteOriginal::Refused(_)));
+    assert!(matches!(open(honest, &other), RemoteOriginal::Refused(_)));
+
+    let core = CustodyReceiptCore {
+        version: "custody-receipt/v1".into(),
+        owner_id: None,
+        crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+        protocol_version: "2026-05-31".into(),
+        server_id: "capsule.example".into(),
+        server_key_id: Hash32([0x11; 32]),
+        receipt_seq: 1,
+        prior_receipt_hash: None,
+        upload_id: "sess-1".into(),
+        asset_id: asset.to_string(),
+        blob_role: "original".into(),
+        ciphertext_hash: expected,
+        size: wire.ciphertext.len() as u64,
+        envelope_hash: None,
+        uploaded_by_user: Uuid::nil().to_string(),
+        uploaded_by_device: None,
+        received_at: "2026-01-01T00:00:00Z".into(),
+        unknown: Default::default(),
+    };
+    let server_sig = HybridSigningKey::from_seed64(&[0x42; 64])
+        .sign(SignedKind::CustodyReceipt, &core.signing_bytes());
+    let capture = ws.asset(&asset).map(|asset| asset.capture_utc);
+    crate::library::append_receipt(ws.root(), capture, &CustodyReceipt { core, server_sig })
+        .unwrap();
+    let disagreement = RemoteOriginal::AddressDisagreement {
+        asset_id: asset,
+        expected,
+    };
+    assert_eq!(open(lying, &other), disagreement);
+    assert_eq!(open(honest, &other), disagreement);
+    assert!(matches!(
+        open(honest, &wire.ciphertext),
+        RemoteOriginal::Opened { .. }
+    ));
 }

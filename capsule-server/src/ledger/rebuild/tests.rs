@@ -75,9 +75,12 @@ fn manifest(asset: &AssetId, metadata: &ContentAddress) -> Vec<u8> {
         plaintext_size: 1024,
         chunk_size: 65_536,
         nonce_prefix: [0; 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: Some(Hash32::from_hex(metadata.as_str()).expect("a digest")),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: SIGNER,
         created_by_device: DEVICE,
         client_version: "capsule-cli/0.1.0".to_owned(),
@@ -399,6 +402,7 @@ fn op_record(asset: &AssetId, prior: Hash32, action: Action) -> Vec<u8> {
     let mut core = record.manifest.core;
     core.action = action;
     core.metadata_blob_hash = None;
+    core.metadata_key_commitment = None;
     core.prior_provenance_hash = Some(prior);
     core.retention_until = (action == Action::Delete).then(|| retention().to_string());
     let device = device_key();

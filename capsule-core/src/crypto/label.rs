@@ -57,6 +57,12 @@ labels! {
         /// The AES key of an album-group assertion, salted with `album_id || nonce`.
         GroupAssertion = "group-assertion/v1",
 
+        // HKDF-SHA512, under a blob's content key and salted with the start of its header.
+        /// The AES key of one blob.
+        BlobAead = "blob-aead/v1",
+        /// The commitment to the content key that a blob's header carries.
+        BlobCommit = "blob-commit/v1",
+
         // HKDF-SHA512, under the account master key.
         /// The default album's id. An identifier and not a key.
         DefaultAlbumId = "default-album-id/v1",

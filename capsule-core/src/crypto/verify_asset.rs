@@ -19,11 +19,13 @@
 use uuid::Uuid;
 
 use crate::crypto::authority::AlbumAuthority;
-use crate::crypto::encryption::{blob_ciphertext_hash, open_blob};
+use crate::crypto::encryption::{
+    AddressCheck, BlobHeader, Unreadable, blob_ciphertext_hash, open_blob,
+};
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature};
 use crate::crypto::primitives::SuiteId;
-use crate::crypto::provenance::{AssetManifest, ManifestSchema};
+use crate::crypto::provenance::{AssetManifest, ManifestCore, ManifestSchema};
 use crate::crypto::signed_kind::SignedKind;
 
 /// Why a manifest was terminally rejected. Each maps to a damage scenario.
@@ -377,13 +379,25 @@ pub enum BindingReject {
     ///
     /// [invariant 25]: crate::validation::check_metadata_blob_envelope
     BlobHashMismatch,
-    /// The blob did not decrypt/authenticate under the derived blob key (tampered ciphertext,
-    /// wrong key, or a truncated wire).
-    Undecryptable,
+    /// The blob is the one the manifest names and does not open: a format this build does not
+    /// read, a header the manifest does not describe, another key, or a bad seal.
+    Unreadable(Unreadable),
     /// The blob decrypted, but its plaintext is not byte-identical to the locally-signed
     /// sidecar — the client would be persisting one sidecar while its manifest commits to a
     /// different one.
     SidecarMismatch,
+}
+
+impl BindingReject {
+    /// The state of the blob, when the refusal is about its bytes.
+    #[must_use]
+    pub const fn unreadable(self) -> Option<Unreadable> {
+        match self {
+            Self::BlobHashMismatch => Some(Unreadable::Corrupt),
+            Self::Unreadable(state) => Some(state),
+            Self::NoManifestCommitment | Self::SidecarMismatch => None,
+        }
+    }
 }
 
 /// The outcome of the metadata↔manifest round-trip binding check (client-side; SSoT:
@@ -412,15 +426,30 @@ impl MetadataBinding {
     }
 }
 
+/// Compare the header of the metadata blob `core` names with what it says of that blob. No key
+/// is needed.
+///
+/// # Errors
+///
+/// The state the blob is in when it does not begin with the header the manifest describes. Its
+/// content address is the caller's to check first.
+pub fn metadata_header_agrees(core: &ManifestCore, metadata_blob: &[u8]) -> Result<(), Unreadable> {
+    let described = core.described_metadata().ok_or(Unreadable::BadStructure)?;
+    BlobHeader::parse(metadata_blob)
+        .and_then(|header| header.agrees(&described))
+        .map_err(|error| Unreadable::of_header(error, AddressCheck::Matches))
+}
+
 /// Run the metadata↔manifest round-trip equivalence check for a metadata-bearing manifest
 /// (SSoT: [Metadata — Local and Server Metadata Equivalence], [Encryption — Local–server
-/// equivalence]). Two facts must hold, both funnelling a failure into a
+/// equivalence]). Three facts must hold, each funnelling a failure into a
 /// [quarantine](MetadataBinding::Quarantine):
 ///
 /// 1. **Content address** — the metadata blob's content hash equals the manifest's committed
 ///    `metadata_blob_hash` (the key-free half; the server enforces the same value at
 ///    [invariant 25](crate::validation::check_metadata_blob_envelope)).
-/// 2. **Round-trip** — decrypting the blob under `blob_key` yields canonical CBOR
+/// 2. **Header** — the blob's header is the one the manifest describes, compared without a key.
+/// 3. **Round-trip** — decrypting the blob under `blob_key` yields canonical CBOR
 ///    byte-identical to `signed_sidecar` (the sidecar the client persists locally).
 ///
 /// A client therefore never persists a sidecar that does not round-trip to the committed
@@ -443,9 +472,15 @@ pub fn verify_metadata_binding(
     if blob_ciphertext_hash(metadata_blob) != committed {
         return Quarantine(BindingReject::BlobHashMismatch);
     }
-    // (2) Round-trip: the blob decrypts to the byte-identical signed sidecar.
+    // (2) The header is the one the manifest describes.
+    if let Err(state) = metadata_header_agrees(&manifest.core, metadata_blob) {
+        return Quarantine(BindingReject::Unreadable(state));
+    }
+    // (3) Round-trip: the blob decrypts to the byte-identical signed sidecar.
     match open_blob(blob_key, metadata_blob) {
-        Err(_) => Quarantine(BindingReject::Undecryptable),
+        Err(error) => Quarantine(BindingReject::Unreadable(
+            Unreadable::of_blob(&error, AddressCheck::Matches).unwrap_or(Unreadable::SealedBad),
+        )),
         Ok(plaintext) if plaintext != signed_sidecar => Quarantine(BindingReject::SidecarMismatch),
         Ok(_) => MetadataBinding::Bound,
     }

@@ -57,7 +57,7 @@ S2. Retiring a primitive adds a new suite id and never edits an existing one. Ol
 
 S3. Every manifest signature covers `crypto_suite_id` and `protocol_version`. Changing either breaks the signature.
 
-S4 (planned #1357). A blob's suite id is authenticated as associated data, so it cannot be swapped where no manifest is at hand. Today a sealed sidecar carries its suite id unauthenticated, and a STREAM blob carries none.
+S4. A blob's suite id is authenticated as associated data, so it cannot be swapped where no manifest is at hand.
 
 :::
 
@@ -109,7 +109,7 @@ Every label and what it derives:
 
 ::source{file="capsule-core/src/crypto/label.rs" symbol="Label"}
 
-Two of the HKDF labels derive something that is not a key: `default-album-id/v1` an identifier, and `capsule-recovery-verify/v1` a tag that is compared locally. Both use an empty salt, since there is one per master key. A server's own derivations use HKDF-SHA256. Specified and not yet in code: `blob-aead/v1` and `blob-commit/v1` ([](/design/cryptography/encryption/#key-commitment)) and `recovery-anchor/v1` ([](/design/cryptography/keys/#identity-rotation)). The label prefix `owner-group/`, the MLS exporter prefix `capsule ogk` and the seal purpose `ogk` are reserved ([](/design/cryptography/keys/#owner-group-keys-ogks)).
+Two of the HKDF labels derive something that is not a key: `default-album-id/v1` an identifier, and `capsule-recovery-verify/v1` a tag that is compared locally. Both use an empty salt, since there is one per master key. A server's own derivations use HKDF-SHA256. Specified and not yet in code: `recovery-anchor/v1` ([](/design/cryptography/keys/#identity-rotation)). The label prefix `owner-group/`, the MLS exporter prefix `capsule ogk` and the seal purpose `ogk` are reserved ([](/design/cryptography/keys/#owner-group-keys-ogks)).
 
 ### Password-based KDF
 
@@ -182,7 +182,7 @@ A2 (planned #1510). The number of seals one key and scope may make is stated, an
 
 A3 (planned #1509). Only tests can choose a nonce. The entry points that take one are public today.
 
-A4 (planned #1357). Every blob carries an HKDF commitment to its key, and AES runs under a subkey of the content key ([](/design/cryptography/encryption/#key-commitment)).
+A4. Every blob carries an HKDF commitment to its key, and AES runs under a subkey of the content key ([](/design/cryptography/encryption/#key-commitment)).
 
 :::
 
@@ -328,4 +328,3 @@ Not tested: the compiled-in ML-DSA against published vectors.
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): authenticated suite id and key commitment.

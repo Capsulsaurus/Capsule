@@ -1,4 +1,4 @@
-use capsule_core::crypto::encryption::decrypt_asset_vec;
+use capsule_core::crypto::encryption::{StreamId, decrypt_asset_vec};
 use capsule_core::crypto::hash;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -120,7 +120,7 @@ fn upload_link_seal_stage_and_adopt() {
     )
     .unwrap();
     assert_eq!(
-        decrypt_asset_vec(&k, &manifest.core.nonce_prefix, &ciphertext).unwrap(),
+        decrypt_asset_vec(&k, &manifest.core.stream_id(), &ciphertext).unwrap(),
         plaintext,
     );
 
@@ -251,12 +251,14 @@ fn adopted_extension_admits_only_a_short_alphanumeric_suffix() {
 /// drop stays in the inbox; so is a drop whose descriptor misstates `plaintext_size`.
 #[test]
 fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
-    use aes_gcm::aead::KeyInit;
     use aes_gcm::aead::generic_array::GenericArray;
     use aes_gcm::aead::stream::EncryptorBE32;
+    use aes_gcm::aead::{KeyInit, Payload};
     use aes_gcm::{Aes256Gcm, Key};
-    use capsule_core::crypto::encryption::PLAINTEXT_CHUNK;
+    use capsule_core::crypto::encryption::{HEADER_LEN, PLAINTEXT_CHUNK};
+    use capsule_core::crypto::kdf::derive_key32;
     use capsule_core::crypto::keys::ESEED_LEN;
+    use capsule_core::crypto::label::Label;
     use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop_derand};
 
     let lib = TempDir::new().unwrap();
@@ -281,13 +283,17 @@ fn a_non_canonical_drop_is_refused_and_stays_in_the_inbox() {
     // A one-chunk plaintext, re-sealed as a full chunk followed by an empty last chunk.
     let plaintext = vec![0xAB; PLAINTEXT_CHUNK];
     let mut trailing = seal(&plaintext);
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&k));
+    let header = trailing.ciphertext[..HEADER_LEN].to_vec();
+    let aead_key = derive_key32(&k, &header[..24], Label::BlobAead);
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&aead_key));
+    let sealed = |msg| Payload { msg, aad: &header };
     let mut enc =
         EncryptorBE32::<Aes256Gcm>::from_aead(cipher, GenericArray::from_slice(&nonce_prefix));
-    let mut bytes = enc.encrypt_next(plaintext.as_slice()).unwrap();
-    bytes.extend(enc.encrypt_last(&[][..]).unwrap());
+    let mut bytes = header.clone();
+    bytes.extend(enc.encrypt_next(sealed(&plaintext)).unwrap());
+    bytes.extend(enc.encrypt_last(sealed(&[])).unwrap());
     assert_eq!(
-        decrypt_asset_vec(&k, &nonce_prefix, &bytes).unwrap(),
+        decrypt_asset_vec(&k, &StreamId::without_epoch(nonce_prefix), &bytes).unwrap(),
         plaintext,
         "STREAM decryption accepts the trailing empty chunk"
     );

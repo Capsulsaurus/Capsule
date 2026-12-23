@@ -16,7 +16,7 @@ A **blob** is an encrypted byte string that the server stores under the hash of 
 
 The server holds every blob and may alter, swap, truncate or replace them. A member may craft a blob that opens to one photo for one reader and to another for the next. A client may crash, retry or restore a backup halfway through a write, which is how nonces repeat. Limits of what is built:
 
-- **There is no header and no key commitment.** A file blob is bare STREAM output. A metadata blob is `suite(2) || nonce(12) || ciphertext || tag(16)`, with no associated data. Everything below marked [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357) is specified and not in the code, and it changes every content address.
+- **The server compares headers only for the original and the metadata blob.** It stores derivative manifests without reading them. Two blobs of one bundle that finalize at the same instant can also miss each other. Every reader makes the comparison for itself, so what is lost is the early refusal.
 - **Nothing opens what it just sealed** before the plaintext is released ([#1358](https://github.com/Capsulsaurus/Capsule/issues/1358)).
 - **Nonce reuse is prevented by drawing, and is detected only by the writer** that has the history. Two devices of one account do not see each other's draws.
 - **A length reveals a length.** Ciphertext is as long as the plaintext plus a constant per chunk.
@@ -34,15 +34,15 @@ sequenceDiagram
     participant S as Server
     participant R as Reader
     W->>W: draw nonce_prefix, derive file key from AMK, id and prefix
-    W->>W: build header and commitment (planned)
-    W->>W: seal chunk by chunk, hash header and ciphertext
+    W->>W: build header and commitment
+    W->>W: seal chunk by chunk, hash header, chunks and file
     W->>W: open every chunk again and compare (planned)
-    W->>W: sign the manifest over the content address
+    W->>W: sign the manifest over address, commitment and chunk root
     W->>S: blob and manifest
     S->>S: address, header against manifest, without a key
     R->>S: manifest, then blob
     R->>R: verify manifest, then address
-    R->>R: derive key, check commitment (planned), then open
+    R->>R: derive key, check commitment, then open
 ```
 
 :::rules[Scope]{complete}
@@ -51,7 +51,7 @@ G1. Every file and metadata blob is encrypted on the client before it crosses a 
 
 G2. The encryption module is the only caller of AES-256-GCM for user data. Key wraps, master-key seals and the backup ledger call it for keys ([](/design/core/crypto/envelopes/)).
 
-G3. Page alignment (:rule[design/principles#P11]) governs buffers and files written whole, not offsets inside a blob, so the planned header may put every chunk 56 bytes off a page.
+G3. Page alignment (:rule[design/principles#P11]) governs buffers and files written whole, not offsets inside a blob, so the header puts every chunk 56 bytes off a page.
 
 :::
 
@@ -72,7 +72,7 @@ offset len field          value
 24     32  commitment
 ```
 
-:::rules[Header]{complete planned="#1357"}
+:::rules[Header]{complete}
 
 H1. Every blob starts with this 56-byte header. It is a deterministic function of the key, kind, suite, epoch and nonce.
 
@@ -84,7 +84,7 @@ H4. A STREAM header with a non-zero nonce byte 7 to 11 is malformed.
 
 H5. `key_epoch` is the manifest's `amk_version` for a metadata blob and for a file with a derived key. It is `0` for every blob whose key does not come from an AMK. The server already sees `amk_version`, so this discloses nothing new.
 
-H6. No reader accepts both the headerless form and this one. The change lands before the format freeze ([](/design/foundations/version-registry/)).
+H6. No reader accepts a headerless blob.
 
 :::
 
@@ -99,7 +99,7 @@ commitment = HKDF-SHA512(ikm = K, salt = H24, info = "blob-commit/v1", L = 32)
 
 It is one-way in `K`, so the server may see it. Two keys with one commitment are a collision on 256 bits of HKDF output, about 2^128 work.
 
-:::rules[Commitment]{complete planned="#1357"}
+:::rules[Commitment]{complete}
 
 C1. `K` never keys AES. Only `aead_key` does.
 
@@ -111,7 +111,7 @@ C3. The signed manifest mirrors the commitment of every blob it names.
 
 ### Header as AAD
 
-:::rules[Associated data]{complete planned="#1357"}
+:::rules[Associated data]{complete}
 
 A1. The whole header is the associated data of every AEAD call: each STREAM chunk, and the single-shot seal.
 
@@ -123,7 +123,31 @@ A1. The whole header is the associated data of every AEAD call: each STREAM chun
 
 D1. A blob's address is SHA-256 over all of its bytes. The manifest's `ciphertext_hash` and `metadata_blob_hash`, and custody receipts over them, are addresses.
 
-D2 (planned #1357). "All of its bytes" includes the header. Blob length is 56 plus the ciphertext length, and sizes, quota and upload offsets count it.
+D2. "All of its bytes" includes the header. Blob length is 56 plus the ciphertext length, and sizes, quota and upload offsets count it.
+
+:::
+
+### Chunk Root
+
+A chunk's tag proves that some holder of the key sealed the chunk, and every member of an album holds the key. The whole blob's address proves which file it is, but only when the last byte has arrived. The chunk root closes the gap: the writer signs one hash over the hashes of all chunks, so a reader can trust each chunk as it comes.
+
+```text
+leaf_i     = SHA-256(0x00 || chunk_i as stored, its tag included)
+node       = SHA-256(0x01 || left || right)
+chunk_root = the Merkle Tree Hash over leaf_0, leaf_1, ... of RFC 9162, section 2.1.1
+```
+
+The header is in no leaf, because the manifest signs every field of it already. The number of chunks is not in the tree either: it follows from the signed `plaintext_size` and `chunk_size`, and a reader checks it. A 100 MB original has about 1,500 leaves, 48 KiB in all, so a reader fetches the whole list. The tree leaves a proof for one chunk possible later without a new format. Nobody has to keep the list: whoever holds the file computes it, and the server does so when asked.
+
+:::rules[Chunk root]{complete}
+
+L1. The manifest of an original and of a derivative signs the `chunk_root` of the file it names, computed as above.
+
+L2. The list of leaves is never trusted by itself. A reader accepts it only when its length is what the signed size and chunk size imply and it makes the signed root.
+
+L3. The server serves the leaves of a file at `/v1/blob/{hash}/chunk-hashes`, under the same access rules as the file. It derives them from the stored bytes and stores nothing. A blob that is not STREAM has none.
+
+L4. A reader given the leaves compares a chunk with its leaf before it decrypts it.
 
 :::
 
@@ -140,7 +164,7 @@ A blob that will not open is in exactly one state, decided by the first test tha
 | 5   | **Wrong key**            | The derived commitment differs                                                           | Do not decrypt. Get the AMK again from the authority or the escrow and retry once. A mismatch that survives is a key divergence: show it and run [](/design/mls-resilience/#group-re-keying-ceremony)                         |
 | 6   | **Sealed bad at source** | The commitment matches and a tag fails                                                   | Fetching again cannot help. Mark the asset unreadable, show it against its device, and report to the uploader, who re-seals with a `replace` if it has the plaintext. A derivative is regenerated with a `derivative-replace` |
 
-:::rules[Reading]{complete planned="#1357"}
+:::rules[Reading]{complete}
 
 R1. A blob that will not open is in exactly one of the six states, by the first failing test in order, and takes that state's action.
 
@@ -156,11 +180,11 @@ R5. The states and :rule[R4] are typed outcomes in the SDK, over FFI and in `--j
 
 ### Header and Manifest Agreement
 
-:::rules[Agreement]{complete planned="#1357"}
+:::rules[Agreement]{complete}
 
-N1. A manifest holder, and the server at finalize, compare each blob's header with its manifest without a key: the suite, the epoch as :rule[H5] says, the STREAM nonce prefix, and the mirrored commitment.
+N1. A manifest holder compares each blob's header with its manifest without a key: the suite, the epoch as :rule[H5] says, the STREAM nonce prefix, and the mirrored commitment. The server does so at finalize for the original and the metadata blob, whichever of blob and manifest lands second.
 
-N2. On disagreement the server refuses the bundle, and a client classifies state 3.
+N2. On disagreement the server refuses to finalize the later of the two, and a client classifies state 3.
 
 :::
 
@@ -188,7 +212,7 @@ S1. A file is sealed in plaintext chunks of 65,520 bytes, each with its own 16-b
 
 S2. The chunk nonce is `prefix(7) || counter(4, big-endian) || last(1)`, with the counter from zero and `last` set on the final chunk only. A plaintext with more chunks than the counter can number is refused.
 
-S3. Any chunk opens alone, given its index and whether it is last. Plaintext byte `B` is in chunk `i = B / 65520`, at blob offset `i × 65536` today and `56 + i × 65536` once the header exists ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)).
+S3. Any chunk opens alone, given its index and whether it is last. Plaintext byte `B` is in chunk `i = B / 65520`, at blob offset `56 + i × 65536`.
 
 :::
 
@@ -265,15 +289,14 @@ The plaintext of a metadata blob is the signed sidecar in canonical CBOR ([](/de
 ```text
 K = HKDF-SHA512(ikm = AMK_v{n}, salt = id || nonce, info = label, L = 32)
 
-today:    suite_id(2) || nonce(12) || AES-256-GCM(K, nonce, plaintext) || tag(16)
-planned:  header(56, kind = 0x02)  || AES-256-GCM(aead_key, nonce, plaintext, aad = header) || tag(16)
+blob = header(56, kind = 0x02) || AES-256-GCM(aead_key, nonce, plaintext, aad = header) || tag(16)
 ```
 
 :::rules[Single-shot blobs]{complete}
 
 M1. The nonce is 12 bytes drawn fresh for each seal. For a key derived from an AMK it is also part of the key's salt; a share record's key salts only its link id.
 
-M2 (planned #1357). The blob has the planned form above, and its suite equals the manifest's.
+M2. The blob has the form above, and its suite equals the manifest's.
 
 M3. `metadata_blob_hash` is under both manifest signatures on every `create`, `replace` and `metadata-update`, and on no other action.
 
@@ -312,7 +335,9 @@ Q4 (planned #1409). The server refuses at finalize a manifest that repeats an ea
 
 ## Validation
 
-- Fixed vectors from an independent AES-GCM: `capsule-core/src/crypto/encryption/stream/tests.rs::known_answer_vectors`.
+- Fixed vectors for whole blobs and chunk roots, made by an independent implementation (`capsule-core/tests/vectors/generate.py`): `known_answer_vectors` in `encryption/stream/tests.rs` and `encryption/blob/tests.rs`, and `encryption/chunks/tests.rs::roots_match_the_independent_vectors`.
+- Header: `encryption/header/tests.rs`, with `no_header_is_opened_under_two_keys` for the commitment. The six states: `encryption/reading/tests.rs`.
+- Agreement: `capsule-server/src/upload/header/tests.rs::the_blobs_a_manifest_describes_pass_and_any_other_header_is_refused`, and over HTTP in both orders `capsule-server/tests/upload.rs::a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order`. An address that disagrees with a receipt (:rule[R4]): `capsule-cli/src/restore/tests.rs::bytes_that_disagree_with_a_receipt_are_kept_and_reported`. Chunk hashes: `capsule-sdk/src/fetch/tests.rs::chunk_hashes_are_believed_only_under_the_signed_root`, and over HTTP `capsule-server/tests/blob.rs::a_files_chunk_hashes_make_its_signed_root_whole_or_in_part`.
 - STREAM refuses damage: the same file's `tamper_in_each_chunk_is_detected`, `truncation_is_detected`, `chunk_reorder_and_drop_are_detected`, `last_flag_toggle_is_detected` and `segment_swap_between_files_is_detected`.
 - Ranges: `ranged_read_matches_sequential` and `ciphertext_reader_windows_match_sequential`.
 - Metadata: `encryption/blob/tests.rs::tamper_and_wrong_key_rejected` and `unknown_suite_id_fails_closed_before_decrypt`; `keys/album/tests.rs::every_document_kind_derives_its_own_key`; `verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. Fuzzing: `capsule-core/fuzz/fuzz_targets/metadata_blob.rs`.
@@ -320,11 +345,10 @@ Q4 (planned #1409). The server refuses at finalize a manifest that repeats an ea
 - Wrapped keys: `encryption/keywrap/tests.rs::wrong_amk_or_file_id_rejects`.
 - Changed sources: `capsule-sdk/src/upload/tests.rs::a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_session`.
 
-Not tested, because unbuilt: the header, the commitment (a ciphertext that opens under two keys), the six states and header agreement.
+Not tested: a manifest and its blob that finalize at the same instant.
 
 ## Gaps
 
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header, commitment, associated data, reading states, agreement.
 - [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal, and refusal of every spent nonce.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): production fetches do not use ranged decryption.
 - [#1409](https://github.com/Capsulsaurus/Capsule/issues/1409): the server's repeated-prefix check.

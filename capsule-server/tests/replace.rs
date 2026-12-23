@@ -20,7 +20,7 @@ use capsule_server::index::{AssetIndex, AssetState};
 use capsule_server::store::{AssetId, BlobRole};
 use kynos::http::StatusCode;
 use support::{
-    Fixture, PROTOCOL_VERSION, checksum, create_request, payload, replace_request,
+    Fixture, PROTOCOL_VERSION, checksum, create_request, described, payload, replace_request,
     sign_provenance_body,
 };
 
@@ -70,8 +70,8 @@ fn replace_manifest(
 
 /// Publish the asset the ordinary way, and return `(original bytes, chain head hex)`.
 async fn publish(fixture: &Fixture, bearer: &str) -> (Vec<u8>, String) {
-    let original = payload(b'o', 8192);
-    let metadata = payload(b'm', 4096);
+    let original = described("original", 1, &payload(b'o', 8192));
+    let metadata = described("metadata", 1, &payload(b'm', 4096));
 
     for (bytes, role) in [(&original, "original"), (&metadata, "metadata")] {
         let body = create_request(&fixture.clock, bytes, role);
@@ -126,8 +126,8 @@ async fn a_replace_bundle_supersedes_the_original_and_reaches_the_feed() {
     // A device that has already seen the asset, so the replace is an update *to it*.
     let cursor = caught_up(&fixture, &bearer).await;
 
-    let original = payload(b'O', 8192);
-    let metadata = payload(b'M', 4096);
+    let original = described("original", 1, &payload(b'O', 8192));
+    let metadata = described("metadata", 1, &payload(b'M', 4096));
     assert_ne!(original, first_original);
 
     // Bytes first. Each of these commits its blob and applies nothing — the index still points
@@ -279,8 +279,8 @@ async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
     let bearer = fixture.bearer().await;
     let (_, head) = publish(&fixture, &bearer).await;
 
-    let original = payload(b'O', 8192);
-    let metadata = payload(b'M', 4096);
+    let original = described("original", 1, &payload(b'O', 8192));
+    let metadata = described("metadata", 1, &payload(b'M', 4096));
     let original_hex = checksum(&original);
 
     let (body, manifest) = replace_manifest(&fixture, &head, &original, &metadata);
@@ -333,8 +333,8 @@ async fn a_replace_that_does_not_chain_onto_the_head_is_refused() {
     let bearer = fixture.bearer().await;
     let (_, head) = publish(&fixture, &bearer).await;
 
-    let original = payload(b'O', 8192);
-    let metadata = payload(b'M', 4096);
+    let original = described("original", 1, &payload(b'O', 8192));
+    let metadata = described("metadata", 1, &payload(b'M', 4096));
     for (bytes, role) in [(&original, "original"), (&metadata, "metadata")] {
         let body = replace_request(&fixture.clock, bytes, role, &head, None);
         upload(&fixture, &body, bytes, &bearer).await;
@@ -349,7 +349,7 @@ async fn a_replace_that_does_not_chain_onto_the_head_is_refused() {
     );
     assert_eq!(
         held(&fixture, BlobRole::Original).await,
-        checksum(&payload(b'o', 8192)),
+        checksum(&described("original", 1, &payload(b'o', 8192))),
         "a refused replace leaves the asset exactly as it was"
     );
 

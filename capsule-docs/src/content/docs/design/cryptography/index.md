@@ -24,7 +24,6 @@ Read these before the design.
 - **The local library is not encrypted.** Originals are ordinary files on the user's disk. These pages protect data that leaves the device.
 - **Every enrolled device holds the account.** A device stores the master key, so a compromised device is a compromised account, and the past is readable ([](/design/cryptography/keys/#master-key-compromise)). Taking the root keys off the devices is proposed (:adr[0050]).
 - **Album membership is not MLS yet.** Every production album runs on an offline, owner-signed ledger. The MLS code is built and tested in the core, but no client creates or joins a group ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
-- **The sealed blob format is not final.** Blobs carry no header and no key commitment yet ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)), so today's stored bytes will not be readable by the first release.
 - **The server sees metadata.** It holds owner ids, blob sizes, timing, and signed manifests in plaintext, though no key and no photo.
 
 ## Goals
@@ -155,6 +154,5 @@ G5. A signed or stored structure is one canonical encoding. The canonical encode
 ## Gaps
 
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), [#1713](https://github.com/Capsulsaurus/Capsule/issues/1713): hybrid signatures everywhere, post-quantum client TLS.
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): blob header and key commitment.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): production albums on MLS.
 - [#1484](https://github.com/Capsulsaurus/Capsule/issues/1484): the shared hasher has no independent check.

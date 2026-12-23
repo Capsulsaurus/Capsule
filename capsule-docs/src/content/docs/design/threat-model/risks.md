@@ -136,15 +136,15 @@ R2 (planned #1358). The sealing pass passes :rule[T3] before signing, and a rele
 
 **Critical.** The ciphertext stride is used as the plaintext stride or the reverse, or the header offset is left out, in a reader, a ranged fetch or an upload. A symmetric fault round-trips on its own implementation and fails on every other.
 
-**Why the checks miss it.** Round trips inside one implementation accept any self-consistent geometry. Today's vectors have no header and cover whole-blob sealing only. **What would show it:** Tag failures on ranged reads of blobs whose whole-blob check passes.
+**Why the checks miss it.** Round trips inside one implementation accept any self-consistent geometry. The fixed vectors cover whole blobs and not ranges. **What would show it:** Tag failures on ranged reads of blobs whose whole-blob check passes.
 
 :::rules[Mitigation]{complete}
 
-R3 (planned #1357, #1388). :rule[T1] covers ranged offsets and boundary plaintexts, :rule[T4] proves stitched ranges equal sequential decryption, and one function in the core computes the geometry.
+R3 (planned #1388). :rule[T1] covers ranged offsets and boundary plaintexts, :rule[T4] proves stitched ranges equal sequential decryption, and one function in the core computes the geometry.
 
 :::
 
-**Status.** Partly: `capsule-core/src/crypto/encryption/stream/tests.rs::ranged_read_matches_sequential` holds; no header exists. **Owner:** [](/design/cryptography/encryption/#encryption-workflow).
+**Status.** Partly: `capsule-core/src/crypto/encryption/stream/tests.rs::ranged_read_matches_sequential` holds, and one set of functions in the core computes the offsets. **Owner:** [](/design/cryptography/encryption/#encryption-workflow).
 
 ### Nonce prefix reuse
 

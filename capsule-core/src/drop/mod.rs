@@ -19,7 +19,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::crypto::encryption::{
-    NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, open_blob, seal_blob_with_nonce,
+    NONCE_PREFIX_LEN, StreamId, encrypt_asset_vec_with_prefix, open_key_envelope,
+    seal_key_envelope_with_nonce,
 };
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{
@@ -108,6 +109,14 @@ pub struct DropDescriptor {
     pub kem_ct: Vec<u8>,
     /// Guest-supplied, unverified; advisory only.
     pub suggested_filename: Option<String>,
+}
+
+impl DropDescriptor {
+    /// Which sealing the drop's blob is. The guest chose the key, so it has no epoch.
+    #[must_use]
+    pub fn stream_id(&self) -> StreamId {
+        StreamId::without_epoch(self.nonce_prefix)
+    }
 }
 
 /// A sealed drop ready for upload: the descriptor plus the STREAM ciphertext.
@@ -293,7 +302,7 @@ pub trait DropAdopter {
 /// path compiled to `wasm32-unknown-unknown`.
 ///
 /// The `kem_ct` is a KEM-DEM: the X-Wing ciphertext (encapsulating a fresh shared secret
-/// `ss` to the Drop Key) followed by `seal_blob(ss, K)`. `K` was chosen by the guest and is
+/// `ss` to the Drop Key) followed by `seal_key_envelope(ss, K)`. `K` was chosen by the guest and is
 /// **carried** wrapped — it is never derived from an AMK — so a weak or reused `K`
 /// compromises at most its own drop (SSoT: [Web Upload] Failure Modes). The output length
 /// is fixed by the suite: [`DEK_CIPHERTEXT_LEN`] + the sealed-blob overhead.
@@ -344,13 +353,14 @@ pub fn seal_drop_derand(
     eseed: &[u8; ESEED_LEN],
     blob_nonce: &[u8; 12],
 ) -> Result<SealedDrop, DropError> {
-    // 1. STREAM-encrypt the asset under K with the given nonce prefix, hashing the ciphertext.
-    let (enc, ciphertext) = encrypt_asset_vec_with_prefix(k, *nonce_prefix, plaintext);
+    // 1. STREAM-encrypt the asset under K with the given nonce prefix, hashing the blob.
+    let id = StreamId::without_epoch(*nonce_prefix);
+    let (enc, ciphertext) = encrypt_asset_vec_with_prefix(k, id, plaintext);
 
     // 2. Encapsulate K to the Drop Key public half (KEM-DEM): X-Wing ciphertext ‖ seal(ss, K).
     let (kem_ct, ss) = encapsulate_to_public_derand(drop_pubkey, eseed)
         .map_err(|_| DropError::Crypto("drop key encapsulation failed"))?;
-    let wrapped_k = seal_blob_with_nonce(&ss, *blob_nonce, k);
+    let wrapped_k = seal_key_envelope_with_nonce(&ss, *blob_nonce, k);
     let mut kem_ct_dem = Vec::with_capacity(kem_ct.len() + wrapped_k.len());
     kem_ct_dem.extend_from_slice(&kem_ct);
     kem_ct_dem.extend_from_slice(&wrapped_k);
@@ -386,8 +396,8 @@ pub fn open_drop_key(drop_key: &DekKeypair, kem_ct: &[u8]) -> Result<[u8; 32], D
     let ss = drop_key
         .decapsulate(ct)
         .map_err(|_| DropError::Crypto("drop key decapsulation failed"))?;
-    let k =
-        open_blob(&ss, wrapped_k).map_err(|_| DropError::Crypto("wrapped drop key open failed"))?;
+    let k = open_key_envelope(&ss, wrapped_k)
+        .map_err(|_| DropError::Crypto("wrapped drop key open failed"))?;
     k.as_slice()
         .try_into()
         .map_err(|_| DropError::Crypto("recovered key wrong length"))

@@ -66,6 +66,7 @@ pub mod body;
 pub mod chunk;
 pub mod envelope;
 pub mod finalize;
+mod header;
 pub mod policy;
 pub mod reservation;
 pub mod scrub;

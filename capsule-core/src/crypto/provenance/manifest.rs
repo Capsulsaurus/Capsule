@@ -19,6 +19,7 @@ use super::action::{Action, DerivativeRole};
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
+use crate::crypto::encryption::{BlobKind, DescribedBlob, NO_EPOCH, StreamId};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
@@ -164,6 +165,12 @@ pub struct ManifestCore {
     pub chunk_size: u32,
     /// STREAM nonce prefix (random per file).
     pub nonce_prefix: [u8; 7],
+    /// The commitment to the file key in the header of the original's blob.
+    pub key_commitment: Hash32,
+    /// The root over the original's ciphertext chunks
+    /// ([`ChunkRoot`](crate::crypto::encryption::ChunkRoot)). [`Self::plaintext_size`] fixes how
+    /// many there are.
+    pub chunk_root: Hash32,
     /// How the file key is obtained: `derived` (default; wire-absent) or `wrapped` (an
     /// adopted web-upload drop). Closed enum — see [`KeyMode`] for the wire-presence rule.
     #[serde(default, skip_serializing_if = "KeyMode::is_derived")]
@@ -176,6 +183,10 @@ pub struct ManifestCore {
     /// `delete | derivative-* | trash-restore`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata_blob_hash: Option<Hash32>,
+    /// The commitment to the metadata blob's key in its header. Present and absent with
+    /// [`Self::metadata_blob_hash`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata_key_commitment: Option<Hash32>,
     /// The account whose device signed **this record**.
     ///
     /// Per-record, not per-asset: a `delete` written by a second device — or by a member of a
@@ -250,9 +261,12 @@ impl<'de> Deserialize<'de> for ManifestCore {
             plaintext_size: m.take("plaintext_size")?,
             chunk_size: m.take("chunk_size")?,
             nonce_prefix: m.take("nonce_prefix")?,
+            key_commitment: m.take("key_commitment")?,
+            chunk_root: m.take("chunk_root")?,
             key_mode: m.take_opt("key_mode")?.unwrap_or_default(),
             wrapped_file_key: m.take_opt("wrapped_file_key")?,
             metadata_blob_hash: m.take_opt("metadata_blob_hash")?,
+            metadata_key_commitment: m.take_opt("metadata_key_commitment")?,
             created_by_user: m.take("created_by_user")?,
             created_by_device: m.take("created_by_device")?,
             client_version: m.take("client_version")?,
@@ -294,6 +308,44 @@ impl ManifestCore {
                     == (prior.ciphertext_hash, prior.nonce_prefix, prior.amk_version))
     }
 
+    /// Which sealing of the original the manifest names. A wrapped key comes from no album key,
+    /// whatever epoch unwraps it.
+    pub fn stream_id(&self) -> StreamId {
+        StreamId {
+            key_epoch: match self.key_mode {
+                KeyMode::Derived => self.amk_version.0,
+                KeyMode::Wrapped => NO_EPOCH,
+            },
+            nonce_prefix: self.nonce_prefix,
+        }
+    }
+
+    /// What the header of the original's blob must hold.
+    pub fn described_original(&self) -> DescribedBlob {
+        let StreamId {
+            key_epoch,
+            nonce_prefix,
+        } = self.stream_id();
+        DescribedBlob {
+            kind: BlobKind::Stream,
+            suite: self.crypto_suite_id,
+            key_epoch,
+            nonce_prefix: Some(nonce_prefix),
+            commitment: self.key_commitment,
+        }
+    }
+
+    /// What the header of the metadata blob must hold, for an action that binds one.
+    pub fn described_metadata(&self) -> Option<DescribedBlob> {
+        Some(DescribedBlob {
+            kind: BlobKind::SingleShot,
+            suite: self.crypto_suite_id,
+            key_epoch: self.amk_version.0,
+            nonce_prefix: None,
+            commitment: self.metadata_key_commitment?,
+        })
+    }
+
     /// The canonical bytes both signatures cover.
     pub fn signing_bytes(&self) -> Vec<u8> {
         cbor::to_canonical_vec(self).expect("manifest core serializes")
@@ -329,7 +381,8 @@ impl AssetManifest {
     /// - `wrapped_file_key` is present **iff** `key_mode = wrapped`, which a `replace` never is:
     ///   its bytes are the client's own, under a derived key;
     /// - `metadata_blob_hash` is present **iff** the action binds a metadata blob
-    ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`).
+    ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`), and
+    ///   `metadata_key_commitment` with it.
     ///
     /// The first two are mirrored by the server envelope; the wrapped-key rule is the
     /// signature-visible presence rule for an adopted web-upload drop, enforced here at
@@ -348,7 +401,9 @@ impl AssetManifest {
         let retention_rule = core.retention_until.is_none() || core.action == Action::Delete;
         let wrapped_rule = core.wrapped_file_key.is_some() == (core.key_mode == KeyMode::Wrapped)
             && !(core.action == Action::Replace && core.key_mode == KeyMode::Wrapped);
-        let blob_hash_rule = core.metadata_blob_hash.is_some() == core.action.binds_metadata_blob();
+        let binds = core.action.binds_metadata_blob();
+        let blob_hash_rule = core.metadata_blob_hash.is_some() == binds
+            && core.metadata_key_commitment.is_some() == binds;
         prior_rule && retention_rule && wrapped_rule && blob_hash_rule
     }
 }
@@ -413,9 +468,14 @@ pub struct DerivativeCore {
     /// because no real `derivative-manifest/v1` has ever been written to any store: derivatives
     /// were unconditionally `DeferredNoCodec` until the decoder landed, and `crate::ml`
     /// constructs no derivative manifest. There is nothing to stay compatible with, so the
-    /// schema string does not move.
     pub nonce_prefix: [u8; 7],
-    /// Device that generated the derivative.
+    /// Plaintext bytes of the derivative, which fix how many chunks its blob has.
+    pub plaintext_size: u64,
+    /// The commitment to the file key in the blob's header.
+    pub key_commitment: Hash32,
+    /// The root over the blob's ciphertext chunks.
+    pub chunk_root: Hash32,
+    /// Device that generated    /// Device that generated the derivative.
     pub generated_by_device: Uuid,
     /// Generating client version.
     pub generated_by_client: String,
@@ -449,6 +509,9 @@ impl<'de> Deserialize<'de> for DerivativeCore {
             format: m.take("format")?,
             ciphertext_hash: m.take("ciphertext_hash")?,
             nonce_prefix: m.take("nonce_prefix")?,
+            plaintext_size: m.take("plaintext_size")?,
+            key_commitment: m.take("key_commitment")?,
+            chunk_root: m.take("chunk_root")?,
             generated_by_device: m.take("generated_by_device")?,
             generated_by_client: m.take("generated_by_client")?,
             model_id: m.take_opt("model_id")?,
@@ -472,6 +535,30 @@ pub struct DerivativeManifest {
 }
 
 impl DerivativeCore {
+    /// Which sealing of the derivative the manifest names.
+    pub fn stream_id(&self) -> StreamId {
+        StreamId {
+            key_epoch: self.amk_version.map_or(NO_EPOCH, |epoch| epoch.0),
+            nonce_prefix: self.nonce_prefix,
+        }
+    }
+
+    /// What the header of the derivative's blob must hold. Not for the `original` role, whose blob
+    /// the asset manifest describes ([`ManifestCore::described_original`]).
+    pub fn described_blob(&self) -> DescribedBlob {
+        let StreamId {
+            key_epoch,
+            nonce_prefix,
+        } = self.stream_id();
+        DescribedBlob {
+            kind: BlobKind::Stream,
+            suite: self.crypto_suite_id,
+            key_epoch,
+            nonce_prefix: Some(nonce_prefix),
+            commitment: self.key_commitment,
+        }
+    }
+
     /// The canonical bytes both signatures cover.
     pub fn signing_bytes(&self) -> Vec<u8> {
         cbor::to_canonical_vec(self).expect("derivative core serializes")

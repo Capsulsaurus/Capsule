@@ -40,8 +40,8 @@ export class ShareScope {
      * Derive the covered asset's per-file key and STREAM-decrypt `ciphertext` to plaintext.
      *
      * - `file_id` — the asset/file UUID (the served `asset_id`).
-     * - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters. For an
-     *   asset-scoped grant the file key is carried directly and both are unused; for an
+     * - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters, which its
+     *   file's header repeats. For an asset-scoped grant the file key is carried directly; for an
      *   album-scoped grant the key is derived from the epoch AMK with the nonce prefix folded in.
      * - `ciphertext` — the octets from `/s/{opaque-id}/blob/{hash}`.
      * - `wrapped_file_key_hex` — lowercase hex of the asset's AMK-sealed `wrapped_file_key`,
@@ -50,8 +50,8 @@ export class ShareScope {
      *   trailing optional argument, so an existing three-plus-ciphertext call is unchanged.
      *
      * Throws: `scope_unavailable` (the scope does not cover this asset/epoch), `tampered` (the
-     * AEAD tag failed — tamper/truncation/wrong key — or the wrapped key did not open), or
-     * `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
+     * header or an AEAD tag does not fit — tamper/truncation/wrong key — or the wrapped key did
+     * not open), `unsupported` (a file of a newer format than this viewer reads), or `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
      */
     decryptBlob(file_id: string, amk_version: number, nonce_prefix_hex: string, ciphertext: Uint8Array | number[], wrapped_file_key_hex?: string | null): Uint8Array;
     /**

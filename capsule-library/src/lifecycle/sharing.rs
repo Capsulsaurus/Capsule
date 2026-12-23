@@ -75,8 +75,8 @@ impl Workspace {
     /// opened scope, read off the asset's **head** manifest and signed sidecar.
     ///
     /// - **Asset scope** covers that one asset. The scope material carries its file key
-    ///   directly, so the record says `amk_version = 0`, `derived`, and no wrapped key, as
-    ///   [`SharedAsset`] documents for an asset-scoped grant: the wrapped key would be a field the
+    ///   directly, so the record says `derived` and no wrapped key, and names the epoch the file's
+    ///   header does, as [`SharedAsset`] documents for an asset-scoped grant: the wrapped key would be a field the
     ///   viewer never reads.
     /// - **Album scope** covers every asset in the album that is not in trash, in asset-id order
     ///   so the same album publishes the same record. Each keeps its manifest's epoch, key mode
@@ -110,7 +110,7 @@ impl Workspace {
                 .manifest
                 .core;
             let (amk_version, key_mode, wrapped_file_key) = match grant {
-                Grant::FileKey => (0, KeyMode::Derived, None),
+                Grant::FileKey => (head.stream_id().key_epoch, KeyMode::Derived, None),
                 Grant::Amks => (
                     head.amk_version.0,
                     head.key_mode,

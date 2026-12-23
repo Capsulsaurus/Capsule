@@ -15,7 +15,7 @@ use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
-use capsule_core::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyingKey};
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
@@ -376,7 +376,7 @@ impl Workspace {
         for album_id in albums {
             let sealed = self.album_doc(&album_id).and_then(|doc| {
                 let (epoch, amk) = current_amk(album_id, amks)?;
-                Ok((epoch, doc.seal(&amk)?))
+                Ok((epoch, doc.seal(&amk, AmkVersion(epoch))?))
             });
             match sealed {
                 Ok((epoch, sealed)) => docs.push(BackupDoc {
@@ -410,7 +410,11 @@ impl Workspace {
                 }
                 let doc = self.stack_doc(stack_id)?;
                 let (epoch, amk) = current_amk(doc.album_id, amks)?;
-                Ok(Some((doc.album_id, epoch, doc.seal(&amk)?)))
+                Ok(Some((
+                    doc.album_id,
+                    epoch,
+                    doc.seal(&amk, AmkVersion(epoch))?,
+                )))
             });
             match sealed {
                 Ok(None) => {}

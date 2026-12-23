@@ -173,7 +173,7 @@ export interface ShareAssetCryptoParams {
  * asset's per-file key from the opened {@link ShareScope} and STREAM-decrypts the `ciphertext`
  * (the bytes from `/s/{opaque-id}/blob/{hash}`), authenticated by the AEAD tag. A `wrapped`
  * asset's key is unwrapped from its `wrappedFileKeyHex` rather than re-derived. Throws a stable
- * machine code (`scope_unavailable`, `tampered`, `malformed`) mapped by {@link shareOpenCode};
+ * machine code (`scope_unavailable`, `tampered`, `unsupported`, `malformed`) mapped by {@link shareOpenCode};
  * `malformed` too when `keyMode` and `wrappedFileKeyHex` disagree, since a manifest carries the
  * wrapped key iff its mode is `wrapped`.
  */
@@ -207,7 +207,8 @@ export type ShareOpenCode =
     | 'passphrase_required'
     | 'wrong_secret'
     | 'scope_unavailable'
-    | 'tampered';
+    | 'tampered'
+    | 'unsupported';
 
 /** Extract the stable code from a thrown wasm error (its `Error.message`). */
 export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
@@ -218,6 +219,7 @@ export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
         case 'wrong_secret':
         case 'scope_unavailable':
         case 'tampered':
+        case 'unsupported':
             return message;
         default:
             return 'unknown';

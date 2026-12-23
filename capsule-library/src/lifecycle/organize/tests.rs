@@ -487,7 +487,7 @@ fn a_remote_stack_record_another_account_signed_is_refused() {
             },
         );
         doc.sign(author, signer).unwrap();
-        doc.seal(&amk).unwrap()
+        doc.seal(&amk, AmkVersion(1)).unwrap()
     };
 
     let foreign = forge(album, &HybridSigningKey::generate());

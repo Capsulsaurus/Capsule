@@ -66,9 +66,14 @@ impl Fix {
         let amk = Amk::from_bytes(self.amk);
         let file_id = Uuid::from_u128(asset_id);
         // First write: draw the nonce and derive the folded file key together.
-        let (enc, ct, _file_key) =
-            crate::crypto::encryption::encrypt_asset_rekey(&amk, &file_id, plaintext, None)
-                .unwrap();
+        let (enc, ct, _file_key) = crate::crypto::encryption::encrypt_asset_rekey(
+            &amk,
+            AmkVersion(1),
+            &file_id,
+            plaintext,
+            None,
+        )
+        .unwrap();
 
         let core = MCore {
             version: ASSET_MANIFEST_VERSION.into(),
@@ -81,9 +86,12 @@ impl Fix {
             plaintext_size: enc.plaintext_size,
             chunk_size: enc.chunk_size,
             nonce_prefix: enc.nonce_prefix,
+            key_commitment: enc.key_commitment,
+            chunk_root: enc.chunk_root,
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             metadata_blob_hash: None,
+            metadata_key_commitment: None,
             created_by_user: Uuid::from_u128(0x05E2),
             created_by_device: Uuid::from_u128(0xD1),
             client_version: "t".into(),
@@ -102,6 +110,7 @@ impl Fix {
             ciphertext: Arc::new(ct),
             metadata_blob: crate::crypto::encryption::seal_metadata_blob(
                 &amk,
+                AmkVersion(1),
                 &file_id,
                 b"{sidecar}",
                 None,
@@ -123,10 +132,12 @@ impl Fix {
         let mut core = asset.provenance[0].manifest.core.clone();
         let (enc, ct) = crate::crypto::encryption::encrypt_asset_vec_with_prefix(
             &guest_key,
-            core.nonce_prefix,
+            StreamId::without_epoch(core.nonce_prefix),
             plaintext,
         );
         core.ciphertext_hash = enc.ciphertext_hash;
+        core.key_commitment = enc.key_commitment;
+        core.chunk_root = enc.chunk_root;
         core.key_mode = KeyMode::Wrapped;
         core.wrapped_file_key = Some(crate::crypto::provenance::WrappedFileKey(
             crate::crypto::encryption::seal_file_key(&amk, &core.file_id, &guest_key),
@@ -143,10 +154,15 @@ impl Fix {
         let amk = Amk::from_bytes(self.amk);
         let mut asset = self.asset(asset_id, plaintext);
         let file_id = Uuid::from_u128(asset_id);
-        let create_blob =
-            crate::crypto::encryption::seal_metadata_blob(&amk, &file_id, b"{create}", None)
-                .unwrap()
-                .0;
+        let create_blob = crate::crypto::encryption::seal_metadata_blob(
+            &amk,
+            AmkVersion(1),
+            &file_id,
+            b"{create}",
+            None,
+        )
+        .unwrap()
+        .0;
         let mut core = asset.provenance[0].manifest.core.clone();
         core.metadata_blob_hash = Some(blob_ciphertext_hash(&create_blob));
         asset.provenance[0] =
@@ -256,6 +272,7 @@ fn label_records_ride_the_artifact_and_open_under_the_escrowed_amk() {
     let mut input = f.input(vec![f.asset(1, b"hello")]);
     let sealed = crate::crypto::encryption::seal_metadata_blob(
         &Amk::from_bytes(f.amk),
+        AmkVersion(1),
         &album,
         b"{album doc}",
         None,

@@ -153,7 +153,7 @@ fn a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces() {
     assert_eq!(
         decrypt_asset_vec(
             &file_key,
-            &after.nonce_prefix,
+            &after.stream_id(),
             &bundle.original.to_vec().unwrap()
         )
         .unwrap(),

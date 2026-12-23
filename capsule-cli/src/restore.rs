@@ -35,6 +35,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use capsule_core::content_type::extension_for;
+use capsule_core::crypto::encryption::Unreadable;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_library::lifecycle::{
@@ -117,8 +118,11 @@ pub enum AssetRestoreStatus {
 pub struct AssetRestoreFailure {
     /// A stable name for where the asset stopped: `no_original`, `awaiting_original`,
     /// `malformed_feed`, `fetch`, `keys_unavailable`, `quarantined`, `undecryptable`,
-    /// `digest_mismatch`, `workspace` or `write`.
+    /// `address_disagreement`, `digest_mismatch`, `workspace` or `write`.
     pub kind: &'static str,
+    /// What the blob that did not open is, when that is what stopped the asset: `corrupt`,
+    /// `unsupported`, `bad_structure`, `key_not_held`, `wrong_key` or `sealed_bad`.
+    pub state: Option<Unreadable>,
     /// The server's stable `error.*` code, when it supplied one.
     pub code: Option<String>,
     /// The English detail.
@@ -129,6 +133,7 @@ impl AssetRestoreFailure {
     fn new(kind: &'static str, message: impl Into<String>) -> Self {
         Self {
             kind,
+            state: None,
             code: None,
             message: message.into(),
         }
@@ -137,9 +142,27 @@ impl AssetRestoreFailure {
     fn fetch(what: &str, error: &FetchError) -> Self {
         Self {
             kind: "fetch",
+            state: matches!(error, FetchError::IntegrityFailed { .. })
+                .then_some(Unreadable::Corrupt),
             code: error.error_code().map(str::to_owned),
             message: format!("fetching the {what} failed: {error}"),
         }
+    }
+
+    fn unreadable(mut self, state: Option<Unreadable>) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// The server signed a receipt for an address and serves other bytes under it.
+    fn address_disagreement(expected: &Hash32) -> Self {
+        Self::new(
+            "address_disagreement",
+            format!(
+                "the bytes served for {} are not the ones its custody receipt names; they were kept",
+                expected.to_hex()
+            ),
+        )
     }
 }
 
@@ -435,7 +458,12 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
 
         let metadata = self.fetch_metadata(entry).await?;
         let (part, ciphertext_hash) = self
-            .fetch_original(&original.ciphertext_hash, original.size, outcome)
+            .fetch_original(
+                head.asset,
+                &original.ciphertext_hash,
+                original.size,
+                outcome,
+            )
             .await?;
 
         // A restore verifies the head the feed serves against the chain position it names: this
@@ -525,6 +553,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
     /// it was verified against. Holds one `Range` window of the original at a time.
     async fn fetch_original(
         &self,
+        asset: Uuid,
         hash: &str,
         size: u64,
         outcome: &mut AssetRestoreOutcome,
@@ -572,6 +601,10 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             Err(error) => {
                 // Bytes that do not hash to their address are no prefix to resume from.
                 if matches!(error, FetchError::IntegrityFailed { .. }) {
+                    if self.workspace.holds_receipt_for(&asset, &address) {
+                        keep_disagreeing(&part);
+                        return Err(AssetRestoreFailure::address_disagreement(&address));
+                    }
                     remove_part(&part);
                 }
                 if let FetchError::Sink(io) = &error {
@@ -590,10 +623,14 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
 fn not_opened<W>(verdict: RemoteOriginal<W>) -> AssetRestoreFailure {
     match verdict {
         RemoteOriginal::Refused(verdict) => refusal(&verdict),
-        RemoteOriginal::Undecryptable { .. } => AssetRestoreFailure::new(
+        RemoteOriginal::Undecryptable { state, .. } => AssetRestoreFailure::new(
             "undecryptable",
-            "the original did not open under this library's album keys",
-        ),
+            format!("the original did not open: {state}"),
+        )
+        .unreadable(Some(state)),
+        RemoteOriginal::AddressDisagreement { expected, .. } => {
+            AssetRestoreFailure::address_disagreement(&expected)
+        }
         RemoteOriginal::DigestMismatch { .. } => AssetRestoreFailure::new(
             "digest_mismatch",
             "the decrypted original does not match the digest its signed metadata records",
@@ -632,7 +669,11 @@ fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
         SyncApplyOutcome::Quarantined(reason) => AssetRestoreFailure::new(
             "quarantined",
             format!("the asset did not verify: {reason:?}"),
-        ),
+        )
+        .unreadable(match reason {
+            QuarantineReason::Binding(binding) => binding.unreadable(),
+            _ => None,
+        }),
         SyncApplyOutcome::Applied(_) => {
             AssetRestoreFailure::new("quarantined", "the asset applied but was not opened")
         }
@@ -665,6 +706,14 @@ fn commit_staged(
         let _ = dir.sync_all();
     }
     Ok(())
+}
+
+/// Set bytes aside that disagree with a receipt: they are evidence, and never resumed from.
+fn keep_disagreeing(part: &Path) {
+    let kept = part.with_extension("disagrees");
+    if let Err(error) = std::fs::rename(part, &kept) {
+        tracing::error!(part = %part.display(), %error, "restore: the disagreeing bytes stay in their part file");
+    }
 }
 
 fn remove_part(part: &Path) {

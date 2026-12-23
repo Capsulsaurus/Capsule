@@ -68,8 +68,8 @@ fn share_link_asset_scope_grants_decryption() {
     );
     assert_eq!(recovered, expected, "recipient recovers the true file key");
     // ... and it actually decrypts the asset ciphertext back to plaintext.
-    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&expected, head.nonce_prefix, plaintext);
-    let back = decrypt_asset_vec(&recovered, &head.nonce_prefix, &ciphertext).unwrap();
+    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&expected, head.stream_id(), plaintext);
+    let back = decrypt_asset_vec(&recovered, &head.stream_id(), &ciphertext).unwrap();
     assert_eq!(back, plaintext);
 }
 
@@ -185,7 +185,7 @@ fn share_link_asset_scope_grants_an_adopted_drop() {
     let head = head_core(&ws, &asset_id);
     let key = material.file_key_for_manifest(&head).unwrap();
     assert_eq!(
-        decrypt_asset_vec(&key, &head.nonce_prefix, &ciphertext).unwrap(),
+        decrypt_asset_vec(&key, &head.stream_id(), &ciphertext).unwrap(),
         plaintext
     );
 }
@@ -213,13 +213,13 @@ fn share_link_album_scope_grants_an_adopted_drop() {
     let head = head_core(&ws, &asset_id);
     let key = material.file_key_for_manifest(&head).unwrap();
     assert_eq!(
-        decrypt_asset_vec(&key, &head.nonce_prefix, &ciphertext).unwrap(),
+        decrypt_asset_vec(&key, &head.stream_id(), &ciphertext).unwrap(),
         plaintext
     );
     let derived = material
         .file_key_for(&asset_id, head.amk_version.0, &head.nonce_prefix)
         .unwrap();
-    assert!(decrypt_asset_vec(&derived, &head.nonce_prefix, &ciphertext).is_err());
+    assert!(decrypt_asset_vec(&derived, &head.stream_id(), &ciphertext).is_err());
 
     // #598: the field-wise recovery the browser viewer uses agrees with the manifest path.
     let by_fields = material
@@ -448,7 +448,7 @@ fn open_as_viewer(
                     asset.wrapped_file_key.as_ref(),
                 )
                 .unwrap();
-            let plaintext = decrypt_asset_vec(&key, &asset.nonce_prefix, &served).unwrap();
+            let plaintext = decrypt_asset_vec(&key, &asset.stream_id(), &served).unwrap();
             assert_eq!(plaintext.len() as u64, asset.size);
             (asset.asset_id, plaintext)
         })
@@ -526,8 +526,8 @@ fn a_published_album_link_opens_every_covered_asset() {
 }
 
 /// #622: an asset link behind a passphrase carries its scope only in the wrapped secret, and
-/// its record is the asset-scoped shape: epoch `0`, `derived`, no wrapped key — also for an
-/// adopted drop, whose file key the scope carries directly.
+/// its record is the asset-scoped shape: `derived`, no wrapped key, and the epoch the file's
+/// header names, which for an adopted drop is `0`.
 #[test]
 fn a_published_asset_link_opens_behind_its_passphrase() {
     let lib = TempDir::new().unwrap();

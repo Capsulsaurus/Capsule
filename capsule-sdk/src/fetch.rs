@@ -31,10 +31,13 @@
 //!   ([Encryption]). [`open_representation`] decrypts a fetched thumbnail or preview with
 //!   the material its signed `DerivativeManifest` records — the epoch, the source asset
 //!   id and the nonce prefix — after running the closed still-format check a receiver
-//!   owes a manifest it did not author. An AEAD failure is a corrupt blob: it is
+//!   owes a manifest it did not author. A blob that does not open is
 //!   discarded and the open degrades so the caller regenerates from the original. A
 //!   tier whose manifest carries the `format = "original"` sentinel is satisfied by the
 //!   original and is never fetched.
+//! - **Chunk hashes.** [`RangedFetcher::fetch_chunk_hashes`] fetches the hashes of a file's
+//!   ciphertext chunks and proves them against the root its manifest signs, so a photo that is
+//!   only shown can be opened chunk by chunk as it arrives.
 //! - **Admitting derivative manifests.** [`verify_derivative_manifests`] decodes the exact
 //!   bytes a feed entry carries and runs each through core's `verify_derivative` chokepoint,
 //!   walking each `(asset, role)` chain from its start. Only what it accepts goes into
@@ -52,7 +55,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::cbor;
 use capsule_core::crypto::authority::AlbumAuthority;
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, StreamDecryptor};
+use capsule_core::crypto::encryption::{
+    AddressCheck, ChunkHashes, StreamDecryptor, StreamError, StreamId, Unreadable,
+};
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
@@ -550,11 +555,18 @@ pub enum FetchError {
     /// after the rename is logged, not returned here.
     #[error("writing the fetched blob failed: {0}")]
     Sink(#[source] std::io::Error),
-    /// A derivative's ciphertext hashed correctly but failed AEAD authentication under the
-    /// key its manifest selects — a corrupt blob, discarded.
-    #[error("derivative {hash} failed authentication; discarded")]
-    Corrupt {
+    /// A derivative's ciphertext is the blob its manifest names, and it does not open. Discarded.
+    #[error("derivative {hash} does not open: {state}")]
+    Unreadable {
         /// The content address that would not open.
+        hash: String,
+        /// Why, which decides what can be done about it.
+        state: Unreadable,
+    },
+    /// The list of chunk hashes a server sent does not make the root the manifest signs.
+    #[error("the chunk hashes sent for {hash} are not the signed file's")]
+    ChunkHashesRefused {
+        /// The content address of the file.
         hash: String,
     },
 }
@@ -883,8 +895,84 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         window: Option<u64>,
         resume: Resume,
         sink: &mut W,
-        mut checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
+        checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
     ) -> Result<Vec<TransferSignal>, FetchError> {
+        let (signals, address) = self
+            .pull(source, hash, expected_len, window, resume, sink, checkpoint)
+            .await?;
+        // The server can only attest to ciphertext; the client verifies the content
+        // address itself before trusting the bytes.
+        if address.to_hex() != hash {
+            tracing::warn!(hash, "ciphertext content-hash mismatch; discarding blob");
+            self.emit_verdict(hash, expected_len, false);
+            return Err(FetchError::IntegrityFailed {
+                expected: hash.to_string(),
+            });
+        }
+        sink.flush().map_err(FetchError::Sink)?;
+        self.emit_verdict(hash, expected_len, true);
+        Ok(signals)
+    }
+
+    /// Fetch the hashes of the ciphertext chunks of the original or derivative at `hash`, and
+    /// prove them against `chunk_root`, which its verified manifest signs beside
+    /// `plaintext_size`. A [`StreamDecryptor`] that holds them
+    /// ([`with_chunk_hashes`](StreamDecryptor::with_chunk_hashes)) can release a photo's first
+    /// chunks before its last one has arrived. Nobody else can: another member of the album can
+    /// seal a file whose every tag verifies.
+    ///
+    /// # Errors
+    ///
+    /// [`FetchError::ChunkHashesRefused`] when the server sent another list. The file may still
+    /// be fetched whole, where its content address decides.
+    #[instrument(skip(self, source, chunk_root), fields(class = ?self.class))]
+    pub async fn fetch_chunk_hashes<B: BlobSource>(
+        &self,
+        source: &B,
+        hash: &str,
+        plaintext_size: u64,
+        chunk_root: &Hash32,
+    ) -> Result<ChunkHashes, FetchError> {
+        let expected_len = ChunkHashes::wire_len(plaintext_size);
+        let mut wire = Vec::new();
+        let resume = Resume {
+            held: 0,
+            hasher: Sha256Hasher::new(),
+        };
+        self.pull(
+            source,
+            &format!("{hash}/chunk-hashes"),
+            expected_len,
+            self.sink_window(),
+            resume,
+            &mut wire,
+            |_| Ok(()),
+        )
+        .await?;
+        ChunkHashes::verified(&wire, plaintext_size, chunk_root).ok_or_else(|| {
+            tracing::warn!(
+                hash,
+                "the server's chunk hashes do not make the signed root"
+            );
+            FetchError::ChunkHashesRefused {
+                hash: hash.to_string(),
+            }
+        })
+    }
+
+    /// The resume loop alone: bring bytes `resume.held..expected_len` of `hash` into `sink`, and
+    /// answer the hash over every byte, which the caller judges.
+    #[allow(clippy::too_many_arguments)]
+    async fn pull<B: BlobSource, W: std::io::Write>(
+        &self,
+        source: &B,
+        hash: &str,
+        expected_len: u64,
+        window: Option<u64>,
+        resume: Resume,
+        sink: &mut W,
+        mut checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
+    ) -> Result<(Vec<TransferSignal>, Hash32), FetchError> {
         let Resume {
             held: mut received,
             mut hasher,
@@ -962,18 +1050,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
             }
         }
 
-        // The server can only attest to ciphertext; the client verifies the content
-        // address itself before trusting the bytes.
-        if hasher.finalize().to_hex() != hash {
-            tracing::warn!(hash, "ciphertext content-hash mismatch; discarding blob");
-            self.emit_verdict(hash, received, false);
-            return Err(FetchError::IntegrityFailed {
-                expected: hash.to_string(),
-            });
-        }
-        sink.flush().map_err(FetchError::Sink)?;
-        self.emit_verdict(hash, received, true);
-        Ok(signals)
+        Ok((signals, hasher.finalize()))
     }
 
     fn emit_requested(&self, hash: &str, offset: u64, max_len: Option<u64>) {
@@ -1088,9 +1165,9 @@ pub enum DegradeReason {
     ManifestRejected,
     /// This reader does not hold the AMK epoch the manifest names. Nothing was fetched.
     KeyUnavailable,
-    /// The ciphertext matched its content address but failed authentication under the key its
-    /// manifest selects; the copy was discarded. Recovery-first: regenerate from the original.
-    Corrupt,
+    /// The ciphertext matched its content address and does not open; the copy was discarded.
+    /// Recovery-first: regenerate from the original, except where the state says otherwise.
+    Unreadable(Unreadable),
 }
 
 /// The resolution of an on-demand open.
@@ -1154,7 +1231,7 @@ pub enum FetchResolution {
 ///
 /// - Success → [`FetchResolution::Opened`] (a derivative, decrypted) or
 ///   [`FetchResolution::Fetched`] (the original, still ciphertext).
-/// - AEAD failure on a derivative → the copy is discarded, [`DegradeReason::Corrupt`].
+/// - a derivative that does not open → the copy is discarded, [`DegradeReason::Unreadable`].
 /// - `403` → invoke `on_authorization_change` (re-sync membership/capability),
 ///   retry once; if it still fails, [`FetchResolution::Degraded`] with
 ///   [`DegradeReason::AuthorizationChanged`] (a revocation surfaced as such, not
@@ -1203,8 +1280,8 @@ where
             match fetch_representation(source, asset, desired, opening).await {
                 Ok(bytes) => landed(desired, opening, bytes),
                 // The re-sync admitted the fetch; the bytes themselves would not open.
-                Err(FetchError::Corrupt { .. }) => {
-                    degrade(desired, locally_held, DegradeReason::Corrupt)
+                Err(FetchError::Unreadable { state, .. }) => {
+                    degrade(desired, locally_held, DegradeReason::Unreadable(state))
                 }
                 Err(_) => degrade(desired, locally_held, DegradeReason::AuthorizationChanged),
             }
@@ -1213,7 +1290,9 @@ where
         Err(FetchError::PendingUpload) => FetchResolution::Pending {
             shown: best_available(desired, locally_held).unwrap_or(Representation::Lqip),
         },
-        Err(FetchError::Corrupt { .. }) => degrade(desired, locally_held, DegradeReason::Corrupt),
+        Err(FetchError::Unreadable { state, .. }) => {
+            degrade(desired, locally_held, DegradeReason::Unreadable(state))
+        }
         Err(_) => degrade(desired, locally_held, DegradeReason::TemporarilyUnavailable),
     }
 }
@@ -1221,7 +1300,8 @@ where
 /// The key material that opens one derivative's ciphertext, resolved from its manifest.
 struct Opening {
     file_key: [u8; 32],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
+    id: StreamId,
+    key_commitment: Hash32,
 }
 
 /// An open that resolves before any byte is fetched.
@@ -1302,7 +1382,8 @@ fn plan_opening<K: AmkSource>(
     };
     Ok(Some(Opening {
         file_key: amk.derive_file_key(&core.source_asset_id, &core.nonce_prefix),
-        nonce_prefix: core.nonce_prefix,
+        id: core.stream_id(),
+        key_commitment: core.key_commitment,
     }))
 }
 
@@ -1344,11 +1425,11 @@ fn degrade(
 /// plaintext leaves here only once the whole ciphertext matched its address and every chunk
 /// authenticated.
 ///
-/// An opened blob that fails authentication is discarded as [`FetchError::Corrupt`] and is
+/// A blob that does not open is discarded as [`FetchError::Unreadable`] and is
 /// **not** re-fetched: [`fetch_blob_into`] has already verified the bytes against their content
 /// address, so a second fetch can only return the same bytes and fail the same way. The
 /// recovery is the thumbnails doc's — regenerate from the original — and it is the caller's,
-/// signalled by [`DegradeReason::Corrupt`].
+/// signalled by [`DegradeReason::Unreadable`].
 async fn fetch_representation<S: BlobSource>(
     source: &S,
     asset: &AssetBlobs,
@@ -1359,34 +1440,36 @@ async fn fetch_representation<S: BlobSource>(
     let Some(opening) = opening else {
         return fetch_blob(source, &blob.hash, blob.size).await;
     };
-    let mut sink = OpeningSink(Some(StreamDecryptor::new(
+    let mut sink = OpeningSink(Ok(StreamDecryptor::new(
         &opening.file_key,
-        &opening.nonce_prefix,
+        &opening.id,
         Vec::new(),
-    )));
+    )
+    .with_commitment(opening.key_commitment)));
     fetch_blob_into(source, &blob.hash, blob.size, &mut sink).await?;
-    sink.0
-        .and_then(|decryptor| decryptor.finish().ok())
-        .ok_or_else(|| {
-            tracing::warn!(hash = %blob.hash, "derivative failed authentication; discarding");
-            FetchError::Corrupt {
-                hash: blob.hash.clone(),
-            }
-        })
+    sink.0.and_then(StreamDecryptor::finish).map_err(|error| {
+        let state = Unreadable::of_stream(&error, AddressCheck::Matches)
+            .unwrap_or(Unreadable::SealedBad);
+        tracing::warn!(hash = %blob.hash, %error, state = state.as_str(), "a derivative does not open; discarding");
+        FetchError::Unreadable {
+            hash: blob.hash.clone(),
+            state,
+        }
+    })
 }
 
-/// Decrypts a derivative as it arrives. A chunk that does not authenticate empties it and the
+/// Decrypts a derivative as it arrives. A chunk that does not open ends the decryption and the
 /// fetch goes on: only the content address, checked at the end, tells bytes damaged on the way
 /// ([`FetchError::IntegrityFailed`], worth another fetch) from a blob that will never open
-/// ([`FetchError::Corrupt`]).
-struct OpeningSink(Option<StreamDecryptor<Vec<u8>>>);
+/// ([`FetchError::Unreadable`]).
+struct OpeningSink(Result<StreamDecryptor<Vec<u8>>, StreamError>);
 
 impl std::io::Write for OpeningSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if let Some(decryptor) = &mut self.0
-            && decryptor.update(buf).is_err()
+        if let Ok(decryptor) = &mut self.0
+            && let Err(error) = decryptor.update(buf)
         {
-            self.0 = None;
+            self.0 = Err(error);
         }
         Ok(buf.len())
     }

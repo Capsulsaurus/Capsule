@@ -8,7 +8,8 @@ use std::path::Path;
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
-    RekeyStreamError, blob_ciphertext_hash, encrypt_asset_rekey_stream, seal_metadata_blob,
+    RekeyStreamError, blob_ciphertext_hash, blob_commitment, encrypt_asset_rekey_stream,
+    seal_metadata_blob,
 };
 use capsule_core::crypto::hash;
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher};
@@ -1009,15 +1010,20 @@ impl Workspace {
         // The ciphertext goes to a sink: the manifest commits to its address, which the
         // encryptor hashes as the chunks pass, and an upload re-derives it from the library
         // copy and the recorded prefix.
-        let (enc, _file_key) =
-            encrypt_asset_rekey_stream(&amk, &asset_id, &mut tee, io::sink(), None).map_err(
-                |e| match e {
-                    RekeyStreamError::Crypto(e) => LifecycleError::Crypto(e),
-                    RekeyStreamError::Stream(e) => {
-                        LifecycleError::Io(format!("encrypt {}: {e}", src.display()))
-                    }
-                },
-            )?;
+        let (enc, _file_key) = encrypt_asset_rekey_stream(
+            &amk,
+            AmkVersion(epoch),
+            &asset_id,
+            &mut tee,
+            io::sink(),
+            None,
+        )
+        .map_err(|e| match e {
+            RekeyStreamError::Crypto(e) => LifecycleError::Crypto(e),
+            RekeyStreamError::Stream(e) => {
+                LifecycleError::Io(format!("encrypt {}: {e}", src.display()))
+            }
+        })?;
         let Tee { hasher, copy, .. } = tee;
         let plaintext_hash = hasher.finalize();
         if let Some(copy) = copy {
@@ -1118,8 +1124,13 @@ impl Workspace {
 
         // (3) Seal the sidecar into the metadata blob (fresh nonce folded into the blob key;
         // nothing to replace on a create); compute its content hash.
-        let (metadata_blob, blob_key) =
-            seal_metadata_blob(&amk, &asset_id, &sidecar.to_canonical_vec(), None)?;
+        let (metadata_blob, blob_key) = seal_metadata_blob(
+            &amk,
+            AmkVersion(epoch),
+            &asset_id,
+            &sidecar.to_canonical_vec(),
+            None,
+        )?;
         let metadata_blob_hash = blob_ciphertext_hash(&metadata_blob);
 
         // (4) Build + sign the manifest with `prior_provenance_hash = H` (None) and the
@@ -1135,9 +1146,12 @@ impl Workspace {
             plaintext_size: enc.plaintext_size,
             chunk_size: enc.chunk_size,
             nonce_prefix: enc.nonce_prefix,
+            key_commitment: enc.key_commitment,
+            chunk_root: enc.chunk_root,
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             metadata_blob_hash: Some(metadata_blob_hash),
+            metadata_key_commitment: blob_commitment(&metadata_blob),
             created_by_user: self.account.user_id,
             created_by_device: self.account.device.device_id,
             client_version: self.client_version.clone(),

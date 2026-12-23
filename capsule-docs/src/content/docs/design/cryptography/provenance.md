@@ -25,7 +25,7 @@ An attacker may hold a device's keys and sign valid records. A server may drop, 
 
 ## Asset Manifest
 
-The manifest is one signed record per change. It names the whole blob by its address and, planned, signs a root over the hashes of its ciphertext chunks ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). STREAM detects damage inside a file, but a tag proves only that a holder of the key sealed a chunk, and every album member holds the key. The signed root lets a reader trust each chunk as it arrives.
+The manifest is one signed record per change. It names the whole blob by its address and signs a root over the hashes of its ciphertext chunks ([](/design/cryptography/encryption/#chunk-root)). STREAM detects damage inside a file, but a tag proves only that a holder of the key sealed a chunk, and every album member holds the key. The signed root lets a reader trust each chunk as it arrives.
 
 ::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="ManifestCore"}
 
@@ -47,7 +47,7 @@ M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which on
 
 M7. The signed bytes are the served bytes. No surface re-encodes a manifest from a projection: the projection has no signature, and a signature covers one encoding.
 
-M8 (planned #1357). The manifest mirrors the key commitment of the original, as `key_commitment`, and of the metadata blob, as `metadata_key_commitment`, the latter wherever `metadata_blob_hash` is. A holder can check its key before it fetches a byte, and the server can check a header without one.
+M8. The manifest mirrors the key commitment of the original, as `key_commitment`, and of the metadata blob, as `metadata_key_commitment`, the latter wherever `metadata_blob_hash` is. A holder can check its key before it fetches a byte, and the server can check a header without one.
 
 :::
 
@@ -199,5 +199,4 @@ Not tested: a truncated history shown to a first-time reader, which cannot be de
 ## Gaps
 
 - [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of :rule[A3].
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): commitments in the manifest.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.

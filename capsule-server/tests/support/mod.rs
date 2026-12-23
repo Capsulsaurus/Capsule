@@ -3582,6 +3582,25 @@ pub(crate) fn sign_provenance_body(request: &mut serde_json::Value) -> Vec<u8> {
     bytes
 }
 
+/// `tail` behind the header the manifests [`signed_provenance`] and [`signed_create`] sign
+/// describe at `epoch`: a blob finalization accepts beside them. The commitment is all zeros, as
+/// it is in those manifests, so nothing ever opens it.
+pub(crate) fn described(role: &str, epoch: u32, tail: &[u8]) -> Vec<u8> {
+    use capsule_core::crypto::encryption::{BlobHeader, BlobKind};
+    use capsule_core::crypto::hash::Hash32;
+
+    let kind = if role == "metadata" {
+        BlobKind::SingleShot
+    } else {
+        BlobKind::Stream
+    };
+    let mut header = BlobHeader::new(kind, &[0; 32], epoch, [0; 12]);
+    header.commitment = Hash32([0; 32]);
+    let mut blob = header.to_bytes().to_vec();
+    blob.extend_from_slice(tail);
+    blob
+}
+
 /// Point `request`'s declared size and address at `bytes`.
 pub(crate) fn declare_bytes(request: &mut serde_json::Value, bytes: &[u8]) {
     let hash = checksum(bytes);
@@ -3639,9 +3658,12 @@ pub(crate) fn signed_provenance_by(
         chunk_size: u32::try_from(envelope["chunk_size"].as_u64().expect("a chunk size"))
             .expect("a chunk size fits"),
         nonce_prefix: [0u8; 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode,
         wrapped_file_key: None,
         metadata_blob_hash: hash("metadata_blob_hash"),
+        metadata_key_commitment: hash("metadata_blob_hash").map(|_| Hash32([0; 32])),
         created_by_user: uuid("created_by_user"),
         created_by_device: device,
         client_version: text("client_version").expect("a client version"),
@@ -5968,7 +5990,7 @@ pub(crate) fn signed_create_by(
     original: &[u8],
     metadata: &[u8],
 ) -> Vec<u8> {
-    use capsule_core::crypto::hash::hash_bytes;
+    use capsule_core::crypto::hash::{Hash32, hash_bytes};
     use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey};
     use capsule_core::crypto::provenance::{
         ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceRecord,
@@ -5985,9 +6007,12 @@ pub(crate) fn signed_create_by(
         plaintext_size: original.len() as u64,
         chunk_size: 65_536,
         nonce_prefix: [0; 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: Some(hash_bytes(metadata)),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: created_by,
         created_by_device: device(),
         client_version: "capsule-cli/0.1.0".to_owned(),

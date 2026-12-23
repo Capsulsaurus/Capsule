@@ -4,10 +4,11 @@
 use std::fs;
 
 use capsule_core::crypto::encryption::{
-    blob_ciphertext_hash, blob_nonce, encrypt_asset_vec_with_prefix, seal_metadata_blob,
+    blob_ciphertext_hash, blob_commitment, blob_nonce, encrypt_asset_vec_with_prefix,
+    seal_metadata_blob,
 };
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::Amk;
+use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore, ProvenanceRecord};
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, RejectReason, VerifyOutcome, verify_asset, verify_metadata_binding,
@@ -20,9 +21,9 @@ use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
 
 impl Workspace {
     /// Build a signed lifecycle manifest for `asset`, sharing the create manifest's content
-    /// fields. Used for metadata-update / delete / trash-restore. `metadata_blob_hash` is set
-    /// explicitly per the presence-by-action rule (`Some` for a metadata-update that seals a
-    /// fresh blob, `None` for delete / trash-restore) rather than inherited from `base`.
+    /// fields. Used for metadata-update / delete / trash-restore. `metadata_blob` is the fresh
+    /// blob a metadata-update sealed and `None` for delete / trash-restore: what the manifest
+    /// says of a blob is never inherited from `base`.
     ///
     /// # Who a continuation names, and why it cannot be the creator
     ///
@@ -51,13 +52,14 @@ impl Workspace {
         action: Action,
         prior: Option<Hash32>,
         retention_until: Option<String>,
-        metadata_blob_hash: Option<Hash32>,
+        metadata_blob: Option<&[u8]>,
     ) -> Result<AssetManifest> {
         let core = ManifestCore {
             action,
             prior_provenance_hash: prior,
             retention_until,
-            metadata_blob_hash,
+            metadata_blob_hash: metadata_blob.map(blob_ciphertext_hash),
+            metadata_key_commitment: metadata_blob.and_then(blob_commitment),
             timestamp: now_rfc3339(),
             // This record's signer, not the asset's creator — see the doc comment above. The
             // same pair every create path writes (`import.rs`, `drops.rs`, `drop/mod.rs`), for
@@ -94,7 +96,7 @@ impl Workspace {
         // epoch key is local state, not tamper, and stays an error.
         let ciphertext = match self.original_file_key(album, &head.core) {
             Ok(file_key) => {
-                Some(encrypt_asset_vec_with_prefix(&file_key, head.core.nonce_prefix, &plaintext).1)
+                Some(encrypt_asset_vec_with_prefix(&file_key, head.core.stream_id(), &plaintext).1)
             }
             Err(LifecycleError::Crypto(e)) => {
                 tracing::warn!(
@@ -188,11 +190,11 @@ impl Workspace {
 
         // Sealing order (2)+(3) for a metadata-bearing action: mutate + re-sign the sidecar with
         // `provenance_chain_hash = H`, then re-seal it under a fresh nonce folded into the blob
-        // key (refusing to reuse the superseded nonce) and compute the fresh blob hash.
+        // key (refusing to reuse the superseded nonce).
         // `delete` / `trash-restore` mint no new blob, so the sidecar and its stored blob are
         // left as the last metadata-bearing write produced them (their manifests commit to no
         // blob).
-        let metadata_blob_hash = if binds {
+        if binds {
             let add_id = self.counter.issue();
             let author = self.author();
             let asset = self
@@ -207,20 +209,17 @@ impl Workspace {
             asset.sidecar.sign(author, self.device_signer.as_ref())?;
             let (blob, blob_key) = seal_metadata_blob(
                 &album_amk,
+                AmkVersion(epoch),
                 asset_id,
                 &asset.sidecar.to_canonical_vec(),
                 prior_nonce,
             )?;
-            let hash = blob_ciphertext_hash(&blob);
             asset.metadata_blob = blob;
             sealed_blob_key = Some(blob_key);
-            Some(hash)
-        } else {
-            None
-        };
+        }
 
-        // Sealing order (4): build + sign the manifest with `prior_provenance_hash = H` and the
-        // `metadata_blob_hash` from (3); append it as the new chain head.
+        // Sealing order (4): build + sign the manifest with `prior_provenance_hash = H` over
+        // the blob from (3); append it as the new chain head.
         let album = self.album(&album_id)?;
         let manifest = self.sign_lifecycle(
             album,
@@ -228,7 +227,7 @@ impl Workspace {
             action,
             prior,
             retention_until,
-            metadata_blob_hash,
+            binds.then_some(self.assets[asset_id].metadata_blob.as_slice()),
         )?;
         {
             let asset = self

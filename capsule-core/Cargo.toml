@@ -193,6 +193,8 @@ sha3 = "0.12"            # SHA3-256 combiner for the X-Wing KEM
 # carried, which sha3 0.12 moved into this crate. No other XOF is used.
 shake = "0.1"
 argon2 = { workspace = true }
+# Compares a blob's key commitment in constant time.
+subtle = { workspace = true }
 zeroize = { workspace = true }
 ed25519-dalek = { workspace = true }
 # RustCrypto NIST P-256 ECDSA + ECDH — the classical half of the hardware-backed hybrid device

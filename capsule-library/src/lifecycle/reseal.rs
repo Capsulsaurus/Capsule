@@ -35,7 +35,7 @@ use std::fs;
 use std::io::{self, Read};
 
 use capsule_core::crypto::encryption::{
-    NONCE_PREFIX_LEN, RekeyStreamError, blob_ciphertext_hash, blob_nonce,
+    NONCE_PREFIX_LEN, RekeyStreamError, blob_ciphertext_hash, blob_commitment, blob_nonce,
     encrypt_asset_rekey_stream_with_prefix, seal_metadata_blob,
 };
 use capsule_core::crypto::hash::Sha256Hasher;
@@ -222,6 +222,7 @@ impl Workspace {
         let prefix = draw_unspent_prefix(&spent, rng::random_array::<NONCE_PREFIX_LEN>)?;
         let (enc, _file_key) = encrypt_asset_rekey_stream_with_prefix(
             &amk,
+            AmkVersion(current),
             asset_id,
             &mut tee,
             io::sink(),
@@ -258,6 +259,7 @@ impl Workspace {
         let sidecar_bytes = sidecar.to_canonical_vec();
         let (metadata_blob, blob_key) = seal_metadata_blob(
             &amk,
+            AmkVersion(current),
             asset_id,
             &sidecar_bytes,
             blob_nonce(&asset.metadata_blob),
@@ -294,7 +296,10 @@ impl Workspace {
             plaintext_size: enc.plaintext_size,
             chunk_size: enc.chunk_size,
             nonce_prefix: enc.nonce_prefix,
+            key_commitment: enc.key_commitment,
+            chunk_root: enc.chunk_root,
             metadata_blob_hash: Some(metadata_blob_hash),
+            metadata_key_commitment: blob_commitment(&metadata_blob),
             created_by_user: self.account.user_id,
             created_by_device: self.account.device.device_id,
             client_version: self.client_version.clone(),

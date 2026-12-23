@@ -24,12 +24,14 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::blob::{NONCE_LEN, blob_nonce, open_blob, seal_blob_with_nonce};
-use super::stream::{AssetEncryption, NONCE_PREFIX_LEN, StreamError, encrypt_asset_with_prefix};
-use crate::crypto::keys::{Amk, DocKind};
+use super::stream::{
+    AssetEncryption, NONCE_PREFIX_LEN, StreamError, StreamId, encrypt_asset_with_prefix,
+};
+use crate::crypto::keys::{Amk, AmkVersion, DocKind};
 use crate::crypto::{CryptoError, rng};
 
 /// Encrypt `plaintext` as a first or re-rolled asset write under `amk` scoped to `file_id`:
-/// draw a fresh `nonce_prefix`, fold it into the file-key salt, and STREAM-encrypt.
+/// at `epoch`: draw a fresh `nonce_prefix`, fold it into the file-key salt, and STREAM-encrypt.
 ///
 /// `replaces` is the `nonce_prefix` of the version being superseded (a same-epoch
 /// [`replace`]), if any; the writer refuses to emit that exact prefix again. Returns the
@@ -38,12 +40,14 @@ use crate::crypto::{CryptoError, rng};
 /// [`replace`]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
 pub fn encrypt_asset_rekey(
     amk: &Amk,
+    epoch: AmkVersion,
     file_id: &Uuid,
     plaintext: &[u8],
     replaces: Option<[u8; NONCE_PREFIX_LEN]>,
 ) -> Result<(AssetEncryption, Vec<u8>, [u8; 32]), CryptoError> {
     encrypt_asset_rekey_with_prefix(
         amk,
+        epoch,
         file_id,
         plaintext,
         rng::random_array::<NONCE_PREFIX_LEN>(),
@@ -55,6 +59,7 @@ pub fn encrypt_asset_rekey(
 /// core of the fold and the reuse refusal.
 pub fn encrypt_asset_rekey_with_prefix(
     amk: &Amk,
+    epoch: AmkVersion,
     file_id: &Uuid,
     plaintext: &[u8],
     nonce_prefix: [u8; NONCE_PREFIX_LEN],
@@ -63,6 +68,7 @@ pub fn encrypt_asset_rekey_with_prefix(
     let mut ciphertext = Vec::new();
     match encrypt_asset_rekey_stream_with_prefix(
         amk,
+        epoch,
         file_id,
         plaintext,
         &mut ciphertext,
@@ -99,6 +105,7 @@ pub enum RekeyStreamError {
 /// since the ciphertext is re-derivable from the plaintext and the recorded prefix.
 pub fn encrypt_asset_rekey_stream<R: Read, W: Write>(
     amk: &Amk,
+    epoch: AmkVersion,
     file_id: &Uuid,
     reader: R,
     writer: W,
@@ -106,6 +113,7 @@ pub fn encrypt_asset_rekey_stream<R: Read, W: Write>(
 ) -> Result<(AssetEncryption, [u8; 32]), RekeyStreamError> {
     encrypt_asset_rekey_stream_with_prefix(
         amk,
+        epoch,
         file_id,
         reader,
         writer,
@@ -119,6 +127,7 @@ pub fn encrypt_asset_rekey_stream<R: Read, W: Write>(
 /// slice, so the two cannot produce different bytes.
 pub fn encrypt_asset_rekey_stream_with_prefix<R: Read, W: Write>(
     amk: &Amk,
+    epoch: AmkVersion,
     file_id: &Uuid,
     reader: R,
     writer: W,
@@ -129,7 +138,11 @@ pub fn encrypt_asset_rekey_stream_with_prefix<R: Read, W: Write>(
         return Err(CryptoError::NonceReuse.into());
     }
     let file_key = amk.derive_file_key(file_id, &nonce_prefix);
-    let enc = encrypt_asset_with_prefix(&file_key, nonce_prefix, reader, writer)?;
+    let id = StreamId {
+        key_epoch: epoch.0,
+        nonce_prefix,
+    };
+    let enc = encrypt_asset_with_prefix(&file_key, id, reader, writer)?;
     Ok((enc, file_key))
 }
 
@@ -140,12 +153,14 @@ pub fn encrypt_asset_rekey_stream_with_prefix<R: Read, W: Write>(
 /// Returns the wire bytes and the derived blob key (for the immediate binding self-check).
 pub fn seal_metadata_blob(
     amk: &Amk,
+    epoch: AmkVersion,
     blob_id: &Uuid,
     plaintext: &[u8],
     replaces: Option<[u8; NONCE_LEN]>,
 ) -> Result<(Vec<u8>, [u8; 32]), CryptoError> {
     seal_metadata_blob_with_nonce(
         amk,
+        epoch,
         blob_id,
         plaintext,
         rng::random_array::<NONCE_LEN>(),
@@ -156,6 +171,7 @@ pub fn seal_metadata_blob(
 /// [`seal_metadata_blob`] with an explicit `nonce` — the deterministic, testable core.
 pub fn seal_metadata_blob_with_nonce(
     amk: &Amk,
+    epoch: AmkVersion,
     blob_id: &Uuid,
     plaintext: &[u8],
     nonce: [u8; NONCE_LEN],
@@ -165,30 +181,38 @@ pub fn seal_metadata_blob_with_nonce(
         return Err(CryptoError::NonceReuse);
     }
     let blob_key = amk.derive_blob_key(blob_id, &nonce);
-    let wire = seal_blob_with_nonce(&blob_key, nonce, plaintext);
+    let wire = seal_blob_with_nonce(&blob_key, epoch.0, nonce, plaintext);
     Ok((wire, blob_key))
 }
 
 /// Seal a signed document's `plaintext` under `amk`, in the metadata-blob wire format with a
 /// fresh nonce, keyed by its `kind` and id.
-pub fn seal_document(amk: &Amk, kind: DocKind, doc_id: &Uuid, plaintext: &[u8]) -> Vec<u8> {
+pub fn seal_document(
+    amk: &Amk,
+    epoch: AmkVersion,
+    kind: DocKind,
+    doc_id: &Uuid,
+    plaintext: &[u8],
+) -> Vec<u8> {
     let nonce = rng::random_array::<NONCE_LEN>();
-    seal_blob_with_nonce(&amk.derive_doc_key(kind, doc_id, &nonce), nonce, plaintext)
+    let key = amk.derive_doc_key(kind, doc_id, &nonce);
+    seal_blob_with_nonce(&key, epoch.0, nonce, plaintext)
 }
 
 /// Open a document sealed by [`seal_document`] as the same `kind` and id.
 ///
 /// # Errors
 ///
-/// [`CryptoError::Malformed`] when `wire` is too short, [`CryptoError::Auth`] when it was sealed
-/// under another key, as another kind, or for another id, or was altered.
+/// [`CryptoError::Malformed`] when `wire` is no single-shot blob, [`CryptoError::Header`] when it
+/// was sealed under another key, as another kind or for another id, and [`CryptoError::Auth`] when
+/// it was altered.
 pub fn open_document(
     amk: &Amk,
     kind: DocKind,
     doc_id: &Uuid,
     wire: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
-    let nonce = blob_nonce(wire).ok_or(CryptoError::Malformed("sealed document too short"))?;
+    let nonce = blob_nonce(wire).ok_or(CryptoError::Malformed("sealed document is not a blob"))?;
     open_blob(&amk.derive_doc_key(kind, doc_id, &nonce), wire)
 }
 

@@ -15,7 +15,9 @@ use uuid::Uuid;
 use super::signed_doc::{self, DocError, Merged, SeenVersions, Versioned};
 use crate::crypto::CryptoError;
 use crate::crypto::hash::{Hash32, hash_bytes};
-use crate::crypto::keys::{Amk, Author, DeviceDirectory, DocKind, HybridSignature, Signer};
+use crate::crypto::keys::{
+    Amk, AmkVersion, Author, DeviceDirectory, DocKind, HybridSignature, Signer,
+};
 use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::OrSet;
 
@@ -212,9 +214,10 @@ impl StackDocV1 {
     /// # Errors
     ///
     /// [`DocError::Crypto`] if sealing fails.
-    pub fn seal(&self, amk: &Amk) -> Result<Vec<u8>, DocError> {
+    pub fn seal(&self, amk: &Amk, epoch: AmkVersion) -> Result<Vec<u8>, DocError> {
         Ok(signed_doc::seal(
             amk,
+            epoch,
             DocKind::Stack,
             &self.stack_id,
             &self.to_canonical_vec(),

@@ -59,6 +59,10 @@ pub enum CryptoError {
     #[error("unknown crypto suite id: {0:#06x}")]
     UnknownSuite(u16),
 
+    /// A blob's header is not one the key in hand opens. Nothing was decrypted.
+    #[error(transparent)]
+    Header(#[from] encryption::HeaderError),
+
     /// A wire/on-disk structure was malformed (wrong length, bad framing, ...).
     #[error("malformed input: {0}")]
     Malformed(&'static str),
