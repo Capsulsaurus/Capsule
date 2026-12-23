@@ -14,11 +14,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use capsule_core::crypto::hash::{self, Hash32};
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use uuid::Uuid;
 
-use super::import::{create_dir_durable, sync_dir_entries};
+use super::import::{create_dir_durable, hash_file, sync_dir_entries};
 use super::{AssetState, LifecycleError, Result, Workspace};
 use crate::library::{ReleaseDecision, ReleaseGate, StorageVerifier, release_blobs};
 
@@ -93,6 +93,12 @@ impl Workspace {
                 asset.ext
             )),
         };
+        // A copy still here may be the only good one: an undo that could not put it back leaves
+        // the failed replacement under the original's name.
+        if hash_file(&held.path).is_ok_and(|found| found == held.hash) {
+            tracing::info!(asset_id = %asset.asset_id, held = %held.path.display(), "replace: the displaced original is held already");
+            return Ok(Some(held));
+        }
         remove(&held.path)?;
         let original = self.media_path(asset);
         // A second name for the same bytes: the replacement is renamed over the first, which
@@ -128,9 +134,7 @@ impl Workspace {
                 continue;
             }
             let original = self.media_path(asset);
-            let intact = fs::File::open(&original)
-                .and_then(hash::hash_reader)
-                .is_ok_and(|found| found == held.hash);
+            let intact = hash_file(&original).is_ok_and(|found| found == held.hash);
             let settled = if intact {
                 remove(&held.path)
             } else {

@@ -82,6 +82,34 @@ fn a_displaced_original_is_held_until_the_gate_passes() {
     assert!(ws.superseded_originals().is_empty());
 }
 
+/// An undo that could not put the original back leaves the failed replacement under its name and
+/// the only good copy held. A retry keeps that copy, and takes a held one that does not hash to
+/// its name for the damage it is.
+#[test]
+fn a_retry_keeps_the_good_copy_an_undo_left_behind() {
+    let lib = TempDir::new().unwrap();
+    let (ws, id) = one_asset(&lib);
+    let before = ws.read_plaintext(&id).unwrap();
+    let held = ws.hold_superseded(ws.asset(&id).unwrap()).unwrap().unwrap();
+    let original = ws.original_path(&id).unwrap();
+    let replace_with = |bytes: &[u8]| {
+        let staged = lib.path().join("replacement");
+        fs::write(&staged, bytes).unwrap();
+        fs::rename(&staged, &original).unwrap();
+    };
+    replace_with(b"\xFF\xD8\xFF after");
+
+    let again = ws.hold_superseded(ws.asset(&id).unwrap()).unwrap().unwrap();
+    assert_eq!(again, held);
+    assert_eq!(fs::read(&held.path).unwrap(), before);
+    ws.restore_superseded();
+    assert_eq!(ws.read_plaintext(&id).unwrap(), before);
+
+    fs::write(&held.path, b"torn").unwrap();
+    ws.hold_superseded(ws.asset(&id).unwrap()).unwrap();
+    assert_eq!(fs::read(&held.path).unwrap(), before);
+}
+
 /// A crash after the new original took the name and before the record that signs it landed: the
 /// next open puts the old one back, and the asset verifies.
 #[test]
