@@ -11,6 +11,7 @@ use super::super::sync_apply::tests::{
     Pair, Wire, adopted_pair, entry, head_wire, history_of, live_wire,
 };
 use super::*;
+use crate::lifecycle::import::{WriteFault, with_write_fault};
 
 /// What the server and the two devices do about `wire`, a record `a` had accepted: `b` pulls it.
 fn pull(pair: &mut Pair, wire: &Wire, head: Option<Hash32>) -> Option<Adoption> {
@@ -196,6 +197,48 @@ fn a_delete_is_made_again_on_the_other_devices_edit() {
     assert_eq!(caption(&pair.b, asset).as_deref(), Some("Lake"));
     a_takes_bs_records(&mut pair);
     assert!(pair.a.is_trashed(&asset));
+}
+
+/// An edit and a delete made again are one write, so a crash in it leaves the held chain whole and
+/// the next pull makes both again. The original is not needed: it may have been evicted.
+#[test]
+fn records_made_again_land_together_without_the_original() {
+    let (mut pair, _) = adopted_pair();
+    let asset = pair.asset;
+    std::fs::remove_file(pair.b.original_path(&asset).unwrap()).unwrap();
+    let shared = head(&pair.b, asset);
+    pair.a.set_caption(&asset, "Lake").unwrap();
+    let from_a = head_wire(&pair.a, asset);
+    pair.b.tag_add(&asset, "b-only").unwrap();
+    pair.b.soft_delete(&asset, 7).unwrap();
+    let before = head(&pair.b, asset);
+
+    let wire = entry(pair.album, &from_a, shared);
+    with_write_fault(WriteFault::Crash, 0, || {
+        pair.b.adopt_remote_head(wire.head())
+    })
+    .expect_err("the process dies");
+    assert_eq!(head(&pair.b, asset), before);
+    let root = pair.b.root().to_path_buf();
+    let Pair {
+        a, b, album, _libs, ..
+    } = pair;
+    drop(b);
+    let mut b = Workspace::open(&root, b"device b", crate::lifecycle::FAST_PARAMS).unwrap();
+    assert_eq!(head(&b, asset), before);
+
+    let wire = entry(album, &from_a, shared);
+    // A second write would meet this fault.
+    let (_, adoption) =
+        with_write_fault(WriteFault::Crash, 1, || b.adopt_remote_head(wire.head())).unwrap();
+    assert_eq!(adoption, Some(Adoption::Rebased));
+    let held = b.asset(&asset).unwrap();
+    assert_eq!(held.chain.records().len(), 4);
+    assert!(held.sidecar.tags_user.value().contains("b-only"));
+    assert_eq!(caption(&b, asset).as_deref(), Some("Lake"));
+    assert!(b.is_trashed(&asset));
+    assert!(!b.has_original(&asset));
+    drop(a);
 }
 
 /// Several records behind, with an edit of its own: the fetched history fills the gap.

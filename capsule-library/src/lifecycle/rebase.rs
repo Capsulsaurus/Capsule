@@ -174,22 +174,21 @@ impl Workspace {
 
         let mut signed = 0u8;
         if let Some(edited) = edited {
-            self.append_lifecycle(&asset_id, Action::MetadataUpdate, None, move |s, _| {
+            let next = self.next_state(&asset_id, Action::MetadataUpdate, None, move |s, _| {
                 *s = edited;
             })?;
+            self.assets.insert(asset_id, next);
             signed += 1;
         }
         if let Some((action, retention_until)) = trashing
             && asset_is_deleted(&self.assets[&asset_id]) != (action == Action::Delete)
         {
-            self.append_lifecycle(&asset_id, action, retention_until, |_, _| {})?;
+            let next = self.next_state(&asset_id, action, retention_until, |_, _| {})?;
+            self.assets.insert(asset_id, next);
             signed += 1;
         }
-        if signed == 0 {
-            let asset = &self.assets[&asset_id];
-            self.write_signed_artifacts(asset)?;
-            self.index_asset_row(asset)?;
-        }
+        // Every record in one write: a crash leaves the held chain, or this one whole.
+        self.commit_states(vec![self.assets[&asset_id].clone()])?;
         tracing::info!(
             shared = fork.shared,
             accepted = fork.accepted,
