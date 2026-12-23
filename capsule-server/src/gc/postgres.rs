@@ -63,12 +63,6 @@ impl PostgresCollection {
     }
 }
 
-/// A stored content address, read back.
-fn address_from(text: &str) -> Result<ContentAddress, StoreError> {
-    ContentAddress::parse(text)
-        .map_err(|error| PORT.undecodable(format!("a marked address is malformed ({error})")))
-}
-
 /// A stored mark instant, read back.
 fn instant_from(micros: i64) -> Result<Timestamp, StoreError> {
     from_micros(micros)
@@ -88,10 +82,7 @@ impl CollectionStore for PostgresCollection {
                     "INSERT INTO collection_marks (address, marked_at) VALUES ($1, $2) \
                      ON CONFLICT (address) DO UPDATE SET marked_at = EXCLUDED.marked_at \
                      RETURNING (xmax = 0) AS inserted",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(at)),
-                    ],
+                    [Value::from(&address), Value::from(to_micros(at))],
                 ))
                 .await
                 .map_err(PORT.failing("marking a blob"))?
@@ -115,7 +106,7 @@ impl CollectionStore for PostgresCollection {
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "DELETE FROM collection_marks WHERE address = $1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("unmarking a blob"))?;
@@ -142,10 +133,7 @@ impl CollectionStore for PostgresCollection {
                     DbBackend::Postgres,
                     "SELECT 1 AS marked FROM collection_marks \
                      WHERE address = $1 AND marked_at <= $2 FOR UPDATE",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(marked_by)),
-                    ],
+                    [Value::from(address), Value::from(to_micros(marked_by))],
                 ))
                 .await
                 .map_err(&failed)?
@@ -164,7 +152,7 @@ impl CollectionStore for PostgresCollection {
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "DELETE FROM collection_marks WHERE address = $1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(&failed)?;
@@ -183,7 +171,7 @@ impl CollectionStore for PostgresCollection {
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "SELECT marked_at FROM collection_marks WHERE address = $1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("reading a blob's mark"))?
@@ -204,16 +192,16 @@ impl CollectionStore for PostgresCollection {
                 .query_all_raw(Statement::from_string(
                     DbBackend::Postgres,
                     "SELECT address, marked_at FROM collection_marks \
-                     ORDER BY address COLLATE \"C\"",
+                     ORDER BY address",
                 ))
                 .await
                 .map_err(PORT.failing("listing the collection marks"))?;
             let failed = PORT.failing("listing the collection marks");
             let mut marks = Vec::with_capacity(rows.len());
             for row in &rows {
-                let address: String = row.try_get("", "address").map_err(&failed)?;
+                let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
                 let micros: i64 = row.try_get("", "marked_at").map_err(&failed)?;
-                marks.push((address_from(&address)?, instant_from(micros)?));
+                marks.push((address, instant_from(micros)?));
             }
             Ok(marks)
         })

@@ -145,7 +145,7 @@ The index holds ids of asset, owner, album and uploader; each blob's hash, role 
 
 P1 (planned #1637). No plaintext capture date, dimension, EXIF field, tag or file name reaches the server. They live in the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). Today a guest's drop sends its file name in plaintext.
 
-P2 (planned #1600). Every content address is stored as 32 raw bytes with a length check. Today blob addresses are hex text.
+P2. Every content address is stored as 32 raw bytes, and the database checks the length.
 
 P3 (planned #1477). The owner record carries the default album's id beside the sealed identity ([](/design/organization/#the-default-album)). It is discovery only; a write still needs the album's write capability.
 

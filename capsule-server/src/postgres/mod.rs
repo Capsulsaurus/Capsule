@@ -29,6 +29,7 @@
 //! replica during a rolling deploy — a schema change racing itself — and gives every replica
 //! the privileges a DDL statement needs.
 
+pub(crate) mod address;
 pub mod error;
 pub mod time;
 
@@ -216,6 +217,10 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
     ExpectedMigration {
         name: "m20260902_000045_applied_manifest_age",
         checksum: "968078b96780d823eec2e8a1f6f527171734f06148becdbc0b1ca07dad82cc9a",
+    },
+    ExpectedMigration {
+        name: "m20260902_000046_binary_addresses",
+        checksum: "a15b3714dcbc65fa62b950e6b3d39fbd2ba072e3125a5fd6cf234597841110b0",
     },
 ];
 

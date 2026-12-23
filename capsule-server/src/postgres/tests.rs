@@ -423,6 +423,145 @@ mod postgres_conformance {
             .expect_err("the old table cannot hold it, so the rollback refuses");
     }
 
+    /// `000046` turns every hex address into its 32 bytes and back without losing one, and changes
+    /// nothing at all when a value is no address (#1600). Which columns those are is read from the
+    /// checks it leaves behind, so the test covers each of them.
+    #[tokio::test]
+    async fn addresses_become_bytes_and_go_back_without_loss() {
+        const NAME: &str = "m20260902_000046_binary_addresses";
+        let Some(database) = testing::start("the binary address migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        let run = |sql: String| async move { connection.execute_unprepared(&sql).await };
+        let read = |sql: String| async move {
+            let rows = connection
+                .query_all_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    sql,
+                ))
+                .await
+                .expect("a query");
+            rows.iter()
+                .map(|row| {
+                    let first: String = row.try_get_by_index(0).expect("a first column");
+                    let second: String = row.try_get_by_index(1).expect("a second column");
+                    (first, second)
+                })
+                .collect::<Vec<_>>()
+        };
+        let checked = read(
+            "SELECT c.conrelid::regclass::text, a.attname::text FROM pg_constraint c \
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] \
+             WHERE c.conname LIKE '%_is_32_bytes' ORDER BY 1, 2"
+                .to_owned(),
+        )
+        .await;
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect("empty tables roll back");
+        let mut columns = Vec::new();
+        for (table, column) in checked {
+            let kind = read(format!(
+                "SELECT data_type::text, column_name::text FROM information_schema.columns \
+                 WHERE table_name = '{table}' AND column_name = '{column}'"
+            ))
+            .await;
+            if kind[0].0 == "text" {
+                columns.push((table, column));
+            }
+        }
+        assert_eq!(columns.len(), 17, "{columns:?}");
+
+        // One row in each table: its addresses distinct, and whatever else it must hold filled
+        // with anything that fits. Foreign keys are off, since the rows refer to nothing.
+        let hex = |n: usize| format!("{:02x}{}", n + 0x9a, "0f".repeat(31));
+        let mut tables: Vec<&String> = columns.iter().map(|(table, _)| table).collect();
+        tables.dedup();
+        for table in tables {
+            let required = read(format!(
+                "SELECT column_name::text, data_type::text FROM information_schema.columns \
+                 WHERE table_name = '{table}' AND is_nullable = 'NO' AND column_default IS NULL \
+                   AND is_identity = 'NO'"
+            ))
+            .await;
+            let mut row: std::collections::BTreeMap<String, String> = required
+                .into_iter()
+                .map(|(column, kind)| {
+                    let value = match (column.as_str(), kind.as_str()) {
+                        ("status", _) => "'pending'",
+                        (_, "text" | "character varying") => "'x'",
+                        (_, "boolean") => "true",
+                        (_, "bytea") => "decode(repeat('00', 32), 'hex')",
+                        _ => "1",
+                    };
+                    (column, value.to_owned())
+                })
+                .collect();
+            for (n, (owner, column)) in columns.iter().enumerate() {
+                if owner == table {
+                    row.insert(column.clone(), format!("'{}'", hex(n)));
+                }
+            }
+            let (names, values): (Vec<_>, Vec<_>) = row.into_iter().unzip();
+            run(format!(
+                "BEGIN; SET LOCAL session_replication_role = replica; \
+                 INSERT INTO {table} ({}) VALUES ({}); COMMIT",
+                names.join(", "),
+                values.join(", ")
+            ))
+            .await
+            .unwrap_or_else(|error| panic!("a row in {table}: {error}"));
+        }
+
+        for _ in 0..2 {
+            server_migration::Migrator::up(connection, None)
+                .await
+                .expect("the addresses convert");
+            for (n, (table, column)) in columns.iter().enumerate() {
+                assert_eq!(
+                    read(format!(
+                        "SELECT encode({column}, 'hex'), octet_length({column})::text FROM {table}"
+                    ))
+                    .await,
+                    [(hex(n), "32".to_owned())],
+                    "{table}.{column}"
+                );
+                run(format!("UPDATE {table} SET {column} = '\\x00'::bytea"))
+                    .await
+                    .expect_err("an address of another length is refused");
+            }
+            roll_back_to_before(connection, NAME)
+                .await
+                .expect("the addresses convert back");
+            for (n, (table, column)) in columns.iter().enumerate() {
+                assert_eq!(
+                    read(format!("SELECT {column}, 'kept' FROM {table}")).await,
+                    [(hex(n), "kept".to_owned())],
+                    "{table}.{column}"
+                );
+            }
+        }
+
+        let (table, column) = columns.last().expect("a column");
+        run(format!("UPDATE {table} SET {column} = upper({column})"))
+            .await
+            .expect("text takes anything");
+        let refusal = server_migration::Migrator::up(connection, None)
+            .await
+            .expect_err("a value that is no address stops the migration");
+        assert!(
+            refusal.to_string().contains(&format!("{table}.{column}")),
+            "{refusal}"
+        );
+        let (table, column) = &columns[0];
+        assert_eq!(
+            read(format!("SELECT {column}, 'kept' FROM {table}")).await,
+            [(hex(0), "kept".to_owned())],
+            "and nothing was converted"
+        );
+    }
+
     /// The versions `ledger` records, oldest first.
     async fn ledger_versions(
         connection: &sea_orm::DatabaseConnection,

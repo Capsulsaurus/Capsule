@@ -410,7 +410,7 @@ impl PostgresQuota {
                 "INSERT INTO quota_attributions (address, user_id, size, charged_at, reserved_until) \
                  VALUES ($1, $2, $3, $4, $5) ON CONFLICT (address) DO NOTHING",
                 [
-                    Value::from(address.as_str().to_owned()),
+                    Value::from(address),
                     Value::from(user.as_str().to_owned()),
                     Value::from(size),
                     Value::from(to_micros(at)),
@@ -428,7 +428,7 @@ impl PostgresQuota {
         // to the account, in this transaction.
         pulled_total::attributions_changed(
             &transaction,
-            &[(user.as_str().to_owned(), address.as_str().to_owned())],
+            &[(user.as_str().to_owned(), address.clone())],
             Change::Added,
         )
         .await?;
@@ -530,7 +530,7 @@ impl QuotaStore for PostgresQuota {
 
     fn settle<'a>(&'a self, address: &'a ContentAddress) -> StoreFuture<'a, bool> {
         Box::pin(async move {
-            let address = Value::from(address.as_str().to_owned());
+            let address = Value::from(address);
             // Two statements, deliberately not one. The update waits on a sweep's delete of the
             // same reservation and, once that commits, finds no row — but a read in the same
             // statement would still see the row in the snapshot taken before the wait, and
@@ -586,14 +586,12 @@ impl QuotaStore for PostgresQuota {
             rows.into_iter()
                 .map(|row| {
                     let user: String = row.try_get("", "user_id").map_err(&failed)?;
-                    let address: String = row.try_get("", "address").map_err(&failed)?;
+                    let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
                     let size: i64 = row.try_get("", "size").map_err(&failed)?;
                     let until: i64 = row.try_get("", "reserved_until").map_err(&failed)?;
                     Ok(ExpiredReservation {
                         user: UserId::new(user),
-                        address: ContentAddress::parse(&address).map_err(|error| {
-                            PORT.undecodable(format!("{address} is not a content address: {error}"))
-                        })?,
+                        address,
                         size: size_from(size)?,
                         reserved_until: instant_from(until)?,
                     })
@@ -614,10 +612,7 @@ impl QuotaStore for PostgresQuota {
                     DbBackend::Postgres,
                     "UPDATE quota_attributions SET reserved_until = GREATEST(reserved_until, $2) \
                      WHERE address = $1 AND reserved_until IS NOT NULL",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(until)),
-                    ],
+                    [Value::from(address), Value::from(to_micros(until))],
                 ))
                 .await
                 .map_err(PORT.failing("extending a reservation"))?;
@@ -643,7 +638,7 @@ impl QuotaStore for PostgresQuota {
                      WHERE address = $1 AND user_id = $2 \
                        AND reserved_until IS NOT NULL AND reserved_until <= $3",
                     [
-                        Value::from(address.as_str().to_owned()),
+                        Value::from(address),
                         Value::from(user.as_str().to_owned()),
                         Value::from(to_micros(now)),
                     ],
@@ -655,7 +650,7 @@ impl QuotaStore for PostgresQuota {
             }
             pulled_total::attributions_changed(
                 &transaction,
-                &[(user.as_str().to_owned(), address.as_str().to_owned())],
+                &[(user.as_str().to_owned(), address.clone())],
                 Change::Removed,
             )
             .await?;
@@ -680,10 +675,7 @@ impl QuotaStore for PostgresQuota {
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "DELETE FROM quota_attributions WHERE address = $1 AND user_id = $2",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(user.as_str().to_owned()),
-                    ],
+                    [Value::from(address), Value::from(user.as_str().to_owned())],
                 ))
                 .await
                 .map_err(PORT.failing("releasing an attribution"))?;
@@ -692,7 +684,7 @@ impl QuotaStore for PostgresQuota {
             }
             pulled_total::attributions_changed(
                 &transaction,
-                &[(user.as_str().to_owned(), address.as_str().to_owned())],
+                &[(user.as_str().to_owned(), address.clone())],
                 Change::Removed,
             )
             .await?;
@@ -715,7 +707,7 @@ impl QuotaStore for PostgresQuota {
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "DELETE FROM quota_attributions WHERE address = $1 RETURNING user_id, size",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("releasing an attribution by address"))?;
@@ -729,7 +721,7 @@ impl QuotaStore for PostgresQuota {
             let size: i64 = released.try_get("", "size").map_err(&failed)?;
             pulled_total::attributions_changed(
                 &transaction,
-                &[(owner.clone(), address.as_str().to_owned())],
+                &[(owner.clone(), address.clone())],
                 Change::Removed,
             )
             .await?;

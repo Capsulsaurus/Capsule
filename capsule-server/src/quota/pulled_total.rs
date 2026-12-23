@@ -34,6 +34,8 @@
 
 use sea_orm::{ConnectionTrait, DbBackend, Statement, Value};
 
+use crate::blob::ContentAddress;
+use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::store::StoreError;
 
@@ -121,7 +123,7 @@ pub(crate) async fn lock_accounts(
 #[derive(Debug, Default)]
 struct Pairs {
     accounts: Vec<String>,
-    addresses: Vec<String>,
+    addresses: Vec<ContentAddress>,
     sizes: Vec<i64>,
     counts: Vec<i64>,
 }
@@ -163,13 +165,13 @@ async fn apply(
     let held = match change {
         Change::Added => statement(
             "WITH pairs AS ( \
-                 SELECT * FROM unnest($1::text[], $2::text[], $3::bigint[], $4::bigint[]) \
+                 SELECT * FROM unnest($1::text[], $2::bytea[], $3::bigint[], $4::bigint[]) \
                      AS p(user_id, address, size, refs) \
              ), \
              held AS ( \
                  INSERT INTO quota_pulled_holdings (user_id, address, size, refs) \
                      SELECT user_id, address, size, refs FROM pairs \
-                     ORDER BY user_id COLLATE \"C\", address COLLATE \"C\" \
+                     ORDER BY user_id COLLATE \"C\", address \
                  ON CONFLICT (user_id, address) \
                      DO UPDATE SET refs = quota_pulled_holdings.refs + EXCLUDED.refs \
                  RETURNING user_id, address, size, (xmax = 0) AS created \
@@ -185,14 +187,14 @@ async fn apply(
              WHERE q.user_id = g.user_id",
             [
                 Value::from(pairs.accounts),
-                Value::from(pairs.addresses),
+                address::array(&pairs.addresses),
                 Value::from(pairs.sizes),
                 Value::from(pairs.counts),
             ],
         ),
         Change::Removed => statement(
             "WITH pairs AS ( \
-                 SELECT * FROM unnest($1::text[], $2::text[], $3::bigint[]) \
+                 SELECT * FROM unnest($1::text[], $2::bytea[], $3::bigint[]) \
                      AS p(user_id, address, refs) \
              ), \
              kept AS ( \
@@ -216,7 +218,7 @@ async fn apply(
              WHERE q.user_id = s.user_id",
             [
                 Value::from(pairs.accounts),
-                Value::from(pairs.addresses),
+                address::array(&pairs.addresses),
                 Value::from(pairs.counts),
             ],
         ),
@@ -271,7 +273,7 @@ pub(crate) async fn subscriptions_changed(
 /// last statement: each is held, or dropped, for every subscriber of its job.
 pub(crate) async fn blobs_changed(
     connection: &impl ConnectionTrait,
-    rows: &[(String, String, String, i64)],
+    rows: &[(String, String, ContentAddress, i64)],
     change: Change,
 ) -> Result<(), StoreError> {
     if rows.is_empty() {
@@ -279,7 +281,7 @@ pub(crate) async fn blobs_changed(
     }
     let peers: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
     let albums: Vec<String> = rows.iter().map(|row| row.1.clone()).collect();
-    let addresses: Vec<String> = rows.iter().map(|row| row.2.clone()).collect();
+    let addresses = rows.iter().map(|row| &row.2);
     let sizes: Vec<i64> = rows.iter().map(|row| row.3).collect();
     lock_jobs(connection, peers.clone(), albums.clone()).await?;
     let pairs = pairs(
@@ -287,7 +289,7 @@ pub(crate) async fn blobs_changed(
         statement(
             "SELECT s.subscriber_id AS user_id, c.address, MAX(c.size)::BIGINT AS size, \
                     COUNT(*)::BIGINT AS refs \
-             FROM unnest($1::text[], $2::text[], $3::text[], $4::bigint[]) \
+             FROM unnest($1::text[], $2::text[], $3::bytea[], $4::bigint[]) \
                  AS c(peer_id, album_id, address, size) \
              JOIN federation_subscriptions s \
                ON s.peer_id = c.peer_id AND s.album_id = c.album_id \
@@ -295,7 +297,7 @@ pub(crate) async fn blobs_changed(
             [
                 Value::from(peers),
                 Value::from(albums),
-                Value::from(addresses),
+                address::array(addresses),
                 Value::from(sizes),
             ],
         ),
@@ -309,14 +311,14 @@ pub(crate) async fn blobs_changed(
 /// rejoins it when the attribution goes.
 pub(crate) async fn attributions_changed(
     connection: &impl ConnectionTrait,
-    rows: &[(String, String)],
+    rows: &[(String, ContentAddress)],
     change: Change,
 ) -> Result<(), StoreError> {
     if rows.is_empty() {
         return Ok(());
     }
     let users: Vec<String> = rows.iter().map(|row| row.0.clone()).collect();
-    let addresses: Vec<String> = rows.iter().map(|row| row.1.clone()).collect();
+    let addresses = rows.iter().map(|row| &row.1);
     let mut accounts = users.clone();
     accounts.sort();
     accounts.dedup();
@@ -329,14 +331,14 @@ pub(crate) async fn attributions_changed(
         .execute_raw(statement(
             "UPDATE quota_usage q SET pulled = q.pulled + $3 * moved.bytes \
              FROM (SELECT c.user_id, SUM(h.size)::BIGINT AS bytes \
-                   FROM unnest($1::text[], $2::text[]) AS c(user_id, address) \
+                   FROM unnest($1::text[], $2::bytea[]) AS c(user_id, address) \
                    JOIN quota_pulled_holdings h \
                      ON h.user_id = c.user_id AND h.address = c.address \
                    GROUP BY c.user_id) moved \
              WHERE q.user_id = moved.user_id",
             [
                 Value::from(users),
-                Value::from(addresses),
+                address::array(addresses),
                 Value::from(direction),
             ],
         ))

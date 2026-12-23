@@ -4,6 +4,7 @@ use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, Statement, Va
 
 use super::{DeepPosition, ScrubPositions};
 use crate::blob::ContentAddress;
+use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::StoreFuture;
@@ -39,13 +40,11 @@ impl ScrubPositions for PostgresScrubPositions {
                 .map_err(PORT.failing("reading the scrub position"))?;
             let Some(row) = found else { return Ok(None) };
             let failed = PORT.failing("decoding the scrub position");
-            let after: Option<String> = row.try_get("", "after_address").map_err(&failed)?;
+            let after: Option<ContentAddress> =
+                row.try_get("", "after_address").map_err(&failed)?;
             let started: i64 = row.try_get("", "round_started_at").map_err(&failed)?;
             Ok(Some(DeepPosition {
-                after: after
-                    .map(|text| ContentAddress::parse(&text))
-                    .transpose()
-                    .map_err(|error| PORT.undecodable(format!("a malformed address ({error})")))?,
+                after,
                 round_started: from_micros(started)
                     .ok_or_else(|| PORT.undecodable(format!("{started}µs is not an instant")))?,
             }))
@@ -62,7 +61,7 @@ impl ScrubPositions for PostgresScrubPositions {
                        after_address = excluded.after_address, \
                        round_started_at = excluded.round_started_at",
                     [
-                        Value::from(position.after.map(|address| address.as_str().to_owned())),
+                        address::optional(position.after.as_ref()),
                         Value::from(to_micros(position.round_started)),
                     ],
                 ))

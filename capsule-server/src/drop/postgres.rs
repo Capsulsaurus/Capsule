@@ -176,7 +176,7 @@ fn entry_from(row: &QueryResult, doing: &'static str) -> Result<InboxEntry, Stor
     let drop_id: String = row.try_get("", "drop_id").map_err(&failed)?;
     let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
     let opaque_id: String = row.try_get("", "opaque_id").map_err(&failed)?;
-    let address: String = row.try_get("", "address").map_err(&failed)?;
+    let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
     let size: i64 = row.try_get("", "size").map_err(&failed)?;
     let content_type: String = row.try_get("", "content_type").map_err(&failed)?;
     let kem_ct: Vec<u8> = row.try_get("", "kem_ct").map_err(&failed)?;
@@ -188,8 +188,7 @@ fn entry_from(row: &QueryResult, doing: &'static str) -> Result<InboxEntry, Stor
         drop_id,
         owner_id: UserId::new(owner_id),
         opaque_id,
-        address: ContentAddress::parse(&address)
-            .map_err(|_| PORT.undecodable(format!("`{address}` is not a content address")))?,
+        address,
         size: count_from(size, "size")?,
         content_type,
         kem_ct,
@@ -460,7 +459,7 @@ impl DropStore for PostgresDrops {
                         Value::from(entry.drop_id.clone()),
                         Value::from(entry.owner_id.as_str().to_owned()),
                         Value::from(entry.opaque_id),
-                        Value::from(entry.address.as_str().to_owned()),
+                        Value::from(&entry.address),
                         Value::from(size),
                         Value::from(entry.content_type),
                         Value::from(entry.kem_ct),
@@ -509,7 +508,7 @@ impl DropStore for PostgresDrops {
                     ),
                     [
                         Value::from(upload.as_str().to_owned()),
-                        Value::from(address.as_str().to_owned()),
+                        Value::from(address),
                         Value::from(to_micros(received_at)),
                     ],
                 ))
@@ -536,7 +535,7 @@ impl DropStore for PostgresDrops {
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "SELECT 1 AS held FROM drop_inbox WHERE address = $1 LIMIT 1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("asking whether a drop holds a blob"))?

@@ -569,10 +569,10 @@ mod postgres_conformance {
                  jsonb_build_object('asset_id', 'seed-' || g))).* \
              FROM assets a, generate_series(1, 20000) g",
             "INSERT INTO asset_blobs SELECT (jsonb_populate_record(b, jsonb_build_object( \
-                 'asset_id', 'seed-' || g, 'address', 'seed-' || g || '-' || b.address))).* \
+                 'asset_id', 'seed-' || g, 'address', sha256(convert_to(g || '-', 'UTF8') || b.address)))).* \
              FROM asset_blobs b, generate_series(1, 20000) g",
             "INSERT INTO asset_superseded (asset_id, position, address) \
-             SELECT 'seed-' || g, 0, 'seed-' || g || '-superseded' FROM generate_series(1, 20000) g",
+             SELECT 'seed-' || g, 0, sha256(convert_to(g || '-superseded', 'UTF8')) FROM generate_series(1, 20000) g",
             "ANALYZE assets, asset_blobs, asset_superseded",
         ] {
             database
@@ -587,7 +587,7 @@ mod postgres_conformance {
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 format!("EXPLAIN {}", super::super::FIND_REFERENCES_SQL),
-                [Value::from(address.as_str().to_owned())],
+                [Value::from(&address)],
             ))
             .await
             .expect("explain the holder lookup")

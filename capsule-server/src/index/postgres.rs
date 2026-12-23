@@ -55,6 +55,7 @@ use super::{
 use crate::attestation;
 use crate::blob::ContentAddress;
 use crate::ledger::LedgerHead;
+use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, stored, to_micros};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreError};
@@ -123,12 +124,6 @@ fn hold_from(token: Option<String>) -> Result<Option<ServingHold>, StoreError> {
 fn role_from(token: &str) -> Result<BlobRole, StoreError> {
     BlobRole::from_token(token)
         .ok_or_else(|| PORT.undecodable(format!("`{token}` is not a blob role")))
-}
-
-/// Read a stored content address back.
-fn address_from(text: &str) -> Result<ContentAddress, StoreError> {
-    ContentAddress::parse(text)
-        .map_err(|error| PORT.undecodable(format!("a stored address is malformed ({error})")))
 }
 
 /// Read a stored instant back.
@@ -238,8 +233,10 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
     let album_first_seq: Option<i64> = row.try_get("", "album_first_seq").map_err(&column)?;
     let chain_head: Option<Vec<u8>> = row.try_get("", "chain_head").map_err(&column)?;
     let amk_version: i64 = row.try_get("", "amk_version").map_err(&column)?;
-    let named_original: Option<String> = row.try_get("", "named_original").map_err(&column)?;
-    let named_metadata: Option<String> = row.try_get("", "named_metadata").map_err(&column)?;
+    let named_original: Option<ContentAddress> =
+        row.try_get("", "named_original").map_err(&column)?;
+    let named_metadata: Option<ContentAddress> =
+        row.try_get("", "named_metadata").map_err(&column)?;
     let retention_until: Option<i64> = row.try_get("", "retention_until").map_err(&column)?;
     let created_at: i64 = row.try_get("", "created_at").map_err(&column)?;
     let updated_at: i64 = row.try_get("", "updated_at").map_err(&column)?;
@@ -261,14 +258,10 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
         amk_version: sequence_from(amk_version)?,
         // A manifest always names an original, so the pair is present exactly when one was
         // accepted with its names.
-        named: named_original
-            .map(|original| -> Result<NamedBlobs, StoreError> {
-                Ok(NamedBlobs {
-                    original: Some(address_from(&original)?),
-                    metadata: named_metadata.as_deref().map(address_from).transpose()?,
-                })
-            })
-            .transpose()?,
+        named: named_original.map(|original| NamedBlobs {
+            original: Some(original),
+            metadata: named_metadata,
+        }),
         superseded: Vec::new(),
         hold: hold_from(hold)?,
         retention_until: retention_until.map(instant_from).transpose()?,
@@ -296,7 +289,7 @@ async fn load_collections<C: ConnectionTrait>(
         let role: String = blob
             .try_get("", "role")
             .map_err(PORT.failing("reading a blob role"))?;
-        let address: String = blob
+        let address: ContentAddress = blob
             .try_get("", "address")
             .map_err(PORT.failing("reading a blob address"))?;
         let size: i64 = blob
@@ -304,7 +297,7 @@ async fn load_collections<C: ConnectionTrait>(
             .map_err(PORT.failing("reading a blob size"))?;
         row.blobs.push(BlobRef {
             role: role_from(&role)?,
-            address: address_from(&address)?,
+            address,
             size: size_from(size)?,
         });
     }
@@ -321,10 +314,10 @@ async fn load_collections<C: ConnectionTrait>(
         .await
         .map_err(PORT.failing("reading an asset's superseded manifests"))?;
     for held in &superseded {
-        let address: String = held
+        let address: ContentAddress = held
             .try_get("", "address")
             .map_err(PORT.failing("reading a superseded address"))?;
-        row.superseded.push(address_from(&address)?);
+        row.superseded.push(address);
     }
 
     Ok(())
@@ -392,28 +385,22 @@ async fn lost_among<C: ConnectionTrait>(
     connection: &C,
     rows: &[AssetRow],
 ) -> Result<BTreeSet<ContentAddress>, StoreError> {
-    let named: Vec<String> = rows
-        .iter()
-        .flat_map(|row| &row.blobs)
-        .map(|blob| blob.address.as_str().to_owned())
-        .collect();
-    if named.is_empty() {
+    let named = || rows.iter().flat_map(|row| &row.blobs);
+    if named().next().is_none() {
         return Ok(BTreeSet::new());
     }
     connection
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT address FROM lost_blobs WHERE repaired_at IS NULL AND address = ANY($1)",
-            [Value::from(named)],
+            [address::array(named().map(|blob| &blob.address))],
         ))
         .await
         .map_err(PORT.failing("reading which blobs are lost"))?
         .iter()
         .map(|row| {
-            let address: String = row
-                .try_get("", "address")
-                .map_err(PORT.failing("reading which blobs are lost"))?;
-            address_from(&address)
+            row.try_get("", "address")
+                .map_err(PORT.failing("reading which blobs are lost"))
         })
         .collect()
 }
@@ -453,7 +440,7 @@ async fn publish_again(
         .query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT DISTINCT asset_id FROM asset_blobs WHERE address = $1 ORDER BY asset_id",
-            [Value::from(address.as_str().to_owned())],
+            [Value::from(address)],
         ))
         .await
         .map_err(PORT.failing("listing the assets that name a blob"))?;
@@ -588,10 +575,7 @@ async fn raise(
 async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<(), StoreError> {
     let asset = Value::from(row.asset_id.as_str().to_owned());
     let named = |role: fn(&NamedBlobs) -> Option<&ContentAddress>| {
-        row.named
-            .as_ref()
-            .and_then(role)
-            .map(|address| address.as_str().to_owned())
+        address::optional(row.named.as_ref().and_then(role))
     };
     transaction
         .execute_raw(Statement::from_sql_and_values(
@@ -611,8 +595,8 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
                 Value::from(row.amk_version as i64),
                 Value::from(row.retention_until.map(to_micros)),
                 Value::from(to_micros(row.updated_at)),
-                Value::from(named(|named| named.original.as_ref())),
-                Value::from(named(|named| named.metadata.as_ref())),
+                named(|named| named.original.as_ref()),
+                named(|named| named.metadata.as_ref()),
                 Value::from(row.album_seq.map(|seq| seq as i64)),
                 Value::from(row.album_first_seq.map(|seq| seq as i64)),
             ],
@@ -636,7 +620,7 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
                 [
                     asset.clone(),
                     Value::from(blob.role.as_str().to_owned()),
-                    Value::from(blob.address.as_str().to_owned()),
+                    Value::from(&blob.address),
                     Value::from(size_to_column(blob.size)?),
                 ],
             ))
@@ -660,7 +644,7 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
                 [
                     asset.clone(),
                     Value::from(position as i64),
-                    Value::from(address.as_str().to_owned()),
+                    Value::from(address),
                 ],
             ))
             .await
@@ -1399,7 +1383,7 @@ impl AssetIndex for PostgresAssetIndex {
                     [
                         Value::from(owner.as_str().to_owned()),
                         Value::from(album.as_str().to_owned()),
-                        Value::from(address.as_str().to_owned()),
+                        Value::from(address),
                     ],
                 ))
                 .await
@@ -1435,7 +1419,7 @@ impl AssetIndex for PostgresAssetIndex {
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     FIND_REFERENCES_SQL,
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("looking an address up for the serving path"))?;
@@ -1679,10 +1663,7 @@ impl AssetIndex for PostgresAssetIndex {
                      ON CONFLICT (address) DO UPDATE \
                        SET found_at = excluded.found_at, repaired_at = NULL \
                        WHERE held.repaired_at IS NOT NULL",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(at)),
-                    ],
+                    [Value::from(address), Value::from(to_micros(at))],
                 ))
                 .await
                 .map_err(PORT.failing("recording a lost blob"))?;
@@ -1707,10 +1688,7 @@ impl AssetIndex for PostgresAssetIndex {
                     DbBackend::Postgres,
                     "UPDATE lost_blobs SET repaired_at = $2 \
                      WHERE address = $1 AND repaired_at IS NULL",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(at)),
-                    ],
+                    [Value::from(address), Value::from(to_micros(at))],
                 ))
                 .await
                 .map_err(PORT.failing("recording a repaired blob"))?;
@@ -1730,7 +1708,7 @@ impl AssetIndex for PostgresAssetIndex {
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "DELETE FROM lost_blobs WHERE address = $1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("forgetting a lost blob"))?;
@@ -1745,18 +1723,18 @@ impl AssetIndex for PostgresAssetIndex {
                 .query_all_raw(Statement::from_string(
                     DbBackend::Postgres,
                     "SELECT address, found_at, repaired_at FROM lost_blobs \
-                     ORDER BY address COLLATE \"C\"",
+                     ORDER BY address",
                 ))
                 .await
                 .map_err(&failed)?
                 .iter()
                 .map(|row| {
-                    let address: String = row.try_get("", "address").map_err(&failed)?;
+                    let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
                     let found_at: i64 = row.try_get("", "found_at").map_err(&failed)?;
                     let repaired_at: Option<i64> =
                         row.try_get("", "repaired_at").map_err(&failed)?;
                     Ok(Loss {
-                        address: address_from(&address)?,
+                        address,
                         found_at: instant_from(found_at)?,
                         repaired_at: repaired_at.map(instant_from).transpose()?,
                     })
@@ -1779,7 +1757,7 @@ impl AssetIndex for PostgresAssetIndex {
                                WHERE b.asset_id = a.asset_id AND b.address = $1) \
                        OR EXISTS (SELECT 1 FROM asset_superseded s \
                                   WHERE s.asset_id = a.asset_id AND s.address = $1)",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("counting the rows that name an address"))?

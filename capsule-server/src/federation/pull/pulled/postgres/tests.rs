@@ -55,13 +55,12 @@ fn counts_past_a_bigint_are_refused_and_negative_columns_are_corrupt() {
 #[test]
 fn a_hash_is_its_own_content_address() {
     let hash = Hash32([0xab; 32]);
-    assert_eq!(
-        address_of(&hash).expect("an address").as_str(),
-        hash.to_hex()
-    );
-    assert_eq!(hash_from_hex(&hash.to_hex()).expect("a hash"), hash);
+    let address = ContentAddress::from_digest(&hash);
+    assert_eq!(address.as_str(), hash.to_hex());
+    assert_eq!(address.digest(), hash);
+    assert_eq!(hash_from_bytes(&hash.0).expect("a hash"), hash);
     assert!(matches!(
-        hash_from_hex("not hex"),
+        hash_from_bytes(&hash.0[1..]),
         Err(StoreError::Corrupt { .. })
     ));
 }

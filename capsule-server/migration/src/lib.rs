@@ -196,6 +196,7 @@ migrations![
     m20260902_000043_inbox_by_address,
     m20260902_000044_lost_blobs,
     m20260902_000045_applied_manifest_age,
+    m20260902_000046_binary_addresses,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

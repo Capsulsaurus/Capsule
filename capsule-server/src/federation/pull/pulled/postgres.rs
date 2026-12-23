@@ -222,7 +222,7 @@ impl PulledBlobCharge for PeerBudgetCharge {
                     .collect();
                 let mut values = job_values(job);
                 for blob in chunk {
-                    values.push(Value::from(address_of(&blob.hash)?.as_str().to_owned()));
+                    values.push(Value::from(blob.hash.0.to_vec()));
                 }
                 let rows = transaction
                     .query_all_raw(Statement::from_sql_and_values(
@@ -303,9 +303,9 @@ impl PostgresPulledAlbums {
     /// this server's own state and never an absence.
     async fn held_bytes(&self, job: &JobKey, hash: &Hash32) -> Result<Option<Vec<u8>>, StoreError> {
         let doing = "looking up a held metadata blob";
-        let address = address_of(hash)?;
+        let address = ContentAddress::from_digest(hash);
         let mut values = job_values(job);
-        values.push(Value::from(address.as_str().to_owned()));
+        values.push(Value::from(&address));
         let rows = self
             .select(
                 "SELECT size FROM federation_pulled_metadata_blobs \
@@ -452,7 +452,7 @@ impl PostgresPulledAlbums {
         // `blobs` iterates in hash order, which is address order, so two commits sharing
         // addresses take their locks in one order and never wait on each other in a cycle.
         for (hash, bytes) in blobs {
-            let address = address_of(hash)?;
+            let address = ContentAddress::from_digest(hash);
             lock_held_blob(transaction, &address).await?;
             let placement = self
                 .blobs
@@ -462,10 +462,7 @@ impl PostgresPulledAlbums {
             tracing::trace!(%job, %address, stored = placement == Placement::Stored, "a pulled metadata blob is in the blob store");
             let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             let mut row = job_values(job);
-            row.extend([
-                Value::from(address.as_str().to_owned()),
-                Value::from(to_column(size)?),
-            ]);
+            row.extend([Value::from(&address), Value::from(to_column(size)?)]);
             rows.push(row);
         }
         let inserted = insert_rows(
@@ -481,7 +478,7 @@ impl PostgresPulledAlbums {
         // transaction (design/quota.md, the pulled total).
         let mut claimed = Vec::with_capacity(inserted.len());
         for row in &inserted {
-            let address: String = row.try_get("", "address").map_err(&failed)?;
+            let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
             let size: i64 = row.try_get("", "size").map_err(&failed)?;
             claimed.push((
                 job.peer.as_str().to_owned(),
@@ -499,10 +496,10 @@ impl PostgresPulledAlbums {
         inserted
             .iter()
             .map(|row| {
-                let address: String = row.try_get("", "address").map_err(&failed)?;
+                let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
                 let size: i64 = row.try_get("", "size").map_err(&failed)?;
                 Ok(HeldBlob {
-                    hash: hash_from_hex(&address)?,
+                    hash: address.digest(),
                     size: count_from(size, "blob size")?,
                 })
             })
@@ -556,20 +553,6 @@ fn to_column(value: u64) -> Result<i64, StoreError> {
 /// A `BIGINT` column as an unsigned count.
 fn count_from<T: TryFrom<i64>>(value: i64, what: &str) -> Result<T, StoreError> {
     T::try_from(value).map_err(|_| PORT.undecodable(format!("{value} is not a {what}")))
-}
-
-/// The blob-store address of `hash`.
-fn address_of(hash: &Hash32) -> Result<ContentAddress, StoreError> {
-    ContentAddress::parse(&hash.to_hex()).map_err(|error| StoreError::Rejected {
-        store: PORT.store,
-        detail: format!("{hash} is not a content address: {error}"),
-    })
-}
-
-/// A stored hex address as the hash it spells.
-fn hash_from_hex(hex: &str) -> Result<Hash32, StoreError> {
-    Hash32::from_hex(hex)
-        .map_err(|error| PORT.undecodable(format!("`{hex}` is not a hash: {error}")))
 }
 
 /// A stored head as the hash it holds.
@@ -688,7 +671,7 @@ fn asset_from(row: &QueryResult) -> Result<(String, AssetHead), StoreError> {
     let superseded: Vec<u8> = row.try_get("", "superseded").map_err(&failed)?;
     let deleted: bool = row.try_get("", "deleted").map_err(&failed)?;
     let amk_version: i64 = row.try_get("", "amk_version").map_err(&failed)?;
-    let metadata_blob: Option<String> = row.try_get("", "metadata_blob").map_err(&failed)?;
+    let metadata_blob: Option<Vec<u8>> = row.try_get("", "metadata_blob").map_err(&failed)?;
     Ok((
         asset_id,
         AssetHead {
@@ -696,7 +679,7 @@ fn asset_from(row: &QueryResult) -> Result<(String, AssetHead), StoreError> {
             superseded: decode_heads(&superseded)?,
             deleted,
             amk_version: count_from(amk_version, "AMK epoch")?,
-            metadata_blob: metadata_blob.as_deref().map(hash_from_hex).transpose()?,
+            metadata_blob: metadata_blob.as_deref().map(hash_from_bytes).transpose()?,
         },
     ))
 }
@@ -738,7 +721,7 @@ async fn write_heads(
             Value::from(encode_heads(&head.superseded)),
             Value::from(head.deleted),
             Value::from(i64::from(head.amk_version)),
-            Value::from(head.metadata_blob.map(|hash| hash.to_hex())),
+            Value::from(head.metadata_blob.map(|hash| hash.0.to_vec())),
         ]);
         rows.push(row);
     }
@@ -799,7 +782,7 @@ async fn write_entries(
             Value::from(to_micros(entry.changed_at)),
             Value::from(entry.manifest.clone()),
             Value::from(entry.head.map(|head| head.0.to_vec())),
-            Value::from(entry.metadata_blob.map(|hash| hash.to_hex())),
+            Value::from(entry.metadata_blob.map(|hash| hash.0.to_vec())),
             Value::from(entry.original_held),
             Value::from(entry.purged),
         ]);
@@ -810,7 +793,7 @@ async fn write_entries(
                 Value::from(position),
                 Value::from(ordinal),
                 Value::from(blob.role.to_owned()),
-                Value::from(blob.hash.to_hex()),
+                Value::from(blob.hash.0.to_vec()),
                 Value::from(to_column(blob.size)?),
             ]);
             blob_rows.push(row);
@@ -1050,10 +1033,10 @@ impl PulledAlbumReads for PostgresPulledAlbums {
                 tracing::trace!(%job, asset = asset_id, "a pulled asset has no readable entry");
                 return Ok(None);
             };
-            let metadata_blob: Option<String> = row
+            let metadata_blob: Option<Vec<u8>> = row
                 .try_get("", "metadata_blob")
                 .map_err(PORT.failing(doing))?;
-            let Some(hash) = metadata_blob.as_deref().map(hash_from_hex).transpose()? else {
+            let Some(hash) = metadata_blob.as_deref().map(hash_from_bytes).transpose()? else {
                 return Ok(None);
             };
             self.held_bytes(job, &hash).await
@@ -1117,7 +1100,7 @@ async fn holds_in(
             DbBackend::Postgres,
             "SELECT EXISTS (SELECT 1 FROM federation_pulled_metadata_blobs \
              WHERE address = $1) AS held",
-            vec![Value::from(address.as_str().to_owned())],
+            vec![Value::from(address)],
         ))
         .await
         .map_err(PORT.failing(doing))?
@@ -1142,11 +1125,11 @@ impl Inspect for PostgresPulledAlbums {
             {
                 let position: i64 = row.try_get("", "position").map_err(&failed)?;
                 let role: String = row.try_get("", "role").map_err(&failed)?;
-                let address: String = row.try_get("", "address").map_err(&failed)?;
+                let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
                 let size: i64 = row.try_get("", "size").map_err(&failed)?;
                 blobs.entry(position).or_default().push(PulledBlob {
                     role: role_from(&role)?,
-                    hash: hash_from_hex(&address)?,
+                    hash: address.digest(),
                     size: count_from(size, "blob size")?,
                 });
             }
@@ -1179,7 +1162,7 @@ impl Inspect for PostgresPulledAlbums {
                 let sync_seq: i64 = row.try_get("", "sync_seq").map_err(&failed)?;
                 let changed_at: i64 = row.try_get("", "changed_at").map_err(&failed)?;
                 let head: Option<Vec<u8>> = row.try_get("", "head").map_err(&failed)?;
-                let metadata_blob: Option<String> =
+                let metadata_blob: Option<Vec<u8>> =
                     row.try_get("", "metadata_blob").map_err(&failed)?;
                 Ok(AcceptedEntry {
                     asset_id: row.try_get("", "asset_id").map_err(&failed)?,
@@ -1190,7 +1173,7 @@ impl Inspect for PostgresPulledAlbums {
                     })?,
                     manifest: row.try_get("", "manifest").map_err(&failed)?,
                     head: head.as_deref().map(hash_from_bytes).transpose()?,
-                    metadata_blob: metadata_blob.as_deref().map(hash_from_hex).transpose()?,
+                    metadata_blob: metadata_blob.as_deref().map(hash_from_bytes).transpose()?,
                     blobs: blobs.remove(&position).unwrap_or_default(),
                     derivative_manifests: derivatives.remove(&position).unwrap_or_default(),
                     original_held: row.try_get("", "original_held").map_err(&failed)?,

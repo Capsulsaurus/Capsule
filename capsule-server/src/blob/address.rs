@@ -5,8 +5,9 @@
 //! `blobs/{hash[0:2]}/{hash[2:4]}/{hash}.bin` is the settled layout
 //! (design/filesystem/server.md, "Blob Store Layout"), and the shard segments are slices of the
 //! address's *own* hex. That only works while the address really is 64 lowercase-hex characters,
-//! so the shard is derived from exactly one place — [`ContentAddress`] — and that type has one
-//! constructor, [`ContentAddress::parse`], which is the invariant's only gate. There is no
+//! so the shard is derived from exactly one place — [`ContentAddress`] — and that type is
+//! made only from a digest ([`ContentAddress::from_digest`]) or from text that spells one
+//! ([`ContentAddress::parse`]). There is no
 //! `From<String>`, no `new`, and no public field: a `&str` cannot reach a path.
 //!
 //! # If the digest ever changes
@@ -25,6 +26,8 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+
+use capsule_core::crypto::hash::Hash32;
 
 /// A SHA-256 ciphertext content address is exactly 64 lowercase-hex characters.
 pub const CONTENT_ADDRESS_LEN: usize = 64;
@@ -114,6 +117,16 @@ impl ContentAddress {
             }
         }
         Ok(Self(hash.to_owned()))
+    }
+
+    /// The address a digest is.
+    pub fn from_digest(digest: &Hash32) -> Self {
+        Self(digest.to_hex())
+    }
+
+    /// The digest this address spells: the 32 bytes the database holds.
+    pub fn digest(&self) -> Hash32 {
+        Hash32::from_hex(&self.0).expect("an address is the hex of a digest")
     }
 
     /// The address's hex.
