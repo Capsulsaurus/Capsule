@@ -605,5 +605,35 @@ pub trait UploadSessionStore: std::fmt::Debug + Send + Sync {
     ) -> StoreFuture<'_, Vec<UploadId>>;
 }
 
+/// How long a session that left its claim stays readable at least, whatever its cap: the time
+/// its client has to read how the finalization ended.
+pub const OUTCOME_GRACE: SignedDuration = SignedDuration::from_hours(1);
+
+/// When a session that was created at `created_at` under the lifetime cap `ttl` expires, once it
+/// moves from status `from` to `to` at `now`; `current` is when it expired until then.
+///
+/// A claimed session does not expire: its finalization is never lost to the cap, however long it
+/// takes or an outage strands it. Leaving the claim puts the cap back, extended to
+/// [`OUTCOME_GRACE`] from now where less is left.
+pub fn expiry_after(
+    from: UploadSessionStatus,
+    to: UploadSessionStatus,
+    created_at: Timestamp,
+    current: Timestamp,
+    ttl: SignedDuration,
+    now: Timestamp,
+) -> Timestamp {
+    use UploadSessionStatus::WaitingForProcessing as Claimed;
+    match (from, to) {
+        (_, Claimed) => Timestamp::MAX,
+        // Never more than a whole cap from now, whatever `created_at` says: a clock stepped back
+        // must not leave a record behind for ever.
+        (Claimed, _) => super::deadline(created_at, ttl)
+            .min(super::deadline(now, ttl))
+            .max(super::deadline(now, OUTCOME_GRACE)),
+        _ => current,
+    }
+}
+
 #[cfg(test)]
 mod tests;

@@ -31,8 +31,8 @@ use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::to_micros;
 use crate::store::upload::{
-    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UnclaimedFail,
-    UploadSessionRecord, UploadSessionStatus, UploadSessionStore,
+    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, OUTCOME_GRACE, UnclaimedDiscard,
+    UnclaimedFail, UploadSessionRecord, UploadSessionStatus, UploadSessionStore, expiry_after,
 };
 use crate::store::{
     AlbumId, AssetId, Clock, OwnerId, StoreError, StoreFuture, UploadId, UserId, deadline,
@@ -55,6 +55,13 @@ const EVICTABLE: &str = "('pending', 'uploading')";
 /// The statuses that are not terminal.
 const ACTIVE: &str = "('pending', 'uploading', 'waiting_for_processing')";
 
+/// The expiry of a session leaving its claim: `$4` its lifetime cap, `$5` a whole cap from now,
+/// and `$6` the least it stays readable for its outcome; any other keeps its own.
+/// [`expiry_after`] in SQL.
+const EXPIRY_ON_LEAVING_A_CLAIM: &str = "expires_at = CASE \
+     WHEN status = 'waiting_for_processing' THEN GREATEST(LEAST(created_at + $4, $5), $6) \
+     ELSE expires_at END";
+
 /// The PostgreSQL [`UploadSessionStore`].
 #[derive(Debug, Clone)]
 pub struct PostgresUploadSessions {
@@ -75,6 +82,16 @@ impl PostgresUploadSessions {
 
     fn now(&self) -> Value {
         Value::from(to_micros(self.clock.now()))
+    }
+
+    /// What [`EXPIRY_ON_LEAVING_A_CLAIM`] binds.
+    fn leaving_a_claim(&self) -> [Value; 3] {
+        let now = self.clock.now();
+        [
+            Value::from(i64::try_from(self.ttl.as_micros()).unwrap_or(i64::MAX)),
+            Value::from(to_micros(deadline(now, self.ttl))),
+            Value::from(to_micros(deadline(now, OUTCOME_GRACE))),
+        ]
     }
 
     /// Run an `UPDATE … RETURNING` against one live session and read it back.
@@ -172,7 +189,15 @@ impl UploadSessionStore for PostgresUploadSessions {
 
     fn open(&self, record: UploadSessionRecord) -> StoreFuture<'_, ()> {
         Box::pin(async move {
-            let expires_at = deadline(self.clock.now(), self.ttl);
+            let now = self.clock.now();
+            let expires_at = expiry_after(
+                record.status,
+                record.status,
+                record.created_at,
+                deadline(now, self.ttl),
+                self.ttl,
+                now,
+            );
             self.connection
                 .execute_raw(statement(
                     &format!(
@@ -349,13 +374,17 @@ impl UploadSessionStore for PostgresUploadSessions {
         status: UploadSessionStatus,
     ) -> StoreFuture<'a, Option<UploadSessionRecord>> {
         Box::pin(async move {
+            let mut values = vec![Value::from(status.as_str())];
+            // Moving into the claim lifts the cap; anything else puts it back on leaving one.
+            let assignments = if status == UploadSessionStatus::WaitingForProcessing {
+                values.push(Value::from(to_micros(Timestamp::MAX)));
+                "status = $3, expires_at = $4".to_owned()
+            } else {
+                values.extend(self.leaving_a_claim());
+                format!("status = $3, {EXPIRY_ON_LEAVING_A_CLAIM}")
+            };
             let updated = self
-                .update_live(
-                    upload,
-                    "status = $3",
-                    vec![Value::from(status.as_str())],
-                    "setting an upload status",
-                )
+                .update_live(upload, &assignments, values, "setting an upload status")
                 .await?;
             tracing::debug!(%upload, status = status.as_str(), hit = updated.is_some(), "set upload status");
             Ok(updated)
@@ -368,11 +397,16 @@ impl UploadSessionStore for PostgresUploadSessions {
         failure_code: &'a str,
     ) -> StoreFuture<'a, Option<UploadSessionRecord>> {
         Box::pin(async move {
+            let mut values = vec![Value::from(failure_code.to_owned())];
+            values.extend(self.leaving_a_claim());
             let updated = self
                 .update_live(
                     upload,
-                    "status = 'failed_processing', failure_code = $3",
-                    vec![Value::from(failure_code.to_owned())],
+                    &format!(
+                        "status = 'failed_processing', failure_code = $3, \
+                         {EXPIRY_ON_LEAVING_A_CLAIM}"
+                    ),
+                    values,
                     "failing an upload session",
                 )
                 .await?;
@@ -387,11 +421,17 @@ impl UploadSessionStore for PostgresUploadSessions {
                 .connection
                 .query_one_raw(statement(
                     &format!(
-                        "UPDATE upload_sessions SET status = 'waiting_for_processing' \
+                        "UPDATE upload_sessions \
+                         SET status = 'waiting_for_processing', expires_at = $3 \
                          WHERE upload_id = $1 AND expires_at > $2 AND status IN {EVICTABLE} \
                          RETURNING {COLUMNS}"
                     ),
-                    [Value::from(upload.as_str().to_owned()), self.now()],
+                    [
+                        Value::from(upload.as_str().to_owned()),
+                        self.now(),
+                        // A claimed session does not expire ([`expiry_after`]).
+                        Value::from(to_micros(Timestamp::MAX)),
+                    ],
                 ))
                 .await
                 .map_err(PORT.failing("claiming finalization"))?;

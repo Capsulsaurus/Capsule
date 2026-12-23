@@ -352,10 +352,14 @@ pub async fn release_logged(context: &UploadContext, record: &UploadSessionRecor
 /// is already gone refunds nothing, so a second discard of the same session cannot refund the
 /// link twice.
 pub async fn refund_drop_logged(drops: &dyn DropStore, record: &UploadSessionRecord) {
-    if !record.is_guest_drop() {
-        return;
+    if record.is_guest_drop() {
+        refund_link_logged(drops, &record.upload_id).await;
     }
-    let upload = &record.upload_id;
+}
+
+/// [`refund_drop_logged`] by session id, for a caller whose session record is gone. An album
+/// session's id holds no declaration, so it refunds nothing.
+pub async fn refund_link_logged(drops: &dyn DropStore, upload: &UploadId) {
     match drops.take_reservation(upload).await {
         Ok(Some(pending)) => match drops.refund(&pending.opaque_id, pending.size).await {
             Ok(()) => tracing::info!(

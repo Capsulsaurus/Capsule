@@ -2633,6 +2633,13 @@ impl SwitchableUploads {
         self.claim_after_progress.store(true, Ordering::SeqCst);
     }
 
+    /// Whether `id` is claimed for finalization and not yet terminal.
+    pub(crate) async fn claimed_for_test(&self, id: &str) -> bool {
+        self.read_for_test(id)
+            .await
+            .is_some_and(|record| record.status == UploadSessionStatus::WaitingForProcessing)
+    }
+
     /// Claim `id`'s finalization out from under the server, as a concurrent finalizer would.
     pub(crate) async fn claim_for_test(&self, id: &str) {
         let claim = self
@@ -5235,6 +5242,17 @@ impl Fixture {
     /// are the stores that listener serves.
     pub(crate) fn app(&self) -> App {
         self.app.clone()
+    }
+
+    /// The upload upkeep `serve` runs on a tick, over this fixture's stores.
+    pub(crate) fn upkeep(&self) -> capsule_server::upload::upkeep::Upkeep {
+        use kynos::di::Provides as _;
+
+        capsule_server::upload::upkeep::Upkeep::new(
+            self.app.provide(),
+            self.app.provide(),
+            self.app.provide(),
+        )
     }
 
     /// The application context, plus the clock it was built on.

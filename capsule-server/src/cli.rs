@@ -772,7 +772,7 @@ async fn prepare(
     // Detached too: only the durable arm has expired rows to reclaim.
     let _expiry_sweeper = assembled.spawn_expiry_sweeper();
     // After the scrub, which assumes nothing discards a session while it runs.
-    let _pressure_relief = assembled.spawn_pressure_relief();
+    let _upload_upkeep = assembled.spawn_upload_upkeep();
     // The router is built here rather than through `Assembled::service` because the trusted-proxy
     // policy is a property of the listener's deployment, not of the assembled stores (#704).
     tracing::info!(

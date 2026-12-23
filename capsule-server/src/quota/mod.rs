@@ -949,6 +949,11 @@ impl QuotaContext {
         self.quotas.as_ref()
     }
 
+    /// The ledger, shared with a worker that outlives a request.
+    pub fn shared(&self) -> Arc<dyn QuotaStore> {
+        Arc::clone(&self.quotas)
+    }
+
     /// The clock a crossing is stamped from.
     pub fn clock(&self) -> &dyn crate::store::Clock {
         self.clock.as_ref()

@@ -324,30 +324,26 @@ impl Assembled {
         }))
     }
 
-    /// Start the loop that discards stale sessions while the blob store is full
-    /// ([`crate::upload::reservation::relieve_pressure`]).
-    ///
-    /// One pass every [`PRESSURE_TICK`]; a store that admits writes costs the pass one look at
-    /// its free space. A pass that fails is logged and the next tick tries again.
-    pub fn spawn_pressure_relief(&self) -> tokio::task::JoinHandle<()> {
+    /// Start the upload sessions' upkeep ([`Upkeep`](crate::upload::upkeep::Upkeep)): one pass
+    /// every [`UPKEEP_TICK`](crate::upload::upkeep::UPKEEP_TICK), the first a tick after boot,
+    /// which has just run its own scrub.
+    pub fn spawn_upload_upkeep(&self) -> tokio::task::JoinHandle<()> {
         use kynos::di::Provides as _;
 
-        let upload: UploadContext = self.app.provide();
-        let drops: crate::drop::DropContext = self.app.provide();
+        use crate::upload::upkeep::{UPKEEP_TICK, Upkeep};
+
+        let mut upkeep = Upkeep::new(self.app.provide(), self.app.provide(), self.app.provide());
         tracing::info!(
-            tick_secs = PRESSURE_TICK.as_secs(),
-            "starting the storage pressure relief"
+            tick_secs = UPKEEP_TICK.as_secs(),
+            "starting the upload upkeep"
         );
         tokio::spawn(async move {
-            let mut ticks = tokio::time::interval(PRESSURE_TICK);
+            let mut ticks =
+                tokio::time::interval_at(tokio::time::Instant::now() + UPKEEP_TICK, UPKEEP_TICK);
             ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 ticks.tick().await;
-                if let Err(error) =
-                    crate::upload::reservation::relieve_pressure(&upload, drops.drops()).await
-                {
-                    tracing::warn!(%error, "a pressure relief pass failed; the next tick retries");
-                }
+                upkeep.pass().await;
             }
         })
     }
@@ -376,11 +372,6 @@ impl Assembled {
         }))
     }
 }
-
-/// How often [`Assembled::spawn_pressure_relief`] looks at the blob store's free space.
-///
-/// A minute: about as long as a client refused for a full store waits before it asks again.
-pub const PRESSURE_TICK: std::time::Duration = std::time::Duration::from_mins(1);
 
 /// How often the pull worker's loop runs a round.
 ///

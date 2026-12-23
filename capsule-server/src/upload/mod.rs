@@ -64,12 +64,14 @@ pub mod advice;
 pub mod authority;
 pub mod body;
 pub mod chunk;
+pub mod driving;
 pub mod envelope;
 pub mod finalize;
 pub mod policy;
 pub mod reservation;
 pub mod scrub;
 pub mod signer;
+pub mod upkeep;
 pub mod visibility;
 
 use std::sync::Arc;
@@ -157,6 +159,16 @@ impl UploadContext {
     /// suspension checks session creation applies ([`crate::quota::charge_upload`]).
     pub fn quota(&self) -> &QuotaContext {
         &self.quota
+    }
+
+    /// The sweep that gives back what expired sessions reserved, over these collaborators.
+    pub fn reservation_sweep(&self) -> reservation::ReservationSweep {
+        reservation::ReservationSweep::new(
+            self.quota.shared(),
+            Arc::clone(&self.blobs),
+            Arc::clone(&self.sessions),
+            self.quota.limits(),
+        )
     }
 
     /// The clock every record, deadline and drift bound is stamped from.

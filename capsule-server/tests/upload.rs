@@ -3539,6 +3539,120 @@ async fn custody_of(fixture: &Fixture, id: &str) -> Vec<capsule_server::ledger::
         .collect()
 }
 
+/// S1: a finalization whose terminal write an outage refused is finished by the running server,
+/// even once the outage has outlasted the 24-hour cap.
+#[tokio::test]
+async fn a_finalization_an_outage_stranded_is_finished_without_a_reboot() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (id, whole) = die_mid_finalize(&fixture, &bearer, DiedAfter::IndexWrite).await;
+    let mut upkeep = fixture.upkeep();
+
+    fixture.uploads.refuse_status_writes(true);
+    upkeep.pass().await;
+    assert!(
+        fixture.uploads.claimed_for_test(&id).await,
+        "the store still refuses the write, so the claim waits"
+    );
+
+    fixture.clock.advance(jiff::SignedDuration::from_hours(30));
+    fixture.uploads.refuse_status_writes(false);
+    upkeep.pass().await;
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+    let bearer = fixture.bearer().await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
+}
+
+/// S1: a refusal whose status write was lost keeps the bytes, so the next pass reaches the same
+/// refusal rather than one about a missing stage.
+#[tokio::test]
+async fn a_refusal_an_outage_stranded_is_recorded_as_it_was() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    fixture.uploads.refuse_status_writes(true);
+    let refused_before = fixture.uploads.refused_status_writes();
+    let wrong = vec![0_u8; second.len()];
+    fixture
+        .chunk(&id, 4096, &wrong, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture.uploads.refused_status_writes() == refused_before {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the detached finalization reaches its terminal write");
+    fixture.uploads.refuse_status_writes(false);
+
+    // The refused finalizer may still be returning; a pass leaves it alone until it has.
+    let mut upkeep = fixture.upkeep();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture.uploads.claimed_for_test(&id).await {
+            upkeep.pass().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("upkeep ends the claim");
+    let record = fixture.uploads.read_for_test(&id).await.expect("readable");
+    assert_eq!(record.status.as_str(), "failed_processing");
+    assert_eq!(
+        record.failure_code.as_deref(),
+        Some("error.upload.content_hash_mismatch")
+    );
+}
+
+/// I10: an expired session leaves no stage and no reservation behind, in a server that does not
+/// restart; a stage younger than the grace is a create still opening its session.
+#[tokio::test]
+async fn an_expired_sessions_stage_and_charge_go_without_a_reboot() {
+    use capsule_server::blob::BlobStore as _;
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let upload = capsule_server::store::UploadId::new(id);
+    let uploader = fixture
+        .uploads
+        .read_for_test(upload.as_str())
+        .await
+        .expect("live")
+        .upload_user_id;
+    let staged = async || fixture.blobs.staged().await.expect("listed");
+    let mut upkeep = fixture.upkeep();
+
+    upkeep.pass().await;
+    assert_eq!(
+        staged().await,
+        std::slice::from_ref(&upload),
+        "a live session's stage"
+    );
+    fixture.clock.advance(jiff::SignedDuration::from_hours(48));
+    upkeep.pass().await;
+    assert_eq!(staged().await, [upload], "only just seen without a session");
+    fixture.clock.advance(jiff::SignedDuration::from_mins(10));
+    upkeep.pass().await;
+    assert!(staged().await.is_empty(), "the stage outlived its session");
+    let usage = fixture.quotas.usage(&uploader).await.expect("answers");
+    assert_eq!(usage.used, 0, "and so did its reservation");
+}
+
 /// Recover a claim whose finalizer died at `died`, and assert it converges on success.
 async fn recover_past_the_commit(died: DiedAfter) {
     use capsule_server::blob::ContentAddress;

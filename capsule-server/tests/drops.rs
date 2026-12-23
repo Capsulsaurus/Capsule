@@ -2754,6 +2754,26 @@ async fn a_refused_or_expired_drop_gives_the_owner_the_charge_back() {
     assert_eq!(charged(&fixture).await, 0, "nor does one that expired");
 }
 
+/// I10: a drop its guest never finished gives the link its file and bytes back, and leaves no
+/// stage, in a server that does not restart.
+#[tokio::test]
+async fn an_expired_drop_gives_its_link_the_caps_back() {
+    use capsule_server::blob::BlobStore as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (id, _) = open_drop(&fixture, &bearer, 1, &payload(b'e', 8192)).await;
+    assert_eq!(link_totals(&fixture, &id).await, (1, 8192));
+
+    let mut upkeep = fixture.upkeep();
+    fixture.clock.advance(SignedDuration::from_hours(48));
+    upkeep.pass().await;
+    fixture.clock.advance(SignedDuration::from_mins(10));
+    upkeep.pass().await;
+    assert_eq!(link_totals(&fixture, &id).await, (0, 0));
+    assert!(fixture.blobs.staged().await.expect("listed").is_empty());
+}
+
 #[tokio::test]
 async fn an_adopted_drop_is_charged_once() {
     let fixture = Fixture::with_quota(one_drop());
