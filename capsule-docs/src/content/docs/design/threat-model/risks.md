@@ -369,17 +369,17 @@ R19 (planned #1605). There is one negative fixture per terminal reject reason, a
 
 ### The plaintext library in OS backups
 
-**Critical.** The Apple library root is not excluded from system backup, so plaintext originals and the index can reach a provider's cloud. On Android the library is in the app's no-backup directory, which is its only protection: the manifest allows backup and declares no rules, so preferences are backed up and one path change would expose the rest.
+**Critical.** The Apple library root is not excluded from system backup, so plaintext originals and the index can reach a provider's cloud. On Android the library is in the app's no-backup directory, and the manifest excludes everything else the app stores.
 
-**Why the checks miss it.** No test reads the platform's backup configuration. **What would show it:** a build check.
+**Why the checks miss it.** No test reads the Apple platforms' backup configuration. **What would show it:** a build check.
 
 :::rules[Mitigation]{complete}
 
-R20 (planned #1380, #1541). The library root is excluded on each platform, and a build test asserts it.
+R20 (planned #1380). The library root is excluded on each platform, and a build test asserts it.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/platform-integrations/#the-plaintext-boundary).
+**Status.** Open on Apple platforms. On Android :rule[design/platform-integrations#B6] does it. **Owner:** [](/design/platform-integrations/#the-plaintext-boundary).
 
 ### Trusted-contact release before the notice period ends
 
