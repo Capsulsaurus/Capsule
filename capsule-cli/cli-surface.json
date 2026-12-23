@@ -658,6 +658,170 @@
       "name": "docs"
     },
     {
+      "about": "Take files from people without an account, through upload links",
+      "name": "drop",
+      "subcommands": [
+        {
+          "about": "Issue, list and revoke the links people upload through",
+          "name": "link",
+          "subcommands": [
+            {
+              "about": "Issue an upload link, and print the URL to send. Files sent through it are encrypted in the sender's browser and wait for you to accept them",
+              "args": [
+                {
+                  "help": "Path to the Capsule library whose keys open what is sent",
+                  "id": "library",
+                  "long": "library",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "PATH"
+                  ]
+                },
+                {
+                  "help": "When the link stops taking files, as an RFC 3339 timestamp (e.g. 2026-12-31T23:59:59Z)",
+                  "id": "expires_at",
+                  "long": "expires-at",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "TIMESTAMP"
+                  ]
+                },
+                {
+                  "help": "The most bytes the link takes in total, counted encrypted",
+                  "id": "max_total_bytes",
+                  "long": "max-total-bytes",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "BYTES"
+                  ]
+                },
+                {
+                  "help": "The most files the link takes",
+                  "id": "max_file_count",
+                  "long": "max-file-count",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "COUNT"
+                  ]
+                },
+                {
+                  "help": "The most bytes one file may have, counted encrypted",
+                  "id": "max_file_size",
+                  "long": "max-file-size",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": true,
+                  "value_names": [
+                    "BYTES"
+                  ]
+                },
+                {
+                  "help": "Close the link after its first file",
+                  "id": "single_use",
+                  "long": "single-use",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Read the library passphrase from stdin instead of prompting, so the command works in scripts and CI where there is no terminal",
+                  "id": "passphrase_stdin",
+                  "long": "passphrase-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Protect the link with a passphrase the sender must type before uploading",
+                  "id": "protect",
+                  "long": "protect",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "With --protect, read the link passphrase from stdin instead of prompting (the line after the library passphrase when --passphrase-stdin is also given)",
+                  "id": "link_passphrase_stdin",
+                  "long": "link-passphrase-stdin",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                },
+                {
+                  "help": "Print the issued link as one JSON document on stdout: its opaque id, URL, limits, and whether it is passphrase-protected",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "create"
+            },
+            {
+              "about": "List this account's upload links, oldest first, revoked ones included",
+              "args": [
+                {
+                  "help": "Print the links as one JSON array on stdout",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "list"
+            },
+            {
+              "about": "Revoke an upload link, so it takes no more files. What already arrived stays",
+              "args": [
+                {
+                  "help": "The link's opaque id: the 32 hex characters after /u/ in its URL",
+                  "id": "opaque_id",
+                  "positional": true,
+                  "repeatable": false,
+                  "required": true,
+                  "takes_value": true,
+                  "value_names": [
+                    "OPAQUE_ID"
+                  ]
+                },
+                {
+                  "help": "Print the outcome as one JSON document on stdout: the revoked link's opaque id",
+                  "id": "json",
+                  "long": "json",
+                  "positional": false,
+                  "repeatable": false,
+                  "required": false,
+                  "takes_value": false
+                }
+              ],
+              "name": "revoke"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "about": "Correct an asset's capture time or location; the original's value is always kept",
       "name": "edit",
       "subcommands": [

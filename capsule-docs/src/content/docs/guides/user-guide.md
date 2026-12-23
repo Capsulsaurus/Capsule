@@ -105,6 +105,18 @@ walk are in the library; once they are gone, so is that context.
   fragment, which never reaches the server.
 - `capsule share revoke <id>` stops a link from opening.
 
+## Take files from others
+
+- `capsule drop link create --library ./photos` issues a link through which anyone can send you
+  files from a browser, without an account. The files are encrypted before they leave the browser
+  and wait on your server. `--max-file-count`, `--max-total-bytes`, `--max-file-size`,
+  `--expires-at` and `--single-use` limit the link, and `--protect` asks senders for a passphrase.
+  Copy the URL when it is printed: it cannot be shown again.
+- `capsule drop link list` lists your links and what each has taken, and
+  `capsule drop link revoke <id>` closes one.
+- No client can open what arrives yet
+  ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
+
 ## Sync another machine
 
 - `capsule sync` pulls the library's change feed from the server; `capsule list` shows what it
