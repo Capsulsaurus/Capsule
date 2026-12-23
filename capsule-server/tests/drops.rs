@@ -2209,6 +2209,34 @@ async fn a_drop_deposit_whose_process_died_is_recovered_at_boot_and_never_finali
     }
 }
 
+/// A deposit resumed after its commit flushes the blob it finds before the drop is filed.
+#[tokio::test]
+async fn a_recovered_deposit_whose_blob_cannot_be_flushed_files_nothing() {
+    use capsule_server::blob::BlobStore as _;
+    use capsule_server::store::UploadId;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'f', 4096);
+    let (id, upload_id) = open_drop(&fixture, &bearer, 63, &bytes).await;
+    record_without_depositing(&fixture, &upload_id, 0, &bytes).await;
+    fixture.uploads.claim_for_test(&upload_id).await;
+    let address = ContentAddress::parse(&checksum(&bytes)).expect("an address");
+    fixture
+        .blobs
+        .commit(&UploadId::new(&upload_id), &address)
+        .await
+        .expect("the stage commits");
+    fixture.blobs.fail_flush_of(address.as_str());
+
+    let (_, deposits) = recover_at_boot(&fixture).await;
+    assert_eq!(deposits.failed.len(), 1, "{deposits:?}");
+    let refused = probed(&fixture, &id, &upload_id).await;
+    assert_eq!(refused["status"], "failed_processing");
+    assert_eq!(refused["error_code"], "error.upload.storage_failed");
+    assert_eq!(link_totals(&fixture, &id).await, (0, 0));
+}
+
 /// A guest's bytes are hashed on the blocking pool too, on arrival and at the deposit (#1377).
 #[tokio::test]
 async fn a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread() {

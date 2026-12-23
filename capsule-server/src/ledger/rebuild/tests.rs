@@ -1824,3 +1824,27 @@ async fn an_unsigned_delete_is_reported_and_its_asset_comes_back() {
     assert_eq!(state(&empty).await, AssetState::Tombstoned);
     assert!(report.owners[0].unvouched.is_empty());
 }
+
+/// A rebuild may follow the crash that left a blob renamed and not flushed, so it flushes each blob
+/// before the row that names it. A dry run flushes nothing.
+#[tokio::test]
+async fn a_blob_that_cannot_be_flushed_restores_no_row() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "unflushed", false).await;
+    let row = server.index.read(&id).await.expect("read").expect("a row");
+    server.blobs.fail_flush_of(&row.blobs[0].address);
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    let context = server.rebuild_into(empty.clone());
+    rebuild(&context, Mode::DryRun).await.expect("a dry run");
+    let refused = rebuild(&context, Mode::Apply).await;
+    assert!(
+        matches!(
+            refused,
+            Err(RebuildError::Blobs(BlobError::FlushFailed { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(empty.read(&id).await.expect("read"), None);
+}

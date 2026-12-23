@@ -275,7 +275,7 @@ async fn commit(
                 .blobs()
                 .claim(&address)
                 .await
-                .map_err(blob_unavailable("stat the drop's content address"))?;
+                .map_err(not_durable("claim the drop's content address"))?;
             if committed.is_none_or(|stat| stat.size != record.total_size) {
                 return Err(DepositFailure::StorageInconsistent {
                     expected: record.total_size,
@@ -307,13 +307,7 @@ async fn commit(
             .blobs()
             .commit(upload, &address)
             .await
-            .map_err(|error| match error {
-                BlobError::FlushFailed { .. } | BlobError::Degraded => {
-                    tracing::error!(%error, %upload, "a deposit could not make its blob durable");
-                    DepositFailure::StorageFailed(error.to_string())
-                }
-                other => blob_unavailable("commit the staged drop")(other),
-            })?;
+            .map_err(not_durable("commit the staged drop"))?;
     }
     Ok(address)
 }
@@ -476,6 +470,17 @@ fn unavailable(doing: &'static str) -> impl Fn(StoreError) -> DepositFailure {
     move |error| {
         tracing::error!(%error, operation = doing, "a store could not answer for a deposit");
         DepositFailure::Unavailable(format!("could not {doing}"))
+    }
+}
+
+/// A commit, or the claim of a blob already in place, that failed: a failed flush says so.
+fn not_durable(doing: &'static str) -> impl Fn(BlobError) -> DepositFailure {
+    move |error| match error {
+        BlobError::FlushFailed { .. } | BlobError::Degraded => {
+            tracing::error!(%error, operation = doing, "a deposit could not make its blob durable");
+            DepositFailure::StorageFailed(error.to_string())
+        }
+        other => blob_unavailable(doing)(other),
     }
 }
 

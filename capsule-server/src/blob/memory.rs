@@ -45,6 +45,8 @@ struct State {
     held: BTreeMap<ContentAddress, (QuarantineReason, u64)>,
     /// Names that are not blobs, as [`InMemoryBlobStore::plant_debris`] planted them.
     debris: BTreeSet<String>,
+    /// Blobs whose flush fails, as [`InMemoryBlobStore::fail_flush_of`] armed it.
+    unflushable: BTreeSet<ContentAddress>,
 }
 
 /// In-memory [`BlobStore`].
@@ -65,6 +67,13 @@ impl InMemoryBlobStore {
     /// spirit and in fact: nothing in the server calls it.
     pub fn plant_debris(&self, relative: &str) {
         lock(&self.state).debris.insert(relative.to_owned());
+    }
+
+    /// Make every later flush of the blob at `address` fail: the double's answer to a blob that a
+    /// lost process renamed into place and never flushed, on a disk that then fails. Called by
+    /// tests only.
+    pub fn fail_flush_of(&self, address: &ContentAddress) {
+        lock(&self.state).unflushable.insert(address.clone());
     }
 
     /// The bytes staged for `upload`, for a test that wants to look without committing.
@@ -215,6 +224,19 @@ impl BlobStore for InMemoryBlobStore {
                 address: address.clone(),
                 size: bytes.len() as u64,
             }))
+        })
+    }
+
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
+        Box::pin(async move {
+            let found = self.stat(address).await?;
+            if found.is_some() && lock(&self.state).unflushable.contains(address) {
+                return Err(BlobError::FlushFailed {
+                    operation: "flush a blob in place",
+                    detail: "injected".to_owned(),
+                });
+            }
+            Ok(found)
         })
     }
 

@@ -690,9 +690,9 @@ async fn advance(
         let size = context
             .upload
             .blobs()
-            .stat(&walked.address)
+            .claim(&walked.address)
             .await
-            .map_err(|error| Unavailable(format!("stat a manifest: {error}")))?
+            .map_err(|error| Unavailable(format!("claim a manifest: {error}")))?
             .map_or(0, |stat| stat.size);
         ledger
             .append(&authority.owner, event(None), now, signer)

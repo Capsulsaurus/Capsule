@@ -1053,6 +1053,31 @@ async fn an_advance_missing_a_blob_applies_nothing() {
     );
 }
 
+/// A manifest the walk found in place is flushed before a row names it.
+#[tokio::test]
+async fn an_advance_over_a_manifest_that_cannot_be_flushed_applies_nothing() {
+    let server = Server::new();
+    let asset = Asset::new("unflushed");
+    asset.hold(&server).await;
+    let create = asset.create();
+    server.store(&create).await;
+    server.reannounce(alice(), &create).await;
+    let before = server.index.read(&asset.asset_id()).await.expect("read");
+    let edited = b"edited metadata".to_vec();
+    server.store(&edited).await;
+    let update = asset.update(&create, &edited);
+    let found = server.store(&update).await;
+    let delete = asset.after(&update, Action::Delete);
+    server.blobs.fail_flush_of(&found);
+
+    let answer = reannounce(server.context(), &UserId::new(alice().to_string()), &delete).await;
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(
+        server.index.read(&asset.asset_id()).await.expect("read"),
+        before
+    );
+}
+
 /// An advance is refused in the index transaction like any other write.
 #[tokio::test]
 async fn an_advance_whose_authority_lapsed_is_refused() {

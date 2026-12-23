@@ -1073,22 +1073,34 @@ async fn compare_or_restore(
     let existing = match context.index.read(&asset).await? {
         Some(existing) => Some(existing),
         None if mode == Mode::DryRun => None,
-        None => match context.index.restore(row.clone()).await? {
-            RestoreOutcome::Restored => {
-                charge(context, &row, facts).await?;
-                None
+        None => {
+            // The process whose crash the rebuild follows may have renamed a blob into place and
+            // never flushed it. One that is missing is reported as dangling already.
+            for address in row
+                .blobs
+                .iter()
+                .map(|blob| &blob.address)
+                .chain(&row.superseded)
+            {
+                context.blobs.claim(address).await?;
             }
-            // A finalization landed between the read and the restore.
-            RestoreOutcome::Present(existing) => Some(*existing),
-            // A rebuild names no authority: the ledger's own checks are what admit its rows.
-            RestoreOutcome::Unauthorized(fault) => {
-                return Err(StoreError::Rejected {
-                    store: "asset-index",
-                    detail: format!("a rebuild's restore was refused: {fault:?}"),
+            match context.index.restore(row.clone()).await? {
+                RestoreOutcome::Restored => {
+                    charge(context, &row, facts).await?;
+                    None
                 }
-                .into());
+                // A finalization landed between the read and the restore.
+                RestoreOutcome::Present(existing) => Some(*existing),
+                // A rebuild names no authority: the ledger's own checks are what admit its rows.
+                RestoreOutcome::Unauthorized(fault) => {
+                    return Err(StoreError::Rejected {
+                        store: "asset-index",
+                        detail: format!("a rebuild's restore was refused: {fault:?}"),
+                    }
+                    .into());
+                }
             }
-        },
+        }
     };
     match existing {
         None => report.restored.push(asset),

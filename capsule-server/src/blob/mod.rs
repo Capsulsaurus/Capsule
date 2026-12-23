@@ -420,13 +420,13 @@ pub trait BlobStore: fmt::Debug + Send + Sync {
     fn stat<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>>;
 
     /// [`Self::stat`] for a caller about to record a reference to a blob it did not just write: it
-    /// also keeps the collector from removing the blob before the reference commits (#1367).
+    /// makes the directory entries that reach the blob durable, as [`Self::commit`] does, because
+    /// whoever placed it may have stopped between its rename and that flush. In the application's
+    /// store, [`crate::gc::ClaimedBlobs`], it also keeps the collector from removing the blob
+    /// before the reference commits (#1367).
     ///
-    /// A plain store has no collector, so this is `stat`; the application's store is
-    /// [`crate::gc::ClaimedBlobs`].
-    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
-        self.stat(address)
-    }
+    /// A failed flush is [`BlobError::FlushFailed`] and nothing may be recorded.
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>>;
 
     /// Read up to `len` bytes of `address` starting at `offset`.
     ///

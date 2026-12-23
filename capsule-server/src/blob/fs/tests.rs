@@ -236,6 +236,69 @@ async fn a_commit_whose_directory_flush_failed_is_replaced_by_the_next() {
     );
 }
 
+/// A process can stop between a commit's rename and its flush. Whoever then finds the blob in place
+/// flushes every entry that reaches it, and gets no answer when that fails.
+#[tokio::test]
+async fn claiming_a_blob_found_in_place_flushes_it_first() {
+    let target = address("ab12");
+    for site in [FlushSite::Parent, FlushSite::Shard] {
+        let temp = TempStore::open().await;
+        std::fs::create_dir_all(shard_dir(&temp.root, &target)).expect("a shard");
+        std::fs::write(blob_path(&temp.root, &target), b"renamed").expect("a blob");
+
+        temp.fail_next_flush(site);
+        let claimed = temp.store.claim(&target).await;
+        assert!(
+            matches!(claimed, Err(BlobError::FlushFailed { .. })),
+            "{site:?}: {claimed:?}"
+        );
+        let again = temp.store.claim(&target).await;
+        assert!(matches!(again, Err(BlobError::Degraded)), "{again:?}");
+
+        let restarted = temp.restart().await;
+        let claimed = restarted.claim(&target).await.expect("flushed");
+        assert_eq!(claimed.map(|stat| stat.size), Some(7));
+    }
+
+    let temp = TempStore::open().await;
+    assert_eq!(temp.store.claim(&target).await.expect("absent"), None);
+    assert!(!shard_dir(&temp.root, &target).exists());
+}
+
+/// A pruned shard is not a flushed one: when another commit has made it again and not flushed its
+/// entry yet, this one does.
+#[tokio::test]
+async fn a_shard_made_again_after_a_prune_is_flushed_again() {
+    let temp = TempStore::open().await;
+    let target = address("ab12");
+    temp.store.put(&target, b"one").await.expect("put");
+    assert!(temp.store.remove(&target).await.expect("remove"));
+
+    std::fs::create_dir_all(shard_dir(&temp.root, &target)).expect("the other commit's mkdir");
+    temp.fail_next_flush(FlushSite::Parent);
+    let put = temp.store.put(&target, b"one").await;
+    assert!(matches!(put, Err(BlobError::FlushFailed { .. })), "{put:?}");
+}
+
+/// A flush that began before a prune does not vouch for the directory made after it.
+#[tokio::test]
+async fn a_flush_from_before_a_prune_does_not_count_after_it() {
+    let temp = TempStore::open().await;
+    let target = address("ab12");
+    let shard = shard_dir(&temp.root, &target);
+    let parent = shard.parent().expect("a parent").to_owned();
+    let before = temp.store.flushed_shards.lock().await.prunes;
+    std::fs::create_dir_all(&shard).expect("a shard");
+    assert!(temp.store.prune_dir(&shard).await);
+    std::fs::create_dir_all(&shard).expect("made again");
+    temp.store
+        .flush_entry(&shard, &parent, true, before)
+        .await
+        .expect("flushed");
+    let flushed = temp.store.flushed_shards.lock().await;
+    assert!(!flushed.paths.contains(&shard));
+}
+
 /// Below the reserve only new upload bytes are refused. What finishes an upload, records one or
 /// frees space still runs.
 #[tokio::test]

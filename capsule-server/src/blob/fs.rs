@@ -25,6 +25,9 @@
 //! A flush that fails is never retried: the operation answers [`BlobError::FlushFailed`] and
 //! every later write answers [`BlobError::Degraded`] until a restart ([`RootFaults`]).
 //!
+//! A blob found in place is flushed the same way before anything names it
+//! ([`BlobStore::claim`]): whoever renamed it may have stopped before step 4.
+//!
 //! Only then may the caller commit its Postgres row. Skipping step 4 would trade the benign
 //! failure for the dangerous one: a lost blob under a committed row is a **dangling reference**,
 //! which design/filesystem/server.md makes a loud integrity error that is never auto-deleted,
@@ -85,6 +88,8 @@ enum FlushSite {
     Range,
     /// The shard directory's, after the rename.
     Shard,
+    /// That of the directory a shard directory is in.
+    Parent,
 }
 
 /// Create `path`, reporting whether this call is the one that made it.
@@ -166,6 +171,18 @@ async fn remove_if_present(path: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// The shard directories whose entry in their parent this process has flushed.
+///
+/// A directory that already exists proves nothing: a process that died between creating it and
+/// flushing its parent left it in the page cache only.
+#[derive(Debug, Default)]
+struct FlushedShards {
+    paths: std::collections::HashSet<PathBuf>,
+    /// How many directories were pruned. A flush that began before a prune says nothing about a
+    /// directory made again after it.
+    prunes: u64,
+}
+
 /// The one blob store a Capsule deployment runs on.
 #[derive(Debug)]
 pub struct FilesystemBlobStore {
@@ -183,11 +200,9 @@ pub struct FilesystemBlobStore {
     fail_read: std::sync::Mutex<bool>,
     /// Shared with the owner ledgers under this root.
     faults: RootFaults,
-    /// The shard directories whose entry in their parent this process has flushed.
-    ///
-    /// A directory that already exists proves nothing: a process that died between creating it
-    /// and flushing its parent left it in the page cache only.
-    flushed_shards: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    /// Held across the removal of a shard directory, so that no commit finds a removed directory
+    /// still listed as flushed.
+    flushed_shards: tokio::sync::Mutex<FlushedShards>,
     /// The free space new uploads may not use.
     reserve: FreeSpaceReserve,
 }
@@ -222,7 +237,7 @@ impl FilesystemBlobStore {
             #[cfg(test)]
             fail_read: std::sync::Mutex::new(false),
             faults: RootFaults::default(),
-            flushed_shards: std::sync::Mutex::default(),
+            flushed_shards: tokio::sync::Mutex::default(),
             reserve: FreeSpaceReserve::Bytes(0),
         };
         store.sync_dir(&store.root).await?;
@@ -509,20 +524,53 @@ impl FilesystemBlobStore {
 
     /// Make sure `path` exists and that its entry in `parent` is durable.
     async fn ensure_dir(&self, path: &Path, parent: &Path) -> Result<(), BlobError> {
+        let prunes = self.flushed_shards.lock().await.prunes;
         let created = create_dir(path).await?;
-        let known = self
-            .flushed_shards
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(path);
-        if created || !known {
-            self.sync_dir(parent).await?;
-            self.flushed_shards
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(path.to_owned());
+        self.flush_entry(path, parent, created, prunes).await
+    }
+
+    /// Flush the entry of `path` in `parent`, unless this process did since `path` was made.
+    ///
+    /// `prunes` is [`FlushedShards::prunes`] from before `path` was seen to exist.
+    async fn flush_entry(
+        &self,
+        path: &Path,
+        parent: &Path,
+        created: bool,
+        prunes: u64,
+    ) -> Result<(), BlobError> {
+        if !created && self.flushed_shards.lock().await.paths.contains(path) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        if self.take_flush_fault(FlushSite::Parent) {
+            return Err(self.flush_failed("sync a directory", &std::io::Error::other("injected")));
+        }
+        self.sync_dir(parent).await?;
+        let mut flushed = self.flushed_shards.lock().await;
+        if flushed.prunes == prunes {
+            flushed.paths.insert(path.to_owned());
         }
         Ok(())
+    }
+
+    /// Flush every directory entry that reaches the blob at `address`, which is in place.
+    async fn flush_in_place(&self, address: &ContentAddress, prunes: u64) -> Result<(), BlobError> {
+        let blobs = blobs_dir(&self.root);
+        let [first_name, _] = address.shard();
+        let first = blobs.join(first_name);
+        let second = shard_dir(&self.root, address);
+        self.flush_entry(&first, &blobs, false, prunes).await?;
+        self.flush_entry(&second, &first, false, prunes).await?;
+        self.sync_shard(&second).await
+    }
+
+    /// Remove the shard directory `path` if it is empty, and forget that it was flushed.
+    async fn prune_dir(&self, path: &Path) -> bool {
+        let mut flushed = self.flushed_shards.lock().await;
+        flushed.paths.remove(path);
+        flushed.prunes += 1;
+        tokio::fs::remove_dir(path).await.is_ok()
     }
 
     /// Drop `address`'s shard directories once they hold nothing.
@@ -536,9 +584,9 @@ impl FilesystemBlobStore {
         let first = blobs.join(first_name);
         let second = shard_dir(&self.root, address);
 
-        if tokio::fs::remove_dir(&second).await.is_ok() {
+        if self.prune_dir(&second).await {
             let _ = self.sync_dir(&first).await;
-            if tokio::fs::remove_dir(&first).await.is_ok() {
+            if self.prune_dir(&first).await {
                 let _ = self.sync_dir(&blobs).await;
             }
         }
@@ -869,6 +917,20 @@ impl BlobStore for FilesystemBlobStore {
                 Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
                 Err(error) => Err(backend("stat a blob", &error)),
             }
+        })
+    }
+
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
+        Box::pin(async move {
+            let prunes = self.flushed_shards.lock().await.prunes;
+            let Some(found) = self.stat(address).await? else {
+                return Ok(None);
+            };
+            // A flush after one that failed could succeed over an entry that is gone.
+            self.check_not_degraded()?;
+            self.flush_in_place(address, prunes).await?;
+            tracing::debug!(%address, size = found.size, "flushed a blob found in place");
+            Ok(Some(found))
         })
     }
 

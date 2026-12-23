@@ -2743,6 +2743,12 @@ impl SwallowingBlobs {
         }
     }
 
+    /// Make every later flush of the blob in place at `hash` fail.
+    pub(crate) fn fail_flush_of(&self, hash: &str) {
+        self.inner
+            .fail_flush_of(&ContentAddress::parse(hash).expect("a content address"));
+    }
+
     /// Refuse writes as a store whose flush failed does, or stop.
     pub(crate) fn set_degraded(&self, degraded: bool) {
         self.degraded.store(degraded, Ordering::SeqCst);
@@ -3062,6 +3068,10 @@ impl BlobStore for SwallowingBlobs {
 
     fn stat<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
         self.inner.stat(address)
+    }
+
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
+        self.inner.claim(address)
     }
 
     fn read_at<'a>(

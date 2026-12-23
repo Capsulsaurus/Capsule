@@ -563,7 +563,7 @@ async fn locate<'a>(
         .blobs()
         .claim(address)
         .await
-        .map_err(blob_unavailable("stat the session's content address"))?;
+        .map_err(not_durable("claim the session's content address"))?;
     match committed {
         Some(stat) if stat.size == record.total_size => {
             tracing::info!(
@@ -624,13 +624,13 @@ async fn run_claimed(
     // 4. The stage becomes a blob. `AlreadyPresent` is a success that wrote nothing: an
     //    identical ciphertext — or an identical signed manifest — is one object, which is the
     //    deduplication the content address exists for. A stage a lost finalizer already
-    //    committed is that same answer, reached without a second commit.
+    //    committed is that same answer, reached without a second commit: `locate` flushed it.
     let placement = match source {
         Source::Stage(_) => context
             .blobs()
             .commit(upload, &address)
             .await
-            .map_err(commit_failed)?,
+            .map_err(not_durable("commit the staged upload"))?,
         Source::Committed(_) => Placement::AlreadyPresent,
     };
 
@@ -1187,7 +1187,7 @@ async fn named_blob(
         .blobs()
         .claim(&address)
         .await
-        .map_err(blob_unavailable("stat a blob a replace names"))?;
+        .map_err(not_durable("claim a blob a replace names"))?;
     let Some(present) = present else {
         tracing::info!(%address, field, "a replace named a blob the store does not hold");
         return Err(FinalizeFailure::ReplaceIncomplete { field });
@@ -1484,15 +1484,16 @@ fn unavailable(doing: &'static str) -> impl Fn(StoreError) -> FinalizeFailure {
     }
 }
 
-/// Why a commit failed. One whose flush failed says so, because the client then re-creates the
-/// session instead of waiting for a store that will not recover on its own.
-fn commit_failed(error: BlobError) -> FinalizeFailure {
-    match error {
+/// Why a commit, or the claim of a blob already in place, failed. One whose flush failed says so,
+/// because the client then re-creates the session instead of waiting for a store that will not
+/// recover on its own.
+fn not_durable(doing: &'static str) -> impl Fn(BlobError) -> FinalizeFailure {
+    move |error| match error {
         BlobError::FlushFailed { .. } | BlobError::Degraded => {
-            tracing::error!(%error, "a finalization could not make its blob durable");
+            tracing::error!(%error, operation = doing, "a finalization could not make its blob durable");
             FinalizeFailure::StorageFailed(error.to_string())
         }
-        other => blob_unavailable("commit the staged upload")(other),
+        other => blob_unavailable(doing)(other),
     }
 }
 

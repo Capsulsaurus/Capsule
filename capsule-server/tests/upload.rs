@@ -3290,6 +3290,39 @@ async fn a_claim_whose_process_died_after_its_commit_is_recovered_at_boot() {
     );
 }
 
+/// The process may have died between the rename and the flush of its directory, so recovery flushes
+/// the blob it finds before any custody entry names it (filesystem/server.md, B2).
+#[tokio::test]
+async fn a_recovered_claim_whose_blob_cannot_be_flushed_is_neither_ledgered_nor_indexed() {
+    use capsule_server::index::AssetIndex as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    strand(&fixture, &id, &second, &whole, true).await;
+    fixture.blobs.fail_flush_of(&checksum(&whole));
+
+    let recovery = recover_at_boot(&fixture).await;
+    assert_eq!(recovery.failed.len(), 1, "{recovery:?}");
+    let head = head(&fixture, &bearer, &id).await;
+    head.assert_header("x-capsule-upload-status", "failed_processing");
+    head.assert_header("x-capsule-upload-error", "error.upload.storage_failed");
+    assert!(custody_of(&fixture, &id).await.is_empty());
+    let row = fixture
+        .index
+        .read(&capsule_server::store::AssetId::new(DEFAULT_ASSET))
+        .await
+        .expect("the index answers")
+        .expect("the session reserved a row");
+    assert!(row.blobs.is_empty(), "{row:?}");
+}
+
 #[tokio::test]
 async fn a_claim_whose_process_died_before_its_commit_is_recovered_at_boot() {
     let fixture = Fixture::working();
