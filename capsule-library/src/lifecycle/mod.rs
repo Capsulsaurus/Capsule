@@ -59,7 +59,7 @@ use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::albumstore::AlbumStoreError;
+use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAuthority};
 use capsule_core::crypto::keys::{
     Account, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
@@ -512,6 +512,10 @@ pub struct Workspace {
     /// [`AlbumStore`](capsule_core::crypto::keys::AlbumStore) and restored on open — without
     /// it a reopened library could hold an AMK and still not verify a single manifest.
     authorities: HashMap<Uuid, Authority>,
+    /// The persisted authorities this build could not restore, by album, exactly as they were
+    /// read. They verify nothing here. They are kept so that the next write of the keystore
+    /// carries them on instead of erasing them.
+    refused_authorities: HashMap<Uuid, PersistedAuthority>,
     assets: HashMap<Uuid, AssetState>,
     /// The reconciled [aggregated-album](capsule_core::federation) group assertion for each album the
     /// workspace can see, keyed by album id. An own album's entry is self-authored via

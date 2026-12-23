@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use capsule_core::cbor;
 use capsule_core::crypto::CryptoError;
+use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::albumstore::AlbumStore;
 use capsule_core::crypto::keys::directory::{DekPublic, DeviceEntry, DirectoryCore};
 use capsule_core::crypto::keys::{
@@ -398,7 +399,7 @@ impl Workspace {
                 directory_version = self.directory.core.directory_version,
                 "account id already bound; persisting the directory an earlier bind failed to write"
             );
-            return Self::persist_directory(&self.root, &self.directory);
+            return self.persist_own_directory(&self.directory);
         }
         if !self.assets.is_empty() {
             tracing::warn!(
@@ -438,7 +439,7 @@ impl Workspace {
             directory_version = self.directory.core.directory_version,
             "account rebound to the server-assigned id"
         );
-        Self::persist_directory(&self.root, &self.directory)
+        self.persist_own_directory(&self.directory)
     }
 
     /// Build this device's directory on the account's **published** one instead of replacing it
@@ -580,8 +581,9 @@ impl Workspace {
         // Default to the account's own software DSK; a hardware signer overrides it.
         let device_signer: Box<dyn Signer> =
             device_signer.unwrap_or_else(|| Box::new(account.device.dsk.clone()));
-        let directory = Self::build_directory(&account, device_signer.verifying_key());
-        Self::persist_directory(root, &directory)?;
+        let dsk_public = device_signer.verifying_key();
+        let directory = Self::build_directory(&account, dsk_public.clone());
+        Self::persist_directory(root, &account, &dsk_public, &directory)?;
         // A freshly minted `device_id` over a freshly initialised (provably empty) library has
         // provably issued no `add_id`, so it starts at zero with no sweep — the one case the
         // add-id durability rule licenses a reset. Every *re*-open goes through
@@ -596,6 +598,7 @@ impl Workspace {
             counter,
             albums: HashMap::new(),
             authorities: HashMap::new(),
+            refused_authorities: HashMap::new(),
             assets: HashMap::new(),
             group_assertions: HashMap::new(),
             library,
@@ -782,6 +785,7 @@ impl Workspace {
             counter,
             albums: HashMap::new(),
             authorities: HashMap::new(),
+            refused_authorities: HashMap::new(),
             assets: HashMap::new(),
             group_assertions: HashMap::new(),
             library,
@@ -1184,8 +1188,17 @@ impl Workspace {
     /// Write `directory` to [`directory_path`](Self::directory_path), temp-then-rename like
     /// `account.cbor`, so a crash mid-write leaves the previous directory intact rather than a
     /// truncated one that would no longer verify.
-    fn persist_directory(root: &Path, directory: &DeviceDirectory) -> Result<()> {
+    ///
+    /// A file there that [`restore_directory`](Self::restore_directory) would not adopt is copied
+    /// aside first: it may list devices and revocations that nothing else on this device does.
+    fn persist_directory(
+        root: &Path,
+        account: &Account,
+        dsk_public: &HybridVerifyingKey,
+        directory: &DeviceDirectory,
+    ) -> Result<()> {
         let path = Self::directory_path(root);
+        Self::set_refused_directory_aside(&path, account, dsk_public)?;
         let bytes =
             cbor::to_canonical_vec(directory).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         write_durable(&path, &bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
@@ -1193,6 +1206,38 @@ impl Workspace {
             directory_version = directory.core.directory_version,
             devices = directory.core.devices.len(),
             "device directory persisted"
+        );
+        Ok(())
+    }
+
+    /// Copy the directory file at `path` to `directory.refused-{sha256}.cbor` beside it, byte for
+    /// byte, when this device would not adopt it. Named by its content, so a second one never
+    /// replaces the first. A file that cannot be read or copied fails, and is not overwritten.
+    fn set_refused_directory_aside(
+        path: &Path,
+        account: &Account,
+        dsk_public: &HybridVerifyingKey,
+    ) -> Result<()> {
+        let io = |e: std::io::Error| LifecycleError::Io(e.to_string());
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io(e)),
+        };
+        let reason = match cbor::from_slice::<DeviceDirectory>(&bytes) {
+            Ok(held) => Self::refuse_persisted_directory(&held, account, dsk_public),
+            Err(_) => Some("it does not decode"),
+        };
+        let Some(reason) = reason else {
+            return Ok(());
+        };
+        let name = format!("directory.refused-{}.cbor", hash_bytes(&bytes).to_hex());
+        let aside = path.with_file_name(name);
+        write_durable(&aside, &bytes).map_err(io)?;
+        tracing::warn!(
+            reason,
+            aside = %aside.display(),
+            "refused device directory set aside before it is replaced"
         );
         Ok(())
     }
@@ -1205,10 +1250,20 @@ impl Workspace {
         cbor::to_canonical_vec(directory).is_ok_and(|bytes| bytes == on_disk)
     }
 
+    /// [`persist_directory`](Self::persist_directory) for this workspace.
+    fn persist_own_directory(&self, directory: &DeviceDirectory) -> Result<()> {
+        Self::persist_directory(
+            &self.root,
+            &self.account,
+            &self.device_signer.verifying_key(),
+            directory,
+        )
+    }
+
     /// Persist `directory` and only then adopt it as this workspace's directory, so a failed
     /// write leaves memory and disk agreeing on the previous one.
     pub(super) fn adopt_directory(&mut self, directory: DeviceDirectory) -> Result<()> {
-        Self::persist_directory(&self.root, &directory).inspect_err(|e| {
+        self.persist_own_directory(&directory).inspect_err(|e| {
             tracing::warn!(error = %e, "device directory not adopted: persisting it failed");
         })?;
         self.directory = directory;
@@ -1226,7 +1281,7 @@ impl Workspace {
     /// missing (a library written before #562), unreadable, tampered, foreign, or one that
     /// revoked this device — falls back to `built` with a log line naming why, the behaviour
     /// every reopen had before the directory was persisted. The fallback is not written back,
-    /// so the refused file stays on disk for inspection until the next directory change.
+    /// so the refused file stays where it is until the next directory change, which sets it aside.
     fn restore_directory(
         root: &Path,
         account: &Account,

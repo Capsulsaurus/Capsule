@@ -517,3 +517,77 @@ fn an_escrow_under_another_master_key_is_skipped_not_fatal() {
     assert_eq!(b.albums(), a.albums());
     assert!(!b.has_album(&theirs));
 }
+
+/// Leave `album`'s ledger in the keystore of `ws` as a build that signed other bytes left it,
+/// and return the album as persisted.
+fn sign_as_an_earlier_build(ws: &Workspace, album: Uuid) -> PersistedAlbum {
+    use capsule_core::crypto::signed_kind::SignedKind;
+
+    let mut store = ws.album_store_snapshot().unwrap();
+    let mut persisted = store.get(&album).unwrap().clone();
+    let admin = persisted.admin_key().unwrap().unwrap();
+    let Some(PersistedAuthority::Reference(ledger)) = &mut persisted.authority else {
+        panic!("a new album has a reference ledger");
+    };
+    for entry in &mut ledger.entries {
+        entry.admin_sig = admin.sign(SignedKind::AlbumDoc, b"other bytes");
+    }
+    assert!(matches!(
+        ledger_of(&persisted).restore(album, &persisted.held_epochs()),
+        Err(AlbumStoreError::LedgerRejected(_))
+    ));
+    store.upsert(persisted.clone());
+    store.save(&ws.root, &ws.account).unwrap();
+    persisted
+}
+
+fn ledger_of(album: &PersistedAlbum) -> &PersistedAuthority {
+    album.authority.as_ref().expect("an authority")
+}
+
+fn encoded(album: &PersistedAlbum) -> Vec<u8> {
+    capsule_core::cbor::to_canonical_vec(album).unwrap()
+}
+
+/// An authority this build refuses is a healthy signed ledger to the build that wrote it. The
+/// keystore is rewritten whole, so each write must carry it, byte for byte, with the album's keys.
+#[test]
+fn a_refused_authority_survives_every_write_of_the_keystore() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let older = encoded(&sign_as_an_earlier_build(&ws, album));
+    drop(ws);
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.authority(&album).is_err());
+    let on_disk = |ws: &Workspace| {
+        let store = AlbumStore::load(&ws.root, &ws.account).unwrap().unwrap();
+        store.get(&album).unwrap().clone()
+    };
+
+    // A rotation is refused before it mints keys, which the next write would otherwise persist
+    // over the album's own.
+    assert!(matches!(
+        ws.rotate_epoch(album),
+        Err(LifecycleError::NotFound(_))
+    ));
+    let other = ws.create_album("Another").unwrap();
+    assert_eq!(encoded(&on_disk(&ws)), older, "after a create");
+    ws.rotate_epoch(other).unwrap();
+    assert_eq!(encoded(&on_disk(&ws)), older, "after a rotation");
+
+    ws.rename_album(album, "Lisbon").unwrap();
+    let renamed = on_disk(&ws);
+    assert_eq!(renamed.name, "Lisbon");
+    let authority =
+        |album: &PersistedAlbum| capsule_core::cbor::to_canonical_vec(ledger_of(album)).unwrap();
+    let before: PersistedAlbum = capsule_core::cbor::from_slice(&older).unwrap();
+    assert_eq!(authority(&renamed), authority(&before), "after a rename");
+
+    // And over another open.
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    ws.create_album("A third").unwrap();
+    assert_eq!(authority(&on_disk(&ws)), authority(&before));
+}

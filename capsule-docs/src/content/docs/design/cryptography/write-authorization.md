@@ -110,7 +110,7 @@ They do not offer the same thing. The ledger's "chain verifies" checks the admin
 
 :::rules[Authority]{complete}
 
-A1. An authority that cannot verify its own attestations makes every manifest a terminal reject. A ledger whose entries were altered is not loaded.
+A1. An authority that cannot verify its own attestations makes every manifest a terminal reject. A ledger whose entries were altered is not loaded, and is kept as it is (:rule[design/filesystem/client#L10]). Its album stays readable, and takes no write and no rotation.
 
 A2. The ceiling never falls.
 

@@ -632,7 +632,7 @@ design/cryptography/provenance	S3	33e16da3eab7b472
 design/cryptography/provenance	W1	2d3c5652fdd5f1c3
 design/cryptography/provenance	W2	2bc18959f11c356f
 design/cryptography/provenance	W3	540129ab66196461
-design/cryptography/write-authorization	A1	98a26748bd21b512
+design/cryptography/write-authorization	A1	301d05a96bf02ed0
 design/cryptography/write-authorization	A2	275035f4d5b2df1a
 design/cryptography/write-authorization	A3	9257ef1afa514720
 design/cryptography/write-authorization	A4	04e9e306080c3e7b
@@ -838,6 +838,7 @@ design/filesystem/client	L6	95ffa0439dc67948
 design/filesystem/client	L7	2741e246f7581c91
 design/filesystem/client	L8	bb4b359eab97bd3a
 design/filesystem/client	L9	1c904e55006c3c50
+design/filesystem/client	L10	3575da8573147982
 design/filesystem/client	M1	3a1efc0db34bcf9d
 design/filesystem/client	M2	ea9239c199fd1236
 design/filesystem/client	U1	b34edf522bd498a7
