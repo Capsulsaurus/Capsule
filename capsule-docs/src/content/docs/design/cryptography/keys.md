@@ -49,7 +49,7 @@ Open an entry to see how each key is made, what opens it and where it is specifi
 
     - **Device encryption key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, public :size[DEK_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem.rs"} or :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}
 
-      Others send keys to this device by encapsulating to it ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
+      Enrollment will hand this device its keys by encapsulating to it (:rule[design/device-enrollment#A5]). Nothing else uses it, and nothing does today ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
 
     - **Album escrow**: one sealed blob per album
 
@@ -234,7 +234,7 @@ The recovery public key lets its holder test a guess at the recovery secret offl
 
 ### Taking the Root Off the Devices
 
-Everything above still leaves the worst case in place: one compromised device is the account. The planned answer is to stop keeping the root there (:adr[0050], [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710)). The master key and the identity key would be opened only with the recovery secret, while it is needed. A device would hold its own keys and the album keys it uses.
+Everything above still leaves the worst case in place: one compromised device is the account. The planned answer is to stop keeping the root there (:adr[0050], [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710)). The master key and the identity key will be opened only with the recovery secret, while it is needed. A device will hold its own keys and the album keys it uses.
 
 | After a device is compromised | Today                                       | With the root off the devices                                       |
 | ----------------------------- | ------------------------------------------- | ------------------------------------------------------------------- |
@@ -244,7 +244,7 @@ Everything above still leaves the worst case in place: one compromised device is
 | Enrolling devices             | Possible                                    | Not possible                                                        |
 | Stopping it                   | Replace the identity, master and album keys | Refused by the server and peers at once, then a new epoch per album |
 
-The costs are real: enrolling a device may need the recovery secret, and a lost recovery secret can no longer be replaced from a surviving device. The escrow also needs a copy off the server ([](/design/backup-recovery/#recovery-kit)).
+Any device may then suspend another at once, and only the root removes or reinstates one, so a thief who suspends the honest devices can be undone. The costs are real: enrolling a device needs the recovery secret, and a lost recovery secret can no longer be replaced from a surviving device. The escrow also needs a copy off the server ([](/design/backup-recovery/#recovery-kit)).
 
 ### Master-Key Compromise
 
@@ -316,4 +316,4 @@ Not tested, because unbuilt: master-key rotation, identity rotation and its lock
 - [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): album links carry AMKs.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): Argon2id bounds.
-- [#1386](https://github.com/Capsulsaurus/Capsule/issues/1386): sponsored accounts.
+- [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

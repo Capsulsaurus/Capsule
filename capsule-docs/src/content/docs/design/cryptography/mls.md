@@ -44,7 +44,7 @@ S1. A group runs the suite of [](/design/cryptography/primitives/#mls-ciphersuit
 
 The suite signs with Ed25519 alone, so MLS by itself says nothing post-quantum about who is in the group. Capsule puts that in the leaf's credential: the device's DSK signs the leaf key with both halves, and the DSK is in the user's directory, which the identity key signs. Adding a device whose key was never bound then needs both algorithms broken.
 
-**The binding does not cover the keys a Welcome is encrypted to.** A KeyPackage carries an init key and an encryption key, and only the leaf's Ed25519 key signs those. An attacker who breaks Ed25519 can copy a genuine binding out of a published KeyPackage, put their own encryption keys beside it, and be sent the next epoch's secrets. The binding must cover the whole KeyPackage, or the leaf key must itself be post-quantum, before any production album is a group ([#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), :adr[0051]).
+**The binding does not cover the keys a Welcome is encrypted to.** A KeyPackage carries an init key and an encryption key, and only the leaf's Ed25519 key signs those. An attacker who breaks Ed25519 can copy a genuine binding out of a published KeyPackage, put their own encryption keys beside it, and be sent the next epoch's secrets. Before any production album is a group, the device's hybrid key will therefore sign the whole KeyPackage and leaf, encryption keys included ([#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), :adr[0051]).
 
 ```mermaid title="From a user's identity to a leaf"
 flowchart LR

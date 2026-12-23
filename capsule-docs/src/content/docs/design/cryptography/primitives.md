@@ -77,7 +77,7 @@ H1. A content address is SHA-256. It is the value the signed manifest commits to
 
 ### Key Derivation
 
-HKDF-SHA512 keeps a 256-bit margin against Grover's search. The danger in a key schedule is not the function but two derivations meeting: the same key for two purposes, or for two objects. A label separates purposes and a salt separates objects.
+Every input and output key is 32 bytes, so a quantum search costs about 2^128 whichever hash is used. HKDF-SHA512 therefore adds no security over HKDF-SHA256. It costs nothing that matters here, and one hash for every derivation leaves one thing to check. The danger in a key schedule is not the function but two derivations meeting: the same key for two purposes, or for two objects. A label separates purposes and a salt separates objects.
 
 **In code:** :source[hkdf_sha512]{file="capsule-core/src/crypto/kdf.rs"} and :source[derive_key32]{file="capsule-core/src/crypto/kdf.rs"}. **Main callers:** album keys in :source[derive_scoped]{file="capsule-core/src/crypto/keys/album.rs"}, the :source[MasterKey]{file="capsule-core/src/crypto/keys/master.rs"} seals, share links in :source[link_wrap_key]{file="capsule-core/src/sharing/mod.rs"}.
 
@@ -188,7 +188,7 @@ ChaCha20-Poly1305 comes with the [](#mls-ciphersuite). It protects MLS messages 
 
 ### Signature Scheme
 
-A hybrid signature is two signatures over the same bytes, one classical and one post-quantum, and it is valid only if both are. What decides today whether a signature is hybrid is how long it must hold, not who makes it. Hybrid for everything is proposed (:adr[0051], [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711)).
+A hybrid signature is two signatures over the same bytes, one classical and one post-quantum, and it is valid only if both are. What decides today whether a signature is hybrid is how long it must hold, not who makes it. Hybrid for everything is decided and not built (:adr[0051], [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711)).
 
 | Signature                                               | Must hold for   | Scheme today                                       |
 | ------------------------------------------------------- | --------------- | -------------------------------------------------- |

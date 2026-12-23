@@ -66,7 +66,7 @@ Suppose that Ed25519, X25519 and P-256 are all broken tomorrow, by a quantum com
 | Sessions, federation capabilities | Ed25519                      | **Falls** while the key is in use. The attacker gets a session or a peer's access, and ciphertext only                                         |
 | TLS from the SDK                  | X25519 or P-256              | **Falls**, for recorded traffic too: passwords, tokens and all metadata, though no photo                                                       |
 
-Two decisions follow, both proposed: hybrid signatures everywhere (:adr[0051]) and a post-quantum key exchange for client TLS ([#1713](https://github.com/Capsulsaurus/Capsule/issues/1713)).
+Two pieces of work follow, neither built: hybrid signatures everywhere (:adr[0051]) and a post-quantum key exchange for client TLS ([#1713](https://github.com/Capsulsaurus/Capsule/issues/1713)).
 
 **If the post-quantum half falls instead**, through a flaw in ML-KEM, ML-DSA or their young implementations, the classical half holds every hybrid. That is why both halves stay.
 

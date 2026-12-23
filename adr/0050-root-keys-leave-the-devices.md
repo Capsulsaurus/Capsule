@@ -1,7 +1,7 @@
 # ADR-0050 — The account's root keys leave its devices, and an offline kit backs them up
 
-- **Status:** proposed
-- **Date:** 2026-12-22
+- **Status:** accepted
+- **Date:** 2026-12-23
 - **Supersedes:** —
 - **Superseded by:** —
 - **Issues:** #1710, #1361, #1444, #1583
@@ -50,12 +50,17 @@ uses.
   keys and library settings.
 - The formats of the account file and the album escrow change.
 
-Open, and to be settled before this is accepted:
+Settled on acceptance:
 
-- May any device revoke another, or only the root? Any device is faster in an emergency, and lets a
-  thief revoke the honest ones.
-- Is there a middle key that signs devices and that the root can replace, so that enrolment does not
-  ask for the recovery secret each time?
+- **Any device may suspend another; only the root removes or reinstates one.** A suspension takes
+  effect at once at the server and at peers, so an emergency needs no recovery secret. A thief who
+  suspends the honest devices has only delayed them: whoever holds the recovery secret undoes it.
+- **There is no middle key that signs devices.** It would have to live on a device to be useful, and
+  would hand a compromised one the power to enrol others again. Enrolment asks for the recovery
+  secret. That also proves, each time, that the user still has it.
+- **The order is part of the decision.** The recovery kit, the copies on devices and the periodic
+  recovery check ship before the root keys leave any device. Until then a surviving device stays the
+  safety net it is today.
 
 Roads not taken:
 

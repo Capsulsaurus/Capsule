@@ -57,7 +57,7 @@ F1. The master key comes from the operating system's random source. The identity
 
 F2. The directory's first publish is signed by the identity key, and the account can write from then on.
 
-F3. The classical half of a device key is non-exportable in the secure element where one exists. A refusal by the element fails with an actionable error and leaves no partial state. Where the hardware path is not available both halves are software ([](/design/cryptography/devices/#device-keys)).
+F3. The classical half of a device key is non-exportable in the secure element where one exists. A refusal by the element fails with an actionable error and leaves no partial state. Where the hardware path is not available, which today is everywhere but the Android app, both halves are software ([](/design/cryptography/devices/#device-keys)).
 
 F4 (planned #1441). The master key, the identity key and the device keys are persisted before anything is sent, and registration carries the identity key with a proof of possession. On a provider deployment the first publish pins the anchor instead.
 
@@ -145,7 +145,7 @@ A3 (planned #1582). A admits B only by cross-signing B's public keys into the ne
 
 A4 (planned #1582). B verifies the directory it receives under the identity key that the safety code covered.
 
-A5 (planned #1514). A wraps the master key under a channel key that both devices agree through ephemeral X25519, and B unwraps it.
+A5 (planned #1514). A sends B its keys by encapsulating to B's device encryption key, which is hybrid, and sealing them under the shared secret with the ceremony's nonces and both device ids as context. The safety code already covers that key (:rule[A2]), so a relay cannot substitute its own. An ephemeral X25519 exchange alone is not enough: whoever recorded it could open the master key once X25519 falls.
 
 A6 (planned #1359). B joins every album of the account ([](/design/cryptography/mls/)). Where the account is a reader, A only proposes B's leaf, and an owner or writer commits it.
 

@@ -32,16 +32,16 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 - **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
 - **Only peering refuses a rolled-back directory.** Other client fetches check the signature and not the version (:rule[D4]).
 - **No client runs the enrollment ceremony.** Its parts are built and run in tests, and it does not transfer the master key ([](/design/device-enrollment/)).
-- **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS.
+- **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS. Only the Android app creates a hardware signing key today. The Apple and Windows code exists and no app calls it, so there both halves are software ([#1716](https://github.com/Capsulsaurus/Capsule/issues/1716)).
 
 ## Device Keys
 
-| Key                         | Classical half                | Post-quantum half | Purpose                        |
-| --------------------------- | ----------------------------- | ----------------- | ------------------------------ |
-| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device |
-| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives encapsulated keys     |
+| Key                         | Classical half                | Post-quantum half | Purpose                                                                                         |
+| --------------------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------------------------------------- |
+| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device                                                                  |
+| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives the keys enrollment hands over (:rule[design/device-enrollment#A5]); unused until then |
 
-Secure elements generate P-256 keys that cannot be exported, and none holds a post-quantum key. So the classical half lives in the element (Secure Enclave, StrongBox or a TPM through Windows TBS) and the post-quantum half is software, sealed at rest. A thief with a copy of the storage and the master key has the second half and not the first, and both are needed. A device without a usable element, or with a TPM 1.2, uses software for both and says so. RSA is not supported.
+Secure elements generate P-256 keys that cannot be exported, and none holds a post-quantum key. So the classical half is meant to live in the element (Secure Enclave, StrongBox or a TPM through Windows TBS) and the post-quantum half is software, sealed at rest. A thief with a copy of the storage and the master key has the second half and not the first, and both are needed. A device without a usable element, or with a TPM 1.2, uses software for both and says so. RSA is not supported.
 
 :::rules[Device keys]{complete}
 

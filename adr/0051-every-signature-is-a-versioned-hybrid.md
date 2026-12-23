@@ -1,7 +1,7 @@
 # ADR-0051 — Every signature is a hybrid under a versioned suite
 
-- **Status:** proposed
-- **Date:** 2026-12-22
+- **Status:** accepted
+- **Date:** 2026-12-23
 - **Supersedes:** —
 - **Superseded by:** —
 - **Issues:** #1711, #1532, #1505
@@ -36,11 +36,14 @@ now the older half protects against a mistake in the newer one.
   encoding of what the current format already holds. Tokens may use one if a library offers it.
 - Production albums on MLS (#1359) wait for this decision.
 
-Open, and to be settled before this is accepted:
+Settled on acceptance:
 
-- Which MLS suite. No draft suite joins X-Wing with ML-DSA-65. The choices are to keep `0x004D` and
-  sign each whole KeyPackage and leaf with the device's hybrid key, or to move to a suite with
-  ML-DSA-65 leaves and ML-KEM-768 alone, such as `0x0021`, and lose the classical half of both.
+- **MLS keeps suite `0x004D`, and the device's hybrid key signs each whole KeyPackage and leaf node**,
+  encryption keys included. A verifier checks that signature before it uses any key in them. Both
+  halves then protect secrecy and membership alike. A suite with ML-DSA-65 leaves and ML-KEM-768
+  alone, such as `0x0021`, was refused: it drops the classical half of both, on implementations
+  nobody has audited. When a published suite joins X-Wing with a hybrid signature, moving to it is a
+  new suite identifier.
 
 Roads not taken:
 

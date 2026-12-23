@@ -1,7 +1,7 @@
 //! HKDF-SHA512 key derivation (SSoT: [Cryptography — Primitives § Key Derivation]).
 //!
-//! The wider SHA-512 keeps the post-quantum posture (a 256-bit hash falls to ~128-bit
-//! under Grover; SHA-512 retains ~256-bit), and KDFs are off the hot path. Every
+//! SHA-512 is the one KDF hash in use, not a wider margin over SHA-256:
+//! inputs and outputs are 32 bytes, so a quantum search costs ~2^128 either way. Every
 //! derivation includes a versioned `info` label (see [`super::primitives::info`]) and a
 //! scope-unique salt (`album_id`, `file_id`, `blob_id`) — salts are never reused across
 //! scopes. The 512-bit output is truncated to 32 bytes for AES-256 keys.
