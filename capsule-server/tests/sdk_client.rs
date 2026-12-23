@@ -1366,6 +1366,7 @@ async fn rebuild_matches(fixture: &Fixture, owner: &capsule_server::store::UserI
         public: fixture.attestation_key.verifying_key(),
         active_from: Timestamp::UNIX_EPOCH,
         active_to: None,
+        succession: None,
     }]);
     let context = RebuildContext::new(
         empty.clone(),
@@ -1672,7 +1673,11 @@ async fn the_sdk_fetches_a_custody_receipt_and_verifies_it_under_the_attestation
     let pinned = client
         .fetch_attestation_keys()
         .await
-        .expect("the SDK fetches the attestation keys from the origin");
+        .expect("the SDK fetches the attestation keys from the origin")
+        .keys
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect::<Vec<_>>();
     let signing = fixture.attestation_key.verifying_key().to_bytes();
     assert!(
         pinned.iter().any(|key| key.to_bytes() == signing),

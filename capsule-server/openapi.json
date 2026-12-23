@@ -41491,6 +41491,13 @@
               "null"
             ],
             "description": "When it stopped, or absent while it is the active key."
+          },
+          "succession": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The previous key's hybrid signature over this one, base64 of its canonical CBOR. Absent\non the first key. A client that pinned the previous key pins this one only when the\nsignature verifies."
           }
         },
         "type": "object",

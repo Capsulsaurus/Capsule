@@ -18,7 +18,9 @@
 //! make rotation a silent repudiation of everything signed before it.
 //!
 //! [`crate::attestation`] owns the history and derives the active key's entry from the signer,
-//! so a server cannot publish a set that omits the key it is currently signing with.
+//! so a server cannot publish a set that omits the key it is currently signing with. Each later
+//! key carries the signature of the one before it, which is what lets a client that pinned the
+//! old one follow ([`crate::attestation::rotation`]).
 //!
 //! # The other registry records
 //!
@@ -37,7 +39,7 @@ use capsule_i18n::error_codes;
 use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::attestation::AttestationContext;
+use crate::attestation::{AttestationContext, rotation};
 use crate::discovery::revocation::MAX_STALENESS;
 use crate::discovery::{DeprecationAnnouncement, DiscoveryContext};
 
@@ -62,6 +64,11 @@ pub struct PublishedKeyResponse {
     pub active_from: String,
     /// When it stopped, or absent while it is the active key.
     pub active_to: Option<String>,
+    /// The previous key's hybrid signature over this one, base64 of its canonical CBOR. Absent
+    /// on the first key. A client that pinned the previous key pins this one only when the
+    /// signature verifies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub succession: Option<String>,
 }
 
 /// The `.well-known/capsule/attestation-keys` record.
@@ -73,9 +80,6 @@ pub struct AttestationKeysResponse {
     /// Every key this server has signed with, oldest first, the active one last.
     pub keys: Vec<PublishedKeyResponse>,
 }
-
-/// The algorithm identifier the hybrid attestation signature is published under.
-const ALGORITHM: &str = "hybrid-ed25519-mldsa65";
 
 /// Serve this server's storage-attestation keys and their append-only history.
 ///
@@ -90,20 +94,10 @@ const ALGORITHM: &str = "hybrid-ed25519-mldsa65";
 pub async fn attestation_keys(
     Inject(attestation): Inject<AttestationContext>,
 ) -> Json<AttestationKeysResponse> {
-    Json(AttestationKeysResponse {
-        server_id: attestation.signer().server_id().to_owned(),
-        keys: attestation
-            .history()
-            .iter()
-            .map(|key| PublishedKeyResponse {
-                key_id: key.key_id.to_hex(),
-                public: BASE64.encode(key.public.to_bytes()),
-                algorithm: ALGORITHM.to_owned(),
-                active_from: key.active_from.to_string(),
-                active_to: key.active_to.map(|at| at.to_string()),
-            })
-            .collect(),
-    })
+    Json(rotation::document(
+        attestation.signer().server_id(),
+        attestation.history(),
+    ))
 }
 
 /// The `.well-known/capsule/server-info` record.

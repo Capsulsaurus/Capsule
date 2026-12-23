@@ -61,6 +61,7 @@ pub mod reannounce;
 pub mod remote;
 pub mod repair;
 pub mod restore;
+mod server_keys;
 pub mod session;
 pub mod share;
 pub mod show;
@@ -1147,6 +1148,23 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Server info ───────────────────────────────────────────────────
         Commands::ServerInfo { json } => server_info(json).await?,
+        Commands::ServerKeys {
+            library,
+            trust,
+            json,
+        } => {
+            let remote = remote::RemoteConfig::from_env();
+            let report = server_keys::run(&remote, &library, trust.as_deref())
+                .await
+                .map_err(|error| eyre!("{error}"))?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                for line in server_keys::lines(&report) {
+                    println!("{line}");
+                }
+            }
+        }
         Commands::Docs { json } => {
             let report = docs::DocsReport::current();
             tracing::debug!(url = report.url(), "documentation address for this build");

@@ -380,12 +380,12 @@ const SERVER: &[Row<4>] = &[
     },
     Row {
         object: "Attestation-key succession",
-        kinds: &[],
+        kinds: &[SignedKind::AttestationKeySuccession],
         cells: &[
-            "Attestation key",
-            "",
+            "The attestation key before it, hybrid",
+            "Schema version, server origin, the new key and its id, and its start time",
             "Client",
-            "Planned [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)",
+            "Built",
         ],
     },
     Row {

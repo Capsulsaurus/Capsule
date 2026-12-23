@@ -133,7 +133,7 @@ R5. The client verifies the signature under a key it pinned for that server, tha
 
 R6 (planned #1632). The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key. Today only the CLI pins them.
 
-R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
+R7. A pin is extended only by a key that an already pinned key signs (:rule[design/federation#K4]), or by one the user pins by its id. Otherwise whoever can alter the published record could forge receipts that satisfy the gate.
 
 R8. The owner ledger holds the only durable copy of a receipt's bytes. PostgreSQL files the receipt with the index rows, and drops the bytes once the ledger entry is durable; boot and the scrub append what the ledger lacks first ([](/design/filesystem/ledger/)). PostgreSQL keeps each receipt's hash and place, so a receipt that is not there is an error and never reads as one that was not issued.
 
@@ -179,10 +179,10 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 
 - The gate: `capsule-library/src/library/storage_verify/tests.rs::destructive_paths_gate_on_release_is_safe`, `capsule-sdk/src/verify/tests.rs::receipt_gated_release_smoke`, `capsule-sdk/src/verify/tests.rs::unpinned_receipt_key_refuses_release`, `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`.
 - The verdict: `capsule-server/tests/storage.rs::an_unassociated_hash_is_not_stored_even_when_the_bytes_are_there`, `capsule-server/tests/storage.rs::another_owners_asset_is_not_verifiable`, `capsule-server/tests/storage.rs::a_blob_awaiting_collection_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::a_deep_scan_catches_corruption_a_structural_check_calls_stored`.
-- Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/src/attestation/fill/tests.rs::every_receipt_ends_in_the_ledger_alone`, `capsule-library/src/library/receipts/tests.rs::two_versions_at_one_position_are_both_kept`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`.
+- Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/src/attestation/fill/tests.rs::every_receipt_ends_in_the_ledger_alone`, `capsule-library/src/library/receipts/tests.rs::two_versions_at_one_position_are_both_kept`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`, `capsule-library/src/library/key_pins/tests.rs::a_key_no_pinned_key_signed_in_is_reported_and_not_pinned`.
 - Attestations: `capsule-sdk/src/verify/tests.rs::a_replayed_attestation_is_rejected`, `capsule-library/src/library/attestations/tests.rs::appending_is_idempotent_on_the_nonce_and_keeps_arrival_order`.
 - Not tested: the whole gate against a server that loses bytes between the verdict and the release.
 
 ## Gaps
 
-Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

@@ -613,9 +613,19 @@ async fn fetch_attestation_keys_resolves_against_the_origin_not_the_api_root() {
         StaticToken("test-token".into()),
     ));
 
-    let keys = client.fetch_attestation_keys().await.unwrap();
-    assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0].to_bytes(), att_key.to_bytes());
+    let history = client.fetch_attestation_keys().await.unwrap();
+    assert_eq!(history.server_id, "capsule.example");
+    assert_eq!(history.keys.len(), 1);
+    assert_eq!(history.keys[0].key, att_key);
+    assert_eq!(history.keys[0].succession, None);
+    let keys = [history.keys[0].key.clone()];
+    assert_eq!(
+        published_attestation_keys(&format!("{}/v1/", server.base_url()))
+            .await
+            .unwrap(),
+        history,
+        "the record is public"
+    );
 
     let receipt = client.fetch_receipt(upload_id()).await.unwrap();
     assert_eq!(

@@ -2226,7 +2226,7 @@ async fn push_in_windows(
 /// The canonical origin (`scheme://host[:port]`, default port elided, host lowercased) of the
 /// server endpoint: the key its attestation-key history is pinned under, so the same server
 /// reached through a differently written endpoint shares one pin.
-fn server_origin(endpoint: &str) -> Result<String, RemoteError> {
+pub(crate) fn server_origin(endpoint: &str) -> Result<String, RemoteError> {
     let refuse = |reason: String| RemoteError::ServerOrigin {
         endpoint: endpoint.to_owned(),
         reason,
@@ -2240,8 +2240,8 @@ fn server_origin(endpoint: &str) -> Result<String, RemoteError> {
 }
 
 /// Fetch the server's published attestation-key history and check it against the history this
-/// library pinned for the server's origin: pinned on first contact, re-pinned when only
-/// extended, refused when a pinned key was dropped or replaced
+/// library pinned for the server's origin: pinned on first contact, extended by a key a pinned one
+/// signed in, refused when a pinned key was dropped or replaced
 /// ([`capsule_library::library::pin_attestation_keys`]). The returned pinned history is what every
 /// receipt and signed attestation of the run is verified under.
 pub(crate) async fn pinned_attestation_keys(
@@ -2257,8 +2257,9 @@ pub(crate) async fn pinned_attestation_keys(
     let pinned = pin_attestation_keys(workspace.root(), &origin, &published)?;
     tracing::info!(
         %origin,
-        published = published.len(),
+        published = published.keys.len(),
         pinned = pinned.keys.len(),
+        unverified = pinned.unverified.len(),
         outcome = ?pinned.outcome,
         "attestation keys checked against the pin"
     );

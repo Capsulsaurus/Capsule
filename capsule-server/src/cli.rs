@@ -315,6 +315,19 @@ pub enum Command {
         action: ModerationCommand,
     },
 
+    /// Sign a new attestation key in, and print the history that publishes both.
+    ///
+    /// Reads the current key from `ATTESTATION_KEY_SEED` and the new one from
+    /// `ATTESTATION_KEY_NEXT_SEED`, and the present history from `ATTESTATION_KEY_HISTORY` when
+    /// there is one. Writes one JSON document to stdout and changes nothing. Store it, point
+    /// `ATTESTATION_KEY_HISTORY` at it, and restart with the new seed as `ATTESTATION_KEY_SEED`.
+    /// Clients that pinned the old key then follow to the new one by themselves.
+    RotateAttestationKey {
+        /// When the new key begins to sign, RFC 3339. Defaults to now.
+        #[arg(long, value_name = "TIME")]
+        active_from: Option<jiff::Timestamp>,
+    },
+
     /// Ask the server on this host whether it is alive, and exit 0 if it is.
     ///
     /// A `GET /livez` to `SERVER_HOST:SERVER_PORT`, for a container health check: the image has
@@ -533,6 +546,7 @@ impl Command {
             | Self::Peer { .. }
             | Self::Account { .. }
             | Self::Moderation { .. } => Demands::Maintenance,
+            Self::RotateAttestationKey { .. } => Demands::Rotation,
             Self::Healthcheck | Self::GenOpenapi { .. } => Demands::Nothing,
         }
     }
@@ -586,7 +600,7 @@ impl Command {
                 overrides.blob_root.clone_from(&backend.blob_root);
                 overrides.memory = backend.memory;
             }
-            Self::Healthcheck | Self::GenOpenapi { .. } => {}
+            Self::RotateAttestationKey { .. } | Self::Healthcheck | Self::GenOpenapi { .. } => {}
         }
         overrides
     }
@@ -649,6 +663,10 @@ pub async fn run() -> Result<ExitCode> {
         Command::Peer { action } => peer(&config, &action).await,
         Command::Account { action } => account(&config, &action).await,
         Command::Moderation { action } => moderation(&config, &action).await,
+        Command::RotateAttestationKey { active_from } => {
+            println!("{}", boot::rotate_attestation_key(&config, active_from)?);
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Healthcheck => {
             probe::live(probe::target(config.listen)).await?;
             Ok(ExitCode::SUCCESS)

@@ -310,6 +310,16 @@ const FORMATS: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Attestation-key succession",
+        declared: "{ATTESTATION_SUCCESSION_VERSION}",
+        constants: &[(
+            "ATTESTATION_SUCCESSION_VERSION",
+            "capsule-core/src/crypto/attestation_keys.rs",
+        )],
+        bump: "Signed fields change",
+        class: "R",
+    },
+    Row {
         scheme: "Owner ledger",
         declared: "{LEDGER_VERSION}; {LEDGER_VERSION_V1} is read only",
         constants: &[

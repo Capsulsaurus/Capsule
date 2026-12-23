@@ -2558,6 +2558,45 @@
       "name": "server-info"
     },
     {
+      "about": "List the keys the server signs its receipts with, and which of them a library trusts. A new key is trusted by itself when the one before it signed it in",
+      "args": [
+        {
+          "help": "Path to the Capsule library whose trust is shown",
+          "id": "library",
+          "long": "library",
+          "positional": false,
+          "repeatable": false,
+          "required": true,
+          "takes_value": true,
+          "value_names": [
+            "PATH"
+          ]
+        },
+        {
+          "help": "Trust this published key although no trusted key signed it in. Compare the id with the one the server's operator gives you first",
+          "id": "trust",
+          "long": "trust",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": true,
+          "value_names": [
+            "KEY_ID"
+          ]
+        },
+        {
+          "help": "Print the keys as one JSON document on stdout",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "name": "server-keys"
+    },
+    {
       "about": "Issue and revoke view-only share links on the server",
       "name": "share",
       "subcommands": [

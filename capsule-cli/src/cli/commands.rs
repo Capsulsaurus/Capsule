@@ -329,6 +329,20 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// List the keys the server signs its receipts with, and which of them a library trusts. A
+    /// new key is trusted by itself when the one before it signed it in
+    ServerKeys {
+        /// Path to the Capsule library whose trust is shown
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Trust this published key although no trusted key signed it in. Compare the id with the
+        /// one the server's operator gives you first
+        #[arg(long, value_name = "KEY_ID")]
+        trust: Option<String>,
+        /// Print the keys as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the address of the documentation for this version of Capsule
     Docs {
         /// Print the address as one JSON document on stdout: this build's version and the

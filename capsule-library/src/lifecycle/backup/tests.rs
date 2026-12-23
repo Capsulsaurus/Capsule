@@ -1,5 +1,8 @@
 use std::collections::BTreeSet;
 
+use capsule_core::crypto::attestation_keys::{
+    AttestationKeyEntry, AttestationKeyHistory, sign_succession,
+};
 use capsule_core::crypto::authority::{OpenMlsAuthority, ReferenceAuthority};
 use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAlbum};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey, MasterKey, Signer};
@@ -236,7 +239,7 @@ fn exported_with_pins(
     fs::write(&photo, b"\xFF\xD8\xFF a photo pushed somewhere").unwrap();
     let asset = a.import_asset(album, &photo).unwrap();
     for (origin, keys) in pins {
-        crate::library::pin_attestation_keys(lib, origin, keys).unwrap();
+        crate::library::pin_attestation_keys(lib, origin, &server_history(keys)).unwrap();
     }
     let archive = src.join("backup.tar");
     a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
@@ -246,6 +249,26 @@ fn exported_with_pins(
 
 fn server_key(seed: u8) -> HybridVerifyingKey {
     HybridSigningKey::from_seed64(&[seed; 64]).verifying_key()
+}
+
+/// The history of a server whose keys signed each other in, in this order.
+fn server_history(seeds: &[u8]) -> AttestationKeyHistory {
+    const FROM: &str = "2026-12-01T00:00:00Z";
+    AttestationKeyHistory {
+        server_id: "capsule.example".to_owned(),
+        keys: seeds
+            .iter()
+            .enumerate()
+            .map(|(index, seed)| AttestationKeyEntry {
+                key: server_key(*seed),
+                active_from: FROM.to_owned(),
+                succession: index.checked_sub(1).map(|before| {
+                    let signer = HybridSigningKey::from_seed64(&[seeds[before]; 64]);
+                    sign_succession(&signer, "capsule.example", &server_key(*seed), FROM).unwrap()
+                }),
+            })
+            .collect(),
+    }
 }
 
 const SERVER: &str = "https://capsule.example";
@@ -280,8 +303,8 @@ fn the_attestation_key_pin_rides_the_backup_byte_for_byte() {
         "the pin restores byte for byte"
     );
     assert!(b.asset(&asset).is_some());
-    let error =
-        crate::library::pin_attestation_keys(lib_b.path(), SERVER, &[server_key(2)]).unwrap_err();
+    let error = crate::library::pin_attestation_keys(lib_b.path(), SERVER, &server_history(&[2]))
+        .unwrap_err();
     assert!(
         matches!(
             error,
@@ -300,14 +323,9 @@ fn a_diverging_pin_refuses_the_restore_and_writes_nothing() {
         TempDir::new().unwrap(),
         TempDir::new().unwrap(),
     );
-    let (a, asset, archive) = exported_with_pins(
-        lib_a.path(),
-        src.path(),
-        &[(SERVER, &[server_key(1), server_key(2)])],
-    );
+    let (a, asset, archive) = exported_with_pins(lib_a.path(), src.path(), &[(SERVER, &[1, 2])]);
     let mut b = same_account_device(&a, lib_b.path());
-    crate::library::pin_attestation_keys(lib_b.path(), SERVER, &[server_key(1), server_key(9)])
-        .unwrap();
+    crate::library::pin_attestation_keys(lib_b.path(), SERVER, &server_history(&[1, 9])).unwrap();
     let pin_before = fs::read(crate::library::attestation_key_pins_path(lib_b.path())).unwrap();
 
     let error = b

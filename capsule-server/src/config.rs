@@ -198,6 +198,8 @@ pub enum Demands {
     Serve,
     /// `gc` / `purge` / `scrub`: a blob root, and deliberately no key material.
     Maintenance,
+    /// `rotate-attestation-key`: this server's origin, and both attestation seeds.
+    Rotation,
     /// `gen-openapi`: nothing at all. The document is a property of the router's types.
     Nothing,
 }
@@ -368,6 +370,11 @@ pub struct Config {
     pub sync_cursor_mac_key: Option<[u8; CURSOR_KEY_LEN]>,
     /// The seed the attestation signing key is built from.
     pub attestation_key_seed: Option<[u8; ATTESTATION_SEED_LEN]>,
+    /// The published attestation-key history, for a server that has rotated its key
+    /// ([`crate::attestation::rotation`]).
+    pub attestation_key_history: Option<PathBuf>,
+    /// The seed of the key `rotate-attestation-key` signs in. Read by nothing else.
+    pub attestation_key_next_seed: Option<[u8; ATTESTATION_SEED_LEN]>,
     /// The key account secrets are protected under at rest ([`crate::auth::account_key`]).
     pub account_secret_key: Option<[u8; ACCOUNT_KEY_LEN]>,
     /// The oldest `protocol_version` accepted for writes (`YYYY-MM-DD`, validated).
@@ -578,6 +585,8 @@ impl fmt::Debug for Config {
             signing_key_der,
             sync_cursor_mac_key,
             attestation_key_seed,
+            attestation_key_history,
+            attestation_key_next_seed,
             account_secret_key,
             protocol_min,
             protocol_max,
@@ -620,6 +629,11 @@ impl fmt::Debug for Config {
             .field(
                 "attestation_key_seed",
                 &format_args!("{}", redacted(attestation_key_seed.as_ref())),
+            )
+            .field("attestation_key_history", attestation_key_history)
+            .field(
+                "attestation_key_next_seed",
+                &format_args!("{}", redacted(attestation_key_next_seed.as_ref())),
             )
             .field(
                 "account_secret_key",
@@ -820,7 +834,9 @@ impl Config {
             decode_base64(env, "JWT_ED25519_DER", &mut faults).map(SecretBytes::new);
         let sync_cursor_mac_key =
             decode_fixed::<CURSOR_KEY_LEN>(env, "SYNC_CURSOR_MAC_KEY", &mut faults);
-        let attestation_key_seed = decode_seed(env, &mut faults);
+        let attestation_key_seed = decode_seed(env, "ATTESTATION_KEY_SEED", &mut faults);
+        let attestation_key_next_seed = decode_seed(env, "ATTESTATION_KEY_NEXT_SEED", &mut faults);
+        let attestation_key_history = env.var("ATTESTATION_KEY_HISTORY").map(PathBuf::from);
 
         // The sync-cursor MAC key is HKDF-derived from the token-signing key when unset. That is
         // sound: a cursor MAC and a session token are the same trust domain — both are
@@ -1089,6 +1105,13 @@ impl Config {
         };
         match demands {
             Demands::Nothing => {}
+            Demands::Rotation => {
+                // A malformed seed has already faulted above, and is not also missing.
+                let mut given = |key| require(env.var(key).is_some(), key, &mut faults);
+                given("SERVER_DOMAIN");
+                given("ATTESTATION_KEY_SEED");
+                given("ATTESTATION_KEY_NEXT_SEED");
+            }
             Demands::Maintenance => {
                 require(blob_root.is_some(), "BLOB_ROOT", &mut faults);
                 require_durable_backends(&mut faults);
@@ -1156,6 +1179,8 @@ impl Config {
                 signing_key_der,
                 sync_cursor_mac_key,
                 attestation_key_seed,
+                attestation_key_history,
+                attestation_key_next_seed,
                 account_secret_key,
                 protocol_min,
                 protocol_max,
@@ -1579,7 +1604,7 @@ fn decode_fixed<const N: usize>(
     })
 }
 
-/// Decode `ATTESTATION_KEY_SEED`, accepting 32 bytes and expanding them to 64.
+/// Decode an attestation-key seed, accepting 32 bytes and expanding them to 64.
 ///
 /// Thirty-two is what every general-purpose "generate a seed" instruction produces, and the
 /// hybrid signing key needs sixty-four; expanding rather than refusing means an operator's
@@ -1587,15 +1612,16 @@ fn decode_fixed<const N: usize>(
 /// not the same 32 bytes twice.
 fn decode_seed(
     env: &dyn Environment,
+    key: &'static str,
     faults: &mut Vec<ConfigFault>,
 ) -> Option<[u8; ATTESTATION_SEED_LEN]> {
-    let bytes = decode_base64(env, "ATTESTATION_KEY_SEED", faults)?;
+    let bytes = decode_base64(env, key, faults)?;
     match bytes.len() {
         ATTESTATION_SEED_LEN => <[u8; ATTESTATION_SEED_LEN]>::try_from(bytes.as_slice()).ok(),
         32 => derive::<ATTESTATION_SEED_LEN>(&bytes, ATTESTATION_SEED_INFO),
         found => {
             faults.push(ConfigFault::Invalid {
-                key: "ATTESTATION_KEY_SEED",
+                key,
                 detail: format!(
                     "it decodes to {found} bytes and must be 32 or {ATTESTATION_SEED_LEN}"
                 ),

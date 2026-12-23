@@ -138,6 +138,7 @@ impl Server {
             public: self.signer.verifying_key(),
             active_from: Timestamp::UNIX_EPOCH,
             active_to: None,
+            succession: None,
         }])
     }
 
