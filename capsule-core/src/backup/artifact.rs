@@ -1019,7 +1019,7 @@ impl BackupArtifact {
         passphrase: &[u8],
         exporter_pub: &HybridVerifyingKey,
     ) -> Result<Self, BackupError> {
-        let files: BTreeMap<String, Vec<u8>> = tar_read(bytes)?.into_iter().collect();
+        let mut files: BTreeMap<String, Vec<u8>> = tar_read(bytes)?.into_iter().collect();
         let version = files
             .get("VERSION")
             .ok_or(BackupError::Format("missing VERSION".into()))?;
@@ -1060,6 +1060,20 @@ impl BackupArtifact {
                 return Err(BackupError::Corrupt(entry.path.clone()));
             }
         }
+
+        // A file the manifest does not name is not authenticated by anything, so it is dropped
+        // here, once, rather than at each reader.
+        files.retain(|path, _| {
+            let listed = manifest
+                .core
+                .entries
+                .iter()
+                .any(|entry| entry.path == *path);
+            if !listed && path != "VERSION" && path != "MANIFEST.cbor" {
+                tracing::warn!(%path, "backup: dropped a file the manifest does not list");
+            }
+            listed
+        });
 
         // (4) Unseal + load the AMK ledger.
         let sealed = files

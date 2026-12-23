@@ -59,7 +59,7 @@ flowchart LR
     AK -->|1| FK["Drop file key"]:::client
     DR -->|2| FK
     LS["Link secret"]:::accent -->|3| SK["Shared keys"]:::client
-    BP["Backup passphrase"]:::accent -->|14| AK
+    BP["Recovery secret"]:::accent -->|14| AK
 ```
 
 A link without a passphrase carries row 3 in its share record. One with a passphrase serves it apart, inside row 4 ([](/design/share-links/#the-share-metadata-record)). A library-settings operation is a blob and not an envelope ([](/design/core/crypto/payloads/#payloads)).

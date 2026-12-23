@@ -650,6 +650,32 @@ fn a_pin_the_manifest_does_not_list_is_ignored() {
     assert_eq!(art.attestation_key_pins(), None);
 }
 
+/// Whoever can alter the file without knowing the secret can add entries to the tar. None may
+/// reach the restored library, evidence logs included: nothing authenticates them.
+#[test]
+fn evidence_logs_the_manifest_does_not_list_are_never_restored() {
+    let f = Fix::new();
+    let bytes =
+        export_with_params(&f.input(vec![f.asset(1, b"plain")]), b"pw", FAST, &f.device).unwrap();
+    let mut builder = tar::Builder::new(Vec::new());
+    for (entry, data) in tar_read(&bytes).unwrap() {
+        tar_append(&mut builder, &entry, &data).unwrap();
+    }
+    let id = Uuid::from_u128(1);
+    for kind in ["receipts", "attestations", "create-meta"] {
+        tar_append(&mut builder, &format!("{kind}/{id}"), b"planted").unwrap();
+    }
+    let planted = builder.into_inner().unwrap();
+
+    let art = BackupArtifact::open(&planted, b"pw", &f.device.verifying_key()).unwrap();
+    let report = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
+
+    assert_eq!(report.applied.len(), 1);
+    assert!(report.applied[0].receipts.is_empty());
+    assert!(report.applied[0].attestations.is_empty());
+    assert!(report.applied[0].create_metadata_blob.is_empty());
+}
+
 #[test]
 fn a_tampered_pin_fails_the_open() {
     let f = Fix::new();

@@ -45,6 +45,8 @@ I3 (planned #1632). The server never holds an asset whose album key it does not 
 
 I4. An artifact stays bound to the secret in force when it was exported, so rotating the secret ends with guidance to re-export or destroy old artifacts.
 
+I5 (planned #1445). An export takes only the recovery secret in force, and proves it by opening the account's escrow with it before it writes anything. Today the library call takes any bytes, so a weak passphrase would expose every album key in the file to offline guessing. Only the demo calls it.
+
 :::
 
 ## Threat
@@ -205,15 +207,15 @@ Restore must not let a backup overwrite something newer, or admit a photo its ow
 
 :::rules[Restoring]{complete}
 
-B1. The MANIFEST's HMAC, then the exporter's hybrid signature, then every entry's hash are checked before any key is used. The HMAC finds damage; the signature stops a holder of the secret who rewrites the MANIFEST.
+B1. The MANIFEST's HMAC, then the exporter's hybrid signature, then every entry's hash are checked before any key is used. The HMAC finds damage; the signature stops a holder of the secret who rewrites the MANIFEST. A file the manifest does not name is dropped, evidence logs included.
 
-B2. Every key an asset needs is in the artifact's own ledger, or the artifact is refused.
+B2. An export is refused unless every key its assets need is in the artifact's own ledger. A restore treats an asset whose key is missing as failed (:rule[B5]).
 
 B3 (planned #1443). The exporter's key comes from the account's pinned directory, never from the caller, and an exporter absent from its history is refused.
 
 B4 (planned #1443). A revoked exporter is accepted and reported. No time is compared, so backdating gains nothing: opening an artifact needs the secret, and every asset in it is judged on its own.
 
-B5. Each asset's ciphertext is hashed and decrypted, and every record of its chain verifies in order against the account's device directory and the album's authority. An asset that fails is named, not written, and never stops the others. A peer's artifact is held to the same.
+B5. Each asset's ciphertext is hashed and decrypted, and every record of its chain verifies in order against the account's device directory and the album's authority. An asset that fails is named, not written, and never stops the others. A peer's artifact is held to the same. For an album the library has never seen, the only authority is the one the artifact carries, so there the device signatures are the independent proof.
 
 B6. An earlier record of an epoch whose key is not held stands once its signatures and place verify. A record pending for any other reason refuses the asset. Without the account's directory every asset is refused.
 
@@ -317,16 +319,16 @@ R3 (planned #1636). The user types the new secret back, shares are re-issued if 
 
 ## Failure Modes
 
-| Failure                                     | Detected or contained by                         | Recovery                                                        |
-| ------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------- |
-| Every device lost                           | The user                                         | Path 1                                                          |
-| Recovery secret lost                        | The verification check                           | [](#on-repeated-failure-guided-re-wrap), while a device remains |
-| Artifact missing an album key               | :rule[B2], and refused at export                 | Export again                                                    |
-| Escrow overwritten through a stolen session | Nothing today; :rule[E4] refuses it              | Set up again from a device that holds the keys                  |
-| Escrow replaced by a compromised device     | Nothing today; :rule[E5] delays and announces it | Cancel with the recovery key                                    |
-| Album slot replaced by a compromised device | Nothing today; :rule[E7] raises the alert        | Escrow again from a device holding the album                    |
-| Only backup made by a since-revoked device  | :rule[B5], per asset                             | Restores                                                        |
-| A contact claims while the owner is fine    | Unbuilt; :rule[T2]                               | Block the claim                                                 |
+| Failure                                     | Detected or contained by                                                             | Recovery                                                        |
+| ------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
+| Every device lost                           | The user                                                                             | Path 1                                                          |
+| Recovery secret lost                        | The verification check                                                               | [](#on-repeated-failure-guided-re-wrap), while a device remains |
+| Artifact missing an album key               | Refused at export (:rule[B2]); a restore names the assets it cannot open (:rule[B5]) | Export again                                                    |
+| Escrow overwritten through a stolen session | Nothing today; :rule[E4] refuses it                                                  | Set up again from a device that holds the keys                  |
+| Escrow replaced by a compromised device     | Nothing today; :rule[E5] delays and announces it                                     | Cancel with the recovery key                                    |
+| Album slot replaced by a compromised device | Nothing today; :rule[E7] raises the alert                                            | Escrow again from a device holding the album                    |
+| Only backup made by a since-revoked device  | :rule[B5], per asset                                                                 | Restores                                                        |
+| A contact claims while the owner is fine    | Unbuilt; :rule[T2]                                                                   | Block the claim                                                 |
 
 ## Validation
 
