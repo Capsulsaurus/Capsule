@@ -127,7 +127,7 @@ async fn reading_a_profile_answers_500_when_the_directory_cannot() {
     let bearer = fixture.bearer().await;
     fixture.accounts.set_unavailable(true);
 
-    let body: Value = get(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR)
+    let body: Value = get(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(body["code"], "error.auth.unavailable");
@@ -276,7 +276,7 @@ async fn editing_a_profile_answers_500_when_the_directory_cannot() {
         &fixture,
         &bearer,
         &json!({ "display_name": "Ada" }),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();
@@ -519,7 +519,7 @@ async fn changing_a_password_answers_500_when_the_directory_cannot() {
         &bearer,
         PASSWORD,
         NEW_PASSWORD,
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();

@@ -2066,6 +2066,7 @@
   "error.request.too_early": "該請求傳送得過早，請重試。",
   "error.request.too_large": "該請求過大，無法接受。",
   "error.request.unauthenticated": "請重新登入。",
+  "error.request.unavailable": "Capsule 暫時無法核實你的登入狀態，請重試。",
   "error.request.unprocessable": "該請求中有部分內容無法解讀。",
   "error.request.unsupported_media_type": "Capsule 無法讀取該內容類型。",
   "error.share.at_capacity": "此伺服器目前處理的分享連結過多，請稍後再試。",

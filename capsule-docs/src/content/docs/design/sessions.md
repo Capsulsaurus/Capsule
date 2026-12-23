@@ -20,10 +20,9 @@ After a sign-in, a client works through a session. A session has to survive mont
 
 Tokens leak from devices, from logs and from backups. An attacker with a stolen token must not be able to keep it alive for ever, sign the owner out of every device, or stay undetected. An attacker with a copy of the database must not get a live session.
 
-Three limits apply today:
+Two limits apply today:
 
 - A replayed refresh token is refused but not treated as theft. Its lineage stays open ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
-- An unreadable session ledger refuses every request, but with `401`, so a client cannot tell an outage from a revoked session ([#1439](https://github.com/Capsulsaurus/Capsule/issues/1439)).
 - The operator has no command that ends one account's sessions ([#1440](https://github.com/Capsulsaurus/Capsule/issues/1440)). The only lever is rotating the token key, which signs everybody out.
 
 ## Design
@@ -112,7 +111,7 @@ R3. Revocation is immediate. The bearer scheme reads the ledger on every authent
 
 R4. An unreadable ledger refuses the request.
 
-R5 (planned #1439). That refusal is `503` with `Retry-After`, never `401`.
+R5. That refusal is `503` with `Retry-After`, never `401`.
 
 R6 (planned #1440). A maintenance command closes every session of one account or of all accounts and records it in each activity log. It touches no key, directory or data.
 

@@ -265,7 +265,7 @@ async fn login_answers_500_when_the_account_directory_cannot_answer() {
         "/v1/auth/login",
         json!({ "email": EMAIL, "password": PASSWORD })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
 
     assert_eq!(code_of(&body), "error.auth.unavailable");
@@ -293,7 +293,7 @@ async fn login_answers_500_when_the_session_cannot_be_opened() {
         "/v1/auth/login",
         json!({ "email": EMAIL, "password": PASSWORD })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 
     fixture.client.assert_conformance();
 }
@@ -763,7 +763,7 @@ async fn refresh_answers_500_when_the_session_store_cannot_answer() {
         "/v1/auth/refresh",
         json!({ "refresh_token": pair.refresh_token })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
 
@@ -959,7 +959,7 @@ async fn logout_answers_500_when_the_session_store_cannot_answer() {
         .header("authorization", &format!("Bearer {}", pair.access_token))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
 
@@ -1212,40 +1212,35 @@ fn pair_deadline(fixture: &Fixture) -> jiff::Timestamp {
 async fn an_unreadable_session_ledger_refuses_rather_than_admits() {
     // Fail closed. The alternative is an authentication bypass that an attacker triggers by
     // loading the store — the ledger would stop being consulted at exactly the moment somebody
-    // wanted it not to be.
-    //
-    // The status is `401` and it is knowingly the wrong one: the honest answer is `503`, and
-    // `AuthRejection` is Kynos's type with 401 and 403 and nothing else. What keeps it from
-    // misleading a client is the operation below it — a client that answers this by refreshing
-    // gets `error.auth.unavailable`, which is the truth.
+    // wanted it not to be. And never as a `401`, which would tell a client its good session is
+    // over.
     let fixture = Fixture::working();
     let pair = fixture.login().await;
     let bearer = format!("Bearer {}", pair.access_token);
 
     fixture.sessions.set_unavailable(true);
-    fixture
+    let refused = fixture
         .client
         .get("/v1/quota")
         .header("authorization", &bearer)
         .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    refused.assert_header("retry-after", "30");
+    let problem: serde_json::Value = refused.json();
+    assert_eq!(code_of(&problem), "error.request.unavailable");
 
-    let problem: serde_json::Value = fixture
+    let refused = fixture
         .client
         .post("/v1/auth/refresh")
         .header("accept", "application/json")
         .json(&json!({ "refresh_token": pair.refresh_token }))
         .send()
-        .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
-        .json();
-    assert_eq!(
-        code_of(&problem),
-        "error.auth.unavailable",
-        "the refusal at the door says nothing, so the operation a client retries on has to say \
-         it is an outage and not an expiry"
-    );
+        .await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    refused.assert_header("retry-after", "30");
+    let problem: serde_json::Value = refused.json();
+    assert_eq!(code_of(&problem), "error.auth.unavailable");
 
     // And it recovers on its own the moment the store does.
     fixture.sessions.set_unavailable(false);
@@ -1456,7 +1451,7 @@ async fn registration_answers_500_when_the_registry_cannot_answer() {
         "/v1/auth/register",
         json!({ "email": "outage@example.test", "password": "correct horse battery staple" })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
     assert_eq!(code_of(&problem), "error.auth.unavailable");
 

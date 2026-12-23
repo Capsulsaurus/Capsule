@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">該請求傳送得過早，請重試。</string>
     <string name="error_request_too_large">該請求過大，無法接受。</string>
     <string name="error_request_unauthenticated">請重新登入。</string>
+    <string name="error_request_unavailable">Capsule 暫時無法核實你的登入狀態，請重試。</string>
     <string name="error_request_unprocessable">該請求中有部分內容無法解讀。</string>
     <string name="error_request_unsupported_media_type">Capsule 無法讀取該內容類型。</string>
     <string name="error_share_at_capacity">此伺服器目前處理的分享連結過多，請稍後再試。</string>

@@ -148,7 +148,7 @@ pub struct SessionPath {
 pub enum ListDevicesRejection {
     /// A store could not answer.
     #[error("the session ledger could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -174,7 +174,7 @@ pub enum RevokeSessionRejection {
 
     /// The store could not answer.
     #[error("the session could not be revoked")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

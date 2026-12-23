@@ -820,7 +820,7 @@ async fn a_refused_blob_is_malformed_with_the_servers_code() {
     assert_eq!(error.error_code(), Some(error_codes::ESCROW_MALFORMED));
 }
 
-/// The store answering `500` is its own variant carrying `error.escrow.unavailable`, not a
+/// The store answering `503` is its own variant carrying `error.escrow.unavailable`, not a
 /// bare transport failure: a client that localizes codes has one to show, and the cadence
 /// can tell "the server is unwell" from "the network is gone".
 #[tokio::test]
@@ -828,7 +828,7 @@ async fn an_unavailable_store_keeps_its_catalog_code() {
     let handler: Handler = Arc::new(|_req| {
         Box::pin(async move {
             MockResponse::problem(
-                500,
+                503,
                 error_codes::ESCROW_UNAVAILABLE,
                 "the escrow could not be read",
             )

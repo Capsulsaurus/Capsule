@@ -2066,6 +2066,7 @@
   "error.request.too_early": "[Ţĥåţ ŕéǫûéšţ ŵåš šéñţ ţöö éåŕļý. Þļéåšé ţŕý åĝåîñ. one two three four]",
   "error.request.too_large": "[Ţĥåţ ŕéǫûéšţ ŵåš ţöö ļåŕĝé ţö åççéþţ. one two three]",
   "error.request.unauthenticated": "[Þļéåšé šîĝñ îñ åĝåîñ. one two]",
+  "error.request.unavailable": "[Çåþšûļé çöûļðñ'ţ çĥéçķ ýöûŕ šîĝñ-îñ ĵûšţ ñöŵ. Þļéåšé ţŕý åĝåîñ. one two three four five]",
   "error.request.unprocessable": "[Šöɱé öƒ ţĥåţ ŕéǫûéšţ ðîðñ'ţ ɱåķé šéñšé. one two three]",
   "error.request.unsupported_media_type": "[Çåþšûļé çöûļðñ'ţ ŕéåð ţĥåţ çöñţéñţ ţýþé. one two three four]",
   "error.share.at_capacity": "[Ţĥîš šéŕṽéŕ îš ĥåñðļîñĝ ţöö ɱåñý šĥåŕéð ļîñķš ŕîĝĥţ ñöŵ. Þļéåšé ţŕý åĝåîñ šĥöŕţļý. one two three four five six]",

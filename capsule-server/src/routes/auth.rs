@@ -16,7 +16,7 @@
 //! | Salvo | Verdict here |
 //! | --- | --- |
 //! | register `201` | **`200` here.** Kynos's `Created` requires a `Location`, and this server exposes no URL for an account — see [`register_user`] |
-//! | register `400` / `409` / `500` | kept, and now coded (`error.auth.registration_invalid`, `error.auth.user_already_exists`, `error.auth.unavailable`) |
+//! | register `400` / `409` / `503` | kept, and now coded (`error.auth.registration_invalid`, `error.auth.user_already_exists`, `error.auth.unavailable`) |
 //! | register `429` | **added** — the source address's registration budget is spent (`error.auth.rate_limited`), or its limiter partition is full (`error.auth.registration_at_capacity`); both with `Retry-After` |
 //! | login `200` | kept — [`TokenResponse`] |
 //! | login `202` | **added**. The account has a confirmed second factor, so the credentials were accepted and the sign-in is not finished. Salvo had the TOTP operations and never issued a challenge |
@@ -24,11 +24,11 @@
 //! | login `401` | kept — [`LoginRejection::InvalidCredentials`], now carrying `error.auth.invalid_credentials` |
 //! | login `423` | **kept and now documented.** Reachable: lockout is account state the directory owns, not a counter, so it ports. Carries the new `error.auth.account_locked` |
 //! | login `429` | **deleted as unreachable.** Rate limiting is a *counter*, and counters are deliberately not a session-store port. Nothing in this crate can produce a 429, so declaring one would fail `assert_declared_responses_covered`. See "What this port does not have" |
-//! | login `500` | kept — [`LoginRejection::Unavailable`], JSON rather than the old debug-leaking `text/plain` |
-//! | refresh `200` / `401` / `500` | all kept |
+//! | login `503` | kept — [`LoginRejection::Unavailable`], JSON rather than the old debug-leaking `text/plain` |
+//! | refresh `200` / `401` / `503` | all kept |
 //! | logout `200` | **changed to `204`.** The Salvo success body was `{"error":"Logout successful"}` — a success rendered in the error envelope |
 //! | logout `401` | kept, and now the framework's, with the `WWW-Authenticate` challenge the document declares |
-//! | logout `500` | kept |
+//! | logout `503` | kept |
 //! | — | **`403` added** to logout: a live refresh token presented as a bearer credential is valid but insufficient. Salvo answered 401 |
 //! | — | **`403` added** to register, login and reauthenticate: the deployment refuses passwords (`PASSWORD_AUTH_DISABLED`), `error.auth.password_disabled` |
 //!
@@ -178,7 +178,7 @@ pub enum RegisterRejection {
 
     /// A collaborator could not answer.
     #[error("the account could not be created")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -229,7 +229,7 @@ impl RegisterRejection {
 /// Charge [`budgets::REGISTRATION_SOURCE`] for one registration attempt from `client`, failing
 /// closed.
 ///
-/// A counter store that cannot answer refuses the registration with `500`: a limiter an attacker
+/// A counter store that cannot answer refuses the registration with `503`: a limiter an attacker
 /// turns off by loading the counter store is not a limiter. A full partition is the limiter
 /// working as designed, so it is a `429` with a retry instant rather than an outage.
 async fn charge_registration_source(
@@ -442,7 +442,7 @@ pub enum LoginRejection {
 
     /// A collaborator could not answer, so the request neither succeeded nor was refused.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -495,7 +495,7 @@ pub enum RefreshRejection {
 
     /// The session store could not answer.
     #[error("the session could not be refreshed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -522,7 +522,7 @@ impl RefreshRejection {
 /// One variant: a logout has exactly one way to fail that is not the credential's fault, and
 /// the credential's failures belong to [`AccessToken`] rather than here.
 #[derive(Debug, thiserror::Error, ApiError)]
-#[problem(status = 500, title = "Internal server error")]
+#[problem(status = 503, title = "Service unavailable")]
 #[error("the session could not be closed")]
 pub struct LogoutRejection {
     /// The stable catalog code.
@@ -568,7 +568,7 @@ impl LogoutRejection {
 /// refuses (`400`/`415`/`422`) never reaches the handler and is not charged; it learns nothing
 /// about any account. A spent budget is `429 error.auth.rate_limited` and a full limiter
 /// partition `429 error.auth.registration_at_capacity`, both with `Retry-After`; a counter store
-/// that cannot answer is `500`, never an admission.
+/// that cannot answer is `503`, never an admission.
 ///
 /// # `200`, where Salvo answered `201`
 ///
@@ -1133,7 +1133,7 @@ pub struct ReauthenticateResponse {
 ///
 /// The same refusals as a sign-in, for the same reasons: a wrong password is
 /// `401 error.auth.invalid_credentials`, a locked account is `403`, and the account directory
-/// failing is `500`. A caller that guessed a password here learns exactly what it would learn
+/// failing is `503`. A caller that guessed a password here learns exactly what it would learn
 /// at `/v1/auth/login`, and no more. A deployment that refuses passwords answers
 /// `403 error.auth.password_disabled` before the password is checked, as login does.
 #[kynos::post(
@@ -1268,7 +1268,7 @@ pub enum RevokeAllRejection {
 
     /// A store could not answer.
     #[error("the global sign-out could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

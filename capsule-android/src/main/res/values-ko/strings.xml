@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">요청이 너무 일찍 전송되었습니다. 다시 시도해 주세요.</string>
     <string name="error_request_too_large">요청이 너무 커서 수락할 수 없습니다.</string>
     <string name="error_request_unauthenticated">다시 로그인해 주세요.</string>
+    <string name="error_request_unavailable">Capsule이 지금 로그인 상태를 확인하지 못했습니다. 다시 시도해 주세요.</string>
     <string name="error_request_unprocessable">요청의 일부를 이해할 수 없습니다.</string>
     <string name="error_request_unsupported_media_type">Capsule이 해당 콘텐츠 유형을 읽지 못했습니다.</string>
     <string name="error_share_at_capacity">현재 이 서버가 처리 중인 공유 링크가 너무 많습니다. 잠시 후 다시 시도해 주세요.</string>

@@ -34,7 +34,7 @@
 //! | change `403 error.auth.current_password_invalid` | the current password did not match. **`403` and not `401`**: the caller *is* authenticated — that is how they reached this operation — and answering `401` would tell a client to sign in again when its session is fine |
 //! | change `423 error.auth.account_locked` | the lockout applies here exactly as it applies to a sign-in, because the same directory method decides both |
 //! | `401` / `403` on the credential | the framework's, through `Auth` |
-//! | `500 error.auth.unavailable` | a collaborator could not answer |
+//! | `503 error.auth.unavailable` | a collaborator could not answer |
 //!
 //! No `409` anywhere. Nothing on this surface has a uniqueness constraint left to violate once
 //! the address is immutable.
@@ -194,7 +194,7 @@ pub enum ProfileRejection {
 
     /// A collaborator could not answer.
     #[error("the profile could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -227,7 +227,7 @@ pub enum UpdateProfileRejection {
 
     /// A collaborator could not answer.
     #[error("the profile could not be updated")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -291,7 +291,7 @@ pub enum ChangePasswordRejection {
 
     /// A collaborator could not answer.
     #[error("the password could not be changed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -409,7 +409,7 @@ pub async fn update_profile(
 /// Verification first, because a wrong current password must change nothing. The write next,
 /// because a revocation that ran before it would sign everybody out and then fail. The
 /// revocation last, and its failure is **logged and not returned**: the password is already
-/// changed, so answering `500` would tell the caller the rotation did not happen when it did,
+/// changed, so answering `503` would tell the caller the rotation did not happen when it did,
 /// and they would try again with a current password that is no longer current.
 #[kynos::post("/v1/auth/password", operation_id = "change_password", tag = ProfileTag)]
 pub async fn change_password(

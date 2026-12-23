@@ -9,7 +9,7 @@
 //! 403 error.federation.peer_unknown | error.moderation.server_blocked
 //! 404 error.federation.not_configured
 //! 429 error.federation.hint_rate_limited | error.federation.hint_at_capacity
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //! ```
 //!
 //! The contract is [`crate::federation::hints`]; what acts on a verified hint is
@@ -132,7 +132,7 @@ pub enum HintRejection {
 
     /// A collaborator could not answer, so nothing was scheduled.
     #[error("the hint could not be received")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -207,7 +207,7 @@ impl HintRejection {
 /// work — one peer read and one schedule operation — so the answer's timing does not tell them
 /// apart either; a peer on probation is answered after the peer read alone, which tells it only
 /// its own standing.
-/// Only a store that could not answer is different: `500 error.federation.unavailable`, which
+/// Only a store that could not answer is different: `503 error.federation.unavailable`, which
 /// says nothing about any album.
 #[kynos::post(
     "/v1/federation/hints",
@@ -378,7 +378,7 @@ pub async fn submit_pull_hint(
 ///
 /// Fail closed either way: a full partition is the limiter at capacity, a `429` under the
 /// at-capacity code because no budget of the peer's was spent; anything else is a store that
-/// could not answer, the `500`.
+/// could not answer, the `503`.
 fn refused_by_counter(
     counters: &CounterContext,
     error: &crate::store::StoreError,

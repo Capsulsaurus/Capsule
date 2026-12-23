@@ -11,7 +11,7 @@
 //! `already_indexed`, `missing_blobs` naming what the store lacks, or `refused` with a stable
 //! `error.sync.reannounce_*` code — because they are independent assets and one asset a client
 //! may not restore says nothing about the next. What refuses the whole request is a request that
-//! is not a well-formed question (`400`), and a collaborator that could not answer (`500`):
+//! is not a well-formed question (`400`), and a collaborator that could not answer (`503`):
 //! answering the rest of a batch after an outage would leave the client unable to tell which
 //! answers were decided.
 //!
@@ -22,7 +22,7 @@
 //! | `200` | every manifest was answered |
 //! | `400` (`error.sync.reannounce_invalid`) | no manifests, more than [`MAX_REANNOUNCE_BATCH`], or one that is not base64 |
 //! | `401` / `403` | the bearer scheme's |
-//! | `500` (`error.sync.unavailable`) | the index, the store, the authority or the ledger could not answer |
+//! | `503` (`error.sync.unavailable`) | the index, the store, the authority or the ledger could not answer |
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -108,7 +108,7 @@ pub enum ReannounceRejection {
 
     /// A collaborator could not answer, so nothing more was decided.
     #[error("the re-announce could not be decided")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

@@ -48,7 +48,7 @@
 //! | album keys store `409 error.escrow.album_keys_full` | the account's album key escrows are at their slot or byte bound |
 //! | album keys list `200` | every album escrowed, possibly none |
 //! | `401` / `403` | the framework's, through `Auth` |
-//! | `500 error.escrow.unavailable` | the store could not answer |
+//! | `503 error.escrow.unavailable` | the store could not answer |
 //!
 //! No `409`. Storing an escrow over an existing one is the *documented* operation, not a
 //! conflict, and answering `409` would make a client's guided re-wrap fail on the one path it
@@ -143,7 +143,7 @@ pub enum StoreEscrowRejection {
 
     /// The store could not answer.
     #[error("the escrow could not be stored")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -165,7 +165,7 @@ pub enum FetchEscrowRejection {
 
     /// The store could not answer.
     #[error("the escrow could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -289,7 +289,7 @@ pub enum FetchSealedIdentityRejection {
 
     /// The store could not answer.
     #[error("the sealed identity could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -464,7 +464,7 @@ pub enum StoreAlbumKeysRejection {
 
     /// The store could not answer.
     #[error("the album key escrow could not be stored")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -496,7 +496,7 @@ pub struct AlbumKeysListing {
 pub enum ListAlbumKeysRejection {
     /// The store could not answer.
     #[error("the album key escrows could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

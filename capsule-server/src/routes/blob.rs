@@ -29,7 +29,7 @@
 //! | `410` | kept |
 //! | `409 error.blob.pending_upload` | **rendered from the caller's own in-flight upload**, not from a reference the index does not have — see [`crate::serve`] |
 //! | `401` | kept, and now the framework's, with the `WWW-Authenticate` challenge |
-//! | `500` | kept, with `error.blob.unavailable` |
+//! | `503` | kept, with `error.blob.unavailable` |
 //!
 //! # A peer fetches here too
 //!
@@ -87,7 +87,7 @@ pub struct BlobPath {
 ///
 /// The split between these four is the whole contract, so each says what a client should do:
 /// `404` and `410` are permanent and the client degrades to a representation it already holds;
-/// `409` is **transient** and the client waits; `500` is the server's and is retried. Collapsing
+/// `409` is **transient** and the client waits; `503` is the server's and is retried. Collapsing
 /// `409` into either neighbour is what makes a client give up on bytes that are on their way, or
 /// retry forever for bytes that are not.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -188,7 +188,7 @@ pub enum BlobRejection {
 
     /// A collaborator could not answer, so nothing was decided.
     #[error("the blob could not be served")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

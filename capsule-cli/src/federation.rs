@@ -516,7 +516,7 @@ fn subscribe_code(error: &rest::SubscribeAlbumError) -> String {
         | Refusal::Status422(problem)
         | Refusal::Status425(problem)
         | Refusal::Status426(problem)
-        | Refusal::Status500(problem) => problem.code.clone(),
+        | Refusal::Status503(problem) => problem.code.clone(),
     }
 }
 
@@ -528,7 +528,7 @@ fn list_code(error: &rest::ListSubscriptionsError) -> String {
         | Refusal::Status403(problem)
         | Refusal::Status404(problem)
         | Refusal::Status413(problem)
-        | Refusal::Status500(problem) => problem.code.clone(),
+        | Refusal::Status503(problem) => problem.code.clone(),
     }
 }
 
@@ -542,7 +542,7 @@ fn unsubscribe_code(error: &rest::UnsubscribeAlbumError) -> String {
         | Refusal::Status413(problem)
         | Refusal::Status425(problem)
         | Refusal::Status426(problem)
-        | Refusal::Status500(problem) => problem.code.clone(),
+        | Refusal::Status503(problem) => problem.code.clone(),
     }
 }
 
@@ -554,7 +554,7 @@ fn pulled_assets_code(error: &rest::ListPulledAssetsError) -> String {
         | Refusal::Status403(problem)
         | Refusal::Status404(problem)
         | Refusal::Status413(problem)
-        | Refusal::Status500(problem) => problem.code.clone(),
+        | Refusal::Status503(problem) => problem.code.clone(),
     }
 }
 
@@ -566,7 +566,7 @@ fn pulled_metadata_code(error: &rest::GetPulledAssetMetadataError) -> String {
         | Refusal::Status403(problem)
         | Refusal::Status404(problem)
         | Refusal::Status413(problem)
-        | Refusal::Status500(problem) => problem.code.clone(),
+        | Refusal::Status503(problem) => problem.code.clone(),
     }
 }
 

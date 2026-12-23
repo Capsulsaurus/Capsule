@@ -905,7 +905,6 @@ impl AuthClient {
                     | rest::BeginOidcLoginError::Status425(problem)
                     | rest::BeginOidcLoginError::Status426(problem)
                     | rest::BeginOidcLoginError::Status429(problem)
-                    | rest::BeginOidcLoginError::Status500(problem)
                     | rest::BeginOidcLoginError::Status503(problem)
                     | rest::BeginOidcLoginError::Status413(problem) => Some(*problem),
                 })
@@ -1025,7 +1024,6 @@ impl AuthClient {
                         | rest::BeginOidcReauthenticationError::Status425(problem)
                         | rest::BeginOidcReauthenticationError::Status426(problem)
                         | rest::BeginOidcReauthenticationError::Status429(problem)
-                        | rest::BeginOidcReauthenticationError::Status500(problem)
                         | rest::BeginOidcReauthenticationError::Status503(problem) => {
                             Some(*problem)
                         }
@@ -1113,7 +1111,7 @@ impl AuthClient {
                     | rest::CompleteOidcLoginError::Status422(problem)
                     | rest::CompleteOidcLoginError::Status425(problem)
                     | rest::CompleteOidcLoginError::Status426(problem)
-                    | rest::CompleteOidcLoginError::Status500(problem)
+                    | rest::CompleteOidcLoginError::Status503(problem)
                     | rest::CompleteOidcLoginError::Status413(problem) => Some(*problem),
                 })
             })?
@@ -1156,7 +1154,6 @@ impl AuthClient {
                     | rest::BeginOidcDeviceLoginError::Status425(problem)
                     | rest::BeginOidcDeviceLoginError::Status426(problem)
                     | rest::BeginOidcDeviceLoginError::Status429(problem)
-                    | rest::BeginOidcDeviceLoginError::Status500(problem)
                     | rest::BeginOidcDeviceLoginError::Status503(problem)
                     | rest::BeginOidcDeviceLoginError::Status413(problem) => Some(*problem),
                 })
@@ -1232,7 +1229,7 @@ impl AuthClient {
                             | rest::PollOidcDeviceLoginError::Status425(problem)
                             | rest::PollOidcDeviceLoginError::Status426(problem)
                             | rest::PollOidcDeviceLoginError::Status429(problem)
-                            | rest::PollOidcDeviceLoginError::Status500(problem)
+                            | rest::PollOidcDeviceLoginError::Status503(problem)
                             | rest::PollOidcDeviceLoginError::Status413(problem) => Some(*problem),
                         }
                     }));
@@ -1544,7 +1541,7 @@ impl Session {
                     | rest::ReauthenticateError::Status423(problem)
                     | rest::ReauthenticateError::Status425(problem)
                     | rest::ReauthenticateError::Status426(problem)
-                    | rest::ReauthenticateError::Status500(problem) => Some(*problem),
+                    | rest::ReauthenticateError::Status503(problem) => Some(*problem),
                 })
             })?;
         tracing::info!("the session re-authenticated with its password");

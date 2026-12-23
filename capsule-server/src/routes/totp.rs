@@ -32,7 +32,7 @@
 //! | verify-login `401 error.auth.totp_challenge_invalid` | the half-finished sign-in did not verify, expired, or was another kind of token |
 //! | verify-login `401 error.auth.totp_invalid_code` | the code did not verify or had been used |
 //! | verify-login `429 error.auth.rate_limited` | five attempts per challenge |
-//! | `500 error.auth.unavailable` | a collaborator could not answer |
+//! | `503 error.auth.unavailable` | a collaborator could not answer |
 //!
 //! **There is no `enabled` field on any response and no "is TOTP on" endpoint.** A client learns
 //! the state by acting: an enroll that answers `409` says it is on, and a sign-in that answers
@@ -187,7 +187,7 @@ pub enum EnrollRejection {
 
     /// A collaborator could not answer.
     #[error("the enrollment could not be started")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -221,7 +221,7 @@ pub enum ConfirmRejection {
 
     /// A collaborator could not answer.
     #[error("the enrollment could not be confirmed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -252,7 +252,7 @@ pub enum DisableRejection {
 
     /// A collaborator could not answer.
     #[error("the second factor could not be removed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -292,7 +292,7 @@ pub enum VerifyLoginRejection {
 
     /// A collaborator could not answer.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

@@ -389,7 +389,7 @@ pub enum Principal {
 /// `bearer` in the document, one credential key in the SDK. The handler receives a
 /// [`Principal`] and never the token.
 #[derive(SecurityScheme)]
-#[security(bearer(format = "JWT"))]
+#[security(bearer(format = "JWT"), unavailable)]
 #[security(
     name = "bearer",
     credential = Principal,
@@ -565,9 +565,12 @@ impl Authenticator<ReadBearer, App> for FederationContext {
         .await
         {
             Ok(session) => return Ok(Principal::Session(session)),
-            // `AuthRejection` is non-exhaustive; anything that is not "insufficient" is "not a
-            // session", which is the one answer that opens the capability path.
-            Err(rejection @ AuthRejection::Forbidden { .. }) => return Err(rejection),
+            // `AuthRejection` is non-exhaustive; anything that is neither "insufficient" nor "a
+            // session token this server could not check" is "not a session", which is the one
+            // answer that opens the capability path.
+            Err(
+                rejection @ (AuthRejection::Forbidden { .. } | AuthRejection::Unavailable { .. }),
+            ) => return Err(rejection),
             Err(_) => {}
         }
 
@@ -598,15 +601,14 @@ impl Authenticator<ReadBearer, App> for FederationContext {
                 );
                 return Err(AuthRejection::unauthenticated());
             }
-            // Fail closed, as the session ledger does. `401` is the only refusal this trait can
-            // render; the route-level `admit` renders the honest `500` for the same outage.
+            // Fail closed, as the session ledger does.
             Err(error) => {
                 tracing::error!(
                     %error,
                     jti = %grant.jti,
                     "the capability store could not be read, so the request was refused closed"
                 );
-                return Err(AuthRejection::unauthenticated());
+                return Err(AuthRejection::unavailable::<ReadBearer>());
             }
         };
         if record.grant() != grant {
@@ -623,6 +625,10 @@ impl Authenticator<ReadBearer, App> for FederationContext {
             .await
         {
             Ok(foreseen) => foreseen,
+            // Already logged where it failed.
+            Err(RequestSignatureError::Unavailable) => {
+                return Err(AuthRejection::unavailable::<ReadBearer>());
+            }
             Err(reason) => {
                 tracing::info!(
                     peer = %grant.peer,

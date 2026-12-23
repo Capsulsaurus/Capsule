@@ -10334,6 +10334,11 @@
     "origin": "machine",
     "source": "2e1d18330b893e9d"
   },
+  "error.request.unavailable": {
+    "message": "Capsule이 지금 로그인 상태를 확인하지 못했습니다. 다시 시도해 주세요.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
+  },
   "error.request.unprocessable": {
     "message": "요청의 일부를 이해할 수 없습니다.",
     "origin": "machine",

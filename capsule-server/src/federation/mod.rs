@@ -330,7 +330,7 @@ pub enum Refusal {
         /// When the window resets.
         retry_after: jiff::Timestamp,
     },
-    /// A collaborator could not answer, so nothing was decided. `500 error.federation.unavailable`.
+    /// A collaborator could not answer, so nothing was decided. `503 error.federation.unavailable`.
     ///
     /// Never an admission: a limiter that fails open is a limiter an attacker turns off by
     /// loading the counter store.

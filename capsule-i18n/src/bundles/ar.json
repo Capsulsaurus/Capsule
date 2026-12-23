@@ -2066,6 +2066,7 @@
   "error.request.too_early": "أُرسل هذا الطلب مبكرًا جدًا. يُرجى المحاولة مرة أخرى.",
   "error.request.too_large": "كان هذا الطلب أكبر من أن يُقبل.",
   "error.request.unauthenticated": "يُرجى تسجيل الدخول مرة أخرى.",
+  "error.request.unavailable": "تعذّر على Capsule التحقق من تسجيل دخولك الآن. يُرجى المحاولة مرة أخرى.",
   "error.request.unprocessable": "بعض أجزاء هذا الطلب غير مفهومة.",
   "error.request.unsupported_media_type": "تعذّر على Capsule قراءة نوع المحتوى هذا.",
   "error.share.at_capacity": "يتعامل هذا الخادم مع عدد كبير جدًا من الروابط المشتركة حاليًا. يُرجى المحاولة مرة أخرى بعد قليل.",

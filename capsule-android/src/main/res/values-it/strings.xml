@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">La richiesta è stata inviata troppo presto. Riprova.</string>
     <string name="error_request_too_large">La richiesta era troppo grande per essere accettata.</string>
     <string name="error_request_unauthenticated">Accedi di nuovo.</string>
+    <string name="error_request_unavailable">Capsule non è riuscito a verificare il tuo accesso in questo momento. Riprova.</string>
     <string name="error_request_unprocessable">Una parte della richiesta non era valida.</string>
     <string name="error_request_unsupported_media_type">Capsule non è riuscito a leggere questo tipo di contenuto.</string>
     <string name="error_share_at_capacity">Al momento questo server sta gestendo troppi link condivisi. Riprova tra poco.</string>

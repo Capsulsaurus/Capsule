@@ -213,7 +213,7 @@ The schema and its signature are on :rule[design/federation/albums#A1].
 | Federation not enabled    | Not configured, before any work                                                                                               |
 | Peer without a pinned key | `401` on a read, refused on a report or hint                                                                                  |
 | Revocation list too old   | Refused at the holder                                                                                                         |
-| Store cannot answer       | Refused as an outage and never admitted; `500` today, `503` with [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439) |
+| Store cannot answer       | Refused as an outage with `503` and `Retry-After`, never admitted |
 | Replay memory full        | Refused                                                                                                                       |
 
 ## Validation
@@ -224,4 +224,4 @@ Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reaso
 
 ## Gaps
 
-[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), and the standalone protocol specification [#1691](https://github.com/Capsulsaurus/Capsule/issues/1691).
+[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376) and the standalone protocol specification [#1691](https://github.com/Capsulsaurus/Capsule/issues/1691).

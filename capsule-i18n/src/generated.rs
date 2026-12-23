@@ -431,6 +431,9 @@ pub mod error_codes {
     /// `error.request.unauthenticated`
     pub const REQUEST_UNAUTHENTICATED: &str = "error.request.unauthenticated";
 
+    /// `error.request.unavailable`
+    pub const REQUEST_UNAVAILABLE: &str = "error.request.unavailable";
+
     /// `error.request.unprocessable`
     pub const REQUEST_UNPROCESSABLE: &str = "error.request.unprocessable";
 

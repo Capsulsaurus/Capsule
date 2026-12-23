@@ -543,7 +543,7 @@ async fn a_second_factor_store_outage_fails_the_sign_in_closed() {
 
     let body: Value = password_login(&fixture)
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(body["code"], "error.auth.unavailable");
 }

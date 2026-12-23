@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">أُرسل هذا الطلب مبكرًا جدًا. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_request_too_large">كان هذا الطلب أكبر من أن يُقبل.</string>
     <string name="error_request_unauthenticated">يُرجى تسجيل الدخول مرة أخرى.</string>
+    <string name="error_request_unavailable">تعذّر على Capsule التحقق من تسجيل دخولك الآن. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_request_unprocessable">بعض أجزاء هذا الطلب غير مفهومة.</string>
     <string name="error_request_unsupported_media_type">تعذّر على Capsule قراءة نوع المحتوى هذا.</string>
     <string name="error_share_at_capacity">يتعامل هذا الخادم مع عدد كبير جدًا من الروابط المشتركة حاليًا. يُرجى المحاولة مرة أخرى بعد قليل.</string>

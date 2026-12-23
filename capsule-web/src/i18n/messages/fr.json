@@ -2066,6 +2066,7 @@
   "error.request.too_early": "Cette requête a été envoyée trop tôt. Veuillez réessayer.",
   "error.request.too_large": "Cette requête était trop volumineuse pour être acceptée.",
   "error.request.unauthenticated": "Veuillez vous reconnecter.",
+  "error.request.unavailable": "Capsule n'a pas pu vérifier votre connexion pour le moment. Veuillez réessayer.",
   "error.request.unprocessable": "Une partie de cette requête est incohérente.",
   "error.request.unsupported_media_type": "Capsule n'a pas pu lire ce type de contenu.",
   "error.share.at_capacity": "Ce serveur gère trop de liens partagés en ce moment. Veuillez réessayer sous peu.",

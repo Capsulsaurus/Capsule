@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">该请求发送得过早，请重试。</string>
     <string name="error_request_too_large">该请求过大，无法接受。</string>
     <string name="error_request_unauthenticated">请重新登录。</string>
+    <string name="error_request_unavailable">Capsule 暂时无法核实你的登录状态，请重试。</string>
     <string name="error_request_unprocessable">该请求的部分内容无法识别。</string>
     <string name="error_request_unsupported_media_type">Capsule 无法读取该内容类型。</string>
     <string name="error_share_at_capacity">此服务器当前正在处理过多共享链接。请稍后再试。</string>

@@ -506,7 +506,7 @@ async fn an_unreachable_index_is_a_failure_not_a_verdict() {
         &fixture,
         &bearer,
         &json!({ "assets": [declare(&asset, &[&provenance, &metadata])] }),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(

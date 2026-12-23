@@ -1646,7 +1646,7 @@ async fn a_provider_or_store_outage_is_a_500_with_the_code_that_names_it() {
         .json(&support::oidc_authorize_body(REDIRECT))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.oidc_unavailable");
     fixture.idp.set_unavailable(false);
@@ -1659,12 +1659,12 @@ async fn a_provider_or_store_outage_is_a_500_with_the_code_that_names_it() {
         .json(&support::oidc_authorize_body(REDIRECT))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
     let body: Value = callback(&fixture, json!({ "state": "x", "code": GOOD_CODE }))
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
     fixture.oidc_authorizations.set_unavailable(false);
@@ -1676,7 +1676,7 @@ async fn a_provider_or_store_outage_is_a_500_with_the_code_that_names_it() {
         json!({ "state": begun["state"], "code": GOOD_CODE }),
     )
     .await
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
     assert_eq!(code_of(&body), "error.auth.oidc_unavailable");
     fixture.idp.set_unavailable(false);
@@ -2110,7 +2110,7 @@ async fn beginning_a_device_sign_in_is_bounded_and_refuses_what_it_cannot_offer(
         .json(&support::oidc_device_body())
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.oidc_unavailable");
     fixture.idp.set_unavailable(false);
@@ -2121,7 +2121,7 @@ async fn beginning_a_device_sign_in_is_bounded_and_refuses_what_it_cannot_offer(
         .json(&support::oidc_device_body())
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
     fixture.oidc_devices.set_unavailable(false);
@@ -2166,12 +2166,7 @@ async fn an_unreachable_provider_leaves_the_device_ceremony_to_be_polled_again()
     fixture.idp.set_unavailable(true);
     fixture.clock.advance(INTERVAL);
     assert_eq!(
-        device_poll_code(
-            &fixture,
-            &begun["handle"],
-            StatusCode::INTERNAL_SERVER_ERROR
-        )
-        .await,
+        device_poll_code(&fixture, &begun["handle"], StatusCode::SERVICE_UNAVAILABLE).await,
         "error.auth.oidc_unavailable"
     );
     fixture.idp.set_unavailable(false);
@@ -2186,12 +2181,7 @@ async fn an_unreachable_provider_leaves_the_device_ceremony_to_be_polled_again()
     fixture.oidc_devices.set_unavailable(true);
     fixture.clock.advance(INTERVAL);
     assert_eq!(
-        device_poll_code(
-            &fixture,
-            &begun["handle"],
-            StatusCode::INTERNAL_SERVER_ERROR
-        )
-        .await,
+        device_poll_code(&fixture, &begun["handle"], StatusCode::SERVICE_UNAVAILABLE).await,
         "error.auth.unavailable"
     );
     fixture.oidc_devices.set_unavailable(false);

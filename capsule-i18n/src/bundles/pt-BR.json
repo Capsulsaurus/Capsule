@@ -2066,6 +2066,7 @@
   "error.request.too_early": "Essa solicitação foi enviada cedo demais. Tente novamente.",
   "error.request.too_large": "Essa solicitação era grande demais para ser aceita.",
   "error.request.unauthenticated": "Entre novamente.",
+  "error.request.unavailable": "O Capsule não conseguiu verificar seu login agora. Tente novamente.",
   "error.request.unprocessable": "Parte dessa solicitação não fez sentido.",
   "error.request.unsupported_media_type": "O Capsule não conseguiu ler esse tipo de conteúdo.",
   "error.share.at_capacity": "Este servidor está lidando com muitos links compartilhados no momento. Tente novamente em breve.",

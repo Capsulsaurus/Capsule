@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">そのリクエストは早すぎるタイミングで送信されました。もう一度お試しください。</string>
     <string name="error_request_too_large">そのリクエストは大きすぎるため受け付けられませんでした。</string>
     <string name="error_request_unauthenticated">もう一度サインインしてください。</string>
+    <string name="error_request_unavailable">Capsule は現在サインイン状態を確認できませんでした。もう一度お試しください。</string>
     <string name="error_request_unprocessable">そのリクエストの一部が正しくありません。</string>
     <string name="error_request_unsupported_media_type">Capsule はそのコンテンツタイプを読み取れませんでした。</string>
     <string name="error_share_at_capacity">このサーバーは現在、多数の共有リンクを処理しています。しばらくしてからもう一度お試しください。</string>

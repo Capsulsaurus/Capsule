@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">Этот запрос отправлен слишком рано. Повторите попытку.</string>
     <string name="error_request_too_large">Этот запрос слишком велик.</string>
     <string name="error_request_unauthenticated">Войдите снова.</string>
+    <string name="error_request_unavailable">Capsule не удалось проверить ваш вход прямо сейчас. Повторите попытку.</string>
     <string name="error_request_unprocessable">Часть этого запроса некорректна.</string>
     <string name="error_request_unsupported_media_type">Capsule не удалось прочитать этот тип содержимого.</string>
     <string name="error_share_at_capacity">Сейчас этот сервер обрабатывает слишком много общих ссылок. Повторите попытку чуть позже.</string>

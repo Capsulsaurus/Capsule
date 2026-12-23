@@ -488,7 +488,7 @@ fn publish_refusal(error: crate::rest::Error<crate::rest::PublishAlbumRosterErro
         | Refusal::Status422(problem)
         | Refusal::Status425(problem)
         | Refusal::Status426(problem)
-        | Refusal::Status500(problem) => (Some(problem.code.clone()), None),
+        | Refusal::Status503(problem) => (Some(problem.code.clone()), None),
     };
     tracing::warn!(status, ?code, ?current_version, "roster publish refused");
     AlbumError::Status {
@@ -748,7 +748,7 @@ fn op_refusal(error: crate::rest::Error<crate::rest::AlbumLifecycleOpError>) -> 
         | Refusal::Status415(problem)
         | Refusal::Status422(problem)
         | Refusal::Status425(problem)
-        | Refusal::Status500(problem) => (problem.code, None, None),
+        | Refusal::Status503(problem) => (problem.code, None, None),
         Refusal::Status426(problem) => (problem.code, None, None),
     };
     let logged_until = retention_until.clone();

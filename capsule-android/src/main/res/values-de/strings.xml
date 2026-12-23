@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">Diese Anfrage wurde zu früh gesendet. Bitte versuche es erneut.</string>
     <string name="error_request_too_large">Diese Anfrage war zu groß, um angenommen zu werden.</string>
     <string name="error_request_unauthenticated">Bitte melde dich erneut an.</string>
+    <string name="error_request_unavailable">Capsule konnte deine Anmeldung gerade nicht prüfen. Bitte versuche es erneut.</string>
     <string name="error_request_unprocessable">Ein Teil dieser Anfrage ergab keinen Sinn.</string>
     <string name="error_request_unsupported_media_type">Capsule konnte diesen Inhaltstyp nicht lesen.</string>
     <string name="error_share_at_capacity">Dieser Server verarbeitet gerade zu viele Freigabelinks. Bitte versuche es in Kürze erneut.</string>

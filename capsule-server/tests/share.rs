@@ -648,7 +648,7 @@ async fn an_unreachable_store_refuses_rather_than_answering_not_found() {
     let problem: Value = fetch(
         &fixture,
         &format!("/s/{id}"),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();
@@ -959,26 +959,14 @@ async fn a_collaborator_that_cannot_answer_issues_nothing() {
 
     // The quota state read.
     fixture.quotas.set_unavailable(true);
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &body(1),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    let problem = issue(&fixture, &bearer, &body(1), StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(problem["code"], "error.share.unavailable", "{problem}");
     assert!(fixture.blobs.stat(&metadata).await.expect("stat").is_none());
     fixture.quotas.set_unavailable(false);
 
     // The blob store's put.
     fixture.blobs.set_puts_unavailable(true);
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &body(2),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    let problem = issue(&fixture, &bearer, &body(2), StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(problem["code"], "error.share.unavailable", "{problem}");
     assert_eq!(
         fixture.quotas.usage(&owner).await.expect("usage").used,
@@ -989,13 +977,7 @@ async fn a_collaborator_that_cannot_answer_issues_nothing() {
 
     // The ledger's charge, after the read answered and before the record is stored (#662).
     fixture.quotas.set_charges_unavailable(true);
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &body(3),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    let problem = issue(&fixture, &bearer, &body(3), StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(problem["code"], "error.share.unavailable", "{problem}");
     fixture.quotas.set_charges_unavailable(false);
     assert_eq!(fixture.quotas.usage(&owner).await.expect("usage").used, 0);
@@ -1076,7 +1058,7 @@ async fn a_failed_store_keeps_an_earlier_links_charge() {
             "serves": [metadata.as_str()],
             "metadata_blob": BASE64.encode(payload(b'm', 64)),
         }),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     fixture.blobs.set_puts_unavailable(false);
@@ -1119,7 +1101,7 @@ async fn a_cancelled_issue_still_releases_the_charge_a_failed_store_owes() {
 
     let hold = fixture.blobs.hold_puts();
     tokio::select! {
-        _ = issue(&fixture, &bearer, &body, StatusCode::INTERNAL_SERVER_ERROR) => {
+        _ = issue(&fixture, &bearer, &body, StatusCode::SERVICE_UNAVAILABLE) => {
             panic!("the parked `put` cannot answer before it is released");
         }
         () = hold.entered.notified() => {}

@@ -845,7 +845,7 @@ fn fetch_escrow_error(error: rest::Error<rest::FetchEscrowError>) -> RecoveryErr
             },
             rest::FetchEscrowError::Status401(problem)
             | rest::FetchEscrowError::Status403(problem) => refused(&problem),
-            rest::FetchEscrowError::Status500(problem) => unavailable(&problem),
+            rest::FetchEscrowError::Status503(problem) => unavailable(&problem),
             // Declared by the transport backstop and unreachable on a body-less `GET`; kept
             // honest rather than folded into a class it does not belong to.
             rest::FetchEscrowError::Status413(problem) => RecoveryError::Unexpected {
@@ -881,7 +881,7 @@ fn store_escrow_error(error: rest::Error<rest::StoreEscrowError>) -> RecoveryErr
             | rest::StoreEscrowError::Status403(problem) => refused(&problem),
             // A write that reached the server as TLS early data: re-sent later, it lands.
             rest::StoreEscrowError::Status425(problem)
-            | rest::StoreEscrowError::Status500(problem) => unavailable(&problem),
+            | rest::StoreEscrowError::Status503(problem) => unavailable(&problem),
             // The body-size backstop carries no problem body at all, so there is no code to
             // carry and this client does not invent one. Every other code in this module is
             // the server's own, and a code minted here would assert that the server said
@@ -914,7 +914,7 @@ fn fetch_sealed_identity_error(
             },
             rest::FetchSealedIdentityError::Status401(problem)
             | rest::FetchSealedIdentityError::Status403(problem) => refused(&problem),
-            rest::FetchSealedIdentityError::Status500(problem) => unavailable(&problem),
+            rest::FetchSealedIdentityError::Status503(problem) => unavailable(&problem),
             rest::FetchSealedIdentityError::Status413(problem) => RecoveryError::Unexpected {
                 status: 413,
                 code: Some(problem.code.clone()),
@@ -947,7 +947,7 @@ fn store_sealed_identity_error(
             rest::StoreSealedIdentityError::Status401(problem)
             | rest::StoreSealedIdentityError::Status403(problem) => refused(&problem),
             rest::StoreSealedIdentityError::Status425(problem)
-            | rest::StoreSealedIdentityError::Status500(problem) => unavailable(&problem),
+            | rest::StoreSealedIdentityError::Status503(problem) => unavailable(&problem),
             rest::StoreSealedIdentityError::Status413(problem) => RecoveryError::Malformed {
                 code: Some(problem.code.clone()),
                 detail: "the sealed identity exceeds the server's request-body limit".to_owned(),
@@ -1006,7 +1006,7 @@ fn store_album_keys_error(error: rest::Error<rest::StoreAlbumKeysError>) -> Reco
             rest::StoreAlbumKeysError::Status401(problem)
             | rest::StoreAlbumKeysError::Status403(problem) => refused(&problem),
             rest::StoreAlbumKeysError::Status425(problem)
-            | rest::StoreAlbumKeysError::Status500(problem) => unavailable(&problem),
+            | rest::StoreAlbumKeysError::Status503(problem) => unavailable(&problem),
             rest::StoreAlbumKeysError::Status413(problem) => RecoveryError::Malformed {
                 code: Some(problem.code.clone()),
                 detail: "the album key escrow exceeds the server's request-body limit".to_owned(),
@@ -1030,7 +1030,7 @@ fn list_album_keys_error(error: rest::Error<rest::ListAlbumKeysError>) -> Recove
             },
             rest::ListAlbumKeysError::Status401(problem)
             | rest::ListAlbumKeysError::Status403(problem) => refused(&problem),
-            rest::ListAlbumKeysError::Status500(problem) => unavailable(&problem),
+            rest::ListAlbumKeysError::Status503(problem) => unavailable(&problem),
             rest::ListAlbumKeysError::Status413(problem) => RecoveryError::Unexpected {
                 status: 413,
                 code: Some(problem.code.clone()),

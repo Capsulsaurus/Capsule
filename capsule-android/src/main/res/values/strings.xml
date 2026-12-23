@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">That request was sent too early. Please try again.</string>
     <string name="error_request_too_large">That request was too large to accept.</string>
     <string name="error_request_unauthenticated">Please sign in again.</string>
+    <string name="error_request_unavailable">Capsule couldn\'t check your sign-in just now. Please try again.</string>
     <string name="error_request_unprocessable">Some of that request didn\'t make sense.</string>
     <string name="error_request_unsupported_media_type">Capsule couldn\'t read that content type.</string>
     <string name="error_share_at_capacity">This server is handling too many shared links right now. Please try again shortly.</string>

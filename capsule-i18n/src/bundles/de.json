@@ -2066,6 +2066,7 @@
   "error.request.too_early": "Diese Anfrage wurde zu früh gesendet. Bitte versuche es erneut.",
   "error.request.too_large": "Diese Anfrage war zu groß, um angenommen zu werden.",
   "error.request.unauthenticated": "Bitte melde dich erneut an.",
+  "error.request.unavailable": "Capsule konnte deine Anmeldung gerade nicht prüfen. Bitte versuche es erneut.",
   "error.request.unprocessable": "Ein Teil dieser Anfrage ergab keinen Sinn.",
   "error.request.unsupported_media_type": "Capsule konnte diesen Inhaltstyp nicht lesen.",
   "error.share.at_capacity": "Dieser Server verarbeitet gerade zu viele Freigabelinks. Bitte versuche es in Kürze erneut.",

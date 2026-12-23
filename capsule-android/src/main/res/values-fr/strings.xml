@@ -2049,6 +2049,7 @@
     <string name="error_request_too_early">Cette requête a été envoyée trop tôt. Veuillez réessayer.</string>
     <string name="error_request_too_large">Cette requête était trop volumineuse pour être acceptée.</string>
     <string name="error_request_unauthenticated">Veuillez vous reconnecter.</string>
+    <string name="error_request_unavailable">Capsule n\'a pas pu vérifier votre connexion pour le moment. Veuillez réessayer.</string>
     <string name="error_request_unprocessable">Une partie de cette requête est incohérente.</string>
     <string name="error_request_unsupported_media_type">Capsule n\'a pas pu lire ce type de contenu.</string>
     <string name="error_share_at_capacity">Ce serveur gère trop de liens partagés en ce moment. Veuillez réessayer sous peu.</string>

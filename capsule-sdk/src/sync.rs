@@ -909,7 +909,7 @@ fn is_transient(error: &rest::Error<rest::SyncFeedError>) -> bool {
     match error {
         rest::Error::Transport(_) | rest::Error::Timeout(_) | rest::Error::Protocol(_) => true,
         rest::Error::Api(response) => {
-            matches!(response.inner(), rest::SyncFeedError::Status500(_))
+            matches!(response.inner(), rest::SyncFeedError::Status503(_))
         }
         _ => false,
     }
@@ -940,7 +940,7 @@ fn map_error(error: rest::Error<rest::SyncFeedError>) -> SyncError {
                 | rest::SyncFeedError::Status401(problem)
                 | rest::SyncFeedError::Status403(problem)
                 | rest::SyncFeedError::Status429(problem)
-                | rest::SyncFeedError::Status500(problem) => (
+                | rest::SyncFeedError::Status503(problem) => (
                     Some(problem.code.clone()),
                     problem.detail.clone().unwrap_or_default(),
                 ),

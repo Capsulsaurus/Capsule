@@ -423,7 +423,7 @@ async fn walk_every_declared_response() {
         .json(&json!({ "email": "walk@example.test", "password": PASSWORD }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.accounts.set_unavailable(false);
     client
         .post("/v1/auth/register")
@@ -519,7 +519,7 @@ async fn walk_every_declared_response() {
         .json(&json!({ "email": EMAIL, "password": PASSWORD }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.accounts.set_unavailable(false);
 
     // 200.
@@ -564,7 +564,7 @@ async fn walk_every_declared_response() {
         .json(&json!({ "refresh_token": pair.refresh_token }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.sessions.set_unavailable(false);
 
     let rotated: TokenResponse = client
@@ -602,7 +602,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &format!("Bearer {}", rotated.access_token))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.sessions.set_unavailable_after_authentication(false);
 
     client
@@ -1184,7 +1184,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.index.set_unavailable(false);
 
     // 429: a federated peer over its events budget (invariant 21). The budget is spent
@@ -1438,7 +1438,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.index.set_unavailable(false);
 
     // 429: a federated peer over its events budget (invariant 21), the same admission
@@ -1737,7 +1737,7 @@ async fn walk_every_declared_response() {
     mint(request.clone())
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.albums.set_unavailable(false);
 
     // 201: the grant itself.
@@ -1782,7 +1782,7 @@ async fn walk_every_declared_response() {
     refresh(&capability)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.revocations.set_writes_unavailable(false);
 
     let refreshed: serde_json::Value = refresh(&capability)
@@ -1879,7 +1879,7 @@ async fn walk_every_declared_response() {
         .header("x-capsule-protocol", PROTOCOL_VERSION)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.albums.set_unavailable(false);
     client
         .delete(&revoke)
@@ -1978,7 +1978,7 @@ async fn walk_every_declared_response() {
     report(signed(Some("csam")))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.moderation.set_unavailable(false);
 
     // 429: this peer has said enough about this account for one hour.
@@ -2066,7 +2066,7 @@ async fn walk_every_declared_response() {
     hint(signed_hint())
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture
         .hints
         .answer(capsule_server::federation::pull::HintOutcome::Unchanged);
@@ -2139,7 +2139,7 @@ async fn walk_every_declared_response() {
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.index.set_unavailable(false);
 
     // 200: a verdict, even for an asset that does not exist — "not durable" is an answer, and
@@ -2237,7 +2237,7 @@ async fn walk_every_declared_response() {
         .json(&reannounce_body)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.authority.set_unavailable(false);
 
     // 200: an answer per manifest, here that the store lacks what it names.
@@ -2338,13 +2338,13 @@ async fn walk_every_declared_response() {
         .body("application/cbor", directory.clone())
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .get(&format!("/v1/auth/devices/directory/{}", support::user()))
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.directories.set_unavailable(false);
 
     // 200 on publish, then 200 on fetch, then 409 on a version that does not advance.
@@ -2529,7 +2529,7 @@ async fn walk_every_declared_response() {
         ))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.index.set_unavailable(false);
 
     // 200, then 409 for a manifest that no longer chains.
@@ -2613,7 +2613,7 @@ async fn walk_every_declared_response() {
         .json(&json!({ "album_id": DERIVED }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.albums.set_unavailable(false);
 
     // 201 then 200: idempotent by contract.
@@ -2680,7 +2680,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.quotas.set_unavailable(false);
     client
         .get("/v1/quota")
@@ -2724,7 +2724,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.uploads.set_unavailable(false);
 
     // 409 then 200: a session mid-transfer has no receipt yet, and a finalized one does.
@@ -2884,7 +2884,7 @@ async fn walk_every_declared_response() {
         .json(&serde_json::json!({ "password": support::PASSWORD }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.accounts.set_unavailable(false);
 
     client
@@ -2922,7 +2922,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.enrollments.set_unavailable(false);
 
     let enrolled: serde_json::Value = client
@@ -3078,18 +3078,18 @@ async fn walk_every_declared_response() {
         .json(&serde_json::json!({ "direction": "to_enrollee", "payload": "x" }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .get(&format!("{relay_path}?direction=to_enrollee"))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .delete(&relay_path)
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.channels.set_unavailable(false);
 
     // 429 on redeem: the fallback spelling's deployment-wide budget, spent by distinct wrong
@@ -3116,7 +3116,7 @@ async fn walk_every_declared_response() {
         .json(&serde_json::json!({ "code": "anything" }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.enrollments.set_unavailable(false);
 
     // ── The session ledger ───────────────────────────────────────────────
@@ -3204,13 +3204,13 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .delete(&format!("/v1/auth/devices/{spare}"))
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.sessions.set_unavailable_after_authentication(false);
     fixture.cohorts.set_unavailable(true);
     client
@@ -3218,7 +3218,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.cohorts.set_unavailable(false);
 
     // And the 204 that ends it for real.
@@ -3417,13 +3417,13 @@ async fn walk_every_declared_response() {
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .delete(&format!("/v1/shares/{share_id}"))
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     for path in [
         format!("/s/{share_id}"),
         format!("/s/{share_id}/wrapped-secret"),
@@ -3433,7 +3433,7 @@ async fn walk_every_declared_response() {
             .get(&path)
             .send()
             .await
-            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     }
     fixture.shares.set_unavailable(false);
 
@@ -3477,7 +3477,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.moderation.set_unavailable(false);
     client
         .get("/v1/moderation/record")
@@ -3508,7 +3508,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(problem["code"], "error.auth.unavailable");
     fixture.activity.set_unavailable(false);
@@ -3600,7 +3600,7 @@ async fn walk_every_declared_response() {
             .json(&subscription)
             .send()
             .await
-            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
         fixture.subscriptions.set_unavailable(false);
         client
             .post("/v1/federation/subscriptions")
@@ -3636,7 +3636,7 @@ async fn walk_every_declared_response() {
             .header("authorization", &bearer)
             .send()
             .await
-            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
         fixture.subscriptions.set_unavailable(false);
         let listed: serde_json::Value = client
             .get("/v1/federation/subscriptions")
@@ -3680,7 +3680,7 @@ async fn walk_every_declared_response() {
                     .header("authorization", &bearer)
                     .send()
                     .await
-                    .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+                    .assert_status(StatusCode::SERVICE_UNAVAILABLE);
                 fixture.subscriptions.set_unavailable(false);
             }
             for path in [foreign.clone(), format!("{foreign}/pulled-asset/metadata")] {
@@ -3765,7 +3765,7 @@ async fn walk_every_declared_response() {
             .header("authorization", &bearer)
             .send()
             .await
-            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
         fixture.subscriptions.set_unavailable(false);
         client
             .delete(&unsubscribe)
@@ -3839,13 +3839,13 @@ async fn walk_every_declared_response() {
         .body("application/octet-stream", vec![7_u8; 64])
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .get("/v1/auth/escrow")
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.escrows.set_unavailable(false);
 
     // 200 on both.
@@ -3956,7 +3956,7 @@ async fn walk_every_declared_response() {
         .header("accept", "application/json")
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.uploads.set_unavailable(false);
     fixture.index.set_unavailable(true);
     client
@@ -3965,7 +3965,7 @@ async fn walk_every_declared_response() {
         .header("accept", "application/json")
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.index.set_unavailable(false);
 
     // ── A body that stalls (Kynos 0.6) ───────────────────────────────────────────
@@ -3996,7 +3996,7 @@ async fn walk_every_declared_response() {
         .header("authorization", &bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.challenges.set_unavailable(false);
 
     let issued: serde_json::Value = client
@@ -4063,7 +4063,7 @@ async fn walk_every_declared_response() {
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.challenges.set_unavailable(false);
 
     // 200: the whole ceremony, against the directory the block above anchored.
@@ -4447,6 +4447,60 @@ async fn the_protocol_window_rides_every_response_on_the_wire() {
     assert_eq!(walked, operations(&json).len());
 }
 
+/// An unreachable database is one answer on the whole surface: `503` with `Retry-After`, never a
+/// bare `500` and never a `401` (#1439, #1699).
+///
+/// Every operation a session guards is asked while the ledger cannot be read. The operations no
+/// session guards have their own stores broken one at a time by
+/// `every_declared_response_is_exercised`, so for them the document is the table: what still
+/// declares a `500` is a session whose bytes are gone, which no wait repairs.
+#[tokio::test]
+async fn an_unreachable_store_is_503_with_retry_after_on_every_route() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.sessions.set_unavailable(true);
+
+    let json: serde_json::Value =
+        serde_json::to_value(capsule_server::openapi().expect("router describes itself"))
+            .expect("a document serializes");
+    let mut guarded = 0;
+    let mut internal = Vec::new();
+    for (method, template, operation) in operations(&json) {
+        let responses = &operation["responses"];
+        if responses.get("500").is_some() {
+            internal.push(format!("{method} {template}"));
+        }
+        if !operation["security"].as_array().is_some_and(|schemes| {
+            schemes.iter().all(|scheme| scheme.get("bearer").is_some()) && !schemes.is_empty()
+        }) {
+            continue;
+        }
+        let path = concrete(&template);
+        let verb = kynos::http::Method::from_bytes(method.as_bytes()).expect("a method");
+        let refused = fixture
+            .client
+            .method(verb, &path)
+            .header("authorization", &bearer)
+            .send()
+            .await;
+        assert_eq!(
+            refused.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{method} {template}"
+        );
+        refused.assert_header("retry-after", "30");
+        guarded += 1;
+    }
+    assert!(
+        guarded > 40,
+        "only {guarded} guarded operations were walked"
+    );
+    assert_eq!(
+        internal,
+        ["PATCH /d/{opaque_id}/{upload_id}", "PATCH /v1/upload/{id}",]
+    );
+}
+
 /// A request no operation answers carries the window too (issue #621).
 ///
 /// The census above walks the operations the document describes, so it never reaches the
@@ -4772,13 +4826,13 @@ async fn sealed_identity_block(
         .body("application/octet-stream", vec![9_u8; 96])
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .get(PATH)
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.escrows.set_unavailable(false);
 
     // 200 on both.
@@ -4867,13 +4921,13 @@ async fn album_keys_block(
         .body("application/octet-stream", vec![5_u8; 96])
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .get(LIST)
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.escrows.set_unavailable(false);
 
     // 200 on both.
@@ -5125,7 +5179,7 @@ async fn totp_block(client: &support::Client, fixture: &Fixture) {
         .header("accept", "application/json")
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     for path in ["/v1/auth/totp/verify-enrollment", "/v1/auth/totp/disable"] {
         client
             .post(path)
@@ -5134,7 +5188,7 @@ async fn totp_block(client: &support::Client, fixture: &Fixture) {
             .json(&json!({ "totp_code": "000000" }))
             .send()
             .await
-            .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     }
     let outage_challenge: serde_json::Value = client
         .post("/v1/auth/login")
@@ -5142,7 +5196,7 @@ async fn totp_block(client: &support::Client, fixture: &Fixture) {
         .json(&json!({ "email": OWN_EMAIL, "password": OWN_PASSWORD }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(outage_challenge["code"], "error.auth.unavailable");
     fixture.totp.set_unavailable(false);
@@ -5164,7 +5218,7 @@ async fn totp_block(client: &support::Client, fixture: &Fixture) {
         .json(&json!({ "mfa_token": live["mfa_token"], "totp_code": "000000" }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.totp.set_unavailable(false);
 
     // 403 on a disable with the wrong code, then 204 with the right one — which leaves the walk's
@@ -5351,7 +5405,7 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
         .header("accept", "application/json")
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .patch("/v1/auth/profile")
         .header("authorization", &bearer)
@@ -5359,7 +5413,7 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
         .json(&json!({ "display_name": "Ada" }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .post("/v1/auth/password")
         .header("authorization", &bearer)
@@ -5370,7 +5424,7 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.accounts.set_unavailable(false);
 
     // 404 on the change, reachable only as a deletion landing between the verification that
@@ -5661,7 +5715,7 @@ async fn drops_block(
         .get(&chunk_path)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.uploads.set_unavailable(false);
 
     // The inbox, an adoption refused on its merits, and a discard.
@@ -5931,19 +5985,19 @@ async fn drops_block(
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .delete(&format!("/v1/drops/links/{drop_link}"))
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .post(&format!("/d/{drop_link}"))
         .json(&drop_declaration)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .patch(&chunk_path)
         .header("x-capsule-offset", "0")
@@ -5957,7 +6011,7 @@ async fn drops_block(
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .post("/v1/drops/anything/adopt")
         .header("authorization", bearer)
@@ -5974,13 +6028,13 @@ async fn drops_block(
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .delete("/v1/drops/anything")
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.dropstore.set_unavailable(false);
 
     client
@@ -6116,7 +6170,7 @@ async fn roster_block(
         .json(&roster(1))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.members.set_unavailable(false);
 
     // 200, then the 409 a roster that does not supersede it gets.
@@ -6261,7 +6315,7 @@ async fn upgrade_block(
         .body("application/cbor", signed())
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.albums.set_unavailable(false);
     fixture.uploads.set_unavailable(true);
     client
@@ -6269,7 +6323,7 @@ async fn upgrade_block(
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.uploads.set_unavailable(false);
 
     // 200 on all three, then the 409 a second ceremony gets.
@@ -6327,7 +6381,7 @@ async fn upgrade_block(
         .header("authorization", bearer)
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.albums.set_unavailable(false);
 
     // 404 on all three: an album this caller does not hold.
@@ -6431,7 +6485,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .json(&support::oidc_authorize_body(REDIRECT))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.idp.set_unavailable(false);
     fixture.oidc_authorizations.set_unavailable(true);
     client
@@ -6439,7 +6493,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .json(&support::oidc_authorize_body(REDIRECT))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     client
         .post("/v1/auth/oidc/callback")
         .json(&support::oidc_callback_body(
@@ -6448,7 +6502,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         ))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.oidc_authorizations.set_unavailable(false);
 
     // callback: 401 (unknown state), 500 (the provider), 200, then 409 and 202.
@@ -6470,7 +6524,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         ))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.idp.set_unavailable(false);
 
     let begun: serde_json::Value = client
@@ -6643,7 +6697,7 @@ async fn oidc_reauthentication_block(
     fixture.idp.set_unavailable(true);
     begin(REDIRECT)
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.idp.set_unavailable(false);
 
     for (auth_time, expect) in [
@@ -6724,9 +6778,7 @@ async fn oidc_device_block(client: &support::Client, fixture: &Fixture) {
     begin().await.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.oidc_devices.set_full(false);
     fixture.idp.set_unavailable(true);
-    begin()
-        .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    begin().await.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.idp.set_unavailable(false);
 
     // poll: 429 (too soon), 400 (pending), 401 (denied), 500 (the store).
@@ -6746,7 +6798,7 @@ async fn oidc_device_block(client: &support::Client, fixture: &Fixture) {
     fixture.oidc_devices.set_unavailable(true);
     poll(begun["handle"].clone())
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.oidc_devices.set_unavailable(false);
 
     // 200: an identity with no second factor.

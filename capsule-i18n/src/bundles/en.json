@@ -2066,6 +2066,7 @@
   "error.request.too_early": "That request was sent too early. Please try again.",
   "error.request.too_large": "That request was too large to accept.",
   "error.request.unauthenticated": "Please sign in again.",
+  "error.request.unavailable": "Capsule couldn't check your sign-in just now. Please try again.",
   "error.request.unprocessable": "Some of that request didn't make sense.",
   "error.request.unsupported_media_type": "Capsule couldn't read that content type.",
   "error.share.at_capacity": "This server is handling too many shared links right now. Please try again shortly.",

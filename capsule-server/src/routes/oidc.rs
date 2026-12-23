@@ -216,7 +216,7 @@ pub enum OidcAuthorizeRejection {
     /// The pending-ceremony store is at its ceiling. Retryable: ceremonies expire in minutes.
     ///
     /// Carries `error.auth.oidc_at_capacity`, its own code and not the `error.auth.unavailable`
-    /// the `500` below carries. `design/api-surfaces.md` is explicit that "REST status is coarse;
+    /// the `503` below carries. `design/api-surfaces.md` is explicit that "REST status is coarse;
     /// the stable `error.*` code in the `ApiError` body is the precise discriminator. Clients
     /// switch on the code, never on status alone" — so two conditions that answer with different
     /// statuses may not share one code, or a client obeying that rule cannot tell "the server
@@ -237,7 +237,7 @@ pub enum OidcAuthorizeRejection {
     /// is. "Your identity provider is down" and "our session store is down" are different
     /// operator actions, and the code is what tells them apart.
     #[error("the sign-in could not be started")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -306,7 +306,7 @@ pub enum OidcCallbackRejection {
     /// Two codes, as on the authorize: `error.auth.oidc_unavailable` for the provider,
     /// `error.auth.unavailable` for a Capsule store.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -1036,7 +1036,7 @@ pub enum OidcDeviceRejection {
     /// The provider could not be reached, or a store could not answer — `error.auth.
     /// oidc_unavailable` and `error.auth.unavailable` respectively, as on the authorize.
     #[error("the sign-in could not be started")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -1161,7 +1161,7 @@ pub enum OidcDevicePollRejection {
 
     /// The provider could not be reached, or a store could not answer.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

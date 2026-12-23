@@ -2066,6 +2066,7 @@
   "error.request.too_early": "La richiesta è stata inviata troppo presto. Riprova.",
   "error.request.too_large": "La richiesta era troppo grande per essere accettata.",
   "error.request.unauthenticated": "Accedi di nuovo.",
+  "error.request.unavailable": "Capsule non è riuscito a verificare il tuo accesso in questo momento. Riprova.",
   "error.request.unprocessable": "Una parte della richiesta non era valida.",
   "error.request.unsupported_media_type": "Capsule non è riuscito a leggere questo tipo di contenuto.",
   "error.share.at_capacity": "Al momento questo server sta gestendo troppi link condivisi. Riprova tra poco.",

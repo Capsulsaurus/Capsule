@@ -2066,6 +2066,7 @@
   "error.request.too_early": "\u200f\u202eThat request was sent too early. Please try again.\u202c\u200f",
   "error.request.too_large": "\u200f\u202eThat request was too large to accept.\u202c\u200f",
   "error.request.unauthenticated": "\u200f\u202ePlease sign in again.\u202c\u200f",
+  "error.request.unavailable": "\u200f\u202eCapsule couldn't check your sign-in just now. Please try again.\u202c\u200f",
   "error.request.unprocessable": "\u200f\u202eSome of that request didn't make sense.\u202c\u200f",
   "error.request.unsupported_media_type": "\u200f\u202eCapsule couldn't read that content type.\u202c\u200f",
   "error.share.at_capacity": "\u200f\u202eThis server is handling too many shared links right now. Please try again shortly.\u202c\u200f",

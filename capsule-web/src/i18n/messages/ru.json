@@ -2066,6 +2066,7 @@
   "error.request.too_early": "Этот запрос отправлен слишком рано. Повторите попытку.",
   "error.request.too_large": "Этот запрос слишком велик.",
   "error.request.unauthenticated": "Войдите снова.",
+  "error.request.unavailable": "Capsule не удалось проверить ваш вход прямо сейчас. Повторите попытку.",
   "error.request.unprocessable": "Часть этого запроса некорректна.",
   "error.request.unsupported_media_type": "Capsule не удалось прочитать этот тип содержимого.",
   "error.share.at_capacity": "Сейчас этот сервер обрабатывает слишком много общих ссылок. Повторите попытку чуть позже.",

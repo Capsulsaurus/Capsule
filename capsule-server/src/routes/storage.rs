@@ -24,7 +24,7 @@
 //! | `400 error.storage.invalid_request` | kept, and now also covers the empty declaration above |
 //! | `401` | kept, and now the framework's |
 //! | `429 error.storage.deep_rate_limited` | **reinstated for the signed verdict only.** A throttled `deep` still answers `200` with `deep: rate_limited`; a throttled `attestation_nonce` request is refused whole, because a client that asked for evidence must not silently receive none |
-//! | `500` | kept, with `error.storage.unavailable` |
+//! | `503` | kept, with `error.storage.unavailable` |
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -187,7 +187,7 @@ pub enum VerifyRejection {
     /// copy and is safe; the danger is the other direction, and conflating an outage with a
     /// real finding would train a user to ignore the state that matters.
     #[error("the verdict could not be computed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

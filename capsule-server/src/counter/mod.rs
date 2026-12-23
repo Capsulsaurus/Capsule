@@ -65,7 +65,7 @@
 //! path's window is an hour long, so it is the cheapest of them to hold saturated. Under a single ceiling, a flood against that one surface would refuse a
 //! **first** key to every other: a first-time share view, a first enrollment redemption after a
 //! reboot, the first OIDC sign-in of the day. Each of those maps a counter error to a fail-closed
-//! `500`/`503`, so the weakest surface would decide the availability of all four.
+//! `503`, so the weakest surface would decide the availability of all four.
 //!
 //! So the store holds one partition per variant, each with [`CounterKey::ceiling`] sized from
 //! that variant's own window and its own plausible rate of *distinct* keys — see the constants
@@ -87,7 +87,7 @@
 //! it has not already locked out.
 //!
 //! Those callers are told `429` with an `error.*_at_capacity` code and a `retry_after`, **not**
-//! the `500 error.*_unavailable` a broken store renders. The refusal is fail-closed either way;
+//! the `503 error.*_unavailable` a broken store renders. The refusal is fail-closed either way;
 //! what changes is that a client can back off instead of reporting an outage, and an operator
 //! paged on `5xx` can tell "saturated by design" from "the store is down" without reading a
 //! server-side `WARN` and inferring it. The distinction is the whole reason the ceiling refusal
@@ -1299,7 +1299,7 @@ impl CounterContext {
     ///
     /// `Some(retry_after)` when the partition was full — the limiter working as designed, which
     /// a route renders `429 error.*_at_capacity` — and `None` when the store could not answer at
-    /// all, which stays a `500`. One method rather than a predicate plus a clock read at three
+    /// all, which stays a `503`. One method rather than a predicate plus a clock read at three
     /// call sites, because the half that is easy to forget is the deadline.
     ///
     /// The refusal is fail-closed either way; this decides only the answer.
@@ -1316,7 +1316,7 @@ impl CounterContext {
 ///
 /// The two failures arrive as one `Result::Err` and mean opposite things to a caller: a full
 /// partition is the limiter working as designed and clears on its own within the window, while
-/// anything else is a store that could not answer. A route that renders both as `500` tells a
+/// anything else is a store that could not answer. A route that renders both as `503` tells a
 /// client to report an outage and tells an operator to go looking for one, so every route that
 /// charges a caller-influenced key asks this and answers `429 error.*_at_capacity` when it is
 /// true.

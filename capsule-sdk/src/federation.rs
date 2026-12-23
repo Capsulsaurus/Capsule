@@ -443,7 +443,7 @@ fn refresh_refusal(error: rest::Error<rest::RefreshCapabilityError>) -> Federati
             | rest::RefreshCapabilityError::Status425(problem)
             | rest::RefreshCapabilityError::Status426(problem)
             | rest::RefreshCapabilityError::Status429(problem)
-            | rest::RefreshCapabilityError::Status500(problem) => FederationError::Refused {
+            | rest::RefreshCapabilityError::Status503(problem) => FederationError::Refused {
                 code: problem.code.clone(),
                 detail: problem.detail.clone().unwrap_or_default(),
             },
@@ -626,7 +626,7 @@ fn describe(error: rest::GetBlobError) -> (u16, Option<String>) {
         rest::GetBlobError::Status413(problem) => coded(413, problem),
         rest::GetBlobError::Status416(problem) => coded(416, problem),
         rest::GetBlobError::Status429(problem) => coded(429, problem),
-        rest::GetBlobError::Status500(problem) => coded(500, problem),
+        rest::GetBlobError::Status503(problem) => coded(503, problem),
     }
 }
 

@@ -10334,6 +10334,11 @@
     "origin": "machine",
     "source": "2e1d18330b893e9d"
   },
+  "error.request.unavailable": {
+    "message": "تعذّر على Capsule التحقق من تسجيل دخولك الآن. يُرجى المحاولة مرة أخرى.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
+  },
   "error.request.unprocessable": {
     "message": "بعض أجزاء هذا الطلب غير مفهومة.",
     "origin": "machine",

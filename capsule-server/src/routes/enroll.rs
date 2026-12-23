@@ -18,7 +18,7 @@
 //! | `401` / `403` | the framework's, on the two operations that take a session |
 //! | redeem `429 error.enrollment.rate_limited` | the redemption budget for the presented spelling is spent |
 //! | redeem `429 error.enrollment.at_capacity` | the limiter's partition is full |
-//! | `500 error.auth.unavailable` | a store could not answer |
+//! | `503 error.auth.unavailable` | a store could not answer |
 
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
@@ -122,7 +122,7 @@ pub enum IssueRejection {
 
     /// A store could not answer.
     #[error("the enrollment code could not be issued")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -172,7 +172,7 @@ pub enum RedeemRejection {
 
     /// A store could not answer.
     #[error("the enrollment code could not be redeemed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -205,7 +205,7 @@ pub enum RelayRejection {
 
     /// A store could not answer.
     #[error("the relay could not be reached")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -232,7 +232,7 @@ pub async fn issue_enrollment_code(
 
     // Read from the credential, not from the store. The ledger sits on the bearer scheme's
     // path, so by the time a handler runs the session has already been confirmed live and its
-    // `authenticated_at` handed over. A second `read_session` here would carry its own `500`
+    // `authenticated_at` handed over. A second `read_session` here would carry its own `503`
     // that is unreachable, since the scheme refuses an unreadable ledger itself, and a status
     // nothing can produce is an over-declaration.
     //

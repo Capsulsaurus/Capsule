@@ -10334,6 +10334,11 @@
     "origin": "machine",
     "source": "2e1d18330b893e9d"
   },
+  "error.request.unavailable": {
+    "message": "Capsule は現在サインイン状態を確認できませんでした。もう一度お試しください。",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
+  },
   "error.request.unprocessable": {
     "message": "そのリクエストの一部が正しくありません。",
     "origin": "machine",

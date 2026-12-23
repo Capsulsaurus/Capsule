@@ -166,7 +166,7 @@ async fn an_account_with_no_escrow_is_a_distinct_answer_from_a_failure() {
     assert_eq!(problem["code"], "error.escrow.not_stored");
 
     fixture.escrows.set_unavailable(true);
-    let problem: Value = fetch(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR)
+    let problem: Value = fetch(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(problem["code"], "error.escrow.unavailable");
@@ -384,7 +384,7 @@ async fn a_missing_sealed_identity_has_its_own_code() {
     assert_eq!(problem["code"], "error.escrow.identity_not_stored");
 
     fixture.escrows.set_unavailable(true);
-    let problem: Value = fetch_identity(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR)
+    let problem: Value = fetch_identity(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(problem["code"], "error.escrow.unavailable");
@@ -572,7 +572,7 @@ async fn album_key_escrows_are_scoped_to_their_account_and_refused_with_codes() 
         &mine,
         ALBUM_A,
         wrapped(0xD4, 8),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();

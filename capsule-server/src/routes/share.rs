@@ -30,7 +30,7 @@
 //! | serve `404` | **one answer** for a malformed id, an unknown link, a revoked one, an expired one, a blob the link does not name, and a link with no wrapped secret |
 //! | serve `429 error.share.rate_limited` / `error.share.at_capacity` | the per-source or per-link budget is spent, or its limiter partition is full, with a `retry_after` |
 //! | `401` / `403` | the framework's, on the two owner operations only |
-//! | `500 error.share.unavailable` | a store could not answer, the limiter's included |
+//! | `503 error.share.unavailable` | a store could not answer, the limiter's included |
 
 use std::collections::BTreeSet;
 
@@ -224,7 +224,7 @@ pub enum IssueShareRejection {
 
     /// The store could not answer.
     #[error("the share link could not be issued")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -290,7 +290,7 @@ pub enum ShareRejection {
     /// must refuse, and answering `404` would be indistinguishable from "revoked" to a client
     /// that would then stop retrying a link that is perfectly good.
     #[error("the share could not be served")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -626,7 +626,7 @@ async fn charge(
     let verdict = counters.hit(key, budget).await.map_err(|error| {
         // Fail closed, like every other limiter here — but say which failure it was. A full
         // partition is the limiter working as designed and clears inside the window; only a
-        // store that could not answer is a `500`.
+        // store that could not answer is a `503`.
         if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
             tracing::warn!(%error, limiter = key.as_str(), "the share limiter is at capacity");
             ShareRejection::at_capacity(retry_after)
@@ -659,7 +659,7 @@ async fn live(share: &ShareContext, opaque_id: &str) -> Result<ShareRecord, Shar
         ShareRejection::unavailable()
     })?;
 
-    // Fail-closed: a store that cannot answer is a `500` above, never an implicit "live".
+    // Fail-closed: a store that cannot answer is a `503` above, never an implicit "live".
     record
         .filter(|record| record.is_live_at(share.clock().now()))
         .ok_or(ShareRejection::NotFound)
@@ -832,7 +832,7 @@ async fn charge_metadata(
 /// Only a charge this request made is released. A record the ledger already attributed was
 /// charged by an earlier write whose bytes may be stored and linked, and releasing it would
 /// leave them uncharged. A release that itself fails is logged and swallowed: the caller is
-/// already answering `500`, and the residue is an attribution with no blob behind it, which
+/// already answering `503`, and the residue is an attribution with no blob behind it, which
 /// the log line names for an operator to credit back.
 async fn release_metadata_charge(
     quota: &QuotaContext,

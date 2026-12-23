@@ -10334,6 +10334,11 @@
     "origin": "machine",
     "source": "2e1d18330b893e9d"
   },
+  "error.request.unavailable": {
+    "message": "Capsule 暫時無法核實你的登入狀態，請重試。",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
+  },
   "error.request.unprocessable": {
     "message": "該請求中有部分內容無法解讀。",
     "origin": "machine",

@@ -2066,6 +2066,7 @@
   "error.request.too_early": "वह अनुरोध बहुत जल्दी भेजा गया था। कृपया फिर से प्रयास करें।",
   "error.request.too_large": "वह अनुरोध स्वीकार करने के लिए बहुत बड़ा था।",
   "error.request.unauthenticated": "कृपया फिर से साइन इन करें।",
+  "error.request.unavailable": "Capsule अभी आपके साइन-इन की जाँच नहीं कर सका। कृपया फिर से प्रयास करें।",
   "error.request.unprocessable": "उस अनुरोध का कुछ हिस्सा समझ में नहीं आया।",
   "error.request.unsupported_media_type": "Capsule उस सामग्री प्रकार को पढ़ नहीं सका।",
   "error.share.at_capacity": "यह सर्वर अभी बहुत अधिक साझा लिंक संभाल रहा है। कृपया थोड़ी देर बाद फिर से प्रयास करें।",
