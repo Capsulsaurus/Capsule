@@ -317,7 +317,7 @@ sidecar_fields! {
         /// Capture time **as imported** (A1), without an offset when nobody recorded one (A8). A
         /// user's correction never overwrites it.
         ///
-        /// A [`CaptureTime`](crate::domain::CaptureTime) **as imported**: what the original's own metadata (or the
+        /// A [`CaptureTime`] **as imported**: what the original's own metadata (or the
         /// exporter's record it was folded with) said when the asset entered the library. A
         /// user's correction never overwrites it; it lands in
         /// [`capture_timestamp_user`](Self::capture_timestamp_user), and

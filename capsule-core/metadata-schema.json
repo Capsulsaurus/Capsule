@@ -14,7 +14,7 @@
     "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
     "capsule-core/src/sidecar/schema.rs": "0e60167865399a8c5c01ae28b7308ad367d2089d5b9a51ededb61efc2913dd84",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "e4d7f42a20260cc0ec7714f4624a8e070a6e747ad133c7e4047521c6d7877bb4",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "504771f0846ca1c24524b7710151719b2037bb5698c81cb5025f13e72a32ba81",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
