@@ -174,9 +174,9 @@ fn every_fix(s: &SidecarV1) -> Vec<Gps> {
 }
 
 #[test]
-fn both_the_imported_and_the_user_location_are_rounded_by_default() {
+fn both_the_imported_and_the_user_location_are_snapped_by_default() {
     let library = sidecar_with_two_locations();
-    // Keep the history, so the superseded user edit is there to be rounded too.
+    // Keep the history, so the superseded user edit is there to be snapped too.
     let exported = sidecar_for_export(
         &library,
         ExportPrivacy {
@@ -187,16 +187,21 @@ fn both_the_imported_and_the_user_location_are_rounded_by_default() {
 
     let fixes = every_fix(&exported);
     assert_eq!(fixes.len(), 3, "the as-imported fix and both user edits");
-    for (lat, lon) in [(40.71, -74.01), (51.5, -0.12), (48.86, 2.29)] {
+    let imported = grid::snap(40.712_776, -74.005_974);
+    let chosen = grid::snap(51.500_729, -0.124_625);
+    for at in [imported, chosen, grid::snap(48.858_370, 2.294_481)] {
         assert!(
-            fixes.iter().any(|f| (f.lat, f.lon) == (lat, lon)),
-            "({lat}, {lon}) is the rounded form of one fix: {fixes:?}"
+            fixes.iter().any(|f| (f.lat, f.lon) == at),
+            "{at:?} is the snapped form of one fix: {fixes:?}"
         );
     }
-    assert_eq!(exported.gps, Some(fix(40.71, -74.01, GpsSource::Exif)));
+    assert_eq!(
+        exported.gps,
+        Some(fix(imported.0, imported.1, GpsSource::Exif))
+    );
     assert_eq!(
         exported.effective_gps(),
-        Some(&fix(51.5, -0.12, GpsSource::Manual))
+        Some(&fix(chosen.0, chosen.1, GpsSource::Manual))
     );
     assert!(
         exported.signature.is_none(),
@@ -239,14 +244,15 @@ fn full_gps_precision_is_kept_only_on_a_per_export_opt_in() {
 }
 
 /// The capture metadata (altitude, accuracy, GPS time, direction) locates a photo more finely
-/// than a rounded fix, so it leaves with full GPS only, and its strip alone unsigns the copy.
+/// than a snapped fix, so it leaves with full GPS only, and its strip alone unsigns the copy.
 #[test]
 fn gps_capture_metadata_leaves_only_with_full_gps() {
     use crate::sidecar::gps_capture::{Altitude, GpsCapture, HeightReference};
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let mut library = sidecar_with_a_named_face();
     library.regions.clear();
-    library.gps = Some(fix(40.71, -74.01, GpsSource::Exif)); // already coarse: nothing to round
+    let (lat, lon) = grid::snap(40.71, -74.01);
+    library.gps = Some(fix(lat, lon, GpsSource::Exif)); // on the grid: nothing to snap
     library.gps_capture = Some(GpsCapture {
         alt: Some(Altitude {
             m: 12.0,
@@ -282,7 +288,8 @@ fn gps_capture_metadata_leaves_only_with_full_gps() {
 fn an_already_coarse_location_leaves_the_signature_in_place() {
     let mut library = sidecar_with_a_named_face();
     library.regions.clear();
-    library.gps = Some(fix(40.5, -74.25, GpsSource::Exif));
+    let (lat, lon) = grid::snap(40.5, -74.25);
+    library.gps = Some(fix(lat, lon, GpsSource::Exif));
     library.gps_user.set(
         None,
         Stamp::new(1, "2026-06-01T10:00:00Z", Uuid::from_u128(0xD1)),
@@ -300,7 +307,7 @@ fn an_already_coarse_location_leaves_the_signature_in_place() {
     assert_eq!(
         sidecar_for_export(&library, only_gps),
         library,
-        "nothing to round, so nothing was stripped"
+        "nothing to snap, so nothing was stripped"
     );
 }
 
@@ -421,8 +428,8 @@ fn the_strict_copy_carries_no_row_of_the_privacy_table() {
     assert!(
         fixes
             .iter()
-            .all(|f| (round_coordinate(f.lat), round_coordinate(f.lon)) == (f.lat, f.lon)),
-        "every coordinate is rounded: {fixes:?}"
+            .all(|f| grid::snap(f.lat, f.lon) == (f.lat, f.lon)),
+        "every coordinate is on the grid: {fixes:?}"
     );
     assert!(
         exported.signature.is_none(),

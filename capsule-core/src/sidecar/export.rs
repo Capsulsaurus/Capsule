@@ -15,7 +15,7 @@
 //!   region versions) is emptied; only each register's current value leaves. A caption the
 //!   user rewrote to remove a name must not reach the recipient in its old form.
 //! - **GPS**: the as-imported `gps` and every value in the user's `gps_user` register,
-//!   superseded ones included when the history is kept, is rounded to 2 decimal places (≈1 km),
+//!   superseded ones included when the history is kept, is snapped to a 1,000 m grid,
 //!   and `gps_capture` (altitude, accuracy, GPS time, direction) is removed whole.
 //! - **Original file name**: `original_filename` is removed.
 //! - **Personal contact tags and image regions**: a face is matched to a person only as a
@@ -30,6 +30,8 @@
 //!
 //! [Metadata — Privacy on Export]: https://docs/design/metadata/#privacy-on-export
 
+mod grid;
+
 use uuid::Uuid;
 
 use super::{Gps, SidecarV1};
@@ -41,7 +43,7 @@ use crate::metadata::crdt::{AddId, Lww, OrSet};
 pub struct ExportPrivacy {
     /// Keep image regions and their labels, the personal contact tags among them.
     pub retain_regions: bool,
-    /// Keep GPS coordinates at full precision instead of rounding them to 2 decimal places, and
+    /// Keep GPS coordinates at full precision instead of snapping them to a 1,000 m grid, and
     /// keep the fix's capture metadata (`gps_capture`).
     pub retain_full_gps: bool,
     /// Keep the camera serial number.
@@ -71,18 +73,9 @@ impl ExportPrivacy {
     };
 }
 
-/// Decimal places an exported coordinate keeps by default (≈1 km).
-const EXPORT_GPS_DECIMALS: i32 = 2;
-
-/// Round one coordinate to [`EXPORT_GPS_DECIMALS`] places.
-fn round_coordinate(value: f64) -> f64 {
-    let scale = 10f64.powi(EXPORT_GPS_DECIMALS);
-    (value * scale).round() / scale
-}
-
-/// Round `gps` in place; `true` when either coordinate changed.
-fn round_fix(gps: &mut Gps) -> bool {
-    let (lat, lon) = (round_coordinate(gps.lat), round_coordinate(gps.lon));
+/// Snap `gps` to the grid in place; `true` when either coordinate changed.
+fn snap_fix(gps: &mut Gps) -> bool {
+    let (lat, lon) = grid::snap(gps.lat, gps.lon);
     let changed = lat.to_bits() != gps.lat.to_bits() || lon.to_bits() != gps.lon.to_bits();
     gps.lat = lat;
     gps.lon = lon;
@@ -178,8 +171,8 @@ fn strip_device_ids(out: &mut SidecarV1) -> bool {
     changed
 }
 
-/// Round every coordinate `out` carries; the number of fixes that changed.
-fn round_every_fix(out: &mut SidecarV1) -> usize {
+/// Snap every coordinate `out` carries; the number of fixes that changed.
+fn snap_every_fix(out: &mut SidecarV1) -> usize {
     let user = out
         .gps_user
         .current
@@ -188,7 +181,7 @@ fn round_every_fix(out: &mut SidecarV1) -> usize {
     out.gps
         .iter_mut()
         .chain(user.filter_map(|stamped| stamped.value.as_mut()))
-        .map(round_fix)
+        .map(snap_fix)
         .filter(|changed| *changed)
         .count()
 }
@@ -225,13 +218,13 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
         }
     }
     if !privacy.retain_full_gps {
-        let rounded = round_every_fix(&mut out);
-        if rounded > 0 {
-            tracing::debug!(rounded, "export: GPS coordinates rounded");
+        let snapped = snap_every_fix(&mut out);
+        if snapped > 0 {
+            tracing::debug!(snapped, "export: GPS coordinates snapped to the grid");
             stripped = true;
         }
         // Altitude, accuracy, GPS time and direction locate the capture more precisely than
-        // the rounded fix does, so they leave only with full GPS.
+        // the snapped fix does, so they leave only with full GPS.
         if out.gps_capture.take().is_some() {
             tracing::debug!("export: GPS capture metadata stripped");
             stripped = true;

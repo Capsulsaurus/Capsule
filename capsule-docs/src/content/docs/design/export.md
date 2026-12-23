@@ -216,4 +216,4 @@ Nothing is tested. The tests to write: names and parts from a plan; each preset 
 
 ## Gaps
 
-Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), archives read in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), the location grid [#1497](https://github.com/Capsulsaurus/Capsule/issues/1497), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).
+Export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), archives read in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), exclusion zones [#991](https://github.com/Capsulsaurus/Capsule/issues/991).

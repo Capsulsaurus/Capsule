@@ -1895,9 +1895,9 @@
     "source": "3664895579f0a7e6"
   },
   "app.export.disposition.reduced": {
-    "message": "簡化為城市",
+    "message": "僅大致區域",
     "origin": "machine",
-    "source": "a9cc890d7daf4610"
+    "source": "ba0cccb102cb961c"
   },
   "app.export.disposition.removed": {
     "message": "已移除",

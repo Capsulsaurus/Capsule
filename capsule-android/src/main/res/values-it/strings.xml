@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule sta creando le chiavi che proteggono la tua libreria. Ogni passaggio è elencato qui sotto.</string>
     <string name="app_enrollment_title">Configurazione di questo dispositivo</string>
     <string name="app_export_action">Esporta</string>
-    <string name="app_export_disposition_reduced">Ridotto alla città</string>
+    <string name="app_export_disposition_reduced">Solo la zona approssimativa</string>
     <string name="app_export_disposition_removed">Rimosso</string>
     <string name="app_export_disposition_retained">Mantenuto</string>
     <string name="app_export_field_camera_serial">Numero di serie della fotocamera</string>

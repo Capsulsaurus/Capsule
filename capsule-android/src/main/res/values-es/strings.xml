@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule está creando las claves que protegen tu biblioteca. Cada paso aparece a continuación.</string>
     <string name="app_enrollment_title">Configurando este dispositivo</string>
     <string name="app_export_action">Exportar</string>
-    <string name="app_export_disposition_reduced">Reducida a una ciudad</string>
+    <string name="app_export_disposition_reduced">Solo la zona aproximada</string>
     <string name="app_export_disposition_removed">Eliminado</string>
     <string name="app_export_disposition_retained">Conservado</string>
     <string name="app_export_field_camera_serial">Número de serie de la cámara</string>

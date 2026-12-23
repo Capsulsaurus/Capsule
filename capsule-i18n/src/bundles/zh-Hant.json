@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule 正在建立保護你圖庫的密鑰。各個步驟列於下方。",
   "app.enrollment.title": "正在設定此裝置",
   "app.export.action": "輸出",
-  "app.export.disposition.reduced": "簡化為城市",
+  "app.export.disposition.reduced": "僅大致區域",
   "app.export.disposition.removed": "已移除",
   "app.export.disposition.retained": "已保留",
   "app.export.field.camera_serial": "相機序號",

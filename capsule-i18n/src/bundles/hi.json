@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule आपकी लाइब्रेरी की सुरक्षा करने वाली कुंजियाँ बना रहा है। हर चरण नीचे सूचीबद्ध है।",
   "app.enrollment.title": "यह डिवाइस सेट अप हो रहा है",
   "app.export.action": "एक्सपोर्ट करें",
-  "app.export.disposition.reduced": "शहर तक सीमित",
+  "app.export.disposition.reduced": "केवल अनुमानित इलाका",
   "app.export.disposition.removed": "हटाया गया",
   "app.export.disposition.retained": "रखा गया",
   "app.export.field.camera_serial": "कैमरा सीरियल नंबर",

@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule создаёт ключи, защищающие вашу медиатеку. Все шаги перечислены ниже.",
   "app.enrollment.title": "Настройка устройства",
   "app.export.action": "Экспортировать",
-  "app.export.disposition.reduced": "Сокращено до города",
+  "app.export.disposition.reduced": "Только примерный район",
   "app.export.disposition.removed": "Удалено",
   "app.export.disposition.retained": "Сохранено",
   "app.export.field.camera_serial": "Серийный номер камеры",

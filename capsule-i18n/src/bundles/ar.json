@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "يُنشئ Capsule المفاتيح التي تحمي مكتبتك. كل خطوة مدرجة أدناه.",
   "app.enrollment.title": "إعداد هذا الجهاز",
   "app.export.action": "تصدير",
-  "app.export.disposition.reduced": "مُختصَر إلى مدينة",
+  "app.export.disposition.reduced": "منطقة تقريبية فقط",
   "app.export.disposition.removed": "تمت الإزالة",
   "app.export.disposition.retained": "محتفَظ به",
   "app.export.field.camera_serial": "الرقم التسلسلي للكاميرا",

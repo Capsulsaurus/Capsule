@@ -123,6 +123,8 @@ kamadak-exif = "0.6"
 # are still read by kamadak-exif (later Rawshift); geocoordinates does only the conversion.
 # Also the cell grid, boxes and geodesic distance of `domain::location` (issue #987).
 geocoordinates = { workspace = true }
+# The cosine of the export grid, the same bits on every target.
+libm = "0.2.16"
 # Still-image decode/encode for `capsule_core::media` (`media` feature). The pin itself (a git
 # revision of rawshift's master, and why) is the root `[workspace.dependencies]` entry; never
 # the `rawshift/` submodule, which is not a workspace member. Depended on directly rather than

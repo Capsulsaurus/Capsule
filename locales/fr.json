@@ -1895,9 +1895,9 @@
     "source": "3664895579f0a7e6"
   },
   "app.export.disposition.reduced": {
-    "message": "Réduit à la ville",
+    "message": "Zone approximative uniquement",
     "origin": "machine",
-    "source": "a9cc890d7daf4610"
+    "source": "ba0cccb102cb961c"
   },
   "app.export.disposition.removed": {
     "message": "Supprimé",

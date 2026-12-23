@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule создаёт ключи, защищающие вашу медиатеку. Все шаги перечислены ниже.</string>
     <string name="app_enrollment_title">Настройка устройства</string>
     <string name="app_export_action">Экспортировать</string>
-    <string name="app_export_disposition_reduced">Сокращено до города</string>
+    <string name="app_export_disposition_reduced">Только примерный район</string>
     <string name="app_export_disposition_removed">Удалено</string>
     <string name="app_export_disposition_retained">Сохранено</string>
     <string name="app_export_field_camera_serial">Серийный номер камеры</string>

@@ -31852,79 +31852,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "مُختصَر إلى مدينة"
+            "value": "منطقة تقريبية فقط"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auf Stadt reduziert"
+            "value": "Nur ungefähre Umgebung"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reduced to a city"
+            "value": "Approximate area only"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reducida a una ciudad"
+            "value": "Solo la zona aproximada"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Réduit à la ville"
+            "value": "Zone approximative uniquement"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "शहर तक सीमित"
+            "value": "केवल अनुमानित इलाका"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ridotto alla città"
+            "value": "Solo la zona approssimativa"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "市区町村まで縮小"
+            "value": "おおよその地域のみ"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "도시 단위로 축소"
+            "value": "대략적인 지역만"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reduzida à cidade"
+            "value": "Apenas a área aproximada"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сокращено до города"
+            "value": "Только примерный район"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "精确到城市"
+            "value": "仅大致区域"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "簡化為城市"
+            "value": "僅大致區域"
           }
         }
       }

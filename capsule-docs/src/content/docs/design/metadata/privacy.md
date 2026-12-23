@@ -8,6 +8,7 @@ audit:
   basis: sha256:fb01c80f7b3fe257532cc8f49d9acfbdbf7f4eca50f917f6603dce7c23dfb0f9
 governs:
   - capsule-core/src/sidecar/export.rs
+  - capsule-core/src/sidecar/export/**
   - capsule-core/src/sharing/**
   - capsule-library/src/lifecycle/sharing.rs
 ---
@@ -50,7 +51,7 @@ What is stripped, and what one opt-in keeps. The list is closed, and a new sidec
 | The signer: `signed_by_user`, `signed_by_device`                                              | Removed with the signature                                                                            | Full value                                         | Yes                                                                                    |
 | Session id                                                                                    | Nil UUID                                                                                              | Full value                                         | Yes                                                                                    |
 | Edit history: every register's `superseded` log                                               | Emptied; only each current value leaves                                                               | Retained                                           | Yes                                                                                    |
-| GPS coordinates: `gps` and every `gps_user` value, superseded ones included                   | Snapped to a 1,000 m grid (:rule[G1])                                                                 | Full precision                                     | Rounded to two decimals ([#1497](https://github.com/Capsulsaurus/Capsule/issues/1497)) |
+| GPS coordinates: `gps` and every `gps_user` value, superseded ones included                   | Snapped to a 1,000 m grid (:rule[G1])                                                                 | Full precision                                     | Yes |
 | GPS capture metadata (`gps_capture` whole), which locates a capture more finely than the grid | Stripped                                                                                              | Retained, with full-precision coordinates          | Yes                                                                                    |
 | Image regions and their labels, the only field that names a face                              | Stripped                                                                                              | Retained                                           | Yes                                                                                    |
 | Original file name                                                                            | Stripped when sharing, the share preset included; else kept                                           | Retained                                           | Yes                                                                                    |
@@ -91,7 +92,7 @@ owner's own sealed blob.
 Rounding degrees blurs a place by a different distance at every latitude. The grid is in metres, so a home near the pole
 is hidden as well as one on the equator.
 
-:::rules[The grid]{complete planned="#1497"}
+:::rules[The grid]{complete}
 
 G1. A fix is snapped to a grid of `P` = 1,000 metres, uniform at every latitude, in the fix's own datum. A degree of
 latitude is `M` = 111,195 metres, rounding is to the nearest with halves away from zero, and the cosine is the one of the
@@ -121,7 +122,8 @@ link stops the server serving it, and takes back nothing already fetched.
 
 ## Validation
 
-- Every row that exists: `capsule-core/src/sidecar/export/tests.rs::the_strict_copy_carries_no_row_of_the_privacy_table`, `each_identifier_is_kept_only_on_its_own_opt_in`, `both_the_imported_and_the_user_location_are_rounded_by_default` and `gps_capture_metadata_leaves_only_with_full_gps`.
+- Every row that exists: `capsule-core/src/sidecar/export/tests.rs::the_strict_copy_carries_no_row_of_the_privacy_table`, `each_identifier_is_kept_only_on_its_own_opt_in`, `both_the_imported_and_the_user_location_are_snapped_by_default` and `gps_capture_metadata_leaves_only_with_full_gps`.
+- The grid: `capsule-core/src/sidecar/export/grid/tests.rs::a_fix_lands_on_its_fixed_vector`, `a_snap_stays_on_the_map_within_half_a_pitch_and_is_final`.
 - The copy: `capsule-core/src/sidecar/export/tests.rs::the_library_sidecar_is_untouched_by_the_strip`, `unknown_keys_leave_under_no_opt_in`.
 - Containment: `capsule-server/tests/share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`.
 
@@ -129,5 +131,5 @@ Nothing tests that a new sidecar field adds a row here.
 
 ## Gaps
 
-- The grid ([#1497](https://github.com/Capsulsaurus/Capsule/issues/1497)), edits and crops ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)), plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)).
+- Edits and crops ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)), plaintext export ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)).
 - Precision stated to the user, and exclusion zones ([#991](https://github.com/Capsulsaurus/Capsule/issues/991)).

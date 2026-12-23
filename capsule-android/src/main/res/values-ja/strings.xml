@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule がライブラリを保護する鍵を作成しています。各手順を以下に示します。</string>
     <string name="app_enrollment_title">このデバイスを設定中</string>
     <string name="app_export_action">書き出す</string>
-    <string name="app_export_disposition_reduced">市区町村まで縮小</string>
+    <string name="app_export_disposition_reduced">おおよその地域のみ</string>
     <string name="app_export_disposition_removed">削除</string>
     <string name="app_export_disposition_retained">保持</string>
     <string name="app_export_field_camera_serial">カメラのシリアル番号</string>

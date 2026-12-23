@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule erstellt die Schlüssel, die deine Mediathek schützen. Die einzelnen Schritte sind unten aufgeführt.",
   "app.enrollment.title": "Dieses Gerät wird eingerichtet",
   "app.export.action": "Exportieren",
-  "app.export.disposition.reduced": "Auf Stadt reduziert",
+  "app.export.disposition.reduced": "Nur ungefähre Umgebung",
   "app.export.disposition.removed": "Entfernt",
   "app.export.disposition.retained": "Beibehalten",
   "app.export.field.camera_serial": "Seriennummer der Kamera",

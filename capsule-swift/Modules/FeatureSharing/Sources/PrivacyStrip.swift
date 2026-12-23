@@ -38,8 +38,7 @@ public enum PrivacyStripField: String, Sendable, Equatable, Hashable, Identifiab
     public enum Disposition: Sendable, Equatable, Hashable {
         /// Removed outright.
         case removed
-        /// Kept but coarsened — GPS is rounded to 2 decimal places, roughly a
-        /// kilometre.
+        /// Kept but coarsened — GPS is snapped to a 1,000 m grid.
         case reduced
     }
 }

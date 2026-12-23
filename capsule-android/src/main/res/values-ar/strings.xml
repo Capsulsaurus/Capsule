@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">يُنشئ Capsule المفاتيح التي تحمي مكتبتك. كل خطوة مدرجة أدناه.</string>
     <string name="app_enrollment_title">إعداد هذا الجهاز</string>
     <string name="app_export_action">تصدير</string>
-    <string name="app_export_disposition_reduced">مُختصَر إلى مدينة</string>
+    <string name="app_export_disposition_reduced">منطقة تقريبية فقط</string>
     <string name="app_export_disposition_removed">تمت الإزالة</string>
     <string name="app_export_disposition_retained">محتفَظ به</string>
     <string name="app_export_field_camera_serial">الرقم التسلسلي للكاميرا</string>

@@ -375,7 +375,7 @@
     <string name="app_enrollment_subtitle">Capsule is making the keys that protect your library. Each step is listed below.</string>
     <string name="app_enrollment_title">Setting Up This Device</string>
     <string name="app_export_action">Export</string>
-    <string name="app_export_disposition_reduced">Reduced to a city</string>
+    <string name="app_export_disposition_reduced">Approximate area only</string>
     <string name="app_export_disposition_removed">Removed</string>
     <string name="app_export_disposition_retained">Kept</string>
     <string name="app_export_field_camera_serial">Camera serial number</string>

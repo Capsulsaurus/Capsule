@@ -378,7 +378,7 @@
   "app.enrollment.subtitle": "Capsule sta creando le chiavi che proteggono la tua libreria. Ogni passaggio è elencato qui sotto.",
   "app.enrollment.title": "Configurazione di questo dispositivo",
   "app.export.action": "Esporta",
-  "app.export.disposition.reduced": "Ridotto alla città",
+  "app.export.disposition.reduced": "Solo la zona approssimativa",
   "app.export.disposition.removed": "Rimosso",
   "app.export.disposition.retained": "Mantenuto",
   "app.export.field.camera_serial": "Numero di serie della fotocamera",
