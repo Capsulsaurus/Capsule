@@ -214,17 +214,34 @@ fn the_fixtures_span_the_window() {
     assert!(SPOKEN.is_sorted());
 }
 
+/// Every message's name on the wire, from the type itself: its decoder answers an unknown name
+/// with the ones it knows, so no list here has to be kept.
+fn declared() -> BTreeSet<String> {
+    let refusal = serde_json::from_str::<Message>(r#"{"type":""}"#).unwrap_err();
+    let refusal = refusal.to_string();
+    let known = refusal
+        .strip_prefix("unknown variant ``, expected one of ")
+        .unwrap_or_else(|| panic!("the decoder names what it knows: {refusal}"));
+    // Quoted in backticks, so every second piece is a name.
+    let names = known.split('`').skip(1).step_by(2);
+    names.map(str::to_owned).collect()
+}
+
 /// The recorded messages are every one there is, by the names they carry on the wire.
 #[test]
 fn every_message_is_recorded() {
     let golden = recorded(PEERING_PROTOCOL);
-    let names: BTreeSet<&str> = messages()
-        .iter()
-        .map(|(_, message)| message.name())
-        .collect();
-    for name in names {
-        assert!(golden.frames.contains_key(&format!("message/{name}")));
+    let declared = declared();
+    assert!(declared.contains("offer") && declared.contains("done"));
+    for name in &declared {
+        assert!(
+            golden.frames.contains_key(&format!("message/{name}")),
+            "{name} has no fixture: add it to `messages`"
+        );
     }
+    let made = messages();
+    let made: BTreeSet<String> = made.iter().map(|(_, m)| m.name().to_owned()).collect();
+    assert_eq!(made, declared);
 }
 
 /// A change to the bytes of a version that is already spoken fails here. It needs a new version.
