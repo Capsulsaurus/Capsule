@@ -40,12 +40,7 @@
 
 use sha2::{Digest, Sha256};
 
-/// Domain separator for the safety code — distinct from the commitment's so a commitment can
-/// never be presented as a code or vice versa.
-const SAFETY_CODE_DOMAIN: &[u8] = b"capsule/enrollment/safety-code/v1";
-
-/// Domain separator for the enrollee's key commitment.
-const COMMITMENT_DOMAIN: &[u8] = b"capsule/enrollment/key-commitment/v1";
+use crate::crypto::label::Label;
 
 /// How many decimal digits a safety code carries. Under the commit-then-reveal ordering over
 /// nonce-bearing inputs a man in the middle gets one blind guess, so twelve digits bound it at one
@@ -77,7 +72,7 @@ fn absorb(hasher: &mut Sha256, field: &[u8]) {
 /// length. Deterministic: the same two inputs always give the same code, on every platform.
 pub fn safety_code(a_keys: &[u8], b_keys: &[u8]) -> String {
     let mut hasher = Sha256::new();
-    absorb(&mut hasher, SAFETY_CODE_DOMAIN);
+    absorb(&mut hasher, Label::SafetyCode.as_bytes());
     absorb(&mut hasher, a_keys);
     absorb(&mut hasher, b_keys);
     let digest = hasher.finalize();
@@ -108,7 +103,7 @@ pub fn safety_code(a_keys: &[u8], b_keys: &[u8]) -> String {
 /// reveals its own keys (see the module docs for why the order matters).
 pub fn key_commitment(keys: &[u8]) -> [u8; KEY_COMMITMENT_LEN] {
     let mut hasher = Sha256::new();
-    absorb(&mut hasher, COMMITMENT_DOMAIN);
+    absorb(&mut hasher, Label::KeyCommitment.as_bytes());
     absorb(&mut hasher, keys);
     hasher.finalize().into()
 }

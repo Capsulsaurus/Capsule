@@ -16,6 +16,7 @@
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
+use capsule_core::crypto::label::Label;
 use sha2::{Digest, Sha256};
 use tracing::instrument;
 
@@ -51,7 +52,7 @@ impl OpaqueAdvertisement {
     #[must_use]
     pub fn for_epoch(rotation_seed: &[u8; 32], epoch: RotationEpoch, port: u16) -> Self {
         let mut hasher = Sha256::new();
-        hasher.update(b"capsule-peer-advert-v2");
+        hasher.update(Label::PeerAdvert.as_bytes());
         hasher.update(rotation_seed);
         hasher.update(epoch.boot_id.to_le_bytes());
         hasher.update(epoch.day.to_le_bytes());

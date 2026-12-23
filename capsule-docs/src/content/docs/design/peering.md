@@ -98,15 +98,11 @@ The channel is the one Capsule surface that is not an HTTP API, so nothing gener
 
 ::source{file="capsule-sdk/src/peering/channel.rs" symbol="Message"}
 
-::source{file="capsule-sdk/src/peering/channel.rs" symbol="EXPORTER_LABEL"}
-
-::source{file="capsule-sdk/src/peering/channel.rs" symbol="ARTIFACT_EXPORTER_LABEL"}
-
 :::rules[Bytes on the wire]{complete}
 
 W1. One TCP connection carries one TLS 1.3 session with mandatory client authentication. Each side presents a fresh self-signed leaf. Chains are not validated, handshake signatures are. The client sends the SNI `capsule-peer.local`, which nothing checks, and no ALPN is offered.
 
-W2. Both exporters are RFC 5705 exporters of 32 bytes with a context of 32 zero bytes.
+W2. Both exporters are RFC 5705 exporters of 32 bytes with a context of 32 zero bytes. The value a hello proves has the label `EXPORTER-capsule-peering-hybrid-v1`, and the secret that seals an artifact `EXPORTER-capsule-peering-artifact-v1`.
 
 W3. Each side sends one hello: a big-endian 32-bit length and that many bytes of JSON, at most 64 KiB. The dialer writes first. The proof signs `capsule-peering-hello-v1/`, the sender's role as `dialer` or `listener`, a zero byte and the exporter. The whole handshake is bounded at 15 seconds.
 

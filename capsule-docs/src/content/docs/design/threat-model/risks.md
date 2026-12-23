@@ -164,15 +164,17 @@ R4 (planned #1409). The server refuses a manifest that repeats a prior one's `(a
 
 **High.** A different hash, label, salt layout or output length. Blobs one implementation sealed are _wrong key_ on another, and a divergence may start a needless re-keying.
 
-**Why the checks miss it.** Only Rust derives today, so no second derivation exists to disagree, until one does. **What would show it:** persistent _wrong key_ for blobs from one platform.
+**Why the checks miss it.** Almost every derivation is in Rust alone. The native software signers repeat one of them, and nothing compares the results. **What would show it:** persistent _wrong key_ for blobs from one platform.
 
 :::rules[Mitigation]{complete}
 
-R5 (planned #1535). :rule[T1] covers every label, a CI check proves that the labels in code equal the documented set, and no platform derives outside the core.
+R5. Every label is in one closed registry in the core, which the documentation shows as it is in the code, and a check fails on a label written anywhere else, in Rust, Swift or Kotlin (:rule[design/cryptography/primitives#D4]).
+
+R5.1 (planned #1484). :rule[T1] covers every label with its salt layout.
 
 :::
 
-**Status.** Open: labels are tested for being distinct only. **Owner:** [](/design/cryptography/primitives/#key-derivation).
+**Status.** In part: labels cannot drift, and nothing yet compares the derivations themselves. **Owner:** [](/design/cryptography/primitives/#key-derivation).
 
 ### Two plaintext dedup hashes
 

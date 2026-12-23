@@ -19,10 +19,11 @@ use ciborium::value::Value;
 use crate::cbor;
 use crate::cohort::PlatformTag;
 use crate::crypto::hash::{Hash32, hash_bytes};
+use crate::crypto::label::Label;
 
 /// Domain-separation label for [`Scope::scope_id`] (versioned; a construction change bumps
 /// the suffix, exactly as for the device-cohort hash).
-pub const IMPORT_SCOPE_V1: &str = "capsule-import-scope/v1";
+pub const IMPORT_SCOPE_V1: &str = Label::ImportScope.as_str();
 
 /// What kind of source an import came from (closed enum; the wire value is the lowercase
 /// snake-case name, and a new kind is an additive protocol change).

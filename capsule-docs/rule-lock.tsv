@@ -535,7 +535,7 @@ design/cryptography/keys	N2	036a2d3cf09a6b2c
 design/cryptography/keys	N3	415caf9688989a86
 design/cryptography/keys	N4	10ee268d604ab7af
 design/cryptography/keys	O1	b2d7375f3b652e2b
-design/cryptography/keys	O2	c6cbad63cb7800fe
+design/cryptography/keys	O2	b52d7dd29a109e4b
 design/cryptography/keys	O3	12d090ca17911423
 design/cryptography/keys	R1	f6389ebeb5f8e971
 design/cryptography/keys	R2	327409ca2d909071
@@ -575,7 +575,7 @@ design/cryptography/primitives	A4	ff7a1381a5e317e7
 design/cryptography/primitives	D1	972acdb95575ad91
 design/cryptography/primitives	D2	ee8fb4fa6a369e71
 design/cryptography/primitives	D3	22c529e58d253d33
-design/cryptography/primitives	D4	d61abdb07f7f7eef
+design/cryptography/primitives	D4	28730edb2880e096
 design/cryptography/primitives	E1	8716a0734cd1bb99
 design/cryptography/primitives	G1	73dd447a7d7ec8ed
 design/cryptography/primitives	G2	95b7ae2866423f4d
@@ -1497,7 +1497,7 @@ design/peering	T4	9fba0485ed2c8b66
 design/peering	V1	06a443d023c6bf64
 design/peering	V2	1558ab5ee9054be8
 design/peering	W1	9814115264cf0b43
-design/peering	W2	16d5741a0bb86f81
+design/peering	W2	27058f18b6b598bc
 design/peering	W3	b7c6b7eeb071fbf7
 design/peering	W4	4c9ef451b7ac1bad
 design/peering	W5	14c898b064f538de
@@ -1888,7 +1888,8 @@ design/threat-model/risks	R1	fa38b8d9d84fab7a
 design/threat-model/risks	R2	7d2e197aabee65ae
 design/threat-model/risks	R3	063f980005af76cc
 design/threat-model/risks	R4	ec03338db709b515
-design/threat-model/risks	R5	9876ca0fa9586a03
+design/threat-model/risks	R5	12306e9b8fe9e4ba
+design/threat-model/risks	R5.1	8a0b7c5dad24b724
 design/threat-model/risks	R6	6696f325b184e97c
 design/threat-model/risks	R7	0f72bfa7857808a6
 design/threat-model/risks	R8	0b71c4426af8ebac

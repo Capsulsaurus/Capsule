@@ -76,6 +76,7 @@ use bytes::Bytes;
 use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, HybridSignature, HybridVerifyingKey, Signer,
 };
+use capsule_core::crypto::label::Label;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -167,11 +168,11 @@ const EXPORTER_LEN: usize = 32;
 
 /// The RFC 5705 exporter label. Distinct from any other exporter use so the derived material is
 /// domain-separated to peering's hybrid check.
-const EXPORTER_LABEL: &[u8] = b"EXPORTER-capsule-peering-hybrid-v1";
+const EXPORTER_LABEL: Label = Label::PeeringBinding;
 
 /// The RFC 5705 exporter label the [`ArtifactSecret`] is derived under — distinct from
 /// [`EXPORTER_LABEL`], so the value that seals an artifact is never the value either side signed.
-const ARTIFACT_EXPORTER_LABEL: &[u8] = b"EXPORTER-capsule-peering-artifact-v1";
+const ARTIFACT_EXPORTER_LABEL: Label = Label::PeeringArtifact;
 
 /// The DNS name the client presents. The server verifier accepts any name — trust is the
 /// app-layer hybrid check — so this is only a syntactically-valid placeholder.
@@ -724,7 +725,7 @@ fn decode(bytes: &[u8]) -> Result<PeerHello, PeeringError> {
 /// Derive both exporter values from an established TLS session: the channel-binding material the
 /// hybrid proof signs, and the [`ArtifactSecret`] under its own label.
 fn derive_exporters(
-    export: impl Fn(&[u8]) -> Result<[u8; EXPORTER_LEN], rustls::Error>,
+    export: impl Fn(Label) -> Result<[u8; EXPORTER_LEN], rustls::Error>,
 ) -> Result<([u8; EXPORTER_LEN], ArtifactSecret), PeeringError> {
     let tls = |e: rustls::Error| PeeringError::Tls(e.to_string());
     let binding = export(EXPORTER_LABEL).map_err(tls)?;
@@ -793,7 +794,9 @@ pub async fn accept(
 
         let (exporter, secret) = {
             let (_io, conn) = tls.get_ref();
-            derive_exporters(|label| conn.export_keying_material([0u8; EXPORTER_LEN], label, None))?
+            derive_exporters(|label| {
+                conn.export_keying_material([0u8; EXPORTER_LEN], label.as_bytes(), None)
+            })?
         };
 
         let peer_bytes = read_frame(&mut tls).await?;
@@ -828,7 +831,9 @@ pub async fn connect(tcp: TcpStream, local: LocalPeer<'_>) -> Result<PeerChannel
 
         let (exporter, secret) = {
             let (_io, conn) = tls.get_ref();
-            derive_exporters(|label| conn.export_keying_material([0u8; EXPORTER_LEN], label, None))?
+            derive_exporters(|label| {
+                conn.export_keying_material([0u8; EXPORTER_LEN], label.as_bytes(), None)
+            })?
         };
 
         let our_hello = build_hello(&local, HandshakeRole::Dialer, &exporter)?;

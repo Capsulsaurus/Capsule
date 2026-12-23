@@ -24,10 +24,8 @@ use ed25519_dalek::{Signer as _, SigningKey};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::hardware::{HardwareSigner, HardwareSignerError};
+use crate::crypto::label::Label;
 use crate::crypto::{kdf, rng};
-
-/// HKDF-SHA512 `info` label binding the per-alias Ed25519 derivation to this construction.
-const SOFTWARE_SIGNER_INFO: &[u8] = b"capsule/software-signer/ed25519/v1";
 
 /// A software [`HardwareSigner`]: the fallback for devices with no secure element.
 #[derive(Clone, ZeroizeOnDrop)]
@@ -61,7 +59,7 @@ impl SoftwareSigner {
         let ed_seed = Zeroizing::new(kdf::derive_key32(
             &self.seed,
             key_alias.as_bytes(),
-            SOFTWARE_SIGNER_INFO,
+            Label::SoftwareSignerEd25519,
         ));
         SigningKey::from_bytes(&ed_seed)
     }

@@ -53,7 +53,8 @@ use crate::crypto::encryption::{
 };
 use crate::crypto::hash::{self, Hash32, Sha256Hasher};
 use crate::crypto::keys::{Amk, HybridVerifyingKey, Signer};
-use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID, PROTOCOL_VERSION, info};
+use crate::crypto::label::Label;
+use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::ProvenanceRecord;
 use crate::crypto::{kdf, pwkdf, rng};
 
@@ -531,8 +532,8 @@ impl ArtifactKeys {
     ) -> Result<Self, BackupError> {
         let wrap_key = pwkdf::derive_wrap_key(passphrase, salt, params)?;
         Ok(Self {
-            seal: kdf::derive_key32(wrap_key.as_slice(), salt, info::BACKUP_LEDGER_SEAL_V1),
-            mac: kdf::derive_key32(wrap_key.as_slice(), salt, info::BACKUP_MANIFEST_MAC_V1),
+            seal: kdf::derive_key32(wrap_key.as_slice(), salt, Label::BackupLedgerSeal),
+            mac: kdf::derive_key32(wrap_key.as_slice(), salt, Label::BackupManifestMac),
         })
     }
 

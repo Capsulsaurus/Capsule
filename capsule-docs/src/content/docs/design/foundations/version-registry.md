@@ -5,6 +5,7 @@ maturity: tentative
 audit: none
 governs:
   - capsule-core/src/crypto/primitives.rs
+  - capsule-core/src/crypto/label.rs
   - capsule-core/src/sidecar/library_version.rs
   - capsule-core/src/backup/mod.rs
   - capsule-server/src/upload/policy.rs
@@ -81,7 +82,7 @@ The classes are closed. Whatever the class, an object a reader does not understa
 | ------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------- | ----- |
 | Crypto suite              | :source[CRYPTO_SUITE_ID]{file="capsule-core/src/crypto/primitives.rs"}                            | Any primitive changes           | R     |
 | MLS ciphersuite           | :source[PINNED_CIPHERSUITE_ID]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"} | New suite id                    | R     |
-| HKDF labels               | :source[info]{file="capsule-core/src/crypto/primitives.rs"}, one per derivation                   | Salt, input or output change    | R     |
+| Derivation labels         | :source[Label]{file="capsule-core/src/crypto/label.rs"}, one per derivation                       | Salt, input or output change    | R     |
 | Blob header               | planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357))                            | Layout, geometry or AAD change  | R     |
 | Provenance record         | :source[PROVENANCE_RECORD_VERSION]{file="capsule-core/src/crypto/provenance/record.rs"}           | Field meaning change            | Q     |
 | Asset manifest            | :source[ASSET_MANIFEST_VERSION]{file="capsule-core/src/crypto/provenance/manifest.rs"}            | Non-additive change             | Q     |
@@ -222,7 +223,7 @@ A value passes through these stages, and no others:
 - Peering: `capsule-sdk/src/peering/tests.rs::version_window_negotiates_the_highest_common_version`.
 - Cursor: `capsule-server/src/sync/cursor/tests.rs::a_cursor_of_the_wrong_shape_is_malformed_not_unauthentic`.
 
-No test covers the refusal of another library layout, the library config, or the HKDF labels beyond being distinct.
+No test covers the refusal of another library layout or the library config.
 
 ## Gaps
 

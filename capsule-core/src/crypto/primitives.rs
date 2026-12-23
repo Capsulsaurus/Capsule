@@ -53,65 +53,6 @@ impl SuiteId {
     }
 }
 
-/// Versioned HKDF `info` labels. Including a version string lets the KDF be rotated
-/// later without a flag day; the SSoT for each label is the doc that derives that key.
-pub mod info {
-    /// Per-file asset key: `HKDF(ikm=AMK, salt=file_id || nonce_prefix, info=ASSET_FILE_V1)`.
-    /// The fresh `nonce_prefix` is folded into the salt so a same-epoch `replace` re-rolls
-    /// the key, not merely the nonce (see <https://docs/design/cryptography/encryption/#re-keying-on-rewrite>).
-    pub const ASSET_FILE_V1: &[u8] = b"asset-file/v1";
-    /// Per-metadata-blob key: `HKDF(ikm=AMK, salt=blob_id || nonce, info=METADATA_BLOB_V1)`.
-    /// The blob's fresh `nonce` is folded into the salt, re-rolling the key per write even
-    /// though `blob_id` is constant across a `metadata-update`.
-    pub const METADATA_BLOB_V1: &[u8] = b"metadata-blob/v1";
-    /// Wrap key for an externally-chosen file key (`key_mode = wrapped`; an adopted
-    /// web-upload drop): `HKDF(ikm=AMK, salt=file_id || wrap_nonce, info=ASSET_KEYWRAP_V1)`.
-    /// The sealing/unsealing functions land with the wrapped-key slice; the label is the
-    /// contract (see <https://docs/design/cryptography/encryption/>).
-    pub const ASSET_KEYWRAP_V1: &[u8] = b"asset-keywrap/v1";
-    /// Default-album *identifier* derived from the account master key (an ID, not a key).
-    pub const DEFAULT_ALBUM_ID_V1: &[u8] = b"default-album-id/v1";
-    /// Share-link scope-key wrap: `HKDF(ikm=link_secret, salt=opaque_id,
-    /// info=SHARE_SCOPE_WRAP_V1)` derives the key that encapsulates a share link's scope
-    /// decryption material around the random link secret (SSoT: [Share Links]).
-    ///
-    /// [Share Links]: https://docs/design/share-links/
-    pub const SHARE_SCOPE_WRAP_V1: &[u8] = b"share-scope-wrap/v1";
-    /// Share-link metadata key: `HKDF(ikm=link_secret, salt=opaque_id,
-    /// info=SHARE_METADATA_V1)` derives the key that seals the share metadata record a viewer
-    /// starts from — the blob at the link's `metadata_hash` (SSoT: [Share Links]). A label of its
-    /// own, so the record key and the scope-wrap key never coincide.
-    ///
-    /// [Share Links]: https://docs/design/share-links/
-    pub const SHARE_METADATA_V1: &[u8] = b"share-metadata/v1";
-    /// Backup AMK-ledger seal key, from the artifact's wrap key and salt.
-    pub const BACKUP_LEDGER_SEAL_V1: &[u8] = b"backup-ledger-seal/v1";
-    /// Backup MANIFEST MAC key, from the artifact's wrap key and salt.
-    pub const BACKUP_MANIFEST_MAC_V1: &[u8] = b"backup-manifest-mac/v1";
-    /// Album label record key ([`DocKind::Album`](crate::crypto::keys::DocKind)).
-    pub const ALBUM_DOC_V1: &[u8] = b"album-doc/v1";
-    /// Stack label record key ([`DocKind::Stack`](crate::crypto::keys::DocKind)).
-    pub const STACK_DOC_V1: &[u8] = b"stack-doc/v1";
-    /// Album-group assertion key ([`DocKind::GroupAssertion`](crate::crypto::keys::DocKind)).
-    pub const GROUP_ASSERTION_V1: &[u8] = b"group-assertion/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_ACCOUNT_IDENTITY_V1: &[u8] = b"master-seal/account-identity/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_IDENTITY_ESCROW_V1: &[u8] = b"master-seal/identity-escrow/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_DEVICE_SIGNING_V1: &[u8] = b"master-seal/device-signing/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_DEVICE_ENCRYPTION_V1: &[u8] = b"master-seal/device-encryption/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_DEVICE_SIGNER_SEED_V1: &[u8] = b"master-seal/device-signer-seed/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_ALBUM_STORE_V1: &[u8] = b"master-seal/album-store/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_ALBUM_ESCROW_V1: &[u8] = b"master-seal/album-escrow/v1";
-    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
-    pub const SEAL_DROP_KEY_V1: &[u8] = b"master-seal/drop-key/v1";
-}
-
 /// Device hardware tier, selecting Argon2id cost parameters at *wrap* time. The chosen
 /// parameters are recorded in the wrapped blob, so unwrap works on any tier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

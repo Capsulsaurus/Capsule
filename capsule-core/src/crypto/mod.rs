@@ -6,7 +6,7 @@
 //! dependency order:
 //!
 //! ```text
-//! hash · primitives · rng · kdf · pwkdf        (foundation, no internal deps)
+//! hash · primitives · label · rng · kdf · pwkdf (foundation, no internal deps)
 //!   └─ keys ─ encryption                        (key hierarchy + AEAD)
 //!   └─ keys ─ membership                        (the owner-signed album roster)
 //!   └─ authority ─┐
@@ -23,6 +23,7 @@ pub mod encryption;
 pub mod hash;
 pub mod kdf;
 pub mod keys;
+pub mod label;
 pub mod membership;
 pub mod primitives;
 pub mod provenance;
