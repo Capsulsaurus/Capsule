@@ -538,9 +538,10 @@ async fn unverified_ledgers(context: &CollectionContext) -> Result<Vec<Withheld>
         let chain = keys.verify(&owner, &scan, anchor);
         let reason = match chain.fault {
             // An append that was interrupted, and acknowledged to nobody: the anchor says that
-            // nothing before the tear is missing.
-            Some(ChainFault::TornTail { .. })
-                if anchor.is_some_and(|anchor| {
+            // nothing before the tear is missing. The owner's very first append has no anchor
+            // yet, and nothing before it.
+            Some(ChainFault::TornTail { entries })
+                if anchor.map_or(entries == 0, |anchor| {
                     chain.head.is_some_and(|head| head.seq >= anchor.seq)
                 }) =>
             {

@@ -2233,3 +2233,28 @@ async fn an_interrupted_append_withholds_collection_only_below_the_anchor() {
     assert_eq!(pass.withheld.len(), 1);
     assert_eq!(pass.withheld[0].owner, alice);
 }
+
+/// The first append of an owner has no anchor and nothing before it, so a crash in the middle of
+/// it hides nothing. A tear after a whole entry that no anchor vouches for might.
+#[tokio::test]
+async fn an_interrupted_first_append_withholds_nothing() {
+    let server = Server::new();
+    server.publish(&owner("alice"), "alice-one", false).await;
+    for owner in [owner("alice"), signer_owner()] {
+        server.sign(&owner).await;
+    }
+    let whole = server.ledger.raw(&owner("alice"));
+    let first = 4 + usize::try_from(u32::from_be_bytes(whole[..4].try_into().expect("a prefix")))
+        .expect("a frame's length");
+    let collector = server.collector(server.index.clone(), server.keys());
+
+    for (torn, withheld) in [(10, 0), (first + 10, 1)] {
+        server
+            .ledger
+            .replace_raw(&owner("newcomer"), whole[..torn].to_vec());
+        let pass = crate::gc::collect(&collector, Mode::DryRun)
+            .await
+            .expect("a pass");
+        assert_eq!(pass.withheld.len(), withheld, "{torn}: {:?}", pass.withheld);
+    }
+}
