@@ -221,6 +221,43 @@ pub struct CollectionReport {
     pub released: Vec<ContentAddress>,
     /// The owner ledgers that do not verify here. While there is one, no blob is marked or swept.
     pub withheld: Vec<Withheld>,
+    /// The breaks an operator accepted that a ledger still has. They withhold nothing.
+    pub accepted: Vec<Withheld>,
+}
+
+/// An operator's acceptance that one owner's ledger verifies no further than its first
+/// [`verified`](Self::verified) entries, and that no copy of it does.
+///
+/// It names the position, so it does not cover a later break: a ledger that then verifies less,
+/// or more, withholds the collection again until somebody has looked at it. Written `OWNER@N`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedBreak {
+    /// The owner.
+    pub owner: OwnerId,
+    /// How many entries, from the first, verify.
+    pub verified: usize,
+}
+
+impl std::fmt::Display for AcceptedBreak {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}@{}", self.owner, self.verified)
+    }
+}
+
+impl std::str::FromStr for AcceptedBreak {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let malformed = || format!("{text:?} is not OWNER@N, as the collection report writes it");
+        let (owner, verified) = text.rsplit_once('@').ok_or_else(malformed)?;
+        if owner.is_empty() {
+            return Err(malformed());
+        }
+        Ok(Self {
+            owner: OwnerId::new(owner),
+            verified: verified.parse().map_err(|_| malformed())?,
+        })
+    }
 }
 
 /// An owner ledger that keeps a pass from collecting anything.
@@ -228,8 +265,30 @@ pub struct CollectionReport {
 pub struct Withheld {
     /// The owner.
     pub owner: OwnerId,
+    /// How many entries, from the first, verify.
+    pub verified: usize,
     /// Why the ledger does not verify.
     pub reason: WithheldReason,
+}
+
+impl Withheld {
+    /// What an operator passes to accept this break, or `None` when it has a repair: a cut or
+    /// rewritten ledger is re-anchored by `rebuild`, an entry this build does not know is read by a
+    /// newer one, and a missing key is supplied.
+    pub fn acceptance(&self) -> Option<AcceptedBreak> {
+        match &self.reason {
+            WithheldReason::Unchecked
+            | WithheldReason::Broken(
+                ChainFault::BehindAnchor { .. }
+                | ChainFault::AnchorMismatch { .. }
+                | ChainFault::Unrecognised { .. },
+            ) => None,
+            WithheldReason::Broken(_) => Some(AcceptedBreak {
+                owner: self.owner.clone(),
+                verified: self.verified,
+            }),
+        }
+    }
 }
 
 /// Why an owner ledger does not verify on this host.
@@ -391,6 +450,8 @@ pub struct CollectionContext {
     activity: Option<Arc<dyn ActivityStore>>,
     /// Set by [`Self::with_ledger`]; `None` collects without asking the ledgers.
     ledger: Option<(Arc<dyn OwnerLedger>, LedgerKeys)>,
+    /// Set by [`Self::accepting`]: the breaks an operator accepted.
+    accepted: Vec<AcceptedBreak>,
 }
 
 impl CollectionContext {
@@ -414,6 +475,7 @@ impl CollectionContext {
             attestation: None,
             activity: None,
             ledger: None,
+            accepted: Vec::new(),
         }
     }
 
@@ -457,6 +519,16 @@ impl CollectionContext {
         self
     }
 
+    /// The same collector, collecting in spite of the ledger breaks in `accepted`.
+    ///
+    /// Every other ledger still has to verify, and so does an accepted one up to its accepted
+    /// position.
+    #[must_use]
+    pub fn accepting(mut self, accepted: Vec<AcceptedBreak>) -> Self {
+        self.accepted = accepted;
+        self
+    }
+
     /// The index that says what is referenced.
     pub fn index(&self) -> &dyn AssetIndex {
         self.references.index().as_ref()
@@ -484,10 +556,27 @@ pub async fn collect(
     mode: Mode,
 ) -> Result<CollectionReport, StoreError> {
     let now = context.clock.now();
+    let (accepted, withheld) =
+        unverified_ledgers(context)
+            .await?
+            .into_iter()
+            .partition(|held: &Withheld| {
+                held.acceptance()
+                    .is_some_and(|breaks| context.accepted.contains(&breaks))
+            });
     let mut report = CollectionReport {
-        withheld: unverified_ledgers(context).await?,
+        withheld,
+        accepted,
         ..CollectionReport::default()
     };
+    for held in &report.accepted {
+        tracing::warn!(
+            owner = %held.owner,
+            verified = held.verified,
+            reason = %held.reason,
+            "collecting past an owner ledger break an operator accepted"
+        );
+    }
     if report.withheld.is_empty() {
         visit_every(context, now, mode, &mut report).await?;
     } else {
@@ -508,6 +597,7 @@ pub async fn collect(
         reprieved = report.reprieved.len(),
         dangling = report.dangling.len(),
         withheld = report.withheld.len(),
+        accepted = report.accepted.len(),
         expired_activity = report.expired_activity,
         released = report.released.len(),
         "a collection pass finished"
@@ -554,8 +644,12 @@ async fn unverified_ledgers(context: &CollectionContext) -> Result<Vec<Withheld>
             None => None,
         };
         if let Some(reason) = reason {
-            tracing::error!(%owner, %reason, "an owner ledger withholds the collection");
-            withheld.push(Withheld { owner, reason });
+            tracing::error!(%owner, verified = chain.verified, %reason, "an owner ledger does not verify");
+            withheld.push(Withheld {
+                owner,
+                verified: chain.verified,
+                reason,
+            });
         }
     }
     Ok(withheld)

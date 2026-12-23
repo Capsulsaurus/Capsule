@@ -2048,6 +2048,64 @@ async fn blobs_a_rebuild_could_not_name_are_never_collected() {
     assert_eq!(server.blob_count().await, held);
 }
 
+/// An operator who has no backup accepts one break of one ledger. A break anywhere else, in that
+/// ledger or in another, still withholds the collection.
+#[tokio::test]
+async fn an_accepted_break_lets_only_that_break_through() {
+    let server = Server::new();
+    let (alice, bob) = (owner("alice"), owner("bob"));
+    server.publish(&alice, "alice-one", false).await;
+    server.publish(&bob, "bob-one", false).await;
+    for owner in [&alice, &bob, &signer_owner()] {
+        server.sign(owner).await;
+    }
+    let orphan = server.store(b"nothing names this").await;
+    let whole = server.ledger.raw(&bob);
+    server.sign_as_an_earlier_build(&alice).await;
+
+    let collector = || server.collector(server.index.clone(), server.keys());
+    let report = crate::gc::collect(&collector(), Mode::DryRun)
+        .await
+        .expect("a pass");
+    let accept = report.withheld[0]
+        .acceptance()
+        .expect("a failed signature has no repair");
+    assert_eq!(accept.owner, alice);
+
+    let accepting = collector().accepting(vec![accept.clone()]);
+    let [first, second] = server.collect_twice(&accepting).await;
+    assert_eq!((&first.withheld[..], first.accepted.len()), (&[][..], 1));
+    assert_eq!(first.marked, std::slice::from_ref(&orphan));
+    assert_eq!(second.swept, [orphan]);
+
+    // Another ledger breaks the same way.
+    server.sign_as_an_earlier_build(&bob).await;
+    let report = crate::gc::collect(&accepting, Mode::DryRun)
+        .await
+        .expect("a pass");
+    assert_eq!(report.withheld.len(), 1);
+    assert_eq!(report.withheld[0].owner, bob);
+    server.ledger.replace_raw(&bob, whole);
+
+    // The accepted ledger breaks earlier.
+    let moved = collector().accepting(vec![crate::gc::AcceptedBreak {
+        verified: accept.verified + 1,
+        ..accept
+    }]);
+    let report = crate::gc::collect(&moved, Mode::DryRun)
+        .await
+        .expect("a pass");
+    assert_eq!(report.withheld.len(), 1);
+
+    // A ledger cut below its anchor has a repair, so there is nothing to accept.
+    server.ledger.replace_raw(&alice, Vec::new());
+    let report = crate::gc::collect(&collector(), Mode::DryRun)
+        .await
+        .expect("a pass");
+    assert_eq!(report.withheld.len(), 1);
+    assert_eq!(report.withheld[0].acceptance(), None);
+}
+
 /// A ledger to which a running server appends as soon as it has been scanned.
 #[derive(Debug)]
 struct AppendsAfterScan {

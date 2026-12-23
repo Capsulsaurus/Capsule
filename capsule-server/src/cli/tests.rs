@@ -350,10 +350,18 @@ fn a_collection_pass_names_the_blobs_rather_than_counting_them() {
 #[test]
 fn a_withheld_collection_names_the_ledgers_that_withheld_it() {
     let report = CollectionReport {
-        withheld: vec![crate::gc::Withheld {
-            owner: crate::store::OwnerId::new("an-owner"),
-            reason: crate::gc::WithheldReason::Unchecked,
-        }],
+        withheld: vec![
+            crate::gc::Withheld {
+                owner: crate::store::OwnerId::new("an-owner"),
+                verified: 3,
+                reason: crate::gc::WithheldReason::Unchecked,
+            },
+            crate::gc::Withheld {
+                owner: crate::store::OwnerId::new("another"),
+                verified: 7,
+                reason: crate::ledger::ChainFault::BadSignature { seq: 8 }.into(),
+            },
+        ],
         ..CollectionReport::default()
     };
     let rendered = render_collection(&report, Mode::Apply).to_string();
@@ -362,6 +370,22 @@ fn a_withheld_collection_names_the_ledgers_that_withheld_it() {
         "{rendered}"
     );
     assert!(rendered.contains("an-owner: it is signed"), "{rendered}");
+    // Only the break that nothing repairs is offered for acceptance, as the flag takes it.
+    assert_eq!(
+        rendered.matches("--accept-ledger-break").count(),
+        1,
+        "{rendered}"
+    );
+    let offered = "another@7";
+    assert!(rendered.contains(offered), "{rendered}");
+    let accept: crate::gc::AcceptedBreak = offered.parse().expect("the flag takes it");
+    assert_eq!(Some(accept), report.withheld[1].acceptance());
+    for malformed in ["another", "@7", "another@", "another@-1"] {
+        assert!(
+            malformed.parse::<crate::gc::AcceptedBreak>().is_err(),
+            "{malformed}"
+        );
+    }
     assert!(!rendered.contains("nothing to do"), "{rendered}");
 }
 
