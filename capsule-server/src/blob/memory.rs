@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use super::address::ContentAddress;
 use super::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, Placement, QuarantineReason,
-    QuarantinedBlob, check_upload_id, window,
+    QuarantinedBlob, Recheck, check_upload_id, window,
 };
 use crate::store::UploadId;
 
@@ -42,9 +42,11 @@ struct State {
     /// Finalized blobs, keyed and therefore ordered by content address.
     blobs: BTreeMap<ContentAddress, Vec<u8>>,
     /// Blobs pulled for an operator, and why.
-    held: BTreeMap<ContentAddress, QuarantineReason>,
+    held: BTreeMap<ContentAddress, (QuarantineReason, u64)>,
     /// Names that are not blobs, as [`InMemoryBlobStore::plant_debris`] planted them.
     debris: BTreeSet<String>,
+    /// Blobs whose flush fails, as [`InMemoryBlobStore::fail_flush_of`] armed it.
+    unflushable: BTreeSet<ContentAddress>,
 }
 
 /// In-memory [`BlobStore`].
@@ -68,6 +70,13 @@ impl InMemoryBlobStore {
         lock(&self.state).debris.insert(relative.to_owned());
     }
 
+    /// Make every later flush of the blob at `address` fail: the double's answer to a blob that a
+    /// lost process renamed into place and never flushed, on a disk that then fails. Called by
+    /// tests only.
+    pub fn fail_flush_of(&self, address: &ContentAddress) {
+        lock(&self.state).unflushable.insert(address.clone());
+    }
+
     /// The bytes staged for `upload`, for a test that wants to look without committing.
     pub fn staged_bytes(&self, upload: &UploadId) -> Option<Vec<u8>> {
         lock(&self.state).staged.get(upload).cloned()
@@ -83,7 +92,21 @@ impl InMemoryBlobStore {
     }
 }
 
+/// Whether the write found its address occupied.
+fn placement(occupied: bool) -> Placement {
+    if occupied {
+        Placement::AlreadyPresent
+    } else {
+        Placement::Stored
+    }
+}
+
 impl BlobStore for InMemoryBlobStore {
+    /// Memory has no flush to fail.
+    fn admits_writes(&self) -> BlobFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         Box::pin(async move {
             check_upload_id(upload)?;
@@ -185,15 +208,10 @@ impl BlobStore for InMemoryBlobStore {
                     upload: upload.clone(),
                 })?;
 
-            if state.blobs.contains_key(address) {
-                tracing::info!(%upload, %address, "committed onto an address already present");
-                return Ok(Placement::AlreadyPresent);
-            }
-
             let size = bytes.len();
-            state.blobs.insert(address.clone(), bytes);
-            tracing::info!(%upload, %address, size, "committed a blob");
-            Ok(Placement::Stored)
+            let occupied = state.blobs.insert(address.clone(), bytes).is_some();
+            tracing::info!(%upload, %address, size, occupied, "committed a blob");
+            Ok(placement(occupied))
         })
     }
 
@@ -205,12 +223,12 @@ impl BlobStore for InMemoryBlobStore {
         Box::pin(async move {
             self.durable_step()?;
             let mut state = lock(&self.state);
-            if state.blobs.contains_key(address) {
-                return Ok(Placement::AlreadyPresent);
-            }
-            state.blobs.insert(address.clone(), bytes.to_vec());
-            tracing::info!(%address, size = bytes.len(), "stored a blob");
-            Ok(Placement::Stored)
+            let occupied = state
+                .blobs
+                .insert(address.clone(), bytes.to_vec())
+                .is_some();
+            tracing::info!(%address, size = bytes.len(), occupied, "stored a blob");
+            Ok(placement(occupied))
         })
     }
 
@@ -220,6 +238,19 @@ impl BlobStore for InMemoryBlobStore {
                 address: address.clone(),
                 size: bytes.len() as u64,
             }))
+        })
+    }
+
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
+        Box::pin(async move {
+            let found = self.stat(address).await?;
+            if found.is_some() && lock(&self.state).unflushable.contains(address) {
+                return Err(BlobError::FlushFailed {
+                    operation: "flush a blob in place",
+                    detail: "injected".to_owned(),
+                });
+            }
+            Ok(found)
         })
     }
 
@@ -299,11 +330,13 @@ impl BlobStore for InMemoryBlobStore {
         Box::pin(async move {
             self.durable_step()?;
             let mut state = lock(&self.state);
-            if state.blobs.remove(address).is_none() {
+            let Some(bytes) = state.blobs.remove(address) else {
                 return Ok(false);
-            }
+            };
             tracing::warn!(%address, code = %reason.code, detail = %reason.detail, "quarantined a blob");
-            state.held.insert(address.clone(), reason);
+            state
+                .held
+                .insert(address.clone(), (reason, bytes.len() as u64));
             Ok(true)
         })
     }
@@ -313,12 +346,41 @@ impl BlobStore for InMemoryBlobStore {
             Ok(lock(&self.state)
                 .held
                 .iter()
-                .map(|(address, reason)| QuarantinedBlob {
+                .map(|(address, (reason, size))| QuarantinedBlob {
                     address: address.clone(),
                     reason: reason.clone(),
+                    size: *size,
                 })
                 .collect())
         })
+    }
+
+    fn recheck<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: jiff::Timestamp,
+    ) -> BlobFuture<'a, Recheck> {
+        Box::pin(async move {
+            let mut state = lock(&self.state);
+            let Some(bytes) = state.blobs.get(address) else {
+                return Ok(Recheck::Absent);
+            };
+            let size = bytes.len() as u64;
+            let found = capsule_core::crypto::hash::hash_bytes(bytes).to_hex();
+            if found == address.as_str() {
+                return Ok(Recheck::Intact { size });
+            }
+            tracing::warn!(%address, %found, "quarantined a corrupt blob");
+            state.blobs.remove(address);
+            state
+                .held
+                .insert(address.clone(), (super::corrupt(&found, at), size));
+            Ok(Recheck::Corrupt { found, size })
+        })
+    }
+
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
+        Box::pin(async move { Ok(lock(&self.state).held.remove(address).is_some()) })
     }
 }
 

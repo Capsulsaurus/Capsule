@@ -67,7 +67,7 @@ Suite ids are Capsule's own and unrelated to MLS ciphersuite codepoints.
 
 SHA-256 is used throughout, because every target has hardware for it and a content address must mean the same thing to every reader. MLS uses SHA-256 internally, which is independent of this use.
 
-**In code:** :source[hash_bytes]{file="capsule-core/src/crypto/hash.rs"} and :source[hash_reader]{file="capsule-core/src/crypto/hash.rs"}. **Main callers:** :source[verify_asset]{file="capsule-core/src/crypto/verify_asset.rs"}, sealing in :source[encrypt_asset_with_prefix]{file="capsule-core/src/crypto/encryption/stream.rs"}, the server's :source[recompute_hash]{file="capsule-server/src/upload/finalize.rs"} and its periodic :source[rehash]{file="capsule-server/src/scrub/mod.rs"}.
+**In code:** :source[hash_bytes]{file="capsule-core/src/crypto/hash.rs"} and :source[hash_reader]{file="capsule-core/src/crypto/hash.rs"}. **Main callers:** :source[verify_asset]{file="capsule-core/src/crypto/verify_asset.rs"}, sealing in :source[encrypt_asset_with_prefix]{file="capsule-core/src/crypto/encryption/stream.rs"}, the server's :source[recompute_hash]{file="capsule-server/src/upload/finalize.rs"} and its later :source[recheck]{file="capsule-server/src/blob/fs.rs"}.
 
 :::rules[Hash]{complete}
 

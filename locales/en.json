@@ -8057,7 +8057,7 @@
   },
   "error.drop.storage_full": {
     "message": "The server is out of storage space. Uploading will resume once space is freed.",
-    "context": "HTTP 507 on PATCH /d/{opaque-id}/{upload-id}: the server's disk is full (ENOSPC). Nothing of the chunk was kept, so the guest's browser waits per Retry-After, then resends the same chunk at the same offset. Not the link owner's quota: that is error.quota.exceeded. The drop counterpart of error.upload.storage_full."
+    "context": "HTTP 507 on POST /d/{opaque-id} and PATCH /d/{opaque-id}/{upload-id}: the server's disk is full or below its free-space reserve. Nothing was kept and no link cap was spent, so the guest's browser waits per Retry-After, then opens the drop again or resends the same chunk at the same offset. Not the link owner's quota: that is error.quota.exceeded. The drop counterpart of error.upload.storage_full."
   },
   "error.drop.unavailable": {
     "message": "Capsule couldn't reach the upload service. Please try again.",
@@ -8518,6 +8518,10 @@
   "error.upload.storage_full": {
     "message": "The server is out of storage space. Uploading will resume once space is freed.",
     "context": "HTTP 507 on POST /v1/upload and PATCH /v1/upload/{id}: the server's disk is full (ENOSPC). Nothing partial was kept, so the client waits per Retry-After, then resumes from HEAD at the same offset. Not the user's quota: that is error.quota.exceeded."
+  },
+  "error.upload.storage_failed": {
+    "message": "The server hit a storage problem. Please try again.",
+    "context": "HTTP 500 on PATCH /v1/upload/{id} and /d/{opaque-id}/{upload_id}, and a session's recorded failure code: the server's disk reported an error while the bytes were being made durable, so nothing sent so far is trusted. The session is failed; the client creates a new one and sends the file again from the start."
   },
   "error.upload.storage_inconsistent": {
     "message": "The server hit a storage problem. Please try again.",

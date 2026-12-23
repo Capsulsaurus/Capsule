@@ -63,7 +63,7 @@ V5. `verify_asset` accepts the asset ([](/design/cryptography/write-authorizatio
 
 V6. Every other outcome retains the bytes: a transport failure, a non-durable verdict, an unverified receipt. The client retries with backoff, so a server that withholds receipts never becomes the sole holder of an only copy.
 
-V7 (planned #1370). A `corrupt` deep result also re-uploads the original ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
+V7. A `corrupt` deep result also has the original uploaded again: the server has quarantined it and dropped it from the feed, and the next push sends what the feed does not list ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
 
 V8 (planned #1631). A verdict is point-in-time. The client asks again when a bounded interval passes before release, and the collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease. Today only one path keeps the window, and the one that ships resolves custody once per batch.
 
@@ -107,9 +107,9 @@ E6. `deep` is absent when no scan ran, which a client distinguishes from `intact
 
 E7. A deep check spends the account's budget by bytes re-read ([](/design/authorization/#rate-limits)).
 
-E8 (planned #1598). A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
+E8. A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
 
-E9 (planned #1370). A `corrupt` result quarantines the blob and records the loss before the server answers, so the same response already reports it not stored. Today `corrupt` does not make an asset non-durable.
+E9. A `corrupt` result quarantines the blob and records the loss before the server answers, so the same response already reports it not stored.
 
 :::
 
@@ -123,9 +123,9 @@ A verdict says the bytes are serveable now; a receipt proves the server once acc
 
 R1. A receipt is issued in the transaction that indexes the blob. There is no receipt without custody and no indexed blob without a receipt.
 
-R2. Receipts are hash-chained and append-only: each names its predecessor's hash, and no API path overwrites or deletes one. Today one chain spans the server under one table lock.
+R2. Receipts are hash-chained and append-only: each names its predecessor's hash, and no API path overwrites or deletes one.
 
-R3 (planned #1242). Each owner's receipts form their own chain, numbered from 1 and allocated under that owner's lock, in version `custody-receipt/v2`, which names the owner. A server-wide position discloses how much other accounts upload. Version 1 receipts, the only ones issued today, still verify and stay evidence.
+R3. Each owner's receipts form their own chain, numbered from 1 and allocated under that owner's lock, in version `custody-receipt/v2`, which names the owner. A server-wide position discloses how much other accounts upload. Version 1 receipts, whose one chain spanned the server, still verify and stay evidence.
 
 R4. `envelope_hash`, the SHA-256 of the signed manifest bytes, is present only on the manifest blob's own receipt. The manifest already commits to the other blobs.
 
@@ -135,7 +135,7 @@ R6 (planned #1632). The attestation key history is append-only, so old receipts 
 
 R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
 
-R8 (planned #1602). The owner ledger holds the only copy of a receipt's bytes; PostgreSQL drops its own once the ledger entry is durable, and boot and the scrub append what the ledger lacks ([](/design/filesystem/ledger/)).
+R8. The owner ledger holds the only durable copy of a receipt's bytes. PostgreSQL files the receipt with the index rows, and drops the bytes once the ledger entry is durable; boot and the scrub append what the ledger lacks first ([](/design/filesystem/ledger/)). PostgreSQL keeps each receipt's hash and place, so a receipt that is not there is an error and never reads as one that was not issued.
 
 R9. Receipts are fetched for a session, or durably for an asset by its owner alone; anyone else gets the unknown-asset `404`.
 
@@ -179,10 +179,10 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 
 - The gate: `capsule-library/src/library/storage_verify/tests.rs::destructive_paths_gate_on_release_is_safe`, `capsule-sdk/src/verify/tests.rs::receipt_gated_release_smoke`, `capsule-sdk/src/verify/tests.rs::unpinned_receipt_key_refuses_release`, `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`.
 - The verdict: `capsule-server/tests/storage.rs::an_unassociated_hash_is_not_stored_even_when_the_bytes_are_there`, `capsule-server/tests/storage.rs::another_owners_asset_is_not_verifiable`, `capsule-server/tests/storage.rs::a_blob_awaiting_collection_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::a_deep_scan_catches_corruption_a_structural_check_calls_stored`.
-- Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`.
+- Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/src/attestation/fill/tests.rs::every_receipt_ends_in_the_ledger_alone`, `capsule-library/src/library/receipts/tests.rs::two_versions_at_one_position_are_both_kept`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`.
 - Attestations: `capsule-sdk/src/verify/tests.rs::a_replayed_attestation_is_rejected`, `capsule-library/src/library/attestations/tests.rs::appending_is_idempotent_on_the_nonce_and_keeps_arrival_order`.
 - Not tested: the whole gate against a server that loses bytes between the verdict and the release.
 
 ## Gaps
 
-Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), per-owner chains [#1242](https://github.com/Capsulsaurus/Capsule/issues/1242), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

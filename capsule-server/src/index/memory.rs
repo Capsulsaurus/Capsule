@@ -55,9 +55,40 @@ struct Inner {
     epochs: BTreeMap<OwnerId, u64>,
     /// Each owner's recorded ledger head. Absent means none was recorded.
     ledger_heads: BTreeMap<OwnerId, LedgerHead>,
+    /// The newest instant each owner's ledger recorded.
+    recorded: BTreeMap<OwnerId, Timestamp>,
+    /// The blobs on record as lost.
+    losses: BTreeMap<ContentAddress, super::Loss>,
 }
 
 impl Inner {
+    /// The addresses lost and not repaired.
+    fn lost(&self) -> std::collections::BTreeSet<ContentAddress> {
+        self.losses
+            .values()
+            .filter(|loss| loss.repaired_at.is_none())
+            .map(|loss| loss.address.clone())
+            .collect()
+    }
+
+    /// Move every published row that names `address` to the head of its feeds.
+    fn publish_again(&mut self, address: &ContentAddress) -> usize {
+        let named: Vec<AssetRow> = self
+            .rows
+            .values()
+            .filter(|row| row.sync_seq.is_some())
+            .filter(|row| row.blobs.iter().any(|blob| &blob.address == address))
+            .cloned()
+            .collect();
+        for row in &named {
+            let minted = self.mint(row);
+            let mut row = row.clone();
+            row.move_to(minted);
+            self.rows.insert(row.asset_id.clone(), row);
+        }
+        named.len()
+    }
+
     /// Allocate `owner`'s next sequence number.
     ///
     /// Callable only with the lock held, which is what makes allocation order equal publication
@@ -504,7 +535,8 @@ impl AssetIndex for InMemoryAssetIndex {
                 let outcome = inner.record(asset, blob, verdict);
                 let receipt = outcome
                     .holds_the_blob()
-                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer))
+                    .flatten();
                 Receipted { outcome, receipt }
             })
         })
@@ -614,7 +646,7 @@ impl AssetIndex for InMemoryAssetIndex {
     fn issue_receipt<'a>(
         &'a self,
         custody: Custody<'a>,
-    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>> {
+    ) -> IndexFuture<'a, Result<Option<CustodyReceipt>, AuthorityFault>> {
         Box::pin(async move {
             self.decided(custody.authority, |_, verdict| {
                 verdict.map(|()| self.receipts.append(custody.draft.clone(), custody.signer))
@@ -633,7 +665,8 @@ impl AssetIndex for InMemoryAssetIndex {
                 let outcome = inner.apply(op, verdict);
                 let receipt = outcome
                     .is_applied()
-                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer))
+                    .flatten();
                 Receipted { outcome, receipt }
             })
         })
@@ -695,6 +728,67 @@ impl AssetIndex for InMemoryAssetIndex {
             tracing::info!(%asset, role = role.as_str(), %address, size, ?sync_seq, "a blob reference recorded at size 0 now carries its size");
             Ok(SizeRepair::Repaired)
         })
+    }
+
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, super::LossRecord> {
+        Box::pin(async move {
+            let mut inner = lock(&self.inner);
+            if !inner.rows.values().any(|row| {
+                row.superseded.contains(address)
+                    || row.blobs.iter().any(|blob| &blob.address == address)
+            }) {
+                return Ok(super::LossRecord::Unreferenced);
+            }
+            if inner
+                .losses
+                .get(address)
+                .is_some_and(|loss| loss.repaired_at.is_none())
+            {
+                return Ok(super::LossRecord::Known);
+            }
+            inner.losses.insert(
+                address.clone(),
+                super::Loss {
+                    address: address.clone(),
+                    found_at: at,
+                    repaired_at: None,
+                },
+            );
+            let entries = inner.publish_again(address);
+            Ok(super::LossRecord::Recorded { entries })
+        })
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, bool> {
+        Box::pin(async move {
+            let mut inner = lock(&self.inner);
+            let Some(loss) = inner
+                .losses
+                .get_mut(address)
+                .filter(|loss| loss.repaired_at.is_none())
+            else {
+                return Ok(false);
+            };
+            loss.repaired_at = Some(at);
+            inner.publish_again(address);
+            Ok(true)
+        })
+    }
+
+    fn forget_loss<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        Box::pin(async move { Ok(lock(&self.inner).losses.remove(address).is_some()) })
+    }
+
+    fn losses(&self) -> IndexFuture<'_, Vec<super::Loss>> {
+        Box::pin(async move { Ok(lock(&self.inner).losses.values().cloned().collect()) })
     }
 
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64> {
@@ -790,12 +884,13 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, Vec<FeedEntry>> {
         Box::pin(async move {
             let inner = lock(&self.inner);
+            let lost = inner.lost();
             let mut page: Vec<FeedEntry> = inner
                 .rows
                 .values()
                 .filter(|row| &row.owner_id == owner)
                 .filter(|row| row.sync_seq.is_some_and(|seq| seq > after))
-                .filter_map(|row| entry_for(row, after, Sequence::Owner))
+                .filter_map(|row| entry_for(row, after, Sequence::Owner, &lost))
                 .collect();
             page.sort_by_key(|entry| entry.sync_seq);
             page.truncate(limit);
@@ -833,13 +928,30 @@ impl AssetIndex for InMemoryAssetIndex {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()> {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
+            let newest = inner.recorded.entry(owner.clone()).or_insert(recorded_at);
+            *newest = (*newest).max(recorded_at);
             let recorded = inner.ledger_heads.get(owner).map(|recorded| recorded.seq);
             if recorded.is_none_or(|seq| seq < head.seq) {
                 inner.ledger_heads.insert(owner.clone(), head);
             }
+            Ok(())
+        })
+    }
+
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>> {
+        Box::pin(async move { Ok(lock(&self.inner).recorded.values().max().copied()) })
+    }
+
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()> {
+        Box::pin(async move {
+            for at in lock(&self.inner).recorded.values_mut() {
+                *at = (*at).min(now);
+            }
+            tracing::info!(%recorded, %now, "acknowledged a recorded instant");
             Ok(())
         })
     }
@@ -851,10 +963,12 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, ()> {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
-            match head {
-                Some(head) => inner.ledger_heads.insert(owner.clone(), head),
-                None => inner.ledger_heads.remove(owner),
-            };
+            if let Some(head) = head {
+                inner.ledger_heads.insert(owner.clone(), head);
+            } else {
+                inner.recorded.remove(owner);
+                inner.ledger_heads.remove(owner);
+            }
             tracing::info!(%owner, ledger_seq = ?head.map(|head| head.seq), "re-anchored an owner ledger");
             Ok(())
         })
@@ -883,12 +997,13 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, Vec<FeedEntry>> {
         Box::pin(async move {
             let inner = lock(&self.inner);
+            let lost = inner.lost();
             let mut page: Vec<FeedEntry> = inner
                 .rows
                 .values()
                 .filter(|row| &row.owner_id == owner && &row.album_id == album)
                 .filter(|row| row.album_seq.is_some_and(|seq| seq > after))
-                .filter_map(|row| entry_for(row, after, Sequence::Album))
+                .filter_map(|row| entry_for(row, after, Sequence::Album, &lost))
                 .collect();
             page.sort_by_key(|entry| entry.sync_seq);
             page.truncate(limit);

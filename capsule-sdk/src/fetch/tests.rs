@@ -1499,8 +1499,8 @@ async fn fetch_into_restores_an_original_in_bounded_windows() {
     );
 }
 
-/// An unmetered link fetches the open-ended remainder into a buffer, but a streamed fetch
-/// still bounds every request by [`SINK_WINDOW`]: one HTTP response is what the client holds.
+/// An unmetered link asks for no smaller window of its own, and every request is still bounded,
+/// into a sink or a buffer: by [`SINK_WINDOW`], or by what is left of the blob.
 #[tokio::test]
 async fn fetch_into_bounds_an_unmetered_request() {
     let data = bytes(10_000);
@@ -1512,12 +1512,11 @@ async fn fetch_into_bounds_an_unmetered_request() {
     assert_eq!(sink, data);
     assert_eq!(*source.asked.lock().unwrap(), vec![Some(10_000)]);
 
-    // The buffered path is unchanged: the open-ended remainder.
     let buffered = RecordingSource::new(data.clone());
     fetch_blob(&buffered, &sha(&data), data.len() as u64)
         .await
         .unwrap();
-    assert_eq!(*buffered.asked.lock().unwrap(), vec![None]);
+    assert_eq!(*buffered.asked.lock().unwrap(), vec![Some(10_000)]);
 }
 
 #[tokio::test]
@@ -1925,4 +1924,66 @@ async fn a_failed_download_leaves_the_existing_destination_untouched() {
     assert!(matches!(err, FetchError::IntegrityFailed { .. }), "{err:?}");
     assert_eq!(std::fs::read(&dest).unwrap(), b"previous");
     assert!(!partial_path(&dest).exists());
+}
+
+/// V1: no whole-blob fetch asks for an open-ended range either, on any link: a blob over the
+/// window comes in several requests of at most [`SINK_WINDOW`].
+#[tokio::test]
+async fn a_whole_fetch_asks_for_bounded_windows_only() {
+    let source = RecordingSource::new(bytes(SINK_WINDOW as usize + 10));
+    let hash = sha(&source.data);
+    let len = source.data.len() as u64;
+    let got = fetch_blob(&source, &hash, len).await.unwrap();
+    assert_eq!(got.len() as u64, len);
+    let asset = AssetBlobs {
+        original: Some(RepBlob { hash, size: len }),
+        ..AssetBlobs::default()
+    };
+    let opened = open_representation(
+        &source,
+        &asset,
+        Representation::Original,
+        &BTreeSet::new(),
+        &no_keys(),
+        async || {},
+    )
+    .await;
+    assert!(matches!(opened, FetchResolution::Fetched { .. }));
+    assert_eq!(
+        *source.asked.lock().unwrap(),
+        [Some(SINK_WINDOW), Some(10), Some(SINK_WINDOW), Some(10)]
+    );
+}
+
+/// V3: a derivative is decrypted as it arrives, and damage on the way is still told apart from a
+/// blob that will never open: the first fails its address, whatever it does to the tags.
+#[tokio::test]
+async fn a_damaged_derivative_is_an_integrity_failure_not_a_corrupt_blob() {
+    let plaintext = bytes(200_000);
+    let ciphertext = seal(&album_key(), &plaintext);
+    let asset = thumbnail_asset(
+        &ciphertext,
+        vec![manifest(
+            DerivativeRole::Thumbnail,
+            "image/jxl",
+            &ciphertext,
+        )],
+    );
+    let Ok(Some(opening)) = plan_opening(&asset, Representation::Thumbnail, &reader_keys()) else {
+        panic!("the thumbnail opens");
+    };
+    let fetch = async |data: &[u8]| {
+        let source = ChunkedSource {
+            window: 1000,
+            ..serving(data)
+        };
+        fetch_representation(&source, &asset, Representation::Thumbnail, Some(&opening)).await
+    };
+    assert_eq!(fetch(&ciphertext).await.unwrap(), plaintext);
+    let mut damaged = ciphertext.clone();
+    damaged[70_000] ^= 1;
+    assert!(matches!(
+        fetch(&damaged).await,
+        Err(FetchError::IntegrityFailed { .. })
+    ));
 }

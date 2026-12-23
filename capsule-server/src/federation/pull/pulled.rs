@@ -195,12 +195,17 @@ pub const DEFAULT_PEER_BUDGET_PERCENT: u8 = 25;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerCachingBudget {
     bytes: u64,
+    /// The share of a hard limit `bytes` was computed as, when it was.
+    percent: Option<u8>,
 }
 
 impl PeerCachingBudget {
     /// A budget of exactly `bytes`.
     pub const fn bytes(bytes: u64) -> Self {
-        Self { bytes }
+        Self {
+            bytes,
+            percent: None,
+        }
     }
 
     /// The budget that never refuses: what a store assembled without one runs.
@@ -215,7 +220,20 @@ impl PeerCachingBudget {
     pub fn of_hard_limit(hard_limit: u64, percent: u8) -> Self {
         let percent = u128::from(percent.min(100));
         let bytes = u128::from(hard_limit) * percent / 100;
-        Self::bytes(u64::try_from(bytes).unwrap_or(u64::MAX))
+        Self {
+            bytes: u64::try_from(bytes).unwrap_or(u64::MAX),
+            percent: u8::try_from(percent).ok(),
+        }
+    }
+
+    /// This budget for an account with a hard limit of its own (design/quota.md, F2): the same
+    /// share of `own`, or this budget when the account has none.
+    #[must_use]
+    pub fn for_account(self, own: Option<u64>) -> Self {
+        match (own, self.percent) {
+            (Some(own), Some(percent)) => Self::of_hard_limit(own, percent),
+            _ => self,
+        }
     }
 
     /// The budget in bytes.

@@ -118,10 +118,12 @@
 //! than adding to them — so it is one of the ways an account becomes
 //! [`QuotaState::HardExceeded`], and unsubscribing is always the way back.
 //!
-//! # A self-hosted server has no quota, and that is the default
+//! # Where the limits come from
 //!
-//! [`QuotaLimits::unlimited`] is what a deployment with no billing runs, and it is what the
-//! server does unless configured otherwise. Every predicate here is written so that an
+//! A deployment sets defaults (`QUOTA_HARD_LIMIT`, `QUOTA_SOFT_LIMIT`, `QUOTA_GRACE_DAYS`), and an
+//! operator may override them for one account ([`QuotaStore::set_limits`]). The override comes
+//! back with the account's usage, so whatever reads the one has the other
+//! ([`StoredUsage::limits`]). "No quota" is [`QuotaLimits::unlimited`]. Every predicate here is written so that an
 //! unlimited deployment takes the same code path as a limited one rather than a special case —
 //! `hard_limit = u64::MAX` is never crossed, so the state is always [`QuotaState::Ok`].
 
@@ -238,6 +240,16 @@ pub struct StoredUsage {
     /// Independent of the usage: no charge or release sets or clears it, only
     /// [`QuotaStore::suspend`] and [`QuotaStore::unsuspend`].
     pub suspended_since: Option<Timestamp>,
+    /// The limits an operator set for this account, in place of the deployment's.
+    pub own_limits: Option<QuotaLimits>,
+}
+
+impl StoredUsage {
+    /// The limits this account is held to, on a deployment whose defaults are `defaults`.
+    #[must_use]
+    pub fn limits(&self, defaults: QuotaLimits) -> QuotaLimits {
+        self.own_limits.unwrap_or(defaults)
+    }
 }
 
 /// What charging an address did.
@@ -399,6 +411,20 @@ pub trait QuotaStore: std::fmt::Debug + Send + Sync {
     /// `true` when this call lifted one; `false` when the account was not suspended.
     fn unsuspend<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, bool>;
 
+    /// Hold `user` to `own` limits instead of the deployment's `defaults`, or back to the
+    /// defaults with `None`.
+    ///
+    /// The over-limit clock follows the change as of `at`: it starts if the account is now over
+    /// and was not, and stops if it is now under. An account the ledger has never seen can be
+    /// given limits before its first upload.
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> StoreFuture<'a, ()>;
+
     /// Every account whose stored pulled state differs from what its holdings derive, in
     /// account order ("Pulled blobs" above).
     ///
@@ -446,7 +472,8 @@ pub fn state_of(
 ///
 /// A suspension outranks the thresholds: a suspended account is [`QuotaState::Suspended`]
 /// whatever it uses. Otherwise this is [`state_of`] over the usage and the crossing.
-pub fn classify(usage: StoredUsage, now: Timestamp, limits: QuotaLimits) -> QuotaState {
+pub fn classify(usage: StoredUsage, now: Timestamp, defaults: QuotaLimits) -> QuotaState {
+    let limits = usage.limits(defaults);
     if usage.suspended_since.is_some() {
         return QuotaState::Suspended;
     }
@@ -863,6 +890,25 @@ impl QuotaStore for InMemoryQuota {
         })
     }
 
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            let pulled = self.pulled_of(user).await?;
+            let mut inner = lock(&self.inner);
+            let pulled = inner.pulled_total(user, &pulled);
+            let entry = inner.usage.entry(user.clone()).or_default();
+            entry.own_limits = own;
+            let over = entry.used.saturating_add(pulled) >= entry.limits(defaults).hard_limit;
+            entry.over_since = over.then(|| entry.over_since.unwrap_or(at));
+            Ok(())
+        })
+    }
+
     /// Always empty: this ledger stores no pulled total, it derives one from [`PulledHoldings`]
     /// on every read, so there is no second copy to drift from the first.
     fn pulled_drift(&self) -> StoreFuture<'_, Vec<PulledDrift>> {
@@ -910,6 +956,15 @@ impl QuotaContext {
     /// The deployment's thresholds.
     pub fn limits(&self) -> QuotaLimits {
         self.limits
+    }
+
+    /// The limits `user` is held to: its own when an operator set some, else the deployment's.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the ledger's failure.
+    pub async fn limits_of(&self, user: &UserId) -> Result<QuotaLimits, crate::store::StoreError> {
+        Ok(self.quotas.usage(user).await?.limits(self.limits))
     }
 }
 
@@ -976,14 +1031,9 @@ async fn admit_upload(
     size: u64,
     reserve: bool,
 ) -> Result<UploadCharge, crate::store::StoreError> {
-    let limits = context.limits();
-    if context
-        .quotas()
-        .usage(user)
-        .await?
-        .suspended_since
-        .is_some()
-    {
+    let usage = context.quotas().usage(user).await?;
+    let limits = usage.limits(context.limits());
+    if usage.suspended_since.is_some() {
         tracing::info!(%user, size, "an upload was refused: the account's quota is suspended");
         return Ok(UploadCharge::Suspended);
     }

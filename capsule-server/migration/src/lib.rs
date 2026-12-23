@@ -49,6 +49,18 @@
 //!   position an album page carries.
 //! - `000035` (#1540): `auth_sessions.lineage`, the sign-in a session descends from, and
 //!   `oidc_authorizations.reauthenticates`, the lineage a provider ceremony proves again.
+//! - `000036` (#1466): `quota_usage.soft_limit`, `hard_limit` and `grace_micros`, the limits an
+//!   operator set for one account.
+//! - `000037` (#1480): `owner_ledger_heads.recorded_at` and `clock_acknowledgements`, what the
+//!   server's clock is judged against at boot.
+//! - `000038` (#1242, #1602): `custody_receipts` gains its owner, version, hash and ledger position,
+//!   and may drop its bytes; `custody_receipt_heads`, the row each owner's chain is locked on.
+//! - `000039` (#1366): an index on `drop_inbox.address`, for the collector's reference check.
+//! - `000040` (#1370, #1407): `lost_blobs`, the blobs the server lost and when each was repaired,
+//!   and `scrub_position`, where the deep scrub stopped.
+//! - `000041` (#1598): `applied_manifests.answered_until`, after which the expiry sweep deletes the
+//!   row and a replay is answered from the asset's chain.
+//! - `000042` (#1600): every content address and hash column becomes 32 raw bytes of checked length.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -186,6 +198,13 @@ migrations![
     m20260902_000033_asset_named_blobs,
     m20260902_000034_album_sequences,
     m20260902_000035_sign_in_state,
+    m20260902_000036_quota_overrides,
+    m20260902_000037_recorded_instants,
+    m20260902_000038_receipt_chains,
+    m20260902_000039_inbox_by_address,
+    m20260902_000040_lost_blobs,
+    m20260902_000041_applied_manifest_age,
+    m20260902_000042_binary_addresses,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

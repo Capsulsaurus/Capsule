@@ -85,6 +85,9 @@ pub enum DepositFailure {
         /// The stage's length, or `None` when there is no stage at all.
         on_disk: Option<u64>,
     },
+    /// The bytes could not be made durable: a flush failed, now or earlier in this process.
+    #[error("the drop could not be stored durably: {0}")]
+    StorageFailed(String),
     /// A collaborator could not answer.
     #[error("the drop could not be deposited: {0}")]
     Unavailable(String),
@@ -101,6 +104,7 @@ impl DepositFailure {
         match self {
             Self::ContentHashMismatch { .. } => error_codes::UPLOAD_CONTENT_HASH_MISMATCH,
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
+            Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
             Self::Unavailable(_) => error_codes::DROP_UNAVAILABLE,
         }
     }
@@ -269,9 +273,9 @@ async fn commit(
         None => {
             let committed = drops
                 .blobs()
-                .stat(&address)
+                .claim(&address)
                 .await
-                .map_err(blob_unavailable("stat the drop's content address"))?;
+                .map_err(not_durable("claim the drop's content address"))?;
             if committed.is_none_or(|stat| stat.size != record.total_size) {
                 return Err(DepositFailure::StorageInconsistent {
                     expected: record.total_size,
@@ -303,7 +307,7 @@ async fn commit(
             .blobs()
             .commit(upload, &address)
             .await
-            .map_err(blob_unavailable("commit the staged drop"))?;
+            .map_err(not_durable("commit the staged drop"))?;
     }
     Ok(address)
 }
@@ -408,7 +412,7 @@ async fn recompute_hash(
             break;
         }
         offset += window.len() as u64;
-        hasher.update(&window);
+        (hasher, _) = crate::hashing::update(hasher, window).await;
     }
     if offset != expected_len {
         return Err(DepositFailure::StorageInconsistent {
@@ -422,6 +426,13 @@ async fn recompute_hash(
         "recomputed a drop's ciphertext hash"
     );
     Ok(hasher.finalize().to_hex())
+}
+
+/// Fail a drop session whose bytes the store could not make durable, claimed or not.
+pub(crate) async fn storage_failed(drops: &DropContext, upload: &UploadId) {
+    // Serialised with admission, so no range is admitted against a session being failed.
+    let _turn = crate::upload::chunk::admission_turn(upload).await;
+    fail(drops, upload, error_codes::UPLOAD_STORAGE_FAILED).await;
 }
 
 /// Leave a claimed session whose drop was not filed terminal: the stage goes, the link gets its
@@ -459,6 +470,17 @@ fn unavailable(doing: &'static str) -> impl Fn(StoreError) -> DepositFailure {
     move |error| {
         tracing::error!(%error, operation = doing, "a store could not answer for a deposit");
         DepositFailure::Unavailable(format!("could not {doing}"))
+    }
+}
+
+/// A commit, or the claim of a blob already in place, that failed: a failed flush says so.
+fn not_durable(doing: &'static str) -> impl Fn(BlobError) -> DepositFailure {
+    move |error| match error {
+        BlobError::FlushFailed { .. } | BlobError::Degraded => {
+            tracing::error!(%error, operation = doing, "a deposit could not make its blob durable");
+            DepositFailure::StorageFailed(error.to_string())
+        }
+        other => blob_unavailable(doing)(other),
     }
 }
 

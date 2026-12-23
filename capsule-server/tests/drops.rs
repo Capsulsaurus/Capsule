@@ -291,6 +291,32 @@ async fn a_full_disk_under_a_guest_chunk_is_a_507_and_the_retry_lands() {
     );
 }
 
+/// Below the free-space reserve a guest's drop is refused before its link's caps are spent, and
+/// is told to wait.
+#[tokio::test]
+async fn a_drop_below_the_free_space_reserve_is_a_507_and_costs_the_link_nothing() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'r', 4096);
+    let id = opaque(41);
+    // One drop is all the link has, so a refusal that spent it would show.
+    provision(
+        &fixture,
+        &bearer,
+        &link_body(&id, json!({ "single_use": true })),
+        StatusCode::CREATED,
+    )
+    .await;
+
+    fixture.blobs.set_below_reserve(true);
+    let refused = create_drop(&fixture, &id, &bytes, StatusCode::INSUFFICIENT_STORAGE).await;
+    assert_eq!(refused["code"], "error.drop.storage_full");
+    assert!(refused["retry_after"].as_u64().is_some());
+
+    fixture.blobs.set_below_reserve(false);
+    create_drop(&fixture, &id, &bytes, StatusCode::CREATED).await;
+}
+
 /// A store that cannot answer under a guest's chunk is a `503` with a wait, not a `500`: the
 /// guest's browser can tell an outage it should wait out from a server that is broken.
 #[tokio::test]
@@ -750,6 +776,33 @@ async fn discarding_removes_a_drop_and_is_only_the_owners() {
     );
 }
 
+/// #1366: however long the owner takes, an applied collection leaves a waiting drop's bytes.
+#[tokio::test]
+async fn a_drop_nobody_reviewed_outlives_every_collection() {
+    use capsule_server::blob::{BlobStore as _, ContentAddress};
+    use capsule_server::gc::{CollectionContext, DEFAULT_GRACE_WINDOW, Mode, collect};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'w', 4096);
+    deposit(&fixture, &bearer, 1, &bytes).await;
+    let collection = CollectionContext::new(
+        fixture.references(),
+        fixture.blobs.clone(),
+        fixture.marks.clone(),
+        fixture.quotas.clone(),
+        fixture.clock.clone(),
+        DEFAULT_GRACE_WINDOW,
+    );
+    for _ in 0..3 {
+        let report = collect(&collection, Mode::Apply).await.expect("a pass");
+        assert!(report.marked.is_empty(), "{report:?}");
+        fixture.clock.advance(SignedDuration::from_hours(24 * 10));
+    }
+    let address = ContentAddress::parse(&checksum(&bytes)).expect("an address");
+    assert!(fixture.blobs.stat(&address).await.expect("stat").is_some());
+}
+
 #[tokio::test]
 async fn an_adoption_promotes_the_drop_and_empties_the_inbox_row() {
     // Invariant 32. The bytes are already committed, so this is a promotion in place rather
@@ -1080,7 +1133,6 @@ async fn an_adoption_onto_an_asset_holding_another_original_is_refused_and_keeps
 
 /// Every custody receipt the log holds for [`ADOPTED`].
 async fn adopted_receipts(fixture: &Fixture) -> Vec<CustodyReceipt> {
-    use capsule_server::attestation::ReceiptLog as _;
     fixture
         .receipts
         .for_asset(&AssetId::new(ADOPTED))
@@ -1257,7 +1309,6 @@ async fn a_retried_adoption_naming_another_asset_is_refused_and_indexes_nothing(
         "no second asset was reserved or indexed for the drop's blob"
     );
     {
-        use capsule_server::attestation::ReceiptLog as _;
         assert!(
             fixture
                 .receipts
@@ -2156,6 +2207,60 @@ async fn a_drop_deposit_whose_process_died_is_recovered_at_boot_and_never_finali
             capsule_server::upload::finalize::Recovery::default()
         );
     }
+}
+
+/// A deposit resumed after its commit flushes the blob it finds before the drop is filed.
+#[tokio::test]
+async fn a_recovered_deposit_whose_blob_cannot_be_flushed_files_nothing() {
+    use capsule_server::blob::BlobStore as _;
+    use capsule_server::store::UploadId;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'f', 4096);
+    let (id, upload_id) = open_drop(&fixture, &bearer, 63, &bytes).await;
+    record_without_depositing(&fixture, &upload_id, 0, &bytes).await;
+    fixture.uploads.claim_for_test(&upload_id).await;
+    let address = ContentAddress::parse(&checksum(&bytes)).expect("an address");
+    fixture
+        .blobs
+        .commit(&UploadId::new(&upload_id), &address)
+        .await
+        .expect("the stage commits");
+    fixture.blobs.fail_flush_of(address.as_str());
+
+    let (_, deposits) = recover_at_boot(&fixture).await;
+    assert_eq!(deposits.failed.len(), 1, "{deposits:?}");
+    let refused = probed(&fixture, &id, &upload_id).await;
+    assert_eq!(refused["status"], "failed_processing");
+    assert_eq!(refused["error_code"], "error.upload.storage_failed");
+    assert_eq!(link_totals(&fixture, &id).await, (0, 0));
+}
+
+/// A guest's bytes are hashed on the blocking pool too, on arrival and at the deposit (#1377).
+#[tokio::test]
+async fn a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, last) = (payload(b'b', 65_536), payload(b'c', 65_536));
+    let both: Vec<u8> = first.iter().chain(last.iter()).copied().collect();
+    let (id, upload_id) = open_drop(&fixture, &bearer, 63, &both).await;
+    let other = || async { drop(inbox(&fixture, &bearer).await) };
+
+    support::NoHashing::begin()
+        .await
+        .stalls(chunk_at(&fixture, &id, &upload_id, 0, &first), other())
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    record_without_depositing(&fixture, &upload_id, 65_536, &last).await;
+    fixture.uploads.claim_for_test(&upload_id).await;
+    let (_, deposits) = support::NoHashing::begin()
+        .await
+        .stalls(recover_at_boot(&fixture), other())
+        .await;
+    assert_eq!(deposits.completed.len(), 1, "{deposits:?}");
+    assert_one_drop(&fixture, &bearer, &both).await;
 }
 
 /// A deposit that filed its drop and then lost the status write is not failed: the drop landed.

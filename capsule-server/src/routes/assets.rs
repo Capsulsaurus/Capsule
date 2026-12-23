@@ -61,7 +61,8 @@ pub struct AssetPath {
 /// One custody receipt, decoded, beside the bytes that were signed.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
 pub struct AssetReceipt {
-    /// Strictly monotonic per server. The chain position this receipt cannot be moved from.
+    /// The receipt's position, signed into it: counted from 1 in the owner's chain, or over the
+    /// whole server in a `custody-receipt/v1` receipt.
     pub receipt_seq: u64,
     /// This server's canonical origin — what binds the receipt to one server.
     pub server_id: String,
@@ -184,8 +185,7 @@ pub async fn get_asset_receipts(
     }
 
     let receipts = attestation
-        .receipts()
-        .for_asset(&asset)
+        .receipts_for_asset(&asset)
         .await
         .map_err(|error| {
             tracing::error!(%error, asset_id = %asset, "the receipt log could not answer");

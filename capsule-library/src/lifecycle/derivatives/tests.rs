@@ -421,7 +421,7 @@ fn a_small_still_persists_the_original_sentinel_without_copying_it() {
 ///
 /// Reverting `prepare_still`'s match arm to a bare `?` must fail this test — that is what it
 /// is for. Before the review round the code did exactly that, and because the failure
-/// happened *before* `write_asset_files`, an encoder refusal lost the original from the
+/// happened *before* the asset's files were written, an encoder refusal lost the original from the
 /// backup outright.
 #[test]
 fn a_codec_refusal_costs_the_thumbnail_and_not_the_backup() {

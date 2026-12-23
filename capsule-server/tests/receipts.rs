@@ -687,7 +687,6 @@ async fn assert_custody_is_receipted(fixture: &Fixture, whole: &[u8], fault: Fau
         .expect("the index answers")
         .is_some_and(|row| row.blobs.iter().any(|blob| blob.address == address));
     let receipts = {
-        use capsule_server::attestation::ReceiptLog as _;
         fixture
             .receipts
             .for_asset(&asset)

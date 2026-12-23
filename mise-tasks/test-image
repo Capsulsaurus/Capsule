@@ -116,7 +116,7 @@ echo ":: refusals"
 code=0
 "$cli" run --rm "${hardened[@]}" "$image" >"$scratch/refusal" 2>&1 || code=$?
 [ "$code" = 2 ] || { cat "$scratch/refusal" >&2; fail "an unconfigured serve exited $code, not 2"; }
-for name in DATABASE_URL BLOB_ROOT JWT_ED25519_DER ATTESTATION_KEY_SEED ACCOUNT_SECRET_KEY; do
+for name in DATABASE_URL BLOB_ROOT JWT_ED25519_DER ATTESTATION_KEY_SEED ACCOUNT_SECRET_KEY QUOTA_HARD_LIMIT; do
     grep -q "$name" "$scratch/refusal" || fail "the refusal does not name $name"
 done
 
@@ -143,7 +143,7 @@ account_key="$(openssl rand -base64 32)"
     -p 127.0.0.1::3000 -v "$blobs_mount" \
     -e "DATABASE_URL=$database" -e BLOB_ROOT=/var/lib/capsule/blobs \
     -e "JWT_ED25519_DER=$key" -e "ATTESTATION_KEY_SEED=$seed" \
-    -e "ACCOUNT_SECRET_KEY=$account_key" "$image" >/dev/null
+    -e "ACCOUNT_SECRET_KEY=$account_key" -e QUOTA_HARD_LIMIT=100GiB "$image" >/dev/null
 port="$("$cli" port "$run-server" 3000/tcp | head -n1 | sed 's/.*://')"
 base="http://127.0.0.1:$port"
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base$1" || true; }

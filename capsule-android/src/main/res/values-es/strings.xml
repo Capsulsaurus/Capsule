@@ -2106,6 +2106,7 @@
     <string name="error_upload_size_exceeded">La subida envió más datos de los que declaró.</string>
     <string name="error_upload_source_changed">Este archivo cambió mientras se subía, así que se detuvo su subida.</string>
     <string name="error_upload_stale_revival">Este cambio se basa en una versión desactualizada del elemento.</string>
+    <string name="error_upload_storage_failed">El servidor tuvo un problema de almacenamiento. Inténtalo de nuevo.</string>
     <string name="error_upload_storage_full">El servidor no tiene espacio de almacenamiento. La subida se reanudará cuando se libere espacio.</string>
     <string name="error_upload_storage_inconsistent">El servidor tuvo un problema de almacenamiento. Inténtalo de nuevo.</string>
     <string name="error_upload_timestamp_out_of_range">El reloj de tu dispositivo parece estar mal. Comprueba su fecha y hora.</string>

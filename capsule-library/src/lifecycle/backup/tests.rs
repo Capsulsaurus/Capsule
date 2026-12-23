@@ -669,12 +669,8 @@ fn an_mls_authority_album_exports_without_an_authority_entry() {
     let archive = src.path().join("backup.tar");
     ws.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
         .unwrap();
-    let artifact = BackupArtifact::open(
-        &fs::read(&archive).unwrap(),
-        b"pw",
-        &ws.exporter_verifying_key(),
-    )
-    .unwrap();
+    let bytes = fs::read(&archive).unwrap();
+    let artifact = BackupArtifact::open(&bytes, b"pw", &ws.exporter_verifying_key()).unwrap();
     assert!(artifact.authority_ledgers().is_empty());
     assert!(artifact.amk_rows().iter().any(|row| row.0 == album));
 }
@@ -830,20 +826,26 @@ fn paired(lib_a: &Path, lib_b: &Path, src: &Path, count: u8) -> (Workspace, Work
     (a, b, album)
 }
 
-/// What a restore of `a`'s whole library returns: the assets a peer ingest would hand over.
-fn restored_from(a: &Workspace, src: &Path) -> BTreeMap<Uuid, backup::RestoredAsset> {
+/// An artifact held in memory.
+type Held = BackupArtifact<std::io::Cursor<Vec<u8>>>;
+
+/// What a restore of `a`'s whole library returns, the assets a peer ingest would hand over, and
+/// the artifact their originals are read from.
+fn restored_from(a: &Workspace, src: &Path) -> (BTreeMap<Uuid, backup::RestoredAsset>, Held) {
     let archive = src.join("peer.tar");
     a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
         .unwrap();
-    let bytes = fs::read(&archive).unwrap();
-    BackupArtifact::open(&bytes, b"pw", &a.exporter_verifying_key())
-        .unwrap()
+    let bytes = std::io::Cursor::new(fs::read(&archive).unwrap());
+    let mut artifact =
+        BackupArtifact::open_from(bytes, b"pw", &a.exporter_verifying_key()).unwrap();
+    let assets = artifact
         .restore(RestoreMode::Commit, &BTreeMap::new())
         .unwrap()
         .applied
         .into_iter()
         .map(|asset| (asset.asset_id, asset))
-        .collect()
+        .collect();
+    (assets, artifact)
 }
 
 /// The peer export is every managed asset, each with the album key it is sealed under.
@@ -881,8 +883,8 @@ fn a_new_peer_asset_is_written_and_survives_a_reopen() {
     let new = a.import_asset(album, &photo).unwrap();
     assert!(b.asset(&new).is_none());
 
-    let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&new], &a.directory)
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    b.apply_peer_restored(&restored[&new], &mut artifact, &a.directory)
         .unwrap();
 
     assert_eq!(b.local_heads().get(&new), a.local_heads().get(&new));
@@ -911,8 +913,8 @@ fn a_forward_peer_update_keeps_the_held_media_path() {
     a.tag_add(&held, "keeper").unwrap();
     assert_ne!(b.local_heads().get(&held), a.local_heads().get(&held));
 
-    let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&held], &a.directory)
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    b.apply_peer_restored(&restored[&held], &mut artifact, &a.directory)
         .unwrap();
 
     assert_eq!(b.local_heads().get(&held), a.local_heads().get(&held));
@@ -935,11 +937,11 @@ fn a_peer_asset_of_an_album_not_held_is_refused_unwritten() {
     );
     let mut a = fast_workspace(lib_a.path());
     let id = import_originals(&mut a, src.path(), 1, 64)[0];
-    let restored = restored_from(&a, src.path());
+    let (restored, mut artifact) = restored_from(&a, src.path());
     let mut c = fast_workspace(lib_c.path());
 
     let refused = c
-        .apply_peer_restored(&restored[&id], &a.directory)
+        .apply_peer_restored(&restored[&id], &mut artifact, &a.directory)
         .unwrap_err();
     assert!(
         matches!(refused, LifecycleError::NotFound(_)),
@@ -962,8 +964,8 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
     let (mut a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
     let held = *b.assets.keys().next().unwrap();
     a.set_caption(&held, "the harbour").unwrap();
-    let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&held], &a.directory)
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    b.apply_peer_restored(&restored[&held], &mut artifact, &a.directory)
         .unwrap();
     assert_eq!(
         b.assets[&held].sidecar.caption.get().map(String::as_str),
@@ -974,8 +976,8 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
     assert_ne!(content_type, "application/octet-stream");
 
     a.tag_add(&held, "keeper").unwrap();
-    let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&held], &a.directory)
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    b.apply_peer_restored(&restored[&held], &mut artifact, &a.directory)
         .unwrap();
 
     let sidecar = &b.assets[&held].sidecar;
@@ -1007,11 +1009,14 @@ fn a_peer_update_whose_metadata_blob_does_not_bind_is_refused_unwritten() {
     let head_before = b.local_heads().get(&held).copied();
     let blob_before = b.assets[&held].metadata_blob.clone();
     a.tag_add(&held, "keeper").unwrap();
-    let mut restored = restored_from(&a, src.path()).remove(&held).unwrap();
+    let (mut carried, mut artifact) = restored_from(&a, src.path());
+    let mut restored = carried.remove(&held).unwrap();
     let last = restored.metadata_blob.len() - 1;
     restored.metadata_blob[last] ^= 0x01;
 
-    let refused = b.apply_peer_restored(&restored, &a.directory).unwrap_err();
+    let refused = b
+        .apply_peer_restored(&restored, &mut artifact, &a.directory)
+        .unwrap_err();
     assert!(
         matches!(refused, LifecycleError::RestoredMetadata(_)),
         "{refused:?}"
@@ -1113,9 +1118,9 @@ fn a_peer_asset_edited_before_upload_arrives_with_its_creates_blob() {
     a.tag_add(&new, "keeper").unwrap();
     let expected = a.upload_bundle(&new).unwrap().metadata_blob;
 
-    let restored = restored_from(&a, src.path());
+    let (restored, mut artifact) = restored_from(&a, src.path());
     assert_eq!(restored[&new].create_metadata_blob, expected);
-    b.apply_peer_restored(&restored[&new], &a.directory)
+    b.apply_peer_restored(&restored[&new], &mut artifact, &a.directory)
         .unwrap();
 
     assert_eq!(b.upload_bundle(&new).unwrap().metadata_blob, expected);
@@ -1216,9 +1221,9 @@ fn a_forward_peer_update_without_a_create_blob_keeps_the_held_one() {
 
     a.tag_add(&held, "keeper").unwrap();
     fs::remove_file(a.create_metadata_blob_path(&held).unwrap()).unwrap();
-    let restored = restored_from(&a, src.path());
+    let (restored, mut artifact) = restored_from(&a, src.path());
     assert!(restored[&held].create_metadata_blob.is_empty());
-    b.apply_peer_restored(&restored[&held], &a.directory)
+    b.apply_peer_restored(&restored[&held], &mut artifact, &a.directory)
         .unwrap();
 
     assert_eq!(b.assets[&held].metadata_blob, a.assets[&held].metadata_blob);
@@ -1378,7 +1383,8 @@ fn a_peers_asset_its_own_provenance_refuses_is_not_written() {
     let photo = src.path().join("late.jpg");
     fs::write(&photo, b"\xFF\xD8\xFF after the backup").unwrap();
     let asset = a.import_asset(album, &photo).unwrap();
-    let mut restored = restored_from(&a, src.path()).remove(&asset).unwrap();
+    let (mut carried, mut artifact) = restored_from(&a, src.path());
+    let mut restored = carried.remove(&asset).unwrap();
     let unpublished = HybridSigningKey::from_seed64(&[0x66; 64]);
     let core = restored.provenance[0].manifest.core.clone();
     let sound = restored.clone();
@@ -1387,13 +1393,16 @@ fn a_peers_asset_its_own_provenance_refuses_is_not_written() {
         core.sign(&unpublished, &unpublished).unwrap(),
         None,
     )];
-    let refused = b.apply_peer_restored(&restored, &a.directory).unwrap_err();
+    let refused = b
+        .apply_peer_restored(&restored, &mut artifact, &a.directory)
+        .unwrap_err();
     assert!(
         matches!(refused, LifecycleError::RestoredChain { .. }),
         "{refused:?}"
     );
     assert!(b.asset(&asset).is_none());
-    b.apply_peer_restored(&sound, &a.directory).unwrap();
+    b.apply_peer_restored(&sound, &mut artifact, &a.directory)
+        .unwrap();
     assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
 }
 
@@ -1405,7 +1414,7 @@ fn edited_restored(lib: &Path, src: &Path) -> (Workspace, backup::RestoredAsset)
     fs::write(&photo, b"\xFF\xD8\xFF edited once").unwrap();
     let asset = a.import_asset(album, &photo).unwrap();
     a.tag_add(&asset, "dusk").unwrap();
-    let restored = restored_from(&a, src).remove(&asset).unwrap();
+    let restored = restored_from(&a, src).0.remove(&asset).unwrap();
     assert_eq!(restored.provenance.len(), 2);
     a.restored_stands(&restored, &a.directory).unwrap();
     (a, restored)
@@ -1530,4 +1539,136 @@ fn an_earlier_epochs_missing_key_does_not_refuse_the_asset() {
     hold_only(&mut a, album, &[]);
     let refused = a.restored_stands(&rotated, &a.directory).unwrap_err();
     assert!(refused.to_string().contains("AmkNotYetLocal"), "{refused}");
+}
+
+/// `a` holding one `len`-byte original, its backup, and an empty workspace of the same account
+/// that the backup restores into.
+fn one_large_backup(
+    lib_a: &Path,
+    lib_b: &Path,
+    src: &Path,
+    len: usize,
+) -> (Workspace, Workspace, Uuid, std::path::PathBuf) {
+    let mut a = fast_workspace(lib_a);
+    let album = a.create_album("Trip").unwrap();
+    let clip = src.join("clip.mp4");
+    fs::write(&clip, vec![0x5A; len]).unwrap();
+    let asset = a.import_asset(album, &clip).unwrap();
+    let archive = src.join("large.tar");
+    a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    let mut b = Workspace::create_from_master(
+        lib_b,
+        b"device b",
+        FAST_PARAMS,
+        MasterKey::from_bytes(*a.account.master.as_bytes()),
+        a.user_id(),
+        &a.sealed_identity(),
+    )
+    .unwrap();
+    b.extend_account_directory(&a.directory).unwrap();
+    (a, b, asset, archive)
+}
+
+/// Every file under `dir`, at any depth.
+fn files_under(dir: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .map(|entry| entry.unwrap().path())
+        .flat_map(|path| {
+            if path.is_dir() {
+                files_under(&path)
+            } else {
+                vec![path]
+            }
+        })
+        .collect()
+}
+
+/// C4: a restore's memory is a few STREAM chunks, whatever the original's size.
+#[test]
+fn import_backup_holds_a_chunk_not_the_original() {
+    const LEN: usize = 12 << 20;
+    const CEILING: usize = 4 << 20;
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let (a, mut b, asset, archive) =
+        one_large_backup(dirs[0].path(), dirs[1].path(), dirs[2].path(), LEN);
+    let exporter = a.exporter_verifying_key();
+    let (import, peak) =
+        crate::test_heap::peak_during(|| b.import_backup(&archive, b"pw", &exporter));
+    assert_eq!(import.unwrap().added, 1);
+    assert!(peak < CEILING, "the restore held {peak} bytes");
+    let restored = b.original_path(&asset).unwrap();
+    assert_eq!(fs::metadata(&restored).unwrap().len(), LEN as u64);
+    assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+}
+
+/// C4: an archive altered after it verified stops the import, and leaves no plaintext, chain or
+/// row of the asset it was altered in.
+#[test]
+fn an_archive_altered_between_the_passes_writes_nothing() {
+    use std::io::{Seek as _, SeekFrom, Write as _};
+
+    let dirs = [(); 3].map(|()| TempDir::new().unwrap());
+    let (a, mut b, asset, archive) =
+        one_large_backup(dirs[0].path(), dirs[1].path(), dirs[2].path(), 4 << 20);
+    let exporter = a.exporter_verifying_key();
+    let mut artifact =
+        BackupArtifact::open_from(fs::File::open(&archive).unwrap(), b"pw", &exporter).unwrap();
+    // The original is nearly all of the archive, so its middle is inside it.
+    let mut file = fs::File::options().write(true).open(&archive).unwrap();
+    file.seek(SeekFrom::Start(2 << 20)).unwrap();
+    file.write_all(b"altered").unwrap();
+
+    let refused = b.import_verified(&mut artifact).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            LifecycleError::Backup(backup::BackupError::Changed(_))
+        ),
+        "{refused:?}"
+    );
+    assert!(b.asset(&asset).is_none());
+    assert_eq!(
+        files_under(&dirs[1].path().join("media")),
+        Vec::<std::path::PathBuf>::new()
+    );
+}
+
+/// A restore decides whether to rewrite an original from the bytes on disk: the right ones are
+/// left alone, their mtime intact, and a damaged copy of the same length is replaced.
+#[test]
+fn a_restore_replaces_a_damaged_original_and_leaves_a_sound_one() {
+    use std::time::{Duration, SystemTime};
+
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (a, mut b, _) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
+    let (restored, mut artifact) = restored_from(&a, src.path());
+    let id = *restored.keys().next().unwrap();
+    let media = b.media_path(b.asset(&id).unwrap());
+    let sound = fs::read(&media).unwrap();
+
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&media)
+        .unwrap()
+        .set_modified(long_ago)
+        .unwrap();
+    b.apply_peer_restored(&restored[&id], &mut artifact, &a.directory)
+        .unwrap();
+    assert_eq!(fs::metadata(&media).unwrap().modified().unwrap(), long_ago);
+
+    let mut damaged = sound.clone();
+    damaged[3] ^= 1;
+    fs::write(&media, &damaged).unwrap();
+    b.apply_peer_restored(&restored[&id], &mut artifact, &a.directory)
+        .unwrap();
+    assert_eq!(fs::read(&media).unwrap(), sound);
 }

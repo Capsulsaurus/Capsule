@@ -316,6 +316,252 @@ mod postgres_conformance {
         assert_eq!(applied, expected);
     }
 
+    /// Roll `name` and every later ordinal back.
+    async fn roll_back_to_before(
+        connection: &sea_orm::DatabaseConnection,
+        name: &str,
+    ) -> Result<(), sea_orm::DbErr> {
+        let at = EXPECTED_MIGRATIONS
+            .iter()
+            .position(|migration| migration.name == name)
+            .expect("an expected migration");
+        let steps = u32::try_from(EXPECTED_MIGRATIONS.len() - at).expect("the count fits a u32");
+        server_migration::Migrator::down(connection, Some(steps)).await
+    }
+
+    /// `000038` keeps every receipt of the server-wide chain, byte for byte, and gives it its
+    /// owner (#1242). It rolls back until a receipt exists that the old table cannot hold.
+    #[tokio::test]
+    async fn the_receipt_chain_migration_keeps_every_old_receipt() {
+        use capsule_core::crypto::keys::HybridSigningKey;
+
+        use crate::attestation::{
+            LocalAttestationKey, PostgresReceipts, ReceiptLog as _, ReceiptPlace,
+            ReceiptSigner as _, sign_receipt,
+        };
+        use crate::index::postgres::PostgresAssetIndex;
+        use crate::index::{AssetIndex as _, conformance};
+
+        const NAME: &str = "m20260902_000038_receipt_chains";
+        let Some(database) = testing::start("the receipt chain migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        let row = conformance::pending("chains", 1);
+        let (asset, owner) = (row.asset_id.clone(), row.owner_id.clone());
+        PostgresAssetIndex::new(connection.clone())
+            .reserve(row)
+            .await
+            .expect("an asset to receipt");
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect("an unused table rolls back");
+
+        let key = LocalAttestationKey::new("capsule.test", HybridSigningKey::from_seed64(&[3; 64]));
+        let old = |name: &str, seq| {
+            let mut draft = crate::attestation::conformance::draft("chains", name, "x", b"one");
+            draft.asset_id = asset.clone();
+            let mut receipt = sign_receipt(draft, &key, seq, None);
+            receipt.core.version = "custody-receipt/v1".to_owned();
+            receipt.core.owner_id = None;
+            receipt.server_sig = key.sign(&receipt.core.signing_bytes());
+            receipt
+        };
+        let receipts = [old("1", 41), old("2", 97)];
+        for receipt in &receipts {
+            connection
+                .execute_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Postgres,
+                    "INSERT INTO custody_receipts (receipt_seq, upload_id, asset_id, receipt) \
+                     VALUES ($1, $2, $3, $4)",
+                    [
+                        sea_orm::Value::from(i64::try_from(receipt.core.receipt_seq).unwrap()),
+                        sea_orm::Value::from(receipt.core.upload_id.clone()),
+                        sea_orm::Value::from(receipt.core.asset_id.clone()),
+                        sea_orm::Value::from(receipt.to_canonical_cbor()),
+                    ],
+                ))
+                .await
+                .expect("a receipt of the old chain");
+        }
+
+        for _ in 0..2 {
+            server_migration::Migrator::up(connection, None)
+                .await
+                .expect("the migration applies over receipts");
+            let filed = PostgresReceipts::new(connection.clone())
+                .page(&owner, None, 10)
+                .await
+                .expect("the receipts read back under their owner");
+            let kept: Vec<_> = filed
+                .into_iter()
+                .map(|filed| (filed.version, filed.seq, filed.place))
+                .collect();
+            assert_eq!(
+                kept,
+                receipts.clone().map(|receipt| (
+                    1,
+                    receipt.core.receipt_seq,
+                    ReceiptPlace::Held(Box::new(receipt))
+                ))
+            );
+            roll_back_to_before(connection, NAME)
+                .await
+                .expect("version 1 receipts fit the old table");
+        }
+
+        server_migration::Migrator::up(connection, None)
+            .await
+            .expect("the migration applies again");
+        let draft = crate::attestation::conformance::draft("chains", "3", "x", b"three");
+        PostgresReceipts::new(connection.clone())
+            .issue(draft, &key)
+            .await
+            .expect("a receipt of the owner's own chain");
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect_err("the old table cannot hold it, so the rollback refuses");
+    }
+
+    /// `000042` turns every hex address into its 32 bytes and back without losing one, and changes
+    /// nothing at all when a value is no address (#1600). Which columns those are is read from the
+    /// checks it leaves behind, so the test covers each of them.
+    #[tokio::test]
+    async fn addresses_become_bytes_and_go_back_without_loss() {
+        const NAME: &str = "m20260902_000042_binary_addresses";
+        let Some(database) = testing::start("the binary address migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        let run = |sql: String| async move { connection.execute_unprepared(&sql).await };
+        let read = |sql: String| async move {
+            let rows = connection
+                .query_all_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    sql,
+                ))
+                .await
+                .expect("a query");
+            rows.iter()
+                .map(|row| {
+                    let first: String = row.try_get_by_index(0).expect("a first column");
+                    let second: String = row.try_get_by_index(1).expect("a second column");
+                    (first, second)
+                })
+                .collect::<Vec<_>>()
+        };
+        let checked = read(
+            "SELECT c.conrelid::regclass::text, a.attname::text FROM pg_constraint c \
+             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1] \
+             WHERE c.conname LIKE '%_is_32_bytes' ORDER BY 1, 2"
+                .to_owned(),
+        )
+        .await;
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect("empty tables roll back");
+        let mut columns = Vec::new();
+        for (table, column) in checked {
+            let kind = read(format!(
+                "SELECT data_type::text, column_name::text FROM information_schema.columns \
+                 WHERE table_name = '{table}' AND column_name = '{column}'"
+            ))
+            .await;
+            if kind[0].0 == "text" {
+                columns.push((table, column));
+            }
+        }
+        assert_eq!(columns.len(), 17, "{columns:?}");
+
+        // One row in each table: its addresses distinct, and whatever else it must hold filled
+        // with anything that fits. Foreign keys are off, since the rows refer to nothing.
+        let hex = |n: usize| format!("{:02x}{}", n + 0x9a, "0f".repeat(31));
+        let mut tables: Vec<&String> = columns.iter().map(|(table, _)| table).collect();
+        tables.dedup();
+        for table in tables {
+            let required = read(format!(
+                "SELECT column_name::text, data_type::text FROM information_schema.columns \
+                 WHERE table_name = '{table}' AND is_nullable = 'NO' AND column_default IS NULL \
+                   AND is_identity = 'NO'"
+            ))
+            .await;
+            let mut row: std::collections::BTreeMap<String, String> = required
+                .into_iter()
+                .map(|(column, kind)| {
+                    let value = match (column.as_str(), kind.as_str()) {
+                        ("status", _) => "'pending'",
+                        (_, "text" | "character varying") => "'x'",
+                        (_, "boolean") => "true",
+                        (_, "bytea") => "decode(repeat('00', 32), 'hex')",
+                        _ => "1",
+                    };
+                    (column, value.to_owned())
+                })
+                .collect();
+            for (n, (owner, column)) in columns.iter().enumerate() {
+                if owner == table {
+                    row.insert(column.clone(), format!("'{}'", hex(n)));
+                }
+            }
+            let (names, values): (Vec<_>, Vec<_>) = row.into_iter().unzip();
+            run(format!(
+                "BEGIN; SET LOCAL session_replication_role = replica; \
+                 INSERT INTO {table} ({}) VALUES ({}); COMMIT",
+                names.join(", "),
+                values.join(", ")
+            ))
+            .await
+            .unwrap_or_else(|error| panic!("a row in {table}: {error}"));
+        }
+
+        for _ in 0..2 {
+            server_migration::Migrator::up(connection, None)
+                .await
+                .expect("the addresses convert");
+            for (n, (table, column)) in columns.iter().enumerate() {
+                assert_eq!(
+                    read(format!(
+                        "SELECT encode({column}, 'hex'), octet_length({column})::text FROM {table}"
+                    ))
+                    .await,
+                    [(hex(n), "32".to_owned())],
+                    "{table}.{column}"
+                );
+                run(format!("UPDATE {table} SET {column} = '\\x00'::bytea"))
+                    .await
+                    .expect_err("an address of another length is refused");
+            }
+            roll_back_to_before(connection, NAME)
+                .await
+                .expect("the addresses convert back");
+            for (n, (table, column)) in columns.iter().enumerate() {
+                assert_eq!(
+                    read(format!("SELECT {column}, 'kept' FROM {table}")).await,
+                    [(hex(n), "kept".to_owned())],
+                    "{table}.{column}"
+                );
+            }
+        }
+
+        let (table, column) = columns.last().expect("a column");
+        run(format!("UPDATE {table} SET {column} = upper({column})"))
+            .await
+            .expect("text takes anything");
+        let refusal = server_migration::Migrator::up(connection, None)
+            .await
+            .expect_err("a value that is no address stops the migration");
+        assert!(
+            refusal.to_string().contains(&format!("{table}.{column}")),
+            "{refusal}"
+        );
+        let (table, column) = &columns[0];
+        assert_eq!(
+            read(format!("SELECT {column}, 'kept' FROM {table}")).await,
+            [(hex(0), "kept".to_owned())],
+            "and nothing was converted"
+        );
+    }
+
     /// The versions `ledger` records, oldest first.
     async fn ledger_versions(
         connection: &sea_orm::DatabaseConnection,
@@ -388,6 +634,37 @@ mod postgres_conformance {
         assert_schema_current(connection)
             .await
             .expect("the schema is current again");
+    }
+
+    /// Two runs started together apply each migration once: the second waits for the first and
+    /// finds nothing left to do (operations.md, M4). Without the lock both plan from an empty
+    /// ledger and one fails on the other's tables.
+    #[tokio::test]
+    async fn concurrent_migration_runs_are_serialized() {
+        let Some(database) = testing::start("the concurrent migration runs").await else {
+            return;
+        };
+        database.roll_back().await;
+        let other = crate::postgres::connect(database.url())
+            .await
+            .expect("a second connection pool");
+
+        let (one, two) = tokio::join!(
+            server_migration::Migrator::up(database.connection(), None),
+            server_migration::Migrator::up(&other, None),
+        );
+        one.expect("the first run finishes");
+        two.expect("the second run finishes");
+        assert_schema_current(database.connection())
+            .await
+            .expect("the schema is current");
+
+        let (down, up) = tokio::join!(
+            server_migration::Migrator::down(database.connection(), None),
+            server_migration::Migrator::up(&other, None),
+        );
+        down.expect("the rollback finishes");
+        up.expect("the run beside it finishes");
     }
 
     /// Whether `share_serves` carries an index named `idx_share_serves_address` whose only

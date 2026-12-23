@@ -101,6 +101,16 @@ impl QuotaStore for DriftedQuota {
         self.inner.unsuspend(user)
     }
 
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> StoreFuture<'a, ()> {
+        self.inner.set_limits(user, own, defaults, at)
+    }
+
     fn pulled_drift(&self) -> StoreFuture<'_, Vec<PulledDrift>> {
         let drift = self.drift.clone();
         Box::pin(async move { Ok(drift) })

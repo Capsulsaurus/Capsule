@@ -58,6 +58,11 @@ const POLL: Duration = Duration::from_millis(10);
 /// runner's environment is not the test's to trust (`capsule-server/tests/binary.rs`).
 const SERVER_SETTINGS: &[&str] = &[
     "BLOB_ROOT",
+    "BLOB_RESERVE",
+    "QUOTA_HARD_LIMIT",
+    "QUOTA_SOFT_LIMIT",
+    "QUOTA_GRACE_DAYS",
+    "CLOCK_ACKNOWLEDGE_RECORDED",
     "UPLOAD_DIR",
     "DATABASE_URL",
     "JWT_ED25519_DER",

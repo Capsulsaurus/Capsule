@@ -1,8 +1,11 @@
+use capsule_core::crypto::encryption::decrypt_asset_vec;
+use capsule_core::crypto::hash;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
 use super::super::fast_workspace;
 use super::*;
+use crate::lifecycle::import::{WriteFault, with_write_fault};
 
 /// The full guest-drop path through the `Workspace` — issue an upload link, seal a
 /// drop to its Drop Key (the WASM/browser half), stage it, and adopt it into an album.
@@ -360,4 +363,109 @@ fn a_drop_key_opens_only_as_its_own_links() {
             .escrowed_drop_seed = sealed;
         assert!(ws.drop_keypair(&link.link_id).is_err());
     }
+}
+
+/// Every file under `dir`, at any depth, whose bytes contain `needle`.
+fn holding(dir: &Path, needle: &[u8]) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(holding(&path, needle));
+        } else if fs::read(&path)
+            .unwrap()
+            .windows(needle.len())
+            .any(|window| window == needle)
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// The files in the library's staging directory.
+fn staged(ws: &Workspace) -> usize {
+    fs::read_dir(ws.root().join(".library").join("staging")).map_or(0, Iterator::count)
+}
+
+/// A2: adoption's memory is a few STREAM chunks, whatever the drop's size, and receiving a drop
+/// that is read rather than held is as bounded.
+#[test]
+fn adoption_holds_a_chunk_not_the_drop() {
+    use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop};
+
+    const LEN: usize = 12 << 20;
+    const CEILING: usize = 4 << 20;
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Guests").unwrap();
+    let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
+    let mut sealed = seal_drop(&vec![0x5A; LEN], &link.drop_pubkey, "video/mp4").unwrap();
+    sealed.descriptor.suggested_filename = Some("clip.mp4".into());
+
+    let (adopted, peak) = crate::test_heap::peak_during(|| {
+        let drop_id = ws
+            .receive_drop_from(
+                link.link_id,
+                sealed.descriptor,
+                &mut sealed.ciphertext.as_slice(),
+            )
+            .unwrap();
+        DropAdopter::adopt(&mut ws, drop_id, album).unwrap()
+    });
+    assert!(peak < CEILING, "the adoption held {peak} bytes");
+    let id = adopted.asset_id();
+    assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+    assert_eq!(
+        fs::metadata(ws.original_path(&id).unwrap()).unwrap().len(),
+        LEN as u64
+    );
+    assert_eq!(
+        staged(&ws),
+        0,
+        "the staged ciphertext went with the inbox row"
+    );
+}
+
+/// An adoption that fails, in the pass or after the original was renamed into place, leaves no
+/// plaintext in the library, and the drop is still there to adopt.
+#[test]
+fn a_failed_adoption_leaves_no_plaintext() {
+    use capsule_core::drop::{DropAdopter, UploadLinkIssuer, seal_drop};
+
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Guests").unwrap();
+    let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
+    // Two chunks, the second damaged on disk: the first decrypts and is staged before it fails.
+    let needle = b"what only the owner may read";
+    let mut plaintext = needle.to_vec();
+    plaintext.resize(100_000, 0x5A);
+    let sealed = seal_drop(&plaintext, &link.drop_pubkey, "video/mp4").unwrap();
+
+    let damaged = ws.receive_drop(link.link_id, sealed.clone()).unwrap();
+    let path = ws.inbox[&damaged].ciphertext.0.clone();
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::write(&path, bytes).unwrap();
+    assert!(matches!(
+        DropAdopter::adopt(&mut ws, damaged, album),
+        Err(DropError::Crypto(
+            "staged drop ciphertext failed to decrypt"
+        ))
+    ));
+    assert_eq!(holding(lib.path(), needle), Vec::<PathBuf>::new());
+    DropAdopter::discard(&mut ws, damaged).unwrap();
+    assert!(!path.exists());
+
+    let drop_id = ws.receive_drop(link.link_id, sealed).unwrap();
+    let failed = with_write_fault(WriteFault::ChainRename, 0, || {
+        DropAdopter::adopt(&mut ws, drop_id, album)
+    });
+    assert!(matches!(failed, Err(DropError::Register(_))));
+    assert_eq!(holding(lib.path(), needle), Vec::<PathBuf>::new());
+    assert!(ws.asset_ids().is_empty());
+
+    let adopted = DropAdopter::adopt(&mut ws, drop_id, album).unwrap();
+    assert_eq!(ws.read_plaintext(&adopted.asset_id()).unwrap(), plaintext);
 }

@@ -47,6 +47,14 @@ mod postgres_conformance {
                 detail: error.to_string(),
             };
             let transaction = self.connection.begin().await.map_err(failed)?;
+            // The raw rows go into an older schema, where a statement prepared on this one no
+            // longer answers with the types it was prepared for: worded apart, it is prepared anew.
+            let raw = self.raw.load(Ordering::SeqCst);
+            let sql = if raw {
+                format!("{sql} -- raw")
+            } else {
+                sql.to_owned()
+            };
             let rows = transaction
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
@@ -55,7 +63,7 @@ mod postgres_conformance {
                 ))
                 .await
                 .map_err(failed)?;
-            let transaction = if self.raw.load(Ordering::SeqCst) {
+            let transaction = if raw {
                 transaction
             } else {
                 maintain(transaction, rows).await?
@@ -125,13 +133,14 @@ mod postgres_conformance {
                 .await?;
                 let size = i64::try_from(size).expect("a test size fits a BIGINT");
                 let mut blob = job();
-                blob.extend([Value::from(address.as_str().to_owned()), Value::from(size)]);
-                let claimed = [(
-                    peer.to_owned(),
-                    album.to_owned(),
-                    address.as_str().to_owned(),
-                    size,
-                )];
+                // Before the materialised total, a rolled-back schema, an address was hex text.
+                let bound = if self.raw.load(Ordering::SeqCst) {
+                    Value::from(address.as_str().to_owned())
+                } else {
+                    Value::from(address)
+                };
+                blob.extend([bound, Value::from(size)]);
+                let claimed = [(peer.to_owned(), album.to_owned(), address.clone(), size)];
                 self.write(
                     "INSERT INTO federation_pulled_metadata_blobs (peer_id, album_id, address, \
                      size) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING address",
@@ -197,7 +206,7 @@ mod postgres_conformance {
                 |transaction, rows| async move {
                     let mut released = Vec::with_capacity(rows.len());
                     for row in &rows {
-                        let address: String =
+                        let address: crate::blob::ContentAddress =
                             row.try_get("", "address").expect("a deleted address");
                         let size: i64 = row.try_get("", "size").expect("a deleted size");
                         released.push((
@@ -453,7 +462,7 @@ mod postgres_conformance {
             for (sql, values) in [
                 (
                     "UPDATE quota_attributions SET user_id = 'mat-rekey-thief' WHERE address = $1",
-                    vec![Value::from(blob.as_str().to_owned())],
+                    vec![Value::from(&blob)],
                 ),
                 (
                     "UPDATE federation_subscriptions SET subscriber_id = 'mat-rekey-thief' \
@@ -462,7 +471,7 @@ mod postgres_conformance {
                 ),
                 (
                     "UPDATE federation_pulled_metadata_blobs SET size = 1 WHERE address = $1",
-                    vec![Value::from(blob.as_str().to_owned())],
+                    vec![Value::from(&blob)],
                 ),
             ] {
                 assert!(h.run(sql, values).await.is_err(), "refused: {sql}");
@@ -564,14 +573,18 @@ mod postgres_conformance {
             let blobs = Arc::new(InMemoryBlobStore::new());
             let clock = Arc::new(ManualClock::default());
             let scrubber = ScrubContext::new(
-                index.clone(),
+                crate::gc::References::new(
+                    index.clone(),
+                    Arc::new(InMemoryUploadSessions::new(
+                        clock.clone(),
+                        jiff::SignedDuration::from_hours(24),
+                    )),
+                    Arc::new(crate::drop::InMemoryDrops::new()),
+                    Arc::new(InMemoryShares::new()),
+                ),
                 blobs.clone(),
-                Arc::new(InMemoryUploadSessions::new(
-                    clock.clone(),
-                    jiff::SignedDuration::from_hours(24),
-                )),
-                Arc::new(InMemoryShares::new()),
                 clock.clone(),
+                Arc::new(crate::scrub::position::InMemoryScrubPositions::default()),
             )
             .with_quotas(quotas.clone());
             let report = scrub(&scrubber, Depth::Structural)

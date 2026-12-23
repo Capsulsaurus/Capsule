@@ -259,6 +259,7 @@ fn signed_receipt() -> (HybridVerifyingKey, Vec<u8>) {
     let key = HybridSigningKey::from_seed64(&[9u8; 64]);
     let core = CustodyReceiptCore {
         version: "custody-receipt/v1".into(),
+        owner_id: None,
         crypto_suite_id: 1,
         protocol_version: "2026-07-10".into(),
         server_id: "capsule.example".into(),
@@ -1136,6 +1137,7 @@ async fn resolved_custody_answers_only_what_it_resolved() {
 fn receipt_for(key: &HybridSigningKey, asset: Uuid, expected: &ReceiptExpectations) -> Vec<u8> {
     let core = CustodyReceiptCore {
         version: "custody-receipt/v1".into(),
+        owner_id: None,
         crypto_suite_id: 1,
         protocol_version: "2026-07-10".into(),
         server_id: "capsule.example".into(),

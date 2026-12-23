@@ -128,6 +128,7 @@ fn a_suspension_outranks_the_thresholds() {
         used,
         over_since,
         suspended_since: Some(day(1)),
+        own_limits: None,
     };
     for usage in [
         suspended(0, None),
@@ -152,6 +153,7 @@ fn an_account_that_is_not_suspended_is_classified_by_its_usage() {
         used,
         over_since,
         suspended_since: None,
+        own_limits: None,
     };
     assert_eq!(classify(usage(0, None), day(0), limits()), QuotaState::Ok);
     assert_eq!(
@@ -180,4 +182,28 @@ fn an_unlimited_deployment_never_leaves_ok() {
         u64::MAX / 2,
         limits
     ));
+}
+
+#[test]
+fn an_accounts_own_limits_outrank_the_deployments() {
+    let own = |own_limits| StoredUsage {
+        used: 150,
+        own_limits,
+        ..StoredUsage::default()
+    };
+    let grace = SignedDuration::from_hours(1);
+    assert_eq!(
+        classify(own(None), day(0), limits()),
+        QuotaState::SoftWarning
+    );
+    assert_eq!(
+        classify(own(Some(QuotaLimits::new(10, 20, grace))), day(0), limits()),
+        QuotaState::HardExceeded,
+        "a smaller limit than the deployment's"
+    );
+    assert_eq!(
+        classify(own(Some(QuotaLimits::unlimited())), day(0), limits()),
+        QuotaState::Ok,
+        "and a larger one"
+    );
 }

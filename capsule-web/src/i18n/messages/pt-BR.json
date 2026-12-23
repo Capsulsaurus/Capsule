@@ -2123,6 +2123,7 @@
   "error.upload.size_exceeded": "O envio enviou mais dados do que declarou.",
   "error.upload.source_changed": "Este arquivo mudou enquanto era enviado, então o envio foi interrompido.",
   "error.upload.stale_revival": "Esta alteração se baseia em uma versão desatualizada do item.",
+  "error.upload.storage_failed": "O servidor teve um problema de armazenamento. Tente novamente.",
   "error.upload.storage_full": "O servidor está sem espaço de armazenamento. O envio será retomado quando houver espaço livre.",
   "error.upload.storage_inconsistent": "O servidor teve um problema de armazenamento. Tente novamente.",
   "error.upload.timestamp_out_of_range": "O relógio do seu dispositivo parece estar errado. Verifique a data e a hora.",

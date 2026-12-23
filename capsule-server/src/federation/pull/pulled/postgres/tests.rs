@@ -55,13 +55,12 @@ fn counts_past_a_bigint_are_refused_and_negative_columns_are_corrupt() {
 #[test]
 fn a_hash_is_its_own_content_address() {
     let hash = Hash32([0xab; 32]);
-    assert_eq!(
-        address_of(&hash).expect("an address").as_str(),
-        hash.to_hex()
-    );
-    assert_eq!(hash_from_hex(&hash.to_hex()).expect("a hash"), hash);
+    let address = ContentAddress::from_digest(&hash);
+    assert_eq!(address.as_str(), hash.to_hex());
+    assert_eq!(address.digest(), hash);
+    assert_eq!(hash_from_bytes(&hash.0).expect("a hash"), hash);
     assert!(matches!(
-        hash_from_hex("not hex"),
+        hash_from_bytes(&hash.0[1..]),
         Err(StoreError::Corrupt { .. })
     ));
 }
@@ -256,6 +255,8 @@ mod postgres_conformance {
 
         let quotas = crate::quota::PostgresQuota::new(database.connection().clone());
         charged_to_quota(&budgeted, &subscriptions, &quotas).await;
+
+        an_accounts_own_limit_sets_its_budget(&database, &blobs, &subscriptions, &quotas).await;
 
         held_blobs_outlive_the_durable_collector(&store, &blobs, database.connection()).await;
         a_claimed_blob_missing_from_the_blob_store_is_a_fault(&store, &blobs).await;
@@ -516,19 +517,27 @@ mod postgres_conformance {
 
         let clock = Arc::new(ManualClock::new(jiff::Timestamp::now()));
         let context = CollectionContext::new(
-            Arc::new(crate::index::postgres::PostgresAssetIndex::new(
-                connection.clone(),
-            )),
+            crate::gc::References::new(
+                Arc::new(crate::index::postgres::PostgresAssetIndex::new(
+                    connection.clone(),
+                )),
+                Arc::new(
+                    crate::store::memory::InMemoryUploadSessions::with_default_ttl(clock.clone()),
+                ),
+                Arc::new(crate::drop::postgres::PostgresDrops::new(
+                    connection.clone(),
+                )),
+                Arc::new(crate::share::postgres::PostgresShares::new(
+                    connection.clone(),
+                )),
+            )
+            .with_held_blobs(Arc::new(store.clone())),
             blobs.clone(),
             Arc::new(crate::gc::PostgresCollection::new(connection.clone())),
             Arc::new(crate::quota::PostgresQuota::new(connection.clone())),
-            Arc::new(crate::share::postgres::PostgresShares::new(
-                connection.clone(),
-            )),
             clock.clone(),
             DEFAULT_GRACE_WINDOW,
-        )
-        .with_held_blobs(Arc::new(store.clone()));
+        );
         let three_days = jiff::SignedDuration::from_hours(72);
 
         let report = collect(&context, Mode::Apply).await.expect("a pass");
@@ -588,6 +597,55 @@ mod postgres_conformance {
 
     /// A written page charges every subscriber's `quota_used` (#1162), lapsed ones too; a page
     /// the budget refuses charges nobody; an unsubscribe releases one subscriber only.
+    async fn an_accounts_own_limit_sets_its_budget(
+        database: &testing::TestDatabase,
+        blobs: &Arc<InMemoryBlobStore>,
+        subscriptions: &PostgresSubscriptions,
+        quotas: &crate::quota::PostgresQuota,
+    ) {
+        use crate::quota::{QuotaLimits, QuotaStore as _};
+
+        let store = PostgresPulledAlbums::new(database.connection().clone(), blobs.clone())
+            .with_charge(Arc::new(PeerBudgetCharge::new(
+                PeerCachingBudget::of_hard_limit(1_000_000, 50),
+            )));
+        let job = JobKey::new(PeerId::new("home.own.test"), AlbumId::new("own-a"));
+        let account = UserId::new("own-limit");
+        subscribe(subscriptions, &account, &job).await;
+        let limits = |own| {
+            quotas.set_limits(
+                &account,
+                own,
+                QuotaLimits::unlimited(),
+                jiff::Timestamp::UNIX_EPOCH,
+            )
+        };
+
+        let held: &[u8] = b"forty bytes would not fit half of twenty";
+        let grace = jiff::SignedDuration::from_hours(1);
+        limits(Some(QuotaLimits::new(20, 20, grace)))
+            .await
+            .expect("limits are set");
+        let refused = store
+            .commit(&job, None, page(1, &[held]))
+            .await
+            .expect("commit");
+        let Committed::OverBudget(over) = refused else {
+            panic!("half of the account's own 20 bytes is 10: {refused:?}");
+        };
+        assert_eq!(over.budget, 10);
+
+        limits(None).await.expect("limits are cleared");
+        assert_eq!(
+            store
+                .commit(&job, None, page(1, &[held]))
+                .await
+                .expect("commit"),
+            Committed::Written,
+            "half of the deployment's million holds it"
+        );
+    }
+
     async fn charged_to_quota(
         store: &PostgresPulledAlbums,
         subscriptions: &PostgresSubscriptions,

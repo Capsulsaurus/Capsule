@@ -139,7 +139,7 @@ V5. A kit records the generation of the escrow it holds. The recovery check read
 | 3   | Another owner of the album                                            | Lost membership                   | Not in v1                                                                               |
 | 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
 | 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index           | Built                                                                                   |
-| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Manual; repair is [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)          |
+| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Built: `capsule push` sends again what the server lost                                  |
 | 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                 | Built                                                                                   |
 | 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act       | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
 
@@ -175,7 +175,7 @@ C2. The secret's derived wrap key is only expanded, never used directly. The alb
 
 C3. It streams on export, with no central directory, and the MANIFEST precedes every blob.
 
-C4 (planned #1378). Restore streams too, verifying in one pass and committing in a second, and never holds a whole entry. Today it reads the artifact into memory.
+C4. Restore streams too, and never holds a whole original: it verifies the artifact in one pass and commits in a second. Nothing is written before the first pass ends, and the second checks every entry it reads again, so an artifact that changes between the two is refused rather than trusted.
 
 C5. Export is deterministic once opened: sorted entries and normalized headers, differing only in the salt, the sealed ledger and the MANIFEST over it.
 
@@ -207,7 +207,7 @@ Restore must not let a backup overwrite something newer, or admit a photo its ow
 
 :::rules[Restoring]{complete}
 
-B1. The MANIFEST's HMAC, then the exporter's hybrid signature, then every entry's hash are checked before any key is used. The HMAC finds damage; the signature stops a holder of the secret who rewrites the MANIFEST. A file the manifest does not name is dropped, evidence logs included.
+B1. The MANIFEST's HMAC, then the exporter's hybrid signature, then every entry's hash are checked before anything the keys open is used. An original is hashed and decrypted in the same read, and its plaintext is discarded in that pass. The HMAC finds damage; the signature stops a holder of the secret who rewrites the MANIFEST. A file the manifest does not name is dropped, evidence logs included.
 
 B2. An export is refused unless every key its assets need is in the artifact's own ledger. A restore treats an asset whose key is missing as failed (:rule[B5]).
 
@@ -335,6 +335,7 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 - Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_refused_store_leaves_the_held_escrow_alone`, `capsule-server/tests/escrow.rs::a_stale_session_cannot_overwrite_the_recovery_path`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`.
 - Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::an_unknown_crypto_suite_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
+- Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
 - Check and re-wrap: `capsule-sdk/src/recovery/tests.rs::verify_refreshes_stale_cache_then_passes`, `capsule-sdk/src/recovery/tests.rs::guided_rewrap_keeps_master_key_and_blob_hashes`, `capsule-sdk/src/recovery/tests.rs::a_mistyped_new_secret_leaves_the_old_escrow_alone`, `capsule-sdk/src/recovery/cadence/tests.rs::no_state_ever_blocks`.
 - End to end, in `capsule-e2e/tests`: a backup restored onto a fresh device, a server restored from its own backup, and every original compared byte for byte.
@@ -342,4 +343,4 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

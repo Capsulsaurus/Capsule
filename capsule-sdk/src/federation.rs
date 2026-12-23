@@ -348,9 +348,22 @@ impl FederationPull {
         Ok(sync.pull_album(cursor, page_size, &self.album_id).await?)
     }
 
-    /// Fetch one blob the page named, verified against its own address.
+    /// Fetch one blob the page named into memory, verified against its own address: for a
+    /// metadata blob or a thumbnail. An original is streamed with [`Self::blob_into`].
     ///
-    /// The bytes are self-verifying: [`crate::fetch::fetch_blob`] hashes what arrives and
+    /// # Errors
+    ///
+    /// As [`Self::blob_into`].
+    pub async fn blob(&self, hash: &str, expected_len: u64) -> Result<Vec<u8>, FederationError> {
+        let mut bytes = Vec::new();
+        self.blob_into(hash, expected_len, &mut bytes).await?;
+        Ok(bytes)
+    }
+
+    /// Fetch one blob the page named into `sink`, one bounded window at a time, verified against
+    /// its own address. What `sink` holds is unverified until this returns `Ok`.
+    ///
+    /// The bytes are self-verifying: [`crate::fetch::fetch_blob_into`] hashes what arrives and
     /// refuses anything that is not the address asked for, so a home server cannot substitute
     /// content for a peer any more than it can for its own client.
     ///
@@ -358,11 +371,16 @@ impl FederationPull {
     ///
     /// As [`Self::admit`], plus [`FederationError::Refused`] carrying the fetch's own reason —
     /// `error.federation.scope_insufficient` for a blob outside the grant's scope among them.
-    #[instrument(skip(self), fields(album = %self.album_id))]
-    pub async fn blob(&self, hash: &str, expected_len: u64) -> Result<Vec<u8>, FederationError> {
+    #[instrument(skip(self, sink), fields(album = %self.album_id))]
+    pub async fn blob_into<W: std::io::Write>(
+        &self,
+        hash: &str,
+        expected_len: u64,
+        sink: &mut W,
+    ) -> Result<(), FederationError> {
         self.admit().await?;
         let blobs = read(&self.held).blobs.clone();
-        crate::fetch::fetch_blob(&blobs, hash, expected_len)
+        crate::fetch::fetch_blob_into(&blobs, hash, expected_len, sink)
             .await
             .map_err(|error| FederationError::Refused {
                 // The stable code the server sent, not a prose rendering of it: the doc above

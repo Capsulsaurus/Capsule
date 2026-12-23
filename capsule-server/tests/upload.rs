@@ -836,6 +836,64 @@ async fn the_same_bytes_in_the_same_album_are_refused_as_a_duplicate() {
     );
 }
 
+/// The whole repair (#1370): a deep verdict condemns the bytes, the feed stops listing them, the
+/// create that was a duplicate a moment ago opens a session, and its finalization lists them again.
+#[tokio::test]
+async fn a_corrupt_blob_is_uploaded_again_like_any_other() {
+    use capsule_server::attestation::ReceiptLog as _;
+    use capsule_server::blob::ContentAddress;
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::store::Clock as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    finalize_original(&fixture, &bearer, &first, &second).await;
+    let address = ContentAddress::parse(&checksum(&whole)).expect("an address");
+    let receipts = || async {
+        fixture
+            .receipts
+            .page(&support::owner(), None, 100)
+            .await
+            .expect("receipts")
+            .len()
+    };
+    let before = receipts().await;
+
+    fixture.blobs.corrupt(&address).await;
+    let found = capsule_server::loss::recheck(
+        fixture.index.as_ref(),
+        fixture.blobs.as_ref(),
+        &address,
+        fixture.clock.now(),
+    )
+    .await
+    .expect("a recheck");
+    assert!(matches!(
+        found,
+        capsule_server::blob::Recheck::Corrupt { .. }
+    ));
+    let open = |losses: Vec<capsule_server::index::Loss>| {
+        losses
+            .iter()
+            .filter(|loss| loss.repaired_at.is_none())
+            .count()
+    };
+    assert_eq!(open(fixture.index.losses().await.expect("losses")), 1);
+
+    finalize_original(&fixture, &bearer, &first, &second).await;
+    assert_eq!(open(fixture.index.losses().await.expect("losses")), 0);
+    assert_eq!(
+        fixture.blobs.blob_for_test(&checksum(&whole)).await,
+        Some(whole)
+    );
+    assert_eq!(
+        receipts().await,
+        before + 1,
+        "a repair is attested by a receipt of its own"
+    );
+}
+
 /// The asset every adoption case asks on behalf of: same owner and album as the default
 /// fixture asset, a different id.
 const ADOPTER: &str = "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e62";
@@ -877,7 +935,6 @@ async fn a_second_asset_refused_as_a_duplicate_adopts_the_blob() {
     // #672: the client resolves the `409` as a merge and never uploads these bytes, so the
     // requesting asset must come to name the blob — with a receipt, as any indexed blob has —
     // or the collector counts one holder where two depend on the bytes.
-    use capsule_server::attestation::ReceiptLog as _;
     use capsule_server::blob::ContentAddress;
     use capsule_server::index::AssetIndex as _;
     use capsule_server::store::{AssetId, BlobRole};
@@ -1862,6 +1919,98 @@ async fn a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands()
     );
 }
 
+/// A failed flush fails the session, and until a restart the store opens no new one and still
+/// reads (transfer/index.md, F1 and F4).
+#[tokio::test]
+async fn a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.blobs.set_degraded(true);
+    let failed = fixture.chunk(&id, 4096, &second, &bearer).send().await;
+    failed.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    let problem: serde_json::Value = failed.json();
+    assert_eq!(problem["code"], "error.upload.storage_failed");
+    assert_eq!(
+        fixture.blobs.staged_len_for_test(&id).await,
+        None,
+        "the stage is deleted, never flushed again"
+    );
+    let head = head(&fixture, &bearer, &id).await;
+    head.assert_status(StatusCode::OK);
+    head.assert_header("x-capsule-upload-status", "failed_processing");
+    head.assert_header("x-capsule-upload-error", "error.upload.storage_failed");
+    // The retry of the same chunk cannot turn the lost range into an acknowledged one.
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::CONFLICT);
+
+    let create = || {
+        fixture
+            .client
+            .post("/v1/upload")
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", PROTOCOL_VERSION)
+            .json(&create_request(&fixture.clock, &whole, "original"))
+            .send()
+    };
+    let refused = create().await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert_waits(&refused, &fixture, "error.upload.unavailable");
+
+    fixture.blobs.set_degraded(false);
+    create().await.assert_status(StatusCode::CREATED);
+}
+
+/// Below the free-space reserve a new session and a new range both wait, and the session that was
+/// open finishes once there is room.
+#[tokio::test]
+async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.blobs.set_below_reserve(true);
+    let refused = fixture.chunk(&id, 4096, &second, &bearer).send().await;
+    refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
+    assert_waits(&refused, &fixture, "error.upload.storage_full");
+    // Other bytes: a create for the same ones answers the session already open.
+    let other = whole.iter().rev().copied().collect::<Vec<_>>();
+    let refused = fixture
+        .client
+        .post("/v1/upload")
+        .header("authorization", &bearer)
+        .header("x-capsule-protocol", PROTOCOL_VERSION)
+        .json(&create_request(&fixture.clock, &other, "metadata"))
+        .send()
+        .await;
+    refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
+    assert_waits(&refused, &fixture, "error.upload.storage_full");
+
+    fixture.blobs.set_below_reserve(false);
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+}
+
 #[tokio::test]
 async fn a_full_disk_at_creation_is_a_507_that_leaves_no_session() {
     let fixture = Fixture::working();
@@ -2484,11 +2633,10 @@ async fn finalization_crash_between_rename_and_commit_leaves_no_dangling_referen
     //    what a first pass should do — and it is what makes "an orphan GC collects" true rather
     //    than a hope.
     let collection = CollectionContext::new(
-        fixture.index.clone(),
+        fixture.references(),
         fixture.blobs.clone(),
         fixture.marks.clone(),
         fixture.quotas.clone(),
-        fixture.shares.clone(),
         fixture.clock.clone(),
         capsule_server::gc::DEFAULT_GRACE_WINDOW,
     );
@@ -2731,7 +2879,7 @@ async fn strand(fixture: &Fixture, id: &str, second: &[u8], whole: &[u8], commit
     use capsule_server::store::UploadId;
 
     let upload = UploadId::new(id);
-    record_last_chunk(fixture, id, second).await;
+    record_chunk_at(fixture, id, whole.len() - second.len(), second).await;
     fixture.uploads.claim_for_test(id).await;
     if committed {
         let address = ContentAddress::parse(&checksum(whole)).expect("the digest is an address");
@@ -2746,13 +2894,18 @@ async fn strand(fixture: &Fixture, id: &str, second: &[u8], whole: &[u8], commit
 /// Stage and record `second` at offset 4096 the way the completing chunk does, and nothing more:
 /// the session is left full and unclaimed, as a request lost before its claim leaves it.
 async fn record_last_chunk(fixture: &Fixture, id: &str, second: &[u8]) {
+    record_chunk_at(fixture, id, CHUNK, second).await;
+}
+
+/// The same, at `offset`.
+async fn record_chunk_at(fixture: &Fixture, id: &str, offset: usize, second: &[u8]) {
     use capsule_server::blob::BlobStore as _;
     use capsule_server::store::{Clock as _, CommittedRange, UploadId, UploadSessionStore as _};
 
     let upload = UploadId::new(id);
     fixture
         .blobs
-        .write_staged(&upload, 4096, second)
+        .write_staged(&upload, offset as u64, second)
         .await
         .expect("the stage takes the range");
     fixture
@@ -2760,8 +2913,8 @@ async fn record_last_chunk(fixture: &Fixture, id: &str, second: &[u8]) {
         .record_range(
             &upload,
             CommittedRange {
-                start: 4096,
-                end: 8192,
+                start: offset as u64,
+                end: (offset + second.len()) as u64,
                 accepted_at: fixture.clock.now(),
             },
         )
@@ -3137,6 +3290,39 @@ async fn a_claim_whose_process_died_after_its_commit_is_recovered_at_boot() {
     );
 }
 
+/// The process may have died between the rename and the flush of its directory, so recovery flushes
+/// the blob it finds before any custody entry names it (filesystem/server.md, B2).
+#[tokio::test]
+async fn a_recovered_claim_whose_blob_cannot_be_flushed_is_neither_ledgered_nor_indexed() {
+    use capsule_server::index::AssetIndex as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    strand(&fixture, &id, &second, &whole, true).await;
+    fixture.blobs.fail_flush_of(&checksum(&whole));
+
+    let recovery = recover_at_boot(&fixture).await;
+    assert_eq!(recovery.failed.len(), 1, "{recovery:?}");
+    let head = head(&fixture, &bearer, &id).await;
+    head.assert_header("x-capsule-upload-status", "failed_processing");
+    head.assert_header("x-capsule-upload-error", "error.upload.storage_failed");
+    assert!(custody_of(&fixture, &id).await.is_empty());
+    let row = fixture
+        .index
+        .read(&capsule_server::store::AssetId::new(DEFAULT_ASSET))
+        .await
+        .expect("the index answers")
+        .expect("the session reserved a row");
+    assert!(row.blobs.is_empty(), "{row:?}");
+}
+
 #[tokio::test]
 async fn a_claim_whose_process_died_before_its_commit_is_recovered_at_boot() {
     let fixture = Fixture::working();
@@ -3478,6 +3664,40 @@ async fn plant_orphan_stage(fixture: &Fixture, id: &str) {
         .begin(&capsule_server::store::UploadId::new(id))
         .await
         .expect("the in-memory store stages");
+}
+
+/// Upload bytes are hashed on the blocking pool, both as a chunk arrives and as its blob is
+/// finalized, so the async threads answer other requests meanwhile (#1377).
+#[tokio::test]
+async fn a_chunk_and_a_finalization_wait_for_a_hashing_thread_and_nothing_else_does() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second) = (payload(b'a', 65_536), payload(b'b', 65_536));
+    let whole = [first.clone(), second.clone()].concat();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    let head = || async {
+        fixture
+            .client
+            .head(&format!("/v1/upload/{id}"))
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", PROTOCOL_VERSION)
+            .send()
+            .await
+            .assert_status(StatusCode::OK);
+    };
+
+    support::NoHashing::begin()
+        .await
+        .stalls(fixture.chunk(&id, 0, &first, &bearer).send(), head())
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    strand(&fixture, &id, &second, &whole, false).await;
+    let recovery = support::NoHashing::begin()
+        .await
+        .stalls(recover_at_boot(&fixture), head())
+        .await;
+    assert_eq!(recovery.completed.len(), 1, "{recovery:?}");
 }
 
 #[tokio::test]
@@ -3877,7 +4097,6 @@ async fn verified_ledger(fixture: &Fixture) -> Vec<capsule_server::ledger::Ledge
 /// and receipt after it.
 #[tokio::test]
 async fn finalization_ledgers_custody_then_the_index_write() {
-    use capsule_server::attestation::ReceiptLog as _;
     use capsule_server::ledger::LedgerEvent;
     use capsule_server::store::UploadId;
 
@@ -4474,7 +4693,6 @@ async fn change_between_battery_and_index(
 /// What a finalization refused inside its index transaction leaves: the session's code, a
 /// resolved custody entry, no receipt, and a blob the collector takes.
 async fn owes_nothing(fixture: &Fixture, id: &str, request: &serde_json::Value) {
-    use capsule_server::attestation::ReceiptLog as _;
     use capsule_server::blob::{BlobStore as _, ContentAddress};
     use capsule_server::gc::{CollectionContext, Mode, collect};
     use capsule_server::ledger::OwnerLedger as _;
@@ -4523,11 +4741,10 @@ async fn owes_nothing(fixture: &Fixture, id: &str, request: &serde_json::Value) 
     };
     assert_ne!(used().await, 0);
     let collector = CollectionContext::new(
-        fixture.index.clone(),
+        fixture.references(),
         fixture.blobs.clone(),
         fixture.marks.clone(),
         fixture.quotas.clone(),
-        fixture.shares.clone(),
         fixture.clock.clone(),
         capsule_server::gc::DEFAULT_GRACE_WINDOW,
     );

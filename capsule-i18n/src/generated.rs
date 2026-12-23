@@ -602,6 +602,9 @@ pub mod error_codes {
     /// `error.upload.stale_revival`
     pub const UPLOAD_STALE_REVIVAL: &str = "error.upload.stale_revival";
 
+    /// `error.upload.storage_failed`
+    pub const UPLOAD_STORAGE_FAILED: &str = "error.upload.storage_failed";
+
     /// `error.upload.storage_full`
     pub const UPLOAD_STORAGE_FULL: &str = "error.upload.storage_full";
 

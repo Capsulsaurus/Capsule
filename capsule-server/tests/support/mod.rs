@@ -57,7 +57,7 @@ use capsule_server::auth::{
 };
 use capsule_server::blob::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, ContentAddress, InMemoryBlobStore,
-    Placement, QuarantineReason, QuarantinedBlob,
+    Placement, QuarantineReason, QuarantinedBlob, Recheck,
 };
 use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
@@ -1534,6 +1534,16 @@ impl DropStore for SwitchableDrops {
         }
     }
 
+    fn holds<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+    ) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.holds(address)
+    }
+
     fn inbox<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<InboxEntry>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
@@ -2820,6 +2830,9 @@ pub(crate) struct SwallowingBlobs {
     full_next_append: AtomicBool,
     /// Answer the next `begin` as a full disk would, staging nothing.
     full_next_begin: AtomicBool,
+    /// Whether the store refuses new upload bytes and nothing else, as one below its free-space
+    /// reserve does.
+    below_reserve: AtomicBool,
     /// Park every append until the test lets it go, the way [`Self::hold_puts`] parks a `put`.
     held_appends: Mutex<Option<PutHold>>,
     /// Park every commit, *after* it has landed, until the test lets it go.
@@ -2830,6 +2843,8 @@ pub(crate) struct SwallowingBlobs {
     puts_unavailable: AtomicBool,
     /// Park every [`BlobStore::put`] until the test lets it go.
     held_puts: Mutex<Option<PutHold>>,
+    /// Refuse every write as a store whose flush failed does, until the "restart".
+    degraded: AtomicBool,
 }
 
 /// A `put` parked by [`SwallowingBlobs::hold_puts`].
@@ -2852,12 +2867,25 @@ impl SwallowingBlobs {
             swallow: AtomicBool::new(false),
             full_next_append: AtomicBool::new(false),
             full_next_begin: AtomicBool::new(false),
+            below_reserve: AtomicBool::new(false),
             held_appends: Mutex::new(None),
             held_commits: Mutex::new(None),
             held_staged_reads: Mutex::new(None),
             puts_unavailable: AtomicBool::new(false),
             held_puts: Mutex::new(None),
+            degraded: AtomicBool::new(false),
         }
+    }
+
+    /// Make every later flush of the blob in place at `hash` fail.
+    pub(crate) fn fail_flush_of(&self, hash: &str) {
+        self.inner
+            .fail_flush_of(&ContentAddress::parse(hash).expect("a content address"));
+    }
+
+    /// Refuse writes as a store whose flush failed does, or stop.
+    pub(crate) fn set_degraded(&self, degraded: bool) {
+        self.degraded.store(degraded, Ordering::SeqCst);
     }
 
     /// Park every subsequent `put` until the returned hold releases it.
@@ -2936,6 +2964,11 @@ impl SwallowingBlobs {
         hold
     }
 
+    /// Take the disk below its free-space reserve, or back above it.
+    pub(crate) fn set_below_reserve(&self, below: bool) {
+        self.below_reserve.store(below, Ordering::SeqCst);
+    }
+
     /// Make every subsequent `put` fail, or stop.
     pub(crate) fn set_puts_unavailable(&self, unavailable: bool) {
         self.puts_unavailable.store(unavailable, Ordering::SeqCst);
@@ -2995,6 +3028,20 @@ impl SwallowingBlobs {
 }
 
 impl BlobStore for SwallowingBlobs {
+    fn admits_writes(&self) -> BlobFuture<'_, ()> {
+        Box::pin(async move {
+            if self.below_reserve.load(Ordering::SeqCst) {
+                return Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                });
+            }
+            if self.degraded.load(Ordering::SeqCst) {
+                return Err(BlobError::Degraded);
+            }
+            self.inner.admits_writes().await
+        })
+    }
+
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         if self.full_next_begin.swap(false, Ordering::SeqCst) {
             return Box::pin(async move {
@@ -3016,6 +3063,23 @@ impl BlobStore for SwallowingBlobs {
             return Box::pin(async move {
                 self.inner.abandon(upload).await?;
                 Ok(offset + bytes.len() as u64)
+            });
+        }
+        if self.degraded.load(Ordering::SeqCst) {
+            return Box::pin(async move { Err(BlobError::Degraded) });
+        }
+        if self.below_reserve.load(Ordering::SeqCst) {
+            return Box::pin(async move {
+                Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                })
+            });
+        }
+        if self.below_reserve.load(Ordering::SeqCst) {
+            return Box::pin(async move {
+                Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                })
             });
         }
         if self.full_next_append.swap(false, Ordering::SeqCst) {
@@ -3090,6 +3154,9 @@ impl BlobStore for SwallowingBlobs {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         Box::pin(async move {
+            if self.degraded.load(Ordering::SeqCst) {
+                return Err(BlobError::Degraded);
+            }
             let placement = self.inner.commit(upload, address).await?;
             if let Some(hold) = hold {
                 hold.entered.notify_one();
@@ -3137,6 +3204,10 @@ impl BlobStore for SwallowingBlobs {
         self.inner.stat(address)
     }
 
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
+        self.inner.claim(address)
+    }
+
     fn read_at<'a>(
         &'a self,
         address: &'a ContentAddress,
@@ -3164,6 +3235,18 @@ impl BlobStore for SwallowingBlobs {
         reason: QuarantineReason,
     ) -> BlobFuture<'a, bool> {
         self.inner.quarantine(address, reason)
+    }
+
+    fn recheck<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: jiff::Timestamp,
+    ) -> BlobFuture<'a, Recheck> {
+        self.inner.recheck(address, at)
+    }
+
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
+        self.inner.discard_quarantined(address)
     }
 
     fn quarantined(&self) -> BlobFuture<'_, Vec<QuarantinedBlob>> {
@@ -3637,6 +3720,23 @@ impl OwnerLedger for SwitchableLedger {
         self.inner.append(owner, event, recorded_at, signer)
     }
 
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.checkpoint(owner, recorded_at, signer)
+    }
+
+    fn entry<'a>(&'a self, owner: &'a OwnerId, seq: u64) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.entry(owner, seq)
+    }
+
+    fn unsigned(&self) -> Vec<capsule_server::ledger::Unsigned> {
+        self.inner.unsigned()
+    }
+
     fn scan<'a>(&'a self, owner: &'a OwnerId) -> LedgerFuture<'a, LedgerScan> {
         self.inner.scan(owner)
     }
@@ -3870,6 +3970,19 @@ impl QuotaStore for SwitchableQuota {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.unsuspend(user)
+    }
+
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> StoreFuture<'a, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_limits(user, own, defaults, at)
     }
 
     fn pulled_drift(&self) -> StoreFuture<'_, Vec<PulledDrift>> {
@@ -4303,7 +4416,7 @@ impl AssetIndex for SwitchableIndex {
     ) -> capsule_server::index::IndexFuture<
         'a,
         Result<
-            capsule_core::crypto::receipts::CustodyReceipt,
+            Option<capsule_core::crypto::receipts::CustodyReceipt>,
             capsule_server::index::authority::AuthorityFault,
         >,
     > {
@@ -4375,6 +4488,45 @@ impl AssetIndex for SwitchableIndex {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.repair_blob_size(asset, role, address, size)
+    }
+
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+        at: Timestamp,
+    ) -> capsule_server::index::IndexFuture<'a, capsule_server::index::LossRecord> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.record_loss(address, at)
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+        at: Timestamp,
+    ) -> capsule_server::index::IndexFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.record_repair(address, at)
+    }
+
+    fn forget_loss<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+    ) -> capsule_server::index::IndexFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.forget_loss(address)
+    }
+
+    fn losses(&self) -> capsule_server::index::IndexFuture<'_, Vec<capsule_server::index::Loss>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.losses()
     }
 
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64> {
@@ -4495,11 +4647,26 @@ impl AssetIndex for SwitchableIndex {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.record_ledger_head(owner, head)
+        self.inner.record_ledger_head(owner, head, recorded_at)
+    }
+
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.newest_recorded()
+    }
+
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.acknowledge_recorded(recorded, now)
     }
 
     fn reset_ledger_head<'a>(
@@ -4707,6 +4874,16 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
+    /// What keeps a blob, over this server's own stores, as the collector is wired by `boot`.
+    pub(crate) fn references(&self) -> capsule_server::gc::References {
+        capsule_server::gc::References::new(
+            self.index.clone(),
+            self.uploads.clone(),
+            self.dropstore.clone(),
+            self.shares.clone(),
+        )
+    }
+
     /// A server whose collaborators all work, with one account, one writable album and one
     /// directory device seeded.
     pub(crate) fn working() -> Self {
@@ -4813,6 +4990,11 @@ impl Fixture {
         let members = Arc::new(SwitchableMembership::new(moderation.clone()));
         let quotas = Arc::new(SwitchableQuota::new());
         let marks = Arc::new(InMemoryCollection::new());
+        // As `boot` wires it: a write takes its address from the collector first (#1367).
+        let claimed = Arc::new(capsule_server::gc::ClaimedBlobs::new(
+            blobs.clone(),
+            marks.clone(),
+        ));
         // The log the index appends custody receipts to in finalization's one critical section
         // (#693): the attestation context serves from the same one.
         let receipts = index.receipts();
@@ -4874,7 +5056,7 @@ impl Fixture {
             // a delegating pass-through, which is what every other case sees.
             upload: UploadContext::new(
                 uploads.clone(),
-                blobs.clone(),
+                claimed.clone(),
                 index_fault.clone(),
                 authority.clone(),
                 QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
@@ -4942,11 +5124,11 @@ impl Fixture {
                 clock.clone(),
             ),
             moderation: ModerationContext::new(moderation.clone()),
-            share: ShareContext::new(shares.clone(), blobs.clone(), clock.clone()),
+            share: ShareContext::new(shares.clone(), claimed.clone(), clock.clone()),
             drops: DropContext::new(
                 dropstore.clone(),
                 uploads.clone(),
-                blobs.clone(),
+                claimed.clone(),
                 clock.clone(),
             ),
             counters: CounterContext::new(counters.clone(), clock.clone()),
@@ -6134,4 +6316,48 @@ pub(crate) async fn read_response(stream: &mut tokio::net::TcpStream) -> String 
     .await
     .expect("a whole response arrived within the patience bound");
     String::from_utf8_lossy(&received).into_owned()
+}
+
+/// Hashing brought to a standstill: every core's permit is held by work that ends when this is
+/// dropped. Whatever hashes on the async threads instead does not notice.
+///
+/// Take one at a time in a test binary: two would each wait for the permits the other holds.
+pub(crate) struct NoHashing(Vec<std::sync::mpsc::Sender<()>>);
+
+impl NoHashing {
+    /// Hold every permit, returning once none is left.
+    pub(crate) async fn begin() -> Self {
+        let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let mut held = Vec::new();
+        for _ in 0..cores {
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let (running, started) = tokio::sync::oneshot::channel();
+            tokio::spawn(capsule_server::hashing::on_a_core(move || {
+                let _ = running.send(());
+                let _ = released.recv();
+            }));
+            started.await.expect("a permit came free");
+            held.push(release);
+        }
+        Self(held)
+    }
+
+    /// Whether `work` is still waiting for a hash after a moment, `other` having answered
+    /// meanwhile. Then hashing goes on, and what `work` answers is returned.
+    pub(crate) async fn stalls<T>(
+        self,
+        work: impl std::future::Future<Output = T>,
+        other: impl std::future::Future<Output = ()>,
+    ) -> T {
+        let mut work = std::pin::pin!(work);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(200), &mut work)
+                .await
+                .is_err(),
+            "the bytes were hashed on an async thread"
+        );
+        other.await;
+        drop(self.0);
+        work.await
+    }
 }

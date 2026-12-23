@@ -112,8 +112,9 @@
 //! There is no claim lease. A lease would let a second finalizer take over a claim whose holder
 //! is merely slow, and the slow holder's own terminal write — `FailedProcessing` on a refusal —
 //! would then race the taker's `Completed` with nothing to order them. Recovery at boot needs no
-//! lease because a deployment runs one process over its blob root, and the snapshot is taken
-//! before that process has claimed anything.
+//! lease because one process serves a blob root and holds its lock
+//! ([`crate::blob::RootLock`]), and the snapshot is taken before that process has claimed
+//! anything.
 //!
 //! # Nothing here produces manifest bytes
 //!
@@ -222,6 +223,10 @@ pub enum FinalizeFailure {
         reason: &'static str,
     },
 
+    /// The bytes could not be made durable: a flush failed, now or earlier in this process.
+    #[error("the upload could not be stored durably: {0}")]
+    StorageFailed(String),
+
     /// A collaborator could not answer.
     #[error("finalization could not be completed: {0}")]
     Unavailable(String),
@@ -240,6 +245,7 @@ impl FinalizeFailure {
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
             Self::ReplaceIncomplete { .. } => error_codes::UPLOAD_REPLACE_INCOMPLETE,
             Self::ReplaceRefused { .. } => error_codes::UPLOAD_STALE_REVIVAL,
+            Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
             Self::Unavailable(_) => error_codes::UPLOAD_UNAVAILABLE,
         }
     }
@@ -555,9 +561,9 @@ async fn locate<'a>(
     }
     let committed = context
         .blobs()
-        .stat(address)
+        .claim(address)
         .await
-        .map_err(blob_unavailable("stat the session's content address"))?;
+        .map_err(not_durable("claim the session's content address"))?;
     match committed {
         Some(stat) if stat.size == record.total_size => {
             tracing::info!(
@@ -618,13 +624,13 @@ async fn run_claimed(
     // 4. The stage becomes a blob. `AlreadyPresent` is a success that wrote nothing: an
     //    identical ciphertext — or an identical signed manifest — is one object, which is the
     //    deduplication the content address exists for. A stage a lost finalizer already
-    //    committed is that same answer, reached without a second commit.
+    //    committed is that same answer, reached without a second commit: `locate` flushed it.
     let placement = match source {
         Source::Stage(_) => context
             .blobs()
             .commit(upload, &address)
             .await
-            .map_err(blob_unavailable("commit the staged upload"))?,
+            .map_err(not_durable("commit the staged upload"))?,
         Source::Committed(_) => Placement::AlreadyPresent,
     };
 
@@ -686,6 +692,14 @@ async fn run_claimed(
     )
     .await;
 
+    // The bytes just hashed are at their address, so if they were lost they no longer are. Not a
+    // failure of this upload when it cannot be written: the next scrub finds the blob back.
+    if let Err(error) =
+        crate::loss::repaired(context.index(), &address, context.clock().now()).await
+    {
+        tracing::error!(%error, %address, "a repaired blob is still on record as lost");
+    }
+
     Ok((placement, position.map(|position| position.owner)))
 }
 
@@ -706,8 +720,7 @@ pub(super) async fn ledger_refused(
         reason,
     };
     match attestation
-        .ledger()
-        .append(owner, event, context.clock().now(), attestation.signer())
+        .append_to_ledger(owner, event, context.clock().now())
         .await
     {
         Ok(entry) => tracing::debug!(
@@ -748,8 +761,7 @@ pub(super) async fn ledger_custody(
         received_at: draft.received_at.clone(),
     };
     let entry = attestation
-        .ledger()
-        .append(owner, event, context.clock().now(), attestation.signer())
+        .append_to_ledger(owner, event, context.clock().now())
         .await
         .map_err(|error| {
             tracing::error!(
@@ -788,8 +800,7 @@ pub(super) async fn ledger_indexed(
         receipt: receipt.map(Box::new),
     };
     match attestation
-        .ledger()
-        .append(owner, event, context.clock().now(), attestation.signer())
+        .append_to_ledger(owner, event, context.clock().now())
         .await
     {
         Ok(entry) => tracing::debug!(
@@ -826,6 +837,7 @@ fn receipt_draft(
         FinalizeFailure::Unavailable("a computed address is not a digest".to_owned())
     })?;
     Ok(ReceiptDraft {
+        owner_id: record.owner_id.clone(),
         crypto_suite_id: record.crypto_suite_id,
         protocol_version: record.protocol_version.clone(),
         upload_id: record.upload_id.clone(),
@@ -873,7 +885,8 @@ fn log_receipt(record: &UploadSessionRecord, receipt: Option<&CustodyReceipt>) {
         tracing::debug!(
             upload = %record.upload_id,
             asset = %record.asset_id,
-            "the index refused the write, so no custody receipt was written"
+            "no custody receipt was written: the index refused the write, or the ledger holds an \
+             earlier try's"
         );
     }
 }
@@ -1042,13 +1055,13 @@ async fn apply_replace(
             .await
             .map_err(custody_unavailable(record, "issue the custody receipt"))?
             .map_err(|fault| unauthorized(record, fault))?;
-        log_receipt(record, Some(&receipt));
+        log_receipt(record, receipt.as_ref());
         tracing::debug!(
             asset = %record.asset_id,
             role = record.blob_role.as_str(),
             "a replace's bytes landed; the manifest is what applies them"
         );
-        return Ok((None, Some(receipt)));
+        return Ok((None, receipt));
     }
 
     let manifest_hash = manifest_sha256.ok_or_else(|| {
@@ -1172,9 +1185,9 @@ async fn named_blob(
         .map_err(|_| FinalizeFailure::EnvelopeRejected(GateReject::EnvelopeMismatch(field)))?;
     let present = context
         .blobs()
-        .stat(&address)
+        .claim(&address)
         .await
-        .map_err(blob_unavailable("stat a blob a replace names"))?;
+        .map_err(not_durable("claim a blob a replace names"))?;
     let Some(present) = present else {
         tracing::info!(%address, field, "a replace named a blob the store does not hold");
         return Err(FinalizeFailure::ReplaceIncomplete { field });
@@ -1240,7 +1253,8 @@ async fn recompute_hash(
             break;
         }
         offset += window.len() as u64;
-        hasher.update(&window);
+        let (next, window) = crate::hashing::update(hasher, window).await;
+        hasher = next;
         if let Some(kept) = kept.as_mut() {
             kept.extend_from_slice(&window);
         }
@@ -1467,6 +1481,19 @@ fn unavailable(doing: &'static str) -> impl Fn(StoreError) -> FinalizeFailure {
     move |error| {
         tracing::error!(%error, operation = doing, "the upload session store could not answer");
         FinalizeFailure::Unavailable(format!("could not {doing}"))
+    }
+}
+
+/// Why a commit, or the claim of a blob already in place, failed. One whose flush failed says so,
+/// because the client then re-creates the session instead of waiting for a store that will not
+/// recover on its own.
+fn not_durable(doing: &'static str) -> impl Fn(BlobError) -> FinalizeFailure {
+    move |error| match error {
+        BlobError::FlushFailed { .. } | BlobError::Degraded => {
+            tracing::error!(%error, operation = doing, "a finalization could not make its blob durable");
+            FinalizeFailure::StorageFailed(error.to_string())
+        }
+        other => blob_unavailable(doing)(other),
     }
 }
 

@@ -163,6 +163,14 @@ impl Server {
             .seq
     }
 
+    /// Cover `owner`'s entries with a signature, as a running server does within seconds.
+    async fn sign(&self, owner: &OwnerId) {
+        crate::ledger::AnchoredLedger::new(self.ledger.clone(), self.index.clone())
+            .checkpoint(owner, at(), &self.signer)
+            .await
+            .expect("a checkpoint lands");
+    }
+
     /// Publish the signer's directory at `version` with the fixture device, `revoked` or not, as
     /// the publish route does: the copy, then the entry. A test that calls this decides the
     /// signer's directory history itself.
@@ -766,19 +774,21 @@ async fn a_tampered_ledger_stops_only_its_own_owner() {
     // Re-sign bob's ledger from its fifth entry on under a key this server never published.
     let forger = LocalAttestationKey::new("server.test", HybridSigningKey::from_seed64(&[3; 64]));
     let scan = server.ledger.scan(&bob).await.expect("a scan");
-    let forged = InMemoryLedger::new();
-    for (at_entry, entry) in scan.entries.iter().enumerate() {
-        let signer: &dyn crate::attestation::ReceiptSigner = if at_entry < 4 {
-            &server.signer
-        } else {
-            &forger
-        };
-        forged
-            .append(&bob, entry.core.event.clone(), at(), signer)
-            .await
-            .expect("an append lands");
+    let mut forged = Vec::new();
+    let mut head = None;
+    for (at_entry, mut entry) in scan.entries.into_iter().enumerate() {
+        if at_entry >= 4 {
+            entry.core.server_key_id = crate::attestation::ReceiptSigner::key_id(&forger);
+            entry.core.prior_entry_hash = head;
+            entry.server_sig = Some(crate::attestation::ReceiptSigner::sign(
+                &forger,
+                &entry.core.signing_bytes(),
+            ));
+        }
+        head = Some(entry.chain_hash());
+        forged.extend_from_slice(&crate::ledger::encode_frame(&entry));
     }
-    server.ledger.replace_raw(&bob, forged.raw(&bob));
+    server.ledger.replace_raw(&bob, forged);
 
     let empty = Arc::new(InMemoryAssetIndex::new());
     let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
@@ -1043,6 +1053,7 @@ async fn a_ledgered_delete_is_replayed_into_the_rebuilt_row() {
     server.delete(&alice, &id, false, None).await;
     let original = rows(&server.index).await;
     assert_eq!(original[0].state, AssetState::Tombstoned);
+    server.sign(&alice).await;
 
     let empty = Arc::new(InMemoryAssetIndex::new());
     let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
@@ -1238,6 +1249,7 @@ async fn a_restore_refused_before_any_purge_is_replayed_as_unprovable() {
     )
     .await;
     assert_eq!(rows(&server.index).await[0].state, AssetState::Tombstoned);
+    server.sign(&alice).await;
 
     let empty = Arc::new(InMemoryAssetIndex::new());
     let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
@@ -1485,6 +1497,7 @@ async fn an_unrecorded_delete_that_chains_is_replayed_and_moves_the_epoch() {
     let alice = owner("alice");
     let id = server.publish(&alice, "crashed-delete", false).await;
     server.delete(&alice, &id, true, None).await;
+    server.sign(&alice).await;
 
     let empty = Arc::new(InMemoryAssetIndex::new());
     let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
@@ -1775,4 +1788,149 @@ async fn a_rebuilt_row_keeps_its_number_in_both_sequences() {
     assert_eq!(empty.head_seq(&alice).await.expect("head"), 3);
     let album = AlbumId::new(ALBUM);
     assert_eq!(empty.album_head_seq(&alice, &album).await.expect("head"), 2);
+}
+
+/// #1695: a delete that no signature covers is reported and not replayed, and the owner moves epoch
+/// so that the client which holds it announces it again. The same delete counts once it is covered.
+#[tokio::test]
+async fn an_unsigned_delete_is_reported_and_its_asset_comes_back() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "unsigned-delete", false).await;
+    server.delete(&alice, &id, false, None).await;
+    let state = async |index: &InMemoryAssetIndex| {
+        index.read(&id).await.expect("read").expect("a row").state
+    };
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    assert_eq!(state(&empty).await, AssetState::Visible);
+    assert_eq!(report.owners[0].epoch, Some(1));
+    let ignored: Vec<&str> = report.owners[0]
+        .unvouched
+        .iter()
+        .filter(|entry| !entry.applied)
+        .map(|entry| entry.what.as_str())
+        .collect();
+    assert_eq!(ignored, ["delete", "delete"]);
+
+    server.sign(&alice).await;
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    let report = rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    assert_eq!(state(&empty).await, AssetState::Tombstoned);
+    assert!(report.owners[0].unvouched.is_empty());
+}
+
+/// A rebuild may follow the crash that left a blob renamed and not flushed, so it flushes each blob
+/// before the row that names it. A dry run flushes nothing.
+#[tokio::test]
+async fn a_blob_that_cannot_be_flushed_restores_no_row() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let id = server.publish(&alice, "unflushed", false).await;
+    let row = server.index.read(&id).await.expect("read").expect("a row");
+    server.blobs.fail_flush_of(&row.blobs[0].address);
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    let context = server.rebuild_into(empty.clone());
+    rebuild(&context, Mode::DryRun).await.expect("a dry run");
+    let refused = rebuild(&context, Mode::Apply).await;
+    assert!(
+        matches!(
+            refused,
+            Err(RebuildError::Blobs(BlobError::FlushFailed { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(empty.read(&id).await.expect("read"), None);
+}
+
+/// A receipt no signature covers is filed only when this server signed it, and one that cannot be
+/// filed is reported while the rest are: it never ends the pass or becomes the owner's chain head.
+#[tokio::test]
+async fn a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed() {
+    use crate::attestation::{InMemoryReceipts, conformance, sign_receipt};
+
+    let server = Server::new();
+    let alice = conformance::draft("alice", "1", "a", b"one").owner_id;
+    let draft = |case: &str, name: &str| conformance::draft(case, name, "a", name.as_bytes());
+    let held = |receipt| LedgerEvent::Receipt {
+        receipt: Box::new(receipt),
+    };
+    let resigned = |mut receipt: capsule_core::crypto::receipts::CustodyReceipt| {
+        receipt.server_sig = server.signer.sign(&receipt.core.signing_bytes());
+        receipt
+    };
+    let first = sign_receipt(draft("alice", "1"), &server.signer, 1, None);
+    let mut unknown = sign_receipt(draft("alice", "unknown"), &server.signer, 2, None);
+    "custody-receipt/v9".clone_into(&mut unknown.core.version);
+    // Forged: it names the server's key, another key signed it, and it would be the chain head.
+    let mut forged = sign_receipt(draft("alice", "forged"), &server.signer, 90, None);
+    forged.server_sig = device_key().sign(&forged.core.signing_bytes());
+    let events = [
+        first.clone(),
+        sign_receipt(draft("mallory", "theirs"), &server.signer, 2, None),
+        resigned(unknown),
+        forged,
+    ];
+    let mut at_entry = Vec::new();
+    for receipt in events {
+        at_entry.push(server.append(&alice, held(receipt)).await);
+    }
+
+    let receipts = Arc::new(InMemoryReceipts::new());
+    let context = server
+        .rebuild_into(Arc::new(InMemoryAssetIndex::new()))
+        .with_receipts(receipts.clone());
+    for mode in [Mode::DryRun, Mode::Apply] {
+        let report = rebuild(&context, mode).await.expect("the pass goes on");
+        let owner = &report.owners[0];
+        let refused: Vec<u64> = owner
+            .receipts_refused
+            .iter()
+            .map(|refused| refused.ledger_seq)
+            .collect();
+        assert_eq!(refused, at_entry[1..], "{mode:?}: {owner:?}");
+        assert!(report.has_faults());
+        assert_eq!(owner.receipts_filed, usize::from(mode == Mode::Apply));
+    }
+    let next = receipts
+        .issue(draft("alice", "2"), &server.signer)
+        .await
+        .expect("the chain goes on");
+    assert_eq!(next.core.receipt_seq, 2);
+    assert_eq!(
+        next.core.prior_receipt_hash,
+        Some(crate::attestation::chain_hash(&first))
+    );
+}
+
+/// A host that holds no key cannot check a receipt, and files what the links reach.
+#[tokio::test]
+async fn a_host_without_a_key_files_receipts_unchecked() {
+    use crate::attestation::{InMemoryReceipts, conformance, sign_receipt};
+
+    let server = Server::new();
+    let draft = conformance::draft("alice", "1", "a", b"one");
+    let alice = draft.owner_id.clone();
+    let receipt = sign_receipt(draft, &server.signer, 1, None);
+    server
+        .append(
+            &alice,
+            LedgerEvent::Receipt {
+                receipt: Box::new(receipt),
+            },
+        )
+        .await;
+    let mut context = server
+        .rebuild_into(Arc::new(InMemoryAssetIndex::new()))
+        .with_receipts(Arc::new(InMemoryReceipts::new()));
+    context.keys = LedgerKeys::default();
+    let report = rebuild(&context, Mode::Apply).await.expect("a pass");
+    assert_eq!(report.owners[0].receipts_filed, 1);
+    assert!(report.owners[0].receipts_refused.is_empty());
 }

@@ -57,7 +57,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use crate::blob::{BlobStore, ContentAddress};
+use crate::blob::{BlobStore, ContentAddress, Recheck};
 use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::index::{AssetIndex, AssetState};
 use crate::store::{AssetId, BlobRole, Clock, OwnerId, UserId};
@@ -182,12 +182,9 @@ pub struct BlobVerdict {
 pub enum DeepVerdict {
     /// The bytes on disk hash to the address they are filed under.
     Intact,
-    /// They do not. The blob is corrupt, whatever the structural check said.
-    ///
-    /// The contract's own validation bullet: *"corrupt a stored blob's bytes on disk; assert the
-    /// structural check still reports `stored = true` but `deep = true` reports a hash
-    /// mismatch."* `stored` is a question about the filesystem and this is a question about the
-    /// bytes, and silent corruption is exactly where the two diverge.
+    /// They did not, or could not be read. The blob is in quarantine and recorded as lost, so the
+    /// same verdict reports it neither stored nor retrievable, and a client that holds the bytes
+    /// uploads them again.
     Corrupt,
     /// This blob was not re-read, because its size does not fit what is left of the account's
     /// budget.
@@ -330,17 +327,28 @@ async fn verify_one(
         // The deep scan, when one was asked for. Only for a blob that is actually there —
         // re-hashing an absent blob has nothing to compare, and `stored = false` already says
         // everything a client needs.
-        let deep = match (depth, &stat) {
-            (Depth::Structural, _) | (Depth::Deep(_), None) => None,
+        let (deep, stored) = match (depth, &stat) {
+            (_, None) => (None, false),
+            (Depth::Structural, Some(_)) => (None, true),
             (Depth::Deep(counters), Some(stat)) => {
                 if admit_reread(counters, owner, stat.size).await? {
-                    Some(rehash(context, hash).await?)
+                    // A blob that failed its re-hash, or went meanwhile, is no longer stored, and
+                    // the same answer says so.
+                    let deep = rehash(context, hash).await?;
+                    (deep, deep == Some(DeepVerdict::Intact))
                 } else {
-                    Some(DeepVerdict::RateLimited)
+                    (Some(DeepVerdict::RateLimited), true)
                 }
             }
         };
-        let stored = stat.is_some();
+        if !stored {
+            crate::loss::missing(context.index(), context.blobs(), hash, checked_at)
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, %hash, "a missing blob could not be recorded as lost");
+                    VerifyUnavailable("the loss could not be recorded".to_owned())
+                })?;
+        }
 
         blobs.push(BlobVerdict {
             hash: hash.clone(),
@@ -441,59 +449,23 @@ pub fn attested(
         .collect()
 }
 
-/// How much of a blob is read into memory at once during a deep scan.
-///
-/// A megabyte. The point of streaming here is not speed, it is that a deep verify of a
-/// multi-gigabyte original must not be a multi-gigabyte allocation — which would turn the
-/// I/O-amplification attack this feature is rate-limited against into a memory one that no
-/// budget bounds.
-const REHASH_CHUNK_BYTES: usize = 1024 * 1024;
-
-/// Re-read `address` and compare what it hashes to against the address it is filed under.
-///
-/// Streams through [`BlobStore::read_at`] a megabyte at a time
-/// and never holds the whole blob. A short read ends the walk: the store is append-only and
-/// committed, so fewer bytes than the address implies is itself corruption, and the digest will
-/// say so.
+/// Re-hash one blob from its device, for the deep half of a verdict. A blob that fails it is in
+/// quarantine and on record as lost when this returns (#1370). `None` for one that is gone.
 async fn rehash(
     context: &VerifyContext,
     address: &ContentAddress,
-) -> Result<DeepVerdict, VerifyUnavailable> {
-    use capsule_core::crypto::hash::Sha256Hasher;
-
-    let mut hasher = Sha256Hasher::new();
-    let mut offset = 0_u64;
-    loop {
-        let chunk = context
-            .blobs()
-            .read_at(address, offset, REHASH_CHUNK_BYTES)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, %address, "a deep verify could not read a blob");
-                VerifyUnavailable("the blob store could not be read".to_owned())
-            })?;
-        let Some(chunk) = chunk.filter(|chunk| !chunk.is_empty()) else {
-            break;
-        };
-        offset = offset.saturating_add(chunk.len() as u64);
-        hasher.update(&chunk);
-        if chunk.len() < REHASH_CHUNK_BYTES {
-            break;
+) -> Result<Option<DeepVerdict>, VerifyUnavailable> {
+    let now = context.clock().now();
+    match crate::loss::recheck(context.index(), context.blobs(), address, now).await {
+        Ok(Recheck::Intact { .. }) => Ok(Some(DeepVerdict::Intact)),
+        Ok(Recheck::Corrupt { .. } | Recheck::Unreadable { .. }) => Ok(Some(DeepVerdict::Corrupt)),
+        Ok(Recheck::Absent) => Ok(None),
+        Err(error) => {
+            tracing::error!(%error, %address, "a deep verify could not re-hash a blob");
+            Err(VerifyUnavailable(
+                "the blob store could not be read".to_owned(),
+            ))
         }
-    }
-
-    let actual = hasher.finalize().to_hex();
-    if actual == address.as_str() {
-        Ok(DeepVerdict::Intact)
-    } else {
-        // The finding the whole feature exists for: `stored` is a question about the filesystem
-        // and this is a question about the bytes. Silent corruption is exactly where they part.
-        tracing::error!(
-            %address,
-            found = %actual,
-            "a deep verify found a blob whose bytes are not its address"
-        );
-        Ok(DeepVerdict::Corrupt)
     }
 }
 

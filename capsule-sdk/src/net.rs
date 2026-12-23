@@ -184,13 +184,13 @@ impl ConnectionClass {
     }
 
     /// The **bounded `Range` window** a blob fetch uses on this class, or `None`
-    /// for the open-ended remainder.
+    /// where the class asks for nothing smaller than every fetch's own bound
+    /// ([`SINK_WINDOW`](crate::fetch::SINK_WINDOW)).
     ///
     /// Adverse-network posture (networking doc, "Bounded transfer windows under
     /// `adverse`"): only [`ConnectionClass::Adverse`] shrinks fetches to a bounded
     /// window ([`ADVERSE_RANGE_WINDOW`]) so each request is small enough to usually
-    /// complete between mid-transfer resets; every other class fetches the whole
-    /// remaining range in one request (`None`). The window size is client-tunable
+    /// complete between mid-transfer resets. The window size is client-tunable
     /// policy, not protocol surface.
     #[must_use]
     pub fn range_window(self) -> Option<u64> {

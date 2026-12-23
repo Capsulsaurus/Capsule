@@ -15,6 +15,14 @@
 //! - a recorded version no migration defines is a refusal, never something to skip: that
 //!   database was migrated by a newer build, or by a build with a migration this one lost.
 //!
+//! # One run at a time
+//!
+//! `up` and `down` hold a PostgreSQL advisory lock ([`RUN_LOCK`]) from before they read the
+//! ledger until they return, so a second run waits and then plans from the ledger the first one
+//! left. The lock belongs to a transaction of its own that does nothing else: it ends with the
+//! run, or with the connection of a run that died, so there is nothing to clear by hand. That
+//! transaction and the migrations' own need two connections of the caller's pool.
+//!
 //! The migrations themselves keep their `use sea_orm_migration::prelude::*`: the crate root
 //! names itself `sea_orm_migration`, and an applied migration's source is never edited (its
 //! checksum is in the ledger; see the crate docs).
@@ -24,13 +32,19 @@ use sea_orm::sea_query::{
     TableAlterStatement, TableCreateStatement, TableDropStatement,
 };
 use sea_orm::{
-    ConnectionTrait, DatabaseExecutor, DbBackend, DbErr, IntoDatabaseExecutor, Statement,
-    StatementBuilder, TransactionTrait,
+    ConnectionTrait, DatabaseExecutor, DatabaseTransaction, DbBackend, DbErr, IntoDatabaseExecutor,
+    Statement, StatementBuilder, TransactionTrait,
 };
 use tracing::{debug, info, instrument};
 
 /// The ledger of applied migrations, under the name `sea-orm-migration` gave it.
 pub const MIGRATION_TABLE: &str = "seaql_migrations";
+
+/// The advisory lock a run holds: an arbitrary constant, the ASCII of `capsmigr`.
+///
+/// PostgreSQL scopes advisory locks to one database, so runs against two databases of one server
+/// do not wait for each other.
+pub const RUN_LOCK: i64 = i64::from_be_bytes(*b"capsmigr");
 
 /// A migration's name: the stem of the file that defines it, which is also its ledger version.
 pub trait MigrationName {
@@ -222,6 +236,7 @@ pub trait MigratorTrait: Send {
         C: IntoDatabaseExecutor<'c>,
     {
         let db = db.into_database_executor();
+        let run = lock_run(&db).await?;
         let migrations = Self::migrations();
         let statuses = load_statuses(&db, &migrations).await?;
         let indices = to_apply(&statuses, steps);
@@ -229,7 +244,7 @@ pub trait MigratorTrait: Send {
         for index in indices {
             apply(&db, migrations[index].as_ref(), Direction::Up).await?;
         }
-        Ok(())
+        run.commit().await
     }
 
     /// Roll back the applied migrations, newest first; all of them, or the last `steps`.
@@ -243,6 +258,7 @@ pub trait MigratorTrait: Send {
         C: IntoDatabaseExecutor<'c>,
     {
         let db = db.into_database_executor();
+        let run = lock_run(&db).await?;
         let migrations = Self::migrations();
         let statuses = load_statuses(&db, &migrations).await?;
         let indices = to_roll_back(&statuses, steps);
@@ -250,7 +266,7 @@ pub trait MigratorTrait: Send {
         for index in indices {
             apply(&db, migrations[index].as_ref(), Direction::Down).await?;
         }
-        Ok(())
+        run.commit().await
     }
 }
 
@@ -258,6 +274,37 @@ pub trait MigratorTrait: Send {
 enum Direction {
     Up,
     Down,
+}
+
+/// Wait for [`RUN_LOCK`] and hold it for as long as the returned transaction lives.
+///
+/// The transaction is idle while the migrations run, so the server's timeout for idle
+/// transactions is switched off in it: a timeout would end the lock in the middle of a run.
+async fn lock_run(db: &DatabaseExecutor<'_>) -> Result<DatabaseTransaction, DbErr> {
+    let run = db.begin().await?;
+    run.execute_unprepared("SET LOCAL idle_in_transaction_session_timeout = 0")
+        .await?;
+    let held = run
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_try_advisory_xact_lock($1) AS held",
+            [RUN_LOCK.into()],
+        ))
+        .await?
+        .map(|row| row.try_get::<bool>("", "held"))
+        .transpose()?
+        .unwrap_or(false);
+    if !held {
+        info!("another migration run holds the lock; waiting for it to finish");
+        run.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock($1)",
+            [RUN_LOCK.into()],
+        ))
+        .await?;
+    }
+    debug!("holding the migration run lock");
+    Ok(run)
 }
 
 /// Create the ledger if it is missing, read it, and pair it with `migrations`.

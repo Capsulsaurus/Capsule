@@ -1,18 +1,19 @@
-//! The server-side integrity scrub — read-only, classifying, never repairing.
+//! The server-side integrity scrub: it checks, classifies, and acts on two findings only.
 //!
-//! # Why it may not fix anything
+//! # Why it repairs nothing else
 //!
 //! The scrub exists to catch the case where the index and the blob store have drifted, and the
-//! only honest thing it can do about a discrepancy is **name it**. It does not adjudicate which
-//! side is wrong, because misassigned fault is how a "repair" deletes the last good copy: a
-//! dangling reference looks identical whether the blob was lost or the row was written in
-//! error, and the two call for opposite actions.
+//! only honest thing it can do about most discrepancies is **name them**. It does not adjudicate
+//! which side is wrong, because misassigned fault is how a "repair" deletes the last good copy.
 //!
-//! Repair therefore stays with the paths that own it — [`crate::gc`] for orphans, an index
+//! A blob whose bytes are not its address's is different: the address itself says which side is
+//! wrong, and only a client can put it right. So the scrub quarantines it and records it as lost,
+//! as it records a blob a row names and the store does not hold ([`crate::loss`], #1370). Neither
+//! drops a row or a byte. A receipt that an unbroken owner ledger lacks is the other: with the
+//! attestation key it is appended there, which only adds ([`crate::attestation::fill`]).
+//!
+//! Every other repair stays with the path that owns it: [`crate::gc`] for orphans, an index
 //! rebuild for a lost index and for a drifted pulled quota total, an operator for quarantines.
-//! Keeping the check separate from every write path is also what stops a hot-path bug from being
-//! a bug in the check that would catch it, which is the whole reason this is a distinct code
-//! path rather than an assertion.
 //!
 //! # What it checks, and what it cannot
 //!
@@ -20,12 +21,13 @@
 //! | --- | --- |
 //! | 1. Row → blob presence, with the `awaiting-original` carve-out | done |
 //! | 2. Blob → row presence (orphans) | done |
-//! | 3. Byte integrity, re-hashing under [`Depth::Deep`] | done |
+//! | 3. Byte integrity, re-hashing from the device under [`Depth::Deep`] | done |
 //! | 4. Chain ⇄ index: the chain walks back to a `create` | done |
 //! | 5. Mirrored-fact agreement | done |
 //! | 6. Ledger ⇄ index: each owner ledger verifies, and each entry has its row | done |
 //! | 7. Debris and quarantine inventory | done |
 //! | 8. Quota ledger: each stored pulled total equals its derivation | done |
+//! | 9. Receipts ⇄ ledger: each receipt is in its owner's ledger, in one unbroken chain | done |
 //!
 //! Checks 4 and 5 decode manifests, and they do it through [`crate::ledger::manifest`], the
 //! server's one manifest parser, shared with the index rebuild and fuzzed. The write path never
@@ -43,20 +45,30 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use capsule_core::crypto::hash::Sha256Hasher;
+use jiff::{SignedDuration, Timestamp};
 
-use crate::blob::{BlobStore, ContentAddress};
-use crate::gc::HeldBlobs;
-use crate::index::{AssetIndex, AssetState};
+use crate::attestation::{AttestationContext, ReceiptLog, fill};
+use crate::blob::{BlobStore, ContentAddress, Recheck};
+use crate::gc::References;
+use crate::index::AssetState;
 use crate::ledger::manifest::ManifestFault;
 use crate::ledger::replay::{self, LedgerKeys, Resolution};
 use crate::ledger::{ChainFault, OwnerLedger};
 use crate::quota::{PulledDrift, QuotaStore};
-use crate::share::ShareStore;
-use crate::store::{AssetId, BlobRole, Clock, OwnerId, StoreError, UploadSessionStore, UserId};
+use crate::store::{AssetId, BlobRole, Clock, OwnerId, StoreError, UserId};
 
-/// How many bytes to hash at a time when re-hashing a blob.
-const HASH_WINDOW: usize = 1024 * 1024;
+pub mod position;
+
+use self::position::{DeepPosition, ScrubPositions};
+
+/// How long a round over the whole store may take.
+///
+/// A blob is read again at most two rounds after it was last read, when one round ran ahead of
+/// its pace and the next kept to it. Two of these are inside the 30 days the design promises.
+const ROUND: SignedDuration = SignedDuration::from_hours(14 * 24);
+
+/// How often a deep pass runs at least. A pass covers what is due before the next one.
+const PASS_INTERVAL: SignedDuration = SignedDuration::from_hours(24);
 
 /// How much work a pass may do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +118,21 @@ pub enum Finding {
         address: ContentAddress,
         /// What its bytes actually hash to.
         found: String,
+    },
+    /// The device could not read a blob's bytes. It is in quarantine and recorded as lost.
+    BlobUnreadable {
+        /// Where the blob was.
+        address: ContentAddress,
+        /// What the device said.
+        detail: String,
+    },
+    /// A blob an asset names was lost in an earlier pass, or by a read, and no client has
+    /// uploaded it again.
+    BlobLost {
+        /// The blob.
+        address: ContentAddress,
+        /// When it was found lost.
+        since: Timestamp,
     },
     /// An asset's chain head names a provenance blob the store does not hold.
     ///
@@ -197,6 +224,35 @@ pub enum Finding {
         /// The asset the entry names.
         asset: AssetId,
     },
+    /// A custody receipt that is neither in the database nor in the owner ledger (check 9).
+    ///
+    /// Evidence that is gone. A client that kept its copy still holds it.
+    ReceiptLost {
+        /// Whose receipt it was.
+        owner: OwnerId,
+        /// Its position in its chain.
+        receipt_seq: u64,
+        /// The asset it covered.
+        asset: AssetId,
+    },
+    /// A custody receipt only the database holds, on a host that cannot append it to the owner
+    /// ledger (check 9).
+    ReceiptUnledgered {
+        /// Whose receipt it is.
+        owner: OwnerId,
+        /// Its position in its chain.
+        receipt_seq: u64,
+        /// The asset it covers.
+        asset: AssetId,
+    },
+    /// A position of an owner's receipt chain that is missing, or that does not name its
+    /// predecessor (check 9).
+    ReceiptChainBroken {
+        /// Whose chain it is.
+        owner: OwnerId,
+        /// The first position after the break.
+        receipt_seq: u64,
+    },
     /// A staged upload with no live session behind it.
     StaleStage {
         /// The upload the stage belongs to.
@@ -228,6 +284,8 @@ impl Finding {
             Self::DanglingReference { .. } => "dangling_reference",
             Self::Orphan { .. } => "orphan",
             Self::ByteMismatch { .. } => "byte_mismatch",
+            Self::BlobUnreadable { .. } => "blob_unreadable",
+            Self::BlobLost { .. } => "blob_lost",
             Self::ChainHeadUnresolvable { .. } => "chain_head_unresolvable",
             Self::ManifestUnreadable { .. } => "manifest_unreadable",
             Self::MirroredFactMismatch { .. } => "mirrored_fact_mismatch",
@@ -236,10 +294,28 @@ impl Finding {
             Self::Quarantined { .. } => "quarantined",
             Self::LedgerBroken { .. } => "ledger_broken",
             Self::LedgerEntryUnindexed { .. } => "ledger_entry_unindexed",
+            Self::ReceiptLost { .. } => "receipt_lost",
+            Self::ReceiptUnledgered { .. } => "receipt_unledgered",
+            Self::ReceiptChainBroken { .. } => "receipt_chain_broken",
             Self::StaleStage { .. } => "stale_stage",
             Self::PulledQuotaDrift { .. } => "pulled_quota_drift",
         }
     }
+}
+
+/// How long after its receipt a finalization has to reach the ledger before check 9 calls the
+/// receipt missing.
+const RECEIPT_SETTLES: jiff::SignedDuration = jiff::SignedDuration::from_mins(1);
+
+/// What the quarantine holds (#1598).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QuarantineSummary {
+    /// How many blobs.
+    pub blobs: usize,
+    /// Their bytes together.
+    pub bytes: u64,
+    /// When the oldest was put there.
+    pub oldest: Option<Timestamp>,
 }
 
 /// What one pass found.
@@ -249,10 +325,7 @@ pub struct ScrubReport {
     pub findings: Vec<Finding>,
     /// How many bytes the deep check actually read.
     pub bytes_hashed: u64,
-    /// Whether the deep check stopped early because it reached its budget.
-    ///
-    /// Reported rather than silent: a clean report from a truncated pass is not a clean store,
-    /// and an operator alerting on the finding count needs to know the difference.
+    /// Whether a deep pass stopped with blobs left to read. The next one goes on from there.
     pub budget_exhausted: bool,
     /// Whether check 6 verified the ledgers' links without their signatures.
     ///
@@ -260,14 +333,18 @@ pub struct ScrubReport {
     /// or torn entry, and only the signatures catch an edit re-linked behind it. Reported so a
     /// clean pass is not read as more than it checked.
     pub ledger_links_only: bool,
+    /// How many receipts the ledgers lacked and this pass appended to them (check 9).
+    pub receipts_ledgered: usize,
+    /// What the quarantine holds, on every run.
+    pub quarantine: QuarantineSummary,
 }
 
 impl ScrubReport {
-    /// Whether the store and index agree.
-    ///
-    /// A **truncated** deep pass with no findings is not clean: it did not finish looking.
+    /// Whether nothing was found. A deep pass that stopped at its budget found nothing in what it
+    /// read, which is all any one pass says.
+    #[must_use]
     pub fn is_clean(&self) -> bool {
-        self.findings.is_empty() && !self.budget_exhausted
+        self.findings.is_empty()
     }
 
     /// How many findings of `class` this pass produced.
@@ -298,17 +375,16 @@ impl ScrubReport {
 /// The scrub's collaborators.
 #[derive(Debug, Clone)]
 pub struct ScrubContext {
-    index: Arc<dyn AssetIndex>,
+    references: References,
     blobs: Arc<dyn BlobStore>,
-    uploads: Arc<dyn UploadSessionStore>,
-    /// The share links, whose live serve sets hold blobs no asset row names (#653).
-    shares: Arc<dyn ShareStore>,
     /// What "live" is judged against.
     clock: Arc<dyn Clock>,
+    /// Where the deep pass stopped.
+    positions: Arc<dyn ScrubPositions>,
     /// The owner ledgers and the keys they verify under, for check 6. `None` skips the check.
     ledger: Option<(Arc<dyn OwnerLedger>, LedgerKeys)>,
-    /// The pulled albums' claims on metadata blobs (#1141). `None` counts none as a reference.
-    held: Option<Arc<dyn HeldBlobs>>,
+    /// The receipt log, for check 9, and what appends a receipt the ledger lacks (#1602).
+    receipts: Option<(Arc<dyn ReceiptLog>, Option<AttestationContext>)>,
     /// The quota ledger, for check 8 (#1183). `None` skips the check.
     quotas: Option<Arc<dyn QuotaStore>>,
 }
@@ -319,30 +395,20 @@ impl ScrubContext {
     /// Takes the same share store the collector reads, so the two agree on what an orphan is:
     /// a blob the collector keeps for a live link is not one the scrub reports for it.
     pub fn new(
-        index: Arc<dyn AssetIndex>,
+        references: References,
         blobs: Arc<dyn BlobStore>,
-        uploads: Arc<dyn UploadSessionStore>,
-        shares: Arc<dyn ShareStore>,
         clock: Arc<dyn Clock>,
+        positions: Arc<dyn ScrubPositions>,
     ) -> Self {
         Self {
-            index,
+            references,
             blobs,
-            uploads,
-            shares,
             clock,
+            positions,
             ledger: None,
-            held: None,
+            receipts: None,
             quotas: None,
         }
-    }
-
-    /// Count every claim `held` answers for as a reference, as the collector does (#1141), so a
-    /// pulled metadata blob the collector keeps is not one the scrub reports as an orphan.
-    #[must_use]
-    pub fn with_held_blobs(mut self, held: Arc<dyn HeldBlobs>) -> Self {
-        self.held = Some(held);
-        self
     }
 
     /// Also run check 6 over `ledger`, verifying under `keys`.
@@ -352,6 +418,20 @@ impl ScrubContext {
     #[must_use]
     pub fn with_ledger(mut self, ledger: Arc<dyn OwnerLedger>, keys: LedgerKeys) -> Self {
         self.ledger = Some((ledger, keys));
+        self
+    }
+
+    /// Also run check 9 over `receipts`, beside the ledgers of [`Self::with_ledger`].
+    ///
+    /// `attestation` appends to the ledger what it lacks. A host without the attestation key passes
+    /// `None`, and the receipts are reported instead.
+    #[must_use]
+    pub fn with_receipts(
+        mut self,
+        receipts: Arc<dyn ReceiptLog>,
+        attestation: Option<AttestationContext>,
+    ) -> Self {
+        self.receipts = Some((receipts, attestation));
         self
     }
 
@@ -369,7 +449,10 @@ impl ScrubContext {
 
 /// Run one scrub pass.
 ///
-/// Mutates nothing, by construction: every call below is a read.
+/// It writes only this: a deep pass quarantines a blob whose bytes are not its address's and records
+/// where it stopped; a blob that an asset names and the store lacks is recorded as lost, and as
+/// repaired once it is back; and with the attestation key, a receipt the owner ledger lacks is
+/// appended to it, after which the database drops its copy. No asset row changes.
 ///
 /// # Errors
 ///
@@ -380,7 +463,8 @@ impl ScrubContext {
 pub async fn scrub(context: &ScrubContext, depth: Depth) -> Result<ScrubReport, StoreError> {
     let mut report = ScrubReport::default();
 
-    rows_resolve_to_blobs(context, &mut report).await?;
+    let lost = losses_are_open(context, &mut report).await?;
+    rows_resolve_to_blobs(context, &lost, &mut report).await?;
     mirrored_facts_agree(context, &mut report).await?;
     blobs_are_referenced(context, depth, &mut report).await?;
     ledger_agrees(context, &mut report).await?;
@@ -401,13 +485,16 @@ pub async fn scrub(context: &ScrubContext, depth: Depth) -> Result<ScrubReport, 
 
 /// Checks 1 and the weaker half of 4: every referenced address is held, and every asset's
 /// chain head names a provenance blob that exists.
+///
+/// One this pass is the first to miss is recorded as lost; one in `lost` was reported as that.
 async fn rows_resolve_to_blobs(
     context: &ScrubContext,
+    lost: &BTreeSet<ContentAddress>,
     report: &mut ScrubReport,
 ) -> Result<(), StoreError> {
     let mut after: Option<AssetId> = None;
     loop {
-        let rows = context.index.rows(after.as_ref(), 256).await?;
+        let rows = context.references.index().rows(after.as_ref(), 256).await?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -416,6 +503,9 @@ async fn rows_resolve_to_blobs(
             // a dangling reference and not an absence to shrug at: it is the server's own
             // evidence about a write it accepted.
             for address in &row.superseded {
+                if lost.contains(address) {
+                    continue;
+                }
                 if context
                     .blobs
                     .stat(address)
@@ -428,9 +518,13 @@ async fn rows_resolve_to_blobs(
                         role: BlobRole::Provenance,
                         address: address.clone(),
                     });
+                    record_missing(context, address).await?;
                 }
             }
             for blob in &row.blobs {
+                if lost.contains(&blob.address) {
+                    continue;
+                }
                 let held = context
                     .blobs
                     .stat(&blob.address)
@@ -452,6 +546,7 @@ async fn rows_resolve_to_blobs(
                     role: blob.role,
                     address: blob.address.clone(),
                 });
+                record_missing(context, &blob.address).await?;
             }
 
             // A published asset claims a chain head; it must name a provenance blob the store
@@ -491,7 +586,7 @@ async fn rows_resolve_to_blobs(
 /// implementation of manifest parsing is exactly what sharing `capsule_core::validation` exists
 /// to prevent.
 ///
-/// It is also the one place where reading it is clearly *safe*: the scrub is read-only, off the
+/// It is also the one place where reading it is clearly *safe*: this check only reads, is off the
 /// hot path, and acts on nothing it finds. A hot-path parser would be a second authority on what
 /// a manifest says; this is a witness.
 ///
@@ -517,7 +612,7 @@ async fn mirrored_facts_agree(
 ) -> Result<(), StoreError> {
     let mut after: Option<AssetId> = None;
     loop {
-        let rows = context.index.rows(after.as_ref(), 256).await?;
+        let rows = context.references.index().rows(after.as_ref(), 256).await?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -717,18 +812,70 @@ fn compare(
     }
 }
 
-/// Checks 2 and 3: orphans, and (deeply) bit rot.
+/// A blob a row names is not in the store: put it on record as lost.
+async fn record_missing(
+    context: &ScrubContext,
+    address: &ContentAddress,
+) -> Result<(), StoreError> {
+    let index = context.references.index().as_ref();
+    crate::loss::missing(index, context.blobs.as_ref(), address, context.clock.now()).await?;
+    Ok(())
+}
+
+/// Settle the losses on record: report each still open with its age, clear one whose blob is
+/// back, and drop one no asset names any more. Answers the ones still open.
+async fn losses_are_open(
+    context: &ScrubContext,
+    report: &mut ScrubReport,
+) -> Result<BTreeSet<ContentAddress>, StoreError> {
+    let index = context.references.index();
+    let mut open = BTreeSet::new();
+    for loss in index.losses().await? {
+        if loss.repaired_at.is_some() {
+            continue;
+        }
+        let address = &loss.address;
+        if context
+            .blobs
+            .stat(address)
+            .await
+            .map_err(blob_failure)?
+            .is_some()
+        {
+            // Every write to an address hashed the bytes first, except an operator's, and the
+            // deep pass reads those like any other.
+            crate::loss::repaired(index.as_ref(), address, context.clock.now()).await?;
+        } else if index.reference_count(address).await? == 0 {
+            index.forget_loss(address).await?;
+            tracing::info!(%address, "no asset names a lost blob any more; its record is dropped");
+        } else {
+            report.findings.push(Finding::BlobLost {
+                address: address.clone(),
+                since: loss.found_at,
+            });
+            open.insert(loss.address);
+        }
+    }
+    Ok(open)
+}
+
+/// Checks 2 and 3: every blob is named by something, and under a deep pass its bytes are its
+/// address's.
 async fn blobs_are_referenced(
     context: &ScrubContext,
     depth: Depth,
     report: &mut ScrubReport,
 ) -> Result<(), StoreError> {
-    let budget = match depth {
-        Depth::Structural => 0,
-        Depth::Deep { budget } => budget,
-    };
-
     let now = context.clock.now();
+    let position = match depth {
+        Depth::Structural => None,
+        Depth::Deep { .. } => Some(context.positions.read().await?.unwrap_or(DeepPosition {
+            after: None,
+            round_started: now,
+        })),
+    };
+    // What the store holds, and how much of it this round has read.
+    let (mut total, mut read) = (0_u64, 0_u64);
     let mut after = None;
     loop {
         let page = context
@@ -737,29 +884,25 @@ async fn blobs_are_referenced(
             .await
             .map_err(blob_failure)?;
         for entry in &page.entries {
-            // The collector's own three questions, in its order (`gc::visit`): a live share
-            // link and a pulled album's claim are references too, each asked only when nothing
-            // before it holds the blob.
-            if context.index.reference_count(&entry.address).await? == 0
-                && !context.shares.names_live(&entry.address, now).await?
-                && !crate::gc::held_by(context.held.as_ref(), &entry.address).await?
+            // The collector's own question, so the scrub calls an orphan only what a collection
+            // would mark.
+            if context
+                .references
+                .keeping(&entry.address, now)
+                .await?
+                .is_none()
             {
                 report.findings.push(Finding::Orphan {
                     address: entry.address.clone(),
                 });
             }
-            if matches!(depth, Depth::Deep { .. }) {
-                if report.bytes_hashed.saturating_add(entry.size) > budget {
-                    report.budget_exhausted = true;
-                    continue;
-                }
-                if let Some(found) = rehash(context, &entry.address, entry.size).await? {
-                    report.findings.push(Finding::ByteMismatch {
-                        address: entry.address.clone(),
-                        found,
-                    });
-                }
-                report.bytes_hashed = report.bytes_hashed.saturating_add(entry.size);
+            total = total.saturating_add(entry.size);
+            if let Some(DeepPosition {
+                after: Some(at), ..
+            }) = &position
+                && entry.address <= *at
+            {
+                read = read.saturating_add(entry.size);
             }
         }
         for path in &page.debris {
@@ -767,39 +910,106 @@ async fn blobs_are_referenced(
         }
         match page.next {
             Some(next) => after = Some(next),
-            None => return Ok(()),
+            None => break,
         }
     }
+    if let (Depth::Deep { budget }, Some(position)) = (depth, position) {
+        let due = due(total, now.duration_since(position.round_started)).saturating_sub(read);
+        if due > budget {
+            tracing::warn!(
+                budget,
+                due,
+                total,
+                "the deep pass reads past its budget, to read every blob within 30 days"
+            );
+        }
+        read_again(context, position, budget.max(due), report).await?;
+    }
+    Ok(())
 }
 
-/// Re-hash `address`'s bytes window by window, returning what they actually hash to when that
-/// disagrees with the name they are stored under.
-async fn rehash(
+/// How much of `total` a round that began `elapsed` ago must have read by the end of this pass.
+fn due(total: u64, elapsed: SignedDuration) -> u64 {
+    let by_next = elapsed
+        .checked_add(PASS_INTERVAL)
+        .unwrap_or(SignedDuration::MAX)
+        .as_secs()
+        .clamp(0, ROUND.as_secs());
+    let part = u128::from(total) * u128::from(by_next.unsigned_abs());
+    u64::try_from(part / u128::from(ROUND.as_secs().unsigned_abs())).unwrap_or(u64::MAX)
+}
+
+/// Check 3: read blobs from their device, from where the last pass stopped, until `slice` bytes
+/// are read or every blob has been.
+///
+/// At least one blob is read however large, so one larger than any budget is not skipped for
+/// ever: the pass that would exceed its slice leaves it, and the next one begins with it.
+async fn read_again(
     context: &ScrubContext,
-    address: &ContentAddress,
-    size: u64,
-) -> Result<Option<String>, StoreError> {
-    let mut hasher = Sha256Hasher::new();
-    let mut offset = 0;
-    while offset < size {
-        let Some(window) = context
+    mut position: DeepPosition,
+    slice: u64,
+    report: &mut ScrubReport,
+) -> Result<(), StoreError> {
+    let index = context.references.index().as_ref();
+    let began_at = position.after.clone();
+    let mut wrapped = false;
+    let mut blobs = 0_usize;
+    'pass: loop {
+        let page = context
             .blobs
-            .read_at(address, offset, HASH_WINDOW)
+            .enumerate(position.after.as_ref(), 256)
             .await
-            .map_err(blob_failure)?
-        else {
-            // It vanished mid-pass. Not a byte mismatch — the row-side walk reports a missing
-            // blob, and claiming rot for an absence would misclassify the finding.
-            return Ok(None);
-        };
-        if window.is_empty() {
-            break;
+            .map_err(blob_failure)?;
+        for entry in &page.entries {
+            if wrapped && began_at.as_ref().is_some_and(|at| entry.address > *at) {
+                break 'pass;
+            }
+            if blobs > 0 && report.bytes_hashed.saturating_add(entry.size) > slice {
+                report.budget_exhausted = true;
+                break 'pass;
+            }
+            let now = context.clock.now();
+            match crate::loss::recheck(index, context.blobs.as_ref(), &entry.address, now).await? {
+                Recheck::Intact { .. } => {}
+                Recheck::Corrupt { found, .. } => report.findings.push(Finding::ByteMismatch {
+                    address: entry.address.clone(),
+                    found,
+                }),
+                Recheck::Unreadable { detail } => report.findings.push(Finding::BlobUnreadable {
+                    address: entry.address.clone(),
+                    detail,
+                }),
+                // It went while the pass ran. The next pass over the rows says whether a row
+                // still names it.
+                Recheck::Absent => continue,
+            }
+            blobs += 1;
+            report.bytes_hashed = report.bytes_hashed.saturating_add(entry.size);
+            position.after = Some(entry.address.clone());
         }
-        offset = offset.saturating_add(window.len() as u64);
-        hasher.update(&window);
+        if page.next.is_none() {
+            position = DeepPosition {
+                after: None,
+                round_started: context.clock.now(),
+            };
+            tracing::info!("the deep scrub read the last blob; a new round begins");
+            // From the first blob to the last: everything was read.
+            if wrapped || began_at.is_none() {
+                break;
+            }
+            wrapped = true;
+        }
+        // A pass that dies loses a page of its progress, not all of it.
+        context.positions.save(position.clone()).await?;
     }
-    let found = hasher.finalize().to_hex();
-    Ok((found != address.as_str()).then_some(found))
+    context.positions.save(position).await?;
+    tracing::info!(
+        blobs,
+        bytes = report.bytes_hashed,
+        slice,
+        "a deep pass finished"
+    );
+    Ok(())
 }
 
 /// Check 6: every owner ledger verifies, and every write it records has its row.
@@ -814,14 +1024,21 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
     report.ledger_links_only = !keys.checks_signatures();
     let owners = crate::ledger::owners_to_verify(
         ledger.owners().await.map_err(ledger_failure)?,
-        context.index.anchored_owners().await?,
+        context.references.index().anchored_owners().await?,
     );
+    let filed = match &context.receipts {
+        Some((receipts, _)) => receipts.owners(false).await?,
+        None => Vec::new(),
+    };
+    // An owner with receipts and no ledger directory has lost the ledger that held them.
+    let owners: BTreeSet<OwnerId> = owners.into_iter().chain(filed).collect();
     for owner in owners {
         let scan = ledger.scan(&owner).await.map_err(ledger_failure)?;
         // The head the index recorded: without it a tail cut at an entry boundary reads as a
         // shorter, valid ledger.
-        let anchor = context.index.ledger_head(&owner).await?;
+        let anchor = context.references.index().ledger_head(&owner).await?;
         let chain = keys.verify(&owner, &scan, anchor);
+        let intact = chain.fault.is_none();
         if let Some(fault) = chain.fault {
             report.findings.push(Finding::LedgerBroken {
                 owner: owner.clone(),
@@ -829,13 +1046,22 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
                 fault,
             });
         }
+        receipts_agree(
+            context,
+            ledger.as_ref(),
+            &owner,
+            &scan.entries[..chain.verified],
+            intact,
+            report,
+        )
+        .await?;
         let mut seen = BTreeSet::new();
         for record in replay::custody(&scan.entries[..chain.verified]) {
             if record.resolution == Resolution::Refused || !seen.insert(record.asset_id.clone()) {
                 continue;
             }
             let asset = AssetId::new(record.asset_id.as_str());
-            if context.index.read(&asset).await?.is_none() {
+            if context.references.index().read(&asset).await?.is_none() {
                 report.findings.push(Finding::LedgerEntryUnindexed {
                     owner: owner.clone(),
                     ledger_seq: record.ledger_seq,
@@ -847,9 +1073,85 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
     Ok(())
 }
 
+/// Check 9: each receipt filed for `owner` is in its ledger, and the owner's own chain is whole.
+///
+/// The one check that writes to a ledger: with the attestation key, and into an unbroken ledger, it appends a
+/// receipt the ledger lacks. That only adds, and it is what lets the database keep no second copy.
+async fn receipts_agree(
+    context: &ScrubContext,
+    ledger: &dyn OwnerLedger,
+    owner: &OwnerId,
+    entries: &[crate::ledger::LedgerEntry],
+    intact: bool,
+    report: &mut ScrubReport,
+) -> Result<(), StoreError> {
+    let Some((receipts, attestation)) = &context.receipts else {
+        return Ok(());
+    };
+    let found = fill::reconcile(
+        &fill::Reconciliation {
+            receipts: receipts.as_ref(),
+            ledger,
+            attestation: attestation.as_ref().filter(|_| intact),
+            clock: context.clock.as_ref(),
+            settled: context.clock.now() - RECEIPT_SETTLES,
+        },
+        owner,
+        entries,
+    )
+    .await?;
+    report.receipts_ledgered += found.appended;
+    report
+        .findings
+        .extend(found.lost.into_iter().map(|receipt| Finding::ReceiptLost {
+            owner: owner.clone(),
+            receipt_seq: receipt.seq,
+            asset: receipt.asset_id,
+        }));
+    report
+        .findings
+        .extend(
+            found
+                .unledgered
+                .into_iter()
+                .map(|receipt| Finding::ReceiptUnledgered {
+                    owner: owner.clone(),
+                    receipt_seq: receipt.seq,
+                    asset: receipt.asset_id,
+                }),
+        );
+    report.findings.extend(
+        found
+            .broken
+            .into_iter()
+            .map(|at| Finding::ReceiptChainBroken {
+                owner: owner.clone(),
+                receipt_seq: at,
+            }),
+    );
+    Ok(())
+}
+
 /// Check 7: what is held for an operator, and what is staged with nothing behind it.
 async fn inventory(context: &ScrubContext, report: &mut ScrubReport) -> Result<(), StoreError> {
+    // One whose address was repaired waits for its retention to end, and needs nobody.
+    let repaired: BTreeSet<ContentAddress> = context
+        .references
+        .index()
+        .losses()
+        .await?
+        .into_iter()
+        .filter(|loss| loss.repaired_at.is_some())
+        .map(|loss| loss.address)
+        .collect();
     for held in context.blobs.quarantined().await.map_err(blob_failure)? {
+        report.quarantine.blobs += 1;
+        report.quarantine.bytes = report.quarantine.bytes.saturating_add(held.size);
+        let oldest = report.quarantine.oldest.get_or_insert(held.reason.at);
+        *oldest = held.reason.at.min(*oldest);
+        if repaired.contains(&held.address) {
+            continue;
+        }
         report.findings.push(Finding::Quarantined {
             address: held.address,
             code: held.reason.code,
@@ -857,7 +1159,7 @@ async fn inventory(context: &ScrubContext, report: &mut ScrubReport) -> Result<(
     }
 
     for upload in context.blobs.staged().await.map_err(blob_failure)? {
-        if context.uploads.read(&upload).await?.is_none() {
+        if context.references.uploads().read(&upload).await?.is_none() {
             report.findings.push(Finding::StaleStage { upload });
         }
     }

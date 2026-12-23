@@ -2,12 +2,15 @@
 //! in place. The only `lifecycle` file that reaches [`capsule_core::drop`].
 
 use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::encryption::{
-    blob_ciphertext_hash, decrypt_asset_vec, encrypt_asset_vec_with_prefix, seal_file_key,
-    seal_metadata_blob,
+    AssetEncryption, PlaintextReader, StreamError, blob_ciphertext_hash, encrypt_asset_with_prefix,
+    seal_file_key, seal_metadata_blob,
 };
-use capsule_core::crypto::hash;
+use capsule_core::crypto::hash::{Hash32, Sha256Hasher};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair, SealPurpose};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
@@ -15,7 +18,7 @@ use capsule_core::crypto::provenance::{
     WrappedFileKey,
 };
 use capsule_core::crypto::verify_asset::{
-    MetadataBinding, VerifyOutcome, verify_asset, verify_metadata_binding,
+    MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
 // The `UploadLinkIssuer` / `DropAdopter` traits are referenced by full path in their impl
 // headers below and pulled into scope locally at their (UFCS) call sites — keeping them out
@@ -24,11 +27,13 @@ use capsule_core::drop::{
     AdoptedDrop, DropDescriptor, DropError, DropId, LinkCaps, PassphraseVerifier, PendingDrop,
     SealedDrop, UploadLink, UploadLinkId, generate_opaque_id as generate_drop_id, open_drop_key,
 };
+use capsule_core::media::StillFormat;
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
 use super::derivatives::{PreparedStill, StillSource};
+use super::import::{MAX_HELD_STILL_BYTES, StagedOriginal, Tee, read_head};
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 
@@ -58,9 +63,47 @@ pub(super) struct IssuedLink {
 /// arrived through (so adoption can unwrap the right Drop Key).
 pub(super) struct InboxEntry {
     descriptor: DropDescriptor,
-    ciphertext: Vec<u8>,
+    ciphertext: StagedCiphertext,
     via_link: UploadLinkId,
     received_at: String,
+}
+
+/// A drop's ciphertext, in a file in the library's staging directory. It lives as long as its
+/// inbox row: dropped (adopted, discarded, or the workspace closed) it removes the file, and the
+/// next open scrubs what a crash left.
+struct StagedCiphertext(PathBuf);
+
+impl StagedCiphertext {
+    /// Spool `ciphertext` into `staging`, one buffer at a time.
+    fn spool(staging: &Path, drop: DropId, ciphertext: &mut dyn Read) -> io::Result<Self> {
+        fs::create_dir_all(staging)?;
+        let path = staging.join(format!("{}.drop", drop.0.simple()));
+        let mut file = fs::File::create_new(&path)?;
+        // From here on a failure removes the file.
+        let staged = Self(path);
+        let bytes = io::copy(ciphertext, &mut file)?;
+        tracing::debug!(drop_id = %drop.0, bytes, "drop: ciphertext staged");
+        Ok(staged)
+    }
+}
+
+impl Drop for StagedCiphertext {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_file(&self.0) {
+            tracing::warn!(path = %self.0.display(), %error, "drop: a staged ciphertext was not removed");
+        }
+    }
+}
+
+/// What one pass over a staged drop established.
+struct OpenedDrop {
+    /// The canonical encryption of the plaintext under the guest's key: the staged bytes' own.
+    canonical: AssetEncryption,
+    plaintext_hash: Hash32,
+    /// The staged plaintext: the whole of a still the decoder will take, else only its head.
+    still: Vec<u8>,
+    /// The plaintext at the asset's `{media}.tmp`, fsynced, removed unless it is committed.
+    original: StagedOriginal,
 }
 
 /// The longest file extension an adopted drop's media path may carry.
@@ -132,6 +175,22 @@ impl Workspace {
         via_link: UploadLinkId,
         sealed: SealedDrop,
     ) -> std::result::Result<DropId, DropError> {
+        self.receive_drop_from(
+            via_link,
+            sealed.descriptor,
+            &mut sealed.ciphertext.as_slice(),
+        )
+    }
+
+    /// [`receive_drop`](Self::receive_drop) over a ciphertext that is read rather than held: it
+    /// is spooled to the library's staging directory, still sealed, until it is adopted or
+    /// discarded.
+    pub fn receive_drop_from(
+        &mut self,
+        via_link: UploadLinkId,
+        descriptor: DropDescriptor,
+        ciphertext: &mut dyn Read,
+    ) -> std::result::Result<DropId, DropError> {
         let link = self
             .upload_links
             .get(&via_link)
@@ -140,16 +199,110 @@ impl Workspace {
             return Err(DropError::LinkRefused("link revoked"));
         }
         let drop_id = DropId(Uuid::now_v7());
+        let staging = self.root.join(".library").join("staging");
+        let ciphertext = StagedCiphertext::spool(&staging, drop_id, ciphertext)
+            .map_err(|e| DropError::Register(format!("staging the drop: {e}")))?;
         self.inbox.insert(
             drop_id,
             InboxEntry {
-                descriptor: sealed.descriptor,
-                ciphertext: sealed.ciphertext,
+                descriptor,
+                ciphertext,
                 via_link,
                 received_at: now_rfc3339(),
             },
         );
         Ok(drop_id)
+    }
+
+    /// Check a staged drop and stage its plaintext, in one pass that holds a few STREAM chunks:
+    /// the ciphertext is hashed and decrypted as it is read, and the plaintext is hashed, copied
+    /// to `{media}.tmp` and encrypted again as it comes out.
+    ///
+    /// The library keeps the plaintext and regenerates the ciphertext from it (`verify`,
+    /// `upload_bundle`), so the staged bytes must be exactly the canonical re-encryption under K
+    /// and the descriptor's nonce prefix. STREAM decryption alone admits encodings that do not
+    /// round-trip (a trailing empty last chunk on a chunk-multiple plaintext), and the
+    /// descriptor's sizes are guest-asserted; either would register an asset that then fails its
+    /// own `verify` and can never be pushed. The two ciphertexts are compared by their SHA-256.
+    ///
+    /// On any error the staged plaintext is removed.
+    fn open_staged_drop(
+        &self,
+        drop: DropId,
+        entry: &InboxEntry,
+        file_key: &[u8; 32],
+        (capture_utc, asset_id, ext): (i64, Uuid, &str),
+    ) -> std::result::Result<OpenedDrop, DropError> {
+        let descriptor = &entry.descriptor;
+        let io_failure = |e: io::Error| DropError::Register(format!("opening the drop: {e}"));
+        let staged = fs::File::open(&entry.ciphertext.0).map_err(io_failure)?;
+        let (original, file) = self
+            .stage_original(capture_utc, asset_id, ext)
+            .map_err(|e| DropError::Register(e.to_string()))?;
+
+        let mut ciphertext = Tee {
+            inner: staged,
+            hasher: Sha256Hasher::new(),
+            copy: None,
+        };
+        let mut plaintext = Tee {
+            inner: PlaintextReader::new(file_key, &descriptor.nonce_prefix, &mut ciphertext),
+            hasher: Sha256Hasher::new(),
+            copy: Some(file),
+        };
+        let canonical = encrypt_asset_with_prefix(
+            file_key,
+            descriptor.nonce_prefix,
+            &mut plaintext,
+            io::sink(),
+        )
+        .map_err(|error| match error {
+            StreamError::Io(e) if e.kind() != io::ErrorKind::InvalidData => io_failure(e),
+            _ => DropError::Crypto("staged drop ciphertext failed to decrypt"),
+        })?;
+        let Tee { hasher, copy, .. } = plaintext;
+        let plaintext_hash = hasher.finalize();
+        let staged_hash = ciphertext.hasher.finalize();
+        if canonical.ciphertext_hash != staged_hash
+            || canonical.plaintext_size != descriptor.plaintext_size
+            || canonical.chunk_size != descriptor.chunk_size
+        {
+            tracing::warn!(
+                drop_id = %drop.0,
+                staged = %staged_hash.to_hex(),
+                canonical = %canonical.ciphertext_hash.to_hex(),
+                declared_plaintext_size = descriptor.plaintext_size,
+                plaintext_len = canonical.plaintext_size,
+                "refusing a non-canonical guest drop"
+            );
+            return Err(DropError::Crypto(
+                "staged drop is not the canonical encryption of its plaintext",
+            ));
+        }
+
+        let mut file = copy.expect("the copy was given above");
+        file.sync_all().map_err(io_failure)?;
+        // As an import: a still the decoder takes is held, anything else is known by its head.
+        file.seek(SeekFrom::Start(0)).map_err(io_failure)?;
+        let mut still = read_head(&mut file).map_err(io_failure)?;
+        let decodable = StillFormat::detect(&still, ext).is_some_and(StillFormat::is_decodable);
+        if decodable && canonical.plaintext_size <= MAX_HELD_STILL_BYTES {
+            still.clear();
+            file.read_to_end(&mut still).map_err(io_failure)?;
+        }
+        tracing::debug!(
+            drop_id = %drop.0,
+            asset_id = %asset_id,
+            plaintext_size = canonical.plaintext_size,
+            held_bytes = still.len(),
+            "adoption: drop decrypted, checked and staged in one pass"
+        );
+        Ok(OpenedDrop {
+            canonical,
+            plaintext_hash,
+            still,
+            original,
+        })
     }
 
     /// Recover the Drop Key keypair for an issued link by unsealing its escrowed seed.
@@ -251,10 +404,13 @@ impl capsule_core::drop::DropAdopter for Workspace {
     /// header-derived `content_type`, pixel dimensions, LQIP, signed thumbnail derivatives —
     /// never fatal over pixels, reported in [`AdoptedDrop::derivatives`]), rewrap `K` under
     /// the album AMK (`asset-keywrap/v1`), author + sign a `create` manifest with `key_mode = wrapped` whose `ciphertext_hash` references the
-    /// staged blob, self-verify through [`verify_asset`], register the asset in the library
+    /// staged blob, self-verify through [`verify_asset_hashed`], register the asset in the library
     /// (chain, sidecar, sealed metadata blob, plaintext, derivatives, index row — the same
     /// writes `commit_signed_create` makes for an import), and only then drop the inbox row. A
-    /// registration failure leaves the drop in the inbox. Returns the [`AdoptedDrop`]: the
+    /// registration failure leaves the drop in the inbox, and no plaintext in the library.
+    ///
+    /// The drop is never held whole, whatever its size, but for a still the decoder takes, which
+    /// is held as an import holds it. Returns the [`AdoptedDrop`]: the
     /// signed manifest plus the metadata blob and provenance record a push publishes. SSoT:
     /// [Web Upload] — Review and adopt-in-place.
     ///
@@ -267,7 +423,6 @@ impl capsule_core::drop::DropAdopter for Workspace {
     ) -> std::result::Result<AdoptedDrop, DropError> {
         let entry = self.inbox.get(&drop).ok_or(DropError::NotFound)?;
         let descriptor = entry.descriptor.clone();
-        let ciphertext = entry.ciphertext.clone();
         let via_link = entry.via_link;
 
         // Decapsulate the guest-chosen K with the link's escrowed Drop Key private half.
@@ -281,41 +436,20 @@ impl capsule_core::drop::DropAdopter for Workspace {
         let amk = Amk::from_bytes(album.amks[&epoch]);
         let file_id = Uuid::now_v7();
 
-        // The adopter can decrypt the staged bytes (it now holds K) to author the sidecar's
-        // plaintext hash and preview; the bulk ciphertext itself never moves.
-        let plaintext = decrypt_asset_vec(&file_key, &descriptor.nonce_prefix, &ciphertext)
-            .map_err(|_| DropError::Crypto("staged drop ciphertext failed to decrypt"))?;
-
-        // The library keeps the plaintext and regenerates the ciphertext from it (`verify`,
-        // `upload_bundle`), so the staged bytes must be exactly the canonical re-encryption
-        // under K and the descriptor's nonce prefix. STREAM decryption alone admits encodings
-        // that do not round-trip (a trailing empty last chunk on a chunk-multiple plaintext),
-        // and the descriptor's sizes are guest-asserted; either would register an asset that
-        // then fails its own `verify` and can never be pushed.
-        let (canonical, canonical_bytes) =
-            encrypt_asset_vec_with_prefix(&file_key, descriptor.nonce_prefix, &plaintext);
-        if canonical_bytes != ciphertext
-            || canonical.plaintext_size != descriptor.plaintext_size
-            || canonical.chunk_size != descriptor.chunk_size
-        {
-            tracing::warn!(
-                drop_id = %drop.0,
-                staged_len = ciphertext.len(),
-                canonical_len = canonical_bytes.len(),
-                declared_plaintext_size = descriptor.plaintext_size,
-                plaintext_len = plaintext.len(),
-                "refusing a non-canonical guest drop"
-            );
-            return Err(DropError::Crypto(
-                "staged drop is not the canonical encryption of its plaintext",
-            ));
-        }
-
         let ext = adopted_extension(descriptor.suggested_filename.as_deref());
         let capture_timestamp = now_rfc3339();
         let capture_utc = capture_timestamp
             .parse::<jiff::Timestamp>()
             .map_or(0, jiff::Timestamp::as_second);
+
+        // The adopter can decrypt the staged bytes (it now holds K) to author the sidecar's
+        // plaintext hash and preview; the bulk ciphertext itself never moves.
+        let OpenedDrop {
+            canonical,
+            plaintext_hash,
+            still,
+            original,
+        } = self.open_staged_drop(drop, entry, &file_key, (capture_utc, file_id, &ext))?;
 
         // The import's still pipeline over the decrypted plaintext, before the sidecar is
         // signed: header-derived `content_type`, pixel `dimensions`, the chromahash `lqip`, and
@@ -337,8 +471,8 @@ impl capsule_core::drop::DropAdopter for Workspace {
         } = self
             .prepare_still(
                 &StillSource {
-                    plaintext: &plaintext,
-                    size: plaintext.len() as u64,
+                    plaintext: &still,
+                    size: canonical.plaintext_size,
                     ext: &ext,
                     src: &source_label,
                     exif: &ExifExtract::default(),
@@ -359,6 +493,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
                 );
                 DropError::Register(format!("derivatives: {e}"))
             })?;
+        std::mem::drop(still);
         tracing::debug!(
             asset_id = %file_id,
             drop_id = %drop.0,
@@ -374,7 +509,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             sidecar_schema: SIDECAR_SCHEMA_V1,
             crypto_suite_id: CRYPTO_SUITE_ID,
             uuid: file_id,
-            hash: hash::hash_bytes(&plaintext),
+            hash: plaintext_hash,
             capture_timestamp,
             capture_timestamp_user: Lww::new(),
             import_timestamp: now_rfc3339(),
@@ -448,14 +583,19 @@ impl capsule_core::drop::DropAdopter for Workspace {
             )
             .map_err(|_| DropError::Crypto("adopting manifest signing failed"))?;
 
-        // Self-verify through the one chokepoint against the unchanged staged ciphertext, and
+        // Self-verify through the one chokepoint against the address of the staged ciphertext, and
         // confirm the sealed metadata blob binds to the signed sidecar, before committing.
         let authority = self
             .authority(&album_id)
             .map_err(|_| DropError::Crypto("album has no attested authority"))?;
-        if verify_asset(&manifest, &ciphertext, &self.directory, authority, None)
-            != VerifyOutcome::Accept
-        {
+        let outcome = verify_asset_hashed(
+            &manifest,
+            &canonical.ciphertext_hash,
+            &self.directory,
+            authority,
+            None,
+        );
+        if outcome != VerifyOutcome::Accept {
             return Err(DropError::Crypto(
                 "adopting manifest failed self-verification",
             ));
@@ -493,11 +633,14 @@ impl capsule_core::drop::DropAdopter for Workspace {
             stack: None,
         };
         let register = |ws: &Self| -> super::Result<()> {
-            ws.write_asset_files(&asset, &plaintext)?;
+            ws.write_staged_asset(&asset, Some(original))?;
             // After the asset's own files, as on import: a derivative is regenerable, so a
             // failure to write one is logged and never fails the adoption.
             ws.persist_derivatives(&asset, &derivatives);
-            ws.index_asset_with_original(&asset, plaintext.len())
+            ws.index_asset_with_original(
+                &asset,
+                usize::try_from(canonical.plaintext_size).unwrap_or(usize::MAX),
+            )
         };
         if let Err(e) = register(self) {
             tracing::error!(

@@ -623,6 +623,73 @@ pub async fn a_suspension_is_independent_of_the_usage(h: &dyn Harness) {
 }
 
 // ===========================================================================================
+// Limits of an account's own (#1466)
+// ===========================================================================================
+
+/// An account's own limits come back with its usage, replace each other whole, and end when they
+/// are cleared. They are one account's.
+pub async fn an_accounts_own_limits_are_read_back_until_cleared(h: &dyn Harness) {
+    let account = user("own-limits", 1);
+    let read = || async { ok(h.quotas().usage(&account).await, "read usage").own_limits };
+    assert_eq!(read().await, None);
+
+    let first = QuotaLimits::new(10, 20, jiff::SignedDuration::from_hours(1));
+    for own in [first, QuotaLimits::unlimited()] {
+        ok(
+            h.quotas()
+                .set_limits(&account, Some(own), limits(), day(0))
+                .await,
+            "set an account's limits",
+        );
+        assert_eq!(read().await, Some(own));
+    }
+    assert_eq!(
+        ok(h.quotas().usage(&user("own-limits", 2)).await, "read usage").own_limits,
+        None
+    );
+
+    ok(
+        h.quotas()
+            .set_limits(&account, None, limits(), day(0))
+            .await,
+        "clear an account's limits",
+    );
+    assert_eq!(read().await, None);
+}
+
+/// The over-limit clock follows a change of limits: it starts when the change puts the account
+/// over, keeps its first instant while it stays over, and stops when the change puts it under.
+pub async fn a_change_of_limits_moves_the_over_limit_clock(h: &dyn Harness) {
+    let account = user("limit-clock", 1);
+    ok(
+        h.quotas()
+            .charge(&account, &address("limit-clock", 1), 150, day(0), limits())
+            .await,
+        "charge an address",
+    );
+    let grace = jiff::SignedDuration::from_hours(1);
+    for (own, at, over_since) in [
+        (Some(QuotaLimits::new(50, 100, grace)), 1, Some(day(1))),
+        (Some(QuotaLimits::new(50, 120, grace)), 2, Some(day(1))),
+        (Some(QuotaLimits::new(50, 151, grace)), 3, None),
+        (Some(QuotaLimits::new(50, 150, grace)), 4, Some(day(4))),
+        (None, 5, None),
+    ] {
+        ok(
+            h.quotas()
+                .set_limits(&account, own, limits(), day(at))
+                .await,
+            "change an account's limits",
+        );
+        assert_eq!(
+            ok(h.quotas().usage(&account).await, "read usage").over_since,
+            over_since,
+            "after the change on day {at}"
+        );
+    }
+}
+
+// ===========================================================================================
 // Reservations (#1059)
 // ===========================================================================================
 
@@ -1118,6 +1185,8 @@ pub async fn run_all(h: &dyn Harness) {
 
     a_suspension_is_recorded_once_and_lifted(h).await;
     a_suspension_is_independent_of_the_usage(h).await;
+    an_accounts_own_limits_are_read_back_until_cleared(h).await;
+    a_change_of_limits_moves_the_over_limit_clock(h).await;
 
     a_reservation_lapses_only_past_its_deadline(h).await;
     a_settled_reservation_is_never_released_as_expired(h).await;

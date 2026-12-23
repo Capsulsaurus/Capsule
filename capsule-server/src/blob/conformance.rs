@@ -47,7 +47,8 @@ use jiff::Timestamp;
 
 use super::address::ContentAddress;
 use super::{
-    BlobError, BlobFuture, BlobStat, BlobStore, Placement, QuarantineReason, QuarantinedBlob,
+    BlobError, BlobFuture, BlobStat, BlobStore, CORRUPT, Placement, QuarantineReason,
+    QuarantinedBlob, Recheck,
 };
 use crate::store::UploadId;
 
@@ -119,6 +120,12 @@ pub trait Harness: Send + Sync {
 
     /// The faults the store under test consults at each durable step.
     fn faults(&self) -> &DurabilityFaults;
+
+    /// Put the store in the state a restarted process opens it in.
+    ///
+    /// An adapter may refuse every write once a flush has failed, until its process restarts, so
+    /// the fault cases restart it before they try again.
+    fn restart(&self) {}
 }
 
 /// Unwrap a store result, failing with the operation that was expected to work.
@@ -506,8 +513,9 @@ pub async fn committing_places_the_staged_bytes_at_their_content_address(h: &dyn
     );
 }
 
-/// A finalized blob is immutable, and a duplicate is never stored twice.
-pub async fn committing_onto_an_occupied_address_keeps_the_bytes_already_there(h: &dyn Harness) {
+/// A commit onto an occupied address leaves the bytes just verified, so a file a failed flush
+/// left behind is repaired by the next upload of the same blob.
+pub async fn committing_onto_an_occupied_address_replaces_the_bytes_there(h: &dyn Harness) {
     let store = h.store();
     let case = "commit-dedup";
     let address = address(case, 1);
@@ -515,13 +523,13 @@ pub async fn committing_onto_an_occupied_address_keeps_the_bytes_already_there(h
     let second = upload(case, "second");
 
     assert_eq!(
-        stage_and_commit(h, &first, &address, b"the original bytes").await,
+        stage_and_commit(h, &first, &address, b"damaged").await,
         Placement::Stored
     );
     assert_eq!(
-        stage_and_commit(h, &second, &address, b"different").await,
+        stage_and_commit(h, &second, &address, b"the verified bytes").await,
         Placement::AlreadyPresent,
-        "a blob already present is never stored twice"
+        "the address was occupied"
     );
 
     assert_eq!(
@@ -529,8 +537,8 @@ pub async fn committing_onto_an_occupied_address_keeps_the_bytes_already_there(h
             ok(store.read_at(&address, 0, 64).await, "read_at"),
             "the first blob"
         ),
-        b"the original bytes".to_vec(),
-        "a finalized blob is immutable; the second write must not have replaced it"
+        b"the verified bytes".to_vec(),
+        "the bytes the caller just hashed are the ones the address serves"
     );
     assert_eq!(
         ok(store.staged_len(&second).await, "staged_len"),
@@ -585,8 +593,8 @@ pub async fn staged_bytes_are_not_a_blob_until_they_are_committed(h: &dyn Harnes
 // Put and read
 // ===========================================================================================
 
-/// A whole-blob write stores its bytes and, like a commit, never overwrites.
-pub async fn put_stores_bytes_at_its_address_and_never_overwrites(h: &dyn Harness) {
+/// A whole-blob write stores its bytes and, like a commit, replaces what the address held.
+pub async fn put_stores_bytes_at_its_address_and_replaces_what_was_there(h: &dyn Harness) {
     let store = h.store();
     let case = "put";
     let envelope = address(case, 1);
@@ -601,7 +609,9 @@ pub async fn put_stores_bytes_at_its_address_and_never_overwrites(h: &dyn Harnes
     );
     assert_eq!(
         ok(
-            store.put(&envelope, b"something else entirely").await,
+            store
+                .put(&envelope, b"the verified manifest envelope")
+                .await,
             "put"
         ),
         Placement::AlreadyPresent
@@ -611,7 +621,7 @@ pub async fn put_stores_bytes_at_its_address_and_never_overwrites(h: &dyn Harnes
             ok(store.read_at(&envelope, 0, 128).await, "read_at"),
             "the blob"
         ),
-        b"a signed manifest envelope".to_vec()
+        b"the verified manifest envelope".to_vec()
     );
 
     assert_eq!(ok(store.put(&empty, b"").await, "put"), Placement::Stored);
@@ -975,6 +985,7 @@ pub async fn quarantining_pulls_a_blob_out_of_the_store_and_records_why(h: &dyn 
         held.contains(&QuarantinedBlob {
             address: address.clone(),
             reason,
+            size: 34,
         }),
         "the bytes are preserved for forensic inspection, with the check that rejected them"
     );
@@ -1025,7 +1036,8 @@ async fn stored(h: &dyn Harness, address: &ContentAddress) -> Option<Vec<u8>> {
     ok(h.store().read_at(address, 0, 1024).await, "read_at")
 }
 
-/// Whether the operation a fault was armed for got past every step it takes.
+/// Whether the operation a fault was armed for got past every step it takes. Restarts the store
+/// when it did not, so that the case can go on writing to it.
 ///
 /// `nth` is the step that was to fail. At least one step must have been reachable, or the
 /// adapter never consults the faults and the case would prove nothing.
@@ -1035,6 +1047,7 @@ fn past_the_last_step(h: &dyn Harness, nth: u16) -> bool {
             nth < MOST_STEPS,
             "an operation cannot take this many durable steps"
         );
+        h.restart();
         return false;
     }
     assert!(nth > 0, "the operation consulted no durable step at all");
@@ -1191,6 +1204,47 @@ pub async fn a_removal_that_fails_can_be_repeated(h: &dyn Harness) {
 // The whole suite
 // ===========================================================================================
 
+/// Bytes that hash to their address stay; others are held with what they hash to, and are gone
+/// from the hold once discarded (#1370).
+pub async fn a_recheck_holds_only_bytes_that_are_not_their_addresses(h: &dyn Harness) {
+    let store = h.store();
+    let at = jiff::Timestamp::from_second(1_000).expect("an instant");
+    let good = ContentAddress::parse(&capsule_core::crypto::hash::hash_bytes(b"good").to_hex())
+        .expect("an address");
+    ok(store.put(&good, b"good").await, "put");
+    assert_eq!(
+        ok(store.recheck(&good, at).await, "recheck"),
+        Recheck::Intact { size: 4 }
+    );
+    assert!(ok(store.stat(&good).await, "stat").is_some());
+
+    ok(store.put(&good, b"rot").await, "damage");
+    let found = capsule_core::crypto::hash::hash_bytes(b"rot").to_hex();
+    assert_eq!(
+        ok(store.recheck(&good, at).await, "recheck"),
+        Recheck::Corrupt { found, size: 3 }
+    );
+    assert_eq!(ok(store.stat(&good).await, "stat"), None);
+    assert_eq!(
+        ok(store.recheck(&good, at).await, "recheck"),
+        Recheck::Absent
+    );
+    let held = ok(store.quarantined().await, "quarantined");
+    let entry = held
+        .iter()
+        .find(|blob| blob.address == good)
+        .expect("it is held");
+    assert_eq!((entry.reason.code.as_str(), entry.size), (CORRUPT, 3));
+
+    assert!(ok(store.discard_quarantined(&good).await, "discard"));
+    assert!(!ok(store.discard_quarantined(&good).await, "discard again"));
+    assert!(
+        !ok(store.quarantined().await, "quarantined")
+            .iter()
+            .any(|blob| blob.address == good)
+    );
+}
+
 /// Run every case above against one harness, in order.
 ///
 /// For a backend where standing up a harness is expensive this is the entry point. A unit-tier
@@ -1206,11 +1260,11 @@ pub async fn run_all(h: &dyn Harness) {
     an_upload_id_that_cannot_name_a_file_is_refused_by_every_operation(h).await;
 
     committing_places_the_staged_bytes_at_their_content_address(h).await;
-    committing_onto_an_occupied_address_keeps_the_bytes_already_there(h).await;
+    committing_onto_an_occupied_address_replaces_the_bytes_there(h).await;
     committing_an_upload_that_was_never_staged_is_not_staged(h).await;
     staged_bytes_are_not_a_blob_until_they_are_committed(h).await;
 
-    put_stores_bytes_at_its_address_and_never_overwrites(h).await;
+    put_stores_bytes_at_its_address_and_replaces_what_was_there(h).await;
     an_absent_address_stats_and_reads_as_none(h).await;
     a_ranged_read_returns_exactly_its_window_and_clamps_at_the_end(h).await;
     a_staged_upload_reads_back_in_windows(h).await;
@@ -1224,6 +1278,7 @@ pub async fn run_all(h: &dyn Harness) {
     removing_a_blob_drops_it_from_lookup_and_from_enumeration(h).await;
     quarantining_pulls_a_blob_out_of_the_store_and_records_why(h).await;
     quarantining_an_absent_address_holds_nothing(h).await;
+    a_recheck_holds_only_bytes_that_are_not_their_addresses(h).await;
 
     a_staged_write_that_cannot_be_flushed_fails_and_can_be_retried(h).await;
     a_commit_that_cannot_be_made_durable_fails_and_loses_nothing(h).await;

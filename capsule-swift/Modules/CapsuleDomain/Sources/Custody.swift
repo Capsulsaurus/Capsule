@@ -24,10 +24,10 @@ public struct CustodyReceipt: Sendable, Equatable, Hashable, Identifiable {
     public var serverID: String
     /// Fingerprint of the attestation key that signed; survives rotation.
     public var serverKeyID: Data
-    /// Strictly monotonic per server. A client holding `receipt_seq = N` proves
-    /// the log has at least `N` entries, which bounds silent truncation.
+    /// Counts from 1 in the owner's chain. A client holding `receipt_seq = N` proves
+    /// the chain has at least `N` entries, which bounds silent truncation.
     public var receiptSequence: UInt64
-    /// Hash of the previous receipt in the server's log; `nil` only for the
+    /// Hash of the previous receipt in the same chain; `nil` only for the
     /// first — the provenance chain's append-only discipline applied to the
     /// server's own log.
     public var priorReceiptHash: String?

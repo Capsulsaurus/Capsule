@@ -19,7 +19,7 @@ A server has one disk and many accounts, and cannot tell a photo from noise. Quo
 
 An uploader who fills the disk for everyone, a leaked upload link, a peer server pushing without end, and an accounting error that refuses a legitimate backup.
 
-Today the first is undefended by quota: **every deployment runs without limits**, because none can be configured (:rule[T4]), and nothing keeps space in reserve to let the last uploads finish (:rule[E6]). A full disk is answered wherever it is met, finalization included.
+Limits (:rule[T4]) answer the first two, and a reserve (:rule[E6]) keeps space for the last uploads to finish. An operator who sets `unlimited` gives up the first. A full disk is answered wherever it is met, finalization included.
 
 ## Accounting Model
 
@@ -79,9 +79,9 @@ T2. The writes of a delete, a restore or emptying the trash are always admitted,
 
 T3. "No quota" is an unreachable limit on the same code path.
 
-T4 (planned #1466). A deployment sets default limits and grace, and an operator overrides them per account.
+T4. A deployment sets default limits and grace, and an operator overrides them per account. An override replaces all three, applies from the next request, and starts or stops the grace window if it moves the account across its hard limit.
 
-T5 (planned #1466). A server that accepts open registration refuses to start with no default limit, unless the operator says `unlimited`, which is logged at `WARN` on every start.
+T5. A server that accepts open registration refuses to start with no default limit, unless the operator says `unlimited`, which is logged at `WARN` on every start. The in-memory development profile is not asked, because it keeps nothing.
 
 :::
 
@@ -113,7 +113,7 @@ E4. When the released attribution had let another account's session in free, tha
 
 E5 (planned #1468). A still-uploading session is likewise charged past the limit and keeps running, and a suspended account's session answers its quota code. Today either is discarded, and its next request sees only `404`.
 
-E6 (planned #1467). Below a free-space reserve on the blob root, by default the larger of 2% of the volume and 4 GiB, session creation and chunks answer `507` whatever the account's quota says. Finalization, ledger appends, deletes, purges and collection still run, so bytes already received always finish and deleting always works.
+E6. Below a free-space reserve on the blob root, by default the larger of 2% of the volume and 4 GiB, session creation and chunks answer `507` whatever the account's quota says. Finalization, ledger appends, deletes, purges and collection still run, so bytes already received always finish and deleting always works.
 
 E7. A staged or streaming upload needs no special case: each session is charged at its own creation. Exhaustion refuses the next one, and no local original is released for an asset that did not upload.
 
@@ -130,10 +130,12 @@ Per-album quotas and billing are out of scope; billing would only set the limits
 - Charging: `capsule-server/tests/quota.rs::an_upload_past_the_hard_limit_is_refused_at_creation`, `capsule-server/tests/quota.rs::a_blob_another_account_already_holds_costs_nothing`, `capsule-server/src/upload/reservation/tests.rs::a_session_opening_as_the_sweep_releases_gets_the_reservation_back`.
 - Transfer of a charge: `capsule-server/src/upload/reservation/tests.rs::a_finalizing_session_is_charged_past_its_limit_and_left_to_its_finalizer`, `capsule-server/src/upload/reservation/tests.rs::another_accounts_session_over_its_hard_limit_is_discarded_not_charged`.
 - States: `capsule-server/src/quota/tests.rs::a_lifecycle_write_is_admitted_in_every_state`, `capsule-server/tests/quota.rs::the_grace_window_stops_metadata_growth_but_never_a_delete`, `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`.
+- Limits: `capsule-server/tests/quota.rs::an_accounts_own_limit_replaces_the_deployments`, `capsule-server/src/config/tests.rs::open_registration_without_a_default_limit_is_refused_and_unlimited_is_an_answer`.
 - Credit: `capsule-server/src/gc/tests.rs::a_swept_blob_credits_its_bytes_back_to_the_account_they_were_charged_to`.
 - Pulled bytes: the conformance suites of the quota ledger and the pulled-album store, on both adapters.
+- Reserve: `capsule-server/src/blob/fs/tests.rs::below_the_reserve_only_new_upload_bytes_are_refused`, `capsule-server/tests/upload.rs::below_the_reserve_a_session_and_a_range_wait_and_then_land`, `capsule-server/tests/drops.rs::a_drop_below_the_free_space_reserve_is_a_507_and_costs_the_link_nothing`.
 - Not tested: a disk that fills while several uploads finalize.
 
 ## Gaps
 
-Limits [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), refusal code [#1468](https://github.com/Capsulsaurus/Capsule/issues/1468).
+Refusal code [#1468](https://github.com/Capsulsaurus/Capsule/issues/1468).

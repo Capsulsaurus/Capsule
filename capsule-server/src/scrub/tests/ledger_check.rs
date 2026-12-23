@@ -118,7 +118,15 @@ async fn a_broken_ledger_is_reported_and_nothing_after_the_break_is_trusted() {
     // The second entry is signed by a key this server never published: a forgery.
     let ledger = Arc::new(InMemoryLedger::new());
     append(&ledger, &signer, custody("u1", &first)).await;
-    append(&ledger, &self::signer(3), custody("u2", &after)).await;
+    let forged = LedgerEvent::Lifecycle {
+        asset_id: first.as_str().to_owned(),
+        action: crate::gc::PURGE_ACTION.to_owned(),
+        manifest_hash: None,
+        sync_seq: None,
+        album_seq: None,
+    };
+    append(&ledger, &self::signer(3), forged).await;
+    append(&ledger, &signer, custody("u2", &after)).await;
 
     let context = h.context.clone().with_ledger(ledger.clone(), keys(&signer));
     let report = scrub(&context, Depth::Structural).await.expect("a pass");
@@ -162,6 +170,7 @@ async fn a_ledger_that_lost_every_entry_is_reported_from_its_anchor() {
                 seq: 2,
                 hash: hash_bytes(b"the entry that was lost"),
             },
+            jiff::Timestamp::UNIX_EPOCH,
         )
         .await
         .expect("anchored");
@@ -209,7 +218,7 @@ async fn a_boundary_cut_is_reported_against_the_recorded_head() {
         hash: gone.chain_hash(),
     };
     h.index
-        .record_ledger_head(&owner, anchor)
+        .record_ledger_head(&owner, anchor, jiff::Timestamp::UNIX_EPOCH)
         .await
         .expect("anchored");
 
@@ -233,4 +242,48 @@ async fn a_boundary_cut_is_reported_against_the_recorded_head() {
         Some(anchor),
         "the scrub moved the anchor"
     );
+}
+
+/// Check 9: a receipt a crash kept from the ledger is appended by a host with the key and reported
+/// by one without, and one that neither side holds is a finding (#1602).
+#[tokio::test]
+async fn a_receipt_the_ledger_lacks_is_appended_or_reported() {
+    use crate::attestation::conformance::draft;
+    use crate::attestation::{AttestationContext, InMemoryReceipts, ReceiptLog as _};
+
+    let h = Harness::new();
+    let key = signer(9);
+    let keys = keys(&key);
+    let ledger = Arc::new(InMemoryLedger::new());
+    let receipts = Arc::new(InMemoryReceipts::new());
+    let issued = receipts
+        .issue(draft("scrub", "1", "asset", b"one"), &key)
+        .await
+        .expect("issued");
+    let attestation =
+        AttestationContext::new(receipts.clone(), Arc::new(key), Timestamp::UNIX_EPOCH)
+            .with_ledger(ledger.clone());
+    let scrubbed = async |attestation| {
+        let context = h
+            .context
+            .clone()
+            .with_ledger(ledger.clone(), keys.clone())
+            .with_receipts(receipts.clone(), attestation);
+        scrub(&context, Depth::Structural).await.expect("a pass")
+    };
+
+    h.clock
+        .advance(jiff::SignedDuration::from_hours(24 * 365 * 60));
+    let report = scrubbed(None).await;
+    assert_eq!(report.count("receipt_unledgered"), 1);
+    assert_eq!(report.receipts_ledgered, 0);
+
+    let report = scrubbed(Some(attestation)).await;
+    assert_eq!(report.count("receipt_unledgered"), 0);
+    assert_eq!(report.receipts_ledgered, 1);
+    let owner = OwnerId::new(issued.core.owner_id.expect("version 2"));
+    assert!(scrubbed(None).await.is_clean());
+
+    ledger.replace_raw(&owner, Vec::new());
+    assert_eq!(scrubbed(None).await.count("receipt_lost"), 1);
 }

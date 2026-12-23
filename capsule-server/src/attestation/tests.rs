@@ -16,6 +16,7 @@ fn attestation_key() -> LocalAttestationKey {
 /// A draft for `upload` of `bytes`.
 fn draft(upload: &str, asset: &str, bytes: &[u8]) -> ReceiptDraft {
     ReceiptDraft {
+        owner_id: OwnerId::new("owner"),
         crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
         upload_id: UploadId::new(upload),
@@ -64,7 +65,9 @@ async fn an_append_and_an_issue_extend_one_chain() {
     let log = InMemoryReceipts::new();
     let key = attestation_key();
 
-    let appended = log.append(draft("u1", "a1", b"one"), &key);
+    let appended = log
+        .append(draft("u1", "a1", b"one"), &key)
+        .expect("a first receipt");
     let issued = log
         .issue(draft("u2", "a2", b"two"), &key)
         .await
@@ -75,7 +78,7 @@ async fn an_append_and_an_issue_extend_one_chain() {
 
     assert_eq!(
         log.append(draft("u1", "a1", b"one"), &key),
-        appended,
+        Some(appended.clone()),
         "a retried append returns the receipt it already has"
     );
     assert_eq!(

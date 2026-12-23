@@ -44,6 +44,7 @@ use crate::federation::{
     BlockOutcome, Blocked, PeerId, PeerRecord, PeerTier, PinOutcome, UnblockOutcome,
     parse_signing_key,
 };
+use crate::gc::quarantine::PruneReport;
 use crate::gc::{CollectionReport, Mode, PurgeReport};
 use crate::ledger::ChainFault;
 use crate::ledger::rebuild::RebuildReport;
@@ -175,10 +176,30 @@ pub enum Command {
         backend: BackendArgs,
     },
 
+    /// List what the quarantine holds, and delete it with `--apply`.
+    ///
+    /// A quarantined blob failed its check, but nothing proves its bytes worthless, so the server
+    /// deletes one by itself only 30 days after a client uploaded the address again (`gc` does).
+    /// Read the list first: `lost` marks an address an asset still names and nobody has restored.
+    Quarantine {
+        /// Delete what is listed. Without it nothing is touched.
+        #[arg(long)]
+        apply: bool,
+
+        /// Only blobs quarantined at least this many days ago.
+        #[arg(long, value_name = "DAYS", default_value_t = 0)]
+        older_than_days: u32,
+
+        /// Which stores to read, and where the blobs are.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
     /// Compare the index against the store and report every disagreement.
     ///
-    /// Mutates nothing, by construction, and exits non-zero on a non-empty report — which is
-    /// what makes it usable as a monitoring probe.
+    /// Exits non-zero on a non-empty report, which is what makes it usable as a monitoring probe.
+    /// It changes one thing: a blob that is damaged or gone is recorded as lost, and damaged bytes
+    /// are quarantined, so that a client uploads them again.
     Scrub {
         /// Also re-hash every blob's bytes: the bit-rot check.
         #[arg(long)]
@@ -301,11 +322,47 @@ pub enum Command {
     },
 }
 
-/// The two quota acts an operator performs.
+/// The quota acts an operator performs.
 #[derive(Debug, Subcommand)]
 pub enum QuotaAction {
     /// Suspend an account's quota. Suspending a suspended account keeps the first instant.
     Suspend {
+        /// The account, by its user id.
+        #[arg(value_name = "USER_ID")]
+        user: String,
+
+        /// Where state lives.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
+    /// Hold an account to limits of its own, in place of the deployment's. Setting them again
+    /// replaces all of them.
+    SetLimit {
+        /// The account, by its user id.
+        #[arg(value_name = "USER_ID")]
+        user: String,
+
+        /// The most it may store: bytes, or a whole number of MiB, GiB or TiB, or `unlimited`.
+        #[arg(long, value_name = "SIZE", value_parser = crate::config::limit_of)]
+        hard: u64,
+
+        /// Where it is warned. Defaults to 80% of the hard limit.
+        #[arg(long, value_name = "SIZE", value_parser = crate::config::limit_of)]
+        soft: Option<u64>,
+
+        /// How many days past the hard limit it may still change metadata. Defaults to the
+        /// deployment's `QUOTA_GRACE_DAYS`.
+        #[arg(long, value_name = "N")]
+        grace_days: Option<u16>,
+
+        /// Where state lives.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
+    /// Put an account back on the deployment's limits.
+    ClearLimit {
         /// The account, by its user id.
         #[arg(value_name = "USER_ID")]
         user: String,
@@ -331,7 +388,10 @@ impl QuotaAction {
     /// Where state lives, whichever act.
     fn backend(&self) -> &BackendArgs {
         match self {
-            Self::Suspend { backend, .. } | Self::Unsuspend { backend, .. } => backend,
+            Self::Suspend { backend, .. }
+            | Self::Unsuspend { backend, .. }
+            | Self::SetLimit { backend, .. }
+            | Self::ClearLimit { backend, .. } => backend,
         }
     }
 }
@@ -449,6 +509,7 @@ impl Command {
             // and refuses without it (#767).
             Self::Gc { .. }
             | Self::Purge { .. }
+            | Self::Quarantine { .. }
             | Self::Scrub { .. }
             | Self::Rebuild { .. }
             | Self::RepairSizes { .. }
@@ -482,6 +543,7 @@ impl Command {
                 overrides.memory = backend.memory;
             }
             Self::Purge { backend, .. }
+            | Self::Quarantine { backend, .. }
             | Self::Scrub { backend, .. }
             | Self::Rebuild { backend, .. }
             | Self::RepairSizes { backend, .. } => {
@@ -544,6 +606,11 @@ pub async fn run() -> Result<ExitCode> {
         Command::Serve { .. } => serve(&config).await,
         Command::Gc { apply, .. } => collect(&config, mode(apply)).await,
         Command::Purge { apply, limit, .. } => purge(&config, mode(apply), limit).await,
+        Command::Quarantine {
+            apply,
+            older_than_days,
+            ..
+        } => quarantine(&config, mode(apply), older_than_days).await,
         Command::Scrub { deep, budget, .. } => {
             let depth = if deep {
                 Depth::Deep { budget }
@@ -621,7 +688,18 @@ async fn maintenance(config: &Config) -> Result<Maintenance> {
 /// leaves is what a crash there leaves, which the next boot already recovers. Once serving, the
 /// first drains and a second stops without waiting.
 async fn serve(config: &Config) -> Result<ExitCode> {
+    use kynos::di::Provides as _;
+
     let stop = stop::Stop::listen().context("listening for termination signals")?;
+    // Before anything reads a session: recovery takes over every claim it finds, so it must be
+    // certain that no other process holds one.
+    if let Some(root) = &config.blob_root {
+        let lock = crate::blob::RootLock::acquire(root)?;
+        lock.probe()?;
+        // Held to the end of the process, not of this function: a detached finalization may
+        // still be running when it returns.
+        std::mem::forget(lock);
+    }
     let (assembled, bound) = tokio::select! {
         biased;
         () = stop.clone().requested() => {
@@ -643,6 +721,13 @@ async fn serve(config: &Config) -> Result<ExitCode> {
     // Whatever the drain came to: the requests it did finish took their activity writes off the
     // response path, and a chunk that outlived the drain is no reason to lose them.
     drain_activity(&assembled.app).await;
+    let attestation: crate::attestation::AttestationContext = assembled.app.provide();
+    crate::ledger::checkpoint::cover(
+        &attestation,
+        &crate::store::SystemClock,
+        std::time::Duration::ZERO,
+    )
+    .await;
     served?;
     tracing::info!("drained and stopped");
     Ok(ExitCode::SUCCESS)
@@ -653,7 +738,31 @@ async fn prepare(
     config: &Config,
     stop: stop::Stop,
 ) -> Result<(Assembled, BoundServer<crate::App>)> {
+    use kynos::di::Provides as _;
+
+    if config.quota_limits.hard_limit == crate::quota::QuotaLimits::unlimited().hard_limit {
+        tracing::warn!(
+            "accounts have no storage limit (QUOTA_HARD_LIMIT): anyone who can register can fill \
+             the disk"
+        );
+    }
     let assembled = assemble(config).await?;
+    // Before anything is judged by the clock, the sweeps and the recovery included.
+    crate::clock::check_recorded(
+        assembled.maintenance.collection.index(),
+        assembled.maintenance.quota.clock().now(),
+        config.clock_acknowledge_recorded,
+    )
+    .await?;
+    let _clock_watch = crate::clock::spawn_watch(std::sync::Arc::new(crate::store::SystemClock));
+    let _checkpoints = crate::ledger::checkpoint::spawn(
+        assembled.app.provide(),
+        std::sync::Arc::new(crate::store::SystemClock),
+    );
+    let _receipts_moved = tokio::spawn(crate::attestation::fill::at_boot(
+        assembled.app.provide(),
+        std::sync::Arc::new(crate::store::SystemClock),
+    ));
     // Awaited, and before the recovery: the recovery reads the sessions this pairs with stages.
     scrub_staged_uploads(&assembled.app).await;
     // Before the listener binds, so every claim listed belongs to a process that is gone.
@@ -893,6 +1002,17 @@ async fn purge(config: &Config, mode: Mode, limit: usize) -> Result<ExitCode> {
     }
 }
 
+/// List the quarantine, or delete what is listed.
+async fn quarantine(config: &Config, mode: Mode, older_than_days: u32) -> Result<ExitCode> {
+    let maintenance = maintenance(config).await?;
+    let older_than = jiff::SignedDuration::from_hours(i64::from(older_than_days) * 24);
+    let report = crate::gc::quarantine::prune(&maintenance.collection, older_than, mode)
+        .await
+        .map_err(|error| eyre!("the quarantine could not be read or pruned: {error}"))?;
+    print!("{}", Rendered(&report, mode));
+    Ok(ExitCode::SUCCESS)
+}
+
 /// Compare the index against the store.
 ///
 /// Exits [`EXIT_FINDINGS`] on a non-empty report, which `design/filesystem/maintenance.md`
@@ -918,6 +1038,12 @@ async fn scrub(config: &Config, depth: Depth) -> Result<ExitCode> {
 /// with the index, a dangling entry, a quarantined manifest — and zero when the only news is rows
 /// to restore or drifted pulled quota totals to rebuild (#1183), which is what a rebuild is for.
 async fn rebuild(config: &Config, mode: Mode, accept_rewrites: bool) -> Result<ExitCode> {
+    // An applied rebuild rewrites the index under any server that is running, so it takes the
+    // server's own lock. A dry run only reads.
+    let _lock = match &config.blob_root {
+        Some(root) if mode == Mode::Apply => Some(crate::blob::RootLock::acquire(root)?),
+        _ => None,
+    };
     let maintenance = maintenance(config).await?;
     let context = if accept_rewrites {
         maintenance.rebuild.accepting_rewrites()
@@ -952,7 +1078,36 @@ async fn repair_sizes(config: &Config, mode: Mode) -> Result<ExitCode> {
     })
 }
 
-/// Suspend an account's quota, or lift the suspension (#705).
+/// Give `user` limits of its own, or the deployment's with `None`, and answer what it stores.
+async fn limit_account(
+    quota: &crate::quota::QuotaContext,
+    user: &str,
+    own: Option<crate::quota::QuotaLimits>,
+) -> Result<u64> {
+    let user = UserId::new(user);
+    let ledger = quota.quotas();
+    ledger
+        .set_limits(&user, own, quota.limits(), quota.clock().now())
+        .await
+        .map_err(|error| eyre!("the quota ledger could not set {user}'s limits: {error}"))?;
+    tracing::info!(%user, limits = ?own, "an operator changed an account's quota limits");
+    Ok(ledger
+        .usage(&user)
+        .await
+        .map_err(|error| eyre!("the quota ledger could not read {user}: {error}"))?
+        .used)
+}
+
+/// A limit, as an operator reads it.
+fn limit_text(limit: u64) -> String {
+    if limit == crate::quota::QuotaLimits::unlimited().hard_limit {
+        "none".to_owned()
+    } else {
+        format!("{limit} bytes")
+    }
+}
+
+/// Suspend an account's quota, lift the suspension (#705), or set the account's own limits (#1466).
 ///
 /// Exits zero whether or not the act changed anything, and says which on stdout: suspending a
 /// suspended account and lifting a suspension that is not there are both the state the operator
@@ -995,6 +1150,36 @@ async fn quota(config: &Config, action: &QuotaAction) -> Result<ExitCode> {
                 tracing::info!(%user, "an operator unsuspended an account whose quota was not suspended");
                 format!("quota was not suspended: {user}")
             }
+        }
+        QuotaAction::SetLimit {
+            user,
+            hard,
+            soft,
+            grace_days,
+            ..
+        } => {
+            let soft = soft.unwrap_or_else(|| crate::config::soft_limit_of(*hard));
+            if soft > *hard {
+                return Err(eyre!(
+                    "--soft is larger than --hard, so it would never warn"
+                ));
+            }
+            let grace = grace_days.map_or(maintenance.quota.limits().grace_window, |days| {
+                jiff::SignedDuration::from_hours(24 * i64::from(days))
+            });
+            let own = crate::quota::QuotaLimits::new(soft, *hard, grace);
+            let used = limit_account(&maintenance.quota, user, Some(own)).await?;
+            format!(
+                "quota limit set: {user} has a limit of its own: {}; it stores {used} bytes",
+                limit_text(*hard)
+            )
+        }
+        QuotaAction::ClearLimit { user, .. } => {
+            let used = limit_account(&maintenance.quota, user, None).await?;
+            format!(
+                "quota limit cleared: {user} is on the deployment's limit: {}; it stores {used} bytes",
+                limit_text(maintenance.quota.limits().hard_limit)
+            )
         }
     };
     println!("{report}");
@@ -1244,6 +1429,7 @@ impl std::fmt::Display for Rendered<'_, CollectionReport> {
             ("swept", &report.swept),
             ("reprieved", &report.reprieved),
             ("dangling", &report.dangling),
+            ("quarantined copies of repaired blobs", &report.released),
         ] {
             if addresses.is_empty() {
                 continue;
@@ -1280,6 +1466,35 @@ impl std::fmt::Display for Rendered<'_, CollectionReport> {
         }
         if quiet {
             writeln!(f, "  nothing to do")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Rendered<'_, PruneReport> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self(report, mode) = *self;
+        writeln!(f, "quarantine ({})", posture(mode))?;
+        let verb = match mode {
+            Mode::Apply => "deleted",
+            Mode::DryRun => "would delete",
+        };
+        let bytes: u64 = report.chosen.iter().map(|(blob, _)| blob.size).sum();
+        writeln!(f, "  {verb} ({}, {bytes} bytes)", report.chosen.len())?;
+        for (blob, standing) in &report.chosen {
+            writeln!(
+                f,
+                "    {} {} bytes, since {}, {}, {}: {}",
+                blob.address,
+                blob.size,
+                blob.reason.at,
+                standing.as_str(),
+                blob.reason.code,
+                blob.reason.detail
+            )?;
+        }
+        if report.younger > 0 {
+            writeln!(f, "  too recent ({})", report.younger)?;
         }
         Ok(())
     }
@@ -1418,6 +1633,34 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
                      ledger as it stands: rebuild --apply --accept-rewrites"
                 )?;
             }
+            if owner.receipts_filed > 0 {
+                writeln!(f, "    receipts filed again: {}", owner.receipts_filed)?;
+            }
+            if !owner.receipts_refused.is_empty() {
+                writeln!(
+                    f,
+                    "    receipts not filed ({})",
+                    owner.receipts_refused.len()
+                )?;
+                for refused in &owner.receipts_refused {
+                    writeln!(f, "      entry {}: {}", refused.ledger_seq, refused.reason)?;
+                }
+            }
+            if !owner.unvouched.is_empty() {
+                writeln!(
+                    f,
+                    "    entries no signature vouches for ({})",
+                    owner.unvouched.len()
+                )?;
+                for entry in &owner.unvouched {
+                    let done = if entry.applied { "applied" } else { "ignored" };
+                    writeln!(
+                        f,
+                        "      entry {} ({}): {done}",
+                        entry.ledger_seq, entry.what
+                    )?;
+                }
+            }
             let restored = match mode {
                 Mode::Apply => "restored",
                 Mode::DryRun => "would restore",
@@ -1535,7 +1778,8 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
 
 /// Render an integrity scrub.
 ///
-/// A scrub never writes, so it has no posture; the mode is carried and ignored.
+/// A scrub has no dry run: all it writes is a receipt a ledger lacks. The mode is carried and
+/// ignored.
 fn render_scrub(report: &ScrubReport) -> Rendered<'_, ScrubReport> {
     Rendered(report, Mode::DryRun)
 }
@@ -1555,7 +1799,7 @@ impl std::fmt::Display for Rendered<'_, ScrubReport> {
             if report.findings.len() == 1 { "" } else { "s" },
             report.bytes_hashed,
             if report.budget_exhausted {
-                ", budget exhausted — the pass did not finish looking"
+                ", the next deep pass goes on from here"
             } else {
                 ""
             }
@@ -1577,7 +1821,22 @@ impl std::fmt::Display for Rendered<'_, ScrubReport> {
                  ATTESTATION_KEY_SEED on this host)"
             )?;
         }
-        if report.is_clean() {
+        if report.receipts_ledgered > 0 {
+            writeln!(
+                f,
+                "  {} receipt(s) the owner ledgers lacked were added to them",
+                report.receipts_ledgered
+            )?;
+        }
+        let held = &report.quarantine;
+        if let Some(oldest) = held.oldest {
+            writeln!(
+                f,
+                "  quarantine: {} blob(s), {} bytes, oldest since {oldest}",
+                held.blobs, held.bytes
+            )?;
+        }
+        if report.is_clean() && !report.budget_exhausted {
             writeln!(f, "  the index and the store agree")?;
         }
         Ok(())

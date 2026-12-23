@@ -24,11 +24,10 @@ The server must not read what guests send. A guest must not read the library or 
 
 **The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for share links ([](/design/share-links/)).
 
-The feature has four further limits today:
+The feature has three further limits today:
 
 - **A link with a passphrase refuses every honest guest**, because the browser and the server encode the proof differently ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). The proof is also static, so a captured one could be replayed ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)), and no native client provisions a passphrase.
-- **The garbage collector does not know the inbox.** A drop that waits longer than the grace window can be deleted before it is reviewed ([#1366](https://github.com/Capsulsaurus/Capsule/issues/1366)).
-- No client offers review and adoption. Only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)), and adoption holds the whole drop in memory ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
+- No client offers review and adoption. Only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
 - The key wrap does not bind the descriptor it belongs to ([#1511](https://github.com/Capsulsaurus/Capsule/issues/1511)).
 
 ## Two Confidentiality Properties
@@ -136,7 +135,7 @@ G4. A deposit that fails before it is filed gives the link its reservation back.
 
 G5. The guest reads the outcome through a probe that answers one `404` for everything but the link's own drop.
 
-G6 (planned #1366). An inbox row is a reference source for the garbage collector.
+G6. An inbox row is a reference source for the garbage collector.
 
 :::
 
@@ -148,7 +147,7 @@ The owner's client decapsulates the key and lets the owner review. On approval i
 
 A1 (planned #1475). Before signing anything, the client decrypts every chunk, encrypts the plaintext again with the descriptor's key and nonce prefix, and requires byte-identical ciphertext, the stated size and the suite's chunk size. Any mismatch refuses the drop, which stays in the inbox.
 
-A2 (planned #1474). That check runs in one streaming pass with bounded memory.
+A2. That check runs in one streaming pass with bounded memory. The pass also stages the plaintext, which is removed if anything fails before the asset is registered. Only a still the client can decode is then held whole, as an import holds one.
 
 A3 (planned #1475). The adopter is the author of the create manifest and its signer. The sidecar is signed by the adopter and notes an unverified guest origin. The guest is never a signer.
 
@@ -182,7 +181,7 @@ Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead
 
 ## Validation
 
-Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
+Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
 
 No test presents the browser's proof to the server, which is how #1371 went unnoticed. `capsule-e2e/tests/case_13_web_drop_adopt.rs` is not run in full ([#409](https://github.com/Capsulsaurus/Capsule/issues/409)).
 

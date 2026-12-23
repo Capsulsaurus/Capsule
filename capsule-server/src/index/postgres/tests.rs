@@ -44,7 +44,7 @@ mod postgres_conformance {
     async fn a_change_of_authority_in_flight_is_waited_for_and_refuses_the_write() {
         use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait, Value};
 
-        use crate::attestation::{PostgresReceipts, ReceiptLog};
+        use crate::attestation::{PostgresReceipts, ReceiptLog as _};
         use crate::index::authority::AuthorityFault;
         use crate::index::{AssetIndex, BlobOutcome, Custody, OpAction, OpOutcome};
         use crate::store::BlobRole;
@@ -174,7 +174,7 @@ mod postgres_conformance {
             assert_eq!(refused.receipt, None);
             assert_eq!(
                 conformance::ok(
-                    receipts.for_upload(&refused_draft.upload_id).await,
+                    receipts.filed_for_upload(&refused_draft.upload_id).await,
                     "read the log"
                 ),
                 None
@@ -353,7 +353,7 @@ mod postgres_conformance {
     /// A receipt that cannot be written takes the index rows down with it (#693).
     ///
     /// The failure is planted below the port, where only the database can put it: a chain
-    /// head that does not decode, so the receipt append inside the finalization transaction
+    /// head at the last position a column holds, so the receipt append inside the finalization transaction
     /// fails after the rows were written in it. Both must be gone — the blob unrecorded, no
     /// sequence number minted, and no receipt for the upload.
     #[tokio::test]
@@ -394,12 +394,15 @@ mod postgres_conformance {
             .connection()
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO custody_receipts (receipt_seq, upload_id, asset_id, receipt) \
-                     VALUES (1, 'planted', 'planted', $1)",
-                [Value::from(b"not a receipt".to_vec())],
+                "INSERT INTO custody_receipt_heads (owner_id, receipt_seq, receipt_hash) \
+                     VALUES ($1, 9223372036854775807, $2)",
+                [
+                    Value::from(owner.as_str().to_owned()),
+                    Value::from(vec![0_u8; 32]),
+                ],
             ))
             .await
-            .expect("plant an undecodable chain head");
+            .expect("plant a chain head with no next position");
 
         let metadata = conformance::blob(BlobRole::Metadata, "rollback-m");
         let draft = conformance::draft(case, 1, "u1", &metadata);
@@ -416,7 +419,7 @@ mod postgres_conformance {
             .await;
         assert!(
             failed.is_err(),
-            "a receipt append over a corrupt chain must fail, and answered {failed:?}"
+            "a receipt append past the last position must fail, and answered {failed:?}"
         );
 
         let row =
@@ -436,7 +439,10 @@ mod postgres_conformance {
             "the number minted for it is rolled back with it"
         );
         assert_eq!(
-            conformance::ok(receipts.for_upload(&draft.upload_id).await, "read the log"),
+            conformance::ok(
+                receipts.filed_for_upload(&draft.upload_id).await,
+                "read the log"
+            ),
             None,
         );
     }
@@ -477,8 +483,8 @@ mod postgres_conformance {
         winner
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq) \
-                 VALUES ($1, 999, 998)",
+                "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq, \
+                   answered_until) VALUES ($1, 999, 998, 0)",
                 [Value::from(hash.as_bytes().to_vec())],
             ))
             .await
@@ -563,10 +569,10 @@ mod postgres_conformance {
                  jsonb_build_object('asset_id', 'seed-' || g))).* \
              FROM assets a, generate_series(1, 20000) g",
             "INSERT INTO asset_blobs SELECT (jsonb_populate_record(b, jsonb_build_object( \
-                 'asset_id', 'seed-' || g, 'address', 'seed-' || g || '-' || b.address))).* \
+                 'asset_id', 'seed-' || g, 'address', sha256(convert_to(g || '-', 'UTF8') || b.address)))).* \
              FROM asset_blobs b, generate_series(1, 20000) g",
             "INSERT INTO asset_superseded (asset_id, position, address) \
-             SELECT 'seed-' || g, 0, 'seed-' || g || '-superseded' FROM generate_series(1, 20000) g",
+             SELECT 'seed-' || g, 0, sha256(convert_to(g || '-superseded', 'UTF8')) FROM generate_series(1, 20000) g",
             "ANALYZE assets, asset_blobs, asset_superseded",
         ] {
             database
@@ -581,7 +587,7 @@ mod postgres_conformance {
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 format!("EXPLAIN {}", super::super::FIND_REFERENCES_SQL),
-                [Value::from(address.as_str().to_owned())],
+                [Value::from(&address)],
             ))
             .await
             .expect("explain the holder lookup")
@@ -597,5 +603,65 @@ mod postgres_conformance {
         // And the statement still finds the one holder among them.
         let found = conformance::ok(index.find_references(&address).await, "find the holder");
         assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    /// Once the row that answered a replay is swept, the chain answers it: the head, or a manifest
+    /// it moved past, is where the asset stands now and never a stale chain (#1598).
+    #[tokio::test]
+    async fn a_replay_older_than_its_row_is_answered_from_the_chain() {
+        use std::sync::Arc;
+
+        use capsule_core::crypto::hash::Hash32;
+
+        use crate::blob::ContentAddress;
+        use crate::index::{AssetIndex as _, OpAction, OpBlob, OpOutcome};
+
+        let Some(database) = testing::start("old replays").await else {
+            return;
+        };
+        let index = PostgresAssetIndex::new(database.connection().clone());
+        let case = "op-old";
+        let (asset, _) = conformance::publish(&index, case, 3).await;
+        let created = conformance::head_of(&index, &asset).await;
+        let op = |prior, hash: Hash32| crate::index::LifecycleOp {
+            provenance: OpBlob {
+                address: ContentAddress::parse(&hash.to_hex()).expect("an address"),
+                size: 8,
+            },
+            ..conformance::op(case, 3, OpAction::MetadataUpdate, prior, hash)
+        };
+        let (first, second) = (Hash32([0x31; 32]), Hash32([0x32; 32]));
+        let ops = [op(created, first), op(Some(first), second)];
+        let mut last = 0;
+        for op in &ops {
+            match conformance::ok(index.apply_op(op.clone()).await, "apply") {
+                OpOutcome::Applied { sync_seq, .. } => last = sync_seq,
+                other => panic!("{other:?}"),
+            }
+        }
+        let clock = Arc::new(crate::store::memory::ManualClock::new(
+            ops[1].at + super::super::REPLAY_ROW - jiff::SignedDuration::from_secs(1),
+        ));
+        let sweeper =
+            crate::store::sweep::ExpirySweeper::new(database.connection().clone(), clock.clone());
+        let swept = async || {
+            sweeper
+                .sweep()
+                .await
+                .expect("a sweep")
+                .removed
+                .get("applied_manifests")
+                .copied()
+                .unwrap_or(0)
+        };
+        assert_eq!(swept().await, 0, "a row answers for 30 days");
+        clock.advance(jiff::SignedDuration::from_secs(1));
+        assert_eq!(swept().await, 2);
+        for op in ops {
+            assert!(matches!(
+                conformance::ok(index.apply_op(op).await, "replay"),
+                OpOutcome::Replayed { sync_seq, .. } if sync_seq == last
+            ));
+        }
     }
 }

@@ -224,11 +224,11 @@ R8 (planned #1471). The constant is exported over UniFFI and wasm, every literal
 
 :::rules[Mitigation]{complete}
 
-R9 (planned #1480). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. :rule[T5] steps the clock.
+R9 (planned #1739). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. :rule[T5] steps the clock.
 
 :::
 
-**Status.** Open: no skew detection. **Owner:** [](/design/filesystem/operations/#server-clock).
+**Status.** Open: a clock behind is refused at boot (:rule[design/filesystem/operations#CK3]), a clock ahead is not detected. **Owner:** [](/design/filesystem/operations/#server-clock).
 
 ### What fsync means
 
@@ -238,7 +238,7 @@ R9 (planned #1480). A purge pass does not run when the two disagree by more than
 
 :::rules[Mitigation]{complete}
 
-R10 (planned #1368, #1369). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
+R10 (planned #1369). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
 
 :::
 
@@ -248,15 +248,15 @@ R10 (planned #1368, #1369). :rule[T5] covers every `fsync` and rename site, and 
 
 **Critical.** A sweep that has confirmed zero references unlinks a blob as a finalization commits onto it, or the reference check misses a holder. A fresh index row and receipt then name nothing.
 
-**Why the checks miss it.** Share links and pulled albums are asked separately; inbox drops are not, and no lock orders an ordinary commit against the sweep. **What would show it:** The scrub's row-to-blob check; a verify that answers not stored after a receipt.
+**Why the checks miss it.** Nothing re-reads the bytes at the moment of the sweep, and five separate stores can hold a reference. **What would show it:** The scrub's row-to-blob check; a verify that answers not stored after a receipt.
 
 :::rules[Mitigation]{complete}
 
-R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, tested by :rule[T5] interleavings. A schema test fails on any column holding a content address that the reference check does not read and that is not exempt with a reason.
+R11. A lock per address orders the sweep and the commit (:rule[design/filesystem/server#GC5]), and the kill-anywhere suite collects without a grace window beside every phase. A schema test fails on any column holding a content address that the reference check does not read and that is not exempt with a reason.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/filesystem/server/#deletion-and-garbage-collection).
+**Status.** Mitigated. **Owner:** [](/design/filesystem/server/#deletion-and-garbage-collection).
 
 ### Registers ordered by self-asserted time
 

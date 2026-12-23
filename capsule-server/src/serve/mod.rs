@@ -141,6 +141,7 @@ pub use self::authority::{
 };
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetState, BlobReference};
+use crate::loss::ReadFailures;
 use crate::store::{Clock, UserId};
 
 /// The media serving module's collaborators, as one injectable value.
@@ -156,6 +157,7 @@ pub struct ServeContext {
     uploads: Arc<dyn crate::store::UploadSessionStore>,
     authority: Arc<dyn ReadAuthority>,
     clock: Arc<dyn Clock>,
+    failures: ReadFailures,
 }
 
 impl ServeContext {
@@ -173,6 +175,7 @@ impl ServeContext {
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            failures: ReadFailures::new(index.clone(), blobs.clone(), clock.clone()),
             index,
             blobs,
             marks,
@@ -219,6 +222,11 @@ impl ServeContext {
     /// A handle to the store, for a [`BlobSource`] that outlives the request borrow.
     pub fn blob_handle(&self) -> Arc<dyn BlobStore> {
         Arc::clone(&self.blobs)
+    }
+
+    /// Where a read that failed is reported (#1370).
+    pub fn failures(&self) -> &ReadFailures {
+        &self.failures
     }
 }
 
@@ -427,6 +435,12 @@ pub async fn resolve(
         original_held = reference.original_held,
         "a referenced blob is missing from the store: dangling reference"
     );
+    crate::loss::missing(context.index(), context.blobs(), &address, now)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, %address, "a missing blob could not be recorded as lost");
+            ServeUnavailable("the loss could not be recorded".to_owned())
+        })?;
     Ok(ServeResolution::Gone)
 }
 
@@ -546,6 +560,7 @@ pub struct BlobSource {
     blobs: Arc<dyn BlobStore>,
     address: ContentAddress,
     size: u64,
+    failures: Option<ReadFailures>,
 }
 
 impl BlobSource {
@@ -558,7 +573,15 @@ impl BlobSource {
             blobs,
             address,
             size,
+            failures: None,
         }
+    }
+
+    /// Report a read that errors or comes up short to `failures`.
+    #[must_use]
+    pub fn reporting(mut self, failures: ReadFailures) -> Self {
+        self.failures = Some(failures);
+        self
     }
 }
 
@@ -574,10 +597,13 @@ impl kynos::response::range::source::ByteSource for BlobSource {
         // clamp away from being safe — `read_at` clamps rather than refusing.
         let span =
             usize::try_from(last.saturating_sub(first).saturating_add(1)).unwrap_or(usize::MAX);
-        let bytes = self
-            .blobs
-            .read_at(&self.address, first, span)
-            .await?
+        let read = self.blobs.read_at(&self.address, first, span).await;
+        let whole = matches!(&read, Ok(Some(bytes)) if bytes.len() == span);
+        if !whole && let Some(failures) = &self.failures {
+            tracing::warn!(address = %self.address, first, last, "a read of a stored blob failed or came up short");
+            failures.report(&self.address);
+        }
+        let bytes = read?
             // The blob was there when it was stat'd and is not there now — a delete or a GC
             // sweep raced this read. Reported as the store failing to read, which is what it
             // is; the response is already committed to a status by then.

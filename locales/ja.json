@@ -10624,6 +10624,11 @@
     "origin": "machine",
     "source": "3f5a359148a3bb0e"
   },
+  "error.upload.storage_failed": {
+    "message": "サーバーでストレージの問題が発生しました。もう一度お試しください。",
+    "origin": "machine",
+    "source": "db76c20e9c6fa1bf"
+  },
   "error.upload.storage_inconsistent": {
     "message": "サーバーでストレージの問題が発生しました。もう一度お試しください。",
     "origin": "machine",

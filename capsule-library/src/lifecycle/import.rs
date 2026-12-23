@@ -102,7 +102,7 @@ pub(super) fn inject_write_fault(point: WriteFault) -> Result<()> {
 
 /// A file written to `{target}.tmp`, waiting to be renamed over `target`.
 #[must_use = "a staged file lands only when committed"]
-struct Staged {
+pub(super) struct Staged {
     tmp: std::path::PathBuf,
     target: std::path::PathBuf,
 }
@@ -218,7 +218,7 @@ impl<R: Read> Read for Tee<R> {
 
 /// A writer that only hashes what it is given: the sink [`io::copy`] streams a file into to
 /// digest it one buffer at a time.
-struct HashSink<'a>(&'a mut Sha256Hasher);
+pub(super) struct HashSink<'a>(pub(super) &'a mut Sha256Hasher);
 
 impl Write for HashSink<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -231,16 +231,30 @@ impl Write for HashSink<'_> {
     }
 }
 
+/// SHA-256 of the file at `path`, read one buffer at a time.
+pub(super) fn hash_file(path: &Path) -> io::Result<Hash32> {
+    let mut hasher = Sha256Hasher::new();
+    io::copy(&mut fs::File::open(path)?, &mut HashSink(&mut hasher))?;
+    Ok(hasher.finalize())
+}
+
 /// An import's library copy of its original, written to `{media}.tmp` while it is encrypted
 /// and renamed into place only once the asset has self-verified. Dropped uncommitted — the
 /// import failed after the copy began — it removes the `.tmp`, so a failed import leaves no
 /// plaintext behind; a crash leaves it to the startup scrub.
-struct StagedOriginal(Option<Staged>);
+#[must_use = "a staged original lands only when committed, and is removed otherwise"]
+pub(super) struct StagedOriginal(Option<Staged>);
 
 impl StagedOriginal {
     /// Rename the copy into place.
-    fn commit(mut self) -> Result<()> {
-        self.0.take().map_or(Ok(()), Staged::commit)
+    pub(super) fn commit(mut self) -> Result<()> {
+        let Some(staged) = self.0.take() else {
+            return Ok(());
+        };
+        let tmp = staged.tmp.clone();
+        staged.commit().inspect_err(|_| {
+            let _ = fs::remove_file(&tmp);
+        })
     }
 }
 
@@ -477,43 +491,54 @@ pub(super) struct CreateRequest<'a> {
 }
 
 impl Workspace {
-    /// Write an asset's plaintext and its signed artifacts.
+    /// Create the empty `{media}.tmp` of the asset filed under `capture_utc`, `asset_id` and
+    /// `ext`, for a caller to stream its original into and read back. The caller fsyncs the file
+    /// and hands the guard to [`write_staged_asset`](Self::write_staged_asset) once the bytes
+    /// have verified; dropping the guard removes them.
+    pub(super) fn stage_original(
+        &self,
+        capture_utc: i64,
+        asset_id: Uuid,
+        ext: &str,
+    ) -> Result<(StagedOriginal, fs::File)> {
+        create_dir_durable(&media_dir(&self.root, capture_utc))?;
+        let target = media_file_path(&self.root, capture_utc, asset_id, ext);
+        let tmp = tmp_path(&target);
+        let file = fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)
+            .map_err(|e| LifecycleError::Io(format!("create {}: {e}", tmp.display())))?;
+        Ok((StagedOriginal(Some(Staged { tmp, target })), file))
+    }
+
+    /// Rename `asset`'s staged original into place, then write its signed artifacts, whose
+    /// directory fsync makes the rename durable with theirs. `None` is an original already there.
     ///
-    /// The plaintext is written only when the media path does not already hold it: an
-    /// original that is already correct is never rewritten over itself, which would only open
-    /// a crash window in which the one copy is truncated. The decision is made from the
-    /// buffer — a `stat` of the media path, a length comparison, and `hash_bytes(plaintext)`
-    /// against the sidecar's `hash` — with no second read of the disk, so a metadata edit
-    /// costs one read of the original and no write.
-    ///
-    /// **Caller rule.** `plaintext` must be either the bytes read from the media path
-    /// (`append_lifecycle`) or the file about to become it (a restored backup, an adopted drop).
-    /// An import does not come through here: `commit_signed_create` streams its original into
-    /// the library without a buffer and then calls
-    /// [`write_signed_artifacts`](Self::write_signed_artifacts). A caller whose buffer may
-    /// legitimately differ from a *same-length* file already at the media path is not covered
-    /// by this guard and must decide the overwrite itself; `import_backup` restores into a
-    /// workspace where the media path does not exist, so it never meets that case.
-    pub(super) fn write_asset_files(&self, asset: &AssetState, plaintext: &[u8]) -> Result<()> {
-        let dir = media_dir(&self.root, asset.capture_utc);
-        create_dir_durable(&dir)?;
-        let media_path = self.media_path(asset);
-        let already_correct = fs::metadata(&media_path)
-            .is_ok_and(|m| m.is_file() && m.len() == plaintext.len() as u64)
-            && hash::hash_bytes(plaintext) == asset.sidecar.hash;
-        if already_correct {
-            tracing::debug!(
-                asset_id = %asset.asset_id,
-                "original already on disk with the signed hash; not rewriting it"
-            );
-        } else {
-            // Fsynced here, and its directory entry with the signed artifacts' below: the
-            // library copy is what a Move source is checked against before it is deleted, so
-            // it must be on disk rather than in the page cache.
-            write_synced(&media_path, plaintext)
-                .map_err(|e| LifecycleError::Io(format!("write {}: {e}", media_path.display())))?;
+    /// When the artifacts fail before the chain is on disk, nothing anchors the original, so it
+    /// is removed again: a failed restore or adoption leaves no plaintext behind.
+    pub(super) fn write_staged_asset(
+        &self,
+        asset: &AssetState,
+        original: Option<StagedOriginal>,
+    ) -> Result<()> {
+        if let Some(original) = original {
+            original.commit()?;
         }
-        self.write_signed_artifacts(asset)
+        self.write_signed_artifacts(asset).inspect_err(|error| {
+            if self.provenance_path(asset).exists() {
+                return;
+            }
+            let removed = fs::remove_file(self.media_path(asset));
+            tracing::warn!(
+                asset_id = %asset.asset_id,
+                %error,
+                removed = removed.is_ok(),
+                "the asset's signed artifacts were not written; its original is removed"
+            );
+        })
     }
 
     /// Place the plaintext original at `src` as `asset`'s library original, durably, and only if
@@ -571,7 +596,7 @@ impl Workspace {
         Ok(len)
     }
 
-    /// The signed half of [`write_asset_files`](Self::write_asset_files): the sidecar, the
+    /// The signed half of an asset's files: the sidecar, the
     /// provenance chain, and the sealed metadata blob — everything but the plaintext. The
     /// right call for a writer whose plaintext is already on disk and unchanged (a metadata
     /// edit), which then needs neither to read nor to write the original.
@@ -615,7 +640,7 @@ impl Workspace {
         inject_write_fault(WriteFault::ChainRename)?;
         chain.commit()?;
         // One directory fsync makes every rename above durable, and with them an original
-        // `write_asset_files` wrote into the same directory.
+        // the caller renamed into the same directory.
         sync_dir_entries(&dir)?;
         tracing::trace!(
             asset_id = %asset.asset_id,

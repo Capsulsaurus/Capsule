@@ -203,11 +203,22 @@ T1. Bytes are written at their offset and fsynced, and only then recorded and ac
 
 T2. Recording may commit without flushing the database's log: a crash then forgets the last records, and `HEAD` says so. Creating, claiming, failing and discarding a session commit synchronously.
 
-T3. Every acknowledged chunk costs one flush. Moving it would weaken :rule[design/transfer#I3] and is a protocol change, to be made only if a measurement shows the flush limits real uploads ([#1244](https://github.com/Capsulsaurus/Capsule/issues/1244)).
+T3. Every acknowledged chunk costs one flush, whatever its size. Moving it to finalization would weaken :rule[design/transfer#I3], and gains nothing at the chunk sizes a fast link uses.
 
-T4 (planned #1377). Hashing of upload bytes runs on a blocking pool sized to the host's cores, never on the async workers.
+T4. Hashing of upload bytes runs on a blocking pool, on no more threads at once than the host has cores, and never on the async workers. A window of 16 KiB or less is hashed in place, because handing it over costs as much.
 
 :::
+
+:rule[T3] was measured on one virtual disk under btrfs, with `measure_the_flush_of_each_chunk` in `capsule-server/src/blob/fs/tests.rs`:
+
+| Chunk  | Flushed each | Flushed once |
+| ------ | ------------ | ------------ |
+| 64 KiB | 227/s        | 14,556/s     |
+| 1 MiB  | 187/s        | 707/s        |
+| 4 MiB  | 86/s         | 126/s        |
+| 16 MiB | 30/s         | 27/s         |
+
+With a flush each, that disk takes 14 MB/s in 64 KiB chunks and over 180 MB/s from 1 MiB up. A client sends small chunks only on a link slower than that. A disk whose flush takes far longer could change the answer, so measure it there.
 
 ## Finalization and Integrity
 
@@ -237,7 +248,7 @@ F5 (planned #1357). Each blob's header is compared with the manifest that names 
 
 F6. The stage is renamed onto its content address and the directory synced before anything names it.
 
-F7 (planned #1367). When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. Today the stage is discarded.
+F7. When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. The hold is :rule[design/filesystem/server#GC5].
 
 F8. The owner ledger entry is durable before the index is touched ([](/design/filesystem/ledger/)).
 
@@ -263,7 +274,7 @@ G3. A full session nobody claimed is claimed by the first request that meets it:
 
 G4. Before the listener accepts a request, boot lists every claimed session, and drives each through the same steps beside serving, re-hashing the committed blob where the stage is gone. It finalizes every full unclaimed one once it is serving. A claim with neither stage nor blob fails.
 
-G5 (planned #1243). There is no claim lease, because exactly one process serves a blob root and holds its lock ([](/design/filesystem/server/#blob-root-ownership)). Nothing takes that lock yet, so this rests on the operator.
+G5. There is no claim lease, because exactly one process serves a blob root and holds its lock ([](/design/filesystem/server/#blob-root-ownership)).
 
 :::
 
@@ -295,7 +306,7 @@ D3. A merge is additive: it never deletes a blob or rewrites a manifest.
 
 D4. Adoption does not apply to a retry of the same asset, a `replace` member, a signed manifest, or bytes the store does not hold, for which the create opens an ordinary session.
 
-D5 (planned #1370). An address recorded as lost counts as bytes the store does not hold.
+D5. An address recorded as lost counts as bytes the store does not hold.
 
 D6. An adoption that would re-point a singular role is `400 error.upload.envelope_mismatch`.
 
@@ -337,9 +348,9 @@ Clients branch on `error.*` codes ([](/design/i18n/#server-error-codes)), never 
 
 X1 (planned #1635). A full disk is `507 error.upload.storage_full` and a store outage `503 error.upload.unavailable`, both with `Retry-After`. `500 error.upload.storage_inconsistent` is kept for a state the server cannot explain and is logged at `ERROR`. Today a full disk at the finalize commit is recorded as `unavailable`, and the session list sends no `Retry-After`.
 
-X2 (planned #1467). Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
+X2. Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
 
-X3 (planned #1368). A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` (:rule[design/transfer#F1]).
+X3. A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` (:rule[design/transfer#F1]).
 
 X4. A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)).
 
@@ -353,8 +364,11 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 - Crash recovery: `capsule-server/tests/upload.rs::a_claim_whose_process_died_after_ledgering_custody_completes_at_boot`, `capsule-server/tests/upload.rs::a_recovered_claim_with_neither_stage_nor_blob_fails_rather_than_completing`.
 - Adoption: `capsule-server/tests/upload.rs::a_second_asset_refused_as_a_duplicate_adopts_the_blob`, `capsule-server/tests/upload.rs::a_duplicate_whose_bytes_are_gone_opens_a_session_instead_of_adopting`.
 - Slow bodies: `capsule-server/tests/upload.rs::a_chunk_body_that_trickles_below_the_minimum_rate_is_refused`.
-- Not tested: a failing flush, a handler panic, and two processes on one root.
+- Failed flush: `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
+- One process: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`.
+- Hashing: `capsule-server/tests/upload.rs::a_chunk_and_a_finalization_wait_for_a_hashing_thread_and_nothing_else_does`, `capsule-server/tests/drops.rs::a_guest_chunk_and_its_deposit_wait_for_a_hashing_thread`.
+- Not tested: a handler panic.
 
 ## Gaps
 
-Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

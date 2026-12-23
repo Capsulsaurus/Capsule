@@ -6,6 +6,8 @@ use jiff::SignedDuration;
 use kynos::http::forwarded::ProxyHeader;
 
 use super::{BASE64, Backends, Config, ConfigFault, Demands, LogFormat, Overrides, redacted_url};
+use crate::blob::FreeSpaceReserve;
+use crate::quota::{DEFAULT_GRACE_WINDOW, QuotaLimits};
 
 /// A PKCS#8 v1 Ed25519 key, base64, from the retired deployment's own `.env.example`.
 ///
@@ -342,6 +344,7 @@ fn a_durable_serve_must_be_given_an_account_secret_key_of_the_right_length() {
         ("JWT_ED25519_DER", EXAMPLE_DER),
         ("DATABASE_URL", "postgres://127.0.0.1:5432/capsule"),
         ("ATTESTATION_KEY_SEED", &encoded(&[9; 64])),
+        ("QUOTA_HARD_LIMIT", "unlimited"),
     ]);
     let load = |environment: &BTreeMap<String, String>| {
         Config::load(environment, &Overrides::default(), Demands::Serve)
@@ -385,6 +388,7 @@ fn valkey_is_neither_demanded_nor_read() {
         "postgres://db/capsule".to_owned(),
     );
     environment.insert("VALKEY_URL".to_owned(), "redis://cache:6379".to_owned());
+    environment.insert("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned());
     environment.insert(
         "ATTESTATION_KEY_SEED".to_owned(),
         base64::Engine::encode(
@@ -480,6 +484,7 @@ fn a_durable_serve_must_be_given_an_attestation_seed() {
         ("BLOB_ROOT", "/blobs"),
         ("JWT_ED25519_DER", EXAMPLE_DER),
         ("DATABASE_URL", "postgres://127.0.0.1:5432/capsule"),
+        ("QUOTA_HARD_LIMIT", "unlimited"),
     ]);
     let error =
         Config::load(&environment, &Overrides::default(), Demands::Serve).expect_err("it refuses");
@@ -1161,4 +1166,87 @@ fn the_env_template_names_every_setting() {
         .filter(|name| !RETIRED.contains(name) && !template.contains(&format!("{name}=")))
         .collect();
     assert!(missing.is_empty(), "not in .env.example: {missing:?}");
+}
+
+#[test]
+fn the_free_space_reserve_is_read_as_a_size() {
+    let mut environment = serveable();
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(config.blob_reserve, FreeSpaceReserve::Default);
+
+    for (written, bytes) in [
+        ("0", 0),
+        ("4096", 4096),
+        ("3 MiB", 3 << 20),
+        ("2TiB", 2 << 40),
+    ] {
+        environment.insert("BLOB_RESERVE".to_owned(), written.to_owned());
+        let config = Config::load(&environment, &memory(), Demands::Serve).expect(written);
+        assert_eq!(config.blob_reserve, FreeSpaceReserve::Bytes(bytes));
+    }
+    for wrong in ["4GB", "-1", "1.5GiB", "GiB", "99999999TiB", "unlimited"] {
+        environment.insert("BLOB_RESERVE".to_owned(), wrong.to_owned());
+        let error = Config::load(&environment, &memory(), Demands::Serve).expect_err(wrong);
+        assert!(error.names("BLOB_RESERVE"), "{error}");
+    }
+}
+
+#[test]
+fn the_default_quota_is_a_hard_limit_a_warning_below_it_and_a_grace_window() {
+    let mut environment = serveable();
+    environment.insert("QUOTA_HARD_LIMIT".to_owned(), "10GiB".to_owned());
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(
+        config.quota_limits,
+        QuotaLimits::new(8 << 30, 10 << 30, DEFAULT_GRACE_WINDOW)
+    );
+
+    environment.insert("QUOTA_SOFT_LIMIT".to_owned(), "1GiB".to_owned());
+    environment.insert("QUOTA_GRACE_DAYS".to_owned(), "3".to_owned());
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(
+        config.quota_limits,
+        QuotaLimits::new(1 << 30, 10 << 30, SignedDuration::from_hours(72))
+    );
+
+    environment.insert("QUOTA_SOFT_LIMIT".to_owned(), "11GiB".to_owned());
+    let error = Config::load(&environment, &memory(), Demands::Serve).expect_err("it refuses");
+    assert!(error.names("QUOTA_SOFT_LIMIT"), "{error}");
+
+    environment.remove("QUOTA_SOFT_LIMIT");
+    environment.insert("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned());
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(config.quota_limits.hard_limit, u64::MAX);
+    assert_eq!(config.quota_limits.soft_limit, u64::MAX);
+}
+
+/// T5: the limit is asked for exactly where somebody unknown could register.
+#[test]
+fn open_registration_without_a_default_limit_is_refused_and_unlimited_is_an_answer() {
+    let durable = Overrides::default();
+    let mut environment = serveable();
+    environment.insert(
+        "DATABASE_URL".to_owned(),
+        "postgres://db/capsule".to_owned(),
+    );
+    environment.insert("ATTESTATION_KEY_SEED".to_owned(), BASE64.encode([7_u8; 64]));
+    environment.insert("ACCOUNT_SECRET_KEY".to_owned(), encoded(&[8; 32]));
+    let error = Config::load(&environment, &durable, Demands::Serve).expect_err("it refuses");
+    assert_eq!(
+        error.faults(),
+        [ConfigFault::Missing {
+            key: "QUOTA_HARD_LIMIT"
+        }]
+    );
+    // A maintenance pass registers nobody.
+    Config::load(&environment, &durable, Demands::Maintenance).expect("it loads");
+
+    let mut closed = environment.clone();
+    closed.insert("PASSWORD_AUTH_DISABLED".to_owned(), "true".to_owned());
+    closed.insert("OIDC_ISSUER".to_owned(), "https://id.example".to_owned());
+    closed.insert("OIDC_CLIENT_ID".to_owned(), "capsule".to_owned());
+    Config::load(&closed, &durable, Demands::Serve).expect("nobody can register a password");
+
+    environment.insert("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned());
+    Config::load(&environment, &durable, Demands::Serve).expect("the operator said so");
 }

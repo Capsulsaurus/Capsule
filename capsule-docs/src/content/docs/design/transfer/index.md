@@ -65,11 +65,11 @@ I1. Blobs are immutable and content-addressed. A blob is named by the hash of it
 
 I2. The wire is strict. A request that violates the contract is rejected with a machine-readable `error.*` code, never silently corrected or partially honoured.
 
-I3 (planned #1368). A chunk is acknowledged only after it is durably committed: the server fsyncs the staged range and records it before answering `204`, and no write touches a committed byte. The order is built; what is not is the failed flush, after which a retry of the same range can still be acknowledged.
+I3. A chunk is acknowledged only after it is durably committed: the server fsyncs the staged range and records it before answering `204`, and no write touches a committed byte.
 
 I4. Finalize re-hashes before commit. The server recomputes the content hash over the staged bytes and re-runs the envelope checks before the blob takes its address. A mismatch is corruption, never retried by the server.
 
-I5 (planned #1367, #1368). An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The order is built; a concurrent collector, and a commit onto an address whose directory sync failed, still break it.
+I5. An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The collector cannot remove it in between (:rule[design/filesystem/server#GC5]).
 
 I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
 
@@ -113,13 +113,13 @@ A failed flush is the dangerous fault. After `fsync` reports an error the kernel
 
 :::rules[Failed flush]{complete}
 
-F1 (planned #1368). An `fsync` error on a staged range fails the whole session with `error.upload.storage_failed` and deletes the stage. The flush is never retried; the client re-creates the session onto a fresh file.
+F1. An `fsync` error on a staged range fails the whole session with `error.upload.storage_failed` and deletes the stage. The flush is never retried; the client re-creates the session onto a fresh file.
 
-F2 (planned #1368). An error while committing a blob or syncing its directory fails finalization and writes no index row. A later commit of the same address replaces whatever the rename left with freshly verified bytes.
+F2. An error while committing a blob or syncing its directory fails finalization and writes no index row. A later commit of the same address replaces whatever the rename left with freshly verified bytes.
 
-F3 (planned #1592). An `fsync` error on an owner-ledger append seals the segment: the process appends nothing more to it and refuses the owner's writes until a restart re-verifies the tail against its anchor. Today the append is cut back and the next one proceeds.
+F3. An `fsync` error on an owner-ledger append seals that owner's ledger: the process appends nothing more to it and refuses the owner's writes until a restart reads the tail back from the device and checks it against its anchor.
 
-F4 (planned #1543). Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
+F4. Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
 
 F5 (planned #1593). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
 
@@ -139,7 +139,7 @@ F9. A resumed download re-reads the prefix it holds and lands by rename only aft
 
 :::rules[Full disk]{complete}
 
-F10 (planned #1467). The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
+F10. The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
 
 F11 (planned #1635). A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
 
@@ -161,17 +161,17 @@ F15 (planned #1595). A client original that fails validation is re-fetched from 
 
 ### Repairing a Lost or Corrupt Blob
 
-A content address is its own acceptance test. Any device that can produce bytes hashing to the address can restore it, and the server can check the repair without a key. None of this is built: today the deep scrub and deep verify report a bad blob and leave it in place.
+A content address is its own acceptance test. Any device that can produce bytes hashing to the address can restore it, and the server can check the repair without a key.
 
-:::rules[Blob repair]{complete planned="#1370"}
+:::rules[Blob repair]{complete}
 
-R1. A failed deep re-hash, a scrub mismatch, or a read of a committed blob that errors or comes up short detects damage. A read error first queues a re-hash of that blob.
+R1. A failed deep re-hash, a scrub mismatch, a read of a committed blob that errors or comes up short, or a committed address the store does not hold detects damage. A failed read first queues a re-hash of that blob.
 
-R2. A blob that fails its re-hash or cannot be read is moved to `quarantine/` with a reason and recorded as lost. Its rows stay. From then on it is neither stored, retrievable nor durable, a fetch answers as for an address whose bytes are gone, the asset's feed entry is re-emitted with that role unheld, and the loss is logged at `ERROR`.
+R2. A blob that fails its re-hash or cannot be read is moved to `quarantine/` with a reason and recorded as lost. Its rows stay. From then on it is neither stored, retrievable nor durable, a fetch answers as for an address whose bytes are gone, the asset's feed entry is re-emitted with that role unheld, and the loss is logged at `ERROR`. The metadata blob and the manifest stay named in the entry, because the manifest binds them; a fetch of either says they are gone.
 
-R3. A client that sees a held role become unheld, or a non-durable verdict for an asset it has a receipt for, re-uploads if it can produce the exact bytes: a kept ciphertext, or a deterministic re-seal of the original under the manifest's file key and nonce prefix, checked against the address before a byte is sent. Re-sealing identical plaintext puts no second plaintext under a nonce.
+R3. A client that sees a held role become unheld, or a non-durable verdict for an asset it has a receipt for, re-uploads on its next push if it can produce the exact bytes: a kept ciphertext, or a deterministic re-seal of the original under the manifest's file key and nonce prefix, checked against the address before a byte is sent. Re-sealing identical plaintext puts no second plaintext under a nonce.
 
-R4. A lost derivative is not repaired but regenerated as a fresh derivative chain ([](/design/thumbnails/)).
+R4. A lost derivative is repaired the same way by a device that kept its exact bytes. When none did, it stays lost until a fresh derivative chain replaces it ([](/design/thumbnails/)).
 
 R5. Finalizing a repair re-hashes the bytes, commits them, clears the loss record, issues a fresh receipt and re-emits the feed entry. The re-upload is an ordinary session, because a lost address is not a duplicate. The quarantined copy stays until its retention ends ([](/design/filesystem/server/#quarantine-retention)).
 
@@ -212,8 +212,10 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 - Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
 - No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
 - Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
-- Not tested: a failing `fsync`, a power cut, and a client flush failure (:rule[F5]). No hook injects them.
+- Repair: `capsule-e2e/tests/case_18_repair_corrupt_blob.rs::e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server`, `capsule-server/tests/upload.rs::a_corrupt_blob_is_uploaded_again_like_any_other`, and the interleavings in `capsule-server/src/loss/tests.rs`.
+- Failed flush: `capsule-server/src/blob/fs/tests.rs::a_failed_flush_degrades_the_root_until_it_is_reopened`, `capsule-server/src/blob/fs/tests.rs::a_commit_whose_directory_flush_failed_is_replaced_by_the_next`, `capsule-server/src/ledger/tests.rs::a_failed_flush_seals_the_owners_ledger_until_a_restart` and `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
+- Not tested: a power cut, and a client flush failure (:rule[F5]). The failed flushes above are injected, not a device's.
 
 ## Gaps
 
-Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

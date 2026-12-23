@@ -285,7 +285,10 @@ fn the_quota_acts_are_maintenance_commands_that_carry_their_backend() {
         let Command::Quota { action } = cli.command else {
             panic!("{act}: that is the subcommand that was parsed")
         };
-        let (QuotaAction::Suspend { user, .. } | QuotaAction::Unsuspend { user, .. }) = action;
+        let (QuotaAction::Suspend { user, .. } | QuotaAction::Unsuspend { user, .. }) = action
+        else {
+            panic!("{act}: that is the act that was parsed")
+        };
         assert_eq!(user, "user-1", "{act}");
     }
 }
@@ -407,8 +410,18 @@ fn a_scrub_groups_findings_by_the_class_an_operator_alerts_on() {
         bytes_hashed: 0,
         budget_exhausted: false,
         ledger_links_only: false,
+        receipts_ledgered: 0,
+        quarantine: crate::scrub::QuarantineSummary {
+            blobs: 2,
+            bytes: 9,
+            oldest: Some(jiff::Timestamp::UNIX_EPOCH),
+        },
     };
     let rendered = render_scrub(&report).to_string();
+    assert!(
+        rendered.contains("quarantine: 2 blob(s), 9 bytes, oldest since 1970-01-01T00:00:00Z"),
+        "{rendered}"
+    );
     assert!(rendered.contains("3 findings"), "{rendered}");
     assert!(rendered.contains("orphan (2)"), "{rendered}");
     assert!(rendered.contains("debris (1)"), "{rendered}");
@@ -417,17 +430,20 @@ fn a_scrub_groups_findings_by_the_class_an_operator_alerts_on() {
 }
 
 #[test]
-fn a_truncated_deep_pass_is_not_a_clean_one() {
-    // A clean report from a pass that stopped early is the one answer a scrub must never
-    // give, so the rendering says so out loud as well.
+fn a_deep_pass_that_stopped_at_its_budget_says_so() {
+    // Every daily slice stops early, so it is no finding; but it has not shown that the whole
+    // store agrees either.
     let report = ScrubReport {
         findings: Vec::new(),
         bytes_hashed: 1024,
         budget_exhausted: true,
-        ledger_links_only: false,
+        ..ScrubReport::default()
     };
     let rendered = render_scrub(&report).to_string();
-    assert!(rendered.contains("budget exhausted"), "{rendered}");
+    assert!(
+        rendered.contains("the next deep pass goes on from here"),
+        "{rendered}"
+    );
     assert!(!rendered.contains("agree"), "{rendered}");
 }
 
@@ -435,6 +451,7 @@ fn a_truncated_deep_pass_is_not_a_clean_one() {
 fn a_scrub_that_checked_ledger_links_only_says_so() {
     let report = ScrubReport {
         ledger_links_only: true,
+        receipts_ledgered: 0,
         ..ScrubReport::default()
     };
     let rendered = render_scrub(&report).to_string();
@@ -522,6 +539,7 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
     use crate::ledger::ChainFault;
     use crate::ledger::directory::{DirectoryFault, Refusal};
     use crate::ledger::rebuild::{OwnerReport, RowDifference};
+    use crate::ledger::replay::Unvouched;
     use crate::store::{AssetId, OwnerId};
 
     let owner = OwnerReport {
@@ -549,6 +567,23 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         epoch_bump_needed: true,
         epoch: None,
         reanchored: None,
+        unvouched: vec![
+            Unvouched {
+                ledger_seq: 7,
+                what: "custody".to_owned(),
+                applied: true,
+            },
+            Unvouched {
+                ledger_seq: 8,
+                what: "delete".to_owned(),
+                applied: false,
+            },
+        ],
+        receipts_filed: 2,
+        receipts_refused: vec![crate::ledger::rebuild::UnfiledReceipt {
+            ledger_seq: 8,
+            reason: "nobody signed it".to_owned(),
+        }],
     };
     let report = RebuildReport {
         applied: false,
@@ -586,6 +621,11 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         "no device directory in force",
         "device directory with no usable copy (1)",
         "ledger entry 3 (the directory copy is missing)",
+        "entry 7 (custody): applied",
+        "entry 8 (delete): ignored",
+        "receipts filed again: 2",
+        "receipts not filed (1)",
+        "entry 8: nobody signed it",
         "needs a new sync epoch",
         "orphans, left to gc (1)",
         "pulled quota totals that drifted, would rebuild (2)",
@@ -628,6 +668,9 @@ fn a_rebuild_report_names_the_way_out_of_a_caught_rewrite() {
         epoch_bump_needed: true,
         epoch: Some(1),
         reanchored,
+        unvouched: Vec::new(),
+        receipts_filed: 0,
+        receipts_refused: Vec::new(),
     };
     let report = RebuildReport {
         applied: true,

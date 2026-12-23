@@ -145,6 +145,31 @@ pub enum HoldOutcome {
     NotFound,
 }
 
+/// A blob the server lost, and whether it is stored again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loss {
+    /// The blob's address.
+    pub address: ContentAddress,
+    /// When it was found damaged or gone.
+    pub found_at: Timestamp,
+    /// When an upload stored it again; `None` while it is lost.
+    pub repaired_at: Option<Timestamp>,
+}
+
+/// What [`AssetIndex::record_loss`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LossRecord {
+    /// The loss is recorded, and this many feed entries were published again without the blob.
+    Recorded {
+        /// How many.
+        entries: usize,
+    },
+    /// It was recorded already.
+    Known,
+    /// No row names the address, so nothing is lost and nothing was recorded.
+    Unreferenced,
+}
+
 /// What [`AssetIndex::repair_blob_size`] did to one blob reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SizeRepair {
@@ -521,6 +546,8 @@ pub struct Receipted<T> {
     /// What the index did.
     pub outcome: T,
     /// The receipt that committed with it.
+    ///
+    /// `None` as well for a retry whose receipt already moved to the owner ledger.
     pub receipt: Option<CustodyReceipt>,
 }
 
@@ -1067,7 +1094,7 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     fn issue_receipt<'a>(
         &'a self,
         custody: Custody<'a>,
-    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>>;
+    ) -> IndexFuture<'a, Result<Option<CustodyReceipt>, AuthorityFault>>;
 
     /// [`apply_op`](Self::apply_op), with the custody receipt appended in the same critical
     /// section (#693).
@@ -1119,6 +1146,32 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
         address: &'a ContentAddress,
         size: u64,
     ) -> IndexFuture<'a, SizeRepair>;
+
+    /// Record that the blob at `address` is lost, and publish every feed entry that names it again
+    /// without it, in one transaction (#1370).
+    ///
+    /// While the loss is open, an entry lists the blob under no role and derives `original_held`
+    /// without it. Two names stay, because the manifest binds them and a fetch of either already
+    /// answers that its bytes are gone: the metadata blob's and the provenance blob's.
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, LossRecord>;
+
+    /// Record that the lost blob at `address` is stored again, and publish the entries that name
+    /// it. `false` when it was not lost.
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        at: Timestamp,
+    ) -> IndexFuture<'a, bool>;
+
+    /// Drop the record of `address`, whatever its state. `true` if there was one.
+    fn forget_loss<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool>;
+
+    /// Every loss on record, repaired or not, in address order.
+    fn losses(&self) -> IndexFuture<'_, Vec<Loss>>;
 
     /// How many asset rows reference `address`.
     ///
@@ -1241,6 +1294,9 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
 
     /// Record `head` as `owner`'s ledger head if it is past the one recorded.
     ///
+    /// `recorded_at` is the instant the entry carries. The newest one is kept, whatever order the
+    /// clock gave them in: it is what [`Self::newest_recorded`] answers.
+    ///
     /// Raise-only, in one critical section: appends for one owner may record out of order, and
     /// a lower head arriving late must not pull the anchor back below an entry the ledger
     /// durably holds. A head at the recorded position is ignored, so a second entry claiming
@@ -1249,7 +1305,19 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()>;
+
+    /// The newest instant any owner's ledger or receipt recorded, or `None` when nothing did.
+    ///
+    /// What the server's clock is checked against at boot ([`crate::clock`]).
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>>;
+
+    /// Accept that `recorded` was stamped by a wrong clock: keep a record of it, and answer no
+    /// recorded instant past `now` again.
+    ///
+    /// The entries themselves keep what they say. Only the comparison moves.
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()>;
 
     /// Set `owner`'s ledger head to `head`, lower or not; `None` clears it.
     ///
@@ -1418,7 +1486,14 @@ pub(crate) fn set_singular(row: &mut AssetRow, role: BlobRole, blob: &OpBlob) {
 ///
 /// Free function rather than a method so every adapter renders an entry identically: the
 /// [`ChangeKind`] rule in particular is the kind of thing two adapters would drift on.
-pub(crate) fn entry_for(row: &AssetRow, after: u64, over: Sequence) -> Option<FeedEntry> {
+///
+/// A blob in `lost` is left out ([`AssetIndex::record_loss`]).
+pub(crate) fn entry_for(
+    row: &AssetRow,
+    after: u64,
+    over: Sequence,
+    lost: &std::collections::BTreeSet<ContentAddress>,
+) -> Option<FeedEntry> {
     let (seq, first_seq) = match over {
         Sequence::Owner => (row.sync_seq, row.first_seq),
         Sequence::Album => (row.album_seq, row.album_first_seq),
@@ -1448,15 +1523,20 @@ pub(crate) fn entry_for(row: &AssetRow, after: u64, over: Sequence) -> Option<Fe
             .blobs
             .iter()
             .filter(|blob| matches!(blob.role, BlobRole::Original | BlobRole::Derivative))
+            .filter(|blob| !lost.contains(&blob.address))
             .cloned()
             .collect(),
         derivative_manifests: row
             .blobs
             .iter()
             .filter(|blob| blob.role == BlobRole::DerivativeManifest)
+            .filter(|blob| !lost.contains(&blob.address))
             .map(|blob| blob.address.clone())
             .collect(),
-        original_held: row.original_held(),
+        original_held: row.original_held()
+            && row
+                .address_for(BlobRole::Original)
+                .is_none_or(|address| !lost.contains(address)),
         purged: is_purged(row),
         at: row.updated_at,
     })
