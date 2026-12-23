@@ -105,7 +105,7 @@ pub const JWT_ED25519_DER: &str =
 /// Every account's password. The server hashes it with its production argon2 parameters.
 pub const PASSWORD: &str = "correct horse battery staple";
 
-/// Every library's passphrase, wrapped under [`FAST_KDF`].
+/// Every library's passphrase, wrapped under [`FAST_KDF`] or [`SHIPPED_KDF`].
 pub const PASSPHRASE: &[u8] = b"library passphrase";
 
 /// Fast Argon2id for the fixture libraries — the CLI's own precedent
@@ -117,6 +117,10 @@ pub const FAST_KDF: Argon2Params = Argon2Params {
     t_cost: 1,
     p_cost: 1,
 };
+
+/// The cost of a library that the real `capsule` binary opens: the cheapest one a shipped build
+/// accepts. The binary is built without `test-support`, so it refuses [`FAST_KDF`].
+pub const SHIPPED_KDF: Argon2Params = Argon2Params::FLOOR;
 
 /// The feed page size the harness pulls with; small enough that `has_more` paging is exercised
 /// by any case that pushes more than a handful of assets.
@@ -361,13 +365,14 @@ impl Device {
     /// Register a fresh account, create its library, publish its directory and provision its
     /// default album on the server — everything a first upload needs.
     pub async fn register(server: &Server, label: &str) -> Self {
-        Self::register_at(server.base_url(), label).await
+        Self::register_at(server.base_url(), label, FAST_KDF).await
     }
 
     /// [`Device::register`] against the server answering at `api_root`
     /// (`http://127.0.0.1:PORT`) — a `capsule-server` process as well as an in-process
-    /// [`Server`].
-    pub async fn register_at(api_root: &str, label: &str) -> Self {
+    /// [`Server`]. The library's passphrase is wrapped at `kdf`: [`SHIPPED_KDF`] when a separate
+    /// process opens it.
+    pub async fn register_at(api_root: &str, label: &str, kdf: Argon2Params) -> Self {
         let email = format!("{label}-{}@e2e.capsule.test", Uuid::now_v7().simple());
         let auth = AuthClient::new(&auth_base_of(api_root)).expect("the auth base parses");
         let session = auth
@@ -388,7 +393,7 @@ impl Device {
         let root = tempfile::tempdir().expect("a temp library root");
         let staging = tempfile::tempdir().expect("a temp staging dir");
         let mut workspace =
-            Workspace::create_with_params(root.path(), PASSPHRASE, FAST_KDF).expect("a library");
+            Workspace::create_with_params(root.path(), PASSPHRASE, kdf).expect("a library");
         workspace
             .bind_account_id(user_id)
             .expect("a fresh library adopts the server's account id");
