@@ -263,8 +263,8 @@ Quadlet and Kubernetes.
   use one replica with the `Recreate` update strategy: a rolling update starts the new server
   while the old one still serves.
 - **Migrations** run from the same image tag before `serve` starts, as a Job, an init container or
-  a one-shot unit: `capsule-server-migration up` ([](#migrate-then-start)). Run one at a time:
-  two concurrent runs are not serialized.
+  a one-shot unit: `capsule-server-migration up` ([](#migrate-then-start)). A second run started
+  beside it waits, then finds nothing left to do.
 - **Upgrades** stop the old server before the migration runs: scale the Deployment to 0, or stop the
   unit, after taking a backup. The old server then never runs on a newer schema.
 - **Maintenance** commands run from the same image, as the same user, on the same volume, as

@@ -390,6 +390,37 @@ mod postgres_conformance {
             .expect("the schema is current again");
     }
 
+    /// Two runs started together apply each migration once: the second waits for the first and
+    /// finds nothing left to do (operations.md, M4). Without the lock both plan from an empty
+    /// ledger and one fails on the other's tables.
+    #[tokio::test]
+    async fn concurrent_migration_runs_are_serialized() {
+        let Some(database) = testing::start("the concurrent migration runs").await else {
+            return;
+        };
+        database.roll_back().await;
+        let other = crate::postgres::connect(database.url())
+            .await
+            .expect("a second connection pool");
+
+        let (one, two) = tokio::join!(
+            server_migration::Migrator::up(database.connection(), None),
+            server_migration::Migrator::up(&other, None),
+        );
+        one.expect("the first run finishes");
+        two.expect("the second run finishes");
+        assert_schema_current(database.connection())
+            .await
+            .expect("the schema is current");
+
+        let (down, up) = tokio::join!(
+            server_migration::Migrator::down(database.connection(), None),
+            server_migration::Migrator::up(&other, None),
+        );
+        down.expect("the rollback finishes");
+        up.expect("the run beside it finishes");
+    }
+
     /// Whether `share_serves` carries an index named `idx_share_serves_address` whose only
     /// key is `address`.
     async fn has_address_index(connection: &sea_orm::DatabaseConnection) -> bool {

@@ -67,7 +67,7 @@ M2. A schema ahead of the binary is tolerated for rolling deploys, so a destruct
 
 M3. An applied migration is never edited. Each records a checksum of its source, and boot refuses a mismatch or a missing one.
 
-M4 (planned #1520). Concurrent migration runs are serialized.
+M4. Concurrent migration runs are serialized by a PostgreSQL advisory lock held for the whole run. A second run waits, then finds what the first one left.
 
 :::
 
@@ -131,10 +131,10 @@ By estimate, not measurement: a finalized blob costs about 4 KB for its receipt 
 ## Validation
 
 - Services: `capsule-server/src/boot/tests.rs::a_durable_backend_without_a_database_url_refuses_by_name`, `capsule-server/src/boot/tests.rs::an_unmigrated_database_refuses_and_names_the_migration_command`.
-- Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`.
+- Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`, `capsule-server/src/postgres/tests.rs::concurrent_migration_runs_are_serialized`.
 - Scrub: `capsule-server/src/boot/tests.rs::the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits` and the corruption matrix in `capsule-server/src/scrub/tests.rs`.
 - Not tested: a clock that moves, and a disk that returns different bytes from its cache.
 
 ## Gaps
 
-Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), migration lock [#1520](https://github.com/Capsulsaurus/Capsule/issues/1520), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
