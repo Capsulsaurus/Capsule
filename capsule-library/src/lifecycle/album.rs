@@ -717,6 +717,18 @@ pub(super) fn seen_versions(path: &Path) -> Result<SeenVersions> {
     }))
 }
 
+/// Write a label record and remember its version. A list left by a record that was lost goes first:
+/// it names versions newer than the one now restored, and those have to be taken again.
+pub(super) fn write_record(path: &Path, bytes: &[u8], version: Hash32) -> Result<()> {
+    let seen = seen_path(path);
+    if !path.exists() && seen.exists() {
+        tracing::info!(path = %path.display(), "a lost record is written again; its list of verified versions starts over");
+        fs::remove_file(seen).map_err(|e| LifecycleError::Io(e.to_string()))?;
+    }
+    write_doc_file(path, bytes)?;
+    remember_version(path, version)
+}
+
 /// Remember `version` of the record at `path` as verified. After the record is written, never
 /// before: an interruption between the two merges the version once more, which changes nothing.
 pub(super) fn remember_version(path: &Path, version: Hash32) -> Result<()> {
@@ -800,8 +812,7 @@ impl Workspace {
             doc.sign(self.author(), self.device_signer.as_ref())?;
         }
         let path = album_doc_path(&self.root, &doc.album_id);
-        write_doc_file(&path, &doc.to_canonical_vec())?;
-        remember_version(&path, doc.version_hash())?;
+        write_record(&path, &doc.to_canonical_vec(), doc.version_hash())?;
         if let Some(name) = doc.current_name() {
             let album = self
                 .albums

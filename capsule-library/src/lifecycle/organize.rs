@@ -14,7 +14,7 @@ use capsule_core::sidecar::{
 use uuid::Uuid;
 
 use super::album::{
-    read_doc_file, remember_version, remove_label, seen_versions, stack_doc_path, write_doc_file,
+    read_doc_file, remember_version, remove_label, seen_versions, stack_doc_path, write_record,
 };
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
@@ -362,8 +362,7 @@ impl Workspace {
             doc.sign(self.author(), self.device_signer.as_ref())?;
         }
         let path = stack_doc_path(&self.root, &doc.stack_id);
-        write_doc_file(&path, &doc.to_canonical_vec())?;
-        remember_version(&path, doc.version_hash())?;
+        write_record(&path, &doc.to_canonical_vec(), doc.version_hash())?;
         tracing::debug!(
             stack_id = %doc.stack_id,
             labels = doc.labels.value().len(),

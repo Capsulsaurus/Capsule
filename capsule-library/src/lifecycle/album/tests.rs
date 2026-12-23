@@ -164,6 +164,7 @@ fn an_old_album_record_is_refused_after_a_reopen() {
     let mut ws = Workspace::open(lib.path(), b"passphrase", crate::lifecycle::FAST_PARAMS).unwrap();
     let newest = ws.album_doc(&album).unwrap();
     assert_eq!(newest.version, 4);
+    let newest_sealed = ws.seal_album_doc(&album).unwrap();
     assert_eq!(
         ws.apply_remote_album_doc(album, &oldest).unwrap(),
         Merged::Stale
@@ -175,6 +176,12 @@ fn an_old_album_record_is_refused_after_a_reopen() {
         ws.apply_remote_album_doc(album, &oldest).unwrap(),
         Merged::Stale
     );
+    assert_ne!(
+        ws.apply_remote_album_doc(album, &newest_sealed).unwrap(),
+        Merged::Stale,
+        "a version verified before the loss is taken again"
+    );
+    assert_eq!(ws.album_doc(&album).unwrap().current_name(), Some("Faro"));
 }
 
 /// A record signed by another account is refused, and a record sealed for another album

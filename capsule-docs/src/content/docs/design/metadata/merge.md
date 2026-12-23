@@ -161,7 +161,8 @@ stores these documents yet; devices exchange them sealed, and merge.
 
 R9. A device remembers the hash of every version of a document it has verified. One handed over again, once something
 has replaced it, is stale: it is refused unread and reported as such. A version the device has not seen is an edit made
-apart whatever its number, and is merged.
+apart whatever its number, and is merged. The memory lasts as long as the document: one that was lost is taken from any
+version, and the newer ones after it.
 
 :::
 
