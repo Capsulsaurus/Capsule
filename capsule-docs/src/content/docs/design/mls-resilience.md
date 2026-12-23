@@ -91,7 +91,7 @@ K1 (planned #1359). A re-key opens a fresh epoch. Every member exports its AMK a
 
 K2 (planned #1359). It runs for an owner's decision, a suspected compromise or a schedule, and is idempotent under its `intent_id`. The commit is the cutover: until a member applies it, the album stays on the earlier epoch for that member. A crash after the commit resumes with the delivery.
 
-K3 (planned #1360). The new write key goes to the remaining writers only. Today the ceremony sends it to the whole group.
+K3. The new write key goes to the remaining writers only (:rule[design/cryptography/album-keys#M4]).
 
 K4 (planned #1587). A re-key after a compromise replaces **every** member's leaf key. The code commits one self-update, which refreshes the committer's path and leaves the other leaves, the attacker's knowledge of them included.
 
@@ -115,4 +115,3 @@ Not tested: anything over a network or a real server chain, and an attacker that
 ## Gaps
 
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums, and with them reconciliation and re-keying.
-- [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): delivery to writers only.

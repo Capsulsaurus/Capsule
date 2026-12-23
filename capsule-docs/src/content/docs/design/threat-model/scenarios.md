@@ -96,10 +96,10 @@ It holds every byte and no key, and serves every answer.
 
 ### An album member
 
-| #   | Scenario                                         | Defense                                                                         | Status                                                                                                                               | Test |
-| --- | ------------------------------------------------ | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---- |
-| 48  | Races a forged key delivery for an epoch         | The key is the receiver's own export, and a delivery must equal it              | Planned ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360), [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) | —    |
-| 49  | A ranged read meets a chunk that does not verify | Treated as corrupt, and escalated to a whole-blob check before anyone is blamed | Planned ([#1388](https://github.com/Capsulsaurus/Capsule/issues/1388))                                                               | —    |
+| #   | Scenario                                         | Defense                                                                         | Status                                                                 | Test |
+| --- | ------------------------------------------------ | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---- |
+| 48  | Races a forged key delivery for an epoch         | The key is the receiver's own export, and a delivery must equal it              | Planned ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) | —    |
+| 49  | A ranged read meets a chunk that does not verify | Treated as corrupt, and escalated to a whole-blob check before anyone is blamed | Planned ([#1388](https://github.com/Capsulsaurus/Capsule/issues/1388)) | —    |
 
 ### A hostile peer server
 

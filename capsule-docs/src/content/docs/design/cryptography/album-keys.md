@@ -20,10 +20,9 @@ An album is shared by people who join and leave. Each must open the photos they 
 
 ## Threat
 
-The server delivers messages and may forge, reorder or withhold them. A reader wants to write. A removed member wants the next photo. A current member, who can send messages to the whole group, wants others to adopt a key only it knows. Three limits:
+The server delivers messages and may forge, reorder or withhold them. A reader wants to write. A removed member wants the next photo. A current member, who can send messages to the whole group, wants others to adopt a key only it knows. Two limits:
 
 - **Production albums are not MLS groups.** Their owner draws each AMK at random and attests it in a signed ledger. Every rule below marked [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359) is built and tested in the core and used by no client.
-- **In the MLS code, a reader receives the write key** and any member's key delivery is believed ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360)). MLS albums must not be wired before this is closed.
 - **A removed member keeps what it had.** AMKs are stored for as long as the photos are.
 
 ## Album Master Keys (AMKs)
@@ -87,25 +86,27 @@ sequenceDiagram
     J->>J: sender is not the committer, refuse and show
 ```
 
-| Message                 | Accepted only from                                                     | Receiver checks                                                                                                                                     |
-| ----------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AlbumKeyDistribution`  | Any member                                                             | The bytes equal the receiver's own export. It is a receipt and carries no authority                                                                 |
-| `WriteTierDistribution` | The leaf that committed the epoch                                      | The private half derives the public half the commit attested. A joiner takes the attestation from its Welcome, whose GroupInfo the committer signed |
-| `AlbumHistoryBundle`    | The leaf that added the receiver, which signed its Welcome's GroupInfo | Entries are strictly below the receiver's ceiling and within the album's history policy                                                             |
+| Message                 | Accepted only from                                                                        | Receiver checks                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AlbumKeyDistribution`  | Any member                                                                                | The bytes equal the receiver's own export. It is a receipt and carries no authority                                                                 |
+| `WriteTierDistribution` | The leaf that committed the epoch                                                         | The private half derives the public half the commit attested. A joiner takes the attestation from its Welcome, whose GroupInfo the committer signed |
+| `AlbumHistoryBundle`    | The leaf that signed the receiver's Welcome, while the receiver is at the epoch it joined | Entries are strictly below the receiver's ceiling and within the album's history policy                                                             |
 
 :::rules[Delivery]{complete}
 
-M1 (planned #1360). A receiver checks each delivery's sender leaf against the table. A mismatch is refused and shown.
+M1. A receiver checks each delivery's sender leaf against the table. A mismatch is refused and shown. A history bundle reaches every member, and one that is not joining takes nothing from it, true or false.
 
-M2 (planned #1360). The first valid delivery wins. A second one for an epoch already held, with other bytes, is refused and shown as a key divergence, and never overwrites.
+M2. The first valid delivery wins. A second one for an epoch already held, with other bytes, is refused and shown as a key divergence, and never overwrites.
 
 M3. A delivered AMK of an earlier epoch is also checked by the key commitment of the first blob opened under it. A forged one shows as a wrong key and not as a misread.
 
-M4 (planned #1360). A write-tier private half never travels where a member who is not a writer can read it. The committer seals it to each writer device's leaf encryption key.
+M4. A write-tier private half never travels where a member who is not a writer can read it. The committer seals it to each writer device's leaf encryption key.
 
 M5 (planned #1505). The group context commits to the whole key history, and a joiner recomputes it over the bundle it was handed and refuses a mismatch.
 
 :::
+
+::source{file="capsule-core/src/crypto/authority/openmls_authority/messages.rs" symbol="WriteTierDistribution"}
 
 The seal of :rule[M4] is MLS's own labelled encryption, under the suite's X-Wing HPKE, carried as one application message for all writers of the epoch:
 
@@ -113,7 +114,7 @@ The seal of :rule[M4] is MLS's own labelled encryption, under the suite's X-Wing
 EncryptWithLabel(leaf_encryption_key, "capsule write-tier v1", album_id || amk_version, write_tier_private)
 ```
 
-MLS prefixes the label with `MLS 1.0` and a space and uses it for nothing else, so a sealed write key cannot be replayed as a path secret or a Welcome secret, nor the reverse. Today the private half goes to the whole group in one message, because the code's writer set is every member.
+MLS prefixes the label with `MLS 1.0` and a space and uses it for nothing else, so a sealed write key cannot be replayed as a path secret or a Welcome secret, nor the reverse.
 
 ## Who May Commit
 
@@ -168,14 +169,12 @@ In an album without a group, the owner's device attests the new epoch under the 
 ## Validation
 
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
-- Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `write_tier_distribution_must_match_the_chain_attestation`.
+- Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `openmls_authority/delivery/tests.rs::a_reader_is_never_handed_a_write_key_it_can_open`, `a_sealed_write_key_opens_for_its_epoch_alone`, `a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.
+- Other deliveries: the same file's `history_is_taken_only_from_the_inviter_at_the_epoch_of_joining`, `a_history_outside_its_bounds_or_against_a_held_key_is_refused_whole`, `history_the_policy_withholds_is_refused` and `a_receipt_that_disagrees_with_the_receivers_own_export_is_refused`.
 - Committers: `capsule-core/src/crypto/authority/openmls_authority/accept/tests.rs::a_commit_beyond_the_role_of_its_committer_changes_nothing`, `a_commit_that_attests_another_epoch_is_refused_before_it_is_merged`, `a_writer_adds_and_removes_only_its_own_devices`, `a_writer_commits_a_readers_change_to_its_own_devices`, `a_block_leaves_out_the_proposals_of_the_account_it_removes`, `a_refused_commit_can_be_presented_again` and `a_joiner_refuses_an_inviter_who_may_not_invite_and_an_account_with_no_role`; `openmls_authority/context/tests.rs::only_the_owner_changes_the_devices_of_another_account`.
 - Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`, `capsule-library/src/lifecycle/album/tests.rs::a_recovery_keeps_a_refused_authority_beside_the_healthy_albums`.
-
-Not tested, because unbuilt: the sender checks of :rule[M1] and a reader in the group (:rule[M4]).
 
 ## Gaps
 
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): albums on MLS.
-- [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key-history commitment (:adr[0036]).

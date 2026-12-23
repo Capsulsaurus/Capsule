@@ -317,10 +317,7 @@ impl OpenMlsAuthority {
             return Ok(Vec::new()); // already broadcast — idempotent no-op
         }
         let version = self.epoch_ceiling();
-        let key_delivery = vec![
-            self.build_key_distribution(version)?,
-            self.build_write_tier_distribution(version)?,
-        ];
+        let key_delivery = self.deliver_epoch(version)?;
         self.completed_intents.insert(state.intent_id);
         tracing::info!(album_id = %self.album_id, intent_id = %state.intent_id, "re-key phase 2 broadcast");
         Ok(key_delivery)

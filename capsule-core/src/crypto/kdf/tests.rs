@@ -93,6 +93,7 @@ fn every_label_matches_the_independent_vectors() {
         Label::PeeringBinding,
         Label::PeeringArtifact,
         Label::MlsAmk,
+        Label::MlsWriteTier,
         Label::SafetyCode,
         Label::KeyCommitment,
         Label::PeerAdvert,

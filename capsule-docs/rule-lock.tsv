@@ -437,7 +437,7 @@ design/cryptography/album-keys	C6	38c95c3dc7f478f0
 design/cryptography/album-keys	E1	d7e244ceeff3b6b8
 design/cryptography/album-keys	E2	c833b11dec940b79
 design/cryptography/album-keys	E3	0828d2e21678e98e
-design/cryptography/album-keys	M1	02c9412155f33904
+design/cryptography/album-keys	M1	972b253e4ad57fc3
 design/cryptography/album-keys	M2	42558579825e6f77
 design/cryptography/album-keys	M3	adeae46b3bf843c3
 design/cryptography/album-keys	M4	73d97c79f80256b1
@@ -1246,7 +1246,7 @@ design/mls-resilience	D1	e8947fce6468f284
 design/mls-resilience	D2	2bf277036afb5b06
 design/mls-resilience	K1	8aee57f9263cbfd3
 design/mls-resilience	K2	65ba9ee45f82d79b
-design/mls-resilience	K3	178da972df551295
+design/mls-resilience	K3	f4c2695f9b8cc170
 design/mls-resilience	K4	38c3902012b68b52
 design/mls-resilience	K5	58cbc7fe390867e6
 design/mls-resilience	L1	386fa4c567f818b6

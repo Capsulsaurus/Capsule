@@ -166,7 +166,8 @@ impl OpenMlsAuthority {
             .merge_pending_commit(&self.identity.provider)
             .map_err(|e| OpenMlsAuthorityError::Commit(format!("merge: {e:?}")))?;
         self.keep_leaf_signatures(staged.leaves)?;
-        self.enter_epoch(staged.context, Some(staged.write_tier), true)
+        let me = self.identity.leaf_identity();
+        self.enter_epoch(staged.context, me, Some(staged.write_tier), true)
     }
 
     /// Drop this member's own pending commit, and the keys minted for an epoch that will not be.

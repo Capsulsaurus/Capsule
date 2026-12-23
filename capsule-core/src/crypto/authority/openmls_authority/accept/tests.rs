@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::super::messages::HistoryPolicy;
 use super::super::tests::{
-    Device, add_and_join, add_and_join_relaying, known, known_except, to_in,
+    Device, add_and_join_relaying, album, known, known_except, leaf_of, to_in,
 };
 use super::super::{
     AlbumAuthority as _, OwnChange, PINNED_CIPHERSUITE, SignedKeyPackage, pinned_capabilities,
@@ -17,57 +17,6 @@ use super::*;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, HybridSigningKey};
 use crate::crypto::membership::MemberRole;
-
-const ALBUM: Uuid = Uuid::from_u128(0xA1B);
-
-/// An album with one device of the owner, one of a writer and one of a reader.
-struct Album {
-    owner: OpenMlsAuthority,
-    writer: OpenMlsAuthority,
-    reader: OpenMlsAuthority,
-}
-
-fn writer_device() -> Device {
-    Device::new(2, 0x22, 2)
-}
-
-fn reader_device() -> Device {
-    Device::new(3, 0x33, 3)
-}
-
-fn album() -> Album {
-    let mut owner = OpenMlsAuthority::create_album(
-        Device::new(1, 0x11, 1).identity(),
-        ALBUM,
-        HistoryPolicy::Full,
-    )
-    .unwrap();
-    let mut writer = add_and_join(&mut owner, &writer_device());
-    let identity = reader_device().identity();
-    let added = owner
-        .add_member(
-            &identity.key_package().unwrap(),
-            MemberRole::Reader,
-            &known(),
-        )
-        .unwrap();
-    writer
-        .process_commit(&to_in(added.commit), &known())
-        .unwrap();
-    let mut reader =
-        OpenMlsAuthority::join_via_welcome(identity, &to_in(added.welcome), Vec::new(), &known())
-            .unwrap();
-    for delivery in added.key_delivery {
-        let delivery = to_in(delivery);
-        writer.process_key_delivery(delivery.clone()).unwrap();
-        reader.process_key_delivery(delivery).unwrap();
-    }
-    Album {
-        owner,
-        writer,
-        reader,
-    }
-}
 
 /// A commit no honest client makes.
 #[derive(Default)]
@@ -165,12 +114,6 @@ fn refused_for_nothing(
     let refusal = member.process_commit(commit, &known()).unwrap_err();
     assert_eq!(member.export_state().unwrap(), before, "{refusal}");
     refusal
-}
-
-fn leaf_of(member: &OpenMlsAuthority, device: u128) -> LeafNodeIndex {
-    member
-        .leaf_index_of_device(Uuid::from_u128(device))
-        .unwrap()
 }
 
 fn role_change(user: u128, role: MemberRole) -> impl FnOnce(&mut AlbumContext) {

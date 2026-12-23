@@ -142,6 +142,8 @@ labels! {
         PeeringArtifact = "EXPORTER-capsule-peering-artifact-v1",
         /// The MLS exporter secret that is an album group's content key.
         MlsAmk = "capsule amk v1",
+        /// The MLS `EncryptWithLabel` label that seals an epoch's write key to a writer's leaf.
+        MlsWriteTier = "capsule write-tier v1",
 
         // Tagged SHA-256.
         /// The safety code two devices show during enrollment.

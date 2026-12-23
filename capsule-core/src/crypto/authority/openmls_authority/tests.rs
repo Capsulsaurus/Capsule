@@ -165,6 +165,63 @@ pub(super) fn add_and_join(admin: &mut OpenMlsAuthority, joiner: &Device) -> Ope
         .unwrap()
 }
 
+const ALBUM: Uuid = Uuid::from_u128(0xA1B);
+
+/// An album with one device of the owner, one of a writer and one of a reader.
+pub(super) struct Album {
+    pub(super) owner: OpenMlsAuthority,
+    pub(super) writer: OpenMlsAuthority,
+    pub(super) reader: OpenMlsAuthority,
+}
+
+fn writer_device() -> Device {
+    Device::new(2, 0x22, 2)
+}
+
+fn reader_device() -> Device {
+    Device::new(3, 0x33, 3)
+}
+
+pub(super) fn album() -> Album {
+    let mut owner = OpenMlsAuthority::create_album(
+        Device::new(1, 0x11, 1).identity(),
+        ALBUM,
+        HistoryPolicy::Full,
+    )
+    .unwrap();
+    let mut writer = add_and_join(&mut owner, &writer_device());
+    let identity = reader_device().identity();
+    let added = owner
+        .add_member(
+            &identity.key_package().unwrap(),
+            MemberRole::Reader,
+            &known(),
+        )
+        .unwrap();
+    writer
+        .process_commit(&to_in(added.commit), &known())
+        .unwrap();
+    let mut reader =
+        OpenMlsAuthority::join_via_welcome(identity, &to_in(added.welcome), Vec::new(), &known())
+            .unwrap();
+    for delivery in added.key_delivery {
+        let delivery = to_in(delivery);
+        writer.process_key_delivery(delivery.clone()).unwrap();
+        reader.process_key_delivery(delivery).unwrap();
+    }
+    Album {
+        owner,
+        writer,
+        reader,
+    }
+}
+
+pub(super) fn leaf_of(member: &OpenMlsAuthority, device: u128) -> LeafNodeIndex {
+    member
+        .leaf_index_of_device(Uuid::from_u128(device))
+        .unwrap()
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // Backend/authority surface — single-member guarantees
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1038,38 +1095,6 @@ fn write_tier_signing_requires_explicit_distribution() {
     assert_eq!(
         verify_asset(&manifest, CIPHERTEXT, &directory, &bob, None),
         VerifyOutcome::Accept
-    );
-}
-
-/// A tampered [`WriteTierDistribution`] — one whose seed does not derive the chain-attested
-/// public key — is rejected, and the member remains without signing capability.
-#[test]
-fn write_tier_distribution_must_match_the_chain_attestation() {
-    let album = Uuid::from_u128(0x0BAD5);
-    let admin_dev = Device::new(0x1, 0x11, 1);
-    let mut admin =
-        OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
-
-    let rot = admin.rotate_epoch().unwrap();
-    let new_epoch = bob.process_commit(&to_in(rot.commit), &known()).unwrap();
-
-    // A forged distribution for the attested epoch, carrying a different (attacker) key's seed.
-    // Sign it as a real group application message from the admin's channel to isolate the
-    // *content* check from MLS sender authentication.
-    let forged_seed = HybridSigningKey::from_seed_bytes(&[0xE; 32], &[0xF; 32]).to_seed_bytes();
-    let forged = MlsAppPayload::WriteTier(WriteTierDistribution {
-        amk_version: new_epoch.0,
-        write_tier_seed: forged_seed.to_vec(),
-    });
-    let msg = admin.create_app_message(&forged).unwrap();
-    assert!(matches!(
-        bob.process_key_delivery(to_in(msg)),
-        Err(OpenMlsAuthorityError::Message(_))
-    ));
-    assert!(
-        bob.write_tier_signing_key(new_epoch).is_none(),
-        "a mismatching delivery must not install signing capability"
     );
 }
 

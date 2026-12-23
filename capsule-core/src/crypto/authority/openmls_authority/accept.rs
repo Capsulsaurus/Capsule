@@ -122,7 +122,7 @@ impl OpenMlsAuthority {
             tracing::info!(album_id = %self.album_id, by = %device.device_id, "OpenMLS: evicted by processed commit");
             return Ok(Accepted::Evicted);
         }
-        let version = self.enter_epoch(context, None, false)?;
+        let version = self.enter_epoch(context, device, None, false)?;
         self.keep_leaf_signatures(handshake.leaves.clone())?;
         tracing::debug!(album_id = %self.album_id, epoch = version.0, by = %device.device_id, "OpenMLS peer commit merged (AMK + write-tier private pending)");
         Ok(Accepted::Epoch(version, aad.tombstone))

@@ -11,12 +11,10 @@
 //!   when a commit advances the epoch, the committer broadcasts the fresh epoch's AMK content key
 //!   to **all members** (read capability), flipping their *pending* epoch (ceiling attested, key
 //!   not yet local) to *present*.
-//! - [`WriteTierDistribution`] `{ amk_version, write_tier_seed }` — the **write capability**: the
-//!   private half of the per-epoch write-tier signing keypair the committer *minted* for the fresh
-//!   epoch. Per the keys doc it is "distributed via MLS to **writers only**"; the public half rides
-//!   the commit itself (authenticated AAD), so readers can verify manifests without ever holding
-//!   the private half. See [`OpenMlsAuthority::writers`](super::OpenMlsAuthority::writers) for the
-//!   recipient-set seam (today: all members).
+//! - [`WriteTierDistribution`] — the **write capability**: the private half of the per-epoch
+//!   write-tier signing keypair the committer *minted* for the fresh epoch, sealed once to the leaf
+//!   of each writer. The public half is in the album context, so readers can verify manifests
+//!   without ever holding the private half.
 //! - [`AlbumHistoryBundle`] — the join-time batch a committer sends a freshly-added member, one
 //!   [`AmkHistoryEntry`] per prior epoch the album's [`HistoryPolicy`] entitles them to. Each entry
 //!   carries that epoch's AMK **and** its write-tier public key, because a joiner cannot re-derive
@@ -35,10 +33,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use openmls::prelude::tls_codec::Deserialize as _;
 use openmls::prelude::{MlsMessageIn, MlsMessageOut};
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
 
+use super::AMK_LEN;
 use super::upgrade::SignedUpgradeIntent;
-use super::{AMK_LEN, WRITE_TIER_SEED_LEN};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
 
@@ -87,42 +84,30 @@ pub struct AlbumKeyDistribution {
     pub amk_bytes: [u8; AMK_LEN],
 }
 
-/// The per-epoch **write capability** delivery: the private half of the write-tier signing
-/// keypair the committer minted for `amk_version`, sent over an MLS application message to the
-/// epoch's writers (SSoT: [Album Keys — AMKs], "distributed via MLS to writers only"). The public half
-/// is attested by the epoch's commit (authenticated AAD), so this message is the *only* way a
-/// member obtains signing capability — it is never derivable from group secrets.
-///
-/// [Album Keys — AMKs]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
+/// The per-epoch **write capability** delivery: the private half of the write-tier signing key the
+/// committer minted for `amk_version`, sealed to the leaf encryption key of every writer but the
+/// sender. The whole group receives the message and only a writer can open its copy. It is the
+/// *only* way a member obtains signing capability, which no group secret yields.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteTierDistribution {
     /// The epoch this write-tier key signs for.
     pub amk_version: u32,
-    /// The 64-byte hybrid seed (Ed25519 secret ‖ ML-DSA ξ) of the epoch's write-tier signing key.
-    #[serde(with = "serde_bytes")]
-    pub write_tier_seed: Vec<u8>,
+    /// One copy for each writer device.
+    pub sealed: Vec<SealedWriteKey>,
 }
 
-impl WriteTierDistribution {
-    /// The seed as the fixed 64-byte array [`HybridSigningKey::from_seed64`] consumes, or a
-    /// [`Message`](super::OpenMlsAuthorityError::Message) error on a malformed length.
-    ///
-    /// [`HybridSigningKey::from_seed64`]: crate::crypto::keys::HybridSigningKey::from_seed64
-    pub(crate) fn seed64(
-        &self,
-    ) -> Result<Zeroizing<[u8; WRITE_TIER_SEED_LEN]>, super::OpenMlsAuthorityError> {
-        self.write_tier_seed
-            .as_slice()
-            .try_into()
-            .map(Zeroizing::new)
-            .map_err(|_| {
-                super::OpenMlsAuthorityError::Message(format!(
-                    "write-tier seed for epoch {} is {} bytes, expected {WRITE_TIER_SEED_LEN}",
-                    self.amk_version,
-                    self.write_tier_seed.len()
-                ))
-            })
-    }
+/// One copy of an epoch's 64-byte write-key seed (Ed25519 secret ‖ ML-DSA ξ), sealed to one leaf
+/// by the suite's X-Wing HPKE.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SealedWriteKey {
+    /// The leaf it is for.
+    pub leaf: u32,
+    /// The encapsulated key.
+    #[serde(with = "serde_bytes")]
+    pub kem_output: Vec<u8>,
+    /// The sealed seed.
+    #[serde(with = "serde_bytes")]
+    pub ciphertext: Vec<u8>,
 }
 
 /// One prior-epoch record in a join-time [`AlbumHistoryBundle`]. Carries both halves a joiner
