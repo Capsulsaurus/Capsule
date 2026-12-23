@@ -1,7 +1,12 @@
 ---
 title: Album Keys
 description: Where an album's keys come from, who holds them, how a member is handed the ones it cannot compute, and how they rotate
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:f68d9a20077bf52112485e7febd349fac463d508acbe9368403bc6ef595d2689
+  basis: sha256:94f44c0540583dc1af28760a96244a82a874ab84c598c61e2457c2659041637f
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/keys/album.rs
   - capsule-core/src/crypto/keys/album/**

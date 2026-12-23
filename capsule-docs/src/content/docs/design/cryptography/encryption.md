@@ -1,7 +1,11 @@
 ---
 title: Asset and Metadata Encryption
 description: How Capsule seals files and metadata, the blob header and key commitment, and how a reader classifies a blob that will not open
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:8f209e4f82435fe4f816f9deccee853492c346c1e800a8693cca2126ebd70f58
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/encryption/**
 ---

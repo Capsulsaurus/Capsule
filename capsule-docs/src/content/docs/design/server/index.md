@@ -1,7 +1,10 @@
 ---
 title: Server
 description: "The key-free server: storage, access, moderation and its runtime"
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:fb612ed213b183642df8f0ea7607f7cfccd0a40469a153d150f89261a6d9e661
 governs:
   - capsule-server/src
 ---

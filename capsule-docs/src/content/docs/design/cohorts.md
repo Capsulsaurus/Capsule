@@ -1,7 +1,11 @@
 ---
 title: Device cohorts
 description: The advisory hash that groups the sessions of one physical device
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:6405f0fedb69b12305e77e8d31b7ab67b139cae2cb6a0b20bc730f26b9a8be36
+  basis: sha256:2e07d2aa1f436304dcea9ec331f556c6fba1f377e759b07d44471f34d100118c
 governs:
   - capsule-core/src/cohort.rs
   - capsule-sdk/src/cohort

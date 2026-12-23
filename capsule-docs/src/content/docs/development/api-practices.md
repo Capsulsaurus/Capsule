@@ -1,7 +1,10 @@
 ---
 title: API Practices
 description: Contract and layering rules for the server's REST API
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:7c86564ffeb3c8325be1e2cd36ea1fcda03f419809e8509a2245b0e544fe8b6c
 governs:
   - capsule-server/src/openapi/**
   - capsule-server/src/routes/**

@@ -1,7 +1,11 @@
 ---
 title: Schema Rules
 description: How a field, an enum and a timestamp may evolve, what a correct client never does, and how a version is retired
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:0b98888a7afa9584430948cf3bdc977728ca256fb21724070f0af129627463ea
+  basis: sha256:d39e131f697adf4b1f13dda88d864b00e5e62e3d39216a06fc48f4715bc43e18
 governs:
   - capsule-core/src/validation/**
   - capsule-core/src/cbor/**

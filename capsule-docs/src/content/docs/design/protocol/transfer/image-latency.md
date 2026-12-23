@@ -1,7 +1,10 @@
 ---
 title: Image Latency
 description: The time budget from a visible cell to drawn pixels, the rungs that serve it, and what may be drawn before a blob is whole
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:a33ac955f20806fefd91dff2995141baefce721162ce2100349a6e53e76d9e5b
 governs:
   - capsule-sdk/src/fetch/ladder.rs
   - capsule-sdk/src/ffi/ladder.rs

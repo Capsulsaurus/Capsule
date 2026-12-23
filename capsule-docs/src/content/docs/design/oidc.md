@@ -1,7 +1,11 @@
 ---
 title: Sign-in through an identity provider
 description: OpenID Connect sign-in, the redirect and device flows, and how they bind to a client
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:ffbe8407a891a185a1fa8bb3a900baeba48228a3538387e1281fc7ec1facf12a
+  basis: sha256:0de23b9d31b67a1ff6c197c58d956b62c710c6f1bf24492d03a1f0365721e3ea
 governs:
   - capsule-server/src/auth/oidc
   - capsule-server/src/routes/oidc.rs

@@ -1,7 +1,11 @@
 ---
 title: Payloads and Plaintext Release
 description: What each sealed payload is keyed by, and when the plaintext of one may leave the code that opened it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:4657e319592f442cc4222599a3fcd9fe36080b0cfa5c20d86e007c22e5075237
+  basis: sha256:f7357200cb78e86d9c52333f0a1d0c0e271a4dd6d4cf0fde5a91a726c56d55d0
 governs:
   - capsule-core/src/crypto/encryption/**
   - capsule-library/src/lifecycle/reseal.rs

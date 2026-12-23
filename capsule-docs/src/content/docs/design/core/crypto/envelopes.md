@@ -1,7 +1,10 @@
 ---
 title: Key Envelopes
 description: Every wrapped key, with what seals it, what ties it to its place, and what does not yet
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:ba6549821aa94576573b7fbc2ce3ad3111236b95c27337ccf99ebe3df73e5a84
 governs:
   - capsule-core/src/crypto/keys/master.rs
   - capsule-core/src/crypto/pwkdf.rs

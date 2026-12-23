@@ -1,7 +1,11 @@
 ---
 title: Moderation
 description: What an operator can do about abuse on an encrypted server, and how the user sees that it was done
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:eb0bd932a984152e17c0dcb85a9ff0134e69d0cd7c1ba4ede5d18c8422dd67af
+  basis: sha256:faf20092c70b208ff6ab41a1881cf658325dcdccbdf3a6a5c19093dd51ab7992
 governs:
   - capsule-server/src/moderation
   - capsule-server/src/routes/moderation.rs

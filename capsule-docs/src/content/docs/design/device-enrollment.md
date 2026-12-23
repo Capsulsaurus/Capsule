@@ -1,7 +1,11 @@
 ---
 title: Device Enrollment
 description: First-device bootstrap and cross-device add ceremonies for Capsule accounts
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:dfa3a3c3de0428104c2efd70460f49f3b34cc20a012c85907a301381f39ee642
+  basis: sha256:77698669103d795c0480e3acaa45c26a7bad1b3f7a5941197085cc756bd09d10
 governs:
   - capsule-core/src/enrollment.rs
   - capsule-core/src/crypto/keys/safety_code.rs

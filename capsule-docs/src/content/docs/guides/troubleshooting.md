@@ -1,7 +1,10 @@
 ---
 title: Troubleshooting
 description: Collect the version and logs a report needs, and fix the common problems with a Capsule server, an import or a library.
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:96d4f3dff41c6b382667eff788c1a8752ac2f14bf619406bc704ef2498e535ef
 ---
 
 Start here when something goes wrong. If nothing below fixes it, [](/support/) says where to ask,

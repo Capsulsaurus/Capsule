@@ -1,7 +1,11 @@
 ---
 title: Implementation Risk Register
 description: Implementation faults that pass every structural check and can still lose, corrupt or disclose data, each with its severity and the independent test that must catch it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:51afe6457dbf7b2815207df3fa59dbb31aaadbb99290e6e1e677a29f4075073d
+  basis: sha256:684efdef1ecf8e23cf4be751577eaa14cba9aac7e0a3aec1d070f042ba9eff01
 governs:
   - capsule-core/src/crypto/**
   - capsule-core/src/cbor/**

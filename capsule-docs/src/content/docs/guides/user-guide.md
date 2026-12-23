@@ -1,7 +1,10 @@
 ---
 title: User Guide
 description: Day-to-day use of a Capsule library with the capsule CLI — import, back up, verify, organize, and delete safely.
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:7736ab4eaf3d605ee04a72b377dfa1746f69fd3b80d85c47fa11d3c4bf792976
 ---
 
 This guide covers the `capsule` CLI, the reference client. Read [](/guides/getting-started/) first:

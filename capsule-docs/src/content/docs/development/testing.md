@@ -1,7 +1,10 @@
 ---
 title: Testing and Validation
 description: The chain of evidence that Capsule keeps an original safe, what each layer proves, and what still proves nothing.
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:0bfebfb05bea2854792d7a852a7811ae8b0e496a3620041efe6b51e082516674
 governs:
   - capsule-e2e/**
   - capsule-sdk/tests/**

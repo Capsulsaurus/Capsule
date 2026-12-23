@@ -1,7 +1,11 @@
 ---
 title: Upload Client
 description: How a client recovers an interrupted upload, guards its source, sizes chunks, stages tiers and queues work across servers
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:153977e1870551185a314c79b11a0693ad8e21b188be34de6144084131ed0b8a
+  basis: sha256:780f0853ee607ed52a0d8527fe8c6c258066d0a107d45a6a4a2eb8232e5d00dd
 governs:
   - capsule-sdk/src/upload.rs
   - capsule-sdk/src/upload

@@ -1,7 +1,10 @@
 ---
 title: Signature Coverage
 description: Every signed object, who signs it, what the signature covers, who checks it, and which checks are missing
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:1ec12a7a6d83efbe666ce6ab04d0268674836ffd2cec6959ba7e56794f13ceca
 governs:
   - capsule-core/src/crypto/revoke.rs
   - capsule-core/src/crypto/revoke/**

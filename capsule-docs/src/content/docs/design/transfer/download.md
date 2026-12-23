@@ -1,7 +1,11 @@
 ---
 title: Download
 description: Tiered, ranged blob fetch, who may fetch which bytes, how a client verifies them, and what it shows when they are missing
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:2e8b47a687ad0c902a1afd252e1a46766261701dbf7553e6facb116bb263066e
+  basis: sha256:66a9d22e33e29fc47e4a031136023d4d82cd5433cc13714ea532ae28c478fcde
 governs:
   - capsule-server/src/serve
   - capsule-server/src/routes/blob.rs

@@ -1,7 +1,11 @@
 ---
 title: Client Filesystem
 description: How a client lays out a library on disk, what protects it there, and how space is reclaimed without losing a photo
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:aa2d95b769a1f4ad17efdbb1d3f633275a6858856f62b6352416e43caf717eee
+  basis: sha256:710cf681199fbca6775ef90b29281016614bf0a939530157e73edeb4ab462a06
 governs:
   - capsule-library/src/library
   - capsule-library/src/db

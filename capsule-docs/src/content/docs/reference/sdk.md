@@ -2,8 +2,8 @@
 title: SDK
 description: Which Capsule SDK surface each platform builds on
 audit:
-  commit: e6706b4ecd43c2fac2203599c9af2510ff8195ab
-  date: 2026-12-14
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
   digest: sha256:c8599a83a812c2ea4cde2b2b51fcaccb55c0e02f459b6ce618b0440501ec6ab6
 ---
 

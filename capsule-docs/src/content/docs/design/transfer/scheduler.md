@@ -1,7 +1,10 @@
 ---
 title: Transfer Scheduler
 description: One ordering for every transfer a client makes, so what the user is looking at loads first (unbuilt)
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:4a43c63fcae7ab15bf19facec10b039c66f6f6717b42e6a6cb42fa051b616ad6
 governs: none # Nothing is built; #1387 tracks it
 ---
 

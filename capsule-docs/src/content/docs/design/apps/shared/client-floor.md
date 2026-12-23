@@ -1,7 +1,10 @@
 ---
 title: Client Floor
 description: The OS versions each client supports, the degraded modes, and why no hardware minimum is set before v1 is stable
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:aa8f2922e954de0de017590ea621f072e21e3f62fc20e3df8e1c435b90a3142a
 governs:
   - capsule-swift/Project.swift
   - capsule-android/build.gradle.kts

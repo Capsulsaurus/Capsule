@@ -1,7 +1,11 @@
 ---
 title: MLS Resilience
 description: How a group recovers from a lost commit, diverged state or a suspected compromise, and what of that is wired
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:1d348fd9de804ca6df0940c98e7f39805568580609642dff2d85a97101deecf2
+  basis: sha256:d0ccb465f4a68428a44fe746907c2cc0477965d04b41eb449c73750ba02ba888
 governs:
   - capsule-core/src/crypto/authority/openmls_authority/resilience.rs
 ---

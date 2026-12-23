@@ -1,7 +1,11 @@
 ---
 title: Damage Scenarios and Quarantine
 description: Every damage scenario grouped by attacker with its defense, status and test, plus the quarantine surfaces and the provenance immutability rules
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:f1e556f2b083c11cbfa8a01600efdeda89ec327ad4bbddb59fa0b5f87c60c92f
+  basis: sha256:84a95c23ffa95d66857f2f04dc567cdc24659a6f94aee25df5c43630eaf67c9d
 governs:
   - capsule-core/src/crypto/verify_asset.rs
   - capsule-core/src/crypto/verify_derivative.rs

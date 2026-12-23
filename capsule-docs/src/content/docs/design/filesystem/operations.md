@@ -1,7 +1,11 @@
 ---
 title: Server Operations
 description: The services a server requires, its clock, schema migrations, integrity scrub, and the bound on everything that grows
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:945be0ba6edf4dd29244033b1d550a6b4b23ba731110691775f745e2af01c277
+  basis: sha256:4a69334d065ad8497fad5095e7e29dab1d1befaaeeb942b2afbb766f82d70dd8
 governs:
   - capsule-server/src/postgres
   - capsule-server/src/store/sweep.rs

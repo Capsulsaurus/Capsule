@@ -1,7 +1,11 @@
 ---
 title: Federation
 description: How one Capsule server lets another read an album — trust, capabilities and signed requests
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:5bbf484acda6ca2dced9d4ae05a64248f38a3a0dc350904b1677b2ff0e843d34
+  basis: sha256:b2a5368db28826fc16d84a07f30e7067c4b17106298d738fb0472de2bd24ad86
 governs:
   - capsule-server/src/federation/mod.rs
   - capsule-server/src/federation/capability.rs

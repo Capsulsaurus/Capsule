@@ -1,7 +1,11 @@
 ---
 title: Server Filesystem
 description: How the server stores blobs it cannot read, commits them without a window for loss, and deletes them only when nothing can need them
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:cff74d24d76fc3103f5d5c04e47a017925fe7db0088cec647e388af79b3d8d40
+  basis: sha256:e8477eabf6ce5efbbba0c3f35a3ae4f28d9fc2f3e705c114c7b180d80c91a555
 governs:
   - capsule-server/src/blob
   - capsule-server/src/gc

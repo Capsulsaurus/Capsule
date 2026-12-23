@@ -1,7 +1,11 @@
 ---
 title: Account Activity Log
 description: The durable record of an account's security events, what it may hold, and how it can lose some
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:55ab3d075d022a6da6ef17ae5dc522254e1bbbc43127a87fb89108a4de8f956a
+  basis: sha256:2197de6157bc5db8252ee1965e98bc2b91281d63aa58032fcb8e81b9937a6f58
 governs:
   - capsule-server/src/activity
   - capsule-server/src/routes/activity.rs

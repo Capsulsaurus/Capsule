@@ -1,7 +1,11 @@
 ---
 title: Cryptography
 description: What Capsule's cryptography protects, the security level it aims for, what it is built from, and what nobody has audited
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:ab4be49f6c6fd288177ea7b7fed5094a7bcd5e5b6e386215bc28b163178268a5
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/mod.rs
   - capsule-core/src/crypto/hash.rs

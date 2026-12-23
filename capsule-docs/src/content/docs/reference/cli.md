@@ -1,7 +1,10 @@
 ---
 title: CLI
 description: What the capsule command line is for, how to install it, and what its terminal UI looks like
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:d4b142f50e105733d12b3faee3518357c58565f1bbcc5e3c749d17a422fc9de6
 ---
 
 `capsule` is the command line for a Capsule library. It performs the whole

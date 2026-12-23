@@ -1,7 +1,11 @@
 ---
 title: Library Maintenance and Atomic Writes
 description: How a client's library survives a crash, what it checks about itself, and what it may and may not repair
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:39d94bd88e5873e4ec1eaf609c269274701937aefabc6aab8b10bbd50fd7ce0c
+  basis: sha256:825bf0993a59823380f7dc0ba7315fb5b216d3193ad71b61e4a57a206828cb4a
 governs:
   - capsule-library/src/library/scrub.rs
   - capsule-library/src/library/rebuild.rs

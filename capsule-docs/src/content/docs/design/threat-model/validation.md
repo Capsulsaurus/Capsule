@@ -1,7 +1,11 @@
 ---
 title: Validation Invariants
 description: The refuse-by-default checks a server and a client run, the protocol handshake, and what is idempotent and atomic
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:83771a4b8a007dc53b1530a46459bfb181ad4cc10246e8f73e43ac5f5118877b
+  basis: sha256:fda0ba7eef0e8e30bb9bd4eac7228144505f1df34097ab120b64b86639c7b258
 governs:
   - capsule-core/src/validation/**
   - capsule-core/src/crypto/verify_asset.rs

@@ -1,7 +1,11 @@
 ---
 title: Auto Sync
 description: When a device syncs by itself, on which connections, and what a background transfer must never depend on
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:a6aab6c1d99cf6325c415bd72fa5cd23250c11603dcd33de4e990a6e0138bfa6
+  basis: sha256:d11dec136a5d319e29e77c55bce03fc636917695dff3bc3714eec1e0531be634
 governs:
   - capsule-sdk/src/net/path.rs
   - capsule-sdk/src/net.rs

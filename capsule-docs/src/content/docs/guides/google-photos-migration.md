@@ -1,7 +1,10 @@
 ---
 title: Migrating from Google Photos
 description: Export a Google Takeout archive and bring your originals into a local Capsule library
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:6e796e188344b6b6c4a8523b5c894d5d245a4c85ca96ad079e094b47dc239f5b
 ---
 
 Move your library from Google Photos into a local Capsule library: export with Google Takeout,

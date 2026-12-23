@@ -1,7 +1,11 @@
 ---
 title: Transfer Protocol
 description: The bidirectional, content-addressed protocol that moves encrypted blob bytes between Capsule clients and their home server
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:eb0144ca539b7dac643be56dea26f9627dea517bc886e1960f213b791df475e0
+  basis: sha256:d20cbb8a540f4330d4d36afd9056f231a37b99ac379c2d52e2bc056de32b666c
 governs:
   - capsule-server/src/upload
   - capsule-server/src/serve

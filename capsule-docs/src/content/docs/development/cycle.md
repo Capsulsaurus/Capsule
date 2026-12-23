@@ -1,7 +1,11 @@
 ---
 title: The Cycle
 description: How a part of Capsule is designed, built, used, attacked and upgraded, over and over, by agents under a human's decisions
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:e46a064c39ecdb009f1e020e74a1b561f8434747947c4627b624a570abe5f167
+  basis: sha256:7a332d7d061b5fc30e59f3817608c247b90293cca0049b881c14e2fbb5abff8d
 governs: none # a process; the tooling it needs is specified in Sandbox
 ---
 

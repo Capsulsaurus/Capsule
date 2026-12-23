@@ -1,7 +1,10 @@
 ---
 title: Push Relay
 description: An optional, contentless wake relay for the published apps, what it may learn, and how clients work without one
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:8f6e957b35024f485743cbcca1056f3be34c1465830d250269d45ab3db78eba8
 governs: none # no code exists; the relay comes after v1
 ---
 

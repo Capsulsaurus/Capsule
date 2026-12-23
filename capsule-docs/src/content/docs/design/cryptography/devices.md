@@ -1,7 +1,12 @@
 ---
 title: Devices and the Device Directory
 description: A device's keys, the signed directory that makes others trust them, the codes a user compares, and how a device is removed
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:5256ab7991974ada92fa1da754d772a0c12d226ff6ae5a4b3713205b09de7082
+  basis: sha256:69137ff6369a000294d5307e0dc708226ab847787fa08b0ad377363c0421d8e4
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/keys/directory.rs
   - capsule-core/src/crypto/keys/directory/**

@@ -1,7 +1,10 @@
 ---
 title: Component Map
 description: How the components of the Capsule monorepo depend on each other, from the shared Rust core out to each app and the server
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:a6f142a6432ad9ba017baba81cabfe11e7a1ac0fb20bba4c1d300953f417e017
 governs:
   - Cargo.toml
   - capsule-*/Cargo.toml

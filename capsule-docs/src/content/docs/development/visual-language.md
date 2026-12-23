@@ -1,7 +1,10 @@
 ---
 title: Visual Language
 description: The brand tokens every Capsule surface shares, how each platform adopts them, and the rules the docs site follows
-audit: none
+audit:
+  commit: 8cac2c71a7a135d66ea6f01aa4b10a42717b3719
+  date: 2026-12-23
+  digest: sha256:df4b2be59eda081b005883957bf8996e870c62804678d7b678fe016135fef888
 governs:
   - capsule-docs/src/styles/**
   - capsule-docs/src/components/**

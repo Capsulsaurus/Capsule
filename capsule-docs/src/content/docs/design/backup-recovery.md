@@ -1,7 +1,11 @@
 ---
 title: Backup and Recovery
 description: The single root of recovery, the escrows that hang from it, the portable backup artifact, and the paths back from each loss
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:05bb53a1ecb3896c3381ca60c759ca30969960b659f062b3c843da450d56a7ef
+  basis: sha256:22c9d7181d798f182ed1e7ef07a1d23ff05db12bae6a00b9df68e71abeb53dcc
 governs:
   - capsule-core/src/backup
   - capsule-core/src/crypto/pwkdf.rs

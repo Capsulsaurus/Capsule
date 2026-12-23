@@ -1,7 +1,11 @@
 ---
 title: Thumbnails and Previews
 description: Why every file is kept whatever can decode it, which derivatives are made, how hostile files are bounded, and the placeholder
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:529bc3ac669cbba4e8d5e18a80f0525bcc0b0bd3e717393e8d35ebc0628330f2
+  basis: sha256:6573f448a5201888e7cde9bb843b0ed96e668257a3ffbef74cf9010f5d766933
 governs:
   - capsule-core/src/content_type.rs
   - capsule-core/src/media

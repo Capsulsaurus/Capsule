@@ -1,7 +1,10 @@
 ---
 title: Design Overview
 description: How Capsule's design docs are organized and where to start
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:2567d12c07d0dae35a5eead90a124d304079fbdc6fffb5458061cf368b5ff05c
 governs:
   - capsule-docs/src/lib/docs-map.mjs
 ---

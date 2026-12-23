@@ -1,7 +1,10 @@
 ---
 title: Smart Albums
 description: The closed predicate a smart album or saved search stores, and the rules that make every device compute the same members
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:d5aa62ab5c73009869ae710accf25f984055c9e862c1525caaa2cda1055d3397
 governs:
   - capsule-core/src/sidecar/smart_album.rs
   - capsule-core/src/sidecar/smart_album/gps.rs

@@ -1,7 +1,11 @@
 ---
 title: Core Principles
 description: The core principles that guide the design and development of Capsule
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:67adaa639d7c00e7f5da7698b028859ea638b9dae992c657a96163aea6e6d9f0
+  basis: sha256:3fbca95bf8c632cbe60a53688e9618bbf69d238f4af9d6daafabb430d1bcb530
 governs: none # binds every component rather than any one file
 ---
 

@@ -1,7 +1,11 @@
 ---
 title: Peering
 description: A direct, verified channel between one user's own devices, and syncing over it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:93834ccc9d77d738826543a4c9df95bd63d79d255690e6e020f92d75c28cb591
+  basis: sha256:4fa63ac5fd6fa19583950d0b2cfe653be75d4e157846b3fb15a8bb368842d04c
 governs:
   - capsule-sdk/src/peering.rs
   - capsule-sdk/src/peering/channel.rs

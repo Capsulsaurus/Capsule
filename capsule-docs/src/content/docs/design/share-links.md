@@ -1,7 +1,11 @@
 ---
 title: Share Links
 description: View-only links for people without an account, their keys, and how the server serves them
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:e247a1be3574138716ca7cf5ccba1fb7f1ca251696293ed35c2fe16a370eec17
+  basis: sha256:9839e898e3ef58ca2ac61db06cf0196034556023c3c23a4d175b07e400ac6244
 governs:
   - capsule-core/src/sharing
   - capsule-server/src/share

@@ -1,7 +1,11 @@
 ---
 title: Import Pipeline
 description: How a folder, an export or a camera becomes signed assets in a library, and how a small device does it without room for the whole import
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:4633e28ee11a9d87c03c58eb7309a403c13b897621c5f6aecdd4c4ca6f8c2bb1
+  basis: sha256:090efbda63b6b6a6902c397ca8ab0e9ea5ecdd9aef110c7a6d477aa9243ba897
 governs:
   - capsule-library/src/import/mod.rs
   - capsule-library/src/import/scanner.rs

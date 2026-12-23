@@ -2,8 +2,8 @@
 title: REST API
 description: How Capsule's REST reference is organized, and what to read before an endpoint
 audit:
-  commit: e6706b4ecd43c2fac2203599c9af2510ff8195ab
-  date: 2026-12-14
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
   digest: sha256:81bc85413a45362e9fc76643bedb4c63af50b5bb2758ec3bb85a4ba470be71e3
 ---
 

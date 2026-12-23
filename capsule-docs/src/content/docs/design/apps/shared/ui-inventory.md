@@ -1,7 +1,10 @@
 ---
 title: UI Inventory
 description: Every UI element a complete Capsule client has, what backs it, which platforms carry it and how a client claims parity
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:cb7ee68695377afb0f85b82a7ed281e7c6d7123a4a386d0f209f516e62423b0b
 governs:
   - capsule-docs/src/lib/ui-inventory.mjs
   - capsule-docs/src/lib/ui-inventory-table.mjs

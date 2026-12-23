@@ -1,7 +1,10 @@
 ---
 title: Inspection Tools
 description: How every client measures the same pixels, what a measurement may claim, and what it must say it does not know
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:8aab48b5668f5c45facdbf8b3cb5f4aa0e8a63078fc0728a3bc4c6f90f96e2bf
 governs:
   - capsule-core/src/media
 ---

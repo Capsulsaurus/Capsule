@@ -1,7 +1,10 @@
 ---
 title: Getting Started
 description: Where Capsule stands, and how to try it safely
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:ea751ece7be964bf1052ee3f260e8528cfde904dad2ff2c8f2ec03f549c58a16
 ---
 
 <!-- pre-release-only -->

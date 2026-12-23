@@ -1,7 +1,10 @@
 ---
 title: Supply Chain
 description: How third-party code gets in, what CI checks about it today, and what it does not
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:033da159a80bcbf11f266958afdaf89badaa88e1e7d1323a132847d68dd12083
 governs:
   - deny.toml
   - .github/dependabot.yml

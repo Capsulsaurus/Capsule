@@ -1,7 +1,11 @@
 ---
 title: Federation pull
 description: How a server fetches from a peer, checks what it got, bounds the cost and survives failure
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:fbe674d79111f75b31836d0a51ea7b0b8f120f72ebb7bf1792dc0cb616c796cb
+  basis: sha256:9c7ccc270c2f93cbad56b82b7629bf123b6bf045d9e09cc8c7eb00bfd75ae2e3
 governs:
   - capsule-server/src/federation/pull.rs
   - capsule-server/src/federation/pull

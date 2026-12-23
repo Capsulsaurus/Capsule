@@ -1,7 +1,12 @@
 ---
 title: Comments and Reactions
 description: Encrypted comments and reactions on albums and photos, over the album's group messages
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:c576d49088a2689f2ddb51cf438c83b4af64b26c97bbb314f1289e8796e320d7
+  basis: sha256:1f9bb91ab7668cbf3052507d61b627505347aa385cd3f00e5b235e86b2c4fbd6
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs: none # nothing is built; the code will be in the MLS authority and the library
 ---
 

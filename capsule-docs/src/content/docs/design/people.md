@@ -1,7 +1,11 @@
 ---
 title: People
 description: The planned face clustering on the device, and the signed corrections that make every device show the same people
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:33094ba260b4e90158aabe5a4b80e89c1365be6fec6098af3f1696ce076fc827
+  basis: sha256:0c76b4999157e7777753620257d5710d4017f163f874161bd7ac16cffaf1f847
 governs:
   - capsule-core/src/sidecar/planned.rs
 ---

@@ -1,7 +1,10 @@
 ---
 title: Background Transfer
 description: What transfers on each platform when the app is not in front, and how staged requests run where client code cannot
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:af4e1de091daf250a6ec8c5face5211d540672eff639aeb2e2d4436cf8cedeb6
 governs:
   - capsule-sdk/src/upload.rs
   - capsule-sdk/src/net

@@ -2,8 +2,8 @@
 title: Rust
 description: capsule-sdk, the Rust crate every Capsule client is built on, and where its item-level reference lives
 audit:
-  commit: e6706b4ecd43c2fac2203599c9af2510ff8195ab
-  date: 2026-12-14
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
   digest: sha256:af12f00d9a0a66b8f49a0b17cc0d67e0e73b7b7080f228c1a742ca100d6e7cc3
 ---
 

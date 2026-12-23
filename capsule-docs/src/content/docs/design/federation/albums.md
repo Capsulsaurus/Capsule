@@ -1,7 +1,11 @@
 ---
 title: Aggregated albums
 description: Several people's albums on several servers, shown as one, without any server knowing
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:870462d50c306be894b1472504e77c298dbb563a9a0dc591e6f09c1341eac238
+  basis: sha256:bcb6bd2b5202f2e691bc17b1ab6f8654b71d4a5eb3f9a00d1d65b205a7a17ee4
 governs:
   - capsule-core/src/federation
   - capsule-library/src/lifecycle/groups.rs

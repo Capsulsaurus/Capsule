@@ -1,7 +1,11 @@
 ---
 title: Sync
 description: The metadata feed that tells a client what changed, and the checks that stop a server from rewinding or reviving it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:207d7347889c4ce07efb3c5da1158c23eb2b1bcfca049b9a2c69fc681443fe57
+  basis: sha256:b488bb0639bf263996d72ef709a0807aba34f9097946626ec396c9c3acd1be01
 governs:
   - capsule-server/src/sync
   - capsule-server/src/routes/sync.rs

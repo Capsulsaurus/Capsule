@@ -1,7 +1,11 @@
 ---
 title: Web Upload
 description: Guest drops through a browser — upload links, the sealed drop, the inbox and adoption into the library
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:36b22244fe7a0b90134f76bf2bc8ce0a1edf4d2f372addd11124a0693c6df0a6
+  basis: sha256:a59b51d19a61296249855c3fb44dd858fe0ba892d645b8eb5b3e4bc57a4b194e
 governs:
   - capsule-core/src/drop
   - capsule-server/src/drop

@@ -1,7 +1,12 @@
 ---
 title: Key Management
 description: The key hierarchy, the account's roots, how everything is recovered from one secret, and what a compromise costs
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:c87368b50637d10e5634be6d5e199798a66692d01a10524876a755ea5701ce92
+  basis: sha256:cd221e2c9a6142df7a54adcfd834c7c991ee31af37a0a7ba0ca280c5cd943ad3
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/keys/master.rs
   - capsule-core/src/crypto/keys/master/**

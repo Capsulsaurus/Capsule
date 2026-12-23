@@ -1,7 +1,12 @@
 ---
 title: Write Authorization
 description: How a client decides that a write was allowed, without trusting the server that delivered it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:f684949b110c51279efa3ae831e863ca9063ada5b66e7b9f74ea6e1b748b1f2b
+  basis: sha256:7b5a32b64b8ff5de8dca44b153b6c7e71795813052c9ca7b06c571954a93df9b
+  review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/verify_asset.rs
   - capsule-core/src/crypto/verify_asset/**

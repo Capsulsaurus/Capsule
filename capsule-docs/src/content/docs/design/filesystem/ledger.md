@@ -1,7 +1,11 @@
 ---
 title: Owner Ledger and Rebuild
 description: The signed, append-only log that lets a server rebuild its index from blobs alone, and what it cannot prove
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:75629b98b1c4b526742b368ab5a8271b3946432a0c933ed8b9f43697c17e4ddb
+  basis: sha256:6d0bd5f9bcdb83c2a4dcad42e4b7de30dde2250fe64ad7f5aeb3e357724839a5
 governs:
   - capsule-server/src/ledger
   - capsule-server/src/sync/reannounce.rs

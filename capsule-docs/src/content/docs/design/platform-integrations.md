@@ -1,7 +1,11 @@
 ---
 title: Platform Integrations
 description: Where decrypted content stops and the operating system begins, why system backup is a leak today, and which integrations each app offers
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:0d8916548ae0bff99a00cbe6908fbabddbf1f8e04147607dff8d2ad79ff07dd7
+  basis: sha256:cce650ca28b7ad7fd243c66ec9d839ae35fb7a6d7b6329655f883eba5447ca75
 governs:
   - capsule-android/src/main/AndroidManifest.xml
   - capsule-android/src/main/kotlin/com/justin13888/capsule/workspace/WorkspaceGraph.kt

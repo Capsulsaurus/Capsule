@@ -1,7 +1,10 @@
 ---
 title: Library Settings Document
 description: The encrypted per-owner document that syncs smart albums, people and memories between the owner's devices
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:80c0897544f3c119d45505ef41792c5226f755e92932911da978eedb9059799c
 governs:
   - capsule-core/src/sidecar/planned.rs
 ---

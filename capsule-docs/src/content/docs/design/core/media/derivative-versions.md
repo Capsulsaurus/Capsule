@@ -1,7 +1,10 @@
 ---
 title: Derivative Versions
 description: The generator tuple in derivative manifests and the user-started runs that regenerate outdated derived data
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:a36fbc3b2042b0181ac170928d28280ac07eb424dc15fe8235bfc259ec9ae929
 governs:
   - capsule-core/src/media/derivative.rs
   - capsule-core/src/crypto/provenance/manifest.rs

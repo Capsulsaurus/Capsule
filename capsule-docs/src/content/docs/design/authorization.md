@@ -1,7 +1,11 @@
 ---
 title: Authorization
 description: Who may change an asset, what the server may decide, and which operations need a fresh credential
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:9015e9ef3ccc79b787eec1cfa26b35180cef949cd59c35c9263040f086cec0a7
+  basis: sha256:11ba337705f16683e393f9bd7309830001a0571f96a978ba849cf31b75358983
 governs:
   - capsule-core/src/crypto/provenance/action.rs
   - capsule-core/src/crypto/verify_asset.rs

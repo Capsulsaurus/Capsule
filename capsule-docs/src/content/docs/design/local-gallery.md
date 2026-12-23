@@ -1,7 +1,11 @@
 ---
 title: Local Gallery
 description: What every native app does with no server, and what protects its photos on the device
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:8d70bc944da3619dd3728d96d2eb3cbf712d26f561a5122f9d62a8d822565fa2
+  basis: sha256:d6936fa6c54d773c9dd21511984703920837d4213f59b559042eb433e76d59a9
 governs:
   - capsule-library/src/library/auth_gate.rs
   - capsule-library/src/library

@@ -1,7 +1,10 @@
 ---
 title: Metrics
 description: The metric catalogue for server and client, with the privacy rules that bound it and the endpoint that serves it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:9debf52be593527f1cb2e58ab21dd926b2329610a2432928f650d0e923128f60
 governs:
   - capsule-server/src/request_span.rs
   - capsule-server/src/health

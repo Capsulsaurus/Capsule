@@ -1,7 +1,11 @@
 ---
 title: Upload
 description: Resumable, content-addressed upload sessions, chunk admission, finalization, and the error codes a client branches on
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:c5444cf2e1b97d9c98238715ac154369bde0d53869f4b0b398fb146f67f05cfb
+  basis: sha256:ffb94b128b8e9aea6ad3eb3c621465293d0a3d12b17cfe905a7d99cbbea3f136
 governs:
   - capsule-server/src/upload
   - capsule-server/src/routes/upload.rs

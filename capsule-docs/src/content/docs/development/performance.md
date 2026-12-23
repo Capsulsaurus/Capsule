@@ -1,7 +1,10 @@
 ---
 title: Performance
 description: How speed and memory are measured, when an optimisation may land, and why there are no numbers here yet
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:4c63139607058a286774c6724aa57d9f7176cd6726d1aa0806f3a54d9f843673
 governs:
   - xtask/src/bench_apps.rs
   - capsule-library/src/import/progress.rs

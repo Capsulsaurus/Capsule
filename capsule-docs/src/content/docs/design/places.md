@@ -1,7 +1,11 @@
 ---
 title: Places
 description: The map of a library and the names of its places, computed on the device and never sent anywhere
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:49d9d6b5a66398aac053adbb768a43e7e4c487a0a4fe94669db79dd671585f36
+  basis: sha256:a1612991f71b3f7a2e740c4b6e1eac21206530b4737858c7e672d0d267a63575
 governs:
   - capsule-core/src/domain/location.rs
   - capsule-library/src/db/location.rs

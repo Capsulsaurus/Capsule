@@ -1,7 +1,10 @@
 ---
 title: Local Development
 description: The mise task graph, the services a local server needs, and which gates actually run on a developer machine.
-audit: none
+audit:
+  commit: 8cac2c71a7a135d66ea6f01aa4b10a42717b3719
+  date: 2026-12-23
+  digest: sha256:188e2b1ec5fe0f57f3892d56b3c7a7322a760a994779f53853910de1d1f8834f
 governs:
   - mise.toml
   - mise-tasks/**

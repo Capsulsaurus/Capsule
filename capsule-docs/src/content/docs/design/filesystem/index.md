@@ -1,7 +1,11 @@
 ---
 title: Filesystem
 description: How Capsule structures files on disk, on the server and on clients, and what the two share
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:c42a0f725b4978137377c1f0a737227144155fb2a4b186f809d1992332dc6d21
+  basis: sha256:3c98e890c2a6412ae79772a808058b69383561b7dd33ba829b0d6b437f04ca31
 governs:
   - capsule-server/src/blob
   - capsule-library/src/library

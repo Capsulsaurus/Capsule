@@ -1,7 +1,11 @@
 ---
 title: Clients
 description: What every client must check, where untrusted bytes are decoded, what the platforms share, and the limits a reader must know first
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:fd2d55034f19cde79a3a4500960e671f03e84b3d4a1e0f667d2a4d65eb2340ba
+  basis: sha256:a617373b5e431483c3d0363b7e908d48dfa8982e8a62b1a04bcde5e10244fcb5
 governs:
   - capsule-core/src/crypto/verify_asset.rs
   - capsule-library/src/lifecycle/sync_apply.rs

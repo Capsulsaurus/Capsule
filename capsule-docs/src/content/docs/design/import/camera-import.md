@@ -1,7 +1,11 @@
 ---
 title: Import — Camera Import
 description: Receiving photos from a camera over PTP/IP, with integrity checks the protocol does not have
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:f821f80e297e936b55458eb9ea9fba5402d4053ee06ed41f4478b8228a93a9d2
+  basis: sha256:49852eb3193a8293f513e6f89c9ad695b8b5beca9b4a55b4fa740298a7e11a82
 governs:
   - capsule-library/src/import/camera
   - ptpip-rs/src

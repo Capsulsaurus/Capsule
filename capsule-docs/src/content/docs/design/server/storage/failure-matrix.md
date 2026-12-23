@@ -1,7 +1,10 @@
 ---
 title: Failure Matrix
 description: Every finding in one table, who must act on it, and the command that reports and resolves it
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:da4f153551f3acc7f136dd66ab87ccdfb37a151c736b1fdd2e5d83e4ac55eba7
 governs:
   - capsule-server/src/scrub
   - capsule-server/src/gc

@@ -1,7 +1,11 @@
 ---
 title: Memories
 description: The planned On This Day, trip, person and birthday memories, generated on the device, and the small state that syncs
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:a991c0a7330d34fff75e13a94a9115dc810b879ed503a1b96eaef3cba20ef6e3
+  basis: sha256:0a29d048881e8fc134918c3b2cca3224bdd87b0c1377463cad935c0faf125af3
 governs:
   - capsule-core/src/sidecar/planned.rs
 ---

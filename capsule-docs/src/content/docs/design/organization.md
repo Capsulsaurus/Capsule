@@ -1,7 +1,11 @@
 ---
 title: Asset Organization
 description: Albums, the default album, stacks, labels, culling and hiding, all of it signed metadata that never touches the bytes
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:c4d0c3786424432a0cae18eeb4b71b1f8aac0797565d9ec91d3b4a88eedb4062
+  basis: sha256:0f2c2e5be1bd6fd2099b1679ead23cefc1504c4a9ef1b9c23805fb93948cb8f7
 governs:
   - capsule-library/src/lifecycle/organize.rs
   - capsule-library/src/lifecycle/album.rs

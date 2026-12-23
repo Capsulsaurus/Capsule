@@ -1,7 +1,11 @@
 ---
 title: Sessions and tokens
 description: Access and refresh tokens, lineage, expiry and revocation
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:bff30eb8dd3ffe961a3140fd6caebde17e981c48a65b789fccfe0e3d02736dad
+  basis: sha256:393854a23c8f58e133c40018a58cf850eecfc7c22345d09e068c6c65c04eed65
 governs:
   - capsule-server/src/auth/tokens.rs
   - capsule-server/src/auth/scheme.rs

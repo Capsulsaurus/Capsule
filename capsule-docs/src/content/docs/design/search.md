@@ -1,7 +1,11 @@
 ---
 title: Search
 description: The planned on-device search, its query grammar, its index, and how a query becomes the predicate a smart album stores
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:cc0dfc2178e5db1c26902eb6ec0bb36ddd5262d81b876953fdaca9d1d9c7419a
+  basis: sha256:549804cea05626fdb65c920e7d1a923603ce1c8ba870050e99dfcb28788d8221
 governs:
   - capsule-core/src/sidecar/smart_album.rs
 ---

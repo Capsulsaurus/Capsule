@@ -1,7 +1,11 @@
 ---
 title: Quota
 description: What storage costs whom, what a full account may still do, and how the count stays honest
-audit: none
+audit:
+  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  date: 2026-12-23
+  digest: sha256:41c3c8e1db69003e27e15c61c44e8bb53eadb500e37a9ad4991ab6271bb0aeb6
+  basis: sha256:1a147b481f75144a03027647f6ad5abcd1f705c1f541aac15019e2b8afdaf487
 governs:
   - capsule-server/src/quota
   - capsule-server/src/upload/reservation.rs
