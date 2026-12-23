@@ -1,4 +1,4 @@
-//! Web-upload guest drops — **contract skeleton** (SSoT: [Web Upload]).
+//! Web-upload guest drops (SSoT: [Web Upload]).
 //!
 //! A guest with an upload link seals each asset under a fresh random key `K`,
 //! encapsulates `K` to the link's Drop Key, and uploads the sealed bytes to the
@@ -252,8 +252,8 @@ impl PassphraseVerifier {
 }
 
 /// Issues and revokes upload links on a trusted (native) client — the seam
-/// `lifecycle::Workspace` will implement. Provisioning mints the Drop Key, wraps its
-/// private half under the master key + OGK escrow, and registers the link record.
+/// `capsule-library`'s `Workspace` implements. Provisioning mints the Drop Key, seals its
+/// private half under the master key for this link, and registers the link record.
 pub trait UploadLinkIssuer {
     /// Provision an upload link with `caps`; `passphrase` adds the server-verified
     /// Argon2id abuse gate (never transmitted — the record stores a verifier).

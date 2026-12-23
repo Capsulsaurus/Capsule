@@ -326,10 +326,9 @@ impl Workspace {
 
 impl capsule_core::drop::UploadLinkIssuer for Workspace {
     /// Provision an upload link: mint a fresh [Drop Key](capsule_core::crypto::keys::DekKeypair)
-    /// (X-Wing KEM), escrow its private half under the account master key (the OGK re-wrap
-    /// that lets *any* enrolled device decapsulate rides the multi-device escrow seam),
-    /// draw a 128-bit opaque id, derive the optional Argon2id write-abuse verifier, and
-    /// record the link for revocation. The public half is returned for the URL fragment and
+    /// (X-Wing KEM), seal its private half under the account master key for this link,
+    /// draw a 128-bit opaque id, derive the optional Argon2id write-abuse verifier, and record
+    /// the link for revocation. The public half is returned for the URL fragment and
     /// never persisted server-side. SSoT: [Web Upload].
     ///
     /// [Web Upload]: https://docs/design/web-upload/

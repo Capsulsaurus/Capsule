@@ -42,11 +42,11 @@
 //! it serves, and un-revoke it (#553). The refusal is one answer whoever holds the id, so the
 //! issue route is no oracle over whose a known id is.
 //!
-//! # Rate limiting is absent, and its absence is declared honestly
+//! # Requests and bytes are rate limited, and the id does not rely on it
 //!
-//! The contract's two limiters — per source IP and per `{opaque-id}` — need a counter port
-//! this crate does not have. The `429` is therefore **not declared** rather than declared and
-//! unreachable. What still holds without it is the structural defense the contract calls
+//! Every public request charges the source address and then the opaque id
+//! ([`budgets::SHARE_SOURCE`], [`budgets::SHARE_LINK`]), and served ciphertext charges the two
+//! kibibyte budgets beside them; a spent one answers `429`. The structural defense is
 //! *independent of rate limiting*: 128 bits of opaque id, so enumeration is not a matter of
 //! throttling.
 //!
