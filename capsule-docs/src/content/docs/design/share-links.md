@@ -28,6 +28,7 @@ More limits apply today:
 
 - **An album link carries the album's keys and not one key per asset.** A viewer of an album link can decrypt everything written under those epochs, including assets added later, if it obtains the bytes ([#1365](https://github.com/Capsulsaurus/Capsule/issues/1365)).
 - The record and the scope are not signed, so a server that also has the secret can alter them unnoticed ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)), and the suite selector of the scope's seal is not authenticated ([#1410](https://github.com/Capsulsaurus/Capsule/issues/1410)).
+- A shared file is sent as it is, with whatever its camera wrote into it. Only the sidecar is stripped ([](/design/metadata/privacy/)).
 - What a viewer has fetched cannot be recalled. Revocation stops the next request.
 
 ## Design
