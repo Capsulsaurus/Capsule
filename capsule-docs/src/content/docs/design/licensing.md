@@ -242,8 +242,8 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 `mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI.
 `mise run deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. The `CLA` workflow
 runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
-short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
-[#1452](https://github.com/Capsulsaurus/Capsule/issues/1452).
+short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `scripts/release-assets.sh` refuses
+a release archive without `LICENSE` and `NOTICE`.
 
 ## Gaps
 
@@ -251,6 +251,6 @@ short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The re
 - The `CLA` check runs but is not yet a required check of `master`: that is a repository setting.
 - A contributor under the Corporate CLA fails the `CLA` check, and the owner clears the pull request by hand.
 - The server's own API offers no source link, so an operator who changes the server alone carries that duty.
-- No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
+- The third-party part of `NOTICE` is kept by hand.
 - No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
 - The OpenAPI document states no licence.

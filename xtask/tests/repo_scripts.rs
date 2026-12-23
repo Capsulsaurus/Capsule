@@ -436,3 +436,103 @@ fn an_audit_that_could_not_answer_fails() {
     assert_eq!(code, Some(1));
     assert!(message.contains("androidx 1.0.0"), "{message}");
 }
+
+/// A stand-in for `syft scan`, whose SBOM names the crates in `$ANSWERS/crates`.
+const FAKE_SYFT: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+out=${!#}
+jq -R '{name: .}' "$ANSWERS/crates" | jq -s '{packages: .}' >"${out#spdx-json=}"
+"#;
+
+/// The files `release.yml` hands to `scripts/release-assets.sh`.
+struct Release(tempfile::TempDir);
+
+impl Release {
+    fn new() -> Self {
+        let release = Self(tempfile::tempdir().expect("the test sets this up"));
+        executable(release.0.path(), "syft", FAKE_SYFT);
+        fs::write(release.0.path().join("crates"), "capsule-core\naead\n")
+            .expect("the test sets this up");
+        fs::create_dir(release.dist()).expect("the test sets this up");
+        release
+    }
+
+    fn dist(&self) -> PathBuf {
+        self.0.path().join("dist")
+    }
+
+    /// Adds the archive `name`, holding a directory of its own name with `files`.
+    fn archive(&self, name: &str, files: &[&str]) {
+        let dir = self.0.path().join(name);
+        fs::create_dir(&dir).expect("the test sets this up");
+        for file in files {
+            fs::write(dir.join(file), file).expect("the test sets this up");
+        }
+        let status = Command::new("tar")
+            .args(["-czf", &format!("dist/{name}.tar.gz"), name])
+            .current_dir(self.0.path())
+            .status()
+            .expect("the test sets this up");
+        assert!(status.success());
+    }
+
+    fn complete(&self) -> (Option<i32>, String) {
+        let dist = self.dist();
+        run_with_fakes(
+            &root().join("scripts/release-assets.sh"),
+            &[dist.to_str().expect("the test sets this up")],
+            self.0.path(),
+        )
+    }
+}
+
+#[test]
+fn a_release_gets_an_sbom_for_each_binary_archive_and_checksums_for_every_file() {
+    let release = Release::new();
+    release.archive("capsule-v1", &["capsule", "LICENSE", "NOTICE"]);
+    release.archive("other-v1", &["index.html", "LICENSE", "NOTICE"]);
+    let (code, message) = release.complete();
+    assert_eq!(code, Some(0), "{message}");
+
+    let sums =
+        fs::read_to_string(release.dist().join("SHA256SUMS")).expect("the test sets this up");
+    let named: Vec<_> = sums
+        .lines()
+        .map(|line| line.split_once("  ").expect("the test sets this up").1)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "capsule-v1.spdx.json",
+            "capsule-v1.tar.gz",
+            "other-v1.tar.gz"
+        ]
+    );
+}
+
+#[test]
+fn a_release_archive_without_its_licences_or_its_crate_list_is_refused() {
+    for missing in ["LICENSE", "NOTICE"] {
+        let release = Release::new();
+        let files: Vec<_> = ["capsule", "LICENSE", "NOTICE"]
+            .into_iter()
+            .filter(|file| *file != missing)
+            .collect();
+        release.archive("capsule-v1", &files);
+        let (code, message) = release.complete();
+        assert_eq!(code, Some(1));
+        assert!(message.contains(&format!("has no {missing}")), "{message}");
+    }
+
+    let release = Release::new();
+    release.archive("capsule-v1", &["capsule", "LICENSE", "NOTICE"]);
+    fs::write(release.0.path().join("crates"), "capsule-v1.tar.gz\n")
+        .expect("the test sets this up");
+    assert_eq!(release.complete().0, Some(1), "no crate is named");
+
+    let release = Release::new();
+    assert_eq!(release.complete().0, Some(1), "no archive at all");
+    release.archive("capsule-v1", &["capsule", "LICENSE", "NOTICE"]);
+    fs::write(release.dist().join("stray"), "").expect("the test sets this up");
+    assert_eq!(release.complete().0, Some(1), "a file nobody expected");
+}

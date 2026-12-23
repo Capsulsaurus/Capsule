@@ -14,6 +14,7 @@ governs:
   - gradle/verification-metadata.xml
   - scripts/locked-cargo-check.sh
   - mise-tasks/audit-deps
+  - scripts/release-assets.sh
 ---
 
 A dependency runs with the same access to plaintext and keys as Capsule's own code. This page says how one is admitted
@@ -80,11 +81,13 @@ N1. Advisories in the web, docs, Gradle and Swift dependencies fail CI, and a ch
 npm trees are checked whole, build tools included. Of Gradle and Swift, what a manifest declares with a version is
 checked, so a Gradle version stands in the version catalog and never in a build script.
 
+N4. A release publishes a checksum and signed build provenance for each of its files, and an SBOM for each archive that
+holds a binary. The SBOM is read out of the binaries, each of which carries the list of crates it was built from. The job
+that signs builds nothing, so no dependency's build script can reach the signing identity.
+
 :::
 
 :::rules[Not enforced yet]{complete}
-
-N4 (planned #1452). Release binaries carry checksums, an SBOM and provenance.
 
 N5 (planned #1490). Review of third-party code is recorded.
 
@@ -100,6 +103,10 @@ cryptography stack and are listed on [](/design/cryptography/).
 `scripts/locked-cargo-check.sh`, part of `mise run lint-check-shell`, refuses a `cargo` call without `--locked`. Every
 Gradle command verifies against `gradle/verification-metadata.xml`. After a change to a Gradle dependency,
 `mise run gradle-checksums` adds what is missing, and the added lines are reviewed like any other change.
+
+`scripts/release-assets.sh` completes a release's files, and refuses an archive without its licence texts or a binary
+that does not name its crates. The release workflow itself has not run since it gained these steps: no release has been
+cut.
 
 ## Gaps
 

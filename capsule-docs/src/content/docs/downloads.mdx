@@ -49,6 +49,17 @@ yet, and Capsule is not ready for real data ([](/guides/getting-started/)). A ch
   </Card>
 </CardGrid>
 
+## Check a download
+
+Each release lists the SHA-256 checksum of its files in `SHA256SUMS`, and has an SBOM (`.spdx.json`)
+beside each archive that holds a binary. The build is attested, so the
+[GitHub CLI](https://cli.github.com) can tell you which commit and workflow a file came from:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify capsule-v*.tar.gz --repo Capsulsaurus/Capsule
+```
+
 ## Server container image
 
 <CardGrid>
