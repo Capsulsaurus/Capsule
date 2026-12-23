@@ -32,6 +32,7 @@ use super::{
 };
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
+use crate::bounded::read_whole;
 use crate::utils::paths::write_durable;
 
 /// A device is treated as added far in the past so any import timestamp postdates it.
@@ -114,7 +115,7 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
         if !crate::library::paths::is_sidecar_file_name(&name) {
             continue;
         }
-        let bytes = match fs::read(path) {
+        let bytes = match read_whole(path) {
             Ok(b) => b,
             Err(e) => {
                 skipped += 1;
@@ -1103,7 +1104,7 @@ impl Workspace {
         let album_id = head.core.album_id;
 
         // (2) The signed sidecar.
-        let sidecar_bytes = fs::read(dir.join(format!("{}.cbor", asset_id.simple())))
+        let sidecar_bytes = read_whole(&dir.join(format!("{}.cbor", asset_id.simple())))
             .map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
         let sidecar = SidecarV1::from_canonical_slice(&sidecar_bytes, SIDECAR_SCHEMA_V1)
             .map_err(LifecycleError::Cbor)?;
@@ -1157,7 +1158,7 @@ impl Workspace {
         // `export_backup` and upload need the blob, and both fail loudly on the empty value
         // rather than shipping a wrong one.
         let blob_path = dir.join(format!("{}.metadata.bin", asset_id.simple()));
-        let metadata_blob = match fs::read(&blob_path) {
+        let metadata_blob = match read_whole(&blob_path) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 tracing::warn!(

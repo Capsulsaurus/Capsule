@@ -36,6 +36,7 @@ use super::import::{OriginalOwner, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
+use crate::bounded::read_whole;
 
 /// Display name given to an album that arrives only as escrowed keys in a backup artifact. An
 /// artifact that carries the album's label record replaces it with the album's own name once
@@ -945,7 +946,7 @@ impl Workspace {
         } else {
             carried
         };
-        let held = fs::read(self.create_metadata_blob_path_of(asset)).ok();
+        let held = read_whole(&self.create_metadata_blob_path_of(asset)).ok();
         if held.is_some_and(|held| blob_ciphertext_hash(&held) == blob_ciphertext_hash(blob)) {
             tracing::debug!(
                 asset_id = %asset.asset_id,

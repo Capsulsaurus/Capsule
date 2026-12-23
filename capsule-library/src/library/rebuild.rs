@@ -66,6 +66,7 @@ use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1, StackMembe
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::bounded::read_whole;
 use crate::db::LocationRow;
 use crate::db::rows::{AssetRow, AssetStackRow, CaptureColumns, StackMemberRow};
 use crate::library::error::LibraryError;
@@ -198,7 +199,7 @@ pub(crate) fn reindex_sidecars(
 /// Read and decode one `{uuid}.cbor` as the signed shape, warning (and returning `None`) when
 /// it is unreadable or any other shape.
 fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
-    let bytes = match fs::read(path) {
+    let bytes = match read_whole(path) {
         Ok(b) => b,
         Err(e) => {
             tracing::warn!(

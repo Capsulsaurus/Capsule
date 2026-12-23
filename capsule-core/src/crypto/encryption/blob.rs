@@ -28,6 +28,11 @@ const SUITE_LEN: usize = 2;
 /// Length of the per-blob AES-256-GCM nonce (fresh CSPRNG draw per seal).
 pub const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
+/// The most a payload that is sealed and opened whole may hold, sealed: 16 MiB. A sidecar or a
+/// document is a few KiB. A payload that needs more uses STREAM.
+pub const MAX_BLOB_LEN: usize = 16 * 1024 * 1024;
+/// The most plaintext such a payload may hold.
+pub const MAX_BLOB_PLAINTEXT_LEN: usize = MAX_BLOB_LEN - MIN_BLOB_LEN;
 /// Minimum valid blob length: header + nonce + empty ciphertext + tag.
 pub const MIN_BLOB_LEN: usize = SUITE_LEN + NONCE_LEN + TAG_LEN;
 
@@ -60,6 +65,19 @@ pub fn seal_blob_with_nonce(
     out
 }
 
+/// Refuse a `plaintext` whose sealed form no reader would open.
+pub fn check_plaintext_len(plaintext: &[u8]) -> Result<(), CryptoError> {
+    check_len(plaintext.len(), MAX_BLOB_PLAINTEXT_LEN)
+}
+
+/// [`CryptoError::TooLarge`] when `len` is over `limit`.
+fn check_len(len: usize, limit: usize) -> Result<(), CryptoError> {
+    if len > limit {
+        return Err(CryptoError::TooLarge { len, limit });
+    }
+    Ok(())
+}
+
 /// The 12-byte nonce a blob carries in its header, needed to re-derive the folded
 /// `blob_key` before opening. `None` if the wire is shorter than the fixed prefix.
 pub fn blob_nonce(wire: &[u8]) -> Option<[u8; NONCE_LEN]> {
@@ -67,8 +85,10 @@ pub fn blob_nonce(wire: &[u8]) -> Option<[u8; NONCE_LEN]> {
 }
 
 /// Open a metadata-blob wire string under `blob_key`. Rejects an unknown `crypto_suite_id`
-/// (fail-closed) before attempting decryption, and rejects tampered ciphertext.
+/// (fail-closed) before attempting decryption, and rejects tampered ciphertext. One over
+/// [`MAX_BLOB_LEN`] is refused before its plaintext is allocated.
 pub fn open_blob(blob_key: &[u8; 32], wire: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    check_len(wire.len(), MAX_BLOB_LEN)?;
     if wire.len() < MIN_BLOB_LEN {
         return Err(CryptoError::Malformed("metadata blob shorter than minimum"));
     }

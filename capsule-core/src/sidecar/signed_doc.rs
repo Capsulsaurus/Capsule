@@ -307,8 +307,13 @@ pub(crate) fn encode(entries: Vec<(Value, Value)>) -> Vec<u8> {
 }
 
 /// Seal `plaintext` under `amk` with a fresh nonce, as a document of `kind` with this `id`.
-pub(crate) fn seal(amk: &Amk, kind: DocKind, id: &Uuid, plaintext: &[u8]) -> Vec<u8> {
-    seal_document(amk, kind, id, plaintext)
+pub(crate) fn seal(
+    amk: &Amk,
+    kind: DocKind,
+    id: &Uuid,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, DocError> {
+    Ok(seal_document(amk, kind, id, plaintext)?)
 }
 
 /// Open a document sealed by [`seal`].

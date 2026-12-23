@@ -839,10 +839,10 @@ fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
     }
 }
 
-/// The most a restore reads of a metadata blob whose size the feed does not list (16 MiB, the
-/// upload protocol's largest chunk). A sealed sidecar is a few KiB; the cap only stops a
+/// The most a restore reads of a metadata blob whose size the feed does not list (16 MiB,
+/// the bound of every payload that is sealed whole). A sealed sidecar is a few KiB; the cap only stops a
 /// server that keeps answering full windows from growing the buffer without bound.
-pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_sdk::upload::PROTOCOL_MAX_CHUNK;
+pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_core::crypto::encryption::MAX_BLOB_LEN as u64;
 
 /// Move a fully written staging file into place as `target`, so that `target` is either absent
 /// or complete: flushed to disk, then renamed (`staging` is under `OUT`, on the same filesystem,

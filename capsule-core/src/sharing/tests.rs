@@ -439,3 +439,25 @@ fn scope_material_derives_file_keys() {
         Err(SharingError::ScopeUnavailable),
     );
 }
+
+/// A link's record has its own, smaller bound: the issuer publishes none over it, and a recipient
+/// opens none, though its tag verifies.
+#[test]
+fn a_share_record_over_its_bound_is_neither_published_nor_opened() {
+    let fragment = rng::random_array::<LINK_SECRET_LEN>();
+    let opaque_id = generate_opaque_id();
+    let wrapped =
+        encapsulate_scope(&sample_material(), &fragment, &opaque_id, None, fast()).unwrap();
+    let long = "x".repeat(MAX_SHARE_RECORD_LEN);
+    let refused = publish_share(&wrapped, &fragment, &opaque_id, Some(long), Vec::new());
+    assert!(matches!(refused, Err(SharingError::TooLarge(len)) if len > MAX_SHARE_RECORD_LEN));
+
+    let sealed = seal_blob(
+        &metadata_key(&fragment, &opaque_id),
+        &vec![0; MAX_SHARE_RECORD_LEN],
+    );
+    assert_eq!(
+        open_share_metadata(&sealed, &opaque_id, &fragment),
+        Err(SharingError::TooLarge(sealed.len()))
+    );
+}

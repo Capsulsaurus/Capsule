@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
 use capsule_core::crypto::authority::{Authority, ReferenceAuthority};
+use capsule_core::crypto::encryption::check_plaintext_len;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{
     AlbumStore, AlbumStoreError, EscrowCoverage, PersistedAlbum, PersistedAuthority,
@@ -23,6 +24,7 @@ use zeroize::Zeroizing;
 
 use super::{AlbumKeys, LifecycleError, Result, Workspace};
 use crate::album_store::AlbumStoreFile;
+use crate::bounded::read_whole;
 use crate::utils::paths::write_durable;
 
 /// What one album's keystore entry holds that this build could not use, exactly as it was read.
@@ -679,8 +681,10 @@ pub(super) fn stack_doc_path(root: &Path, stack_id: &Uuid) -> PathBuf {
     docs_dir(root, "stacks").join(format!("{}.cbor", stack_id.simple()))
 }
 
-/// Temp-then-rename, so a crash mid-write leaves the previous record intact.
+/// Temp-then-rename, so a crash mid-write leaves the previous record intact. A record over the
+/// bound [`read_doc_file`] reads under is refused, and the previous one stays.
 pub(super) fn write_doc_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    check_plaintext_len(bytes)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| LifecycleError::Io(e.to_string()))?;
     }
@@ -689,7 +693,7 @@ pub(super) fn write_doc_file(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Read a record file, `None` when absent.
 pub(super) fn read_doc_file(path: &Path) -> Result<Option<Vec<u8>>> {
-    match fs::read(path) {
+    match read_whole(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(LifecycleError::Io(e.to_string())),

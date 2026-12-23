@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::*;
 
 /// The full variant set, written out so the exhaustive match below is meaningful.
-fn every_sharing_error() -> [SharingError; 6] {
+fn every_sharing_error() -> [SharingError; 7] {
     [
         SharingError::ScopeUnavailable,
         SharingError::NotFound,
@@ -11,6 +11,7 @@ fn every_sharing_error() -> [SharingError; 6] {
         SharingError::WrongPassphrase,
         SharingError::Crypto("kem"),
         SharingError::Malformed("record"),
+        SharingError::TooLarge(9_000_000),
     ]
 }
 
@@ -85,7 +86,8 @@ fn every_sharing_error_variant_maps_to_a_declared_code() {
             | SharingError::PassphraseRequired
             | SharingError::WrongPassphrase
             | SharingError::Crypto(_)
-            | SharingError::Malformed(_) => {}
+            | SharingError::Malformed(_)
+            | SharingError::TooLarge(_) => {}
         }
         assert!(
             DECLARED_CODES.contains(&sharing_code(e)),

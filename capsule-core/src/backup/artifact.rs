@@ -1262,6 +1262,9 @@ impl<S: Read + Seek> BackupArtifact<S> {
                 || path.starts_with("docs/")
                 || path == ATTESTATION_KEY_PINS_ENTRY;
             if library_wide {
+                if path.starts_with("docs/") {
+                    self.entries.hold_whole(&path)?;
+                }
                 let bytes = self.entries.read(&path)?;
                 records.insert(path, bytes);
                 continue;
@@ -1481,6 +1484,9 @@ impl<S: Read + Seek> BackupArtifact<S> {
         let path = format!("{role}/{asset_id}");
         if !self.entries.holds(&path) {
             return Ok(None);
+        }
+        if matches!(role, "meta" | "create-meta") {
+            self.entries.hold_whole(&path)?;
         }
         self.entries.read(&path).map(Some).map_err(changed_since)
     }

@@ -9,7 +9,6 @@
 //! state, so each is reported — by `open`, and keylessly by [`unanchored_sidecars`] — and
 //! never touched.
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::sidecar::shape::{self, SidecarShape};
@@ -17,6 +16,7 @@ use uuid::Uuid;
 use walkdir::WalkDir;
 
 use super::Workspace;
+use crate::bounded::read_whole;
 
 /// The shape of a `{uuid}.cbor` under `media/` that no `.provenance.cbor` anchors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,7 +81,7 @@ pub(super) fn find_unanchored(root: &Path) -> Vec<UnanchoredSidecar> {
             continue;
         }
         let asset_id = Uuid::parse_str(stem).ok();
-        let shape = match fs::read(&path) {
+        let shape = match read_whole(&path) {
             Ok(bytes) => match shape::probe(&bytes) {
                 SidecarShape::Signed { schema } => UnanchoredShape::SignedWithoutChain { schema },
                 SidecarShape::Unknown => UnanchoredShape::Unknown,

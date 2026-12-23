@@ -52,7 +52,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::cbor;
-use crate::crypto::encryption::{open_blob, seal_blob};
+use crate::crypto::encryption::{MIN_BLOB_LEN, open_blob, seal_blob};
 use crate::crypto::keys::Amk;
 use crate::crypto::label::Label;
 use crate::crypto::primitives::Argon2Params;
@@ -349,6 +349,22 @@ pub enum SharingError {
     /// metadata version, or a record that breaks one of its rules).
     #[error("malformed share material: {0}")]
     Malformed(&'static str),
+    /// The sealed metadata record is over [`MAX_SHARE_RECORD_LEN`]: the link covers more than one
+    /// record can describe.
+    #[error("the share's record is {0} bytes; the limit is {MAX_SHARE_RECORD_LEN}")]
+    TooLarge(usize),
+}
+
+/// The most a link's sealed metadata record may hold: 8 MiB. A record carries a few hundred bytes
+/// per covered asset. A server refuses a longer one, so none is ever published.
+pub const MAX_SHARE_RECORD_LEN: usize = 8 * 1024 * 1024;
+
+/// Refuse a sealed record of `len` bytes that is over [`MAX_SHARE_RECORD_LEN`].
+fn check_record_len(len: usize) -> Result<(), SharingError> {
+    if len > MAX_SHARE_RECORD_LEN {
+        return Err(SharingError::TooLarge(len));
+    }
+    Ok(())
 }
 
 /// Draw a fresh opaque URL-path id: a full 128 bits of CSPRNG entropy, **not** a
@@ -597,7 +613,8 @@ fn metadata_key(
 /// # Errors
 ///
 /// [`SharingError::Malformed`] when `assets` breaks the `wrapped_file_key`-iff-`wrapped` rule,
-/// and [`SharingError::Crypto`] when a record cannot be serialized.
+/// [`SharingError::TooLarge`] when the record is over [`MAX_SHARE_RECORD_LEN`], and
+/// [`SharingError::Crypto`] when a record cannot be serialized.
 pub fn publish_share(
     wrapped: &WrappedScope,
     fragment_secret: &[u8; LINK_SECRET_LEN],
@@ -622,6 +639,7 @@ pub fn publish_share(
     record.validate()?;
     let plaintext = cbor::to_canonical_vec(&record)
         .map_err(|_| SharingError::Crypto("share metadata serialization failed"))?;
+    check_record_len(plaintext.len() + MIN_BLOB_LEN)?;
     let metadata_blob = seal_blob(&metadata_key(fragment_secret, opaque_id), &plaintext);
     let metadata_hash = crate::crypto::hash::hash_bytes(&metadata_blob);
 
@@ -651,13 +669,15 @@ pub fn publish_share(
 /// # Errors
 ///
 /// [`SharingError::Crypto`] when the blob does not open under this URL's fragment (a wrong
-/// fragment, a wrong opaque id, or a tampered blob, which are indistinguishable), and
+/// fragment, a wrong opaque id, or a tampered blob, which are indistinguishable),
+/// [`SharingError::TooLarge`] when it is over [`MAX_SHARE_RECORD_LEN`], and
 /// [`SharingError::Malformed`] when it opens but is not a record this reader understands.
 pub fn open_share_metadata(
     blob: &[u8],
     opaque_id: &[u8; OPAQUE_ID_LEN],
     fragment_secret: &[u8; LINK_SECRET_LEN],
 ) -> Result<ShareMetadata, SharingError> {
+    check_record_len(blob.len())?;
     let plaintext = open_blob(&metadata_key(fragment_secret, opaque_id), blob)
         .map_err(|_| SharingError::Crypto("share metadata decapsulation failed"))?;
     let record: ShareMetadata = cbor::from_slice(&plaintext)

@@ -23,7 +23,7 @@ use std::io::{Read, Write};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::blob::{NONCE_LEN, blob_nonce, open_blob, seal_blob_with_nonce};
+use super::blob::{NONCE_LEN, blob_nonce, check_plaintext_len, open_blob, seal_blob_with_nonce};
 use super::stream::{AssetEncryption, NONCE_PREFIX_LEN, StreamError, encrypt_asset_with_prefix};
 use crate::crypto::keys::{Amk, DocKind};
 use crate::crypto::{CryptoError, rng};
@@ -137,7 +137,8 @@ pub fn encrypt_asset_rekey_stream_with_prefix<R: Read, W: Write>(
 /// `blob_id`: draw a fresh blob `nonce`, fold it into the blob-key salt, and AEAD-seal.
 ///
 /// `replaces` is the prior blob's `nonce` on a `metadata-update`, refused if drawn again.
-/// Returns the wire bytes and the derived blob key (for the immediate binding self-check).
+/// Returns the wire bytes and the derived blob key (for the immediate binding self-check). A
+/// plaintext over the bound a reader opens is [`CryptoError::TooLarge`].
 pub fn seal_metadata_blob(
     amk: &Amk,
     blob_id: &Uuid,
@@ -164,6 +165,7 @@ pub fn seal_metadata_blob_with_nonce(
     if replaces == Some(nonce) {
         return Err(CryptoError::NonceReuse);
     }
+    check_plaintext_len(plaintext)?;
     let blob_key = amk.derive_blob_key(blob_id, &nonce);
     let wire = seal_blob_with_nonce(&blob_key, nonce, plaintext);
     Ok((wire, blob_key))
@@ -171,16 +173,28 @@ pub fn seal_metadata_blob_with_nonce(
 
 /// Seal a signed document's `plaintext` under `amk`, in the metadata-blob wire format with a
 /// fresh nonce, keyed by its `kind` and id.
-pub fn seal_document(amk: &Amk, kind: DocKind, doc_id: &Uuid, plaintext: &[u8]) -> Vec<u8> {
+///
+/// # Errors
+///
+/// [`CryptoError::TooLarge`] for a plaintext over the bound a reader opens.
+pub fn seal_document(
+    amk: &Amk,
+    kind: DocKind,
+    doc_id: &Uuid,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    check_plaintext_len(plaintext)?;
     let nonce = rng::random_array::<NONCE_LEN>();
-    seal_blob_with_nonce(&amk.derive_doc_key(kind, doc_id, &nonce), nonce, plaintext)
+    let key = amk.derive_doc_key(kind, doc_id, &nonce);
+    Ok(seal_blob_with_nonce(&key, nonce, plaintext))
 }
 
 /// Open a document sealed by [`seal_document`] as the same `kind` and id.
 ///
 /// # Errors
 ///
-/// [`CryptoError::Malformed`] when `wire` is too short, [`CryptoError::Auth`] when it was sealed
+/// [`CryptoError::Malformed`] when `wire` is too short, [`CryptoError::TooLarge`] when it is over
+/// the bound, [`CryptoError::Auth`] when it was sealed
 /// under another key, as another kind, or for another id, or was altered.
 pub fn open_document(
     amk: &Amk,

@@ -52,7 +52,7 @@ P4. A share record is sealed once. Changing it takes a new link.
 
 P5. A retry sends the stored bytes again and never seals again, because a new seal is a new address.
 
-P6 (planned #1590). A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM.
+P6. A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM. The bound is 8 MiB for a share record, which carries a few hundred bytes for each covered asset, and 16 MiB for every other single-shot payload. A writer seals nothing over it, because no reader would open it.
 
 :::
 
@@ -139,8 +139,7 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 
 ## Open Decisions
 
-1. The bound for each payload that is held whole. The share record's is [](/design/share-links/#storing-the-record), and field bounds are [](/design/threat-model/schema-rules/#schema-evolution-and-field-grammar).
-2. Whether derivatives get a label of their own ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)).
+1. Whether derivatives get a label of their own ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)).
 
 ## Validation
 
@@ -149,6 +148,7 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 - Draws: `capsule-library/src/lifecycle/reseal/tests.rs::the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source`, `derivatives/sealer_tests.rs::a_prefix_already_used_for_this_file_id_is_refused`.
 - Documents: `capsule-library/src/lifecycle/groups/tests.rs::a_group_assertion_opens_only_as_a_group_assertion`, `a_merge_refuses_an_assertion_its_writer_did_not_sign`.
 - Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`.
+- Bounds: `capsule-core/src/crypto/encryption/blob/tests.rs::a_payload_over_the_bound_is_neither_sealed_nor_opened`, `capsule-core/src/sharing/tests.rs::a_share_record_over_its_bound_is_neither_published_nor_opened`, `capsule-library/src/bounded/tests.rs::a_huge_file_is_refused_before_it_is_read`, `capsule-core/src/backup/artifact/tests.rs::an_entry_over_the_whole_payload_bound_is_refused_by_its_size`.
 - Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
 
 - Bytes that fail the address: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_whole_file_sealed_by_another_member_is_refused_though_every_tag_verifies`, `capsule-sdk/src/fetch/tests.rs::a_mismatch_is_fetched_once_more_and_a_second_one_stands`.

@@ -926,6 +926,11 @@ export class CapsuleApi {
      */
     shareMetadata(opaque_id: string): Promise<SharedMetadataResponse>;
     /**
+     * `GET /s/{opaque_id}/blob/{hash}` for the link's own sealed record, which is held whole and
+     * so is read no further than its bound.
+     */
+    shareRecord(opaque_id: string, hash: string): Promise<Uint8Array>;
+    /**
      * `GET /s/{opaque_id}/wrapped-secret`.
      */
     shareWrappedSecret(opaque_id: string): Promise<Uint8Array>;

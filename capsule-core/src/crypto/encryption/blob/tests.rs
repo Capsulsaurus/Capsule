@@ -82,3 +82,37 @@ fn too_short_is_malformed() {
         Err(CryptoError::Malformed(_))
     ));
 }
+
+/// A payload held whole is bounded on both sides: nothing over the bound is sealed, and nothing
+/// over it is opened, whatever its tag says.
+#[test]
+fn a_payload_over_the_bound_is_neither_sealed_nor_opened() {
+    let amk = crate::crypto::keys::Amk::generate();
+    let id = uuid::Uuid::now_v7();
+    let largest = vec![7; MAX_BLOB_PLAINTEXT_LEN];
+    let (wire, key) = super::super::seal_metadata_blob(&amk, &id, &largest, None).unwrap();
+    assert_eq!(wire.len(), MAX_BLOB_LEN);
+    assert_eq!(open_blob(&key, &wire).unwrap(), largest);
+
+    let over = vec![7; MAX_BLOB_PLAINTEXT_LEN + 1];
+    let refused = CryptoError::TooLarge {
+        len: over.len(),
+        limit: MAX_BLOB_PLAINTEXT_LEN,
+    };
+    assert_eq!(
+        super::super::seal_metadata_blob(&amk, &id, &over, None).unwrap_err(),
+        refused
+    );
+    let kind = crate::crypto::keys::DocKind::Album;
+    assert_eq!(
+        super::super::seal_document(&amk, kind, &id, &over).unwrap_err(),
+        refused
+    );
+    assert_eq!(
+        open_blob(&KEY, &seal_blob(&KEY, &over)),
+        Err(CryptoError::TooLarge {
+            len: MAX_BLOB_LEN + 1,
+            limit: MAX_BLOB_LEN
+        })
+    );
+}

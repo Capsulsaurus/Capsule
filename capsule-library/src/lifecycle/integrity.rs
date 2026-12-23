@@ -22,6 +22,7 @@ use walkdir::WalkDir;
 use super::import::{create_dir_durable, sync_dir_entries};
 use super::open::{original_extension, read_chain};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
+use crate::bounded::read_whole;
 use crate::library::load_receipts;
 use crate::utils::paths::write_durable;
 
@@ -276,7 +277,7 @@ impl Workspace {
     }
 
     fn read_sidecar(&self, path: &Path) -> Option<SidecarV1> {
-        SidecarV1::from_canonical_slice(&fs::read(path).ok()?, SIDECAR_SCHEMA_V1).ok()
+        SidecarV1::from_canonical_slice(&read_whole(path).ok()?, SIDECAR_SCHEMA_V1).ok()
     }
 
     /// Whether the asset's original belongs on this device: the index says this device owns it,
@@ -338,7 +339,7 @@ impl Workspace {
         };
         let chain_path = dir.join(format!("{}.provenance.cbor", id.simple()));
         let blob_path = dir.join(format!("{}.metadata.bin", id.simple()));
-        let (Ok(chain), Ok(blob)) = (read_chain(&chain_path), fs::read(&blob_path)) else {
+        let (Ok(chain), Ok(blob)) = (read_chain(&chain_path), read_whole(&blob_path)) else {
             tracing::error!("integrity: no sealed metadata here to rebuild the sidecar from");
             return Ok(false);
         };

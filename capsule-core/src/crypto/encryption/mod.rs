@@ -22,8 +22,8 @@ mod stream;
 // asset's nonce prefix, which is what makes a browser-opened share link decrypt to the same
 // bytes the importer sealed.
 pub use blob::{
-    MIN_BLOB_LEN, NONCE_LEN, blob_ciphertext_hash, blob_nonce, blob_suite_id, open_blob, seal_blob,
-    seal_blob_with_nonce,
+    MAX_BLOB_LEN, MAX_BLOB_PLAINTEXT_LEN, MIN_BLOB_LEN, NONCE_LEN, blob_ciphertext_hash,
+    blob_nonce, blob_suite_id, check_plaintext_len, open_blob, seal_blob, seal_blob_with_nonce,
 };
 pub use keywrap::{
     WRAP_NONCE_LEN, WRAPPED_FILE_KEY_LEN, recover_file_key, recover_file_key_parts, seal_file_key,

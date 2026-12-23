@@ -108,7 +108,7 @@ export async function loadShare(
     let blob: Uint8Array;
     try {
         served = await api.shareMetadata(opaqueId);
-        blob = await api.shareBlob(opaqueId, served.metadata_hash);
+        blob = await api.shareRecord(opaqueId, served.metadata_hash);
     } catch (error) {
         return refused(error);
     }

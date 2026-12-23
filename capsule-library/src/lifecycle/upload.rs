@@ -32,6 +32,7 @@ use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
 use uuid::Uuid;
 
 use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
+use crate::bounded::read_whole;
 use crate::db::upload_guard::UploadGuardRow;
 
 /// The original media types the upload protocol's closed `content_type` enum names for this
@@ -714,7 +715,7 @@ impl Workspace {
             return Ok(asset.metadata_blob.clone());
         }
         let path = self.create_metadata_blob_path_of(asset);
-        let kept = match fs::read(&path) {
+        let kept = match read_whole(&path) {
             Ok(kept) => Some(kept),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
