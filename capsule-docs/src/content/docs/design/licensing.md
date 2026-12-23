@@ -130,11 +130,11 @@ refused with them to be safe, since :rule[L2] could admit it on some targets.
 
 The exceptions are these, and no others:
 
-| Component               | Licence                        | Why it is bounded                                                                                                                |
-| ----------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `tzf-dist`              | `ODbL-1.0`                     | Share-alike binds the database only; embedded unmodified, no derivative database.                                                |
-| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0` | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                     |
-| Geist, Geist Mono       | `OFL-1.1`                      | Fonts the docs site vendors unmodified. The licence binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
+| Component               | Licence                        | Why it is bounded                                                                                                                                            |
+| ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tzf-dist`              | `ODbL-1.0`                     | Share-alike binds the database only; embedded unmodified, no derivative database.                                                                            |
+| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0` | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                                                 |
+| Geist, Geist Mono       | `OFL-1.1`                      | Fonts the docs site and the web client serve unmodified, with their licence. It binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
 
 ## Linkage
 

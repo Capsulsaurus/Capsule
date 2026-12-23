@@ -57,7 +57,6 @@ const mockStorageAssets: StorageAsset[] = Array.from({ length: 20 }).map(
         path: `/DCIM/100CANON/IMG_${20230000 + i}.${i % 3 === 0 ? 'mp4' : 'jpg'}`,
         size: i % 3 === 0 ? 50000000 + i * 1000 : 4000000 + i * 1000,
         date: new Date(2023, 5, i + 1),
-        thumbnail: `https://picsum.photos/seed/${i}/100/100`,
     }),
 );
 

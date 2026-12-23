@@ -48,8 +48,8 @@ Until then this path works and is tested; it is not dead code.
 `package.json` cannot hold comments, so the rationale for its pins lives here.
 
 - **Framework:** React 19 + Rsbuild. **Routing / data:** TanStack Router and TanStack Query.
-- **Styling:** Tailwind v4, class-based dark mode. **Fonts:** Geist, loaded from Google Fonts
-  (`src/index.css`) until it is self-hosted as the visual language plans; no font package.
+- **Styling:** Tailwind v4, class-based dark mode. **Fonts:** Geist, self-hosted from
+  [`src/assets/fonts/`](src/assets/fonts/README.md); no font package.
 - **Validation:** none; no schema library is in the tree.
 - **Datetime:** none; native `Intl` / `Date`. Justify one here before adding it.
 - **LQIP decode:** none in JavaScript. Decoding goes through `capsule-wasm`; no `thumbhash`

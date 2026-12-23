@@ -1,6 +1,22 @@
-@import url("https://fonts.googleapis.com/css2?family=Geist+Mono:wght@100..900&family=Geist:wght@100..900&display=swap");
-
 @import "tailwindcss";
+
+/* Self-hosted (src/assets/fonts): a page that shows a user's library or a share link asks no
+   third party for anything (visual language, Principles). */
+@font-face {
+    font-family: "Geist";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("./assets/fonts/Geist-Variable.woff2") format("woff2");
+}
+
+@font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("./assets/fonts/GeistMono-Variable.woff2") format("woff2");
+}
 
 /* Class-based dark mode: ThemeProvider toggles `.dark` on <html>.
    Tailwind v4 otherwise keys the `dark:` variant off prefers-color-scheme only. */
