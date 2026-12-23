@@ -17,8 +17,7 @@ A **blob** is an encrypted byte string that the server stores under the hash of 
 The server holds every blob and may alter, swap, truncate or replace them. A member may craft a blob that opens to one photo for one reader and to another for the next. A client may crash, retry or restore a backup halfway through a write, which is how nonces repeat. Limits of what is built:
 
 - **The server compares headers only for the original and the metadata blob.** It stores derivative manifests without reading them. Two blobs of one bundle that finalize at the same instant can also miss each other. Every reader makes the comparison for itself, so what is lost is the early refusal.
-- **Nothing opens what it just sealed** before the plaintext is released ([#1358](https://github.com/Capsulsaurus/Capsule/issues/1358)).
-- **Nonce reuse is prevented by drawing, and is detected only by the writer** that has the history. Two devices of one account do not see each other's draws.
+- **Nonce reuse is prevented by drawing, and is detected only by the writer** that has the history. Two devices of one account do not see each other's draws. The bound on seals keeps the chance of a repeat between them negligible ([](/design/cryptography/primitives/#bulk-aead)).
 - **A length reveals a length.** Ciphertext is as long as the plaintext plus a constant per chunk.
 
 ## Two Constructions
@@ -36,7 +35,7 @@ sequenceDiagram
     W->>W: draw nonce_prefix, derive file key from AMK, id and prefix
     W->>W: build header and commitment
     W->>W: seal chunk by chunk, hash header, chunks and file
-    W->>W: open every chunk again and compare (planned)
+    W->>W: open every chunk again and compare
     W->>W: sign the manifest over address, commitment and chunk root
     W->>S: blob and manifest
     S->>S: address, header against manifest, without a key
@@ -257,7 +256,9 @@ The plaintext of an original stays on disk, and its ciphertext is derived again 
 
 :::rules[Sealing and re-deriving]{complete}
 
-W1 (planned #1358). Before signing, the writer decrypts every chunk it produced, at the offsets a reader uses, and compares the plaintext digest with the source's. A failure aborts the write and keeps the source. An original is released only with this check's record for the exact bytes ([](/design/transfer/durability/#verify-before-destroy)).
+W1. A writer opens what it sealed before it signs. Each chunk is decrypted under the nonce and associated data a reader will use and compared with its source, before it is written anywhere. A caller that hashed the source also compares that digest with the digest of the opened bytes. A single-shot blob is opened the same way. A failure aborts the write and keeps the source. The signed manifest is therefore the record of this check for the exact bytes it names, and an original is released only with one ([](/design/transfer/durability/#verify-before-destroy)).
+
+W7. A ciphertext derived again is accepted only at the content address its manifest records. Deriving takes the recorded nonce prefix and address, so it can repeat a sealing and never make a new one.
 
 W2. A source's size, modification time and file identifier are recorded when the bundle is built and checked before every later read. This is best effort.
 
@@ -314,9 +315,9 @@ M5. On decoding, the hash must equal `metadata_blob_hash` and the plaintext must
 
 Q1. A `(key, nonce)` pair is never used for two plaintexts. A rewrite draws again and never continues under the old pair.
 
-Q2. A writer refuses to emit the prefix or nonce of the version it replaces.
+Q2. A writer refuses to seal under a key and nonce of any version its id has had, not only of the one it replaces. It draws again, and after eight refused draws it reports a broken random source.
 
-Q3 (planned #1358). A writer refuses every prefix or metadata nonce it has ever emitted for the id, those emitted before a crash included. Derivatives and re-sealed creates check the asset's spent prefixes today, and other writers check one.
+Q3. The history is the signed one: the key commitments in the asset's provenance chain and derivative manifests, each a function of key and nonce. Nothing is uploaded before its manifest is stored, so whatever left the device is in it, and a write that crashed before that has emitted nothing. Album and stack documents keep no history and rely on the draw.
 
 Q4 (planned #1409). The server refuses at finalize a manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and tells the writer. An identical hash passes. This detects reuse across devices and cannot contain it: the bytes have arrived.
 
@@ -341,7 +342,8 @@ Q4 (planned #1409). The server refuses at finalize a manifest that repeats an ea
 - STREAM refuses damage: the same file's `tamper_in_each_chunk_is_detected`, `truncation_is_detected`, `chunk_reorder_and_drop_are_detected`, `last_flag_toggle_is_detected` and `segment_swap_between_files_is_detected`.
 - Ranges: `ranged_read_matches_sequential` and `ciphertext_reader_windows_match_sequential`.
 - Metadata: `encryption/blob/tests.rs::tamper_and_wrong_key_rejected` and `unknown_suite_id_fails_closed_before_decrypt`; `keys/album/tests.rs::every_document_kind_derives_its_own_key`; `verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. Fuzzing: `capsule-core/fuzz/fuzz_targets/metadata_blob.rs`.
-- Rewrites: `encryption/rekey/tests.rs::asset_replace_rerolls_key_and_nonce` and `metadata_writer_refuses_to_reuse_the_replaced_nonce`.
+- Rewrites: `encryption/rekey/tests.rs::asset_replace_rerolls_key_and_nonce`, `a_spent_prefix_is_drawn_again_and_never_used` and `an_id_is_sealed_only_so_often_under_one_key`.
+- Open after seal, with a fault put into each chunk: `encryption/stream/tests.rs::a_chunk_that_does_not_open_stops_the_write`. Deriving again: `a_rederivation_that_is_not_the_recorded_file_is_refused`.
 - Wrapped keys: `encryption/keywrap/tests.rs::wrong_amk_or_file_id_rejects`.
 - Changed sources: `capsule-sdk/src/upload/tests.rs::a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_session`.
 
@@ -349,8 +351,6 @@ Not tested: a manifest and its blob that finalize at the same instant.
 
 ## Gaps
 
-- [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal, and refusal of every spent nonce.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): production fetches do not use ranged decryption.
 - [#1409](https://github.com/Capsulsaurus/Capsule/issues/1409): the server's repeated-prefix check.
 - [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410): unauthenticated suite prefix on two wraps.
-- [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.

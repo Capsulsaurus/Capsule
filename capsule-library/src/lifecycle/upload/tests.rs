@@ -2,7 +2,6 @@
 
 use std::fs;
 
-use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::primitives::Argon2Params;
 use tempfile::TempDir;
 
@@ -1382,7 +1381,7 @@ fn tmp_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// from disk) and for one that is a still by its header (streamed from the decoder's buffer).
 #[test]
 fn a_streamed_import_signs_what_the_buffered_writer_would() {
-    use capsule_core::crypto::encryption::encrypt_asset_rekey_with_prefix;
+    use capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix;
     use capsule_core::crypto::keys::Amk;
 
     let mut still = b"\xFF\xD8\xFF a still by its header, not a decodable frame".to_vec();
@@ -1398,15 +1397,8 @@ fn a_streamed_import_signs_what_the_buffered_writer_would() {
         let asset = ws.asset(&asset_id).unwrap();
         let head = &asset.chain.records().last().unwrap().manifest.core;
         let amk = Amk::from_bytes(ws.album(&album).unwrap().amks[&head.amk_version.0]);
-        let (buffered, _, _) = encrypt_asset_rekey_with_prefix(
-            &amk,
-            AmkVersion(1),
-            &asset_id,
-            &bytes,
-            head.nonce_prefix,
-            None,
-        )
-        .unwrap();
+        let file_key = amk.derive_file_key(&asset_id, &head.nonce_prefix);
+        let (buffered, _) = encrypt_asset_vec_with_prefix(&file_key, head.stream_id(), &bytes);
         assert_eq!(head.ciphertext_hash, buffered.ciphertext_hash, "{name}");
         assert_eq!(head.plaintext_size, buffered.plaintext_size, "{name}");
         assert_eq!(head.chunk_size, buffered.chunk_size, "{name}");
@@ -1437,16 +1429,12 @@ fn original_over(dir: &TempDir, len: usize) -> (std::path::PathBuf, OriginalCiph
 
 /// The original over the plaintext at `path`, after the hashing pass that records its guards.
 fn sealed_original(path: std::path::PathBuf, size: u64) -> OriginalCiphertext {
-    use capsule_core::crypto::encryption::NONCE_PREFIX_LEN;
+    use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix};
 
-    OriginalCiphertext::seal(
-        path,
-        [0x42; 32],
-        StreamId::without_epoch([7; NONCE_PREFIX_LEN]),
-        size,
-    )
-    .unwrap()
-    .0
+    let id = StreamId::without_epoch([7; NONCE_PREFIX_LEN]);
+    let key = [0x42; 32];
+    let (sealed, _) = encrypt_asset_vec_with_prefix(&key, id, &fs::read(&path).unwrap());
+    OriginalCiphertext::seal(path, key, id, size, sealed.ciphertext_hash).unwrap()
 }
 
 /// The plaintext an original whose chunks are told apart is sealed from: byte `i` is `i % 251`,

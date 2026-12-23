@@ -51,7 +51,7 @@ flowchart TB
 
 :::rules[The gate]{complete}
 
-V1 (planned #1358). The writer opened what it sealed: after sealing and before signing it decrypted every chunk and matched the source, for the exact bytes whose address the receipt names ([](/design/cryptography/encryption/#encryption-workflow)). Bytes sealed under a wrong key, associated data or nonce pass every later check. An original without this record is retained.
+V1. The writer opened what it sealed: before signing it decrypted every chunk and matched the source (:rule[design/cryptography/encryption#W1]). The signed manifest is the record, for the exact bytes whose address the receipt names. Bytes sealed under a wrong key, associated data or nonce pass every later check. An original without this record is retained.
 
 V2. A custody receipt covering every declared blob is held and verifies ([](#custody-receipts)).
 
@@ -185,4 +185,4 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 
 ## Gaps
 
-Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+Deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

@@ -158,11 +158,21 @@ impl Fx {
     ) -> (Vec<ProvenanceRecord>, Vec<u8>, Vec<u8>) {
         let amk = Amk::from_bytes(self.amk);
         let file_id = Uuid::from_u128(asset);
-        let (enc, ct, _fk) =
-            encrypt_asset_rekey(&amk, AmkVersion(1), &file_id, plaintext, None).unwrap();
-        let meta = seal_metadata_blob(&amk, AmkVersion(1), &file_id, b"{sidecar}", None)
-            .unwrap()
-            .0;
+        let (enc, ct, _fk) = encrypt_asset_rekey(
+            &amk,
+            &file_id,
+            plaintext,
+            &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .unwrap();
+        let meta = seal_metadata_blob(
+            &amk,
+            &file_id,
+            b"{sidecar}",
+            &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .unwrap()
+        .0;
         let metadata_blob_hash = commit_meta.then(|| hash_bytes(&meta));
 
         let mut chain: Vec<ProvenanceRecord> = Vec::new();

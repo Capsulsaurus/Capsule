@@ -34,9 +34,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read};
 
+use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::encryption::{
-    NONCE_PREFIX_LEN, RekeyStreamError, blob_ciphertext_hash, blob_commitment, blob_nonce,
-    encrypt_asset_rekey_stream_with_prefix, seal_metadata_blob,
+    RekeyStreamError, blob_ciphertext_hash, blob_commitment, encrypt_asset_rekey_stream,
+    seal_metadata_blob,
 };
 use capsule_core::crypto::hash::Sha256Hasher;
 use capsule_core::crypto::keys::{Amk, AmkVersion};
@@ -46,7 +47,6 @@ use capsule_core::crypto::provenance::{
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
-use capsule_core::crypto::{CryptoError, rng};
 use capsule_core::media::StillFormat;
 use thiserror::Error;
 use uuid::Uuid;
@@ -56,11 +56,6 @@ use super::import::{MAX_HELD_STILL_BYTES, Tee, read_head};
 use super::{AssetState, LifecycleError, Result, Workspace, media_dir, now_rfc3339};
 use crate::exif::ExifExtract;
 use crate::library::load_receipts;
-
-/// How many candidate nonce prefixes are drawn before the draw itself is called broken. A
-/// 7-byte prefix collides with a handful of spent ones at about 1 in 2^50, so running out is a
-/// broken CSPRNG, not bad luck.
-const MAX_PREFIX_DRAWS: usize = 8;
 
 /// Why [`Workspace::reseal_create`] refused an asset. Each is a state in which writing a new
 /// genesis record would be wrong or impossible; none of them writes anything.
@@ -182,13 +177,16 @@ impl Workspace {
             "reseal: re-sealing a never-published create at the album's current epoch"
         );
 
-        // Every prefix this `file_id` has spent: the old original's and every old derivative's.
+        // Every sealing this `file_id` has had: the old original's and every old derivative's.
         let derivative_dir = media_dir(&self.root, asset.capture_utc).join("derivatives");
         let ExistingDerivatives {
-            used_prefixes: mut spent,
+            sealed: mut history,
             ..
         } = existing_derivatives(&derivative_dir, *asset_id);
-        spent.insert(old.nonce_prefix);
+        let mut spent = asset.chain.spent_originals(AmkVersion(current));
+        for (epoch, commitment) in &history {
+            spent.add(*epoch, *commitment);
+        }
 
         // (3) Re-encrypt the original under a fresh prefix, hashing the plaintext as it passes:
         // the signed sidecar commits to that hash, so bytes that changed on disk since the
@@ -219,23 +217,19 @@ impl Workspace {
             hasher: Sha256Hasher::new(),
             copy: None,
         };
-        let prefix = draw_unspent_prefix(&spent, rng::random_array::<NONCE_PREFIX_LEN>)?;
-        let (enc, _file_key) = encrypt_asset_rekey_stream_with_prefix(
-            &amk,
-            AmkVersion(current),
-            asset_id,
-            &mut tee,
-            io::sink(),
-            prefix,
-            Some(old.nonce_prefix),
-        )
-        .map_err(|e| match e {
-            RekeyStreamError::Crypto(e) => LifecycleError::Crypto(e),
-            RekeyStreamError::Stream(e) => {
-                LifecycleError::Io(format!("encrypt {}: {e}", media_path.display()))
-            }
-        })?;
+        let resealed = encrypt_asset_rekey_stream(&amk, asset_id, &mut tee, io::sink(), &mut spent)
+            .map_err(|e| match e {
+                RekeyStreamError::Crypto(e) => LifecycleError::Crypto(e),
+                RekeyStreamError::Stream(e) => {
+                    LifecycleError::Io(format!("encrypt {}: {e}", media_path.display()))
+                }
+            })?;
         let plaintext_hash = tee.hasher.finalize();
+        if resealed.opened != plaintext_hash {
+            tracing::error!(asset_id = %asset_id, "reseal: the sealed original does not open to its source; refusing");
+            return Err(LifecycleError::Crypto(CryptoError::SealedBad));
+        }
+        let enc = resealed.encryption;
         if plaintext_hash != asset.sidecar.hash || enc.plaintext_size != old.plaintext_size {
             tracing::error!(
                 asset_id = %asset_id,
@@ -247,28 +241,25 @@ impl Workspace {
         }
         tracing::debug!(
             plaintext_size = enc.plaintext_size,
-            spent_prefixes = spent.len(),
             "reseal: original re-encrypted under a fresh nonce prefix"
         );
 
         // (4) Sign the same sidecar as this device, which the new genesis names whoever made the
-        // create, and seal it under the current epoch, refusing the old blob's nonce for the new
-        // draw.
+        // create, and seal it under the current epoch.
         let mut sidecar = asset.sidecar.clone();
         sidecar.sign(self.author(), self.device_signer.as_ref())?;
         let sidecar_bytes = sidecar.to_canonical_vec();
         let (metadata_blob, blob_key) = seal_metadata_blob(
             &amk,
-            AmkVersion(current),
             asset_id,
             &sidecar_bytes,
-            blob_nonce(&asset.metadata_blob),
+            &mut asset.chain.spent_metadata(AmkVersion(current)),
         )?;
         let metadata_blob_hash = blob_ciphertext_hash(&metadata_blob);
 
         // (5) Regenerate the derivatives at the current epoch, as fresh chains, excluding every
-        // spent prefix. Never fatal over pixels, exactly as at import.
-        spent.insert(enc.nonce_prefix);
+        // earlier sealing. Never fatal over pixels, exactly as at import.
+        history.push((old.amk_version, old.key_commitment));
         let PreparedStill { derivatives, .. } = self.prepare_still_with(
             &StillSource {
                 plaintext: held.as_deref().unwrap_or(&head),
@@ -283,7 +274,7 @@ impl Workspace {
             &enc,
             ExistingDerivatives {
                 heads: HashMap::new(),
-                used_prefixes: spent,
+                sealed: history,
             },
         )?;
         drop(held);
@@ -375,25 +366,6 @@ impl Workspace {
             derivatives: derivatives.len(),
         })
     }
-}
-
-/// Draw a nonce prefix from `draw` that is not in `spent`, redrawing a collision.
-///
-/// The CSPRNG makes a collision vanishingly unlikely; the refusal is the encryption doc's
-/// defense in depth on top of it, because a prefix is folded into the file-key salt and a
-/// reused one would reuse the key as well as the nonce.
-fn draw_unspent_prefix(
-    spent: &std::collections::HashSet<[u8; NONCE_PREFIX_LEN]>,
-    mut draw: impl FnMut() -> [u8; NONCE_PREFIX_LEN],
-) -> Result<[u8; NONCE_PREFIX_LEN]> {
-    for attempt in 0..MAX_PREFIX_DRAWS {
-        let prefix = draw();
-        if !spent.contains(&prefix) {
-            return Ok(prefix);
-        }
-        tracing::warn!(attempt, "reseal: drew a spent nonce prefix; redrawing");
-    }
-    Err(LifecycleError::Crypto(CryptoError::NonceReuse))
 }
 
 #[cfg(test)]

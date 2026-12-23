@@ -97,6 +97,9 @@ pub trait CiphertextSource: std::fmt::Debug + Send + Sync {
     fn size(&self) -> u64;
 
     /// Stream the whole ciphertext into `writer` and return its SHA-256 content address.
+    ///
+    /// A source that finds its bytes are not the ones the manifest names fails with
+    /// [`io::ErrorKind::InvalidData`], which ends the export as [`BackupError::Corrupt`].
     fn write_to(&self, writer: &mut dyn Write) -> io::Result<Hash32>;
 }
 
@@ -394,7 +397,13 @@ fn tar_append_stream<W: Write>(
         .append_data(&mut h, path, io::empty())
         .map_err(|e| tar_io(&e))?;
     let mut body = CountingWriter::new(builder.get_mut());
-    let written_hash = source.write_to(&mut body).map_err(|e| tar_io(&e))?;
+    let written_hash = source.write_to(&mut body).map_err(|error| {
+        if error.kind() == io::ErrorKind::InvalidData {
+            tracing::error!(path, %error, "backup: a ciphertext source refused to yield its bytes");
+            return BackupError::Corrupt(format!("{path}: {error}"));
+        }
+        tar_io(&error)
+    })?;
     let written = body.written;
     if written != size || written_hash != expected {
         tracing::error!(

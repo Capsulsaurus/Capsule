@@ -507,7 +507,7 @@ fn shipped_test_features(metadata: &Value) -> Vec<String> {
 
 /// Non-default features, by package, that exist to build test fixtures and so may turn on a
 /// [`TEST_ONLY_FEATURES`] entry.
-const TEST_FIXTURE_FEATURES: &[(&str, &str)] = &[];
+const TEST_FIXTURE_FEATURES: &[(&str, &str)] = &[("capsule-wasm", "kat"), ("xtask", "kat")];
 
 /// Crates that exist to hold local state. None may be a normal (non-dev) dependency of the
 /// stateless core; they belong to `capsule-library` (local) or the server.

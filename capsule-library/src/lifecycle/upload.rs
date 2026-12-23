@@ -22,8 +22,7 @@ use std::sync::Arc;
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
     AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, HEADER_LEN, StreamError, StreamId,
-    TAG_LEN, blob_ciphertext_hash, ciphertext_len, encrypt_asset_vec_with_prefix,
-    encrypt_asset_with_prefix,
+    TAG_LEN, blob_ciphertext_hash, ciphertext_len, rederive_asset, rederive_asset_vec,
 };
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::provenance::{
@@ -220,6 +219,8 @@ pub struct OriginalCiphertext {
     file_key: [u8; 32],
     id: StreamId,
     plaintext_size: u64,
+    /// The content address its manifest records. A re-derivation that differs is refused.
+    recorded: hash::Hash32,
     identity: FileIdentity,
     /// Every STREAM chunk's tag, in chunk order, as the verifying pass sealed it.
     tags: Arc<[ChunkTag]>,
@@ -412,28 +413,29 @@ impl std::fmt::Debug for OriginalCiphertext {
 impl OriginalCiphertext {
     /// The source over the plaintext at `path`, after one hashing pass over it: the file's
     /// identity is recorded first, so a change made during the pass differs from it, then the
-    /// ciphertext is derived once, recording every chunk's tag. Returns what that pass hashed
-    /// to, for the caller to check against the signed manifest; the guards it recorded are
-    /// those of the bytes it hashed.
+    /// ciphertext is derived once, recording every chunk's tag. A pass that does not come to
+    /// `recorded`, the address the signed manifest names, is [`StreamError::NotTheRecorded`]; the
+    /// guards kept are those of the bytes it hashed.
     fn seal(
         path: PathBuf,
         file_key: [u8; 32],
         id: StreamId,
         plaintext_size: u64,
-    ) -> io::Result<(Self, AssetEncryption)> {
+        recorded: hash::Hash32,
+    ) -> std::result::Result<Self, StreamError> {
         let identity = FileIdentity::of(&path)?;
         let mut recorder = TagRecorder::new(io::sink());
-        let sealed = encrypt_with(&path, &file_key, id, &mut recorder)?;
+        rederive(&path, &file_key, id, &recorded, &mut recorder)?;
         let tags = recorder.finish()?;
-        let original = Self {
+        Ok(Self {
             path,
             file_key,
             id,
             plaintext_size,
+            recorded,
             identity,
             tags: tags.into(),
-        };
-        Ok((original, sealed))
+        })
     }
 
     /// The guard row this original persists for `asset_id`, recorded at `recorded_at`.
@@ -554,16 +556,21 @@ impl OriginalCiphertext {
     }
 
     /// Stream the whole ciphertext into `writer`, one STREAM chunk at a time, and return its
-    /// content address.
+    /// content address, which is the recorded one: a plaintext that changed is an error, and what
+    /// `writer` holds is then to be discarded.
     pub fn write_to<W: Write>(&self, writer: W) -> io::Result<hash::Hash32> {
-        let rederived = self.encrypt_into(writer)?;
-        if rederived.plaintext_size != self.plaintext_size {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the original changed size since its manifest was signed",
-            ));
-        }
-        Ok(rederived.ciphertext_hash)
+        rederive(&self.path, &self.file_key, self.id, &self.recorded, writer)
+            .map(|derived| derived.ciphertext_hash)
+            .map_err(|error| match error {
+                StreamError::Io(io) => io,
+                StreamError::NotTheRecorded => io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    OriginalChanged {
+                        reason: "it no longer seals to the recorded ciphertext".to_owned(),
+                    },
+                ),
+                other => io::Error::other(other),
+            })
     }
 
     /// The whole ciphertext in memory. For small originals and tests only: it is exactly the
@@ -573,24 +580,18 @@ impl OriginalCiphertext {
         self.write_to(&mut out)?;
         Ok(out)
     }
-
-    fn encrypt_into<W: Write>(&self, writer: W) -> io::Result<AssetEncryption> {
-        encrypt_with(&self.path, &self.file_key, self.id, writer)
-    }
 }
 
-/// STREAM-encrypt the plaintext at `path` into `writer` under `file_key` as `id` says.
-fn encrypt_with<W: Write>(
+/// Derive the ciphertext at `recorded` again from the plaintext at `path`.
+fn rederive<W: Write>(
     path: &std::path::Path,
     file_key: &[u8; 32],
     id: StreamId,
+    recorded: &hash::Hash32,
     writer: W,
-) -> io::Result<AssetEncryption> {
+) -> std::result::Result<AssetEncryption, StreamError> {
     let file = io::BufReader::new(fs::File::open(path)?);
-    encrypt_asset_with_prefix(file_key, id, file, writer).map_err(|error| match error {
-        StreamError::Io(io) => io,
-        other => io::Error::other(other),
-    })
+    rederive_asset(file_key, id, recorded, file, writer)
 }
 
 /// A backup export streams the original into the artifact through [`OriginalCiphertext::write_to`],
@@ -862,27 +863,24 @@ impl Workspace {
         core: &ManifestCore,
     ) -> Result<OriginalCiphertext> {
         let path = self.media_path(asset);
-        let (original, rederived) = OriginalCiphertext::seal(
+        OriginalCiphertext::seal(
             path.clone(),
             self.original_file_key(album, core)?,
             core.stream_id(),
             core.plaintext_size,
+            core.ciphertext_hash,
         )
-        .map_err(|e| LifecycleError::Io(format!("{}: {e}", path.display())))?;
-        if rederived.ciphertext_hash != core.ciphertext_hash
-            || rederived.plaintext_size != core.plaintext_size
-        {
-            tracing::error!(
-                asset_id = %asset.asset_id,
-                expected = %core.ciphertext_hash.to_hex(),
-                actual = %rederived.ciphertext_hash.to_hex(),
-                expected_plaintext_size = core.plaintext_size,
-                actual_plaintext_size = rederived.plaintext_size,
-                "upload bundle: re-derived ciphertext does not match the manifest"
-            );
-            return Err(LifecycleError::CiphertextMismatch(asset.asset_id));
-        }
-        Ok(original)
+        .map_err(|error| match error {
+            StreamError::NotTheRecorded => {
+                tracing::error!(
+                    asset_id = %asset.asset_id,
+                    expected = %core.ciphertext_hash.to_hex(),
+                    "upload bundle: re-derived ciphertext does not match the manifest"
+                );
+                LifecycleError::CiphertextMismatch(asset.asset_id)
+            }
+            other => LifecycleError::Io(format!("{}: {other}", path.display())),
+        })
     }
 
     /// The asset's persisted derivative blobs, read back from
@@ -1024,24 +1022,20 @@ impl Workspace {
                 continue;
             }
             let file_key = self.file_key(album, key_epoch, &asset.asset_id, &core.nonce_prefix);
-            let (_, ciphertext) = encrypt_asset_vec_with_prefix(
-                &file_key,
-                StreamId {
-                    key_epoch,
-                    nonce_prefix: core.nonce_prefix,
-                },
-                &plaintext,
-            );
-
-            let observed = hash::hash_bytes(&ciphertext);
-            if observed != core.ciphertext_hash {
+            let id = StreamId {
+                key_epoch,
+                nonce_prefix: core.nonce_prefix,
+            };
+            let Ok(ciphertext) =
+                rederive_asset_vec(&file_key, id, &core.ciphertext_hash, &plaintext)
+            else {
                 tracing::warn!(
                     asset_id = %asset.asset_id,
                     role = role_name,
                     "upload bundle: derivative bytes do not match their signed manifest; skipping"
                 );
                 continue;
-            }
+            };
             let Some(encoded) = encode_manifest(&manifest, asset, role_name) else {
                 continue;
             };
@@ -1051,7 +1045,7 @@ impl Workspace {
                 format: core.format.clone(),
                 amk_version: core.amk_version.map(|v| v.0),
                 bytes: ciphertext,
-                ciphertext_hash: observed,
+                ciphertext_hash: core.ciphertext_hash,
             });
         }
         set

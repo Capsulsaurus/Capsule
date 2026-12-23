@@ -1,188 +1,208 @@
-//! Re-keying on rewrite — the writers that fold a fresh nonce into the key salt so a
-//! same-epoch rewrite re-rolls **both** the key and the nonce, and refuse to reuse the
-//! nonce of the record they supersede.
+//! The writers that seal under an album key. Each draws the nonce itself, folds it into the key's
+//! salt, and refuses a draw this id has already used, so no `(key, nonce)` pair seals twice.
 //!
-//! A [`replace`] keeps a file's `file_id` and can land in the *same* AMK epoch as the bytes
-//! it supersedes; a `metadata-update` keeps a blob's `blob_id`. Because the fresh
-//! `nonce_prefix` / blob `nonce` is folded into the key salt
-//! ([`Amk::derive_file_key`] / [`Amk::derive_blob_key`]), re-encrypting byte-identical
-//! plaintext under the same id and epoch yields a different key, a different nonce, and
-//! different ciphertext — so AES-GCM nonce reuse is structurally impossible.
+//! A [`replace`] keeps a file's `file_id` and can land in the same epoch as the bytes it
+//! supersedes; a `metadata-update` keeps a blob's id. With the nonce in the salt
+//! ([`Amk::derive_file_key`], [`Amk::derive_blob_key`]) identical plaintext under the same id and
+//! epoch still gets another key and another ciphertext.
 //!
-//! These writers **couple the nonce draw to derivation** (the salt depends on the nonce, so
-//! the two cannot be separated) and add the defense-in-depth check that a freshly drawn
-//! nonce never equals the one being replaced (on top of the CSPRNG draw). A first write
-//! passes `replaces = None`; a rewrite passes the superseded nonce. SSoT: [Encryption §
-//! Re-keying on Rewrite].
+//! [`Spent`] is what the writer remembers. A caller fills it from the id's signed history, which
+//! names every sealing's key commitment. The commitment is a function of key and nonce, so an equal
+//! one is exactly a repeated pair. The same history gives the count that bounds how often one id
+//! is sealed under one album key.
+//!
+//! What was sealed is opened again before it is returned. SSoT: [Encryption § Re-keying on
+//! Rewrite].
 //!
 //! [`replace`]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
 //! [Encryption § Re-keying on Rewrite]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
 
+use std::collections::HashSet;
 use std::io::{Read, Write};
 
 use thiserror::Error;
 use uuid::Uuid;
 
 use super::blob::{NONCE_LEN, blob_nonce, open_blob, seal_blob_with_nonce};
-use super::stream::{
-    AssetEncryption, NONCE_PREFIX_LEN, StreamError, StreamId, encrypt_asset_with_prefix,
-};
+use super::header::{BlobHeader, BlobKind};
+use super::stream::{AssetEncryption, NONCE_PREFIX_LEN, StreamError, StreamId, seal_stream};
+use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Amk, AmkVersion, DocKind};
 use crate::crypto::{CryptoError, rng};
 
-/// Encrypt `plaintext` as a first or re-rolled asset write under `amk` scoped to `file_id`:
-/// at `epoch`: draw a fresh `nonce_prefix`, fold it into the file-key salt, and STREAM-encrypt.
-///
-/// `replaces` is the `nonce_prefix` of the version being superseded (a same-epoch
-/// [`replace`]), if any; the writer refuses to emit that exact prefix again. Returns the
-/// [`AssetEncryption`] metadata, the ciphertext, and the derived file key.
-///
-/// [`replace`]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
-pub fn encrypt_asset_rekey(
-    amk: &Amk,
+/// How often one file id may be sealed under one album key: its original, its derivatives and
+/// every rewrite of them. Two devices that do not see each other's draws then repeat a 7-byte
+/// prefix with a chance of about 2^-33.
+pub const MAX_FILE_SEALS: usize = 4096;
+/// How often one asset's metadata may be sealed under one album key. The nonce has 12 bytes, so the
+/// same chance is about 2^-57.
+pub const MAX_METADATA_SEALS: usize = 1 << 20;
+
+/// A repeated draw is redrawn this often. By chance it does not happen once.
+const MAX_DRAWS: usize = 8;
+
+/// Every sealing one id has had, by the commitment each one's header carries, and the epoch the
+/// next is made in.
+#[derive(Debug, Clone)]
+pub struct Spent {
     epoch: AmkVersion,
-    file_id: &Uuid,
-    plaintext: &[u8],
-    replaces: Option<[u8; NONCE_PREFIX_LEN]>,
-) -> Result<(AssetEncryption, Vec<u8>, [u8; 32]), CryptoError> {
-    encrypt_asset_rekey_with_prefix(
-        amk,
-        epoch,
-        file_id,
-        plaintext,
-        rng::random_array::<NONCE_PREFIX_LEN>(),
-        replaces,
-    )
+    commitments: HashSet<Hash32>,
+    /// Those made under `epoch`'s key.
+    seals: usize,
 }
 
-/// [`encrypt_asset_rekey`] with an explicit `nonce_prefix` — the deterministic, testable
-/// core of the fold and the reuse refusal.
-pub fn encrypt_asset_rekey_with_prefix(
-    amk: &Amk,
-    epoch: AmkVersion,
-    file_id: &Uuid,
-    plaintext: &[u8],
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
-    replaces: Option<[u8; NONCE_PREFIX_LEN]>,
-) -> Result<(AssetEncryption, Vec<u8>, [u8; 32]), CryptoError> {
-    let mut ciphertext = Vec::new();
-    match encrypt_asset_rekey_stream_with_prefix(
-        amk,
-        epoch,
-        file_id,
-        plaintext,
-        &mut ciphertext,
-        nonce_prefix,
-        replaces,
-    ) {
-        Ok((enc, file_key)) => Ok((enc, ciphertext, file_key)),
-        Err(RekeyStreamError::Crypto(error)) => Err(error),
-        // A slice reader and a `Vec` writer cannot fail, and every chunk is under 64 KiB, so
-        // AES-GCM cannot refuse one either.
-        Err(RekeyStreamError::Stream(error)) => {
-            unreachable!("in-memory STREAM encryption is infallible: {error}")
+impl Spent {
+    /// The history of an id nothing was sealed for, about to be sealed under `epoch`'s key.
+    #[must_use]
+    pub fn new(epoch: AmkVersion) -> Self {
+        Self {
+            epoch,
+            commitments: HashSet::new(),
+            seals: 0,
         }
+    }
+
+    /// Record a sealing made in `epoch`. One recorded already, as when a later manifest repeats an
+    /// unchanged file, counts once.
+    pub fn add(&mut self, epoch: AmkVersion, commitment: Hash32) {
+        if self.commitments.insert(commitment) && epoch == self.epoch {
+            self.seals += 1;
+        }
+    }
+
+    /// Draw until the key and header are ones this id has not had. Refuses an id already sealed
+    /// `bound` times.
+    fn draw<const N: usize>(
+        &mut self,
+        bound: usize,
+        mut random: impl FnMut() -> [u8; N],
+        derive: impl Fn(&[u8; N]) -> ([u8; 32], BlobHeader),
+    ) -> Result<([u8; 32], [u8; N]), CryptoError> {
+        if self.seals >= bound {
+            tracing::warn!(
+                epoch = self.epoch.0,
+                seals = self.seals,
+                "seal bound reached"
+            );
+            return Err(CryptoError::SealBound { seals: self.seals });
+        }
+        for attempt in 0..MAX_DRAWS {
+            let nonce = random();
+            let (key, header) = derive(&nonce);
+            if !self.commitments.contains(&header.commitment) {
+                self.add(self.epoch, header.commitment);
+                return Ok((key, nonce));
+            }
+            tracing::warn!(
+                attempt,
+                "drew a nonce this id has already used; drawing again"
+            );
+        }
+        tracing::error!(
+            "{MAX_DRAWS} draws in a row were already used: the random source is broken"
+        );
+        Err(CryptoError::NonceReuse)
+    }
+
+    fn draw_file(
+        &mut self,
+        amk: &Amk,
+        file_id: &Uuid,
+        random: impl FnMut() -> [u8; NONCE_PREFIX_LEN],
+    ) -> Result<([u8; 32], StreamId), CryptoError> {
+        let key_epoch = self.epoch.0;
+        let (file_key, nonce_prefix) = self.draw(MAX_FILE_SEALS, random, |prefix| {
+            let key = amk.derive_file_key(file_id, prefix);
+            (key, BlobHeader::stream(&key, key_epoch, prefix))
+        })?;
+        let id = StreamId {
+            key_epoch,
+            nonce_prefix,
+        };
+        Ok((file_key, id))
     }
 }
 
-/// Why a streaming re-keyed write failed: the reuse refusal, or the reader or writer.
+/// Seal `plaintext` as a file of `file_id` under `amk`, which is of `spent`'s epoch. Returns the
+/// metadata, the ciphertext and the file key, and records the sealing in `spent`.
+pub fn encrypt_asset_rekey(
+    amk: &Amk,
+    file_id: &Uuid,
+    plaintext: &[u8],
+    spent: &mut Spent,
+) -> Result<(AssetEncryption, Vec<u8>, [u8; 32]), CryptoError> {
+    let mut ciphertext = Vec::new();
+    match encrypt_asset_rekey_stream(amk, file_id, plaintext, &mut ciphertext, spent) {
+        Ok(sealed) => Ok((sealed.encryption, ciphertext, sealed.file_key)),
+        Err(RekeyStreamError::Crypto(error)) => Err(error),
+        // A slice reader and a `Vec` writer cannot fail, so what is left is the check.
+        Err(RekeyStreamError::Stream(_)) => Err(CryptoError::SealedBad),
+    }
+}
+
+/// Why a streaming write failed: a refusal, or the reader, the writer or the check.
 #[derive(Debug, Error)]
 pub enum RekeyStreamError {
-    /// The re-keying refusal ([`CryptoError::NonceReuse`]), raised before any byte is read.
+    /// Refused ([`CryptoError::NonceReuse`], [`CryptoError::SealBound`]) before any byte is read.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
-    /// The plaintext reader or the ciphertext writer failed part-way.
+    /// The plaintext reader or the ciphertext writer failed part-way, or a sealed chunk did not
+    /// open.
     #[error(transparent)]
     Stream(#[from] StreamError),
 }
 
-/// [`encrypt_asset_rekey`] from a reader to a writer, one STREAM chunk at a time: the same
-/// prefix draw, key fold and reuse refusal, without the plaintext or the ciphertext ever
-/// being whole in memory. Returns the [`AssetEncryption`] metadata (whose `ciphertext_hash` is
-/// computed as the chunks pass) and the derived file key.
+/// A file sealed under a freshly drawn prefix.
+#[derive(Debug)]
+pub struct Rekeyed {
+    /// What the manifest signs.
+    pub encryption: AssetEncryption,
+    /// The file key.
+    pub file_key: [u8; 32],
+    /// SHA-256 of the plaintext the sealed bytes opened to. A caller that hashes its source
+    /// compares the two before it signs.
+    pub opened: Hash32,
+}
+
+/// [`encrypt_asset_rekey`] from a reader to a writer, one STREAM chunk at a time, so neither side is
+/// ever whole in memory.
 ///
 /// This is how an original of any size is imported: the writer may be [`std::io::sink`],
 /// since the ciphertext is re-derivable from the plaintext and the recorded prefix.
 pub fn encrypt_asset_rekey_stream<R: Read, W: Write>(
     amk: &Amk,
-    epoch: AmkVersion,
     file_id: &Uuid,
     reader: R,
     writer: W,
-    replaces: Option<[u8; NONCE_PREFIX_LEN]>,
-) -> Result<(AssetEncryption, [u8; 32]), RekeyStreamError> {
-    encrypt_asset_rekey_stream_with_prefix(
-        amk,
-        epoch,
-        file_id,
-        reader,
-        writer,
-        rng::random_array::<NONCE_PREFIX_LEN>(),
-        replaces,
-    )
+    spent: &mut Spent,
+) -> Result<Rekeyed, RekeyStreamError> {
+    let random = rng::random_array::<NONCE_PREFIX_LEN>;
+    let (file_key, id) = spent.draw_file(amk, file_id, random)?;
+    let (encryption, opened) = seal_stream(&file_key, id, reader, writer)?;
+    Ok(Rekeyed {
+        encryption,
+        file_key,
+        opened,
+    })
 }
 
-/// [`encrypt_asset_rekey_stream`] with an explicit `nonce_prefix` — the one implementation of
-/// the fold and the reuse refusal, which [`encrypt_asset_rekey_with_prefix`] drives over a
-/// slice, so the two cannot produce different bytes.
-pub fn encrypt_asset_rekey_stream_with_prefix<R: Read, W: Write>(
-    amk: &Amk,
-    epoch: AmkVersion,
-    file_id: &Uuid,
-    reader: R,
-    writer: W,
-    nonce_prefix: [u8; NONCE_PREFIX_LEN],
-    replaces: Option<[u8; NONCE_PREFIX_LEN]>,
-) -> Result<(AssetEncryption, [u8; 32]), RekeyStreamError> {
-    if replaces == Some(nonce_prefix) {
-        return Err(CryptoError::NonceReuse.into());
-    }
-    let file_key = amk.derive_file_key(file_id, &nonce_prefix);
-    let id = StreamId {
-        key_epoch: epoch.0,
-        nonce_prefix,
-    };
-    let enc = encrypt_asset_with_prefix(&file_key, id, reader, writer)?;
-    Ok((enc, file_key))
-}
-
-/// Seal `plaintext` (canonical CBOR sidecar) into a metadata blob under `amk` scoped to
-/// `blob_id`: draw a fresh blob `nonce`, fold it into the blob-key salt, and AEAD-seal.
-///
-/// `replaces` is the prior blob's `nonce` on a `metadata-update`, refused if drawn again.
-/// Returns the wire bytes and the derived blob key (for the immediate binding self-check).
+/// Seal `plaintext` (a canonical CBOR sidecar) into the metadata blob of `blob_id` under `amk`,
+/// which is of `spent`'s epoch. Returns the wire bytes and the blob key, and records the sealing in
+/// `spent`.
 pub fn seal_metadata_blob(
     amk: &Amk,
-    epoch: AmkVersion,
     blob_id: &Uuid,
     plaintext: &[u8],
-    replaces: Option<[u8; NONCE_LEN]>,
+    spent: &mut Spent,
 ) -> Result<(Vec<u8>, [u8; 32]), CryptoError> {
-    seal_metadata_blob_with_nonce(
-        amk,
-        epoch,
-        blob_id,
-        plaintext,
-        rng::random_array::<NONCE_LEN>(),
-        replaces,
-    )
-}
-
-/// [`seal_metadata_blob`] with an explicit `nonce` — the deterministic, testable core.
-pub fn seal_metadata_blob_with_nonce(
-    amk: &Amk,
-    epoch: AmkVersion,
-    blob_id: &Uuid,
-    plaintext: &[u8],
-    nonce: [u8; NONCE_LEN],
-    replaces: Option<[u8; NONCE_LEN]>,
-) -> Result<(Vec<u8>, [u8; 32]), CryptoError> {
-    if replaces == Some(nonce) {
-        return Err(CryptoError::NonceReuse);
-    }
-    let blob_key = amk.derive_blob_key(blob_id, &nonce);
-    let wire = seal_blob_with_nonce(&blob_key, epoch.0, nonce, plaintext);
-    Ok((wire, blob_key))
+    let epoch = spent.epoch;
+    let random = rng::random_array::<NONCE_LEN>;
+    let (key, nonce) = spent.draw(MAX_METADATA_SEALS, random, |nonce| {
+        let key = amk.derive_blob_key(blob_id, nonce);
+        let header = BlobHeader::new(BlobKind::SingleShot, &key, epoch.0, *nonce);
+        (key, header)
+    })?;
+    Ok((seal_blob_with_nonce(&key, epoch.0, nonce, plaintext)?, key))
 }
 
 /// Seal a signed document's `plaintext` under `amk`, in the metadata-blob wire format with a
@@ -193,7 +213,7 @@ pub fn seal_document(
     kind: DocKind,
     doc_id: &Uuid,
     plaintext: &[u8],
-) -> Vec<u8> {
+) -> Result<Vec<u8>, CryptoError> {
     let nonce = rng::random_array::<NONCE_LEN>();
     let key = amk.derive_doc_key(kind, doc_id, &nonce);
     seal_blob_with_nonce(&key, epoch.0, nonce, plaintext)

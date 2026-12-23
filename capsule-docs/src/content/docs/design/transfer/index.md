@@ -73,7 +73,7 @@ I5. An index row never points at a missing blob: the blob is committed by atomic
 
 I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
 
-I7 (planned #1358, #1369). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. Two of the conditions are not checked yet.
+I7 (planned #1369). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. The deep verdict is not checked yet.
 
 I8 (planned #1632). Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
 
@@ -218,4 +218,4 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 
 ## Gaps
 
-Release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Release conditions [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

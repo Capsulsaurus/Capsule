@@ -87,10 +87,27 @@ pub enum CryptoError {
         p_cost: u32,
     },
 
-    /// A re-keying writer drew a fresh nonce equal to the one it supersedes — refused as
-    /// defense in depth on top of the CSPRNG draw (SSoT: [Encryption § Re-keying on Rewrite]).
+    /// A writer kept drawing keys and nonces its id has already used. By chance that does not
+    /// happen, so the random source is broken (SSoT: [Encryption § Re-keying on Rewrite]).
     ///
     /// [Encryption § Re-keying on Rewrite]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
-    #[error("refusing to reuse the nonce of the record being replaced")]
+    #[error("refusing to reuse a key and nonce: the random source keeps repeating itself")]
     NonceReuse,
+
+    /// One id was sealed under one album key as often as the design allows ([Primitives § Bulk
+    /// AEAD]). A new album epoch, or a new id, starts the count again.
+    ///
+    /// [Primitives § Bulk AEAD]: https://docs/design/cryptography/primitives/#bulk-aead
+    #[error(
+        "this item was sealed {seals} times under one album key, which is the most allowed; \
+         rotate the album's key, or import the file again"
+    )]
+    SealBound {
+        /// How often it was sealed.
+        seals: usize,
+    },
+
+    /// What was just sealed does not open to what was given. Nothing of it was kept.
+    #[error("the sealed bytes do not open to their plaintext")]
+    SealedBad,
 }

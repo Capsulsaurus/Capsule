@@ -55,7 +55,7 @@ Frequently used tasks:
 - `test-rust`: nextest over the workspace, then `capsule-sdk --features ffi`.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.
 - `test-rust-containers`: see [](#the-container-tiers).
-- `test-web`: builds the WASM glue and KAT fixtures first.
+- `test-web`: builds the WASM glue, the KAT fixtures and `build-wasm-kat` first: a second module that takes a fixed nonce, which the shipped one cannot.
 - `i18n` and `openapi-kynos`.
 - `dev-docs` (alias `start-docs`), `preview-docs`, `build-docs` and `test-docs`: the
   `capsule-docs` scripts, run from the root. `astro-docs -- <args>...` runs the Astro CLI.

@@ -62,7 +62,7 @@ fn a_file_is_in_the_state_of_the_first_test_it_fails() {
 
 #[test]
 fn a_record_is_classified_alike_and_a_window_is_never_the_authors_fault() {
-    let blob = seal_blob(&KEY, 1, b"a sidecar");
+    let blob = seal_blob(&KEY, 1, b"a sidecar").unwrap();
     let refused = |key: &[u8; 32], bytes: &[u8], address| {
         Unreadable::of_blob(&open_blob(key, bytes).unwrap_err(), address)
     };

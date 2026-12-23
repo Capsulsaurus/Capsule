@@ -165,7 +165,7 @@ fn envelope_rejects_each_invariant() {
 fn invariant_25_metadata_blob_hash_matches_key_free() {
     use crate::crypto::encryption::seal_blob;
 
-    let blob = seal_blob(&[0x33; 32], NO_EPOCH, b"the canonical sidecar bytes");
+    let blob = seal_blob(&[0x33; 32], NO_EPOCH, b"the canonical sidecar bytes").unwrap();
     let committed = crate::crypto::encryption::blob_ciphertext_hash(&blob);
 
     // A create manifest committing to the blob's content address accepts, no key needed.

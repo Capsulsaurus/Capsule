@@ -330,8 +330,8 @@ pub(crate) fn seal(
     kind: DocKind,
     id: &Uuid,
     plaintext: &[u8],
-) -> Vec<u8> {
-    seal_document(amk, epoch, kind, id, plaintext)
+) -> Result<Vec<u8>, DocError> {
+    Ok(seal_document(amk, epoch, kind, id, plaintext)?)
 }
 
 /// Open a document sealed by [`seal`].

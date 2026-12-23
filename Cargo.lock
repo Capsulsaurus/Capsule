@@ -714,6 +714,7 @@ dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
  "blahaj",
+ "capsule-core",
  "chromahash",
  "ciborium",
  "ed25519-dalek",

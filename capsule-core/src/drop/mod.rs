@@ -19,8 +19,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::crypto::encryption::{
-    NONCE_PREFIX_LEN, StreamId, encrypt_asset_vec_with_prefix, open_key_envelope,
-    seal_key_envelope_with_nonce,
+    NONCE_PREFIX_LEN, StreamId, open_key_envelope, seal_key_envelope_with_nonce, seal_stream,
 };
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{
@@ -313,38 +312,49 @@ pub fn seal_drop(
     drop_pubkey: &[u8],
     content_type: &str,
 ) -> Result<SealedDrop, DropError> {
-    // The production path draws every value the seal randomizes — the asset key `K`, the STREAM
-    // nonce prefix, the KEM encapsulation seed, and the key-wrap nonce — from the OS CSPRNG, then
-    // delegates to the deterministic core so the two share one implementation.
-    let k = rng::random_array::<32>();
-    let nonce_prefix = rng::random_array::<NONCE_PREFIX_LEN>();
-    let eseed = rng::random_array::<ESEED_LEN>();
-    let blob_nonce = rng::random_array::<12>();
-    seal_drop_derand(
+    // Every value the seal randomizes comes from the OS CSPRNG here, and nowhere else in a shipping
+    // build can a caller supply one.
+    seal_drop_with(
         plaintext,
         drop_pubkey,
         content_type,
-        &k,
-        &nonce_prefix,
-        &eseed,
-        &blob_nonce,
+        &rng::random_array::<32>(),
+        &rng::random_array::<NONCE_PREFIX_LEN>(),
+        &rng::random_array::<ESEED_LEN>(),
+        &rng::random_array::<12>(),
     )
 }
 
-/// The deterministic core of [`seal_drop`]: every randomized value is supplied explicitly.
-///
-/// **Exposed for known-answer testing only** — the public path is [`seal_drop`], which draws all
-/// four values from the CSPRNG. Feeding fixed `k`, `nonce_prefix`, `eseed`, and `blob_nonce`
-/// makes the sealed bytes reproducible so the browser (WASM) seal can be proven byte-identical to
-/// this Rust implementation across the language boundary (the cross-language KAT), and so the
-/// fixture that a Rust adopter consumes is a pure function of its inputs. **Never** reuse a
-/// `(k, nonce_prefix)` pair for two distinct plaintexts (STREAM nonce reuse) outside a KAT.
+/// [`seal_drop`] with every randomized value supplied, so the browser's seal can be compared byte
+/// for byte with this one, and a fixture is a function of its inputs. Reusing a
+/// `(k, nonce_prefix)` pair breaks both files, so no shipping build has this.
 ///
 /// - `k` — the 32-byte asset key.
 /// - `nonce_prefix` — the 7-byte STREAM nonce prefix.
 /// - `eseed` — the 64-byte X-Wing encapsulation seed (`m ‖ x25519-ephemeral`).
 /// - `blob_nonce` — the 12-byte AEAD nonce wrapping `K` under the KEM shared secret.
+#[cfg(any(test, feature = "test-support"))]
 pub fn seal_drop_derand(
+    plaintext: &[u8],
+    drop_pubkey: &[u8],
+    content_type: &str,
+    k: &[u8; 32],
+    nonce_prefix: &[u8; NONCE_PREFIX_LEN],
+    eseed: &[u8; ESEED_LEN],
+    blob_nonce: &[u8; 12],
+) -> Result<SealedDrop, DropError> {
+    seal_drop_with(
+        plaintext,
+        drop_pubkey,
+        content_type,
+        k,
+        nonce_prefix,
+        eseed,
+        blob_nonce,
+    )
+}
+
+fn seal_drop_with(
     plaintext: &[u8],
     drop_pubkey: &[u8],
     content_type: &str,
@@ -355,7 +365,9 @@ pub fn seal_drop_derand(
 ) -> Result<SealedDrop, DropError> {
     // 1. STREAM-encrypt the asset under K with the given nonce prefix, hashing the blob.
     let id = StreamId::without_epoch(*nonce_prefix);
-    let (enc, ciphertext) = encrypt_asset_vec_with_prefix(k, id, plaintext);
+    let mut ciphertext = Vec::new();
+    let (enc, _) = seal_stream(k, id, plaintext, &mut ciphertext)
+        .map_err(|_| DropError::Crypto("the sealed file does not open"))?;
 
     // 2. Encapsulate K to the Drop Key public half (KEM-DEM): X-Wing ciphertext ‖ seal(ss, K).
     let (kem_ct, ss) = encapsulate_to_public_derand(drop_pubkey, eseed)

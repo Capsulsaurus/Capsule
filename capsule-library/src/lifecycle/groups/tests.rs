@@ -215,7 +215,8 @@ fn a_group_operation_must_be_signed_by_the_albums_writer() {
             DocKind::GroupAssertion,
             &album,
             &plaintext,
-        );
+        )
+        .unwrap();
         assert_eq!(
             ws.open_album_group_op(&album, &wire, &author).is_ok(),
             accepted

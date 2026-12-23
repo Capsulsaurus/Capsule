@@ -532,3 +532,46 @@ fn a_member_cannot_substitute_a_chunk_under_the_signed_root() {
     decryptor.update(&blob).unwrap();
     assert_eq!(decryptor.finish().unwrap(), plaintext);
 }
+
+/// W1: a chunk that does not open to its plaintext stops the write before it is written, whichever
+/// chunk it is and whether the tag, the text or the length is wrong.
+#[test]
+fn a_chunk_that_does_not_open_stops_the_write() {
+    let plaintext = vec![0x5A; 2 * PLAINTEXT_CHUNK + 3];
+    let id = StreamId::without_epoch([4; NONCE_PREFIX_LEN]);
+    let faults: [fn(&mut Vec<u8>); 3] = [
+        |sealed| sealed[0] ^= 1,
+        |sealed| *sealed.last_mut().unwrap() ^= 1,
+        |sealed| sealed.truncate(sealed.len() - 1),
+    ];
+    for bad in 0..3 {
+        for fault in faults {
+            let mut out = Vec::new();
+            let failed = seal_with_fault(&KEY, id, &plaintext[..], &mut out, |index, sealed| {
+                if index == bad {
+                    fault(sealed);
+                }
+            });
+            assert!(matches!(failed, Err(StreamError::SealedBad(at)) if at == bad));
+            assert_eq!(out.len(), HEADER_LEN + bad as usize * CIPHERTEXT_CHUNK);
+        }
+    }
+    let (sealed, opened) = seal_stream(&KEY, id, &plaintext[..], io::sink()).unwrap();
+    assert_eq!(opened, crate::crypto::hash::hash_bytes(&plaintext));
+    assert_eq!(sealed.plaintext_size, plaintext.len() as u64);
+}
+
+/// A re-derivation yields the recorded bytes or an error: it cannot seal anything new.
+#[test]
+fn a_rederivation_that_is_not_the_recorded_file_is_refused() {
+    let (meta, file) = encrypt_asset_vec_full(&KEY, 1, b"the photo");
+    let recorded = meta.ciphertext_hash;
+    assert_eq!(
+        rederive_asset_vec(&KEY, meta.id(), &recorded, b"the photo").unwrap(),
+        file
+    );
+    assert!(matches!(
+        rederive_asset_vec(&KEY, meta.id(), &recorded, b"the phot0"),
+        Err(StreamError::NotTheRecorded)
+    ));
+}

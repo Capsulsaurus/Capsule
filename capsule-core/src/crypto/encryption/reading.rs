@@ -90,9 +90,10 @@ impl Unreadable {
     #[must_use]
     pub fn of_stream(error: &StreamError, address: AddressCheck) -> Option<Self> {
         match error {
-            StreamError::Io(_) => None,
+            StreamError::Io(_) | StreamError::NotTheRecorded => None,
             StreamError::Header(error) => Some(Self::of_header(*error, address)),
             StreamError::Auth(_) => Some(Self::of_tag(address)),
+            StreamError::SealedBad(_) => Some(Self::SealedBad),
             StreamError::Chunk(_) => Some(Self::Corrupt),
         }
     }

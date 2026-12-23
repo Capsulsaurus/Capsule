@@ -153,14 +153,20 @@ AES-256-GCM is accelerated on every target. A file is sealed in chunks with the 
 
 GCM has two well-known weaknesses, and each has its answer here:
 
-| Weakness                                                                              | What an attacker gains                                         | Answer                                                                                                                                      | State               |
-| ------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| **A repeated nonce breaks the key.** Two seals under one key and nonce                | The difference of the two plaintexts, and the power to forge   | A new key for every seal, so a nonce would have to repeat together with its key ([](/design/cryptography/encryption/#asset-key-derivation)) | Built (:rule[A1])   |
-| **It does not commit to its key.** One ciphertext can be built to open under two keys | Two recipients see different photos behind one content address | A commitment to the key in the blob's header ([](/design/cryptography/encryption/#key-commitment))                                          | Planned (:rule[A4]) |
+| Weakness                                                                              | What an attacker gains                                         | Answer                                                                                                                                      | State             |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| **A repeated nonce breaks the key.** Two seals under one key and nonce                | The difference of the two plaintexts, and the power to forge   | A new key for every seal, so a nonce would have to repeat together with its key ([](/design/cryptography/encryption/#asset-key-derivation)) | Built (:rule[A1]) |
+| **It does not commit to its key.** One ciphertext can be built to open under two keys | Two recipients see different photos behind one content address | A commitment to the key in the blob's header ([](/design/cryptography/encryption/#key-commitment))                                          | Built (:rule[A4]) |
 
 **In code:** :source[encrypt_asset]{file="capsule-core/src/crypto/encryption/stream.rs"} and :source[decrypt_chunk]{file="capsule-core/src/crypto/encryption/stream.rs"} for files, :source[seal_blob]{file="capsule-core/src/crypto/encryption/blob.rs"} for metadata, :source[seal_file_key]{file="capsule-core/src/crypto/encryption/keywrap.rs"} for wraps. **Main callers:** the re-keying :source[encrypt_asset_rekey_stream]{file="capsule-core/src/crypto/encryption/rekey.rs"}, which import uses, and :source[open_remote_original_from]{file="capsule-library/src/lifecycle/sync_apply.rs"} when a photo is fetched.
 
-**Limits.** A STREAM file key seals one file, at most 2^32 chunks. What bounds the number of seals is the fresh value folded into each key. Two encryptions of one file id under one album key collide completely, key and nonce, if they draw the same 7-byte prefix. After _n_ such draws the chance is about n²/2^57: 2^-37 for 1,000 rewrites of one asset in one epoch. A metadata blob or a master-key seal draws 12 bytes, so its chance is about n²/2^97.
+**Limits.** A STREAM file key seals one file, at most 2^32 chunks. What bounds the number of seals is the fresh value folded into each key. Two encryptions of one file id under one album key collide completely, key and nonce, if they draw the same 7-byte prefix. After _n_ such draws the chance is about n²/2^57. A metadata blob or a master-key seal draws 12 bytes, so its chance is about n²/2^97. A writer that sees the whole history avoids a repeat outright, so the chance is what remains between devices that do not see each other's draws. That is why the count is bounded:
+
+::source{file="capsule-core/src/crypto/encryption/rekey.rs" symbol="MAX_FILE_SEALS"}
+
+::source{file="capsule-core/src/crypto/encryption/rekey.rs" symbol="MAX_METADATA_SEALS"}
+
+At the bound the chance is about 2^-33 for a file id and 2^-57 for metadata.
 
 **Why not another AEAD.** Each alternative was compared on the two weaknesses above, since they are the only reasons to leave GCM.
 
@@ -178,9 +184,9 @@ None removes the need for the commitment, so GCM stays. The suite identifier let
 
 A1. AES-256-GCM seals user data only with a key derived for that one seal, or with a random key that seals one plaintext.
 
-A2 (planned #1510). The number of seals one key and scope may make is stated, and a writer that reaches it moves to a new epoch or a new id.
+A2. One id is sealed under one album key only as often as the bounds above allow. An original, its derivatives and all their rewrites count together; metadata counts apart. A writer counts from the id's signed history and stores no counter. At the bound it refuses the write and says what to do: move to a new epoch, or to a new id. Album and stack documents have 12-byte nonces and no history, and are not counted.
 
-A3 (planned #1509). Only tests can choose a nonce. The entry points that take one are public today.
+A3. Only tests can choose a nonce. The entry points that take one are built only with the `test-support` feature, which no shipping crate may ask for. Deriving a ciphertext again takes the recorded nonce and is bound to the recorded address (:rule[design/cryptography/encryption#W7]).
 
 A4. Every blob carries an HKDF commitment to its key, and AES runs under a subkey of the content key ([](/design/cryptography/encryption/#key-commitment)).
 
@@ -311,6 +317,7 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 
 ## Validation
 
+- Seal bounds: `encryption/rekey/tests.rs::an_id_is_sealed_only_so_often_under_one_key`. Chosen nonces: `xtask/src/architecture/tests.rs` for the manifests, and `capsule-web/src/lib/drop-seal.test.ts` for the browser module.
 - Hash: `capsule-core/src/crypto/hash/tests.rs::kat_abc`, `kat_empty` and `kat_million_a`.
 - HKDF wiring: `kdf/tests.rs::golden_vector_pins_the_wiring`.
 - Labels: `label/tests.rs::no_label_equals_or_begins_another`, `no_label_uses_a_reserved_prefix` and `the_text_of_every_label_is_pinned`. `xtask/tests/domain_strings.rs::every_domain_string_is_a_registered_one` finds one written anywhere else, in Rust, Swift or Kotlin.
@@ -327,4 +334,3 @@ Not tested: the compiled-in ML-DSA against published vectors.
 
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
-- [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.

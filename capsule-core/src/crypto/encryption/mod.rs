@@ -27,7 +27,7 @@ mod stream;
 // Every public item of the modules, because this barrel is their only public path (#480).
 pub use blob::{
     MIN_BLOB_LEN, NONCE_LEN, blob_ciphertext_hash, blob_commitment, blob_nonce, open_blob,
-    seal_blob, seal_blob_with_nonce,
+    seal_blob,
 };
 pub use chunks::{ChunkHasher, ChunkHashes, ChunkRoot, chunk_hash};
 pub(crate) use envelope::seal_key_envelope_with_nonce;
@@ -42,13 +42,16 @@ pub use keywrap::{
 };
 pub use reading::{AddressCheck, Unreadable};
 pub use rekey::{
-    RekeyStreamError, encrypt_asset_rekey, encrypt_asset_rekey_stream,
-    encrypt_asset_rekey_stream_with_prefix, encrypt_asset_rekey_with_prefix, open_document,
-    seal_document, seal_metadata_blob, seal_metadata_blob_with_nonce,
+    MAX_FILE_SEALS, MAX_METADATA_SEALS, RekeyStreamError, Rekeyed, Spent, encrypt_asset_rekey,
+    encrypt_asset_rekey_stream, open_document, seal_document, seal_metadata_blob,
 };
+// Only a test may choose a nonce.
+pub(crate) use stream::seal_stream;
 pub use stream::{
     AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, NONCE_PREFIX_LEN, PLAINTEXT_CHUNK,
     PlaintextReader, StreamDecryptor, StreamError, StreamId, TAG_LEN, chunk_count, ciphertext_len,
     decrypt_asset, decrypt_asset_vec, decrypt_chunk, encrypt_asset, encrypt_asset_vec_full,
-    encrypt_asset_vec_with_prefix, encrypt_asset_with_prefix,
+    rederive_asset, rederive_asset_vec,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use stream::{encrypt_asset_vec_with_prefix, encrypt_asset_with_prefix};

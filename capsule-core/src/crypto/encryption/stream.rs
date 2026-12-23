@@ -113,6 +113,13 @@ pub enum StreamError {
     /// A chunk is not the one the manifest's signed root names, and it was not decrypted.
     #[error("chunk {0} is not the one the manifest signs")]
     Chunk(u32),
+    /// A chunk just sealed did not open to its plaintext. The write stopped, and the source is
+    /// untouched.
+    #[error("sealed chunk {0} does not open to its plaintext")]
+    SealedBad(u32),
+    /// The plaintext does not seal to the recorded ciphertext any more: it changed.
+    #[error("the plaintext no longer seals to the recorded ciphertext")]
+    NotTheRecorded,
 }
 
 /// The number of STREAM chunks a `plaintext_size`-byte plaintext encrypts to. An empty
@@ -197,17 +204,110 @@ pub fn encrypt_asset<R: Read, W: Write>(
         key_epoch,
         nonce_prefix: rng::random_array::<NONCE_PREFIX_LEN>(),
     };
-    encrypt_asset_with_prefix(file_key, id, reader, writer)
+    seal_stream(file_key, id, reader, writer).map(|(sealed, _)| sealed)
 }
 
-/// As [`encrypt_asset`] but as the sealing `id` names, so a client can **regenerate the
-/// exact ciphertext** from the plaintext + file key + the values recorded in the manifest
-/// (the client stores plaintext locally; ciphertext is derived for upload/backup).
+/// Seal `reader` into `writer` as `id` names, opening every chunk again before it is written.
+/// Returns, beside the metadata, the SHA-256 of the plaintext the sealed bytes opened to.
+///
+/// The one implementation every new sealing goes through. `id` holds the nonce prefix, so nothing
+/// outside this module's writers may choose one: they draw it.
+pub(crate) fn seal_stream<R: Read, W: Write>(
+    file_key: &[u8; 32],
+    id: StreamId,
+    reader: R,
+    writer: W,
+) -> Result<(AssetEncryption, Hash32), StreamError> {
+    seal_with_fault(file_key, id, reader, writer, |_, _| {})
+}
+
+/// [`seal_stream`], with `fault` let at each sealed chunk before it is checked. A test damages one
+/// there, as a bad encryptor or a flipped bit would.
+fn seal_with_fault<R: Read, W: Write>(
+    file_key: &[u8; 32],
+    id: StreamId,
+    reader: R,
+    writer: W,
+    mut fault: impl FnMut(u32, &mut Vec<u8>),
+) -> Result<(AssetEncryption, Hash32), StreamError> {
+    let mut opened = Sha256Hasher::new();
+    let sealed = encrypt_stream(file_key, id, reader, writer, |cipher, chunk| {
+        fault(chunk.index, chunk.sealed);
+        let nonce = chunk_nonce(&id.nonce_prefix, chunk.index, chunk.is_last);
+        let back = cipher.open(&nonce, chunk.sealed);
+        if back.as_deref() != Some(chunk.plaintext) {
+            tracing::error!(
+                index = chunk.index,
+                "a chunk just sealed does not open to its plaintext; the write stops"
+            );
+            return Err(StreamError::SealedBad(chunk.index));
+        }
+        opened.update(chunk.plaintext);
+        Ok(())
+    })?;
+    Ok((sealed, opened.finalize()))
+}
+
+/// Derive again a ciphertext that was sealed before, from its plaintext and the values its manifest
+/// recorded. A client keeps the plaintext only, so this is how it uploads, verifies and exports.
+///
+/// `recorded` is the content address that sealing produced. Anything else means the plaintext
+/// changed, and its bytes under that key and nonce must never leave the device: they are
+/// [`StreamError::NotTheRecorded`], and whatever `writer` was given is to be discarded.
+pub fn rederive_asset<R: Read, W: Write>(
+    file_key: &[u8; 32],
+    id: StreamId,
+    recorded: &Hash32,
+    reader: R,
+    writer: W,
+) -> Result<AssetEncryption, StreamError> {
+    let derived = encrypt_stream(file_key, id, reader, writer, |_, _| Ok(()))?;
+    if derived.ciphertext_hash == *recorded {
+        Ok(derived)
+    } else {
+        Err(StreamError::NotTheRecorded)
+    }
+}
+
+/// [`rederive_asset`] of a plaintext in memory.
+pub fn rederive_asset_vec(
+    file_key: &[u8; 32],
+    id: StreamId,
+    recorded: &Hash32,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, StreamError> {
+    let mut out = Vec::new();
+    rederive_asset(file_key, id, recorded, plaintext, &mut out)?;
+    Ok(out)
+}
+
+/// Seal `reader` under a nonce prefix the caller chooses. Reusing one under the same key breaks
+/// both files, so no shipping build has this.
+#[cfg(any(test, feature = "test-support"))]
 pub fn encrypt_asset_with_prefix<R: Read, W: Write>(
+    file_key: &[u8; 32],
+    id: StreamId,
+    reader: R,
+    writer: W,
+) -> Result<AssetEncryption, StreamError> {
+    seal_stream(file_key, id, reader, writer).map(|(sealed, _)| sealed)
+}
+
+/// One chunk as [`encrypt_stream`] shows it before writing it.
+struct SealedChunk<'a> {
+    index: u32,
+    is_last: bool,
+    plaintext: &'a [u8],
+    sealed: &'a mut Vec<u8>,
+}
+
+/// The STREAM encryptor. `check` sees each chunk before `writer` does.
+fn encrypt_stream<R: Read, W: Write>(
     file_key: &[u8; 32],
     id: StreamId,
     mut reader: R,
     mut writer: W,
+    mut check: impl FnMut(&BlobCipher, SealedChunk<'_>) -> Result<(), StreamError>,
 ) -> Result<AssetEncryption, StreamError> {
     let (header, cipher) = blob_cipher(file_key, &id);
     let mut enc = EncryptorBE32::<Aes256Gcm>::from_aead(
@@ -219,10 +319,19 @@ pub fn encrypt_asset_with_prefix<R: Read, W: Write>(
     let mut root = ChunkRoot::default();
     hasher.update(&cipher.header);
     writer.write_all(&cipher.header)?;
-    let mut emit = |chunk: &[u8]| {
-        hasher.update(chunk);
-        root.push(chunk_hash(chunk));
-        writer.write_all(chunk)
+    let mut emit = |index, is_last, plaintext: &[u8], mut sealed: Vec<u8>| {
+        check(
+            &cipher,
+            SealedChunk {
+                index,
+                is_last,
+                plaintext,
+                sealed: &mut sealed,
+            },
+        )?;
+        hasher.update(&sealed);
+        root.push(chunk_hash(&sealed));
+        writer.write_all(&sealed).map_err(StreamError::from)
     };
     let mut plaintext_size: u64 = 0;
     let mut index: u32 = 0;
@@ -239,10 +348,12 @@ pub fn encrypt_asset_with_prefix<R: Read, W: Write>(
         };
         let refused = |_| StreamError::Auth(index);
         if next.is_empty() {
-            emit(&enc.encrypt_last(payload).map_err(refused)?)?;
+            let sealed = enc.encrypt_last(payload).map_err(refused)?;
+            emit(index, true, &cur, sealed)?;
             break;
         }
-        emit(&enc.encrypt_next(payload).map_err(refused)?)?;
+        let sealed = enc.encrypt_next(payload).map_err(refused)?;
+        emit(index, false, &cur, sealed)?;
         cur = next;
         index += 1;
     }
@@ -652,7 +763,8 @@ pub fn encrypt_asset_vec_full(
     (meta, out)
 }
 
-/// Convenience: encrypt a whole slice in memory as the sealing `id` names (deterministic).
+/// [`encrypt_asset_with_prefix`] of a plaintext in memory.
+#[cfg(any(test, feature = "test-support"))]
 pub fn encrypt_asset_vec_with_prefix(
     file_key: &[u8; 32],
     id: StreamId,

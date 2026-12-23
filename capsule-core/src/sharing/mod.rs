@@ -653,7 +653,8 @@ pub fn publish_share(
         &metadata_key(fragment_secret, opaque_id),
         NO_EPOCH,
         &plaintext,
-    );
+    )
+    .map_err(|_| SharingError::Crypto("the sealed share record does not open"))?;
     let metadata_hash = crate::crypto::hash::hash_bytes(&metadata_blob);
 
     let mut serves = vec![metadata_hash];

@@ -48,7 +48,7 @@ fn address(bytes: &[u8]) -> ContentAddress {
 #[test]
 fn the_blobs_a_manifest_describes_pass_and_any_other_header_is_refused() {
     let (enc, original) = encrypt_asset_vec_full(&[1; 32], EPOCH, b"a photo");
-    let metadata = seal_blob(&[2; 32], EPOCH, b"a sidecar");
+    let metadata = seal_blob(&[2; 32], EPOCH, b"a sidecar").unwrap();
     let core = core(&enc, &metadata);
     assert_eq!(check(&core, &address(&original), &original), Ok(()));
     assert_eq!(check(&core, &address(&metadata), &metadata), Ok(()));

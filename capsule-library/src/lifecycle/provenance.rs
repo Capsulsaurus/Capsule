@@ -4,8 +4,7 @@
 use std::fs;
 
 use capsule_core::crypto::encryption::{
-    blob_ciphertext_hash, blob_commitment, blob_nonce, encrypt_asset_vec_with_prefix,
-    seal_metadata_blob,
+    blob_ciphertext_hash, blob_commitment, rederive_asset_vec, seal_metadata_blob,
 };
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{Amk, AmkVersion};
@@ -95,9 +94,13 @@ impl Workspace {
         // rejects it like any other content the signed manifest does not commit to. A missing
         // epoch key is local state, not tamper, and stays an error.
         let ciphertext = match self.original_file_key(album, &head.core) {
-            Ok(file_key) => {
-                Some(encrypt_asset_vec_with_prefix(&file_key, head.core.stream_id(), &plaintext).1)
-            }
+            Ok(file_key) => rederive_asset_vec(
+                &file_key,
+                head.core.stream_id(),
+                &head.core.ciphertext_hash,
+                &plaintext,
+            )
+            .ok(),
             Err(LifecycleError::Crypto(e)) => {
                 tracing::warn!(
                     asset_id = %asset_id,
@@ -190,7 +193,7 @@ impl Workspace {
 
         // Sealing order (2)+(3) for a metadata-bearing action: mutate + re-sign the sidecar with
         // `provenance_chain_hash = H`, then re-seal it under a fresh nonce folded into the blob
-        // key (refusing to reuse the superseded nonce).
+        // key (refusing every key and nonce the blob has had).
         // `delete` / `trash-restore` mint no new blob, so the sidecar and its stored blob are
         // left as the last metadata-bearing write produced them (their manifests commit to no
         // blob).
@@ -201,18 +204,17 @@ impl Workspace {
                 .assets
                 .get_mut(asset_id)
                 .expect("asset_id was validated above");
-            // The nonce of the blob this update supersedes — refused for the fresh draw.
-            let prior_nonce = blob_nonce(&asset.metadata_blob);
+            // Every sealing of this blob so far: none of them is drawn again.
+            let mut spent = asset.chain.spent_metadata(AmkVersion(epoch));
             mutate_sidecar(&mut asset.sidecar, add_id);
             asset.sidecar.provenance_chain_hash = prior;
 
             asset.sidecar.sign(author, self.device_signer.as_ref())?;
             let (blob, blob_key) = seal_metadata_blob(
                 &album_amk,
-                AmkVersion(epoch),
                 asset_id,
                 &asset.sidecar.to_canonical_vec(),
-                prior_nonce,
+                &mut spent,
             )?;
             asset.metadata_blob = blob;
             sealed_blob_key = Some(blob_key);

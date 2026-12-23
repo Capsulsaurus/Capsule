@@ -365,6 +365,7 @@ fn a_record_that_breaks_a_rule_is_malformed() {
             NO_EPOCH,
             &cbor::to_canonical_vec(record).unwrap(),
         )
+        .unwrap()
     };
     let good = ShareMetadata {
         version: SHARE_METADATA_VERSION.to_owned(),
@@ -395,7 +396,7 @@ fn a_record_that_breaks_a_rule_is_malformed() {
             Err(SharingError::Malformed(_))
         ));
     }
-    let not_a_record = seal_blob(&metadata_key(&fragment, &opaque_id), NO_EPOCH, b"\x01");
+    let not_a_record = seal_blob(&metadata_key(&fragment, &opaque_id), NO_EPOCH, b"\x01").unwrap();
     assert!(matches!(
         open_share_metadata(&not_a_record, &opaque_id, &fragment),
         Err(SharingError::Malformed(_))

@@ -258,17 +258,6 @@ export function openShareMetadata(blob: Uint8Array | number[], opaque_id_hex: st
 export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], content_type: string): WasmSealedDrop;
 
 /**
- * Derandomized [`seal_drop_wasm`] — **exposed for the cross-language known-answer test only**.
- *
- * Every value the production seal draws from the CSPRNG is supplied explicitly (`k`,
- * `nonce_prefix`, `eseed`, `blob_nonce`, all lowercase hex) so the browser seal is byte-for-byte
- * reproducible and can be proven identical to `capsule_core::drop::seal_drop_derand` — the Rust
- * adopter then consumes those exact bytes (the cross-language KAT). Web app code uses
- * [`seal_drop_wasm`], never this. Throws `malformed` on a bad-length hex field, `seal_failed` on a malformed Drop Key.
- */
-export function sealDropDerand(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], content_type: string, k_hex: string, nonce_prefix_hex: string, eseed_hex: string, blob_nonce_hex: string): WasmSealedDrop;
-
-/**
  * Whether the fetched wrapped material is protected by an Argon2id passphrase layer.
  *
  * The viewer calls this on the material from `/s/{opaque-id}/wrapped-secret` (or the

@@ -85,7 +85,7 @@ T2 (planned #1484). Differential hashing: generated inputs go through every prod
 streaming at arbitrary read sizes, incremental while sealing, file hashing), and each result is compared with a hash from
 a different crate. The comparison that exists uses the core's own hash on both sides and so cannot disagree with it.
 
-T3 (planned #1358). Open after seal: the sealing pass decrypts every chunk it has just produced, with the header as
+T3. Open after seal: the sealing pass decrypts every chunk it has just produced, with the header as
 associated data and at the offsets a reader will use, and compares the plaintext digest with the source's before the
 manifest is signed. A failure aborts the write. With the address and the deep verify, this proves the server holds bytes
 that open to the original, which no server-side check can show.
@@ -126,11 +126,11 @@ R1 (planned #1484). Whole-blob addresses are covered by :rule[T1] and every hash
 
 :::rules[Mitigation]{complete}
 
-R2 (planned #1358). The sealing pass passes :rule[T3] before signing, and a release rests on a :rule[T3] record for the exact bytes the receipt names.
+R2. The sealing pass passes :rule[T3] before signing, and a release rests on a :rule[T3] record for the exact bytes the receipt names.
 
 :::
 
-**Status.** Open: nothing is opened after it is sealed. **Owner:** [](/design/cryptography/encryption/#encryption-workflow).
+**Status.** Closed for what a device seals: `capsule-core/src/crypto/encryption/stream/tests.rs::a_chunk_that_does_not_open_stops_the_write` damages each chunk in turn. The check and the seal share one AES-GCM, so the vectors of :rule[T1] stand beside it. **Owner:** [](/design/cryptography/encryption/#encryption-workflow).
 
 ### Wrong STREAM geometry
 

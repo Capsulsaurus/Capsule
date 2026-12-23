@@ -1869,7 +1869,7 @@ async fn chunk_hashes_are_refused_as_their_file_is_and_for_a_blob_that_is_no_fil
         .await;
     anonymous.assert_status(StatusCode::UNAUTHORIZED);
 
-    let record = seal_blob(&[3; 32], 1, b"a sidecar");
+    let record = seal_blob(&[3; 32], 1, b"a sidecar").unwrap();
     for (asset, bytes) in [("record", record), ("headerless", b"no header".to_vec())] {
         let address = published_original(&fixture, asset, &bytes).await;
         chunk_hashes(&fixture, &owner, address.as_str(), None)

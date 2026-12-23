@@ -324,10 +324,9 @@ fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
     let verdict = |sidecar: &SidecarV1| {
         let (blob, _) = seal_metadata_blob(
             &amk,
-            AmkVersion(1),
             &asset,
             &sidecar.to_canonical_vec(),
-            None,
+            &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
         )
         .unwrap();
         // The second device writes the record, whoever signed the sidecar.

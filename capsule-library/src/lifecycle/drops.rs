@@ -7,8 +7,8 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::encryption::{
-    AssetEncryption, PlaintextReader, StreamError, blob_ciphertext_hash, blob_commitment,
-    encrypt_asset_with_prefix, seal_file_key, seal_metadata_blob,
+    AssetEncryption, PlaintextReader, Spent, StreamError, blob_ciphertext_hash, blob_commitment,
+    rederive_asset, seal_file_key, seal_metadata_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair, SealPurpose};
@@ -127,6 +127,9 @@ fn adopted_extension(suggested_filename: Option<&str>) -> String {
         })
         .map_or_else(|| "bin".to_string(), str::to_ascii_lowercase)
 }
+
+/// Why a drop that decrypts is still refused.
+const NOT_CANONICAL: &str = "staged drop is not the canonical encryption of its plaintext";
 
 impl Workspace {
     /// The public (fragment) half of an issued upload link, if this workspace issued it.
@@ -250,12 +253,21 @@ impl Workspace {
             hasher: Sha256Hasher::new(),
             copy: Some(file),
         };
-        let canonical =
-            encrypt_asset_with_prefix(file_key, descriptor.stream_id(), &mut plaintext, io::sink())
-                .map_err(|error| match error {
-                    StreamError::Io(e) if e.kind() != io::ErrorKind::InvalidData => io_failure(e),
-                    _ => DropError::Crypto("staged drop ciphertext failed to decrypt"),
-                })?;
+        let canonical = rederive_asset(
+            file_key,
+            descriptor.stream_id(),
+            &descriptor.ciphertext_hash,
+            &mut plaintext,
+            io::sink(),
+        )
+        .map_err(|error| match error {
+            StreamError::NotTheRecorded => {
+                tracing::warn!(drop_id = %drop.0, "refusing a non-canonical guest drop");
+                DropError::Crypto(NOT_CANONICAL)
+            }
+            StreamError::Io(e) if e.kind() != io::ErrorKind::InvalidData => io_failure(e),
+            _ => DropError::Crypto("staged drop ciphertext failed to decrypt"),
+        })?;
         let Tee { hasher, copy, .. } = plaintext;
         let plaintext_hash = hasher.finalize();
         let staged_hash = ciphertext.hasher.finalize();
@@ -271,9 +283,7 @@ impl Workspace {
                 plaintext_len = canonical.plaintext_size,
                 "refusing a non-canonical guest drop"
             );
-            return Err(DropError::Crypto(
-                "staged drop is not the canonical encryption of its plaintext",
-            ));
+            return Err(DropError::Crypto(NOT_CANONICAL));
         }
 
         let mut file = copy.expect("the copy was given above");
@@ -539,13 +549,12 @@ impl capsule_core::drop::DropAdopter for Workspace {
             .map_err(|_| DropError::Crypto("adopted sidecar signing failed"))?;
 
         // Seal the sidecar into the metadata blob (fresh nonce folded into the blob key; the
-        // adoption is a create, so there is no prior nonce to refuse).
+        // adoption is a create, so the id has no history).
         let (metadata_blob, blob_key) = seal_metadata_blob(
             &amk,
-            AmkVersion(epoch),
             &file_id,
             &sidecar.to_canonical_vec(),
-            None,
+            &mut Spent::new(AmkVersion(epoch)),
         )
         .map_err(|_| DropError::Crypto("adopted metadata blob seal failed"))?;
         let metadata_blob_hash = blob_ciphertext_hash(&metadata_blob);

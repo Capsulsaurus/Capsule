@@ -683,8 +683,13 @@ use crate::crypto::encryption::seal_metadata_blob;
 fn sealed_create(f: &Fixture, sidecar: &[u8]) -> (AssetManifest, Vec<u8>, [u8; 32]) {
     let amk = Amk::from_bytes([0x5A; 32]);
     let file_id = Uuid::from_u128(0xF11E);
-    let (blob, blob_key) =
-        seal_metadata_blob(&amk, AmkVersion(1), &file_id, sidecar, None).unwrap();
+    let (blob, blob_key) = seal_metadata_blob(
+        &amk,
+        &file_id,
+        sidecar,
+        &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
+    )
+    .unwrap();
     let mut c = f.core(Action::Create, None);
     c.metadata_blob_hash = Some(blob_ciphertext_hash(&blob));
     c.metadata_key_commitment = crate::crypto::encryption::blob_commitment(&blob);

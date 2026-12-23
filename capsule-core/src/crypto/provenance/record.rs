@@ -14,7 +14,9 @@ use uuid::Uuid;
 
 use super::manifest::{ASSET_MANIFEST_SCHEMA, AssetManifest, ManifestSchema};
 use crate::cbor;
+use crate::crypto::encryption::Spent;
 use crate::crypto::hash::{self, Hash32};
+use crate::crypto::keys::AmkVersion;
 
 /// The provenance-record version this build writes, and the newest it reads.
 pub const PROVENANCE_RECORD_VERSION: u16 = 1;
@@ -200,6 +202,32 @@ impl ProvenanceChain {
     /// All records, oldest first.
     pub fn records(&self) -> &[ProvenanceRecord] {
         &self.records
+    }
+
+    /// Every sealing of the original this chain names, for the next one under `epoch`'s key. The
+    /// asset's derivatives are sealed under the same id and are added by whoever holds their
+    /// manifests.
+    #[must_use]
+    pub fn spent_originals(&self, epoch: AmkVersion) -> Spent {
+        let mut spent = Spent::new(epoch);
+        for record in &self.records {
+            let core = &record.manifest.core;
+            spent.add(core.amk_version, core.key_commitment);
+        }
+        spent
+    }
+
+    /// Every sealing of the metadata blob this chain names, for the next one under `epoch`'s key.
+    #[must_use]
+    pub fn spent_metadata(&self, epoch: AmkVersion) -> Spent {
+        let mut spent = Spent::new(epoch);
+        for record in &self.records {
+            let core = &record.manifest.core;
+            if let Some(commitment) = core.metadata_key_commitment {
+                spent.add(core.amk_version, commitment);
+            }
+        }
+        spent
     }
 
     /// Append a record, enforcing the chain invariants:

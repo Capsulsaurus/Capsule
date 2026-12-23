@@ -46,7 +46,7 @@ P1. A document is sealed and opened by kind and id. No call seals one without na
 
 P2 (planned #1454). The settings key is a subkey of the master key and never an AMK, so an album member cannot open the document.
 
-P3. A derivative, and a never-published create that is sealed again, draw against every prefix already spent under their id, and give up after eight draws.
+P3. Every file and metadata writer draws against every sealing its id has had (:rule[design/cryptography/encryption#Q3]), and gives up after eight draws.
 
 P4. A share record is sealed once. Changing it takes a new link.
 
@@ -146,7 +146,7 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 
 - `capsule-library/src/lifecycle/sync_apply/tests.rs::an_entry_that_does_not_apply_is_refused_without_decrypting`, `a_stream_that_is_not_the_named_ciphertext_is_refused`, `a_head_naming_other_bytes_is_refused_before_reading`, `a_streamed_original_opens_one_chunk_at_a_time`.
 - `capsule-core/src/crypto/encryption/stream/tests.rs::stream_decryptor_stays_failed`.
-- Draws: `capsule-library/src/lifecycle/reseal/tests.rs::the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source`, `derivatives/sealer_tests.rs::a_prefix_already_used_for_this_file_id_is_refused`.
+- Draws: `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`, `capsule-library/src/lifecycle/derivatives/sealer_tests.rs::each_sealed_derivative_is_spent_for_the_next`.
 - Documents: `capsule-library/src/lifecycle/groups/tests.rs::a_group_assertion_opens_only_as_a_group_assertion`, `a_merge_refuses_an_assertion_its_writer_did_not_sign`.
 - Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`.
 - Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
@@ -157,5 +157,4 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 
 - [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508): release only after the check.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption, and the check against the chunk root, in production fetches.
-- [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal.
 - [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364): unsigned share records.

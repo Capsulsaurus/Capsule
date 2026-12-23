@@ -3374,9 +3374,13 @@ struct TestSealer {
 
 impl DerivativeSealer for TestSealer {
     fn seal(&self, plaintext: &[u8]) -> Result<SealedDerivative, MediaError> {
-        let (enc, _ciphertext, _key) =
-            encrypt_asset_rekey(&self.amk, AmkVersion(1), &self.asset_id, plaintext, None)
-                .expect("sealing");
+        let (enc, _ciphertext, _key) = encrypt_asset_rekey(
+            &self.amk,
+            &self.asset_id,
+            plaintext,
+            &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .expect("sealing");
         Ok(SealedDerivative {
             ciphertext_hash: enc.ciphertext_hash,
             nonce_prefix: enc.nonce_prefix,

@@ -215,13 +215,13 @@ impl AlbumDocV1 {
     ///
     /// [`DocError::Crypto`] if sealing fails.
     pub fn seal(&self, amk: &Amk, epoch: AmkVersion) -> Result<Vec<u8>, DocError> {
-        Ok(signed_doc::seal(
+        signed_doc::seal(
             amk,
             epoch,
             DocKind::Album,
             &self.album_id,
             &self.to_canonical_vec(),
-        ))
+        )
     }
 
     /// Open a record sealed by [`seal`](Self::seal) for `album_id`. The signature is **not**

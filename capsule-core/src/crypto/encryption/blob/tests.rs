@@ -6,13 +6,13 @@ const KEY: [u8; 32] = [0x42; 32];
 #[test]
 fn seal_open_round_trip() {
     let plaintext = b"deterministic CBOR sidecar bytes";
-    let wire = seal_blob(&KEY, NO_EPOCH, plaintext);
+    let wire = seal_blob(&KEY, NO_EPOCH, plaintext).unwrap();
     assert_eq!(open_blob(&KEY, &wire).unwrap(), plaintext);
 }
 
 #[test]
 fn wire_format_layout_is_exact() {
-    let wire = seal_blob(&KEY, NO_EPOCH, b"abc");
+    let wire = seal_blob(&KEY, NO_EPOCH, b"abc").unwrap();
     assert_eq!(wire[..4], [0x89, b'C', b'P', b'B']);
     // Version 1, single-shot, suite 0x0001 and no epoch, all big-endian.
     assert_eq!(wire[4..12], [1, 2, 0, 1, 0, 0, 0, 0]);
@@ -22,14 +22,14 @@ fn wire_format_layout_is_exact() {
 
 #[test]
 fn empty_plaintext_is_well_formed() {
-    let wire = seal_blob(&KEY, NO_EPOCH, b"");
+    let wire = seal_blob(&KEY, NO_EPOCH, b"").unwrap();
     assert_eq!(wire.len(), MIN_BLOB_LEN);
     assert_eq!(open_blob(&KEY, &wire).unwrap(), b"");
 }
 
 #[test]
 fn ciphertext_hash_covers_entire_wire() {
-    let wire = seal_blob(&KEY, NO_EPOCH, b"payload");
+    let wire = seal_blob(&KEY, NO_EPOCH, b"payload").unwrap();
     assert_eq!(blob_ciphertext_hash(&wire), hash::hash_bytes(&wire));
     // Flipping any byte (even in the header) changes the content hash.
     let mut t = wire.clone();
@@ -39,8 +39,8 @@ fn ciphertext_hash_covers_entire_wire() {
 
 #[test]
 fn fresh_nonce_per_seal() {
-    let a = seal_blob(&KEY, NO_EPOCH, b"same");
-    let b = seal_blob(&KEY, NO_EPOCH, b"same");
+    let a = seal_blob(&KEY, NO_EPOCH, b"same").unwrap();
+    let b = seal_blob(&KEY, NO_EPOCH, b"same").unwrap();
     assert_ne!(a, b, "each seal must draw a fresh nonce");
     // Nonce field differs.
     assert_ne!(&a[12..24], &b[12..24]);
@@ -48,7 +48,7 @@ fn fresh_nonce_per_seal() {
 
 #[test]
 fn tamper_and_wrong_key_rejected() {
-    let wire = seal_blob(&KEY, NO_EPOCH, b"secret");
+    let wire = seal_blob(&KEY, NO_EPOCH, b"secret").unwrap();
     let mut t = wire.clone();
     let last = t.len() - 1;
     t[last] ^= 0x01;
@@ -58,7 +58,7 @@ fn tamper_and_wrong_key_rejected() {
 
 #[test]
 fn unknown_suite_id_fails_closed_before_decrypt() {
-    let mut wire = seal_blob(&KEY, NO_EPOCH, b"x");
+    let mut wire = seal_blob(&KEY, NO_EPOCH, b"x").unwrap();
     wire[6] = 0xff;
     wire[7] = 0xff;
     assert_eq!(
@@ -73,7 +73,7 @@ fn unknown_suite_id_fails_closed_before_decrypt() {
 #[test]
 fn blob_nonce_reads_the_header_nonce() {
     let nonce = [0xA5u8; NONCE_LEN];
-    let wire = seal_blob_with_nonce(&KEY, NO_EPOCH, nonce, b"payload");
+    let wire = seal_blob_with_nonce(&KEY, NO_EPOCH, nonce, b"payload").unwrap();
     assert_eq!(blob_nonce(&wire), Some(nonce));
     // No header, no nonce: the caller refuses it.
     assert_eq!(blob_nonce(&[0u8; HEADER_LEN]), None);
@@ -82,7 +82,7 @@ fn blob_nonce_reads_the_header_nonce() {
 /// Every byte of the header is authenticated, and one is refused before anything is decrypted.
 #[test]
 fn a_changed_header_is_refused() {
-    let wire = seal_blob(&KEY, 3, b"secret");
+    let wire = seal_blob(&KEY, 3, b"secret").unwrap();
     for byte in 0..HEADER_LEN {
         let mut altered = wire.clone();
         altered[byte] ^= 1;
@@ -105,7 +105,7 @@ fn too_short_is_no_blob() {
             Err(CryptoError::Header(HeaderError::NotABlob))
         );
     }
-    let wire = seal_blob(&KEY, NO_EPOCH, b"");
+    let wire = seal_blob(&KEY, NO_EPOCH, b"").unwrap();
     assert!(matches!(
         open_blob(&KEY, &wire[..HEADER_LEN]),
         Err(CryptoError::Auth(_))
@@ -125,7 +125,8 @@ fn known_answer_vectors() {
             u32::try_from(case["key_epoch"].as_u64().unwrap()).unwrap(),
             bytes("nonce").try_into().unwrap(),
             &bytes("plaintext"),
-        );
+        )
+        .unwrap();
         assert_eq!(sealed, bytes("blob"));
         assert_eq!(open_blob(&key, &sealed).unwrap(), bytes("plaintext"));
     }

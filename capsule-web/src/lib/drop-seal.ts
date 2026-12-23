@@ -13,11 +13,10 @@
 import init, {
     dropPassphraseProof,
     sealDrop,
-    sealDropDerand,
     type WasmSealedDrop,
 } from '@/generated/wasm/capsule_wasm';
 
-export { dropPassphraseProof, sealDrop, sealDropDerand };
+export { dropPassphraseProof, sealDrop };
 
 /**
  * A sealed drop, projected into exactly the wire shapes the drop endpoints expect. `size` is the

@@ -68,10 +68,9 @@ impl Fix {
         // First write: draw the nonce and derive the folded file key together.
         let (enc, ct, _file_key) = crate::crypto::encryption::encrypt_asset_rekey(
             &amk,
-            AmkVersion(1),
             &file_id,
             plaintext,
-            None,
+            &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
         )
         .unwrap();
 
@@ -110,10 +109,9 @@ impl Fix {
             ciphertext: Arc::new(ct),
             metadata_blob: crate::crypto::encryption::seal_metadata_blob(
                 &amk,
-                AmkVersion(1),
                 &file_id,
                 b"{sidecar}",
-                None,
+                &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
             )
             .unwrap()
             .0,
@@ -156,10 +154,9 @@ impl Fix {
         let file_id = Uuid::from_u128(asset_id);
         let create_blob = crate::crypto::encryption::seal_metadata_blob(
             &amk,
-            AmkVersion(1),
             &file_id,
             b"{create}",
-            None,
+            &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
         )
         .unwrap()
         .0;
@@ -272,10 +269,9 @@ fn label_records_ride_the_artifact_and_open_under_the_escrowed_amk() {
     let mut input = f.input(vec![f.asset(1, b"hello")]);
     let sealed = crate::crypto::encryption::seal_metadata_blob(
         &Amk::from_bytes(f.amk),
-        AmkVersion(1),
         &album,
         b"{album doc}",
-        None,
+        &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
     )
     .unwrap()
     .0;

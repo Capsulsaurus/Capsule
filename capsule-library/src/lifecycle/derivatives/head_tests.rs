@@ -20,10 +20,9 @@ fn a_still_passed_by_its_head_alone_is_not_decoded() {
     let bytes = jpeg(32, 24, None);
     let (original, _, _) = capsule_core::crypto::encryption::encrypt_asset_rekey(
         &amk,
-        AmkVersion(1),
         &asset_id,
         &bytes,
-        None,
+        &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
     )
     .unwrap();
     let exif = ExifExtract {

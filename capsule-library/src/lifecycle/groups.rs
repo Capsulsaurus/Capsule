@@ -216,7 +216,7 @@ impl Workspace {
             DocKind::GroupAssertion,
             album_id,
             &plaintext,
-        ))
+        )?)
     }
 
     /// Open an AMK-sealed group-assertion operation for `album_id` — the read half. Requires the

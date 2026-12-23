@@ -28,19 +28,24 @@ pub const MIN_BLOB_LEN: usize = HEADER_LEN + TAG_LEN;
 ///
 /// Writers that fold the nonce into a derived key go through
 /// [`super::rekey::seal_metadata_blob`].
-pub fn seal_blob(content_key: &[u8; 32], key_epoch: u32, plaintext: &[u8]) -> Vec<u8> {
+pub fn seal_blob(
+    content_key: &[u8; 32],
+    key_epoch: u32,
+    plaintext: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
     let nonce = rng::random_array::<NONCE_LEN>();
     seal_blob_with_nonce(content_key, key_epoch, nonce, plaintext)
 }
 
 /// [`seal_blob`] with an explicit `nonce`, so a metadata-blob writer can fold that same
-/// nonce into the derived key's salt before sealing (the salt depends on the nonce).
-pub fn seal_blob_with_nonce(
+/// nonce into the derived key's salt before sealing (the salt depends on the nonce). The blob is
+/// opened again before it is returned; one that does not open is [`CryptoError::SealedBad`].
+pub(super) fn seal_blob_with_nonce(
     content_key: &[u8; 32],
     key_epoch: u32,
     nonce: [u8; NONCE_LEN],
     plaintext: &[u8],
-) -> Vec<u8> {
+) -> Result<Vec<u8>, CryptoError> {
     let header = BlobHeader::new(BlobKind::SingleShot, content_key, key_epoch, nonce);
     let cipher = header
         .cipher(content_key)
@@ -49,7 +54,11 @@ pub fn seal_blob_with_nonce(
     let mut out = Vec::with_capacity(HEADER_LEN + sealed.len());
     out.extend_from_slice(&cipher.header);
     out.extend_from_slice(&sealed);
-    out
+    if open_blob(content_key, &out).as_deref() != Ok(plaintext) {
+        tracing::error!("a blob just sealed does not open to its plaintext; the write stops");
+        return Err(CryptoError::SealedBad);
+    }
+    Ok(out)
 }
 
 /// The 12-byte nonce a single-shot blob carries in its header, needed to re-derive its key before

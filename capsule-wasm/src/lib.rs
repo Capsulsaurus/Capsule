@@ -70,7 +70,9 @@ use capsule_core::crypto::encryption::{
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
 use capsule_core::crypto::pwkdf;
-use capsule_core::drop::{SealedDrop, seal_drop, seal_drop_derand};
+#[cfg(feature = "kat")]
+use capsule_core::drop::seal_drop_derand;
+use capsule_core::drop::{SealedDrop, seal_drop};
 use capsule_core::lqip::{RgbaImage, render as lqip_render};
 use capsule_core::sharing::{
     LINK_SECRET_LEN, OPAQUE_ID_LEN, ScopeMaterial, ShareMetadata, SharedAsset, SharingError,
@@ -514,13 +516,14 @@ pub fn seal_drop_wasm(
     Ok(WasmSealedDrop { sealed })
 }
 
-/// Derandomized [`seal_drop_wasm`] — **exposed for the cross-language known-answer test only**.
+/// Derandomized [`seal_drop_wasm`], built for the cross-language known-answer test only (the `kat`
+/// feature). The module the web app ships does not have it.
 ///
 /// Every value the production seal draws from the CSPRNG is supplied explicitly (`k`,
 /// `nonce_prefix`, `eseed`, `blob_nonce`, all lowercase hex) so the browser seal is byte-for-byte
 /// reproducible and can be proven identical to `capsule_core::drop::seal_drop_derand` — the Rust
-/// adopter then consumes those exact bytes (the cross-language KAT). Web app code uses
-/// [`seal_drop_wasm`], never this. Throws `malformed` on a bad-length hex field, `seal_failed` on a malformed Drop Key.
+/// adopter then consumes those exact bytes (the cross-language KAT). Throws `malformed` on a bad-length hex field, `seal_failed` on a malformed Drop Key.
+#[cfg(feature = "kat")]
 #[wasm_bindgen(js_name = sealDropDerand)]
 pub fn seal_drop_derand_wasm(
     plaintext: &[u8],
