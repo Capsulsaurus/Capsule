@@ -127,7 +127,7 @@ N3. The device flow binds no port and never opens a browser. It waits one interv
 
 ## Provider-Only Deployments
 
-An operator can turn the password path off, and one who runs a provider should. The provider then owns credential strength, lockout and the second factor, and Capsule stops storing password hashes for anyone. What remains here is a smaller surface to audit, so the refusal must come before anything else runs. Setting it up is in [](/guides/self-hosting/).
+An operator can turn the password path off, and one who runs a provider should. The provider then owns credential strength, lockout and the second factor, and an account created through it has no password here. What remains here is a smaller surface to audit, so the refusal must come before anything else runs. Setting it up is in [](/guides/self-hosting/).
 
 :::rules[Passwords disabled]{complete}
 
@@ -149,8 +149,8 @@ Capsule checks that a token is genuine. It does not check who may hold an accoun
 
 1. Assign the application only to the people who may have an account. Anyone the provider lets through gets one (:rule[O11]).
 2. Require a phishing-resistant factor, such as a passkey.
-3. Register a confidential client and set its secret, rather than a public one.
-4. Allow the one redirect address in use, and no wildcard.
+3. Name the redirects in use, and no wildcard. Without one of these two settings no browser sign-in works. The web client needs `OIDC_REDIRECT_URL`, one fixed address. The command line listens on `127.0.0.1` at a port that changes each time, so it needs `OIDC_ALLOW_LOOPBACK_REDIRECT=true` and a provider that admits any loopback port.
+4. Choose the client type to match. The server has one client id. Some providers admit a changing loopback port only for a public client, which PKCE protects without a secret. If only the web client is used, register a confidential client and set `OIDC_CLIENT_SECRET`.
 5. Shorten `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` on the server to the longest a person who has left may keep a session. No operator command ends one account's sessions. Rotating the token key ends everyone's (:rule[design/sessions#T4]).
 
 ### Hardening Order
