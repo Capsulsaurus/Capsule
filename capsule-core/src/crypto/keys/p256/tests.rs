@@ -145,22 +145,84 @@ fn p256_encodings_and_signatures_are_pinned() {
     let element = MockP256Element::new([7u8; 32], false);
     let der = element.sign_classical("k".into(), message.clone()).unwrap();
     let ml = signer.ml.sign(&message).encode().to_vec();
-    assert!(vk.verify(
-        SignedKind::AssetManifest,
-        MSG,
-        &HybridSignature::from_p256_halves(der.clone(), ml.clone())
-    ));
+    let verifies = |der: &[u8]| {
+        vk.verify(
+            SignedKind::AssetManifest,
+            MSG,
+            &HybridSignature::from_p256_halves(der.to_vec(), ml.clone()),
+        )
+    };
 
-    // The same signature with `n - s`: a secure element emits either form, and both verify.
+    // The same signature with `n - s`: a secure element emits either form. Exactly one verifies,
+    // so nobody can give a signed record a second identity.
     let signature = p256::ecdsa::Signature::from_der(&der).unwrap();
     let (r, s) = signature.split_scalars();
     let twin = p256::ecdsa::Signature::from_scalars(r, -s).unwrap();
     let twin = twin.to_der().as_bytes().to_vec();
     assert_ne!(twin, der);
-    assert!(vk.verify(
-        SignedKind::AssetManifest,
-        MSG,
-        &HybridSignature::from_p256_halves(twin, ml)
+    assert_ne!(verifies(&der), verifies(&twin));
+
+    // What a signer applies picks that form, from either.
+    let low = low_s_der(&der).unwrap();
+    assert_eq!(low_s_der(&twin).unwrap(), low);
+    assert!(verifies(&low));
+}
+
+/// An element that emits one form or the other, or something that is no signature.
+#[derive(Debug, Clone, Copy)]
+enum Emits {
+    HighS,
+    LowS,
+    RawScalars,
+}
+
+struct FormedElement(MockP256Element, Emits);
+
+impl HardwareSigner for FormedElement {
+    fn enroll(&self, alias: String) -> Result<Vec<u8>, HardwareSignerError> {
+        self.0.enroll(alias)
+    }
+    fn classical_public_key(&self, alias: String) -> Result<Vec<u8>, HardwareSignerError> {
+        self.0.classical_public_key(alias)
+    }
+    fn sign_classical(&self, alias: String, msg: Vec<u8>) -> Result<Vec<u8>, HardwareSignerError> {
+        let der = low_s_der(&self.0.sign_classical(alias, msg)?).unwrap();
+        let low = p256::ecdsa::Signature::from_der(&der).unwrap();
+        let (r, s) = low.split_scalars();
+        Ok(match self.1 {
+            Emits::LowS => der,
+            Emits::HighS => p256::ecdsa::Signature::from_scalars(r, -s)
+                .unwrap()
+                .to_der()
+                .as_bytes()
+                .to_vec(),
+            Emits::RawScalars => low.to_bytes().to_vec(),
+        })
+    }
+    fn assert_non_exportable(&self, alias: String) -> Result<(), HardwareSignerError> {
+        self.0.assert_non_exportable(alias)
+    }
+}
+
+/// #1589: whichever form the element emits, what leaves the signer is the one form that verifies,
+/// and the same bytes. Raw `r‖s` is an error where it is made, not a signature nobody accepts.
+#[test]
+fn every_signature_leaves_the_signer_in_the_low_s_form() {
+    let signed_by = |emits| {
+        let element = FormedElement(MockP256Element::new([7u8; 32], false), emits);
+        let signer =
+            P256HybridSigningKey::enroll(Arc::new(element), "k".into(), &[3u8; 32]).unwrap();
+        let signature = signer.sign(SignedKind::AssetManifest, b"msg");
+        (signer.verifying_key(), signature)
+    };
+    let (vk, low) = signed_by(Emits::LowS);
+    let (_, high) = signed_by(Emits::HighS);
+    let low = low.unwrap();
+    assert_eq!(high.unwrap(), low);
+    assert!(vk.verify(SignedKind::AssetManifest, b"msg", &low));
+    assert!(matches!(
+        signed_by(Emits::RawScalars).1,
+        Err(CryptoError::Malformed(_))
     ));
 }
 

@@ -12,9 +12,9 @@ sudo apt-get install -y libtss2-dev pkg-config clang
 cargo build -p capsule-library --features tpm
 ```
 
-On macOS there is no TPM; the reference is verified to compile + link on Linux. (See the algorithm
-caveat in `src/signers/tpm.rs`: shipping TPMs do ECDSA-P256, not Ed25519, so this backend
-awaits the P-256 hybrid-DSK variant before it composes into the device key.)
+On macOS there is no TPM; the reference is verified to compile + link on Linux. It returns the forms
+`P256HybridSigningKey` composes into the device key: the `x‖y` public point and a DER-encoded
+ECDSA-P256 signature.
 
 ## Smoke test with a software TPM (`swtpm`)
 

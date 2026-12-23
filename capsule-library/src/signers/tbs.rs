@@ -46,8 +46,9 @@ pub use backend::TbsTpmSigner;
 #[cfg(any(windows, test))]
 mod wire {
     use capsule_core::crypto::keys::HardwareSignerError;
-    use p256::ecdsa::Signature;
     use sha2::{Digest as _, Sha256};
+
+    use crate::signers::p256_wire;
 
     // ── TPM 2.0 structure tags (`TPM_ST`) ──────────────────────────────────────────────────────
     const TPM_ST_NO_SESSIONS: u16 = 0x8001;
@@ -459,10 +460,10 @@ mod wire {
         }
         let x = r.tpm2b()?;
         let y = r.tpm2b()?;
-        let mut point = [0u8; 64];
-        point[..32].copy_from_slice(&left_pad_32(x)?);
-        point[32..].copy_from_slice(&left_pad_32(y)?);
-        Ok(EccPublic { attributes, point })
+        Ok(EccPublic {
+            attributes,
+            point: p256_wire::point(x, y)?,
+        })
     }
 
     /// Parse the ECC public area from a `ReadPublic` response.
@@ -478,15 +479,6 @@ mod wire {
         attributes & TPMA_FIXED_TPM != 0 && attributes & TPMA_FIXED_PARENT != 0
     }
 
-    fn left_pad_32(bytes: &[u8]) -> Result<[u8; 32], HardwareSignerError> {
-        if bytes.len() > 32 {
-            return Err(err("P-256 scalar longer than 32 bytes"));
-        }
-        let mut out = [0u8; 32];
-        out[32 - bytes.len()..].copy_from_slice(bytes);
-        Ok(out)
-    }
-
     /// Re-encode the TPM's raw `TPMS_SIGNATURE_ECDSA` (`r‖s`) as DER — the form
     /// [`P256HybridSigningKey`](capsule_core::crypto::keys::P256HybridSigningKey) consumes.
     fn ecdsa_der_from_signature(sig_area: &[u8]) -> Result<Vec<u8>, HardwareSignerError> {
@@ -495,13 +487,9 @@ mod wire {
             return Err(err("unexpected TPM signature algorithm"));
         }
         let _hash = r.u16()?;
-        let sig_r = left_pad_32(r.tpm2b()?)?;
-        let sig_s = left_pad_32(r.tpm2b()?)?;
-        let mut rs = [0u8; 64];
-        rs[..32].copy_from_slice(&sig_r);
-        rs[32..].copy_from_slice(&sig_s);
-        let sig = Signature::from_slice(&rs).map_err(|_| err("invalid ECDSA signature"))?;
-        Ok(sig.to_der().as_bytes().to_vec())
+        let sig_r = r.tpm2b()?;
+        let sig_s = r.tpm2b()?;
+        p256_wire::ecdsa_der(sig_r, sig_s)
     }
 
     /// The DER-encoded ECDSA signature from a `Sign` response.

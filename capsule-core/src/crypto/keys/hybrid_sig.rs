@@ -112,8 +112,8 @@ impl HybridSignature {
         }
     }
 
-    /// Assemble an **ECDSA-P256** hybrid signature from a DER-encoded classical half and the
-    /// software ML-DSA-65 half. Used by [`P256HybridSigningKey`](super::p256::P256HybridSigningKey),
+    /// Assemble an **ECDSA-P256** hybrid signature from a DER-encoded classical half in its
+    /// [low-S form](low_s_der) and the software ML-DSA-65 half. Used by [`P256HybridSigningKey`](super::p256::P256HybridSigningKey),
     /// whose hardware element emits DER ECDSA over `SHA-256(msg)`.
     pub(crate) fn from_p256_halves(der: Vec<u8>, ml: Vec<u8>) -> Self {
         Self {
@@ -135,14 +135,25 @@ fn to_ml_seed(bytes: &[u8; SEED_LEN]) -> B32 {
     B32::try_from(&bytes[..]).expect("32-byte ML-DSA seed")
 }
 
-/// Verify a DER-encoded ECDSA-P256 signature over `msg`. RustCrypto's `p256` verifier hashes
-/// `msg` with SHA-256 internally (matching what a secure element signs) and accepts both
-/// low-S and high-S DER encodings, so a signature is never rejected for S-normalization alone.
+/// Verify a DER-encoded ECDSA-P256 signature over `msg`, which the `p256` verifier hashes with
+/// SHA-256, matching what a secure element signs.
+///
+/// Only the **low-S** form verifies. Anybody can turn a signature `(r, s)` into `(r, n - s)`, which
+/// is valid over the same message. A record's hash covers its signatures, so accepting both forms
+/// would give one signed record two identities. [`low_s_der`] is what a signer applies.
 fn p256_verify(vk: &P256VerifyingKey, msg: &[u8], der: &[u8]) -> bool {
     match P256Signature::from_der(der) {
-        Ok(sig) => vk.verify(msg, &sig).is_ok(),
-        Err(_) => false,
+        Ok(sig) if sig == sig.normalize_s() => vk.verify(msg, &sig).is_ok(),
+        _ => false,
     }
+}
+
+/// The low-S form of a DER-encoded ECDSA-P256 signature, or `None` when `der` is not one.
+///
+/// A secure element emits either form, and [`HybridVerifyingKey::verify`] accepts only this one.
+pub(crate) fn low_s_der(der: &[u8]) -> Option<Vec<u8>> {
+    let sig = P256Signature::from_der(der).ok()?.normalize_s();
+    Some(sig.to_der().as_bytes().to_vec())
 }
 
 impl HybridSigningKey {

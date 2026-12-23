@@ -217,7 +217,7 @@ G4. A hybrid public key is `classical || ml_dsa_65`, and its length says which c
 
 No other length decodes. A third classical algorithm needs a new `crypto_suite_id` with an explicit tag, never a third length.
 
-G5 (planned #1589). A P-256 half verifies only in its low-S form, and every signer converts the secure element's output to that form before it leaves Capsule's code.
+G5. A P-256 half verifies only in its low-S form, and every signer converts the secure element's output to that form before it leaves Capsule's code.
 
 G6. Every hybrid signature covers a context that names the kind of object, in both halves, so no signature can be read as another object's (:rule[design/core/crypto/signature-coverage#N7]).
 
@@ -227,7 +227,7 @@ G6. Every hybrid signature covers a context that names the kind of object, in bo
 
 An ECDSA signature is a pair of numbers `(r, s)`. For every valid pair, `(r, n - s)` is valid too, where `n` is a constant of the curve. Anyone can compute the second from the first without the key. "Low-S" means accepting only the smaller of the two, so that a message and a key have one accepted form for each signature made. Bitcoin adopted the rule for the same reason ([BIP 62](https://github.com/bitcoin/bips/blob/master/bip-0062.mediawiki#low-s-values-in-signatures)).
 
-It matters here because a record's hash can cover its signatures. With both forms accepted, one record could be given two hashes, and so two identities. Forging is not at stake: the message and the signer stay the same. Secure elements return either form, and the library Capsule uses accepts both, so Capsule has to convert.
+It matters here because a record's hash can cover its signatures. With both forms accepted, one record could be given two hashes, and so two identities. Forging is not at stake: the message and the signer stay the same. Secure elements return either form, and the library Capsule uses accepts both, so Capsule converts what it signs and checks what it reads.
 
 :::
 
@@ -235,7 +235,7 @@ Details a reviewer will ask for:
 
 - ML-DSA-65 is the deterministic variant with an empty context parameter. The context of :rule[G6] is in the message, because Ed25519 and ECDSA have no such parameter and both halves must cover the same bytes.
 - Ed25519 verification is the standard one, not the strict one that also refuses small-order keys.
-- A P-256 half is DER-encoded ECDSA over SHA-256. **Both low-S and high-S forms are accepted** until :rule[G5] is built. The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
+- A P-256 half is DER-encoded ECDSA over SHA-256. Only the low-S form is accepted (:rule[G5]). The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
 - The maintainers of the `p256` crate [advise against P-256 for new applications](https://github.com/RustCrypto/elliptic-curves/tree/master/p256) as a precaution, over reports they have not assessed. Capsule uses it only where a secure element offers nothing else, and never alone.
 
 The MLS leaf key is Ed25519 because the ciphersuite fixes it ([](/design/cryptography/mls/#identity-binding)).
@@ -310,7 +310,7 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 - Labels: `label/tests.rs::no_label_equals_or_begins_another`, `no_label_uses_a_reserved_prefix` and `the_text_of_every_label_is_pinned`. `xtask/tests/domain_strings.rs::every_domain_string_is_a_registered_one` finds one written anywhere else, in Rust, Swift or Kotlin.
 - STREAM, against an independent AES-GCM: `encryption/stream/tests.rs::known_answer_vectors`.
 - X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. The P-256 variant has no independent vector, so `keys/kem_p256/tests.rs::p256_hybrid_encapsulation_is_pinned` holds it to its own earlier output.
-- Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`.
+- Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`; the low-S form: `keys/p256/tests.rs::p256_encodings_and_signatures_are_pinned` and `every_signature_leaves_the_signer_in_the_low_s_form`.
 - Suites: `primitives/tests.rs::suite_id_round_trip_dispatches_to_exactly_one_row` and `unknown_suite_ids_fail_closed`.
 - Seals: `keys/master/tests.rs::a_seal_opens_only_for_its_own_purpose_and_context`.
 - MLS suite: `authority/openmls_authority/tests.rs::ciphersuite_is_pinned_xwing_0x004d` and `hpke_keys_are_derived_as_the_hpke_pq_draft_says`.
@@ -320,7 +320,6 @@ Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against pu
 ## Gaps
 
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), [#1712](https://github.com/Capsulsaurus/Capsule/issues/1712): hybrid signatures everywhere, and a published P-256 KEM.
-- [#1589](https://github.com/Capsulsaurus/Capsule/issues/1589): low-S signatures.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): the Argon2id bounds are not enforced.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.

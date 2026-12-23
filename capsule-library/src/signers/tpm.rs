@@ -4,16 +4,13 @@
 //! [`tss-esapi`] and is **never** compiled in CI. Exercising it needs a real TPM or a software
 //! TPM (`swtpm`); see `capsule-library/README-tpm.md` for the `swtpm` round-trip.
 //!
-//! # Algorithm caveat (the same one Secure Enclave has)
+//! # Algorithm (the same one Secure Enclave has)
 //!
-//! The [`HardwareSigner`] contract is phrased in Ed25519 (a 32-byte public key, a 64-byte
-//! signature) because that is the classical half of Capsule's hybrid DSK. Shipping TPMs expose
-//! **ECDSA over NIST P-256**, not Ed25519, so this reference returns P-256 material: the `x‖y`
-//! public point (64 bytes) and an ECDSA `r‖s` signature over `SHA-256(msg)` (64 bytes). It
-//! therefore demonstrates the TPM key lifecycle and the non-exportability contract, but does
-//! **not** yet plug into [`HardwareBackedSigner`](capsule_core::crypto::keys::HardwareBackedSigner), which composes an
-//! Ed25519 half. Wiring a TPM device in needs the P-256 hybrid-DSK variant tracked in
-//! `SLICES.md` — exactly the follow-up the Secure Enclave note calls out.
+//! Shipping TPMs expose **ECDSA over NIST P-256**, not Ed25519, so this signer returns the `x‖y`
+//! public point (64 bytes) and a DER-encoded ECDSA signature over `SHA-256(msg)`, as the Windows
+//! signer ([`tbs`](super::tbs)) does. That is what
+//! [`P256HybridSigningKey`](capsule_core::crypto::keys::P256HybridSigningKey) composes with the
+//! software ML-DSA-65 half, and it converts the signature to its low-S form.
 //!
 //! # Non-exportability
 //!
@@ -41,6 +38,8 @@ use tss_esapi::structures::{
     Signature, SignatureScheme, SymmetricDefinition, SymmetricDefinitionObject,
 };
 use tss_esapi::{Context, TctiNameConf};
+
+use super::p256_wire;
 
 /// Base of the owner persistent-handle range (`0x8100_0000`..`0x817F_FFFF`).
 const PERSISTENT_BASE: u32 = 0x8100_0000;
@@ -218,10 +217,7 @@ impl TpmSigner {
         let (public, _, _) = ctx.read_public(key).map_err(backend)?;
         match public {
             Public::Ecc { unique, .. } => {
-                let mut out = Vec::with_capacity(64);
-                out.extend_from_slice(unique.x().value());
-                out.extend_from_slice(unique.y().value());
-                Ok(out)
+                Ok(p256_wire::point(unique.x().value(), unique.y().value())?.to_vec())
             }
             _ => Err(HardwareSignerError::Backend("not an ECC key".into())),
         }
@@ -260,10 +256,7 @@ impl HardwareSigner for TpmSigner {
             .map_err(backend)?;
         match sig {
             Signature::EcDsa(ecdsa) => {
-                let mut out = Vec::with_capacity(64);
-                out.extend_from_slice(ecdsa.signature_r().value());
-                out.extend_from_slice(ecdsa.signature_s().value());
-                Ok(out)
+                p256_wire::ecdsa_der(ecdsa.signature_r().value(), ecdsa.signature_s().value())
             }
             _ => Err(HardwareSignerError::Backend(
                 "unexpected signature scheme".into(),
