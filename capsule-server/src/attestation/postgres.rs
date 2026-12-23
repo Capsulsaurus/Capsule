@@ -308,8 +308,9 @@ pub(crate) async fn issue_in(
 ///
 /// Later receipts are not needed: each owner-ledger head records its instant
 /// (`crate::index::AssetIndex::record_ledger_head`), and a receipt's ledger entry follows it.
-pub(crate) async fn newest_received(
-    connection: &DatabaseConnection,
+/// Those that are no longer held are not either: `keep_newest_received` ran before they went.
+pub(crate) async fn newest_received<C: ConnectionTrait>(
+    connection: &C,
 ) -> Result<Option<jiff::Timestamp>, StoreError> {
     let doing = "reading the newest receipt";
     let newest = connection
@@ -334,6 +335,51 @@ pub(crate) async fn newest_received(
         ))
     })?;
     Ok(jiff::Timestamp::from_microsecond(received.as_microsecond()).ok())
+}
+
+/// Before a version 1 receipt of `owner` leaves the database, record in the owner's ledger head what
+/// [`newest_received`] answers, unless some head has an instant already. Answers whether one is
+/// recorded, or there is nothing to record.
+///
+/// The bytes hold the only instant the next boot can check its clock against until something new is
+/// ledgered. An instant an operator said is wrong is replaced by the one it was acknowledged at.
+async fn keep_newest_received(
+    transaction: &DatabaseTransaction,
+    owner: &OwnerId,
+) -> Result<bool, StoreError> {
+    let doing = "keeping the newest receipt's instant";
+    let recorded = transaction
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1 AS found FROM owner_ledger_heads WHERE recorded_at IS NOT NULL LIMIT 1",
+        ))
+        .await
+        .map_err(PORT.failing(doing))?;
+    if recorded.is_some() {
+        return Ok(true);
+    }
+    let Some(newest) = newest_received(transaction).await? else {
+        return Ok(true);
+    };
+    let kept = transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE owner_ledger_heads SET recorded_at = COALESCE( \
+               (SELECT MAX(acknowledged_at) FROM clock_acknowledgements WHERE recorded_at = $2), $2) \
+             WHERE owner_id = $1",
+            [
+                Value::from(owner.as_str().to_owned()),
+                Value::from(newest.as_microsecond()),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing(doing))?
+        .rows_affected()
+        > 0;
+    if kept {
+        tracing::info!(%owner, %newest, "kept the newest receipt's instant for the clock check at boot");
+    }
+    Ok(kept)
 }
 
 impl ReceiptLog for PostgresReceipts {
@@ -385,19 +431,56 @@ impl ReceiptLog for PostgresReceipts {
 
     fn ledgered<'a>(&'a self, hash: &'a Hash32, ledger_seq: u64) -> StoreFuture<'a, ()> {
         Box::pin(async move {
-            self.connection
-                .execute_raw(Statement::from_sql_and_values(
+            let doing = "noting a ledgered receipt";
+            let ledger_seq = column(ledger_seq, "ledger position")?;
+            let drop_bytes = |versions: &str| {
+                Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "UPDATE custody_receipts SET receipt = NULL, ledger_seq = $2 \
-                     WHERE receipt_hash = $1 AND receipt IS NOT NULL",
-                    [
-                        Value::from(hash.0.to_vec()),
-                        Value::from(column(ledger_seq, "ledger position")?),
-                    ],
+                    format!(
+                        "UPDATE custody_receipts SET receipt = NULL, ledger_seq = $2 \
+                         WHERE receipt_hash = $1 AND receipt IS NOT NULL \
+                           AND receipt_version {versions}"
+                    ),
+                    [Value::from(hash.0.to_vec()), Value::from(ledger_seq)],
+                )
+            };
+            let dropped = self
+                .connection
+                .execute_raw(drop_bytes("> 1"))
+                .await
+                .map_err(PORT.failing(doing))?;
+            if dropped.rows_affected() > 0 {
+                return Ok(());
+            }
+            let transaction = begin(&self.connection).await?;
+            let owner = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT owner_id FROM custody_receipts WHERE receipt_hash = $1 \
+                       AND receipt IS NOT NULL AND receipt_version = 1 AND owner_id IS NOT NULL",
+                    [Value::from(hash.0.to_vec())],
                 ))
                 .await
-                .map_err(PORT.failing("noting a ledgered receipt"))?;
-            Ok(())
+                .map_err(PORT.failing(doing))?
+                .map(|row| row.try_get::<String>("", "owner_id").map(OwnerId::new))
+                .transpose()
+                .map_err(PORT.failing(doing))?;
+            let Some(owner) = owner else {
+                return Ok(());
+            };
+            if !keep_newest_received(&transaction, &owner).await? {
+                tracing::warn!(
+                    %owner,
+                    "an owner without a recorded ledger head keeps its receipt in the database \
+                     until its ledger is next appended to"
+                );
+                return Ok(());
+            }
+            transaction
+                .execute_raw(drop_bytes("= 1"))
+                .await
+                .map_err(PORT.failing(doing))?;
+            transaction.commit().await.map_err(PORT.failing(doing))
         })
     }
 

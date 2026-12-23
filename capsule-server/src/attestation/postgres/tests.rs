@@ -166,4 +166,148 @@ mod postgres_conformance {
             );
         }
     }
+
+    /// The upgrade drops the bytes of the receipts issued before it. They held the only instant the next
+    /// boot could check its clock against, so it is kept first (CK3), and an acknowledged one stays
+    /// acknowledged (CK4).
+    #[tokio::test]
+    async fn the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it() {
+        use std::sync::Arc;
+
+        use capsule_core::crypto::receipts::CustodyReceipt;
+        use jiff::{SignedDuration, Timestamp};
+        use sea_orm::{ConnectionTrait as _, DbBackend, Statement, Value};
+
+        use super::super::PostgresReceipts;
+        use crate::attestation::fill::{Reconciliation, reconcile};
+        use crate::attestation::{
+            AttestationContext, LocalAttestationKey, ReceiptLog as _, ReceiptPlace,
+            ReceiptSigner as _, chain_hash, conformance, sign_receipt,
+        };
+        use crate::clock::{ClockError, check_recorded};
+        use crate::index::postgres::PostgresAssetIndex;
+        use crate::ledger::{InMemoryLedger, LedgerEvent, OwnerLedger as _};
+        use crate::postgres::testing;
+        use crate::store::memory::ManualClock;
+
+        let signer = Arc::new(LocalAttestationKey::new(
+            "capsule.test",
+            capsule_core::crypto::keys::HybridSigningKey::from_seed64(&[7; 64]),
+        ));
+        let received: Timestamp = "2026-01-01T00:00:00Z".parse().expect("an instant");
+        let old = |case: &str, seq: u64| -> CustodyReceipt {
+            let draft = conformance::draft(case, "1", "a", b"one");
+            let mut receipt = sign_receipt(draft, signer.as_ref(), seq, None);
+            "custody-receipt/v1".clone_into(&mut receipt.core.version);
+            receipt.core.owner_id = None;
+            receipt.core.received_at =
+                (received - SignedDuration::from_hours(24 * (2 - seq.cast_signed()))).to_string();
+            receipt.server_sig = signer.sign(&receipt.core.signing_bytes());
+            receipt
+        };
+
+        for acknowledged in [false, true] {
+            let Some(database) = testing::start("the newest recorded instant").await else {
+                return;
+            };
+            let connection = database.connection();
+            let index = PostgresAssetIndex::new(connection.clone());
+            let log = Arc::new(PostgresReceipts::new(connection.clone()));
+            let ledger = Arc::new(InMemoryLedger::new());
+            // `early` sorts first, so its older receipt is the first to leave.
+            let owners =
+                ["early", "late"].map(|case| conformance::draft(case, "1", "a", b"").owner_id);
+            for (seq, (case, owner)) in (1_u64..).zip(["early", "late"].iter().zip(&owners)) {
+                let receipt = old(case, seq);
+                ledger
+                    .append(
+                        owner,
+                        LedgerEvent::Receipt {
+                            receipt: Box::new(receipt.clone()),
+                        },
+                        received,
+                        signer.as_ref(),
+                    )
+                    .await
+                    .expect("ledgered before the upgrade");
+                connection
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "INSERT INTO custody_receipts (receipt_seq, upload_id, asset_id, receipt, \
+                     owner_id, receipt_version, receipt_hash) VALUES ($1, $2, $3, $4, $5, 1, $6)",
+                        [
+                            Value::from(seq.cast_signed()),
+                            Value::from(receipt.core.upload_id.clone()),
+                            Value::from(receipt.core.asset_id.clone()),
+                            Value::from(receipt.to_canonical_cbor()),
+                            Value::from(owner.as_str().to_owned()),
+                            Value::from(chain_hash(&receipt).0.to_vec()),
+                        ],
+                    ))
+                    .await
+                    .expect("a receipt from before the upgrade");
+            }
+
+            let now = if acknowledged {
+                received - SignedDuration::from_hours(1)
+            } else {
+                received
+            };
+            check_recorded(&index, now, acknowledged.then_some(received))
+                .await
+                .expect("the first boot after the upgrade");
+            let attestation = AttestationContext::new(log.clone(), signer.clone(), received)
+                .with_ledger(ledger.clone());
+            let clock = ManualClock::new(now);
+            let boot = async || {
+                for owner in &owners {
+                    let entries = ledger.scan(owner).await.expect("a scan").entries;
+                    let context = Reconciliation {
+                        receipts: log.as_ref(),
+                        ledger: ledger.as_ref(),
+                        attestation: Some(&attestation),
+                        clock: &clock,
+                        settled: now,
+                    };
+                    reconcile(&context, owner, &entries)
+                        .await
+                        .expect("reconciled");
+                }
+            };
+
+            // Without a head to keep the instant in, the receipt stays where it is.
+            boot().await;
+            for owner in &owners {
+                let filed = log.page(owner, None, 10).await.expect("the receipts");
+                assert!(matches!(filed[0].place, ReceiptPlace::Held(_)));
+                // What the previous release left: a head with no instant.
+                connection
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "INSERT INTO owner_ledger_heads (owner_id, ledger_seq, ledger_hash) \
+                     VALUES ($1, 1, $2)",
+                        [
+                            Value::from(owner.as_str().to_owned()),
+                            Value::from(vec![0_u8; 32]),
+                        ],
+                    ))
+                    .await
+                    .expect("a head from before the upgrade");
+            }
+            boot().await;
+            for owner in &owners {
+                let filed = log.page(owner, None, 10).await.expect("the receipts");
+                assert!(matches!(filed[0].place, ReceiptPlace::Ledger(1)));
+            }
+
+            check_recorded(&index, now, None)
+                .await
+                .expect("the same clock boots again");
+            let behind = check_recorded(&index, now - SignedDuration::from_hours(1), None).await;
+            assert!(
+                matches!(behind, Err(ClockError::Behind { recorded, .. }) if recorded == now),
+                "acknowledged: {acknowledged}: {behind:?}"
+            );
+        }
+    }
 }
