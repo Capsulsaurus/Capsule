@@ -133,20 +133,20 @@ today: each refuses a blob of another kind.
 
 <!-- table:storage:start -->
 
-| Scheme                | Declared as                                                                                                                                                               | Bump rule                | Class                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------ | ------------------------- |
-| Library layout        | :source[CURRENT_LIBRARY_VERSION]{file="capsule-core/src/sidecar/library_version.rs"}, which a backup and a peer's artifact state too                                      | Incompatible layout      | R, for an older value too |
-| Library config        | a literal in the file                                                                                                                                                     | None stated              | —                         |
-| Catalog               | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library); the oldest it migrates is :source[BASELINE_VERSION]{file="capsule-library/src/db/migrate.rs"} | One appended step        | R                         |
-| CLI database          | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                                                                                                       | One appended step        | R                         |
-| Album store           | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}                                                                                           | Encoding change          | R                         |
-| Device signer record  | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                                     | Encoding change          | R                         |
-| Attestation key pins  | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}                                                                                                 | Encoding change          | R                         |
-| Rewrite commit record | :source[RECORD_VERSION]{file="capsule-library/src/lifecycle/commit.rs"}                                                                                                   | Encoding change          | R                         |
-| Quarantine note       | :source[NOTE_VERSION]{file="capsule-library/src/lifecycle/integrity.rs"}                                                                                                  | Encoding change          | R                         |
-| MLS group state       | none                                                                                                                                                                      | None stated              | —                         |
-| Server migrations     | the migrations themselves                                                                                                                                                 | Append only, checksummed | R                         |
-| Sealed TOTP secret    | :source[SEAL_V1]{file="capsule-server/src/auth/account_key.rs"}, a prefix of the stored text                                                                              | Encoding change          | R                         |
+| Scheme                | Declared as                                                                                                                                                               | Bump rule                                       | Class                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------- |
+| Library layout        | :source[CURRENT_LIBRARY_VERSION]{file="capsule-core/src/sidecar/library_version.rs"}, which a backup and a peer's artifact state too                                      | Incompatible layout                             | R, for an older value too |
+| Library config        | a literal in the file                                                                                                                                                     | None stated                                     | —                         |
+| Catalog               | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library); the oldest it migrates is :source[BASELINE_VERSION]{file="capsule-library/src/db/migrate.rs"} | One appended step                               | R                         |
+| CLI database          | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                                                                                                       | One appended step                               | R                         |
+| Album store           | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}                                                                                           | Encoding change                                 | R                         |
+| Device signer record  | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                                                                                                     | Encoding change                                 | R                         |
+| Attestation key pins  | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}                                                                                                 | Encoding change                                 | R                         |
+| Rewrite commit record | :source[RECORD_VERSION]{file="capsule-library/src/lifecycle/commit.rs"}                                                                                                   | Encoding change                                 | R                         |
+| Quarantine note       | :source[NOTE_VERSION]{file="capsule-library/src/lifecycle/integrity.rs"}                                                                                                  | Encoding change                                 | R                         |
+| MLS group state       | :source[GROUP_STATE_VERSION]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"}                                                                           | Encoding change, OpenMLS's own storage included | R                         |
+| Server migrations     | the migrations themselves                                                                                                                                                 | Append only, checksummed                        | R                         |
+| Sealed TOTP secret    | :source[SEAL_V1]{file="capsule-server/src/auth/account_key.rs"}, a prefix of the stored text                                                                              | Encoding change                                 | R                         |
 
 <!-- table:storage:end -->
 
@@ -266,4 +266,3 @@ No test covers the refusal of another library layout or the library config.
 
 - Receipt versions are not compared ([#1609](https://github.com/Capsulsaurus/Capsule/issues/1609), :rule[V2]).
 - `--json` output is unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
-- The MLS group state carries no format version at all ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).

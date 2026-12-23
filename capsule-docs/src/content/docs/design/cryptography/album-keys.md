@@ -15,6 +15,7 @@ governs:
   - capsule-core/src/crypto/authority/openmls_authority/messages.rs
   - capsule-core/src/crypto/authority/openmls_authority/history.rs
   - capsule-library/src/lifecycle/album.rs
+  - capsule-library/src/lifecycle/mls_group.rs
 ---
 
 An album is shared by people who join and leave. Each must open the photos they are entitled to, and only some may add photos. A server that carries every message must not be able to read, or to hand a member a key of its choosing.
@@ -23,7 +24,7 @@ An album is shared by people who join and leave. Each must open the photos they 
 
 The server delivers messages and may forge, reorder or withhold them. A reader wants to write. A removed member wants the next photo. A current member, who can send messages to the whole group, wants others to adopt a key only it knows. Two limits:
 
-- **Production albums are not MLS groups.** Their owner draws each AMK at random and attests it in a signed ledger. Every rule below marked [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359) is built and tested in the core and used by no client.
+- **An album's MLS group has one member.** The device that creates an album founds its group and takes the keys from it. Every rule below marked [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787) is built and tested in the core and used by no client.
 - **A removed member keeps what it had.** AMKs are stored for as long as the photos are.
 
 ## Album Master Keys (AMKs)
@@ -42,15 +43,21 @@ A1. An AMK and a write-tier key belong to one epoch, and opening an epoch makes 
 
 A2. A write-tier private half is random. No group secret yields it, so a member who was not given it can verify and cannot sign.
 
-A3 (planned #1359). An album has one MLS group, whose members are the devices of the users in its roster ([](/design/authorization/#album-membership-on-the-server)). `amk_version` is the MLS epoch plus one.
+A3. An album is founded as one MLS group, and `amk_version` is the MLS epoch plus one.
 
-A4. An album without a group has an **admin-tier key** that signs its epoch ledger. Only the owner's devices and the owner's album escrow hold it.
+A4. An album has an **admin-tier key**, which signs its epoch ledger: for each epoch the write-tier public key and what the one before admitted. Only the owner's devices and the owner's album escrow hold it. A device outside the group judges by the ledger, such as one that recovered the account or restored a backup.
+
+A5. A group's state stays in the keystore of the device whose leaf it holds. No escrow and no backup carries it, since its secrets are one device's own.
+
+A6. An album whose group this device does not have, or whose group is not at the album's epoch, runs on its ledger and draws the keys of its next epoch at random. A group that this build cannot read is kept, and the album stays at its epoch.
+
+A7 (planned #1787). The members of the group are the devices of the users in the album's roster ([](/design/authorization/#album-membership-on-the-server)).
 
 :::
 
 ## Where an AMK Comes From
 
-An album without a group draws each AMK from the system's generator. In a group the AMK comes from MLS itself, so that nobody can hand anybody a different one:
+The AMK comes from MLS itself, so that nobody can hand anybody a different one:
 
 ```text
 AMK = MLS-Exporter("capsule amk v1", context = album_id, 32)      # RFC 9420, section 8.5
@@ -58,7 +65,7 @@ AMK = MLS-Exporter("capsule amk v1", context = album_id, 32)      # RFC 9420, se
 
 Every member at an epoch computes the same value from a key schedule they all authenticated. A removed member never sees the secret it comes from. MLS deletes that secret as the group moves on, so the AMK is written down the moment it is computed.
 
-:::rules[Exporting]{complete planned="#1359"}
+:::rules[Exporting]{complete}
 
 E1. A member exports an epoch's AMK when it processes the commit that opens the epoch, or joins at it. It never exports or derives it again, and the backup path reads stored AMKs only.
 
@@ -156,13 +163,15 @@ R1. A new epoch draws a new write-tier key and a new AMK. Assets of earlier epoc
 
 R2. An AMK already held is never overwritten by a later merge of key material.
 
-R3 (planned #1359). Adding or removing a member, changing a role, and adding or removing a device each open a new epoch.
+R3 (planned #1787). Adding or removing a member, changing a role, and adding or removing a device each open a new epoch.
 
 R4 (planned #1585). An album also rotates on a schedule, 30 days by default.
 
 :::
 
-In an album without a group, the owner's device attests the new epoch under the admin key, and rotation is available to that device alone.
+Only a device that holds the admin key rotates an album, because the ledger has to attest the new epoch. The commit of a group with one member is delivered to nobody.
+
+A library founds its first album before the server has given the account an id. The next epoch's commit carries the new id into the leaf and the album's owner.
 
 ## Failure Handling
 
@@ -176,6 +185,7 @@ In an album without a group, the owner's device attests the new epoch under the 
 
 ## Validation
 
+- Founding: `capsule-library/src/lifecycle/mls_group/tests.rs::an_album_takes_the_keys_of_every_epoch_from_its_group`, `the_group_follows_the_account_to_the_id_the_server_gave`, `an_escrow_carries_the_keys_and_the_ledger_and_no_group`, `a_group_left_behind_is_let_go`, `a_group_this_build_cannot_open_is_kept_and_not_rotated_past`.
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `openmls_authority/delivery/tests.rs::a_reader_is_never_handed_a_write_key_it_can_open`, `a_sealed_write_key_opens_for_its_epoch_alone`, `a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.
 - Other deliveries: the same file's `history_is_taken_only_from_the_inviter_at_the_epoch_of_joining`, `a_history_the_album_does_not_commit_to_is_refused_whole`, `history_the_policy_withholds_is_refused` and `a_receipt_that_disagrees_with_the_receivers_own_export_is_refused`.
@@ -184,4 +194,4 @@ In an album without a group, the owner's device attests the new epoch under the 
 
 ## Gaps
 
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): albums on MLS.
+- [#1786](https://github.com/Capsulsaurus/Capsule/issues/1786), [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): delivery, and albums with more than one device.

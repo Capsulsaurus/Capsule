@@ -21,6 +21,7 @@ use serde_bytes::ByteBuf;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::mls_group::OpenedEpoch;
 use super::{AlbumKeys, LifecycleError, Result, Workspace};
 use crate::album_store::AlbumStoreFile;
 use crate::utils::paths::write_durable;
@@ -113,8 +114,8 @@ pub struct AdoptedAlbumKeys {
 }
 
 impl Workspace {
-    /// Create a container album: mint AMK_v1 + write-tier + admin keys and an attested
-    /// authority, then **persist** the album keystore. Returns the new album id.
+    /// Create a container album: found its MLS group, whose exporter gives AMK_v1, attest the
+    /// epoch in the ledger under a new admin key, then **persist** the album keystore. Returns the new album id.
     ///
     /// Fallible because the keys only exist once they are on disk: a workspace that reports an
     /// album it could not persist would hand the caller an album whose assets become
@@ -139,20 +140,20 @@ impl Workspace {
         }
         let name = normalize_label(name)?;
         let name = name.as_str();
-        let amk = Amk::generate();
-        let write_tier = HybridSigningKey::generate();
+        let OpenedEpoch {
+            amk,
+            write_tier,
+            group,
+        } = self.found_group(album_id)?;
         let admin = HybridSigningKey::generate();
-        let mut amks = BTreeMap::new();
-        amks.insert(1, *amk.as_bytes());
-
+        // The group makes the keys, and the ledger states them where no group is read: to a
+        // recovered device and to whoever restores a backup.
         let authority = ReferenceAuthority::new(album_id, admin.verifying_key()).with_epoch(
             &admin,
             AmkVersion(1),
             &write_tier.verifying_key(),
             true,
         );
-        // Offline default: the reference ledger authority. The live `OpenMlsAuthority` drops into
-        // the same `Authority` slot behind the seam once membership ceremonies land.
         self.authorities
             .insert(album_id, Authority::Reference(Box::new(authority)));
         self.albums.insert(
@@ -160,10 +161,11 @@ impl Workspace {
             AlbumKeys {
                 album_id,
                 name: name.to_string(),
-                amks,
+                amks: BTreeMap::from([(1, *amk.as_bytes())]),
                 write_tier: Some(write_tier),
                 admin: Some(admin),
                 current_epoch: 1,
+                group,
             },
         );
         self.persist_albums()?;
@@ -173,7 +175,9 @@ impl Workspace {
         doc.name
             .set(name.to_string(), self.document_stamp(doc.version));
         self.store_album_doc(doc)?;
-        tracing::info!("album created: AMK_v1 minted, authority attested, keystore persisted");
+        tracing::info!(
+            "album created: group founded, AMK_v1 exported, epoch attested, keystore persisted"
+        );
         Ok(album_id)
     }
 
@@ -413,12 +417,17 @@ impl Workspace {
         Ok(report)
     }
 
-    /// Rotate `album_id` to a fresh epoch: mint AMK_v{n+1} and a new write-tier key, have the
-    /// album admin attest the new epoch, and advance the current epoch — the design's
-    /// "AMK bump + write-tier rotation are one commit" atomicity. The admin key (the ledger
-    /// root) is stable across epochs, and existing assets stay verifiable under their original
-    /// epoch. Returns the new epoch. Membership changes / the MLS `Welcome` flow remain deferred
-    /// (see `SLICES.md`).
+    /// Rotate `album_id` to a fresh epoch: commit in its MLS group, take the new AMK and write-tier
+    /// key from it, and attest the epoch in the album's ledger. An album that runs on the ledger
+    /// alone gets random keys. One write of the keystore holds all of it, so the keys, the group and
+    /// the ledger never name different epochs after a crash. The admin key (the ledger root) is
+    /// stable across epochs, and existing assets stay verifiable under their original epoch.
+    /// Returns the new epoch.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::AlbumReadOnly`] without the admin key, and [`LifecycleError::Group`] when
+    /// the group does not open or move on. The album stays at its epoch.
     #[tracing::instrument(skip_all, fields(album_id = %album_id))]
     pub fn rotate_epoch(&mut self, album_id: Uuid) -> Result<u32> {
         // Refuse up front on a read-only (backup-recovered) album: a rotation needs the admin key
@@ -442,21 +451,21 @@ impl Workspace {
             return Err(AlbumStoreError::MalformedSeed(album_id).into());
         }
         self.record_creates(album_id)?;
-        let next = {
-            let album = self
-                .albums
-                .get_mut(&album_id)
-                .ok_or_else(|| LifecycleError::NotFound(format!("album {album_id}")))?;
-            let next = album.current_epoch + 1;
-            album.amks.insert(next, *Amk::generate().as_bytes());
-            album.write_tier = Some(HybridSigningKey::generate());
-            album.current_epoch = next;
-            next
-        };
-        // Disjoint fields: read the album's keys while mutably attesting in its authority. Offline
-        // rotation is a reference-ledger attestation; the live MLS backend rotates via a
-        // self-update commit through the membership ceremonies, not this path — hence the
-        // reference-only accessor.
+        let OpenedEpoch {
+            amk,
+            write_tier,
+            group,
+        } = self.advance_group(&album_id)?;
+        let album = self
+            .albums
+            .get_mut(&album_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("album {album_id}")))?;
+        let next = album.current_epoch + 1;
+        album.amks.insert(next, *amk.as_bytes());
+        album.write_tier = Some(write_tier);
+        album.group = group;
+        album.current_epoch = next;
+        // Disjoint fields: read the album's keys while mutably attesting in its authority.
         let album = self.albums.get(&album_id).expect("album just mutated");
         let admin = album.admin_signer()?.clone();
         let write_tier_pub = album.write_tier_signer()?.verifying_key();
@@ -517,6 +526,10 @@ impl Workspace {
                     refused.and_then(|refused| refused.admin_seed.as_ref()),
                 ),
                 authority,
+                group: keys
+                    .group
+                    .as_ref()
+                    .map(|state| ByteBuf::from(state.to_vec())),
             });
         }
         Ok(store)
@@ -596,6 +609,10 @@ impl Workspace {
                     write_tier,
                     admin,
                     current_epoch: persisted.current_epoch,
+                    group: persisted
+                        .group
+                        .as_ref()
+                        .map(|state| Zeroizing::new(state.to_vec())),
                 },
             );
         }

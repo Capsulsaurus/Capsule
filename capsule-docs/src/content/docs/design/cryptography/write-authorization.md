@@ -31,7 +31,7 @@ The server may surface a photo that a reader signed, one that a removed writer s
 
 - **A recovered device may not know what an old epoch admitted.** It then accepts a create of that epoch from a removed writer ([#1784](https://github.com/Capsulsaurus/Capsule/issues/1784)).
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
-- **"The album attests" means the owner's signed ledger.** In production no MLS group stands behind it ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
+- **"The album attests" means the owner's signed ledger.** A client judges by the ledger, which states the keys of the album's MLS group. No client judges by the group itself yet ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
 
 ## Design
@@ -109,7 +109,7 @@ O3 (planned #1586). A pending asset whose key does not arrive within a timeout i
 
 ::source{file="capsule-core/src/crypto/authority/mod.rs" symbol="AlbumAuthority"}
 
-Two implementations answer them. `ReferenceAuthority` is an epoch ledger signed by the owner's admin key, with no MLS in it, and every production album uses it. `OpenMlsAuthority` answers from a live group and is built for hosts and not for the browser. "Attested" on these pages means attested by the album's authority, whichever it is.
+Two implementations answer them. `ReferenceAuthority` is an epoch ledger signed by the owner's admin key, with no MLS in it, and every client uses it. `OpenMlsAuthority` answers from a live group and is built for hosts and not for the browser. "Attested" on these pages means attested by the album's authority, whichever it is.
 
 They do not offer the same thing. The ledger's "chain verifies" checks the admin key's signature on every epoch, and that the ceiling is the highest one attested. The group's checks that the group runs the pinned suite, is active and has a consistent ceiling. It relies on OpenMLS having validated each commit, and on the committer having been judged before the merge ([](/design/cryptography/album-keys/#who-may-commit)).
 
@@ -185,5 +185,5 @@ The negative cases are the point of this page, and each rejection has a test.
 ## Gaps
 
 - [#1784](https://github.com/Capsulsaurus/Capsule/issues/1784): a command that admits a late create, and rebuilding the sets a recovery lost.
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): the MLS authority in production.
+- [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): an album judged by its MLS group.
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.

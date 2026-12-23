@@ -654,7 +654,9 @@ fn a_recovery_keeps_a_refused_authority_beside_the_healthy_albums() {
     let refused = a.create_album("Refused").unwrap();
     let healthy = a.create_album("Healthy").unwrap();
     let healthy_escrows = escrows_of(&a);
-    let older = encoded(&sign_as_an_earlier_build(&a, refused));
+    let mut older = sign_as_an_earlier_build(&a, refused);
+    // Its MLS group is the first device's own and stays there.
+    older.group = None;
     drop(a);
     let a = Workspace::open(src.path(), b"passphrase", FAST_PARAMS).unwrap();
 
@@ -681,7 +683,7 @@ fn a_recovery_keeps_a_refused_authority_beside_the_healthy_albums() {
     let mut b = Workspace::open(dst.path(), b"device b", FAST_PARAMS).unwrap();
     b.create_album("Another").unwrap();
     let store = AlbumStore::load(&b.root, &b.account).unwrap().unwrap();
-    assert_eq!(encoded(store.get(&refused).unwrap()), older);
+    assert_eq!(encoded(store.get(&refused).unwrap()), encoded(&older));
 }
 
 /// #1764: a signing seed this build cannot decode is kept through every write of the keystore,

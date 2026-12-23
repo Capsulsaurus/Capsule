@@ -23,7 +23,7 @@ In MLS a **group** has a tree of **leaves**, one per device. A **commit** change
 
 The server may reorder, withhold and replay. A member may send any message the protocol lets a member send. A quantum attacker may later forge an Ed25519 signature. Limits, the important ones first:
 
-- **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
+- **An album's group has one member.** A client founds it and moves it to the next epoch. The ceremonies below that add or remove somebody exist in the core with tests, and no client runs them ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)). The server has no delivery of commits ([#1786](https://github.com/Capsulsaurus/Capsule/issues/1786)).
 - **Commits, messages and the GroupInfo are signed with Ed25519 alone.** A member who can forge it can send as another member ([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783)). Someone outside the group cannot, because those messages are encrypted to it.
 - **MLS secrecy does not extend to photos** ([](#forward-secrecy--post-compromise-security)).
 
@@ -87,7 +87,7 @@ sequenceDiagram
     O->>B: earlier AMKs the policy allows, and the write key if he writes
 ```
 
-:::rules[Every ceremony]{complete planned="#1359"}
+:::rules[Every ceremony]{complete planned="#1787"}
 
 O1. A ceremony is idempotent ([](/design/threat-model/validation/#idempotency-invariants)). A replayed commit is refused and changes nothing.
 
@@ -99,7 +99,7 @@ O3. A commit attests the write-tier public key of the epoch it opens, and a comm
 
 ### Add user Bob to album
 
-:::rules[Adding a user]{complete planned="#1359"}
+:::rules[Adding a user]{complete planned="#1787"}
 
 U1. The owner adds all of Bob's devices in one commit. Bob exports that epoch's AMK from his Welcome, and the committer sends what [](#history-delivery-for-new-joiners) allows.
 
@@ -109,7 +109,7 @@ U1. The owner adds all of Bob's devices in one commit. Bob exports that epoch's 
 
 Removal and blocking are the same commit. Charlie keeps the AMKs he held, so it denies the future and not the past.
 
-:::rules[Removing a user]{complete planned="#1359"}
+:::rules[Removing a user]{complete planned="#1787"}
 
 U2. The owner removes all of Charlie's devices in one commit, so one epoch opens. Every remaining member exports an AMK that Charlie cannot compute, the committer gives the new write key to the remaining writers, and later uploads use the new epoch.
 
@@ -119,7 +119,7 @@ U3. Removing a user who is not a member changes nothing and opens no epoch. A de
 
 ### Add new device for existing member
 
-:::rules[Own devices]{complete planned="#1359"}
+:::rules[Own devices]{complete planned="#1787"}
 
 U4. If Alice is the owner or a writer, one of her devices commits the new leaf. If she is a reader, her device proposes it and an owner or writer commits. The new device receives every AMK Alice is entitled to.
 
@@ -127,7 +127,7 @@ U4. If Alice is the owner or a writer, one of her devices commits the new leaf. 
 
 ### Remove lost device
 
-:::rules[A lost device]{complete planned="#1359"}
+:::rules[A lost device]{complete planned="#1787"}
 
 U5. One of the user's remaining devices commits the removal, or proposes it if the user is a reader. The epoch must advance, because the device's keys are presumed taken.
 
@@ -145,7 +145,7 @@ Four application messages, in canonical CBOR, carry what a member cannot compute
 
 A key receipt and the write key are per epoch. The history bundle is sent at joining and carries every earlier epoch's public write key, the AMKs the policy below opens, and no private half. An upgrade intent goes to the upgrade path ([](/design/versioning/#album-upgrade-ceremony)) and key delivery refuses it. The messages are `AlbumKeyDistribution`, `WriteTierDistribution` and `AlbumHistoryBundle`. Who may send each is [](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it).
 
-:::rules[History]{complete planned="#1359"}
+:::rules[History]{complete planned="#1787"}
 
 H1. `history_policy` is fixed per album at creation, in the group context. `Full` is the default and gives every AMK since the first. `Capped(n)` gives the newest _n_ epochs, the joined one included, and older assets show placeholders.
 
@@ -186,4 +186,4 @@ All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 ## Gaps
 
 - [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): commits, messages and the GroupInfo under a hybrid signature.
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums in production.
+- [#1786](https://github.com/Capsulsaurus/Capsule/issues/1786), [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): delivery, and albums with more than one device.

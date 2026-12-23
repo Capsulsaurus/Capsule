@@ -196,7 +196,7 @@ design/authorization	R2	0cd32d7cb81d9191
 design/authorization	R3	a0ba72c8e9be00b3
 design/authorization	R4	487147512da13954
 design/authorization	R5	a0c5ef98f3c2cfa2
-design/authorization	R6	ea623b723c019777
+design/authorization	R6	587a48ce0c903b46
 design/authorization	R7	0126be4386488111
 design/authorization	R8	f99a5a319b2cc20c
 design/authorization	W1	b887db7a7001fa90
@@ -241,7 +241,7 @@ design/backup-recovery	I2	6334d9cd923a6e12
 design/backup-recovery	I3	3cbfeb48f2780af1
 design/backup-recovery	I4	60bb48de7a61f02f
 design/backup-recovery	I5	811582548717fac5
-design/backup-recovery	K1	54f04527d05f757f
+design/backup-recovery	K1	0f89bf8fc6de44c4
 design/backup-recovery	K2	4042d4074cdb6ec4
 design/backup-recovery	K3	60acdac8f6a039e7
 design/backup-recovery	K4	c1fe56c725ebe0f5
@@ -426,8 +426,11 @@ design/cryptography	G4	6171f54d756fb64e
 design/cryptography	G5	27083043717f4cc3
 design/cryptography/album-keys	A1	94deb6a6aac242fc
 design/cryptography/album-keys	A2	4ab456417c7d19bd
-design/cryptography/album-keys	A3	06ab26cf8b0b8f8c
-design/cryptography/album-keys	A4	c42fb3ba3dbe7745
+design/cryptography/album-keys	A3	78546baba33dd1e0
+design/cryptography/album-keys	A4	265e6a741e80ee85
+design/cryptography/album-keys	A5	7a0aed29fdc3c132
+design/cryptography/album-keys	A6	826d260d1d187b6c
+design/cryptography/album-keys	A7	e516787b1b384b12
 design/cryptography/album-keys	C1	0bd30005d4e9ad2b
 design/cryptography/album-keys	C2	29ad9429c2fc97ed
 design/cryptography/album-keys	C3	78c856f47f8a7d0a
@@ -1408,7 +1411,7 @@ design/oidc	O13	0e853e10567e4af1
 design/oidc	O14	e22ece78fdcca661
 design/oidc	O15	82266334121c4e78
 design/oidc	O16	318cf3fa6c28282e
-design/organization	A1	09b75bdfcd2bf1fa
+design/organization	A1	d6cfd596e1d303a9
 design/organization	A2	cc811d9d2c7968f3
 design/organization	A3	f02d21a841006d75
 design/organization	A4	dee82f1fde61d7dc
@@ -1978,7 +1981,7 @@ design/threat-model/schema-rules	T3	5f7b91607c376d7a
 design/threat-model/validation	A1	b039c494ef115404
 design/threat-model/validation	A2	c6476d7c27538c59
 design/threat-model/validation	A3	833b9517c4c0b0ba
-design/threat-model/validation	A4	86d59b63e7f138cd
+design/threat-model/validation	A4	bc6b59d1883ce2f2
 design/threat-model/validation	A5	ce8bb554dde2e183
 design/threat-model/validation	A6	1356a8de3569386e
 design/threat-model/validation	B1	ba4bddeb5075df89

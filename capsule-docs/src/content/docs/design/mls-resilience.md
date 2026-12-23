@@ -17,7 +17,7 @@ MLS assumes that every member sees every commit in one order. Phones go out of c
 
 A device's commit is lost, or a device falls behind or ahead of the others, and without a rule it would write under an epoch nobody else has. The cost of a wrong answer is photos nobody can open. The cost of giving up is small, because keys are stored apart from MLS state: a device that loses its group state can be added again and loses no photo.
 
-**Status.** The functions below exist in the core with unit tests and **nothing calls them**. There is no server chain to reconcile with: the caller supplies its comparison with a chain as a value, and only tests construct one. No client creates a group ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)), and the server stores no commits.
+**Status.** An album is founded as an MLS group whose only member is the device that created it, so nothing has gone missing between members yet. The functions below exist in the core with unit tests and **nothing calls them**. There is no server chain to reconcile with: the caller supplies its comparison with a chain as a value, and only tests construct one. The server stores no commits ([#1786](https://github.com/Capsulsaurus/Capsule/issues/1786)), and no client adds a member ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 
 ## Recovery Posture
 
@@ -32,7 +32,7 @@ flowchart TB
     F -->|no, perhaps lost| D["Diverged: send again,<br/>then show the user"]:::accent
 ```
 
-:::rules[Posture]{complete planned="#1359"}
+:::rules[Posture]{complete planned="#1786"}
 
 P1. The server's chain decides the order of commits. The server can order them and cannot forge one.
 
@@ -46,7 +46,7 @@ P3. A divergence is shown to the user and never merged in silence.
 
 ### Lost commit
 
-:::rules[Lost commits]{complete planned="#1359"}
+:::rules[Lost commits]{complete planned="#1786"}
 
 L1. A device that does not see its own commit on the server's chain within a timeout sends it again, with growing pauses. A duplicate is refused, so a repeat is safe.
 
@@ -60,7 +60,7 @@ The schedule is in code, as a value object with no clock of its own:
 
 ### State divergence
 
-:::rules[Divergence]{complete planned="#1359"}
+:::rules[Divergence]{complete planned="#1786"}
 
 D1. A device that is behind replays the missed commits in order.
 
@@ -74,7 +74,7 @@ One entry point answers all of it, with one of four outcomes:
 
 ### Concurrent commits with the wrong ordering
 
-:::rules[Concurrency]{complete planned="#1359"}
+:::rules[Concurrency]{complete planned="#1786"}
 
 O1. When two members commit against one epoch, the order decides. The loser drops its commit and its write key, applies the winner's, and proposes its change again without asking the user.
 
@@ -88,15 +88,15 @@ After a suspected compromise the whole group moves to a new epoch at once. Two s
 
 :::rules[Re-keying]{complete}
 
-K1 (planned #1359). A re-key opens a fresh epoch. Every member exports its AMK and stores it in the escrow before first use ([](/design/cryptography/album-keys/#where-an-amk-comes-from)).
+K1 (planned #1787). A re-key opens a fresh epoch. Every member exports its AMK and stores it in the escrow before first use ([](/design/cryptography/album-keys/#where-an-amk-comes-from)).
 
-K2 (planned #1359). It runs for an owner's decision, a suspected compromise or a schedule, and is idempotent under its `intent_id`. The commit is the cutover: until a member applies it, the album stays on the earlier epoch for that member. A crash after the commit resumes with the delivery.
+K2 (planned #1787). It runs for an owner's decision, a suspected compromise or a schedule, and is idempotent under its `intent_id`. The commit is the cutover: until a member applies it, the album stays on the earlier epoch for that member. A crash after the commit resumes with the delivery.
 
 K3. The new write key goes to the remaining writers only (:rule[design/cryptography/album-keys#M4]).
 
 K4. A re-key after a compromise, or at the owner's word, replaces **every** leaf in one commit. It removes each other device's leaf and adds the device again from a fresh KeyPackage. The committer's own leaf takes a new encryption key and a new signature key. It is refused before it starts if one device has no fresh KeyPackage, because one leaf left in place leaves the attacker in. A schedule suspects nobody, so its re-key is an ordinary commit.
 
-K5 (planned #1359). If a run stalls, any of the owner's devices recovers the AMKs from the album's escrow ([](/design/backup-recovery/#album-key-escrow)) and drives a clean epoch.
+K5 (planned #1787). If a run stalls, any of the owner's devices recovers the AMKs from the album's escrow ([](/design/backup-recovery/#album-key-escrow)) and drives a clean epoch.
 
 K6. A member whose leaf was replaced comes back by the Welcome. It keeps every AMK it held, whatever the album's history policy gives a newcomer, and refuses an album whose history is not the one it was in. The committer keeps the commit and the Welcome until the ceremony is finished, because a member has no other way back.
 
@@ -118,4 +118,5 @@ Not tested: anything over a network or a real server chain.
 
 ## Gaps
 
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums, and with them reconciliation and re-keying.
+- [#1786](https://github.com/Capsulsaurus/Capsule/issues/1786): the chain on the server, and reconciliation against it.
+- [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): re-keying from a client.

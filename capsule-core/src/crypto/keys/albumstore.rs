@@ -237,6 +237,12 @@ pub struct PersistedAlbum {
     /// The attested authority state. For a backup-recovered album, the public ledger the artifact
     /// carried, or `None` when it carried none.
     pub authority: Option<PersistedAuthority>,
+    /// The state of the album's MLS group
+    /// ([`OpenMlsAuthority::export_state`](crate::crypto::authority::OpenMlsAuthority::export_state)),
+    /// on a device that is in it. It holds this device's leaf secrets, so it stays in this file: no
+    /// escrow and no backup carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<ByteBuf>,
 }
 
 impl Drop for PersistedAlbum {
@@ -244,8 +250,12 @@ impl Drop for PersistedAlbum {
         for (_, _, amk) in &mut self.amks {
             amk.zeroize();
         }
-        let seeds = [&mut self.write_tier_seed64, &mut self.admin_seed64];
-        for seed in seeds.into_iter().flatten() {
+        let secrets = [
+            &mut self.write_tier_seed64,
+            &mut self.admin_seed64,
+            &mut self.group,
+        ];
+        for seed in secrets.into_iter().flatten() {
             seed.as_mut_slice().zeroize();
         }
     }
@@ -272,6 +282,7 @@ impl PersistedAlbum {
             write_tier_seed64: None,
             admin_seed64: None,
             authority,
+            group: None,
         };
         album.normalize();
         album
@@ -308,10 +319,9 @@ impl PersistedAlbum {
     /// This album's **server-side key escrow**: the album id, then the album's canonical CBOR
     /// sealed under the account master key for that album ([`SealPurpose::AlbumEscrow`]).
     ///
-    /// Everything the album holds travels — every epoch's AMK, the write-tier and admin seeds,
-    /// and the authority, less the oldest sets of admitted creates when they take too much room
+    /// Every epoch's AMK travels, with the write-tier and admin seeds and the authority, less the oldest sets of admitted creates when they take too much room
     /// ([`SignedEpochLedger::trim_creates`]) — so a device recovered from the master key alone holds the album as
-    /// the device that escrowed it did. It adds no root: only the master key opens it, and the
+    /// the device that escrowed it did, but for the MLS group, whose secrets are one device's own. It adds no root: only the master key opens it, and the
     /// master key already opens the keystore file this is a slice of. The seal draws a fresh
     /// nonce, so two escrows of one state differ in their bytes;
     /// [`escrow_matches`](Self::escrow_matches) compares what they open to.
@@ -361,6 +371,7 @@ impl PersistedAlbum {
                 found,
             });
         }
+        album.group = None;
         album.normalize();
         Ok(album)
     }
@@ -440,6 +451,7 @@ impl PersistedAlbum {
     /// normalized form.
     fn escrow_plaintext(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut album = self.clone();
+        album.group = None;
         album.normalize();
         if let Some(PersistedAuthority::Reference(ledger)) = &mut album.authority {
             ledger.trim_creates(ESCROWED_CREATES_LEN);

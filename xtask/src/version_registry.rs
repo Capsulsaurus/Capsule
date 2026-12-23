@@ -447,10 +447,13 @@ const STORAGE: &[Row] = &[
     },
     Row {
         scheme: "MLS group state",
-        declared: "none",
-        constants: &[],
-        bump: "None stated",
-        class: "—",
+        declared: "{GROUP_STATE_VERSION}",
+        constants: &[(
+            "GROUP_STATE_VERSION",
+            "capsule-core/src/crypto/authority/openmls_authority/mod.rs",
+        )],
+        bump: "Encoding change, OpenMLS's own storage included",
+        class: "R",
     },
     Row {
         scheme: "Server migrations",

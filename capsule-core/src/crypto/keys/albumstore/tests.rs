@@ -38,6 +38,7 @@ fn fixture() -> (AlbumStore, Uuid, Uuid) {
         authority: Some(
             PersistedAuthority::capture(&Authority::Reference(Box::new(authority))).unwrap(),
         ),
+        group: Some(ByteBuf::from(vec![0x6D; 64])),
     });
     store.upsert(PersistedAlbum::recovered(
         recovered,

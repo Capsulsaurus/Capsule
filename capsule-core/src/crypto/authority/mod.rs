@@ -11,7 +11,8 @@
 //! 4. whether a **create of a closed epoch** was [admitted](Admission).
 //!
 //! Two backends implement this seam:
-//! - [`ReferenceAuthority`] — the deterministic, admin-signature-backed offline/test authority.
+//! - [`ReferenceAuthority`] — the album's admin-signed epoch ledger: what a client judges by, and what
+//!   an escrow and a backup carry.
 //!   It preserves every property `verify_asset` tests for with no MLS dependency, and remains
 //!   available on every build (including the wasm sealing build).
 //! - [`OpenMlsAuthority`] — the design-target backend over a live OpenMLS group pinned to the
@@ -85,12 +86,12 @@ pub trait AlbumAuthority {
 
 /// A concrete album authority behind the [`AlbumAuthority`] seam, so a holder (e.g.
 /// `Workspace`) can store either backend without naming a
-/// concrete type. `Reference` is the offline/test default present on every build; `OpenMls` is
+/// concrete type. `Reference` is the ledger every album has, present on every build; `OpenMls` is
 /// the live MLS backend, available only under the `mls` feature (host-only). The enum itself
 /// implements [`AlbumAuthority`], so `&Authority` coerces to `&dyn AlbumAuthority` at every
 /// `verify_asset` call site.
 pub enum Authority {
-    /// The offline, admin-signed epoch-ledger authority.
+    /// The admin-signed epoch ledger.
     Reference(Box<ReferenceAuthority>),
     /// The live OpenMLS-group authority (X-Wing suite `0x004D`).
     #[cfg(feature = "mls")]
@@ -150,6 +151,16 @@ impl Authority {
     /// closed with. Others are not taken.
     pub fn learn_creates(&mut self, epoch: AmkVersion, creates: AdmittedCreates) -> bool {
         self.admissions_mut().learn(epoch.0, creates)
+    }
+
+    /// The creates admitted under the current epoch so far.
+    #[must_use]
+    pub fn open_creates(&self) -> &AdmittedCreates {
+        match self {
+            Authority::Reference(a) => a.admissions.open(),
+            #[cfg(feature = "mls")]
+            Authority::OpenMls(a) => a.admissions.open(),
+        }
     }
 
     /// The creates a closed epoch admitted, when this device holds them.

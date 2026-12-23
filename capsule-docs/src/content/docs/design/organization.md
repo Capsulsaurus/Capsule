@@ -38,11 +38,11 @@ Keys and membership are on [](/design/cryptography/album-keys/) and [](/design/c
 
 :::rules[Container albums]{open="keys, roles and membership are on the album keys and MLS pages"}
 
-A1 (planned #1359). A container album is the sharing and access-control boundary, and is one MLS group. Today an album is created without one.
+A1. A container album is the sharing and access-control boundary, and is founded as one MLS group. An album recovered from its escrow has none until it is given one ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 
-A2 (planned #1359). A role is read, write or admin, and is held as keys delivered over MLS. A change of role is a commit and starts a new epoch.
+A2 (planned #1787). A role is read, write or admin, and is held as keys delivered over MLS. A change of role is a commit and starts a new epoch.
 
-A3 (planned #1359). An invitation adds all of the invitee's verified devices, and the history they receive follows the album's `history_policy` ([](/design/cryptography/mls/#history-delivery-for-new-joiners)). A removal starts a new epoch.
+A3 (planned #1787). An invitation adds all of the invitee's verified devices, and the history they receive follows the album's `history_policy` ([](/design/cryptography/mls/#history-delivery-for-new-joiners)). A removal starts a new epoch.
 
 A4 (planned #1620). A move is a signed action naming the asset, the target album and the epoch. A replay finds the target state and does nothing, and concurrent moves resolve by commit order. No such action exists.
 
@@ -262,4 +262,4 @@ The signed `retention_until`, which no server setting can shorten: [](/design/or
 
 ## Gaps
 
-MLS albums [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), stored default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).
+album members over MLS [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787), stored default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477), library settings [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454), motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), whole-stack verbs [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482), culling audit [#393](https://github.com/Capsulsaurus/Capsule/issues/393).

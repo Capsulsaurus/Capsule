@@ -245,15 +245,15 @@ L1. A bug or compromise on one side of a shell does not cross it.
 
 The shells, and no others:
 
-| Shell                 | Boundary                                                                                                                                         | Owner                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
-| Per-version           | Album protocol pinning isolates a buggy version from the albums of another                                                                       | [](/design/versioning/#album-protocol-version-pinning) |
-| Per-album             | MLS group, per-epoch AMK and write-tier key. Production albums are not on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) | [](/design/cryptography/mls/)                          |
-| Per-event             | Each lifecycle action is its own signed, chained record                                                                                          | [](/design/cryptography/provenance/)                   |
-| Per-account           | Each account has its own master key, identity key and recovery secret                                                                            | [](/design/cryptography/keys/)                         |
-| Per-peer (federation) | Capability tokens, error budgets, new-peer quarantine                                                                                            | [](/design/federation/)                                |
-| Per-device (peering)  | Device directory enforced in the TLS handshake; identity only, since every device holds the account's keys                                       | [](/design/peering/#establishing-the-channel)          |
-| Per-link (web upload) | Link caps and inbox isolation                                                                                                                    | [](/design/web-upload/#security-contract)              |
+| Shell                 | Boundary                                                                                                                                  | Owner                                                  |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Per-version           | Album protocol pinning isolates a buggy version from the albums of another                                                                | [](/design/versioning/#album-protocol-version-pinning) |
+| Per-album             | MLS group, per-epoch AMK and write-tier key. A group has one member so far ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)) | [](/design/cryptography/mls/)                          |
+| Per-event             | Each lifecycle action is its own signed, chained record                                                                                   | [](/design/cryptography/provenance/)                   |
+| Per-account           | Each account has its own master key, identity key and recovery secret                                                                     | [](/design/cryptography/keys/)                         |
+| Per-peer (federation) | Capability tokens, error budgets, new-peer quarantine                                                                                     | [](/design/federation/)                                |
+| Per-device (peering)  | Device directory enforced in the TLS handshake; identity only, since every device holds the account's keys                                | [](/design/peering/#establishing-the-channel)          |
+| Per-link (web upload) | Link caps and inbox isolation                                                                                                             | [](/design/web-upload/#security-contract)              |
 
 ## Validation
 

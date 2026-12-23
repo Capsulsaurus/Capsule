@@ -325,10 +325,9 @@ A2 (planned #1482). A stack edit stages every file and renames them together. An
 A3 (planned #1293, #1482). A batch metadata change (a time correction, a duplicate merge, a rule action, a stack-wide
 hide or trash) is staged and committed together under the same rule.
 
-A4 (planned #1359). An epoch bump and its write-tier rotation are one MLS commit. The MLS authority does this; no
-production album runs on it.
+A4. An epoch bump and its write-tier rotation are one MLS commit. The keys, the group and the ledger's attestation reach the album keystore in one write.
 
-A5 (planned #1359). An album upgrade is one MLS commit, the tombstone.
+A5 (planned #1787). An album upgrade is one MLS commit, the tombstone.
 
 A6. A lifecycle manifest and its provenance are the same act, because the entry is the manifest and its chain link.
 

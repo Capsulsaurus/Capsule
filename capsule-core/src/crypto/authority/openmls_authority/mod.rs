@@ -91,7 +91,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::AlbumAuthority;
-use super::admission::{Admission, Admissions, EpochClosing};
+use super::admission::{Admission, Admissions, AdmittedCreates, EpochClosing};
 use crate::ambient::IdSource;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{
@@ -129,6 +129,10 @@ pub(crate) fn pinned_capabilities() -> Capabilities {
 
 /// The AMK content-key length (32 bytes), matching [`Amk`](crate::crypto::keys::Amk).
 pub(crate) const AMK_LEN: usize = 32;
+
+/// The version of the form [`OpenMlsAuthority::export_state`] writes. OpenMLS's own storage is
+/// inside, so a release of it that stores a group differently raises this too.
+const GROUP_STATE_VERSION: u16 = 1;
 
 /// The seed length of a hybrid write-tier signing key (32-byte Ed25519 seed ‖ 32-byte ML-DSA ξ).
 /// The per-epoch write-tier keypair is **minted** by the committer (never derived from group
@@ -211,6 +215,9 @@ pub enum OpenMlsAuthorityError {
     /// Durable group-state export/import failed.
     #[error("mls persistence: {0}")]
     Persist(String),
+    /// The group state is of a format this build does not read.
+    #[error("mls group state of format version {0}, which this build does not read")]
+    StateVersion(u16),
     /// A write / ceremony was attempted on a **tombstoned** (frozen) album: the album has been
     /// upgraded and all activity has moved to the fork. Reads are unaffected — only writes refuse.
     #[error("album is tombstoned under upgrade intent {0}")]
@@ -873,6 +880,44 @@ impl OpenMlsAuthority {
         self.rotate(CommitPlan::default())
     }
 
+    /// Open the next epoch of a group this device is the only member of, so that nothing has to be
+    /// delivered. `user_id` is the account the device belongs to now: a library gets its account id
+    /// from the server after it founded its first album, and its leaf and the album's owner follow
+    /// here. `creates` are the ones the closed epoch admitted.
+    ///
+    /// # Errors
+    ///
+    /// [`OpenMlsAuthorityError::NotEntitled`] when the group has another member. The epoch and the
+    /// account stay as they were on every error.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, %user_id))]
+    pub fn advance_alone(
+        &mut self,
+        user_id: Uuid,
+        creates: &AdmittedCreates,
+    ) -> Result<AmkVersion> {
+        self.ensure_not_tombstoned()?;
+        if self.member_count() != 1 {
+            return Err(OpenMlsAuthorityError::NotEntitled(
+                "the group has other members, who need the commit".into(),
+            ));
+        }
+        self.admissions.record(creates.iter());
+        let from = std::mem::replace(&mut self.identity.user_id, user_id);
+        let rebind = from != user_id;
+        let plan = CommitPlan {
+            rebind,
+            fresh_signer: rebind,
+            ..CommitPlan::default()
+        };
+        if let Err(error) = self.stage(plan) {
+            self.identity.user_id = from;
+            return Err(error);
+        }
+        let version = self.merge_staged()?;
+        tracing::info!(album_id = %self.album_id, epoch = version.0, rebind, "OpenMLS epoch advanced by the only member");
+        Ok(version)
+    }
+
     /// Commit a `plan` that adds nobody, and prepare the new epoch's keys for the members.
     fn rotate(&mut self, plan: CommitPlan) -> Result<RemoveOutcome> {
         self.ensure_not_tombstoned()?;
@@ -1333,6 +1378,7 @@ impl OpenMlsAuthority {
             })
             .collect();
         let persisted = PersistedState {
+            version: GROUP_STATE_VERSION,
             album_id: self.album_id,
             user_id: self.identity.user_id,
             device_id: self.identity.device_id,
@@ -1371,8 +1417,14 @@ impl OpenMlsAuthority {
     /// whose key `dsk` is.
     #[tracing::instrument(skip_all)]
     pub fn import_state(bytes: &[u8], dsk: Arc<dyn Signer>) -> Result<Self> {
-        let persisted: PersistedState = crate::cbor::from_slice(bytes)
-            .map_err(|e| OpenMlsAuthorityError::Persist(format!("decode: {e}")))?;
+        let decode =
+            |e: crate::cbor::CanonicalError| OpenMlsAuthorityError::Persist(format!("decode: {e}"));
+        // Read on its own: another version's fields need not be this one's.
+        let StateVersion { version } = crate::cbor::from_slice(bytes).map_err(decode)?;
+        if version != GROUP_STATE_VERSION {
+            return Err(OpenMlsAuthorityError::StateVersion(version));
+        }
+        let persisted: PersistedState = crate::cbor::from_slice(bytes).map_err(decode)?;
 
         let provider = CapsuleMlsProvider::import_bytes(&persisted.storage_blob)?;
         // Recover the MLS leaf signer from the storage keyspace by its public key.
@@ -1467,9 +1519,16 @@ struct PersistedEpoch {
     held: bool,
 }
 
+/// The one field every version of a [`PersistedState`] has.
+#[derive(Deserialize)]
+struct StateVersion {
+    version: u16,
+}
+
 /// The durable state blob for an [`OpenMlsAuthority`].
 #[derive(Serialize, Deserialize)]
 struct PersistedState {
+    version: u16,
     album_id: Uuid,
     user_id: Uuid,
     device_id: Uuid,

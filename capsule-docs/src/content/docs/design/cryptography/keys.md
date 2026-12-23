@@ -75,7 +75,7 @@ Open an entry to see how each key is made, what opens it and where it is specifi
 
       - **Admin-tier key**: private :size[SEED_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs" times="2"}, one pair per album
 
-        Random. Signs the epoch ledger of an album that has no MLS group. Only the owner's devices and this escrow hold it ([](/design/cryptography/album-keys/#album-master-keys-amks)).
+        Random. Signs the album's epoch ledger. Only the owner's devices and this escrow hold it ([](/design/cryptography/album-keys/#album-master-keys-amks)).
 
     - **Drop Key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, one pair per upload link
 

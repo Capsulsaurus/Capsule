@@ -33,6 +33,9 @@ pub(super) struct CommitPlan {
     /// Whether this device's own leaf takes a new signature key too. A commit always gives it a new
     /// encryption key.
     pub fresh_signer: bool,
+    /// Whether this device, the group's only member, goes on as another account and stays the owner.
+    /// Nobody else is there to judge the commit, and no other commit may do this.
+    pub rebind: bool,
     /// The freeze it declares, for the one tombstone commit of an upgrade.
     pub tombstone: Option<TombstoneMark>,
 }
@@ -86,6 +89,11 @@ impl OpenMlsAuthority {
         let creates = self.admissions.open().clone();
         let closing = creates.closing();
         let context = AlbumContext {
+            owner: if plan.rebind {
+                self.identity.user_id
+            } else {
+                self.context.owner
+            },
             roles: plan.roles.unwrap_or_else(|| self.context.roles.clone()),
             amk_version: self.next_version()?,
             write_tier_pub: write_tier.verifying_key(),
@@ -147,7 +155,9 @@ impl OpenMlsAuthority {
             .group
             .pending_commit()
             .ok_or_else(|| OpenMlsAuthorityError::Commit("no commit is pending".into()))?;
-        self.judge_commit(staged, self.group.own_leaf_index(), closing)?;
+        if !plan.rebind {
+            self.judge_commit(staged, self.group.own_leaf_index(), closing)?;
+        }
         let own_leaf = staged.update_path_leaf_node().ok_or_else(|| {
             OpenMlsAuthorityError::Commit("the commit carries no leaf of its own".into())
         })?;

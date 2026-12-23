@@ -44,6 +44,11 @@ impl AdmittedCreates {
         self.0.get(asset_id) == Some(create_hash)
     }
 
+    /// The creates of the set, by asset id.
+    pub fn iter(&self) -> impl Iterator<Item = (Uuid, Hash32)> + '_ {
+        self.0.iter().map(|(asset_id, hash)| (*asset_id, *hash))
+    }
+
     /// How many creates the set holds.
     #[must_use]
     pub fn len(&self) -> usize {

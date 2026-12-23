@@ -23,7 +23,7 @@ Read these before the design.
 - **Capsule has had no independent security audit.** Several libraries below it have not either ([](#what-it-is-built-from)).
 - **The local library is not encrypted.** Originals are ordinary files on the user's disk. These pages protect data that leaves the device.
 - **Every enrolled device holds the account.** A device stores the master key, so a compromised device is a compromised account, and the past is readable ([](/design/cryptography/keys/#master-key-compromise)). Taking the root keys off the devices is proposed (:adr[0050]).
-- **Album membership is not MLS yet.** Every production album runs on an offline, owner-signed ledger. The MLS code is built and tested in the core, but no client creates or joins a group ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
+- **An album's MLS group has one member.** A client founds the group of each album it creates and takes the album's keys from it. Adding a person or a second device is built and tested in the core, and no client does it ([#1787](https://github.com/Capsulsaurus/Capsule/issues/1787)).
 - **The server sees metadata.** It holds owner ids, blob sizes, timing, and signed manifests in plaintext, though no key and no photo.
 
 ## Goals
@@ -153,4 +153,4 @@ G5. A signed or stored structure is one canonical encoding. The canonical encode
 ## Gaps
 
 - [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): hybrid signatures on MLS commits, messages and GroupInfo.
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): production albums on MLS.
+- [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): album members over MLS.

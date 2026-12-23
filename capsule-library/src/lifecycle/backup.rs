@@ -206,9 +206,8 @@ impl Workspace {
     fn backup_input(&self) -> Result<BackupInput> {
         let PeerExport { assets, mut amks } = self.backup_assets()?;
 
-        // Each exported album's public authority. Only the reference ledger travels: an MLS
-        // authority's exported state holds the group's private secrets, which a backup must not
-        // escrow, so such an album exports unverifiable until its ledger has a public form.
+        // Each exported album's public ledger. The album's MLS group stays behind: its state holds
+        // this device's leaf secrets.
         let mut authorities = BTreeMap::new();
         for album_id in amks.keys().map(|(album, _)| *album) {
             match self.authorities.get(&album_id) {

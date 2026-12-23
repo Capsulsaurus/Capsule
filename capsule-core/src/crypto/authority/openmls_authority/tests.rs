@@ -1833,6 +1833,57 @@ fn rekey_group_makes_precompromise_keys_useless() {
     ));
 }
 
+/// A library gets its account id from the server after it founded its first album.
+#[test]
+fn an_only_member_goes_on_as_the_account_the_server_named() {
+    let founder = Device::new(0x1, 0x11, 1);
+    let mut owner =
+        OpenMlsAuthority::create_album(founder.identity(), ALBUM, HistoryPolicy::Full).unwrap();
+    let named = Device::new(0x9, 0x11, 1);
+    let admitted: AdmittedCreates = [(Uuid::from_u128(5), Hash32([5; 32]))]
+        .into_iter()
+        .collect();
+    let version = owner.advance_alone(named.user_id, &admitted).unwrap();
+    assert_eq!(version, AmkVersion(2));
+    assert_eq!(owner.owner(), named.user_id);
+    assert_eq!(owner.admissions.creates_of(1), Some(&admitted));
+
+    // It adds, rotates and is verified as that account, after a restart too.
+    let state = owner.export_state().unwrap();
+    let mut owner = OpenMlsAuthority::import_state(&state, Arc::new(founder.dsk.clone())).unwrap();
+    let mut member = add_and_join(&mut owner, &writer_device());
+    member
+        .process_commit(&to_in(owner.rotate_epoch().unwrap().commit), &known())
+        .unwrap();
+    assert_eq!(member.owner(), named.user_id);
+    assert!(member.leaf_indices_of_user(founder.user_id).is_empty());
+
+    let before = owner.export_state().unwrap();
+    assert!(matches!(
+        owner.advance_alone(founder.user_id, &admitted),
+        Err(OpenMlsAuthorityError::NotEntitled(_))
+    ));
+    assert_eq!(owner.export_state().unwrap(), before);
+}
+
+#[test]
+fn a_group_state_of_another_format_is_refused() {
+    #[derive(serde::Serialize)]
+    struct Later {
+        version: u16,
+        moved: u8,
+    }
+    let later = crate::cbor::to_canonical_vec(&Later {
+        version: GROUP_STATE_VERSION + 1,
+        moved: 0,
+    })
+    .unwrap();
+    assert!(matches!(
+        OpenMlsAuthority::import_state(&later, Arc::new(writer_device().dsk)),
+        Err(OpenMlsAuthorityError::StateVersion(version)) if version == GROUP_STATE_VERSION + 1
+    ));
+}
+
 /// **Re-keying atomicity (smoke).** Inject a crash mid-rekey (between the commit and the broadcast)
 /// by exporting/reloading; the ceremony resumes on restart and completes the broadcast without
 /// advancing the epoch a second time (the `intent_id` keeps it idempotent).

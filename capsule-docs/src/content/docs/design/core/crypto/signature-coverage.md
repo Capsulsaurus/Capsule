@@ -165,5 +165,5 @@ Not tested: a derivative manifest no device signed (:rule[C8]).
 
 ## Gaps
 
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS.
+- [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): album members over MLS.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): missing checks.
