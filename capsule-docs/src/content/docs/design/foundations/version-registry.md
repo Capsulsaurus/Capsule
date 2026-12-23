@@ -40,7 +40,7 @@ what the version means.
 A version that nothing compares protects nothing: the custody receipt and the library config each carry one that no
 reader checks. A version bumped in one place and not in another splits the system in two. And a table of values kept by
 hand goes stale: this page once listed values that the code had already left behind. So it names where each value is
-declared and shows the declaration itself, and it holds no number of its own.
+declared and holds no number of its own. A name with a dotted underline opens the declaration as it is in the code.
 
 Nothing is released. Until [](#the-freeze), no scheme has a first-available version and none has a patch.
 
@@ -60,87 +60,43 @@ The classes are closed. Whatever the class, an object a reader does not understa
 
 ## Wire and Protocol
 
-| Scheme                 | Declared as                              | Bump rule                                       | Class |
-| ---------------------- | ---------------------------------------- | ----------------------------------------------- | ----- |
-| API path               | `/v1` in the route attributes            | A change the protocol window cannot span        | R     |
-| OpenAPI dialect        | `SPEC_VERSION`                           | Toolchain decision                              | G     |
-| OpenAPI `info.version` | the framework's default                  | :rule[V1]                                       | —     |
-| Protocol date          | `PROTOCOL_VERSION`                       | Any semantic change, or a new closed-enum value | W     |
-| Server window          | `DEFAULT_PROTOCOL_MIN` and `_MAX`        | Deprecation policy                              | W     |
-| Minimum client build   | `DEFAULT_MIN_CLIENT_BUILD`               | Deprecation policy                              | W     |
-| Sync cursor            | `CURSOR_VERSION`, `EPOCH_CURSOR_VERSION` | Layout change; old cursors answer as malformed  | R     |
-| Peering protocol       | `PEERING_PROTOCOL` and `_MIN`            | Frame or order change                           | W     |
-| Offer exchange         | `OFFER_EXCHANGE_PROTOCOL`                | Offer or answer frame change                    | W     |
-| Hand-off container     | `HAND_OFF_FORMAT`                        | Layout change                                   | R     |
-| Enrollment payload     | `ENROLLMENT_PAYLOAD_VERSION`             | Payload change                                  | R     |
-| Federation contexts    | `REQUEST_CONTEXT`, `HINT_CONTEXT`        | Signed bytes change                             | R     |
-
-::source{file="capsule-server/src/upload/policy.rs" symbol="DEFAULT_PROTOCOL_MIN"}
-
-::source{file="capsule-server/src/upload/policy.rs" symbol="DEFAULT_MIN_CLIENT_BUILD"}
-
-::source{file="capsule-server/src/sync/cursor.rs" symbol="CURSOR_VERSION"}
-
-::source{file="capsule-server/src/sync/cursor.rs" symbol="EPOCH_CURSOR_VERSION"}
-
-::source{file="capsule-sdk/src/peering/channel.rs" symbol="PEERING_PROTOCOL_MIN"}
-
-::source{file="capsule-sdk/src/peering/channel.rs" symbol="OFFER_EXCHANGE_PROTOCOL"}
-
-::source{file="capsule-sdk/src/peering/delegation.rs" symbol="HAND_OFF_FORMAT"}
-
-::source{file="capsule-core/src/enrollment.rs" symbol="ENROLLMENT_PAYLOAD_VERSION"}
+| Scheme                 | Declared as                                                                                                                                             | Bump rule                                       | Class |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ----- |
+| API path               | `/v1` in the route attributes                                                                                                                           | A change the protocol window cannot span        | R     |
+| OpenAPI dialect        | :source[SPEC_VERSION]{file="capsule-server/src/lib.rs"}                                                                                                 | Toolchain decision                              | G     |
+| OpenAPI `info.version` | the framework's default                                                                                                                                 | :rule[V1]                                       | —     |
+| Protocol date          | :source[PROTOCOL_VERSION]{file="capsule-core/src/crypto/primitives.rs"}                                                                                 | Any semantic change, or a new closed-enum value | W     |
+| Server window          | :source[DEFAULT_PROTOCOL_MIN]{file="capsule-server/src/upload/policy.rs"} and :source[DEFAULT_PROTOCOL_MAX]{file="capsule-server/src/upload/policy.rs"} | Deprecation policy                              | W     |
+| Minimum client build   | :source[DEFAULT_MIN_CLIENT_BUILD]{file="capsule-server/src/upload/policy.rs"}                                                                           | Deprecation policy                              | W     |
+| Sync cursor            | :source[CURSOR_VERSION]{file="capsule-server/src/sync/cursor.rs"}, :source[EPOCH_CURSOR_VERSION]{file="capsule-server/src/sync/cursor.rs"}              | Layout change; old cursors answer as malformed  | R     |
+| Peering protocol       | :source[PEERING_PROTOCOL]{file="capsule-sdk/src/peering/channel.rs"} and :source[PEERING_PROTOCOL_MIN]{file="capsule-sdk/src/peering/channel.rs"}       | Frame or order change                           | W     |
+| Offer exchange         | :source[OFFER_EXCHANGE_PROTOCOL]{file="capsule-sdk/src/peering/channel.rs"}                                                                             | Offer or answer frame change                    | W     |
+| Hand-off container     | :source[HAND_OFF_FORMAT]{file="capsule-sdk/src/peering/delegation.rs"}                                                                                  | Layout change                                   | R     |
+| Enrollment payload     | :source[ENROLLMENT_PAYLOAD_VERSION]{file="capsule-core/src/enrollment.rs"}                                                                              | Payload change                                  | R     |
+| Federation contexts    | :source[REQUEST_CONTEXT]{file="capsule-server/src/federation/scheme.rs"}, :source[HINT_CONTEXT]{file="capsule-server/src/federation/hints.rs"}          | Signed bytes change                             | R     |
 
 ## Signed and Sealed Formats
 
-| Scheme                    | Declared as                                                            | Bump rule                       | Class |
-| ------------------------- | ---------------------------------------------------------------------- | ------------------------------- | ----- |
-| Crypto suite              | `CRYPTO_SUITE_ID`                                                      | Any primitive changes           | R     |
-| MLS ciphersuite           | `PINNED_CIPHERSUITE_ID`                                                | New suite id                    | R     |
-| HKDF labels               | `info`, one per derivation                                             | Salt, input or output change    | R     |
-| Blob header               | planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)) | Layout, geometry or AAD change  | R     |
-| Provenance record         | `PROVENANCE_RECORD_VERSION`                                            | Field meaning change            | Q     |
-| Asset manifest            | `ASSET_MANIFEST_VERSION`                                               | Non-additive change             | Q     |
-| Derivative manifest       | `DERIVATIVE_MANIFEST_VERSION`                                          | Non-additive change             | R     |
-| Sidecar                   | `SIDECAR_SCHEMA_V1`                                                    | Non-additive change             | Q     |
-| Album and stack documents | a leading schema field, as in the sidecar                              | Non-additive change             | Q     |
-| LQIP                      | `LQIP_FORMAT_V1`                                                       | Any encoding change             | F     |
-| Share metadata            | `SHARE_METADATA_VERSION`                                               | Non-additive change             | R     |
-| Custody receipt           | `RECEIPT_VERSION`                                                      | Non-additive change             | —     |
-| Storage attestation       | `STORAGE_ATTESTATION_VERSION`                                          | Non-additive change             | R     |
-| Owner ledger              | `LEDGER_VERSION`                                                       | New kind or field               | R     |
-| Directory copy            | `DIRECTORY_COPY_VERSION`                                               | Encoding change                 | R     |
-| Backup artifact           | `ARTIFACT_FORMAT_VERSION`                                              | Required entry or crypto change | R     |
-| Device cohort             | `DEVICE_COHORT_V1`                                                     | Input change                    | —     |
-| Import scope              | `IMPORT_SCOPE_V1`                                                      | Input change                    | —     |
-
-::source{file="capsule-core/src/crypto/primitives.rs" symbol="CRYPTO_SUITE_ID"}
-
-::source{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs" symbol="PINNED_CIPHERSUITE_ID"}
-
-::source{file="capsule-core/src/crypto/primitives.rs" symbol="info"}
-
-::source{file="capsule-core/src/crypto/provenance/record.rs" symbol="PROVENANCE_RECORD_VERSION"}
-
-::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="ASSET_MANIFEST_VERSION"}
-
-::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="DERIVATIVE_MANIFEST_VERSION"}
-
-::source{file="capsule-core/src/sidecar/sidecar_v1.rs" symbol="SIDECAR_SCHEMA_V1"}
-
-::source{file="capsule-core/src/lqip/mod.rs" symbol="LQIP_FORMAT_V1"}
-
-::source{file="capsule-core/src/sharing/mod.rs" symbol="SHARE_METADATA_VERSION"}
-
-::source{file="capsule-server/src/attestation/mod.rs" symbol="RECEIPT_VERSION"}
-
-::source{file="capsule-core/src/crypto/storage_attestation.rs" symbol="STORAGE_ATTESTATION_VERSION"}
-
-::source{file="capsule-server/src/ledger/mod.rs" symbol="LEDGER_VERSION"}
-
-::source{file="capsule-server/src/ledger/directory.rs" symbol="DIRECTORY_COPY_VERSION"}
-
-::source{file="capsule-core/src/backup/mod.rs" symbol="ARTIFACT_FORMAT_VERSION"}
+| Scheme                    | Declared as                                                                                       | Bump rule                       | Class |
+| ------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------- | ----- |
+| Crypto suite              | :source[CRYPTO_SUITE_ID]{file="capsule-core/src/crypto/primitives.rs"}                            | Any primitive changes           | R     |
+| MLS ciphersuite           | :source[PINNED_CIPHERSUITE_ID]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"} | New suite id                    | R     |
+| HKDF labels               | :source[info]{file="capsule-core/src/crypto/primitives.rs"}, one per derivation                   | Salt, input or output change    | R     |
+| Blob header               | planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357))                            | Layout, geometry or AAD change  | R     |
+| Provenance record         | :source[PROVENANCE_RECORD_VERSION]{file="capsule-core/src/crypto/provenance/record.rs"}           | Field meaning change            | Q     |
+| Asset manifest            | :source[ASSET_MANIFEST_VERSION]{file="capsule-core/src/crypto/provenance/manifest.rs"}            | Non-additive change             | Q     |
+| Derivative manifest       | :source[DERIVATIVE_MANIFEST_VERSION]{file="capsule-core/src/crypto/provenance/manifest.rs"}       | Non-additive change             | R     |
+| Sidecar                   | :source[SIDECAR_SCHEMA_V1]{file="capsule-core/src/sidecar/sidecar_v1.rs"}                         | Non-additive change             | Q     |
+| Album and stack documents | a leading schema field, as in the sidecar                                                         | Non-additive change             | Q     |
+| LQIP                      | :source[LQIP_FORMAT_V1]{file="capsule-core/src/lqip/mod.rs"}                                      | Any encoding change             | F     |
+| Share metadata            | :source[SHARE_METADATA_VERSION]{file="capsule-core/src/sharing/mod.rs"}                           | Non-additive change             | R     |
+| Custody receipt           | :source[RECEIPT_VERSION]{file="capsule-server/src/attestation/mod.rs"}                            | Non-additive change             | —     |
+| Storage attestation       | :source[STORAGE_ATTESTATION_VERSION]{file="capsule-core/src/crypto/storage_attestation.rs"}       | Non-additive change             | R     |
+| Owner ledger              | :source[LEDGER_VERSION]{file="capsule-server/src/ledger/mod.rs"}                                  | New kind or field               | R     |
+| Directory copy            | :source[DIRECTORY_COPY_VERSION]{file="capsule-server/src/ledger/directory.rs"}                    | Encoding change                 | R     |
+| Backup artifact           | :source[ARTIFACT_FORMAT_VERSION]{file="capsule-core/src/backup/mod.rs"}                           | Required entry or crypto change | R     |
+| Device cohort             | :source[DEVICE_COHORT_V1]{file="capsule-core/src/cohort.rs"}                                      | Input change                    | —     |
+| Import scope              | :source[IMPORT_SCOPE_V1]{file="capsule-core/src/import/scope.rs"}                                 | Input change                    | —     |
 
 ### Reserved names
 
@@ -152,29 +108,17 @@ today: each refuses a blob of another kind.
 
 ## Local Storage
 
-| Scheme               | Declared as                | Bump rule                | Class                     |
-| -------------------- | -------------------------- | ------------------------ | ------------------------- |
-| Library layout       | `CURRENT_LIBRARY_VERSION`  | Incompatible layout      | R, for an older value too |
-| Library config       | none                       | None stated              | —                         |
-| Catalog              | `SCHEMA_VERSION` (library) | One appended step        | R                         |
-| CLI database         | `SCHEMA_VERSION` (CLI)     | One appended step        | R                         |
-| Album store          | `ALBUM_STORE_VERSION`      | Encoding change          | R                         |
-| Device signer record | `DEVICE_SIGNER_VERSION`    | Encoding change          | R                         |
-| Attestation key pins | `PIN_FILE_VERSION`         | Encoding change          | R                         |
-| MLS group state      | none                       | None stated              | —                         |
-| Server migrations    | the migrations themselves  | Append only, checksummed | R                         |
-
-::source{file="capsule-core/src/sidecar/library_version.rs" symbol="CURRENT_LIBRARY_VERSION"}
-
-::source{file="capsule-library/src/db/schema.rs" symbol="SCHEMA_VERSION"}
-
-::source{file="capsule-cli/src/db/migrate.rs" symbol="SCHEMA_VERSION"}
-
-::source{file="capsule-core/src/crypto/keys/albumstore.rs" symbol="ALBUM_STORE_VERSION"}
-
-::source{file="capsule-library/src/account.rs" symbol="DEVICE_SIGNER_VERSION"}
-
-::source{file="capsule-library/src/library/key_pins.rs" symbol="PIN_FILE_VERSION"}
+| Scheme               | Declared as                                                                          | Bump rule                | Class                     |
+| -------------------- | ------------------------------------------------------------------------------------ | ------------------------ | ------------------------- |
+| Library layout       | :source[CURRENT_LIBRARY_VERSION]{file="capsule-core/src/sidecar/library_version.rs"} | Incompatible layout      | R, for an older value too |
+| Library config       | none                                                                                 | None stated              | —                         |
+| Catalog              | :source[SCHEMA_VERSION]{file="capsule-library/src/db/schema.rs"} (library)           | One appended step        | R                         |
+| CLI database         | :source[SCHEMA_VERSION]{file="capsule-cli/src/db/migrate.rs"} (CLI)                  | One appended step        | R                         |
+| Album store          | :source[ALBUM_STORE_VERSION]{file="capsule-core/src/crypto/keys/albumstore.rs"}      | Encoding change          | R                         |
+| Device signer record | :source[DEVICE_SIGNER_VERSION]{file="capsule-library/src/account.rs"}                | Encoding change          | R                         |
+| Attestation key pins | :source[PIN_FILE_VERSION]{file="capsule-library/src/library/key_pins.rs"}            | Encoding change          | R                         |
+| MLS group state      | none                                                                                 | None stated              | —                         |
+| Server migrations    | the migrations themselves                                                            | Append only, checksummed | R                         |
 
 ## Product and Tooling Surfaces
 
