@@ -538,14 +538,11 @@ describe('loading a served share link', () => {
         expect(shareOpenCode(thrown)).toBe('malformed');
     });
 
-    test('a peer that does not host the share points at its home server', async () => {
+    test('an answer that names another server is a missing link, and sends nobody there', async () => {
         serve(() =>
-            Response.json({ home_server: 'home.example' }, { status: 421 }),
+            Response.json({ home_server: 'evil.example' }, { status: 421 }),
         );
-        expect(await load()).toEqual({
-            kind: 'redirect',
-            homeServer: 'home.example',
-        });
+        expect(await load()).toEqual({ kind: 'unavailable' });
     });
 
     test('a server that does not answer is a failure, not a missing link', async () => {

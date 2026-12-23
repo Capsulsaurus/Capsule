@@ -63,7 +63,7 @@ C4. Quota is charged to the link's owner when the session is created ([](/design
 
 C5. Session creation is charged per source and then per link before the link is resolved, and a failing limiter refuses ([](/design/rate-limits/)).
 
-C6 (planned #1610). Only the album owner's home server serves an upload link. Another server refuses with a pointer to it.
+C6. Only the server that issued an upload link serves it, for the reason a share link has (:rule[design/share-links#S9]). Any other server answers the `404` of an unknown link.
 
 C7. A suspended account provisions no link and adopts no drop.
 

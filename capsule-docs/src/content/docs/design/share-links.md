@@ -89,7 +89,7 @@ S7. Ciphertext is served as `private`, so no shared cache holds it.
 
 S8. A link reaches a blob through its issuer. A blob some asset references is served only while the issuer could read it through an asset that is under no serving hold ([](/design/moderation/#takedown)) and is live, or in the trash inside its window. Otherwise the answer is the `404`. So a takedown and a lost membership both reach the links that exist.
 
-S9 (planned #1610). Only the album's home server serves a link. Another server answers with a structured pointer to the home server, never with a redirect, which could be abused, and never with content.
+S9. Only the server that issued a link serves it, and the link names that server. Any other server answers the `404` of a link that never existed. It cannot point to the right one, because no server knows another's links, and a client follows no answer to another server.
 
 S10. A suspended account, or one past its grace period, cannot issue links, and an opaque id already held cannot be issued again by anyone. Reissuing would let a person who has the address take the link over.
 

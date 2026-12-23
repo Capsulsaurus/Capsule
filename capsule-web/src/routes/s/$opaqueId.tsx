@@ -154,12 +154,6 @@ function ShareViewer() {
                     fragment,
                 );
                 if (cancelled) return;
-                // A peer that does not host the share returns a home-server pointer. Resolve it
-                // by reloading against the home server, carrying the same fragment.
-                if (loaded.kind === 'redirect') {
-                    window.location.href = `https://${loaded.homeServer}/s/${opaqueId}${window.location.hash}`;
-                    return;
-                }
                 if (loaded.kind === 'unavailable') {
                     setView({ kind: 'unavailable' });
                     return;

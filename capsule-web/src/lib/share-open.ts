@@ -44,7 +44,6 @@ export interface ShareMetadata {
  *
  * - `unavailable`: the link is not served, or this URL's fragment does not open it. One state on
  *   purpose: a wrong fragment must look like a missing link.
- * - `redirect`: a peer that does not host the share pointed at its home server.
  * - `passphrase`: the record opened; the scope needs the passphrase to open.
  * - `open`: the record opened, and `wrapped` opens with the fragment alone.
  *
@@ -52,7 +51,6 @@ export interface ShareMetadata {
  */
 export type ShareLoad =
     | { kind: 'unavailable' }
-    | { kind: 'redirect'; homeServer: string }
     | { kind: 'passphrase'; meta: ShareMetadata; wrapped: string }
     | { kind: 'open'; meta: ShareMetadata; wrapped: string };
 
@@ -141,12 +139,7 @@ export async function loadShare(
 function refused(error: unknown): ShareLoad {
     const failure = apiFailure(error);
     if (failure === null || failure.status < 400) throw error;
-    // A peer that does not host the share returns a home-server pointer (never content, never a
-    // redirect), which the caller resolves.
-    const home = failure.status === 421 && failure.body?.home_server;
-    return typeof home === 'string'
-        ? { kind: 'redirect', homeServer: home }
-        : { kind: 'unavailable' };
+    return { kind: 'unavailable' };
 }
 
 /** The per-asset crypto-envelope params the serve response carries; exactly what
