@@ -7,4 +7,4 @@
 # write the same bytes. Commit the outputs as a follow-up whose message names the captured
 # commit. See xtask/src/screenshot_tui.rs.
 set -euo pipefail
-exec cargo run -q -p xtask -- screenshot-tui "$@"
+exec cargo run --locked -q -p xtask -- screenshot-tui "$@"

@@ -54,3 +54,27 @@ async fn a_shared_blob_survives_purging_one_holder() {
     )
     .await;
 }
+
+/// Declares one test per collector case, on a fresh mark store each.
+macro_rules! collector_cases {
+    ($($case:ident),+ $(,)?) => {
+        $(
+            #[tokio::test]
+            async fn $case() {
+                super::$case(std::sync::Arc::new(InMemoryCollection::default())).await;
+            }
+        )+
+    };
+}
+
+collector_cases! {
+    a_clock_stepped_back_sweeps_nothing_early,
+    a_removal_that_fails_keeps_the_mark,
+    a_claim_landing_at_the_sweep_keeps_the_blob,
+}
+
+/// Every collector case on one store, as the container case runs them.
+#[tokio::test]
+async fn the_collector_cases_share_a_store() {
+    super::run_collector(std::sync::Arc::new(InMemoryCollection::default())).await;
+}

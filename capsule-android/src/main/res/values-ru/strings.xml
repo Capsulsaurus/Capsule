@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">Поиск по фото...</string>
     <string name="nav_security">Безопасность</string>
     <string name="nav_sharing">Общий доступ</string>
+    <string name="nav_source_code">Исходный код</string>
     <string name="nav_storage_usage">Использовано 15 ГБ из 2 ТБ</string>
     <string name="nav_trash">Корзина</string>
     <string name="no_data_available">Нет доступных данных</string>

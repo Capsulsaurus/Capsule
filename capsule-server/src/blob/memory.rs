@@ -51,6 +51,7 @@ struct State {
 #[derive(Debug, Default)]
 pub struct InMemoryBlobStore {
     state: Mutex<State>,
+    faults: super::conformance::DurabilityFaults,
 }
 
 impl InMemoryBlobStore {
@@ -71,12 +72,22 @@ impl InMemoryBlobStore {
     pub fn staged_bytes(&self, upload: &UploadId) -> Option<Vec<u8>> {
         lock(&self.state).staged.get(upload).cloned()
     }
+
+    /// Where an adapter over a disk would flush or rename: each mutation is one durable step,
+    /// and one that fails changes nothing.
+    fn durable_step(&self) -> Result<(), BlobError> {
+        self.faults.step().map_err(|error| BlobError::Backend {
+            operation: "make a change durable",
+            detail: error.to_string(),
+        })
+    }
 }
 
 impl BlobStore for InMemoryBlobStore {
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         Box::pin(async move {
             check_upload_id(upload)?;
+            self.durable_step()?;
             lock(&self.state).staged.insert(upload.clone(), Vec::new());
             tracing::debug!(%upload, "staged an upload");
             Ok(())
@@ -91,6 +102,7 @@ impl BlobStore for InMemoryBlobStore {
     ) -> BlobFuture<'a, u64> {
         Box::pin(async move {
             check_upload_id(upload)?;
+            self.durable_step()?;
             let mut state = lock(&self.state);
             let staged = state
                 .staged
@@ -164,6 +176,7 @@ impl BlobStore for InMemoryBlobStore {
     ) -> BlobFuture<'a, Placement> {
         Box::pin(async move {
             check_upload_id(upload)?;
+            self.durable_step()?;
             let mut state = lock(&self.state);
             let bytes = state
                 .staged
@@ -190,6 +203,7 @@ impl BlobStore for InMemoryBlobStore {
         bytes: &'a [u8],
     ) -> BlobFuture<'a, Placement> {
         Box::pin(async move {
+            self.durable_step()?;
             let mut state = lock(&self.state);
             if state.blobs.contains_key(address) {
                 return Ok(Placement::AlreadyPresent);
@@ -268,6 +282,7 @@ impl BlobStore for InMemoryBlobStore {
 
     fn remove<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool> {
         Box::pin(async move {
+            self.durable_step()?;
             let removed = lock(&self.state).blobs.remove(address).is_some();
             if removed {
                 tracing::info!(%address, "removed a blob");
@@ -282,6 +297,7 @@ impl BlobStore for InMemoryBlobStore {
         reason: QuarantineReason,
     ) -> BlobFuture<'a, bool> {
         Box::pin(async move {
+            self.durable_step()?;
             let mut state = lock(&self.state);
             if state.blobs.remove(address).is_none() {
                 return Ok(false);
@@ -317,6 +333,10 @@ impl super::conformance::Harness for InMemoryBlobStore {
             lock(&self.state).debris.insert(relative);
             Ok(())
         })
+    }
+
+    fn faults(&self) -> &super::conformance::DurabilityFaults {
+        &self.faults
     }
 }
 

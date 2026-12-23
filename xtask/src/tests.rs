@@ -17,6 +17,14 @@ fn cargo_missing_version_errors() {
 }
 
 #[test]
+fn lock_version_updates_the_workspace_packages_only() {
+    let input = "version = 4\n\n[[package]]\nname = \"capsule-core\"\nversion = \"0.1.0\"\ndependencies = [\n \"zeroize\",\n]\n\n[[package]]\nname = \"capsule-core-fuzz\"\nversion = \"0.0.0\"\n\n[[package]]\nname = \"other\"\nversion = \"0.1.0\"\nsource = \"registry+x\"\n";
+    let out = set_lock_version(input, "0.2.0").unwrap();
+    assert_eq!(out, input.replacen("0.1.0", "0.2.0", 1));
+    assert!(set_lock_version("version = 4\n", "0.2.0").is_err());
+}
+
+#[test]
 fn package_json_version_updates_field_and_keeps_formatting() {
     let input =
         "{\n  \"name\": \"capsule-web\",\n  \"version\": \"0.1.0\",\n  \"private\": true\n}\n";

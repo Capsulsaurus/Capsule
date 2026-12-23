@@ -48,6 +48,10 @@ impl Harness for TempStore {
                 .map_err(|error| backend("plant debris", &error))
         })
     }
+
+    fn faults(&self) -> &conformance::DurabilityFaults {
+        &self.store.faults
+    }
 }
 
 /// Declares one test per conformance case, each on its own tree.
@@ -86,6 +90,11 @@ conformance_cases! {
     removing_a_blob_drops_it_from_lookup_and_from_enumeration,
     quarantining_pulls_a_blob_out_of_the_store_and_records_why,
     quarantining_an_absent_address_holds_nothing,
+    a_staged_write_that_cannot_be_flushed_fails_and_can_be_retried,
+    a_commit_that_cannot_be_made_durable_fails_and_loses_nothing,
+    a_put_that_cannot_be_made_durable_fails_and_can_be_retried,
+    a_quarantine_that_fails_keeps_the_blob_or_its_reason,
+    a_removal_that_fails_can_be_repeated,
 }
 
 /// The whole suite, in one pass on one tree.

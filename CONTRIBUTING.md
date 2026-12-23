@@ -56,14 +56,16 @@ if you can.
 
 ### Contributor Checklist
 
-* [ ] I agree to the [Contributor License Agreement](CLA.md).
+* [ ] I have [signed](.github/cla/signatures.md) the [Contributor License Agreement](CLA.md).
 * [ ] My code follows the project's style guidelines.
 
 ### Contributor License Agreement
 
-Capsule is copyright Justin Chung, who is its sole copyright holder. Opening a
-pull request and confirming the checklist in the pull request template is how you
-agree to the [Individual CLA](CLA.md) — there is no separate form to sign.
+Capsule is copyright Justin Chung, who is its sole copyright holder. Before your
+first contribution is merged, sign the [Individual CLA](CLA.md): add one dated line
+to the [signature file](.github/cla/signatures.md), in a small pull request of its
+own. That file has the steps, all of which work in the browser. The `CLA` check on
+each of your pull requests passes once your signature is on `master`.
 
 The CLA lets the copyright holder distribute Capsule under terms other than the
 AGPL, which is what makes app-store distribution possible at all: the App Store's

@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">ابحث في صورك...</string>
     <string name="nav_security">الأمان</string>
     <string name="nav_sharing">المشاركة</string>
+    <string name="nav_source_code">الشيفرة المصدرية</string>
     <string name="nav_storage_usage">مُستخدم 15 GB من 2 TB</string>
     <string name="nav_trash">سلة المهملات</string>
     <string name="no_data_available">لا تتوفر بيانات</string>

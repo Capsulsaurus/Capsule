@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">搜索您的照片…</string>
     <string name="nav_security">安全</string>
     <string name="nav_sharing">共享</string>
+    <string name="nav_source_code">源代码</string>
     <string name="nav_storage_usage">已使用 15 GB，共 2 TB</string>
     <string name="nav_trash">废纸篓</string>
     <string name="no_data_available">暂无数据</string>

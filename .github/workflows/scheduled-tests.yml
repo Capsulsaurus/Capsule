@@ -63,9 +63,11 @@ jobs:
       # the sanitizer cannot link (see the `fuzz` task in mise.toml).
       - name: Fuzz for ten minutes
         working-directory: ${{ matrix.crate }}/fuzz
-        run: >-
-          cargo +nightly fuzz run --target x86_64-unknown-linux-gnu ${{ matrix.target }}
-          -- -max_total_time=600 -max_len=65536
+        # cargo-fuzz has no `--locked`, so the fetch fails first on a stale lock file.
+        run: |
+          cargo fetch --locked
+          cargo +nightly fuzz run --target x86_64-unknown-linux-gnu ${{ matrix.target }} \
+            -- -max_total_time=600 -max_len=65536
       - name: Upload the crashing input
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,7 +101,7 @@ jobs:
           install: false
       # Exits 2 when a mutant survives and 3 when one times out: a surviving mutant is a
       # behaviour no test constrains, and the job says so rather than passing.
-      - name: Mutation-test the CRDT, transfer and provenance code
+      - name: Mutation-test the CRDT, transfer, provenance and acceptance code
         run: mise run mutants -- --shard ${{ matrix.shard }}/8 --sharding round-robin
       - name: Summarize survivors
         if: always()
@@ -148,7 +150,7 @@ jobs:
           PROPTEST_CASES: "4096"
           PROPTEST_RNG_SEED: ${{ github.run_id }}
         run: >-
-          cargo nextest run --profile soak -p capsule-core -p capsule-sdk --no-fail-fast
+          cargo nextest run --locked --profile soak -p capsule-core -p capsule-sdk --no-fail-fast
           --test codec_properties --test crdt_laws --test upload_fault_schedules
 
   # The kill-anywhere suite (#678) at soak depth: the pull request's two seeds become many, in
@@ -185,7 +187,7 @@ jobs:
           export CAPSULE_KILL_SEED=$(( ${{ github.run_id }} * 4 * 16 + ${{ matrix.shard }} * 16 ))
           log=target/nextest/kill-anywhere.log
           mkdir -p "$(dirname "$log")"
-          cargo nextest run -p capsule-e2e --test kill_anywhere --retries 0 \
+          cargo nextest run --locked -p capsule-e2e --test kill_anywhere --retries 0 \
             --no-tests=fail --success-output final 2>&1 | tee "$log"
           if grep -n 'skipping kill-anywhere' "$log" >&2; then
             echo "kill-anywhere skipped instead of running; check the container runtime." >&2

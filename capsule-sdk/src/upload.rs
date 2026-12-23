@@ -1141,12 +1141,9 @@ impl From<crate::net::negotiation::UpgradeRequired> for UploadError {
 }
 
 /// Compute the required `X-Capsule-Checksum`: the SHA-256 of the chunk bytes as
-/// bare lowercase hex (byte-identical to the server's `hash_bytes`).
+/// bare lowercase hex (the function the server checks it with).
 fn chunk_checksum(chunk: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(chunk);
-    hex::encode(hasher.finalize())
+    capsule_core::crypto::hash::hash_bytes(chunk).to_hex()
 }
 
 /// The existing asset a `duplicate_blob` names: the structured `existing_asset` member the

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 8 to 11 (API 26 to 30): nothing goes to a system backup or a new device. The library is
+     plaintext on the device, and recovery is Capsule's own (platform-integrations, B6 and B7).
+     The library itself is in `noBackupFilesDir`, which the platform leaves out too; no rule can
+     name that directory. `path="."` is a whole domain. -->
+<full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
+    <exclude domain="device_root" path="." />
+    <exclude domain="device_file" path="." />
+    <exclude domain="device_database" path="." />
+    <exclude domain="device_sharedpref" path="." />
+</full-backup-content>

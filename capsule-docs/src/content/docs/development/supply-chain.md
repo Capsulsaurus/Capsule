@@ -11,6 +11,10 @@ governs:
   - .github/workflows/ci.yml
   - .github/workflows/release.yml
   - gradle/libs.versions.toml
+  - gradle/verification-metadata.xml
+  - scripts/locked-cargo-check.sh
+  - mise-tasks/audit-deps
+  - scripts/release-assets.sh
 ---
 
 A dependency runs with the same access to plaintext and keys as Capsule's own code. This page says how one is admitted
@@ -24,10 +28,11 @@ source of each dependency is not among the defences: nobody here does it
 
 ## Design
 
-Two checks run on the Rust graph. `cargo-deny` refuses a licence that is not allowed, a banned crate, a source other than
+`cargo-deny` checks the Rust graph. It refuses a licence that is not allowed, a banned crate, a source other than
 crates.io or a named git repository, and any RustSec advisory that is not ignored by id with a reason. The advisory check
 runs on every change whether or not it touched a dependency, since an advisory is published against a lockfile nobody
-edited. Dependabot proposes updates in every ecosystem, and an update passes the same gates.
+edited. `mise run audit-deps` asks the same question of the web, docs, Gradle and Swift dependencies, also on every
+change. Dependabot proposes updates in every ecosystem, and an update passes the same gates.
 
 ## Rules
 
@@ -64,18 +69,25 @@ entry with a tracking issue goes when the issue closes.
 
 E5. Every manifest root has one Dependabot entry that points at a manifest.
 
+N2. Every `cargo` call in CI, the release, the task runner and the build scripts uses `--locked`, so a build that would
+need a different lockfile fails instead of writing one. `cargo fuzz` has no such flag, so `cargo fetch --locked` runs
+before it.
+
+N3. Gradle verifies a SHA-256 checksum for every artifact it resolves, plugins included, and the wrapper verifies the
+Gradle distribution. An artifact with no checksum fails the build. The first checksum is of what was downloaded that day:
+it proves that nothing changed since, not that it was good.
+
+N1. Advisories in the web, docs, Gradle and Swift dependencies fail CI, and a check that could not answer fails too. The
+npm trees are checked whole, build tools included. Of Gradle and Swift, what a manifest declares with a version is
+checked, so a Gradle version stands in the version catalog and never in a build script.
+
+N4. A release publishes a checksum and signed build provenance for each of its files, and an SBOM for each archive that
+holds a binary. The SBOM is read out of the binaries, each of which carries the list of crates it was built from. The job
+that signs builds nothing, so no dependency's build script can reach the signing identity.
+
 :::
 
 :::rules[Not enforced yet]{complete}
-
-N1 (planned #1488). Advisories in the web, docs, Gradle and Swift dependencies fail CI, and a check that could not answer
-fails too.
-
-N2 (planned #1489). Every `cargo` call in CI and the release uses `--locked`.
-
-N3 (planned #1489). Gradle verifies a checksum for every artifact, and the wrapper for itself.
-
-N4 (planned #1452). Release binaries carry checksums, an SBOM and provenance.
 
 N5 (planned #1490). Review of third-party code is recorded.
 
@@ -83,11 +95,24 @@ N5 (planned #1490). Review of third-party code is recorded.
 
 ## Validation
 
-The `rust` and `rust-advisories` jobs of `ci.yml`, and `zizmor` over the workflows. The accepted advisories and their
-reasons are in [`deny.toml`](https://github.com/Capsulsaurus/Capsule/blob/master/deny.toml). Several of them are in the
+The `rust`, `rust-advisories` and `dependency-advisories` jobs of `ci.yml`, and `zizmor` over the workflows. The accepted
+advisories and their reasons are in [`deny.toml`](https://github.com/Capsulsaurus/Capsule/blob/master/deny.toml) for Rust
+and in `mise-tasks/audit-deps` for the rest. Several of the Rust ones are in the
 cryptography stack and are listed on [](/design/cryptography/).
+
+`scripts/locked-cargo-check.sh`, part of `mise run lint-check-shell`, refuses a `cargo` call without `--locked`. Every
+Gradle command verifies against `gradle/verification-metadata.xml`. After a change to a Gradle dependency,
+`mise run gradle-checksums` adds what is missing, and the added lines are reviewed like any other change.
+
+`scripts/release-assets.sh` completes a release's files, and refuses an archive without its licence texts or a binary
+that does not name its crates. The release workflow itself has not run since it gained these steps: no release has been
+cut.
 
 ## Gaps
 
+- The Gradle plugins, the Compose libraries and what a Gradle library brings in are not checked for advisories
+  ([#1744](https://github.com/Capsulsaurus/Capsule/issues/1744)).
+- Ten npm advisories in build tools are ignored until a dependent accepts the fix
+  ([#1743](https://github.com/Capsulsaurus/Capsule/issues/1743)).
 - The Rust toolchain follows `stable` and is not pinned.
 - The Quadlet example names PostgreSQL by tag, not by digest.

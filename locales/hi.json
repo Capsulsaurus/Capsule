@@ -10889,6 +10889,11 @@
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
   },
+  "nav.source_code": {
+    "message": "सोर्स कोड",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
+  },
   "nav.storage_usage": {
     "message": "2 TB में से 15 GB उपयोग किया गया",
     "origin": "machine",

@@ -38,7 +38,7 @@ step() {
 step "seed: fetch, verify and normalize the manifest photos"
 anchor_args=()
 [ -n "${SCREENSHOT_ANCHOR:-}" ] && anchor_args=(--anchor "$SCREENSHOT_ANCHOR")
-seed_digest=$(cargo run -q -p xtask -- screenshot-seed "${anchor_args[@]+"${anchor_args[@]}"}")
+seed_digest=$(cargo run --locked -q -p xtask -- screenshot-seed "${anchor_args[@]+"${anchor_args[@]}"}")
 echo "    seed digest: $seed_digest"
 
 step "build: tuist generate + xcodebuild (Debug, iOS Simulator)"
@@ -124,7 +124,7 @@ for appearance in light dark; do
     xcrun simctl launch --terminate-running-process "$udid" "$BUNDLE_ID" \
         -AppleLanguages "(en)" -AppleLocale en_US >/dev/null
     capture_settled "$WORK/raw-$appearance.png"
-    cargo run -q -p xtask -- screenshot-compose \
+    cargo run --locked -q -p xtask -- screenshot-compose \
         --input "$WORK/raw-$appearance.png" --output "images/readme-hero-$appearance.png"
 done
 

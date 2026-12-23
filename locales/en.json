@@ -8731,6 +8731,10 @@
     "message": "Sharing",
     "context": "Sidebar link and heading for the Sharing section."
   },
+  "nav.source_code": {
+    "message": "Source code",
+    "context": "Footer link on every web page to the source code of the running version."
+  },
   "nav.storage_usage": {
     "message": "15 GB used of 2 TB",
     "context": "Sidebar storage meter placeholder text."

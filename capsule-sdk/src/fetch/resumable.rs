@@ -26,7 +26,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use capsule_core::crypto::hash::Sha256Hasher;
 use tracing::instrument;
 
 use super::{BlobSource, FetchError, RangedFetcher, Resume};
@@ -156,7 +156,7 @@ fn open_partial(partial: &Path, expected_len: u64) -> io::Result<(File, Resume)>
         file.sync_data()?;
         held = 0;
     }
-    let mut hasher = Sha256::new();
+    let mut hasher = Sha256Hasher::new();
     let mut buffer = vec![0u8; REHASH_BUFFER];
     let mut hashed: u64 = 0;
     file.seek(SeekFrom::Start(0))?;

@@ -152,6 +152,10 @@ type Editor = fn(&str, &str) -> Result<String>;
 fn set_version(root: &Path, version: &str) -> Result<()> {
     let edits: &[(&str, Editor)] = &[
         ("Cargo.toml", set_cargo_workspace_version),
+        // Every build passes `--locked`, so a lockfile left at the old version fails them all.
+        ("Cargo.lock", set_lock_version),
+        ("capsule-core/fuzz/Cargo.lock", set_lock_version),
+        ("capsule-server/fuzz/Cargo.lock", set_lock_version),
         ("capsule-web/package.json", set_package_json_version),
         ("capsule-docs/package.json", set_package_json_version),
         ("gradle.properties", set_gradle_properties_version),
@@ -190,6 +194,34 @@ fn set_cargo_workspace_version(input: &str, version: &str) -> Result<String> {
         bail!("[workspace.package] version not found");
     }
     doc["workspace"]["package"]["version"] = toml_edit::value(version);
+    Ok(doc.to_string())
+}
+
+/// The workspace's own packages in a `Cargo.lock`: those without a `source` that carry the version
+/// `capsule-core` does. The fuzz crates have no `source` either, and keep their own version.
+fn set_lock_version(input: &str, version: &str) -> Result<String> {
+    let mut doc = input
+        .parse::<toml_edit::DocumentMut>()
+        .context("parsing Cargo.lock")?;
+    let packages = doc
+        .get_mut("package")
+        .and_then(Item::as_array_of_tables_mut)
+        .context("[[package]] not found")?;
+    let field = |package: &toml_edit::Table, key: &str| {
+        package.get(key).and_then(Item::as_str).map(str::to_owned)
+    };
+    let current = packages
+        .iter()
+        .find(|package| field(package, "name").as_deref() == Some("capsule-core"))
+        .and_then(|package| field(package, "version"))
+        .context("capsule-core not found")?;
+    for package in packages.iter_mut() {
+        if !package.contains_key("source")
+            && field(package, "version").as_deref() == Some(current.as_str())
+        {
+            package["version"] = toml_edit::value(version);
+        }
+    }
     Ok(doc.to_string())
 }
 

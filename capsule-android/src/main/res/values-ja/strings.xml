@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">写真を検索...</string>
     <string name="nav_security">セキュリティ</string>
     <string name="nav_sharing">共有</string>
+    <string name="nav_source_code">ソースコード</string>
     <string name="nav_storage_usage">2 TB 中 15 GB を使用</string>
     <string name="nav_trash">ゴミ箱</string>
     <string name="no_data_available">データがありません</string>

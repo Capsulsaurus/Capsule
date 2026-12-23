@@ -65,9 +65,9 @@ bottom; body text is the opposite end.
 
 ### Type
 
-- **Web and docs:** Geist for text and Geist Mono for code, self-hosted. The docs site vendors
-  upstream Geist 1.9's variable cuts, upright and italic (`src/assets/fonts/`); at a named weight
-  their outlines match the static cuts.
+- **Web and docs:** Geist for text and Geist Mono for code, self-hosted. Each vendors
+  upstream Geist 1.9's variable cuts (`src/assets/fonts/`), upright in the web client, upright and
+  italic in the docs site; at a named weight their outlines match the static cuts.
 - **Apple and Android:** the platform's system text styles (Dynamic Type, Material type scale). No
   brand font ships in a native app.
 
@@ -81,12 +81,12 @@ tags.
 
 ## Adoption per Surface
 
-| Surface    | Where the accent lands                                                                                      | Everything else                                  | Status                                      |
-| ---------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------- |
-| Docs site  | `--capsule-accent-*` in `capsule-docs/src/styles/global.css`, mapped onto Starlight's `--sl-color-accent*`. | Starlight, restyled per the rules below.         | Implemented                                 |
-| Apple      | An `AccentColor` asset, read once through `CapsuleTheme.accent`.                                            | SwiftUI system styles, SF Symbols, Liquid Glass. | Planned: the apps use the system tint       |
-| Android    | The Material 3 seed colour, with the scheme generated from it and dynamic colour as a user option.          | Material 3 components and type scale.            | Planned: the app uses the default scheme    |
-| Web client | The shadcn `--primary` token, with Geist self-hosted.                                                       | Neutral shadcn tokens.                           | Planned: neutral primary, fonts from Google |
+| Surface    | Where the accent lands                                                                                      | Everything else                                  | Status                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------- |
+| Docs site  | `--capsule-accent-*` in `capsule-docs/src/styles/global.css`, mapped onto Starlight's `--sl-color-accent*`. | Starlight, restyled per the rules below.         | Implemented                              |
+| Apple      | An `AccentColor` asset, read once through `CapsuleTheme.accent`.                                            | SwiftUI system styles, SF Symbols, Liquid Glass. | Planned: the apps use the system tint    |
+| Android    | The Material 3 seed colour, with the scheme generated from it and dynamic colour as a user option.          | Material 3 components and type scale.            | Planned: the app uses the default scheme |
+| Web client | The shadcn `--primary` token, with Geist self-hosted.                                                       | Neutral shadcn tokens.                           | Planned: neutral primary                 |
 
 The docs favicon is a provisional capsule mark in the accent colour; the app icon replaces it once
 one is designed.
@@ -149,8 +149,9 @@ W6. Request and response shapes live in the code that emits them. A page says wh
 ## Validation
 
 The tests beside each file in `capsule-docs/src/lib`, `scripts/page-audit.test.mjs` for audit pins and posts, and the link
-validator in the build. Nothing checks contrast.
+validator in the build. `capsule-web/src/same-origin.test.ts` refuses a third-party address in the web client's
+sources. Nothing checks contrast.
 
 ## Gaps
 
-- The web client loads its fonts from a third party: [#1547](https://github.com/Capsulsaurus/Capsule/issues/1547).
+None.

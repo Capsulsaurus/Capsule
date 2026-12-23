@@ -61,18 +61,6 @@ fn backend(operation: &'static str, error: &std::io::Error) -> BlobError {
     }
 }
 
-/// Write `bytes` at `file`'s position and make them durable.
-///
-/// One step for [`FilesystemBlobStore::write_staged`]'s purposes: a failure anywhere in it
-/// leaves an unknown number of bytes behind, which is harmless because the session's committed
-/// set, not the file, says which bytes count.
-async fn write_durably(file: &mut tokio::fs::File, bytes: &[u8]) -> std::io::Result<()> {
-    file.write_all(bytes).await?;
-    // Durable before the range is recorded: the record is the commit point, and it may lag the
-    // file but must never lead it.
-    file.sync_all().await
-}
-
 /// Make a directory entry durable.
 ///
 /// See the module docs: without this a `rename` or a `mkdir` can be lost by a crash even though
@@ -155,6 +143,9 @@ pub struct FilesystemBlobStore {
     /// a real file without filling a real filesystem.
     #[cfg(test)]
     short_write: std::sync::Mutex<Option<usize>>,
+    /// Test-only: fails one chosen `fsync` or rename, so the suite can reach every one of them.
+    #[cfg(test)]
+    faults: super::conformance::DurabilityFaults,
 }
 
 impl FilesystemBlobStore {
@@ -185,7 +176,32 @@ impl FilesystemBlobStore {
             root,
             #[cfg(test)]
             short_write: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            faults: super::conformance::DurabilityFaults::default(),
         })
+    }
+
+    /// Flush an open file. Every file `fsync` after [`Self::open`] goes through here.
+    async fn sync_file(&self, file: &tokio::fs::File) -> std::io::Result<()> {
+        #[cfg(test)]
+        self.faults.step()?;
+        file.sync_all().await
+    }
+
+    /// Flush a directory. Every directory `fsync` after [`Self::open`] goes through here.
+    async fn sync_dir(&self, path: &Path) -> Result<(), BlobError> {
+        #[cfg(test)]
+        self.faults
+            .step()
+            .map_err(|error| backend("sync a directory", &error))?;
+        sync_dir(path).await
+    }
+
+    /// Rename within the store. Every rename goes through here.
+    async fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        #[cfg(test)]
+        self.faults.step()?;
+        tokio::fs::rename(from, to).await
     }
 
     /// Write `bytes` to an open stage, honouring a short write a unit test armed.
@@ -203,7 +219,10 @@ impl FilesystemBlobStore {
                 return Err(std::io::Error::from(ErrorKind::StorageFull));
             }
         }
-        write_durably(file, bytes).await
+        file.write_all(bytes).await?;
+        // Durable before the range is recorded: the record is the commit point, and it may lag
+        // the file but must never lead it.
+        self.sync_file(file).await
     }
 
     /// The tree this store owns.
@@ -230,12 +249,12 @@ impl FilesystemBlobStore {
 
         let first = blobs.join(first_name);
         if create_dir(&first).await? {
-            sync_dir(&blobs).await?;
+            self.sync_dir(&blobs).await?;
         }
 
         let second = first.join(second_name);
         if create_dir(&second).await? {
-            sync_dir(&first).await?;
+            self.sync_dir(&first).await?;
         }
 
         Ok(second)
@@ -253,9 +272,9 @@ impl FilesystemBlobStore {
         let second = shard_dir(&self.root, address);
 
         if tokio::fs::remove_dir(&second).await.is_ok() {
-            let _ = sync_dir(&first).await;
+            let _ = self.sync_dir(&first).await;
             if tokio::fs::remove_dir(&first).await.is_ok() {
-                let _ = sync_dir(&blobs).await;
+                let _ = self.sync_dir(&blobs).await;
             }
         }
     }
@@ -350,10 +369,10 @@ impl BlobStore for FilesystemBlobStore {
             let file = tokio::fs::File::create(&path)
                 .await
                 .map_err(|error| backend("create a staging file", &error))?;
-            file.sync_all()
+            self.sync_file(&file)
                 .await
                 .map_err(|error| backend("sync a staging file", &error))?;
-            sync_dir(&incoming_dir(&self.root)).await?;
+            self.sync_dir(&incoming_dir(&self.root)).await?;
             tracing::debug!(%upload, path = %path.display(), "staged an upload");
             Ok(())
         })
@@ -451,7 +470,7 @@ impl BlobStore for FilesystemBlobStore {
             check_upload_id(upload)?;
             match tokio::fs::remove_file(self.staged_path(upload)).await {
                 Ok(()) => {
-                    sync_dir(&incoming_dir(&self.root)).await?;
+                    self.sync_dir(&incoming_dir(&self.root)).await?;
                     tracing::debug!(%upload, "abandoned a stage");
                     Ok(true)
                 }
@@ -505,7 +524,7 @@ impl BlobStore for FilesystemBlobStore {
                 tokio::fs::remove_file(&staged)
                     .await
                     .map_err(|error| backend("discard a duplicate staging file", &error))?;
-                sync_dir(&incoming_dir(&self.root)).await?;
+                self.sync_dir(&incoming_dir(&self.root)).await?;
                 tracing::info!(%upload, %address, "committed onto an address already present");
                 return Ok(Placement::AlreadyPresent);
             }
@@ -513,11 +532,11 @@ impl BlobStore for FilesystemBlobStore {
             // A concurrent commit of the *same* address can still land between the check and the
             // rename. It is harmless by construction: both files are the same content address, so
             // whichever entry survives holds the same bytes.
-            tokio::fs::rename(&staged, &target).await.map_err(|error| {
+            self.rename(&staged, &target).await.map_err(|error| {
                 backend("rename a staged upload onto its content address", &error)
             })?;
-            sync_dir(&shard).await?;
-            sync_dir(&incoming_dir(&self.root)).await?;
+            self.sync_dir(&shard).await?;
+            self.sync_dir(&incoming_dir(&self.root)).await?;
 
             tracing::info!(%upload, %address, size, path = %target.display(), "committed a blob");
             Ok(Placement::Stored)
@@ -552,15 +571,15 @@ impl BlobStore for FilesystemBlobStore {
             file.write_all(bytes)
                 .await
                 .map_err(|error| backend("write a blob", &error))?;
-            file.sync_all()
+            self.sync_file(&file)
                 .await
                 .map_err(|error| backend("sync a blob", &error))?;
             drop(file);
 
-            tokio::fs::rename(&temp, &target)
+            self.rename(&temp, &target)
                 .await
                 .map_err(|error| backend("rename a blob onto its content address", &error))?;
-            sync_dir(&shard).await?;
+            self.sync_dir(&shard).await?;
 
             tracing::info!(%address, size = bytes.len(), path = %target.display(), "stored a blob");
             Ok(Placement::Stored)
@@ -637,7 +656,7 @@ impl BlobStore for FilesystemBlobStore {
         Box::pin(async move {
             match tokio::fs::remove_file(blob_path(&self.root, address)).await {
                 Ok(()) => {
-                    sync_dir(&shard_dir(&self.root, address)).await?;
+                    self.sync_dir(&shard_dir(&self.root, address)).await?;
                     self.prune_shard(address).await;
                     tracing::info!(%address, "removed a blob");
                     Ok(true)
@@ -683,17 +702,17 @@ impl BlobStore for FilesystemBlobStore {
             file.write_all(record.to_string().as_bytes())
                 .await
                 .map_err(|error| backend("write a quarantine record", &error))?;
-            file.sync_all()
+            self.sync_file(&file)
                 .await
                 .map_err(|error| backend("sync a quarantine record", &error))?;
             drop(file);
-            sync_dir(&held).await?;
-            match tokio::fs::rename(&source, &destination).await {
+            self.sync_dir(&held).await?;
+            match self.rename(&source, &destination).await {
                 Ok(()) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
                 Err(error) => return Err(backend("move a blob into quarantine", &error)),
             }
-            sync_dir(&held).await?;
+            self.sync_dir(&held).await?;
             self.prune_shard(address).await;
 
             tracing::warn!(%address, code = %reason.code, detail = %reason.detail, "quarantined a blob");

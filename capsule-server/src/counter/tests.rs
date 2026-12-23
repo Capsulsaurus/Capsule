@@ -51,6 +51,7 @@ conformance_cases! {
     no_sequence_of_calls_admits_more_than_the_budget,
     a_weighted_charge_is_all_or_nothing,
     a_fresh_window_admits_a_charge_larger_than_its_limit,
+    a_clock_stepped_back_admits_nothing_more,
     a_zero_charge_writes_nothing,
 }
 

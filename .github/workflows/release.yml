@@ -101,14 +101,19 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
+      # Writes the list of a binary's own dependencies into it, which the SBOM is then read from.
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-auditable@0.7.8
       # The CLI enables capsule-core's `media-linked-codecs` (#437): libjxl's build needs cmake
       # and a C++ compiler, already on every hosted runner image. Its AVIF decode goes
       # through rawshift's gamut codecs (#1320), so the binary links no libdav1d and needs no nasm.
       - name: Build the CLI
-        run: cargo build -p capsule-cli --release --target ${{ matrix.target }}
+        run: cargo auditable build --locked -p capsule-cli --release --target ${{ matrix.target }}
       - name: Build the server
         if: runner.os != 'Windows'
-        run: cargo build -p capsule-server -p capsule-server-migration --release --target ${{ matrix.target }}
+        run: cargo auditable build --locked -p capsule-server -p capsule-server-migration --release --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -147,6 +152,41 @@ jobs:
         with:
           name: capsule-${{ matrix.target }}
           path: ${{ env.ASSET }}
+          if-no-files-found: error
+
+  # The web client, whose published hashes let anyone check what a server serves (share links design
+  # page, rule L2). No cache: what is published comes from the commit and the pinned tools alone.
+  web-bundle:
+    name: Build the web client
+    needs: detect
+    if: ${{ needs.detect.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.3" # as in ci.yml
+          no-cache: true
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - name: Set up mise (task runner + wasm-bindgen)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: "cargo:wasm-bindgen-cli"
+          cache: false
+      - name: Build
+        run: mise run web-bundle -- "$VERSION" dist
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capsule-web
+          path: dist/*
           if-no-files-found: error
 
   # One architecture's image, pushed by digest with no tag, so nothing can pull it by name until
@@ -245,11 +285,14 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [detect, build, image-build]
+    needs: [detect, build, web-bundle, image-build]
     if: ${{ needs.detect.outputs.release == 'true' }}
     runs-on: ubuntu-latest
+    # Only this job can sign for the release's files: `build` runs every dependency's build script.
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -265,6 +308,18 @@ jobs:
           path: dist
           pattern: capsule-*
           merge-multiple: true
+      - name: Download Syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+      - name: Check the archives, list what they hold and write the checksums
+        env:
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: scripts/release-assets.sh dist
+      # Over every file, the SBOMs and the checksums included.
+      - name: Attest the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
       - name: Generate release notes
         run: convco changelog -m 1 --unreleased "${NEEDS_DETECT_OUTPUTS_VERSION}" > NOTES.md
         env:

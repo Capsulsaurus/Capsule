@@ -2160,6 +2160,7 @@
     <string name="nav_search_placeholder">अपनी फ़ोटो खोजें...</string>
     <string name="nav_security">सुरक्षा</string>
     <string name="nav_sharing">साझाकरण</string>
+    <string name="nav_source_code">सोर्स कोड</string>
     <string name="nav_storage_usage">2 TB में से 15 GB उपयोग किया गया</string>
     <string name="nav_trash">ट्रैश</string>
     <string name="no_data_available">कोई डेटा उपलब्ध नहीं</string>

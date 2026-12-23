@@ -164,8 +164,9 @@ It gets no key, but it has everything the stolen-token row lists, and for an acc
 could pin its own ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 
 A15. The channel that delivers the app is honest: the store, the package or the download. _If it fails:_ :rule[A8], on every
-install that updates. No release publishes checksums or provenance yet
-([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
+install that updates. A release's checksums and
+provenance (:rule[development/supply-chain#N4]) let a careful downloader notice a swapped file. They do not help against
+a dishonest build, and nobody is made to check them.
 
 A16. Nobody compels or watches the person using the device. _If it fails:_ an unlocked device is :rule[A1].
 
@@ -215,8 +216,9 @@ Stated so that nobody relies on them.
 
 N1. Reads by a compromised device, and every ciphertext it took before re-keying (:rule[A1]).
 
-N2. A hostile server's browser code (:rule[A3]). A reproducible web-bundle hash would narrow it, and no release publishes one
-([#1470](https://github.com/Capsulsaurus/Capsule/issues/1470)).
+N2. A hostile server's browser code (:rule[A3]). The published hashes of the web client narrow it
+(:rule[design/share-links#L2]): they catch a server that serves everyone the same altered code, and not one that singles
+out a visitor.
 
 N3. Traffic analysis: sizes, timing, and which addresses a client fetches.
 

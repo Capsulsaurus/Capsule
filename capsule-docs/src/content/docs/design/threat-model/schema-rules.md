@@ -113,7 +113,7 @@ F8. Sends `revoke_all_sessions` without a proof signed by the User IK
 F9. Retries a `426` unchanged, a `409` outside the recovery its code names, or a `429` before its `Retry-After`
 ([](/design/transfer/upload/#idempotency-and-resumption)).
 
-F10 (planned #1605). Hashes, seals, derives a key or encodes a signed record with its own implementation instead of the
+F10 (planned #1746). Hashes, seals, derives a key or encodes a signed record with its own implementation instead of the
 shared core (:rule[design/threat-model/risks#L1]). The Swift import hashes with its own.
 
 F11 (planned #1461). Sizes an allocation from a length a server or peer states ([](/design/networking/#http-transport)).
