@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use super::{
-    MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord, grants,
-    precheck,
+    Listing, MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord,
+    grants, precheck,
 };
 use crate::moderation::{Standing, StandingFacts};
 use crate::store::{AlbumId, StoreError, StoreFuture, UserId};
@@ -184,5 +184,19 @@ impl MembershipStore for InMemoryMembership {
 
     fn current_roster<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<RosterRecord>> {
         Box::pin(async move { Ok(lock(&self.inner).rosters.get(album).cloned()) })
+    }
+
+    fn listings<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<Listing>> {
+        Box::pin(async move {
+            Ok(lock(&self.inner)
+                .members
+                .iter()
+                .filter(|((_, listed), _)| listed == user)
+                .map(|((album, _), row)| Listing {
+                    album: album.clone(),
+                    live: row.revoked.is_none(),
+                })
+                .collect())
+        })
     }
 }

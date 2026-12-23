@@ -10,9 +10,12 @@ mod support;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::{DeviceDirectory, DirectoryCore, HybridSigningKey};
+use capsule_server::album::{AlbumRecord, AlbumStore as _};
+use capsule_server::membership::{MemberRole, MembershipStore as _, RosterOutcome, RosterRecord};
+use capsule_server::store::{AlbumId, Clock as _, OwnerId, UserId};
 use kynos::http::StatusCode;
 use serde_json::Value;
-use support::{Fixture, owner, user};
+use support::{Fixture, album, owner, user};
 use uuid::Uuid;
 
 /// An account's identity key.
@@ -266,26 +269,135 @@ async fn an_unpublished_account_is_not_found() {
     assert_eq!(problem["code"], "error.directory.not_published");
 }
 
-/// Anyone authenticated may read anyone's directory — that is what a directory is for.
+/// An account that is not the seeded one.
+const BOB: &str = "01937b7c-0000-7000-8000-0000000000b0";
+
+/// Fetch `target`'s directory as `bearer`.
+async fn fetch(fixture: &Fixture, bearer: &str, target: &str) -> kynos::test::TestResponse {
+    fixture
+        .client
+        .get(&format!("/v1/auth/devices/directory/{target}"))
+        .header("authorization", bearer)
+        .send()
+        .await
+}
+
+/// Put `album`, owned by `owner`, in the stores with `members` on its roster at `version`.
+async fn share(fixture: &Fixture, album: &AlbumId, owner: &str, version: u64, members: &[&str]) {
+    fixture
+        .albums
+        .provision(AlbumRecord {
+            album_id: album.clone(),
+            owner_id: OwnerId::new(owner),
+            protocol_version: "2026-01-01".to_owned(),
+            created_at: fixture.clock.now(),
+            upgrade: None,
+        })
+        .await
+        .expect("the store provisions");
+    let applied = fixture
+        .members
+        .apply_roster(
+            RosterRecord {
+                album_id: album.clone(),
+                roster_version: version,
+                amk_epoch: version,
+                attested_by_device: Uuid::from_u128(1),
+                received_at: fixture.clock.now(),
+                document: version.to_be_bytes().to_vec(),
+            },
+            members
+                .iter()
+                .map(|user| (UserId::new(*user), MemberRole::Reader))
+                .collect(),
+        )
+        .await
+        .expect("the store applies");
+    assert!(matches!(applied, RosterOutcome::Applied(_)), "{applied:?}");
+}
+
+/// A stranger is answered for a published directory exactly as for one that never was.
 #[tokio::test]
-async fn any_authenticated_caller_may_fetch_any_directory() {
+async fn a_stranger_cannot_tell_a_published_directory_from_none() {
     let fixture = Fixture::working();
     let bearer = bearer(&fixture).await;
     let ik = ik();
-    let document = signed_by(&ik, account(), 1);
-    publish(&fixture, &bearer, &ik, document.clone(), StatusCode::OK).await;
+    publish(
+        &fixture,
+        &bearer,
+        &ik,
+        signed_by(&ik, account(), 1),
+        StatusCode::OK,
+    )
+    .await;
+    // Bob shares an album with somebody else, which gives him nothing here.
+    share(&fixture, &album(), "somebody-else", 1, &[BOB]).await;
 
-    // A second sign-in stands in for a second party: the fixture seeds one account, and what
-    // is being asserted is that the *fetch* is not owner-scoped, not that two accounts exist.
-    let other_session = format!("Bearer {}", fixture.login().await.access_token);
-    let fetched = fixture
-        .client
-        .get(&format!("/v1/auth/devices/directory/{}", user()))
-        .header("authorization", &other_session)
-        .send()
-        .await;
-    fetched.assert_status(StatusCode::OK);
-    assert_eq!(fetched.bytes().as_ref(), document.as_slice());
+    let stranger = fixture.other_bearer(BOB).await;
+    let published = fetch(&fixture, &stranger, user().as_str()).await;
+    published.assert_status(StatusCode::NOT_FOUND);
+    let never = fetch(&fixture, &stranger, "01937b7c-0000-7000-8000-0000000000ff").await;
+    never.assert_status(StatusCode::NOT_FOUND);
+    let said = |response: &kynos::test::TestResponse| {
+        let mut problem: Value = response.json();
+        // Drawn for each request.
+        problem
+            .as_object_mut()
+            .expect("a problem object")
+            .remove("request_id");
+        problem
+    };
+    assert_eq!(said(&published), said(&never));
+    assert_eq!(published.header("x-capsule-identity-key"), None);
+}
+
+/// Sharing an album gives a member the directory of its owner and of every other member, former
+/// ones included, and gives the owner a member's. It ends when the reader leaves.
+#[tokio::test]
+async fn accounts_that_share_an_album_fetch_each_others_directory() {
+    const OWNER: &str = "01937b7c-0000-7000-8000-0000000000a0";
+    let me = user();
+    // Who owns the album, who is on its first roster, and who is on its second.
+    for (owner, first, second, allowed) in [
+        (me.as_str(), &[BOB][..], &[BOB][..], true),
+        (BOB, &[me.as_str()], &[me.as_str()], true),
+        (OWNER, &[me.as_str(), BOB], &[me.as_str(), BOB], true),
+        (OWNER, &[me.as_str(), BOB], &[BOB], true),
+        (OWNER, &[me.as_str(), BOB], &[me.as_str()], false),
+        (me.as_str(), &[BOB], &[], false),
+        (BOB, &[me.as_str()], &[], true),
+    ] {
+        let fixture = Fixture::working();
+        let bearer = bearer(&fixture).await;
+        let ik = ik();
+        let document = signed_by(&ik, account(), 1);
+        publish(&fixture, &bearer, &ik, document.clone(), StatusCode::OK).await;
+        share(&fixture, &album(), owner, 1, first).await;
+        share(&fixture, &album(), owner, 2, second).await;
+
+        let fetched = fetch(&fixture, &fixture.other_bearer(BOB).await, me.as_str()).await;
+        if allowed {
+            fetched.assert_status(StatusCode::OK);
+            assert_eq!(fetched.bytes().as_ref(), document.as_slice());
+            assert_eq!(
+                fetched.header("x-capsule-identity-key"),
+                Some(anchor(&ik).as_str())
+            );
+        } else {
+            fetched.assert_status(StatusCode::NOT_FOUND);
+        }
+    }
+}
+
+/// Membership that cannot be read is an outage and not a stranger's `404`.
+#[tokio::test]
+async fn an_unreadable_membership_is_an_outage() {
+    let fixture = Fixture::working();
+    fixture.members.set_unavailable(true);
+    let bob = fixture.other_bearer(BOB).await;
+    fetch(&fixture, &bob, user().as_str())
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 }
 
 /// Both operations need a credential.
