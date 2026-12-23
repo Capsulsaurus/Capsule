@@ -525,7 +525,7 @@ design/cryptography/keys	I1	536196751f32913d
 design/cryptography/keys	I2	a0ed490386d72e3f
 design/cryptography/keys	I3	520cc791c1b49e90
 design/cryptography/keys	I4	df51112497badb24
-design/cryptography/keys	I5	796e6e8bd07fa47d
+design/cryptography/keys	I5	fc6d5d1817228db4
 design/cryptography/keys	K1	bf3570ccc7344708
 design/cryptography/keys	K2	d7e464f1d1f08e33
 design/cryptography/keys	K3	5b6875bb0440aa72
@@ -783,7 +783,7 @@ design/federation	S4	99bd7698e4ae50d3
 design/federation	S5	60ac55eb132eaea0
 design/federation/albums	A1	5c35ab0f4a026a76
 design/federation/albums	A2	367490c68aaebf52
-design/federation/albums	A3	4992adb79b5a30ec
+design/federation/albums	A3	e033aeaa7eaa0bb4
 design/federation/albums	A4	5524bd4d61b97504
 design/federation/albums	M1	7b759902ac510aba
 design/federation/albums	M2	bd435e173ca59cff
@@ -1164,6 +1164,7 @@ design/metadata	N5	244cf150126a3354
 design/metadata	P1	f03a560c55ce159a
 design/metadata	P2	afd77faf979eb6e9
 design/metadata	P3	4b18c0da55e4d929
+design/metadata	P4	92eb68d142017ce8
 design/metadata	Q1	a3cbb5fa700e7920
 design/metadata	Q2	13f2fc540757926e
 design/metadata	Q3	5e98ea5ff7dd1646

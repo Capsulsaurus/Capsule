@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::crypto::hash::Hash32;
-use crate::crypto::keys::HybridSigningKey;
+use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 use crate::domain::GpsDatum;
 use crate::metadata::crdt::{AddId, Lww, OrSet};
@@ -60,10 +60,16 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
+        signed_by_user: None,
+        signed_by_device: None,
         unknown: BTreeMap::new(),
         signature: None,
     };
-    s.sign(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]));
+    s.sign(
+        Author::TEST,
+        &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]),
+    )
+    .unwrap();
     s
 }
 
@@ -147,7 +153,11 @@ fn sidecar_with_two_locations() -> SidecarV1 {
         "2026-06-02T10:00:00Z",
         Uuid::from_u128(0xD2),
     );
-    s.sign(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]));
+    s.sign(
+        Author::TEST,
+        &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]),
+    )
+    .unwrap();
     s
 }
 
@@ -243,7 +253,7 @@ fn gps_capture_metadata_leaves_only_with_full_gps() {
         gps_time: Some("2024-05-01T03:04:05Z".into()),
         ..GpsCapture::default()
     });
-    library.sign(&ik);
+    library.sign(Author::TEST, &ik).unwrap();
     let everything_but_gps = ExportPrivacy {
         retain_full_gps: false,
         ..ExportPrivacy::RETAIN_ALL
@@ -273,7 +283,12 @@ fn an_already_coarse_location_leaves_the_signature_in_place() {
     library
         .gps_user
         .set(None, "2026-06-01T10:00:00Z", Uuid::from_u128(0xD1));
-    library.sign(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]));
+    library
+        .sign(
+            Author::TEST,
+            &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]),
+        )
+        .unwrap();
     let only_gps = ExportPrivacy {
         retain_full_gps: false,
         ..ExportPrivacy::RETAIN_ALL
@@ -336,7 +351,11 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
         "future_field".into(),
         ciborium::value::Value::Text("unknown-to-this-reader".into()),
     );
-    s.sign(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]));
+    s.sign(
+        Author::TEST,
+        &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]),
+    )
+    .unwrap();
     s
 }
 
@@ -425,7 +444,10 @@ fn the_library_sidecar_is_untouched_by_the_strip() {
     let _ = sidecar_for_export(&library, ExportPrivacy::default());
     assert_eq!(library.to_canonical_vec(), before);
     assert!(
-        library.verify(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]).verifying_key()),
+        library.verify(&DeviceDirectory::listing(
+            Author::TEST,
+            &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32])
+        )),
         "the library copy keeps a signature that verifies"
     );
 }
@@ -513,6 +535,6 @@ fn unknown_keys_leave_under_no_opt_in() {
     );
     let mut expected = library.clone();
     expected.unknown.clear();
-    expected.signature = None;
+    expected.unsign();
     assert_eq!(exported, expected, "every opted-in row is kept as it was");
 }

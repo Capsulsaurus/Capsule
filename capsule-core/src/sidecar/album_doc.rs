@@ -14,7 +14,8 @@ use ciborium::value::Value;
 use uuid::Uuid;
 
 use super::signed_doc::{self, DocError};
-use crate::crypto::keys::{Amk, DocKind, HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::CryptoError;
+use crate::crypto::keys::{Amk, Author, DeviceDirectory, DocKind, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::{Lww, OrSet};
 
@@ -34,7 +35,9 @@ pub struct AlbumDocV1 {
     pub name: Lww<String>,
     /// Unknown CBOR keys preserved verbatim (covered by the signature).
     pub unknown: BTreeMap<String, Value>,
-    /// Hybrid signature over every other field.
+    /// Who signed the record. Covered by the signature, and `None` exactly while there is none.
+    pub signed_by: Option<Author>,
+    /// Hybrid signature over every other field, by the device `signed_by` names.
     pub signature: Option<HybridSignature>,
 }
 
@@ -47,6 +50,7 @@ impl AlbumDocV1 {
             labels: OrSet::new(),
             name: Lww::new(),
             unknown: BTreeMap::new(),
+            signed_by: None,
             signature: None,
         }
     }
@@ -64,6 +68,7 @@ impl AlbumDocV1 {
         for (k, v) in &self.unknown {
             m.push((Value::Text(k.clone()), v.clone()));
         }
+        signed_doc::push_author(&mut m, self.signed_by.as_ref());
         if include_signature && let Some(sig) = &self.signature {
             m.push(("signature".into(), signed_doc::to_value(sig)));
         }
@@ -80,16 +85,40 @@ impl AlbumDocV1 {
         signed_doc::encode(self.to_entries(true))
     }
 
-    /// Sign with the user identity key.
-    pub fn sign(&mut self, ik: &HybridSigningKey) {
-        self.signature = Some(ik.sign(SignedKind::AlbumDoc, &self.signing_bytes()));
+    /// Sign as `by`, whose device key `key` is.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError`] when a hardware key refuses. The record is then unsigned.
+    pub fn sign(&mut self, by: Author, key: &dyn Signer) -> Result<(), CryptoError> {
+        self.signed_by = Some(by);
+        self.signature = None;
+        match key.sign(SignedKind::AlbumDoc, &self.signing_bytes()) {
+            Ok(signature) => self.signature = Some(signature),
+            Err(e) => {
+                self.unsign();
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
-    /// Verify against the user identity key. An unsigned record never verifies.
-    pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
-        self.signature
-            .as_ref()
-            .is_some_and(|sig| ik_public.verify(SignedKind::AlbumDoc, &self.signing_bytes(), sig))
+    /// Drop the signature and the author it names, as every change to the record must.
+    pub fn unsign(&mut self) {
+        self.signed_by = None;
+        self.signature = None;
+    }
+
+    /// Verify under the device `directory` lists for the author the record names. An unsigned
+    /// record never verifies.
+    #[must_use]
+    pub fn verify(&self, directory: &DeviceDirectory) -> bool {
+        directory.verify_authored(
+            self.signed_by.as_ref(),
+            SignedKind::AlbumDoc,
+            &self.signing_bytes(),
+            self.signature.as_ref(),
+        )
     }
 
     /// Decode from canonical CBOR, refusing a schema newer than `max_known`.
@@ -102,6 +131,7 @@ impl AlbumDocV1 {
         let album_id = signed_doc::take(&mut fields, "album_id")?;
         let labels = signed_doc::take(&mut fields, "labels")?;
         let name = signed_doc::take(&mut fields, "name")?;
+        let signed_by = signed_doc::take_author(&mut fields)?;
         let signature = signed_doc::take_opt(&mut fields, "signature")?;
         Ok(Self {
             album_doc_schema,
@@ -109,6 +139,7 @@ impl AlbumDocV1 {
             labels,
             name,
             unknown: fields,
+            signed_by,
             signature,
         })
     }
@@ -137,7 +168,7 @@ impl AlbumDocV1 {
         self.name.merge(&other.name);
         signed_doc::merge_unknown(&mut self.unknown, &other.unknown);
         if self.signing_bytes() != before {
-            self.signature = None;
+            self.unsign();
         }
         Ok(())
     }

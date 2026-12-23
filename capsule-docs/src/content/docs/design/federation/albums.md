@@ -17,10 +17,10 @@ A wedding has thirty photographers on thirty servers. They want one album. Makin
 
 A stranger may try to inject an album into someone's view. A participant may forge another's claim, or a name. A server should not learn that the albums belong together.
 
-Three limits apply:
+Two limits apply:
 
 - Nothing in production finds the author's key with which to check an assertion ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516)), and no client has a command for aggregated albums.
-- The assertion is signed with the user's identity key. It is an everyday write, and everyday writes are to be device-signed (:rule[A3]).
+
 - There is no kick from the group. Each contributor controls only their own album.
 
 ## Design
@@ -43,7 +43,7 @@ A1. An assertion carries the group's id, its name and hints about where sibling 
 
 A2. It is sealed under the album's key, so no server can read it. Unknown keys are kept and stay under the signature.
 
-A3 (planned #1591). The assertion is signed by the contributor's device key, and names the device (:rule[design/cryptography/keys#I5]). Today the code signs and verifies with the identity key, although its comments say device.
+A3. The assertion is signed by the contributor's device key, and names the device and its account (:rule[design/cryptography/keys#I5]).
 
 A4 (planned #1516). A reader verifies the signature both when it opens the operation and when it merges the assertion, under the author's key resolved from the directory, and refuses one that is absent or invalid. Whoever emits a merged assertion signs it again.
 
@@ -87,4 +87,4 @@ Leaving removes one's own assertion. Unsharing one's own album additionally cuts
 
 ## Gaps
 
-[#1516](https://github.com/Capsulsaurus/Capsule/issues/1516) and :rule[A3].
+[#1516](https://github.com/Capsulsaurus/Capsule/issues/1516).

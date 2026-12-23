@@ -387,9 +387,19 @@ impl Workspace {
     /// [`LifecycleError::UnverifiedDocument`] when the persisted record does not verify.
     pub fn stack_doc(&self, stack_id: Uuid) -> Result<StackDocV1> {
         if let Some(bytes) = read_doc_file(&stack_doc_path(&self.root, &stack_id))? {
-            let doc = StackDocV1::from_canonical_slice(&bytes, STACK_DOC_SCHEMA_V1)?;
-            if doc.stack_id != stack_id || !doc.verify(&self.account.user_ik.verifying_key()) {
+            let mut doc = StackDocV1::from_canonical_slice(&bytes, STACK_DOC_SCHEMA_V1)?;
+            if doc.stack_id != stack_id {
                 return Err(LifecycleError::UnverifiedDocument(stack_id));
+            }
+            if !doc.verify(&self.directory) {
+                let author = doc.signed_by;
+                if !self.is_former_self(author.as_ref())
+                    || !doc.verify(&self.former_directory(author.as_ref()))
+                {
+                    return Err(LifecycleError::UnverifiedDocument(stack_id));
+                }
+                tracing::debug!(%stack_id, "stack label record predates the account id; signed again");
+                doc.sign(self.author(), self.device_signer.as_ref())?;
             }
             return Ok(doc);
         }
@@ -397,8 +407,8 @@ impl Workspace {
     }
 
     fn store_stack_doc(&self, mut doc: StackDocV1) -> Result<()> {
-        if !doc.verify(&self.account.user_ik.verifying_key()) {
-            doc.sign(&self.account.user_ik);
+        if !doc.verify(&self.directory) {
+            doc.sign(self.author(), self.device_signer.as_ref())?;
         }
         write_doc_file(
             &stack_doc_path(&self.root, &doc.stack_id),
@@ -419,7 +429,7 @@ impl Workspace {
         let mut doc = self.stack_doc(stack_id)?;
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
-        doc.signature = None;
+        doc.unsign();
         self.store_stack_doc(doc)
     }
 
@@ -431,7 +441,7 @@ impl Workspace {
         let mut doc = self.stack_doc(stack_id)?;
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
-            doc.signature = None;
+            doc.unsign();
             self.store_stack_doc(doc)?;
         }
         Ok(removed)
@@ -450,8 +460,8 @@ impl Workspace {
         Ok(doc.seal(&amk)?)
     }
 
-    /// Open a sealed stack record another device of this account sent, verify it under this
-    /// account's identity key, and merge it into the local one. Every epoch of `album_id` this
+    /// Open a sealed stack record another device of this account sent, verify it under the device
+    /// it names in this account's directory, and merge it into the local one. Every epoch of `album_id` this
     /// workspace holds is tried, newest first.
     ///
     /// # Errors
@@ -481,7 +491,7 @@ impl Workspace {
             }
         }
         let remote = result?;
-        if remote.album_id != album_id || !remote.verify(&self.account.user_ik.verifying_key()) {
+        if remote.album_id != album_id || !remote.verify(&self.directory) {
             tracing::warn!("remote stack label record does not verify; refused");
             return Err(LifecycleError::UnverifiedDocument(stack_id));
         }

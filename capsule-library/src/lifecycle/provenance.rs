@@ -178,6 +178,7 @@ impl Workspace {
         // blob).
         let metadata_blob_hash = if binds {
             let add_id = self.counter.issue();
+            let author = self.author();
             let asset = self
                 .assets
                 .get_mut(asset_id)
@@ -186,8 +187,8 @@ impl Workspace {
             let prior_nonce = blob_nonce(&asset.metadata_blob);
             mutate_sidecar(&mut asset.sidecar, add_id);
             asset.sidecar.provenance_chain_hash = prior;
-            asset.sidecar.signature = None;
-            asset.sidecar.sign(&self.account.user_ik);
+
+            asset.sidecar.sign(author, self.device_signer.as_ref())?;
             let (blob, blob_key) = seal_metadata_blob(
                 &album_amk,
                 asset_id,

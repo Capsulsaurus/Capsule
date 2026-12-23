@@ -1,4 +1,5 @@
 use super::*;
+use crate::crypto::keys::HybridSigningKey;
 use crate::metadata::crdt::AddId;
 
 const ALBUM: Uuid = Uuid::from_u128(0xA1B);
@@ -36,11 +37,11 @@ fn sign_verify_round_trip_through_canonical_cbor() {
             counter: 0,
         },
     );
-    doc.sign(&ik());
+    doc.sign(Author::TEST, &ik()).unwrap();
     let back =
         AlbumDocV1::from_canonical_slice(&doc.to_canonical_vec(), ALBUM_DOC_SCHEMA_V1).unwrap();
     assert_eq!(back, doc);
-    assert!(back.verify(&ik().verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik())));
     assert_eq!(back.current_name(), Some("Trip"));
 }
 
@@ -49,17 +50,17 @@ fn unknown_keys_survive_under_the_signature() {
     let mut doc = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
     doc.unknown
         .insert("cover".into(), Value::Text("future".into()));
-    doc.sign(&ik());
+    doc.sign(Author::TEST, &ik()).unwrap();
     let back =
         AlbumDocV1::from_canonical_slice(&doc.to_canonical_vec(), ALBUM_DOC_SCHEMA_V1).unwrap();
     assert_eq!(
         back.unknown.get("cover"),
         Some(&Value::Text("future".into()))
     );
-    assert!(back.verify(&ik().verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik())));
     let mut stripped = back;
     stripped.unknown.clear();
-    assert!(!stripped.verify(&ik().verifying_key()));
+    assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik())));
 }
 
 #[test]
@@ -91,11 +92,11 @@ fn concurrent_renames_converge_on_the_later_write() {
 #[test]
 fn merge_drops_the_signature_only_when_something_changed() {
     let mut a = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
-    a.sign(&ik());
+    a.sign(Author::TEST, &ik()).unwrap();
     let same = a.clone();
     a.merge(&same).unwrap();
     assert!(
-        a.verify(&ik().verifying_key()),
+        a.verify(&DeviceDirectory::listing(Author::TEST, &ik())),
         "a no-op merge keeps the signature"
     );
 
@@ -115,7 +116,7 @@ fn merge_refuses_another_album() {
 fn seals_under_the_amk_and_opens_only_for_its_album() {
     let amk = Amk::from_bytes([7; 32]);
     let mut doc = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
-    doc.sign(&ik());
+    doc.sign(Author::TEST, &ik()).unwrap();
     let wire = doc.seal(&amk).unwrap();
     // The plaintext name never appears in the sealed bytes.
     assert!(!wire.windows(4).any(|w| w == b"Trip"));

@@ -1109,10 +1109,12 @@ impl Workspace {
             gps,
             gps_user: Lww::new(),
             provenance_chain_hash: None,
+            signed_by_user: None,
+            signed_by_device: None,
             unknown: BTreeMap::new(),
             signature: None,
         };
-        sidecar.sign(&self.account.user_ik);
+        sidecar.sign(self.author(), self.device_signer.as_ref())?;
 
         // (3) Seal the sidecar into the metadata blob (fresh nonce folded into the blob key;
         // nothing to replace on a create); compute its content hash.

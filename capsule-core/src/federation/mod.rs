@@ -37,10 +37,11 @@ use uuid::Uuid;
 use crate::ambient::IdSource;
 use crate::cbor;
 use crate::cbor::OpenMap;
-use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::CryptoError;
+use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::Lww;
-use crate::sidecar::signed_doc::merge_unknown;
+use crate::sidecar::signed_doc::{SIGNED_BY_DEVICE, SIGNED_BY_USER, merge_unknown};
 
 /// A sibling/member hint: where a constituent of the group is *claimed* to live. **Advisory
 /// discovery only, never trusted** — it tells a client where to *ask* for an album, but
@@ -92,6 +93,12 @@ pub struct AlbumGroupAssertion {
     /// Advisory sibling hints — where the *other* constituents are claimed to live. Never
     /// trusted for admission; only used to know where to ask.
     pub member_hint: Vec<MemberHint>,
+    /// The account whose device signed. Covered by the signature, and absent with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_by_user: Option<Uuid>,
+    /// The device that signed. Covered by the signature, and absent with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_by_device: Option<Uuid>,
     /// Device signature over the assertion's canonical bytes — the assertion is a device-signed
     /// operation on the collaborative-metadata op path, provenance-tracked like a
     /// `metadata-update`. `None` until [`sign`](Self::sign) is called.
@@ -118,6 +125,8 @@ impl<'de> Deserialize<'de> for AlbumGroupAssertion {
             group_id: m.take("group_id")?,
             group_name: m.take("group_name")?,
             member_hint: m.take("member_hint")?,
+            signed_by_user: m.take_opt(SIGNED_BY_USER)?,
+            signed_by_device: m.take_opt(SIGNED_BY_DEVICE)?,
             signature: m.take_opt("signature")?,
             unknown: m.into_unknown(),
         })
@@ -133,6 +142,10 @@ struct AssertionSigningView<'a> {
     group_id: &'a Uuid,
     group_name: &'a Lww<String>,
     member_hint: &'a [MemberHint],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_by_user: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_by_device: Option<Uuid>,
     #[serde(flatten)]
     unknown: &'a BTreeMap<String, Value>,
 }
@@ -154,6 +167,8 @@ impl AlbumGroupAssertion {
             group_id,
             group_name,
             member_hint: sorted_dedup(member_hint),
+            signed_by_user: None,
+            signed_by_device: None,
             signature: None,
             unknown: BTreeMap::new(),
         }
@@ -169,28 +184,64 @@ impl AlbumGroupAssertion {
             group_id: &self.group_id,
             group_name: &self.group_name,
             member_hint: &self.member_hint,
+            signed_by_user: self.signed_by_user,
+            signed_by_device: self.signed_by_device,
             unknown: &self.unknown,
         })
         .expect("assertion signing view serializes")
     }
 
-    /// Sign the assertion with the author's identity key, setting `signature`. Re-signable after
-    /// a mutation (a rename or hint merge) — the caller clears and re-signs.
-    pub fn sign(&mut self, album_id: &Uuid, ik: &HybridSigningKey) {
-        self.signature = None;
-        self.signature = Some(ik.sign(SignedKind::GroupAssertion, &self.signing_bytes(album_id)));
+    /// Who the assertion says signed it: a claim until [`verify`](Self::verify) resolves it.
+    #[must_use]
+    pub fn author(&self) -> Option<Author> {
+        Some(Author {
+            user_id: self.signed_by_user?,
+            device_id: self.signed_by_device?,
+        })
     }
 
-    /// Verify the assertion's signature against the author's identity public key.
-    pub fn verify(&self, album_id: &Uuid, ik_public: &HybridVerifyingKey) -> bool {
-        match &self.signature {
-            Some(sig) => ik_public.verify(
-                SignedKind::GroupAssertion,
-                &self.signing_bytes(album_id),
-                sig,
-            ),
-            None => false,
+    /// Sign as `by`, whose device key `key` is. Every change drops the signature, so whoever
+    /// emits a changed assertion signs it again as itself.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError`] when a hardware key refuses. The assertion is then unsigned.
+    pub fn sign(
+        &mut self,
+        album_id: &Uuid,
+        by: Author,
+        key: &dyn Signer,
+    ) -> Result<(), CryptoError> {
+        self.signed_by_user = Some(by.user_id);
+        self.signed_by_device = Some(by.device_id);
+        self.signature = None;
+        match key.sign(SignedKind::GroupAssertion, &self.signing_bytes(album_id)) {
+            Ok(signature) => self.signature = Some(signature),
+            Err(e) => {
+                self.unsign();
+                return Err(e);
+            }
         }
+        Ok(())
+    }
+
+    /// Drop the signature and the author it names, as every change to the assertion must.
+    pub fn unsign(&mut self) {
+        self.signed_by_user = None;
+        self.signed_by_device = None;
+        self.signature = None;
+    }
+
+    /// Verify under the device `directory` lists for the author the assertion names. An unsigned
+    /// assertion never verifies.
+    #[must_use]
+    pub fn verify(&self, album_id: &Uuid, directory: &DeviceDirectory) -> bool {
+        directory.verify_authored(
+            self.author().as_ref(),
+            SignedKind::GroupAssertion,
+            &self.signing_bytes(album_id),
+            self.signature.as_ref(),
+        )
     }
 
     /// The converged group name, if any writer has set one.
@@ -220,14 +271,14 @@ impl AlbumGroupAssertion {
         hints.extend(other.member_hint.iter().cloned());
         self.member_hint = sorted_dedup(hints);
         merge_unknown(&mut self.unknown, &other.unknown);
-        self.signature = None;
+        self.unsign();
         true
     }
 
     /// LWW-rename the group, stamped `(ts, device)`. Clears the signature (the caller re-signs).
     pub fn rename(&mut self, name: impl Into<String>, ts: impl Into<String>, device: Uuid) {
         self.group_name.set(name.into(), ts, device);
-        self.signature = None;
+        self.unsign();
     }
 }
 

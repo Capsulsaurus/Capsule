@@ -20,7 +20,7 @@
 //!    authority, and the caller's local provenance head;
 //! 3. bind the sealed metadata blob to the manifest (content address, then AEAD open under the
 //!    nonce-folded blob key) and decode the signed [`SidecarV1`] inside it;
-//! 4. check that sidecar's own user-IK signature;
+//! 4. check that the device the manifest names signed that sidecar too;
 //! 5. project the result into [`RemoteAssetFacts`].
 //!
 //! Every failure is a **verdict**, never a silent drop and never a silent accept: the three
@@ -115,7 +115,7 @@ use capsule_core::crypto::encryption::{
     CIPHERTEXT_CHUNK, StreamDecryptor, StreamError, blob_ciphertext_hash, blob_nonce, open_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
-use capsule_core::crypto::keys::Amk;
+use capsule_core::crypto::keys::{Amk, Author, DeviceDirectory};
 use capsule_core::crypto::provenance::{
     Action, AssetManifest, ManifestCore, ProvenanceChain, ProvenanceRecord, RecordDecodeError,
 };
@@ -287,9 +287,8 @@ pub enum QuarantineReason {
     Binding(BindingReject),
     /// The metadata blob opened, but its plaintext is not a decodable `SidecarV1`.
     MalformedSidecar(String),
-    /// The sidecar decoded, but its hybrid signature does not verify under the account's user
-    /// identity key — the metadata was authored by something that does not hold this account's
-    /// IK.
+    /// The sidecar decoded, but the device its record names did not sign it: it is unsigned,
+    /// names another author, or its signature does not verify under that device's key.
     SidecarSignature,
     /// This workspace purged the asset: its tombstone ([`Workspace::tombstones`]) refuses every
     /// later entry for it, whatever the entry says, so a feed cannot revive a purged asset. Not a
@@ -360,6 +359,29 @@ impl SyncApplyOutcome {
             _ => None,
         }
     }
+}
+
+/// Whether `sidecar` is signed by the device `core`, the record that binds it, names, under the
+/// key `directory` lists for that device. One write seals both, so a sidecar naming any other
+/// author was not written with the record.
+pub(super) fn signed_with_its_record(
+    sidecar: &SidecarV1,
+    core: &ManifestCore,
+    directory: &DeviceDirectory,
+) -> bool {
+    let author = Author {
+        user_id: core.created_by_user,
+        device_id: core.created_by_device,
+    };
+    if sidecar.author() != Some(author) {
+        tracing::debug!(
+            record = ?author,
+            sidecar = ?sidecar.author(),
+            "the sidecar names another author than its record"
+        );
+        return false;
+    }
+    sidecar.verify(directory)
 }
 
 impl Workspace {
@@ -665,11 +687,10 @@ impl Workspace {
                 return Ok(Err(SyncApplyOutcome::Quarantined(MalformedSidecar(e))));
             }
         };
-        // The sidecar carries its own hybrid signature under the account's user IK (the key
-        // that also signs the device directory). Checking it here is what makes the
-        // decrypted metadata *facts* rather than merely plaintext.
-        if !sidecar.verify(&self.user_ik_public()) {
-            tracing::warn!("sync-apply: sidecar signature does not verify under the user IK");
+        // The sidecar carries the hybrid signature of the device that sealed it. Checking it
+        // here is what makes the decrypted metadata *facts* rather than merely plaintext.
+        if !signed_with_its_record(&sidecar, core, &self.directory) {
+            tracing::warn!("sync-apply: the sidecar is not signed by its record's device");
             return Ok(Err(SyncApplyOutcome::Quarantined(SidecarSignature)));
         }
         Ok(Ok(sidecar))
@@ -684,7 +705,7 @@ impl Workspace {
     /// byte the original the account's device signed, because every link from the bytes to a
     /// signature has been checked — the ciphertext against the manifest's `ciphertext_hash`
     /// (inside the chokepoint), every chunk against its AEAD tag, and the plaintext against the
-    /// sidecar's digest, which the account's identity key signs. A head that binds no metadata
+    /// sidecar's digest, which its author's device signs. A head that binds no metadata
     /// blob (a `trash-restore`, say) has no sidecar, so its plaintext stands on the first two.
     ///
     /// An entry that does not apply is handed back unchanged as [`RemoteOriginal::Refused`] —

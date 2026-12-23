@@ -6,7 +6,8 @@
 //! - **Camera serial**: the serial of `camera_id` is emptied; the model stays.
 //! - **Device identifier**: `device_id` becomes the nil UUID, and so does every other place a
 //!   device id travels: the `by` stamp of every last-writer-wins register (superseded entries
-//!   included) and the add-ids of every OR-set, which are re-issued under the nil device. An
+//!   included) and the add-ids of every OR-set, which are re-issued under the nil device. The
+//!   signer's account and device (`signed_by_user`, `signed_by_device`) are removed. An
 //!   OR-set keeps only its live elements, so no tombstone carries a device id either.
 //! - **Session id**: `session_id` becomes the nil UUID.
 //! - **Edit history**: the `superseded` log of every last-writer-wins register (prior
@@ -141,6 +142,8 @@ fn clear_every_history(out: &mut SidecarV1) -> usize {
 fn strip_device_ids(out: &mut SidecarV1) -> bool {
     let mut changed = !out.device_id.is_nil();
     out.device_id = Uuid::nil();
+    changed |= out.signed_by_user.take().is_some();
+    changed |= out.signed_by_device.take().is_some();
     changed |= anonymize_register(&mut out.capture_timestamp_user);
     changed |= anonymize_register(&mut out.caption);
     changed |= anonymize_register(&mut out.rating);
@@ -178,7 +181,8 @@ fn round_every_fix(out: &mut SidecarV1) -> usize {
 /// The copy of `sidecar` that may cross a trust boundary under `privacy`.
 ///
 /// When anything is stripped the copy is returned **unsigned**: the library signature covered
-/// the removed fields, so it no longer verifies. When nothing is stripped the copy keeps its
+/// the removed fields, so it no longer verifies, and an unsigned copy names no signer. When
+/// nothing is stripped the copy keeps its
 /// signature. Under the [`Default`] choice the device and session ids are always stripped, so
 /// a strict copy is always unsigned.
 #[tracing::instrument(level = "debug", skip_all, fields(asset_id = %sidecar.uuid))]
@@ -239,7 +243,7 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
         stripped = true;
     }
     if stripped {
-        out.signature = None;
+        out.unsign();
     }
     tracing::trace!(stripped, "export: sidecar copy prepared");
     out

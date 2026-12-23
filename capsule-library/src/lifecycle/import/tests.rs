@@ -594,7 +594,7 @@ fn end_to_end_data_plane() {
     assert!(ws.media_path(st).exists());
     assert!(ws.sidecar_path(st).exists());
     assert!(ws.provenance_path(st).exists());
-    assert!(st.sidecar.verify(&ws.account.user_ik.verifying_key()));
+    assert!(st.sidecar.verify(ws.device_directory()));
 
     // CRDT metadata edits advance the chain and re-sign the sidecar.
     ws.tag_add(&asset, "vacation").unwrap();

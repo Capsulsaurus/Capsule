@@ -736,9 +736,19 @@ impl Workspace {
     pub fn album_doc(&self, album_id: &Uuid) -> Result<AlbumDocV1> {
         let album = self.album(album_id)?;
         if let Some(bytes) = read_doc_file(&album_doc_path(&self.root, album_id))? {
-            let doc = AlbumDocV1::from_canonical_slice(&bytes, ALBUM_DOC_SCHEMA_V1)?;
-            if doc.album_id != *album_id || !doc.verify(&self.account.user_ik.verifying_key()) {
+            let mut doc = AlbumDocV1::from_canonical_slice(&bytes, ALBUM_DOC_SCHEMA_V1)?;
+            if doc.album_id != *album_id {
                 return Err(LifecycleError::UnverifiedDocument(*album_id));
+            }
+            if !doc.verify(&self.directory) {
+                let author = doc.signed_by;
+                if !self.is_former_self(author.as_ref())
+                    || !doc.verify(&self.former_directory(author.as_ref()))
+                {
+                    return Err(LifecycleError::UnverifiedDocument(*album_id));
+                }
+                tracing::debug!(%album_id, "album label record predates the account id; signed again");
+                doc.sign(self.author(), self.device_signer.as_ref())?;
             }
             return Ok(doc);
         }
@@ -748,14 +758,14 @@ impl Workspace {
             LEGACY_NAME_TS,
             self.account.device.device_id,
         );
-        doc.sign(&self.account.user_ik);
+        doc.sign(self.author(), self.device_signer.as_ref())?;
         Ok(doc)
     }
 
     /// Sign and persist `doc`, and make the keystore's name follow the record's.
     fn store_album_doc(&mut self, mut doc: AlbumDocV1) -> Result<()> {
-        if !doc.verify(&self.account.user_ik.verifying_key()) {
-            doc.sign(&self.account.user_ik);
+        if !doc.verify(&self.directory) {
+            doc.sign(self.author(), self.device_signer.as_ref())?;
         }
         write_doc_file(
             &album_doc_path(&self.root, &doc.album_id),
@@ -787,7 +797,7 @@ impl Workspace {
         let mut doc = self.album_doc(&album_id)?;
         doc.name
             .set(name, now_rfc3339(), self.account.device.device_id);
-        doc.signature = None;
+        doc.unsign();
         self.store_album_doc(doc)?;
         tracing::info!("album renamed");
         Ok(())
@@ -800,7 +810,7 @@ impl Workspace {
         let mut doc = self.album_doc(&album_id)?;
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
-        doc.signature = None;
+        doc.unsign();
         self.store_album_doc(doc)
     }
 
@@ -812,7 +822,7 @@ impl Workspace {
         let mut doc = self.album_doc(&album_id)?;
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
-            doc.signature = None;
+            doc.unsign();
             self.store_album_doc(doc)?;
         }
         Ok(removed)
@@ -832,7 +842,7 @@ impl Workspace {
     }
 
     /// Open a sealed record another device of this account sent for `album_id`, verify it under
-    /// this account's identity key, and merge it into the local one. Every epoch this workspace
+    /// the device it names in this account's directory, and merge it into the local one. Every epoch this workspace
     /// holds is tried, newest first, since the sender may be an epoch ahead or behind.
     ///
     /// # Errors
@@ -863,7 +873,7 @@ impl Workspace {
             (None, Some(e)) => return Err(e.into()),
             (None, None) => return Err(LifecycleError::NotFound(format!("album {album_id} keys"))),
         };
-        if !remote.verify(&self.account.user_ik.verifying_key()) {
+        if !remote.verify(&self.directory) {
             tracing::warn!("remote album label record does not verify; refused");
             return Err(LifecycleError::UnverifiedDocument(album_id));
         }

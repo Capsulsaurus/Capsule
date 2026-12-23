@@ -44,7 +44,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
     use uuid::Uuid;
 
     use crate::crypto::hash::Hash32;
-    use crate::crypto::keys::HybridSigningKey;
+    use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
     use crate::crypto::primitives::CRYPTO_SUITE_ID;
     use crate::metadata::crdt::{Lww, OrSet};
     use crate::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
@@ -78,12 +78,14 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
+        signed_by_user: None,
+        signed_by_device: None,
         unknown: BTreeMap::new(),
         signature: None,
     };
     sidecar.lqip = Some(lqip.to_sidecar());
-    sidecar.sign(&ik);
-    assert!(sidecar.verify(&ik.verifying_key()));
+    sidecar.sign(Author::TEST, &ik).unwrap();
+    assert!(sidecar.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     let bytes = sidecar.to_canonical_vec();
     let back =
@@ -93,14 +95,14 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         back.lqip.as_ref().map(|l| l.chromahash.as_slice()),
         Some(lqip.as_bytes())
     );
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     // The payload is covered by the signature: swapping it invalidates the sidecar.
     let mut tampered = back.clone();
     if let Some(l) = tampered.lqip.as_mut() {
         l.chromahash[0] ^= 0x01;
     }
-    assert!(!tampered.verify(&ik.verifying_key()));
+    assert!(!tampered.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 /// The record a reader actually holds decodes through the same path the encoder produced.

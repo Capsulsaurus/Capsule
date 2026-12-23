@@ -25,7 +25,9 @@ use std::sync::OnceLock;
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::open_blob;
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
+use capsule_core::crypto::keys::{
+    Author, DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey, HybridVerifyingKey,
+};
 use capsule_core::crypto::primitives::CRYPTO_SUITE_ID;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_core::crypto::receipts::CustodyReceipt;
@@ -44,6 +46,29 @@ use uuid::Uuid;
 
 const ALBUM: Uuid = Uuid::from_u128(0xA1B);
 const STACK: Uuid = Uuid::from_u128(0x51);
+const AUTHOR: Author = Author {
+    user_id: Uuid::from_u128(0xA17),
+    device_id: Uuid::from_u128(0xDE1),
+};
+
+/// A directory that lists `AUTHOR`'s device under `key`.
+fn listed(key: &HybridSigningKey) -> DeviceDirectory {
+    DirectoryCore {
+        user_id: AUTHOR.user_id,
+        directory_version: 1,
+        updated_at: "2026-01-01T00:00:00Z".into(),
+        devices: vec![DeviceEntry {
+            device_id: AUTHOR.device_id,
+            dsk_public: key.verifying_key(),
+            dek_public: None,
+            added_at: "2026-01-01T00:00:00Z".into(),
+            revoked_at: None,
+            unknown: BTreeMap::new(),
+        }],
+        unknown: BTreeMap::new(),
+    }
+    .sign(key)
+}
 const TAGS: [&str; 4] = ["beach", "family", "hdr", "Zoë"];
 
 // ── Generators ───────────────────────────────────────────────────────────────
@@ -220,6 +245,8 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
             gps_capture: None,
             gps_user: Lww::new(),
             provenance_chain_hash: None,
+            signed_by_user: None,
+            signed_by_device: None,
             unknown,
             signature: None,
         },
@@ -330,10 +357,10 @@ proptest! {
     #[test]
     fn signed_sidecar_round_trips_byte_identically(mut doc in sidecar(), seed in any::<u8>()) {
         let ik = key(seed);
-        doc.sign(ik);
+        doc.sign(AUTHOR, ik).expect("a software key signs");
         let bytes = doc.to_canonical_vec();
         let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).expect("decodes");
-        prop_assert!(back.verify(&ik.verifying_key()));
+        prop_assert!(back.verify(&listed(ik)));
         prop_assert_eq!(back.to_canonical_vec(), bytes);
         prop_assert_eq!(back, doc);
     }
@@ -342,13 +369,13 @@ proptest! {
     fn sidecar_unknown_fields_survive_a_re_sign(
         mut doc in sidecar(), first in any::<u8>(), second in any::<u8>()
     ) {
-        doc.sign(key(first));
+        doc.sign(AUTHOR, key(first)).expect("a software key signs");
         let written = doc.to_canonical_vec();
         let mut reader = SidecarV1::from_canonical_slice(&written, SIDECAR_SCHEMA_V1)
             .expect("decodes");
-        reader.sign(key(second));
+        reader.sign(AUTHOR, key(second)).expect("a software key signs");
         let rewritten = reader.to_canonical_vec();
-        prop_assert!(reader.verify(&key(second).verifying_key()));
+        prop_assert!(reader.verify(&listed(key(second))));
         prop_assert_eq!(&reader.unknown, &doc.unknown);
         prop_assert_eq!(without_signature(&rewritten), without_signature(&written));
     }
@@ -357,16 +384,16 @@ proptest! {
     fn album_doc_round_trips_and_keeps_unknown_fields_across_a_re_sign(
         mut doc in album_doc(), first in any::<u8>(), second in any::<u8>()
     ) {
-        doc.sign(key(first));
+        doc.sign(AUTHOR, key(first)).expect("a software key signs");
         let written = doc.to_canonical_vec();
         let mut back = AlbumDocV1::from_canonical_slice(&written, ALBUM_DOC_SCHEMA_V1)
             .expect("decodes");
-        prop_assert!(back.verify(&key(first).verifying_key()));
+        prop_assert!(back.verify(&listed(key(first))));
         prop_assert_eq!(back.to_canonical_vec(), written.clone());
         prop_assert_eq!(&back, &doc);
 
-        back.sign(key(second));
-        prop_assert!(back.verify(&key(second).verifying_key()));
+        back.sign(AUTHOR, key(second)).expect("a software key signs");
+        prop_assert!(back.verify(&listed(key(second))));
         prop_assert_eq!(without_signature(&back.to_canonical_vec()), without_signature(&written));
     }
 
@@ -374,16 +401,16 @@ proptest! {
     fn stack_doc_round_trips_and_keeps_unknown_fields_across_a_re_sign(
         mut doc in stack_doc(), first in any::<u8>(), second in any::<u8>()
     ) {
-        doc.sign(key(first));
+        doc.sign(AUTHOR, key(first)).expect("a software key signs");
         let written = doc.to_canonical_vec();
         let mut back = StackDocV1::from_canonical_slice(&written, STACK_DOC_SCHEMA_V1)
             .expect("decodes");
-        prop_assert!(back.verify(&key(first).verifying_key()));
+        prop_assert!(back.verify(&listed(key(first))));
         prop_assert_eq!(back.to_canonical_vec(), written.clone());
         prop_assert_eq!(&back, &doc);
 
-        back.sign(key(second));
-        prop_assert!(back.verify(&key(second).verifying_key()));
+        back.sign(AUTHOR, key(second)).expect("a software key signs");
+        prop_assert!(back.verify(&listed(key(second))));
         prop_assert_eq!(without_signature(&back.to_canonical_vec()), without_signature(&written));
     }
 }
@@ -397,7 +424,7 @@ proptest! {
         mut doc in album_doc(),
         flips in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..4),
     ) {
-        doc.sign(key(1));
+        doc.sign(AUTHOR, key(1)).expect("a software key signs");
         let mut bytes = doc.to_canonical_vec();
         for (at, mask) in flips {
             let i = at.index(bytes.len());
@@ -406,7 +433,7 @@ proptest! {
         decode_everything(&bytes);
         if let Ok(back) = AlbumDocV1::from_canonical_slice(&bytes, ALBUM_DOC_SCHEMA_V1) {
             // A flip the decoder tolerated must still be caught by the signature.
-            prop_assert!(!back.verify(&key(1).verifying_key()) || back.to_canonical_vec() == doc.to_canonical_vec());
+            prop_assert!(!back.verify(&listed(key(1))) || back.to_canonical_vec() == doc.to_canonical_vec());
         }
     }
 }

@@ -3,6 +3,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::ambient::testing::TestIds;
 use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
+use crate::crypto::keys::HybridSigningKey;
 use crate::crypto::signed_kind::SignedKind;
 
 fn dev(n: u128) -> Uuid {
@@ -45,20 +46,20 @@ fn assertion_signs_and_verifies_and_tamper_is_caught() {
     let gid = mint_group_id(TestIds::new(113).ids());
     let mut a = AlbumGroupAssertion::new(gid, "Trip", "2026-07-10T10:00:00Z", dev(1), vec![]);
     assert!(
-        !a.verify(&dev(8), &ik.verifying_key()),
+        !a.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)),
         "unsigned assertion does not verify"
     );
-    a.sign(&dev(8), &ik);
-    assert!(a.verify(&dev(8), &ik.verifying_key()));
+    a.sign(&dev(8), Author::TEST, &ik).unwrap();
+    assert!(a.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
     assert!(
-        !a.verify(&dev(9), &ik.verifying_key()),
+        !a.verify(&dev(9), &DeviceDirectory::listing(Author::TEST, &ik)),
         "an assertion verifies only in the album it was signed for"
     );
     // A rename mutates the covered bytes: the stale signature must no longer verify.
     a.rename("Renamed", "2026-07-10T11:00:00Z", dev(1));
-    assert!(!a.verify(&dev(8), &ik.verifying_key()));
-    a.sign(&dev(8), &ik);
-    assert!(a.verify(&dev(8), &ik.verifying_key()));
+    assert!(!a.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
+    a.sign(&dev(8), Author::TEST, &ik).unwrap();
+    assert!(a.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
     assert_eq!(a.name(), Some("Renamed"));
 }
 
@@ -418,7 +419,8 @@ proptest! {
             home_server: "a.tld".into(),
             unknown: BTreeMap::new(),
         };
-        let plain = AlbumGroupAssertion::new(dev(7), "Trip", "2026-07-10T10:00:00Z", dev(1), vec![hint]);
+        let mut plain = AlbumGroupAssertion::new(dev(7), "Trip", "2026-07-10T10:00:00Z", dev(1), vec![hint]);
+        plain.sign(&dev(8), Author::TEST, &ik).unwrap();
         let view: Value = cbor::from_slice(&plain.signing_bytes(&dev(8))).unwrap();
         let signed_bytes = from_newer_writer(&view, &unknown, &["member_hint"]);
         let signature: Value =
@@ -441,7 +443,7 @@ proptest! {
 
         let received: AlbumGroupAssertion = cbor::from_slice(&wire).unwrap();
         prop_assert_eq!(&received.signing_bytes(&dev(8)), &signed_bytes);
-        prop_assert!(received.verify(&dev(8), &ik.verifying_key()));
+        prop_assert!(received.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
         prop_assert_eq!(cbor::to_canonical_vec(&received).unwrap(), wire);
         let mut merged = plain;
         prop_assert!(merged.merge(&received));
@@ -451,6 +453,6 @@ proptest! {
         );
         let mut stripped = received;
         stripped.unknown.clear();
-        prop_assert!(!stripped.verify(&dev(8), &ik.verifying_key()));
+        prop_assert!(!stripped.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
     }
 }

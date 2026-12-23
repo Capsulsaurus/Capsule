@@ -1,4 +1,5 @@
 use super::*;
+use crate::crypto::keys::HybridSigningKey;
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 
 fn minimal() -> SidecarV1 {
@@ -39,6 +40,8 @@ fn minimal() -> SidecarV1 {
         gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: Some(Hash32([0xCC; 32])),
+        signed_by_user: None,
+        signed_by_device: None,
         unknown: BTreeMap::new(),
         signature: None,
     }
@@ -62,13 +65,13 @@ fn schema_is_field_zero_canonically_first() {
 fn sign_verify_round_trip_through_canonical_cbor() {
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let mut s = minimal();
-    s.sign(&ik);
-    assert!(s.verify(&ik.verifying_key()));
+    s.sign(Author::TEST, &ik).unwrap();
+    assert!(s.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     let bytes = s.to_canonical_vec();
     let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back, s);
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 /// The generated LQIP (chromahash + version + dominant_color) lands in the sidecar,
@@ -82,27 +85,27 @@ fn lqip_lands_in_signed_sidecar_and_round_trips() {
         format_version: 1,
         dominant_color: [10, 20, 30],
     });
-    s.sign(&ik);
-    assert!(s.verify(&ik.verifying_key()));
+    s.sign(Author::TEST, &ik).unwrap();
+    assert!(s.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     let bytes = s.to_canonical_vec();
     let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back.lqip, s.lqip);
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     // Dropping the LQIP after signing invalidates the signature (it was covered).
     let mut stripped = back.clone();
     stripped.lqip = None;
-    assert!(!stripped.verify(&ik.verifying_key()));
+    assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 #[test]
 fn tampering_after_signing_breaks_verification() {
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let mut s = minimal();
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
     s.content_type = "image/heic".into(); // change a field without re-signing
-    assert!(!s.verify(&ik.verifying_key()));
+    assert!(!s.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 #[test]
@@ -111,7 +114,7 @@ fn unknown_fields_are_preserved_and_signed() {
     let mut s = minimal();
     s.unknown
         .insert("future_field".into(), Value::Text("future_value".into()));
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
 
     let bytes = s.to_canonical_vec();
     let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
@@ -120,11 +123,11 @@ fn unknown_fields_are_preserved_and_signed() {
         Some(&Value::Text("future_value".into()))
     );
     // Signature still verifies (it covered the unknown field)...
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     // ...and stripping the unknown field invalidates the signature.
     let mut stripped = back.clone();
     stripped.unknown.clear();
-    assert!(!stripped.verify(&ik.verifying_key()));
+    assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 #[test]
@@ -151,7 +154,7 @@ fn create_sidecar_provenance_chain_hash_is_wire_absent() {
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let mut s = minimal();
     s.provenance_chain_hash = None;
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
     let bytes = s.to_canonical_vec();
     let needle = b"provenance_chain_hash";
     assert!(
@@ -161,7 +164,7 @@ fn create_sidecar_provenance_chain_hash_is_wire_absent() {
     let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back.provenance_chain_hash, None);
     assert_eq!(back, s);
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     // A post-create sidecar (minimal carries `Some`) keeps the key present.
     assert!(
         minimal()
@@ -199,10 +202,10 @@ fn stack_membership_round_trips_and_survives_signing() {
         "2026-05-31T12:00:00Z",
         Uuid::from_u128(0xD1),
     );
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back, s);
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 #[test]
@@ -281,15 +284,15 @@ fn absent_regions_are_wire_absent_and_byte_stable() {
 fn regions_round_trip_and_survive_signing() {
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let (mut s, region_id) = with_region();
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back, s);
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     assert!(back.regions.contains_key(&region_id));
     // Dropping the regions after signing invalidates the signature (they were covered).
     let mut stripped = back;
     stripped.regions.clear();
-    assert!(!stripped.verify(&ik.verifying_key()));
+    assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 /// A client that predates `regions` decodes it into `_unknown`, re-signs after an edit of
@@ -298,7 +301,7 @@ fn regions_round_trip_and_survive_signing() {
 fn an_old_client_preserves_regions_as_an_unknown_key_through_a_re_sign() {
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let (mut current, _) = with_region();
-    current.sign(&ik);
+    current.sign(Author::TEST, &ik).unwrap();
     let bytes = current.to_canonical_vec();
 
     // What a pre-`regions` decoder holds: the same record with `regions` as an unknown key.
@@ -311,7 +314,7 @@ fn an_old_client_preserves_regions_as_an_unknown_key_through_a_re_sign() {
         bytes,
         "an unknown-key regions entry encodes byte-identically"
     );
-    assert!(old.verify(&ik.verifying_key()));
+    assert!(old.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     // The old client edits a field it knows and re-signs.
     old.caption.set(
@@ -319,10 +322,10 @@ fn an_old_client_preserves_regions_as_an_unknown_key_through_a_re_sign() {
         "2026-06-01T00:00:00Z",
         Uuid::from_u128(0xD2),
     );
-    old.sign(&ik);
+    old.sign(Author::TEST, &ik).unwrap();
 
     let back = SidecarV1::from_canonical_slice(&old.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     assert_eq!(back.regions, current.regions);
     assert!(back.unknown.is_empty());
     assert_eq!(
@@ -366,12 +369,12 @@ fn cull_and_hidden_round_trip_and_survive_signing() {
     );
     s.hidden
         .set(true, "2026-05-31T12:00:01Z", Uuid::from_u128(0xD1));
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back, s);
     assert_eq!(back.cull.get(), Some(&CullFlag::Reject));
     assert_eq!(back.hidden.get(), Some(&true));
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 #[test]
@@ -436,11 +439,11 @@ fn user_capture_and_location_round_trip_beside_the_imported_values() {
         "2026-06-01T00:00:00Z",
         Uuid::from_u128(0xD1),
     );
-    s.sign(&ik);
+    s.sign(Author::TEST, &ik).unwrap();
 
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back, s);
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     assert_eq!(back.capture_timestamp, "2026-05-31T10:00:00Z");
     assert_eq!(back.effective_capture_timestamp(), "2019-03-04T05:06:07Z");
     assert_eq!(back.gps.as_ref().map(|g| g.source), Some(GpsSource::Exif));
@@ -449,7 +452,7 @@ fn user_capture_and_location_round_trip_beside_the_imported_values() {
     // Dropping a correction after signing invalidates the signature (it was covered).
     let mut stripped = back.clone();
     stripped.gps_user = Lww::new();
-    assert!(!stripped.verify(&ik.verifying_key()));
+    assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     // A stamped `None` is "no location" — distinct from never having edited it.
     let mut cleared = back;
@@ -578,8 +581,8 @@ fn gcj02_datum_round_trips_unconverted_and_survives_signing() {
         source: GpsSource::Manual,
         datum: GpsDatum::Gcj02,
     });
-    s.sign(&ik);
-    assert!(s.verify(&ik.verifying_key()));
+    s.sign(Author::TEST, &ik).unwrap();
+    assert!(s.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     let bytes = s.to_canonical_vec();
     // Populated datum is present on the wire.
@@ -595,7 +598,7 @@ fn gcj02_datum_round_trips_unconverted_and_survives_signing() {
     assert_eq!(gps.datum, GpsDatum::Gcj02);
     assert_eq!(gps.lat.to_bits(), 39.90869_f64.to_bits());
     assert_eq!(gps.lon.to_bits(), 116.39745_f64.to_bits());
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 }
 
 /// Datum-verbatim storage (BD-09 arm): BD-09 is **never a storable datum**. A
@@ -726,15 +729,15 @@ fn gps_capture_round_trips_and_survives_signing() {
         s
     };
     for mut s in [with_capture(), partial] {
-        s.sign(&ik);
+        s.sign(Author::TEST, &ik).unwrap();
         let bytes = s.to_canonical_vec();
         let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
         assert_eq!(back, s);
-        assert!(back.verify(&ik.verifying_key()));
+        assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
         assert_eq!(back.to_canonical_vec(), bytes, "re-emits byte for byte");
         let mut stripped = back;
         stripped.gps_capture = None;
-        assert!(!stripped.verify(&ik.verifying_key()));
+        assert!(!stripped.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     }
 }
 
@@ -746,7 +749,7 @@ fn gps_capture_round_trips_and_survives_signing() {
 fn an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign() {
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
     let mut current = with_capture();
-    current.sign(&ik);
+    current.sign(Author::TEST, &ik).unwrap();
     let bytes = current.to_canonical_vec();
 
     // What a pre-`gps_capture` decoder holds: the same record with the key unknown.
@@ -759,17 +762,17 @@ fn an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign() {
         bytes,
         "an unknown-key gps_capture entry encodes byte-identically"
     );
-    assert!(old.verify(&ik.verifying_key()));
+    assert!(old.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
 
     old.caption.set(
         "seen by an old client".into(),
         "2026-06-01T00:00:00Z",
         Uuid::from_u128(0xD2),
     );
-    old.sign(&ik);
+    old.sign(Author::TEST, &ik).unwrap();
 
     let back = SidecarV1::from_canonical_slice(&old.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
-    assert!(back.verify(&ik.verifying_key()));
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
     assert_eq!(back.gps_capture, current.gps_capture);
     assert!(back.unknown.is_empty());
 }
@@ -868,7 +871,11 @@ pub(super) fn populated() -> SidecarV1 {
     assert!(s.cull.set(CullFlag::Pick, ts, device));
     assert!(s.hidden.set(true, ts, device));
     s.unknown.insert("zz_future".into(), Value::Bool(true));
-    s.sign(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]));
+    s.sign(
+        Author::TEST,
+        &HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]),
+    )
+    .unwrap();
     s
 }
 
@@ -1072,8 +1079,8 @@ mod published {
         let bytes = s.to_canonical_vec();
         let mut back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).expect("decodes");
         assert_eq!(back.unknown, s.unknown);
-        back.sign(&ik);
-        assert!(back.verify(&ik.verifying_key()));
+        back.sign(Author::TEST, &ik).unwrap();
+        assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
         assert_eq!(back.unknown, s.unknown);
     }
 }

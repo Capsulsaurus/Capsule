@@ -3,7 +3,7 @@
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{open_document, seal_document};
-use capsule_core::crypto::keys::{Amk, DocKind, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, Author, DeviceDirectory, DocKind};
 use capsule_core::federation::{
     AggregateAsset, AlbumGroupAssertion, AlbumGroupInvite, Constituent, MemberHint, mint_group_id,
 };
@@ -48,7 +48,7 @@ impl Workspace {
                 unknown: Default::default(),
             }],
         );
-        assertion.sign(&album_id, &self.account.user_ik);
+        assertion.sign(&album_id, self.author(), self.device_signer.as_ref())?;
         self.group_assertions.insert(album_id, assertion);
         tracing::info!(%group_id, "album-group: created");
         Ok(AlbumGroupInvite {
@@ -81,7 +81,7 @@ impl Workspace {
             now_rfc3339(),
             self.account.device.device_id,
         );
-        assertion.sign(&album_id, &self.account.user_ik);
+        assertion.sign(&album_id, self.author(), self.device_signer.as_ref())?;
         self.group_assertions.insert(album_id, assertion);
         tracing::info!("album-group: joined");
         Ok(())
@@ -96,11 +96,11 @@ impl Workspace {
             LifecycleError::NotFound(format!("group assertion for album {album_id}"))
         })?;
         assertion.rename(new_name, ts, device);
-        let assertion = self
-            .group_assertions
-            .get_mut(&album_id)
-            .expect("assertion present above");
-        assertion.sign(&album_id, &self.account.user_ik);
+        let author = Author {
+            user_id: self.account.user_id,
+            device_id: device,
+        };
+        assertion.sign(&album_id, author, self.device_signer.as_ref())?;
         Ok(())
     }
 
@@ -112,13 +112,13 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::UnverifiedDocument`] when `remote` does not verify under `author`, the
-    /// identity key of the album's writer. Nothing is merged.
+    /// [`LifecycleError::UnverifiedDocument`] when `remote` does not verify under a device
+    /// `author`, the trusted directory of the album's writer, lists. Nothing is merged.
     pub fn merge_album_group_assertion(
         &mut self,
         their_album_id: Uuid,
         remote: &AlbumGroupAssertion,
-        author: &HybridVerifyingKey,
+        author: &DeviceDirectory,
     ) -> Result<bool> {
         require_signed(&their_album_id, remote, author)?;
         Ok(
@@ -157,7 +157,9 @@ impl Workspace {
     /// server (and any non-member) learns nothing of the group: the plaintext `group_id`/name never
     /// appears in these bytes. This is the write half of the op path.
     ///
-    /// An assertion a merge changed carries no signature; this device signs what it emits.
+    /// An assertion a merge changed carries no signature, and one this device signed under the
+    /// account id it had before the server's names an account that is gone; this device signs
+    /// both as it emits them.
     pub fn seal_album_group_op(&self, album_id: &Uuid) -> Result<Vec<u8>> {
         let assertion = self.group_assertions.get(album_id).ok_or_else(|| {
             LifecycleError::NotFound(format!("group assertion for album {album_id}"))
@@ -165,8 +167,8 @@ impl Workspace {
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
         let mut emitted = assertion.clone();
-        if emitted.signature.is_none() {
-            emitted.sign(album_id, &self.account.user_ik);
+        if emitted.signature.is_none() || self.is_former_self(emitted.author().as_ref()) {
+            emitted.sign(album_id, self.author(), self.device_signer.as_ref())?;
         }
         let plaintext =
             cbor::to_canonical_vec(&emitted).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
@@ -185,13 +187,13 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::Crypto`] when the album's AMK does not open `wire` as a group assertion,
-    /// and [`LifecycleError::UnverifiedDocument`] when what it opens to does not verify under
-    /// `author`, the identity key of the album's writer.
+    /// and [`LifecycleError::UnverifiedDocument`] when what it opens to does not verify under a
+    /// device `author`, the trusted directory of the album's writer, lists.
     pub fn open_album_group_op(
         &self,
         album_id: &Uuid,
         wire: &[u8],
-        author: &HybridVerifyingKey,
+        author: &DeviceDirectory,
     ) -> Result<AlbumGroupAssertion> {
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
@@ -238,7 +240,7 @@ impl Workspace {
 fn require_signed(
     album_id: &Uuid,
     assertion: &AlbumGroupAssertion,
-    author: &HybridVerifyingKey,
+    author: &DeviceDirectory,
 ) -> Result<()> {
     if assertion.verify(album_id, author) {
         return Ok(());

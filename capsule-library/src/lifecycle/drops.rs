@@ -534,10 +534,14 @@ impl capsule_core::drop::DropAdopter for Workspace {
             gps_capture: None,
             gps_user: Lww::new(),
             provenance_chain_hash: None,
+            signed_by_user: None,
+            signed_by_device: None,
             unknown: BTreeMap::new(),
             signature: None,
         };
-        sidecar.sign(&self.account.user_ik);
+        sidecar
+            .sign(self.author(), self.device_signer.as_ref())
+            .map_err(|_| DropError::Crypto("adopted sidecar signing failed"))?;
 
         // Seal the sidecar into the metadata blob (fresh nonce folded into the blob key; the
         // adoption is a create, so there is no prior nonce to refuse).

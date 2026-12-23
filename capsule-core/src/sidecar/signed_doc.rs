@@ -21,7 +21,7 @@ use uuid::Uuid;
 use crate::cbor;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{open_document, seal_document};
-use crate::crypto::keys::{Amk, DocKind};
+use crate::crypto::keys::{Amk, Author, DocKind};
 
 /// Why a signed organization document could not be decoded or opened.
 #[derive(Debug, Error)]
@@ -105,6 +105,35 @@ pub(crate) fn take<T: for<'de> Deserialize<'de>>(
             .remove(key)
             .ok_or_else(|| DocError::Decode(format!("missing field: {key}")))?,
     )
+}
+
+/// The text keys that name an object's author, under its signature.
+pub(crate) const SIGNED_BY_USER: &str = "signed_by_user";
+/// See [`SIGNED_BY_USER`].
+pub(crate) const SIGNED_BY_DEVICE: &str = "signed_by_device";
+
+/// Add the entries that name `author`, if there is one.
+pub(crate) fn push_author(entries: &mut Vec<(Value, Value)>, author: Option<&Author>) {
+    if let Some(author) = author {
+        entries.push((SIGNED_BY_USER.into(), to_value(&author.user_id)));
+        entries.push((SIGNED_BY_DEVICE.into(), to_value(&author.device_id)));
+    }
+}
+
+/// Remove and decode the author: both keys, or neither.
+pub(crate) fn take_author(
+    fields: &mut BTreeMap<String, Value>,
+) -> Result<Option<Author>, DocError> {
+    match (
+        take_opt(fields, SIGNED_BY_USER)?,
+        take_opt(fields, SIGNED_BY_DEVICE)?,
+    ) {
+        (Some(user_id), Some(device_id)) => Ok(Some(Author { user_id, device_id })),
+        (None, None) => Ok(None),
+        _ => Err(DocError::Decode(
+            "an author is a user and a device; one is missing".into(),
+        )),
+    }
 }
 
 /// Remove and decode an optional field (absent or `null` is `None`).

@@ -17,8 +17,9 @@ use uuid::Uuid;
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
 use crate::cbor;
+use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
-use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::domain::{GpsDatum, StackType};
 use crate::metadata::crdt::{Lww, OrSet};
@@ -383,6 +384,11 @@ sidecar_fields! {
         ///
         /// [Metadata — Provenance Binding and Sealing Order]: https://docs/design/metadata/#provenance-binding-and-sealing-order
         optional provenance_chain_hash: Option<Hash32>,
+        /// Account of the device that signed this sidecar. Absent on an unsigned export.
+        optional signed_by_user: Option<Uuid> as "UUIDv7",
+        /// Device that signed this sidecar, with the key its account's directory lists for it.
+        /// Unlike `device_id`, it changes with every edit. Absent on an unsigned export.
+        optional signed_by_device: Option<Uuid> as "UUIDv4",
     }
 }
 
@@ -448,17 +454,51 @@ impl SidecarV1 {
         cbor::value_to_canonical_vec(&Value::Map(self.to_entries(true)))
     }
 
-    /// Sign the sidecar with the user IK, setting `signature`.
-    pub fn sign(&mut self, ik: &HybridSigningKey) {
-        self.signature = Some(ik.sign(SignedKind::Sidecar, &self.signing_bytes()));
+    /// Who the sidecar says signed it: a claim until [`verify`](Self::verify) resolves it.
+    #[must_use]
+    pub fn author(&self) -> Option<Author> {
+        Some(Author {
+            user_id: self.signed_by_user?,
+            device_id: self.signed_by_device?,
+        })
     }
 
-    /// Verify the sidecar's signature against the user IK public key.
-    pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
-        match &self.signature {
-            Some(sig) => ik_public.verify(SignedKind::Sidecar, &self.signing_bytes(), sig),
-            None => false,
+    /// Sign as `by`, whose device key `key` is.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError`] when a hardware key refuses. The sidecar is then unsigned.
+    pub fn sign(&mut self, by: Author, key: &dyn Signer) -> Result<(), CryptoError> {
+        self.signed_by_user = Some(by.user_id);
+        self.signed_by_device = Some(by.device_id);
+        self.signature = None;
+        match key.sign(SignedKind::Sidecar, &self.signing_bytes()) {
+            Ok(signature) => self.signature = Some(signature),
+            Err(e) => {
+                self.unsign();
+                return Err(e);
+            }
         }
+        Ok(())
+    }
+
+    /// Drop the signature and the author it names.
+    pub fn unsign(&mut self) {
+        self.signed_by_user = None;
+        self.signed_by_device = None;
+        self.signature = None;
+    }
+
+    /// Verify under the device `directory` lists for the author the sidecar names. An unsigned
+    /// sidecar never verifies.
+    #[must_use]
+    pub fn verify(&self, directory: &DeviceDirectory) -> bool {
+        directory.verify_authored(
+            self.author().as_ref(),
+            SignedKind::Sidecar,
+            &self.signing_bytes(),
+            self.signature.as_ref(),
+        )
     }
 
     /// The highest `add_id.counter` `device` has written into any `AddId`-bearing OR-set of this

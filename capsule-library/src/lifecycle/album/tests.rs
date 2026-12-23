@@ -45,7 +45,7 @@ fn album_name_and_labels_live_in_the_signed_record() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     assert_eq!(ws.albums(), vec![(album, "Lisbon 2026".to_string())]);
     let doc = ws.album_doc(&album).unwrap();
-    assert!(doc.verify(&ws.user_ik_public()));
+    assert!(doc.verify(ws.device_directory()));
     assert_eq!(doc.labels.value(), BTreeSet::from(["family".to_string()]));
 }
 
@@ -103,6 +103,17 @@ fn concurrent_album_edits_converge_through_sealed_records() {
     let mut a = fast_workspace(lib_a.path());
     let album = a.create_album("Trip").unwrap();
     let mut b = second_device(&a, lib_b.path());
+    let listing_both = b
+        .extend_account_directory(a.device_directory())
+        .unwrap()
+        .expect("b is new to the directory");
+    // Until a has the directory that lists b, it cannot say whose record this is.
+    let too_early = b.seal_album_doc(&album).unwrap();
+    assert!(matches!(
+        a.apply_remote_album_doc(album, &too_early),
+        Err(LifecycleError::UnverifiedDocument(id)) if id == album
+    ));
+    a.adopt_directory(listing_both).unwrap();
 
     a.add_album_label(album, "beach").unwrap();
     b.add_album_label(album, "family").unwrap();
@@ -670,4 +681,48 @@ fn an_undecodable_seed_survives_every_write_of_the_keystore() {
         let plan = ws.plan_album_key_escrows(&healthy_escrows).unwrap();
         assert!(!plan.to_store.contains(&album));
     }
+}
+
+/// Records written before the server's account id was bound name the library's own first id. This
+/// device still reads and edits them, and what it sends names the bound account.
+#[test]
+fn a_record_signed_before_the_account_id_was_bound_is_signed_again() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    ws.create_album_group(album, "Group", "a.tld").unwrap();
+    let before = ws.author();
+    assert_eq!(ws.album_doc(&album).unwrap().signed_by, Some(before));
+
+    ws.bind_account_id(Uuid::now_v7()).unwrap();
+    assert_ne!(ws.author(), before);
+    let doc = ws.album_doc(&album).unwrap();
+    assert_eq!(doc.signed_by, Some(ws.author()));
+    assert!(doc.verify(ws.device_directory()));
+    ws.rename_album(album, "Lisbon").unwrap();
+    assert_eq!(ws.album_doc(&album).unwrap().current_name(), Some("Lisbon"));
+
+    let wire = ws.seal_album_group_op(&album).unwrap();
+    let opened = ws
+        .open_album_group_op(&album, &wire, ws.device_directory())
+        .unwrap();
+    assert_eq!(opened.author(), Some(ws.author()));
+
+    // The exception is this device's own key, not any key under any account.
+    let mut forged = doc;
+    forged
+        .sign(
+            before,
+            &capsule_core::crypto::keys::HybridSigningKey::generate(),
+        )
+        .unwrap();
+    fs::write(
+        album_doc_path(lib.path(), &album),
+        forged.to_canonical_vec(),
+    )
+    .unwrap();
+    assert!(matches!(
+        ws.album_doc(&album),
+        Err(LifecycleError::UnverifiedDocument(id)) if id == album
+    ));
 }

@@ -33,18 +33,18 @@ fn album_group_assertion_op_is_amk_sealed_and_opaque() {
 
     // A member (holds the AMK) re-opens it to the exact reconciled assertion.
     let opened = ws
-        .open_album_group_op(&album, &wire, &ws.user_ik_public())
+        .open_album_group_op(&album, &wire, ws.device_directory())
         .unwrap();
     assert_eq!(opened.group_id, invite.group_id);
     assert_eq!(opened.name(), Some("Summer-Roadtrip-Secret"));
-    assert!(opened.verify(&album, &ws.user_ik_public()));
+    assert!(opened.verify(&album, ws.device_directory()));
 
     // A non-member workspace (different account → different album keys) cannot open it: it
     // does not even hold the album, which is exactly why a stranger can never inject.
     let lib2 = TempDir::new().unwrap();
     let ws2 = fast_workspace(lib2.path());
     assert!(
-        ws2.open_album_group_op(&album, &wire, &ws.user_ik_public())
+        ws2.open_album_group_op(&album, &wire, ws.device_directory())
             .is_err()
     );
 }
@@ -81,7 +81,7 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
     let bob_assertion = bob.album_group_assertion(&b_album).unwrap().clone();
     assert!(
         alice
-            .merge_album_group_assertion(b_album, &bob_assertion, &bob.user_ik_public())
+            .merge_album_group_assertion(b_album, &bob_assertion, bob.device_directory())
             .unwrap()
     );
 
@@ -174,19 +174,26 @@ fn a_group_operation_must_be_signed_by_the_albums_writer() {
     ws.create_album_group(album, "G", "a.tld").unwrap();
     let keys = ws.album(&album).unwrap();
     let amk = Amk::from_bytes(keys.amks[&keys.current_epoch]);
-    let author = ws.user_ik_public();
+    let author = ws.device_directory().clone();
 
     let signed = ws.album_group_assertion(&album).unwrap().clone();
     let mut unsigned = signed.clone();
-    unsigned.signature = None;
+    unsigned.unsign();
     let mut by_another = signed.clone();
-    by_another.sign(&album, &HybridSigningKey::generate());
+    by_another
+        .sign(&album, ws.author(), &HybridSigningKey::generate())
+        .unwrap();
+    let mut by_identity = signed.clone();
+    by_identity
+        .sign(&album, ws.author(), &ws.account.user_ik)
+        .unwrap();
     let mut altered = signed.clone();
     altered.group_id = uuid::Uuid::now_v7();
     for (assertion, accepted) in [
         (signed, true),
         (unsigned, false),
         (by_another, false),
+        (by_identity, false),
         (altered, false),
     ] {
         let plaintext = cbor::to_canonical_vec(&assertion).unwrap();
@@ -208,10 +215,10 @@ fn a_merge_refuses_an_assertion_its_writer_did_not_sign() {
     bob.create_album_group(b_album, "Trip", "bob.tld").unwrap();
     let signed = bob.album_group_assertion(&b_album).unwrap().clone();
     let mut unsigned = signed.clone();
-    unsigned.signature = None;
+    unsigned.unsign();
 
-    let bob_ik = bob.user_ik_public();
-    let alice_ik = alice.user_ik_public();
+    let bob_ik = bob.device_directory().clone();
+    let alice_ik = alice.device_directory().clone();
     assert!(
         alice
             .merge_album_group_assertion(b_album, &unsigned, &bob_ik)
@@ -249,16 +256,16 @@ fn an_assertion_merged_into_is_signed_again_when_emitted() {
     let album = ws.create_album("A").unwrap();
     let other = ws.create_album("B").unwrap();
     ws.create_album_group(album, "Trip", "a.tld").unwrap();
-    let author = ws.user_ik_public();
+    let author = ws.device_directory().clone();
 
     let mut later = ws.album_group_assertion(&album).unwrap().clone();
     later.rename("Voyage", "2999-01-01T00:00:00Z", uuid::Uuid::now_v7());
-    later.sign(&other, &ws.account.user_ik);
+    later.sign(&other, ws.author(), ws.device_signer()).unwrap();
     assert!(
         ws.merge_album_group_assertion(album, &later, &author)
             .is_err()
     );
-    later.sign(&album, &ws.account.user_ik);
+    later.sign(&album, ws.author(), ws.device_signer()).unwrap();
     assert!(
         ws.merge_album_group_assertion(album, &later, &author)
             .unwrap()

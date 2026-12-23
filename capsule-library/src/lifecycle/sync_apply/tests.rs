@@ -295,6 +295,67 @@ fn signed_record(
     ProvenanceRecord::new(asset_id, manifest, prior)
 }
 
+/// The sealed sidecar is signed by the device its record names (`keys` I5). One signed by the
+/// identity key, by a device that did not write the record, or naming no author is quarantined,
+/// although the record that binds it verifies.
+#[test]
+fn a_sidecar_its_records_device_did_not_sign_is_quarantined() {
+    use capsule_core::crypto::encryption::seal_metadata_blob;
+    use capsule_core::crypto::keys::HybridSigningKey;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, album, asset, wire) = seeded(&lib, &src);
+    let first = ws.author();
+    let first_dsk = ws.account.device.dsk.clone();
+    become_second_device(&mut ws);
+    let core = cbor::from_slice::<ProvenanceRecord>(&wire.manifest_cbor)
+        .unwrap()
+        .manifest
+        .core;
+    let signed = ws.asset(&asset).unwrap().sidecar.clone();
+    let amk = Amk::from_bytes(ws.album(&album).unwrap().amks[&1]);
+    let verdict = |sidecar: &SidecarV1| {
+        let (blob, _) =
+            seal_metadata_blob(&amk, &asset, &sidecar.to_canonical_vec(), None).unwrap();
+        // The second device writes the record, whoever signed the sidecar.
+        let mut core = core.clone();
+        core.created_by_device = ws.device_id();
+        core.metadata_blob_hash = Some(blob_ciphertext_hash(&blob));
+        let wire = Wire {
+            manifest_cbor: cbor::to_canonical_vec(&signed_record(&ws, album, core)).unwrap(),
+            metadata_blob: blob,
+            ciphertext: wire.ciphertext.clone(),
+        };
+        ws.apply_remote_entry(entry(album, &wire, None)).unwrap()
+    };
+    let resigned = |by: Author, key: &dyn capsule_core::crypto::keys::Signer| {
+        let mut sidecar = signed.clone();
+        sidecar.sign(by, key).unwrap();
+        sidecar
+    };
+
+    assert!(
+        verdict(&resigned(ws.author(), ws.device_signer()))
+            .facts()
+            .is_some(),
+        "the control: the record's own device signed it"
+    );
+    let mut anonymous = resigned(ws.author(), ws.device_signer());
+    anonymous.signed_by_device = None;
+    for refused in [
+        resigned(first, &first_dsk),
+        resigned(ws.author(), &ws.account.user_ik),
+        resigned(ws.author(), &HybridSigningKey::generate()),
+        anonymous,
+    ] {
+        assert_eq!(
+            verdict(&refused),
+            SyncApplyOutcome::Quarantined(QuarantineReason::SidecarSignature)
+        );
+    }
+}
+
 /// **A chain an old client already wrote** (issue #475): the creator's device imports, a
 /// second device of the same account deletes, and the pre-fix `sign_lifecycle` attributed
 /// that delete to the creator while signing with the second device.

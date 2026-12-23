@@ -44,7 +44,7 @@ fn cull_flag_filter_sweep_loop_round_trips() {
     assert_eq!(ws.cull_flag(&reject), CullFlag::Reject);
     assert_eq!(ws.cull_flag(&neutral), CullFlag::Neutral);
     let st = ws.asset(&pick).unwrap();
-    assert!(st.sidecar.verify(&ws.account.user_ik.verifying_key()));
+    assert!(st.sidecar.verify(ws.device_directory()));
     assert_eq!(ws.verify(&pick).unwrap(), VerifyOutcome::Accept);
 
     // Filter: the cull-filtered views partition the library by flag.
@@ -573,7 +573,7 @@ fn stack_labels_live_in_the_record_and_members_share_one_album() {
     );
     let doc = ws.stack_doc(stack).unwrap();
     assert_eq!(doc.album_id, album);
-    assert!(doc.verify(&ws.user_ik_public()));
+    assert!(doc.verify(ws.device_directory()));
 
     // The sealed record opens under the album's key and merges idempotently.
     let wire = ws.seal_stack_doc(stack).unwrap();
@@ -599,7 +599,7 @@ fn labelled_stack(ws: &mut Workspace, album: Uuid, src: &Path) -> Uuid {
 /// is merged.
 #[test]
 fn a_remote_stack_record_another_account_signed_is_refused() {
-    use capsule_core::crypto::keys::HybridSigningKey;
+    use capsule_core::crypto::keys::{HybridSigningKey, Signer};
     use capsule_core::metadata::crdt::AddId;
 
     let lib = TempDir::new().unwrap();
@@ -610,7 +610,8 @@ fn a_remote_stack_record_another_account_signed_is_refused() {
     let stack = labelled_stack(&mut ws, album, src.path());
     let keys = ws.album(&album).unwrap();
     let amk = Amk::from_bytes(keys.amks[&keys.current_epoch]);
-    let forge = |album_id: Uuid, signer: &HybridSigningKey| {
+    let author = ws.author();
+    let forge = |album_id: Uuid, signer: &dyn Signer| {
         let mut doc = StackDocV1::new(stack, album_id);
         doc.labels.add(
             "forged".into(),
@@ -619,7 +620,7 @@ fn a_remote_stack_record_another_account_signed_is_refused() {
                 counter: 0,
             },
         );
-        doc.sign(signer);
+        doc.sign(author, signer).unwrap();
         doc.seal(&amk).unwrap()
     };
 
@@ -628,7 +629,7 @@ fn a_remote_stack_record_another_account_signed_is_refused() {
         ws.apply_remote_stack_doc(stack, album, &foreign),
         Err(LifecycleError::UnverifiedDocument(id)) if id == stack
     ));
-    let misplaced = forge(elsewhere, &ws.account.user_ik);
+    let misplaced = forge(elsewhere, ws.device_signer());
     assert!(matches!(
         ws.apply_remote_stack_doc(stack, album, &misplaced),
         Err(LifecycleError::UnverifiedDocument(id)) if id == stack
@@ -667,7 +668,7 @@ fn a_tampered_persisted_stack_record_is_refused() {
     ));
 
     let mut other = StackDocV1::new(Uuid::now_v7(), album);
-    other.sign(&ws.account.user_ik);
+    other.sign(ws.author(), ws.device_signer()).unwrap();
     fs::write(&path, other.to_canonical_vec()).unwrap();
     assert!(matches!(
         ws.stack_doc(stack),

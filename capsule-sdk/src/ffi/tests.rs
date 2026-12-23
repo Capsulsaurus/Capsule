@@ -380,6 +380,8 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
+        signed_by_user: None,
+        signed_by_device: None,
         unknown: std::collections::BTreeMap::new(),
         signature: None,
     }

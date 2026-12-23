@@ -12,7 +12,7 @@
     "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
     "capsule-core/src/sidecar/region.rs": "22214684cddc3faf925dc47112e287c06ff54e72f86366afee08f4620aab066c",
     "capsule-core/src/sidecar/schema.rs": "0f198bdf40fec7dbd3b24d1c921fe2358f2ff407eeb88095b1ac307052e17586",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "36f7220bd60aab750d0a21838265cde01fa3a28cde8b8bb63c419c97ee4934fd",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "8a01a9e8149c8b74e8a80a27dcaea6286532ef56d31ec1ec0e0cdd4f7ba22f72",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -220,6 +220,22 @@
           "type": "bytes[32]",
           "presence": "optional",
           "doc": "The **prior** provenance chain head (P1, P2). Absent exactly on the initial `create`.",
+          "status": "live"
+        },
+        {
+          "key": "signed_by_user",
+          "group": "Provenance",
+          "type": "UUIDv7",
+          "presence": "optional",
+          "doc": "Account of the device that signed this sidecar. Absent on an unsigned export.",
+          "status": "live"
+        },
+        {
+          "key": "signed_by_device",
+          "group": "Provenance",
+          "type": "UUIDv4",
+          "presence": "optional",
+          "doc": "Device that signed this sidecar, with the key its account's directory lists for it. Unlike `device_id`, it changes with every edit. Absent on an unsigned export.",
           "status": "live"
         },
         {

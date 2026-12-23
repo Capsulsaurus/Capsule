@@ -325,12 +325,15 @@ P2. A sidecar's `provenance_chain_hash` equals the sealing manifest's `prior_pro
 P3 (planned #1607). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
 sets the field is not enough. No reader does this yet (:rule[design/threat-model/risks#R13]).
 
+P4. The sidecar names the account and the device that signed it, and they are the ones its manifest names as creator. A
+reader quarantines a sidecar that names another, or that the named device did not sign: one write makes both.
+
 :::
 
 The sealing order:
 
 1. Fix the prior head `H` (none on `create`).
-2. Author and sign the sidecar with `provenance_chain_hash = H`.
+2. Author the sidecar and sign it with the device key, with `provenance_chain_hash = H`.
 3. Seal it into the metadata blob ([](/design/cryptography/encryption/#metadata-blob-wire-format)) and compute its content hash.
 4. Build and sign the manifest with `prior_provenance_hash = H` and that `metadata_blob_hash`, and append it as the new head.
 
@@ -351,6 +354,8 @@ key's salt are one UUIDv7, minted once at import and never re-minted. Validators
 | ----------------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
 | `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                |
 | `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                          |
+| `signed_by_user`        | UUIDv7                                                       | Account of the device that last signed the sidecar (:rule[P4])    |
+| `signed_by_device`      | UUIDv4                                                       | The device that last signed the sidecar (:rule[P4])               |
 | `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/)) |
 | `stack_id`, `import_id` | UUIDv7                                                       |                                                            |
 
@@ -484,6 +489,7 @@ as-imported fix only, never a pin the user set.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`.
+- The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_its_records_device_did_not_sign_is_quarantined`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
 `an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and

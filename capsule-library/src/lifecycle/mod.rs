@@ -59,9 +59,9 @@ use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAuthority};
+use capsule_core::crypto::keys::albumstore::AlbumStoreError;
 use capsule_core::crypto::keys::{
-    Account, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
+    Account, Author, DeviceDirectory, DirectoryError, HybridSigningKey, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{Action, ProvenanceChain};
@@ -240,9 +240,9 @@ pub enum LifecycleError {
     /// A stack or album label document could not be decoded, sealed or opened.
     #[error(transparent)]
     Document(#[from] DocError),
-    /// A stack or album label document does not verify under this account's user IK. Nothing
-    /// is merged.
-    #[error("document {0} does not verify under this account's identity key")]
+    /// A signed document does not verify under the device it names, in the directory of the
+    /// account it was expected from. Nothing is merged.
+    #[error("document {0} does not verify under a device of the account it is expected from")]
     UnverifiedDocument(Uuid),
     /// Joining the asset to the stack would split the stack across container albums: every
     /// member of a stack belongs to the same album.
@@ -621,8 +621,7 @@ impl Workspace {
         self.account.user_id
     }
 
-    /// This account's user identity **public** key — the key an album-group assertion (and any
-    /// user-IK-signed artifact this workspace authors) verifies against.
+    /// This account's user identity **public** key — what its device directory verifies under.
     pub fn user_ik_public(&self) -> HybridVerifyingKey {
         self.account.user_ik.verifying_key()
     }
@@ -641,6 +640,38 @@ impl Workspace {
     /// leaves the signer; this lends the signing capability, not the key.
     pub fn device_signer(&self) -> &dyn Signer {
         self.device_signer.as_ref()
+    }
+
+    /// Who this workspace signs an everyday write as: this device, of this account.
+    pub(super) fn author(&self) -> Author {
+        Author {
+            user_id: self.account.user_id,
+            device_id: self.account.device.device_id,
+        }
+    }
+
+    /// Whether `author` is this device under another account id: what it signed before
+    /// [`bind_account_id`](Self::bind_account_id) gave the library the server's.
+    pub(super) fn is_former_self(&self, author: Option<&Author>) -> bool {
+        author.is_some_and(|author| {
+            author.device_id == self.account.device.device_id
+                && author.user_id != self.account.user_id
+        })
+    }
+
+    /// This device's directory entry under `author`'s account id, to verify what
+    /// [`is_former_self`](Self::is_former_self) says it signed.
+    pub(super) fn former_directory(&self, author: Option<&Author>) -> DeviceDirectory {
+        let mut directory = self.directory.clone();
+        let own = self.account.device.device_id;
+        directory
+            .core
+            .devices
+            .retain(|entry| entry.device_id == own);
+        if let Some(author) = author {
+            directory.core.user_id = author.user_id;
+        }
+        directory
     }
 
     /// This workspace's **signed device directory** — the user-IK-signed list of enrolled
