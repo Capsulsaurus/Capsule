@@ -17,10 +17,9 @@ use capsule_core::crypto::keys::{HybridVerifyingKey, MasterKey};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_library::import::UploadPolicy;
 use capsule_library::library::{
-    KeyPinError, ReleaseDecision, RetainReason, StorageVerdict, StorageVerifier,
-    pin_attestation_keys,
+    KeyPinError, ReleaseDecision, StorageVerdict, StorageVerifier, pin_attestation_keys,
 };
-use capsule_library::lifecycle::{LifecycleError, ResealRefusal, Workspace};
+use capsule_library::lifecycle::{LifecycleError, ReadBackSource, ResealRefusal, Workspace};
 use capsule_sdk::albums::{AlbumClient, AlbumTransport, LifecycleOpError};
 use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOptions};
 use capsule_sdk::client::AuthenticatedClient;
@@ -40,7 +39,7 @@ use capsule_sdk::upload::queue::{LaneWindows, MAX_SESSIONS_WINDOW, ServerKey};
 use capsule_sdk::upload::{UploadClient, UploadError, UploadTransport};
 use capsule_sdk::verify::{
     AssetQuery, HeldRelease, ReleaseCoordinator, StorageVerifyClient, VerifiedAttestation,
-    VerifyError, VerifyTransport,
+    VerifyError, VerifyTransport, custody_batches,
 };
 use secrecy::SecretString;
 use serde::Serialize;
@@ -3688,25 +3687,15 @@ pub struct MoveReleaseSummary {
     pub outcomes: Vec<MoveReleaseOutcome>,
 }
 
-/// The stable name `--json`-shaped output and the human line give a retain reason.
-fn kept_because(reason: &RetainReason) -> &'static str {
-    match reason {
-        RetainReason::NotDurable => "not_durable",
-        RetainReason::ReceiptMissing => "receipt_missing",
-        RetainReason::VerifyUnavailable => "verify_unavailable",
-        RetainReason::ReceiptUnavailable => "receipt_unavailable",
-        RetainReason::ReadBackMismatch => "read_back_mismatch",
-    }
-}
-
 /// Delete each of `moved` that the server holds — the Move half of `capsule import --move`.
 ///
-/// Invariant 7: a source is deleted only on server custody. The server's facts come through
-/// [`ReleaseCoordinator::resolve_custody`] (a verdict fresh within the re-verify window, and a
-/// verified receipt from the asset's log for its original and metadata blob), and each source
-/// then goes through [`Workspace::release_move_source`], which reads both copies back against
-/// the signed original before the gate may delete anything. A source whose asset is not
-/// confirmed is kept and reported; a re-run releases it once the server holds the asset.
+/// Invariant 7: a source is deleted only on server custody. One batch at a time, both copies of
+/// each photo are read back against the signed original
+/// ([`Workspace::read_back_move_source`]); the server's facts are then fetched through
+/// [`ReleaseCoordinator::resolve_custody`] (a verified receipt and a fresh, re-read verdict for
+/// the original, the metadata blob and the signed manifest); and the gate decides at once, so no
+/// verdict waits behind the rest of a long import. A source whose asset is not confirmed is kept
+/// and reported; a re-run releases it once the server holds the asset.
 ///
 /// # Errors
 ///
@@ -3741,46 +3730,77 @@ async fn release_moved_with(
     ));
     let attestation_keys = pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, attestation_keys);
-    let verifier = coordinator
-        .resolve_custody(&held_releases(workspace, moved))
-        .await;
-    Ok(release_sources(workspace, &verifier, moved))
+    let mut summary = MoveReleaseSummary::default();
+    let sized = moved
+        .iter()
+        .map(|m| {
+            let bytes = workspace
+                .asset(&m.asset_id)
+                .map_or(0, |asset| HeldRelease::for_head(asset).bytes());
+            (m, bytes)
+        })
+        .collect();
+    for batch in custody_batches(sized, |(_, bytes)| *bytes) {
+        let checked = read_back(workspace, batch.into_iter().map(|(m, _)| m));
+        let verifier = coordinator.resolve_custody(&held_releases(&checked)).await;
+        release_sources(&verifier, checked, &mut summary);
+    }
+    tracing::info!(
+        released = summary.released,
+        kept = summary.kept,
+        "move release complete"
+    );
+    Ok(summary)
 }
 
-/// The custody question for each distinct asset behind `moved`, read off its chain head as the
-/// release gate declares it ([`HeldRelease::for_head`]), so an asset edited since its create is
-/// asked about like any other. An asset the library does not hold is left out, so the verifier
-/// cannot answer for it and its source is kept.
-fn held_releases(workspace: &Workspace, moved: &[MovedSource]) -> Vec<HeldRelease> {
-    let mut seen = HashSet::new();
+/// One source and what reading it back found: a source ready for the gate, or why it is kept.
+type CheckedSource<'a> = (&'a MovedSource, Result<ReadBackSource, &'static str>);
+
+/// Read back each of `moved` and the library's copy of it.
+fn read_back<'a>(
+    workspace: &Workspace,
+    moved: impl Iterator<Item = &'a MovedSource>,
+) -> Vec<CheckedSource<'a>> {
     moved
-        .iter()
-        .filter(|m| seen.insert(m.asset_id))
-        .filter_map(|m| {
-            let release = workspace.asset(&m.asset_id).map(HeldRelease::for_head);
-            if release.is_none() {
-                tracing::warn!(asset_id = %m.asset_id, "move release: the library does not hold the asset; the source is kept");
-            }
-            release
+        .map(|m| {
+            let checked = match workspace.read_back_move_source(m.asset_id, &m.source) {
+                Ok(checked) => checked.map_err(|reason| reason.as_str()),
+                Err(error) => {
+                    tracing::warn!(asset_id = %m.asset_id, %error, "move release: the library does not hold the asset; the source is kept");
+                    Err("unknown_asset")
+                }
+            };
+            (m, checked)
         })
         .collect()
 }
 
-/// Put every source in `moved` through the release gate over `verifier`, and tally the result.
+/// The custody question for each distinct asset behind `checked`, exactly as its gate declares
+/// it. A source that will be kept whatever the server says is not asked about.
+fn held_releases(checked: &[CheckedSource<'_>]) -> Vec<HeldRelease> {
+    let mut seen = HashSet::new();
+    checked
+        .iter()
+        .filter_map(|(_, checked)| checked.as_ref().ok())
+        .filter(|source| seen.insert(source.asset_id()))
+        .map(|source| HeldRelease {
+            asset_id: source.asset_id(),
+            blobs: source.blobs().to_vec(),
+        })
+        .collect()
+}
+
+/// Put every source in `checked` through the release gate over `verifier`, adding to `summary`.
 fn release_sources<V: StorageVerifier>(
-    workspace: &Workspace,
     verifier: &V,
-    moved: &[MovedSource],
-) -> MoveReleaseSummary {
-    let mut summary = MoveReleaseSummary::default();
-    for m in moved {
-        let kept = match workspace.release_move_source(verifier, m.asset_id, &m.source) {
+    checked: Vec<CheckedSource<'_>>,
+    summary: &mut MoveReleaseSummary,
+) {
+    for (m, checked) in checked {
+        let kept = match checked.map(|source| source.release(verifier)) {
             Ok(ReleaseDecision::Release) => None,
-            Ok(ReleaseDecision::Retain(reason)) => Some(kept_because(&reason)),
-            Err(error) => {
-                tracing::warn!(asset_id = %m.asset_id, %error, "move release: the library does not hold the asset");
-                Some("unknown_asset")
-            }
+            Ok(ReleaseDecision::Retain(reason)) => Some(reason.as_str()),
+            Err(reason) => Some(reason),
         };
         if kept.is_some() {
             summary.kept += 1;
@@ -3794,12 +3814,6 @@ fn release_sources<V: StorageVerifier>(
             kept_because: kept,
         });
     }
-    tracing::info!(
-        released = summary.released,
-        kept = summary.kept,
-        "move release complete"
-    );
-    summary
 }
 
 /// The line after a Move release: how many sources were deleted and how many kept.

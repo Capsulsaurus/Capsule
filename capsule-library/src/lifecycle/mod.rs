@@ -85,6 +85,7 @@ pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
 };
+pub use self::import::ReadBackSource;
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};

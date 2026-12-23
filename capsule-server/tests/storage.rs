@@ -126,6 +126,59 @@ fn declare(asset: &AssetId, hashes: &[&ContentAddress]) -> Value {
 
 // ===========================================================================================
 
+/// An asset whose manifest never landed is served to nobody, so holding its original and
+/// metadata blob is not holding the photo: the verdict must not say otherwise.
+#[tokio::test]
+async fn an_asset_whose_manifest_never_landed_is_stored_but_not_retrievable() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let asset = AssetId::new("no-manifest");
+    fixture
+        .index
+        .reserve(PendingAsset {
+            asset_id: asset.clone(),
+            owner_id: owner(),
+            album_id: album(),
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            crypto_suite_id: 1,
+            created_at: Timestamp::UNIX_EPOCH,
+        })
+        .await
+        .expect("the index reserves");
+    let original = store(&fixture, b"the original").await;
+    record(&fixture, &asset, BlobRole::Original, &original).await;
+    let metadata = store(&fixture, b"the metadata").await;
+    record(&fixture, &asset, BlobRole::Metadata, &metadata).await;
+    let question = json!({ "assets": [declare(&asset, &[&original, &metadata])] });
+
+    let body = verify(&fixture, &bearer, &question, StatusCode::OK).await;
+    let verdict = &body["verdicts"][0];
+    assert_eq!(verdict["durable"], json!(false), "{verdict}");
+    assert_eq!(verdict["blobs"][0]["stored"], json!(true));
+    assert_eq!(verdict["blobs"][0]["indexed"], json!(true));
+    assert_eq!(verdict["blobs"][0]["retrievable"], json!(false));
+    fixture
+        .client
+        .get(&format!("/v1/blob/{}", original.as_str()))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
+    // The manifest lands: the same question is durable, and the original is served.
+    let manifest = store(&fixture, b"the manifest").await;
+    record(&fixture, &asset, BlobRole::Provenance, &manifest).await;
+    let body = verify(&fixture, &bearer, &question, StatusCode::OK).await;
+    assert_eq!(body["verdicts"][0]["durable"], json!(true), "{body}");
+    fixture
+        .client
+        .get(&format!("/v1/blob/{}", original.as_str()))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+}
+
 /// The whole point: an asset whose every declared blob is really there.
 #[tokio::test]
 async fn a_complete_asset_is_durable() {

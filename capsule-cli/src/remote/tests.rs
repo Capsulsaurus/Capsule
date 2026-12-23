@@ -589,6 +589,7 @@ impl StorageVerifier for HoldsOnly {
                     stored: durable,
                     indexed: durable,
                     retrievable: durable,
+                    deep: Some(capsule_library::library::DeepResult::Intact),
                 })
                 .collect(),
             checked_at: "2026-10-22T00:00:00Z".into(),
@@ -610,7 +611,12 @@ fn a_move_release_deletes_only_the_sources_the_server_holds() {
     let scratch = Scratch::new();
     let (ws, moved) = moved_library(&scratch, &[b"held", b"not yet held"]);
 
-    let summary = release_sources(&ws, &HoldsOnly(vec![moved[0].asset_id]), &moved);
+    let mut summary = MoveReleaseSummary::default();
+    release_sources(
+        &HoldsOnly(vec![moved[0].asset_id]),
+        read_back(&ws, moved.iter()),
+        &mut summary,
+    );
 
     assert_eq!((summary.released, summary.kept), (1, 1));
     assert!(
@@ -640,14 +646,19 @@ fn a_source_naming_an_unknown_asset_is_kept() {
     let (ws, mut moved) = moved_library(&scratch, &[b"orphan"]);
     moved[0].asset_id = Uuid::now_v7();
 
-    let summary = release_sources(&ws, &HoldsOnly(vec![moved[0].asset_id]), &moved);
+    let mut summary = MoveReleaseSummary::default();
+    release_sources(
+        &HoldsOnly(vec![moved[0].asset_id]),
+        read_back(&ws, moved.iter()),
+        &mut summary,
+    );
 
     assert_eq!(summary.outcomes[0].kept_because, Some("unknown_asset"));
     assert!(moved[0].source.exists());
 }
 
-/// One custody question per asset, declaring the original and its metadata blob, and none
-/// for an asset the library does not hold.
+/// One custody question per asset, declaring the original, its metadata blob and its signed
+/// manifest, and none for an asset the library does not hold.
 #[test]
 fn held_releases_asks_once_per_asset_about_its_original() {
     let scratch = Scratch::new();
@@ -658,7 +669,7 @@ fn held_releases_asks_once_per_asset_about_its_original() {
         asset_id: Uuid::now_v7(),
     });
 
-    let releases = held_releases(&ws, &moved);
+    let releases = held_releases(&read_back(&ws, moved.iter()));
 
     assert_eq!(releases.len(), 1);
     assert_eq!(releases[0].asset_id, moved[0].asset_id);
@@ -667,7 +678,8 @@ fn held_releases_asks_once_per_asset_about_its_original() {
         roles,
         vec![
             capsule_library::library::BlobRole::Original,
-            capsule_library::library::BlobRole::Metadata
+            capsule_library::library::BlobRole::Metadata,
+            capsule_library::library::BlobRole::Provenance,
         ]
     );
 }
@@ -697,7 +709,7 @@ fn held_releases_asks_about_an_edited_assets_head() {
         "the edit superseded the create's metadata blob, which the upload still carries"
     );
 
-    let releases = held_releases(&ws, &moved);
+    let releases = held_releases(&read_back(&ws, moved.iter()));
 
     assert_eq!(releases.len(), 1, "{releases:#?}");
     let hashes: Vec<_> = releases[0]
@@ -710,29 +722,15 @@ fn held_releases_asks_about_an_edited_assets_head() {
         vec![
             head.ciphertext_hash,
             head.metadata_blob_hash
-                .expect("an edit binds a metadata blob")
+                .expect("an edit binds a metadata blob"),
+            ws.asset(&moved[0].asset_id)
+                .unwrap()
+                .chain
+                .records()
+                .last()
+                .unwrap()
+                .record_hash(),
         ]
-    );
-}
-
-#[test]
-fn every_retain_reason_has_a_stable_name() {
-    assert_eq!(kept_because(&RetainReason::NotDurable), "not_durable");
-    assert_eq!(
-        kept_because(&RetainReason::ReceiptMissing),
-        "receipt_missing"
-    );
-    assert_eq!(
-        kept_because(&RetainReason::VerifyUnavailable),
-        "verify_unavailable"
-    );
-    assert_eq!(
-        kept_because(&RetainReason::ReceiptUnavailable),
-        "receipt_unavailable"
-    );
-    assert_eq!(
-        kept_because(&RetainReason::ReadBackMismatch),
-        "read_back_mismatch"
     );
 }
 

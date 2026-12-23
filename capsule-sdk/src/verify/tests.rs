@@ -15,8 +15,8 @@
 //! verifying the one under the other — is `capsule-server/tests/sdk_client.rs`.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::{HybridSigningKey, HybridVerifyingKey};
@@ -245,7 +245,7 @@ fn expectations() -> ReceiptExpectations {
 /// A durable verdict JSON for `asset_id()` over the one required blob.
 fn durable_verdict_json(durable: bool) -> String {
     format!(
-        r#"{{"verdicts":[{{"asset_id":{aid:?},"durable":{durable},"blobs":[{{"hash":{hash:?},"role":"original","stored":{durable},"indexed":{durable},"retrievable":{durable}}}],"checked_at":{ts:?}}}]}}"#,
+        r#"{{"verdicts":[{{"asset_id":{aid:?},"durable":{durable},"blobs":[{{"hash":{hash:?},"role":"original","stored":{durable},"indexed":{durable},"retrievable":{durable},"deep":"intact"}}],"checked_at":{ts:?}}}]}}"#,
         aid = asset_id().to_string(),
         durable = durable,
         hash = ct_hash().to_hex(),
@@ -281,179 +281,6 @@ fn signed_receipt() -> (HybridVerifyingKey, Vec<u8>) {
     (key.verifying_key(), receipt.to_canonical_cbor())
 }
 
-fn request() -> ReleaseRequest {
-    ReleaseRequest {
-        asset_id: asset_id(),
-        upload_id: upload_id(),
-        blob_hashes: vec![ct_hash()],
-        expectations: expectations(),
-        verify_asset_accepted: true,
-    }
-}
-
-// ─── Smokes ──────────────────────────────────────────────────────────────────
-
-/// The transfer durability doc's "Verify Before Destroy" gate: a non-`durable` verdict
-/// refuses release and surfaces the unconfirmed state; flipped to `durable` (with a verified
-/// receipt), the release proceeds.
-#[tokio::test]
-async fn verify_before_release_gate_smoke() {
-    let (att_key, receipt_cbor) = signed_receipt();
-    let durable = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let d = durable.clone();
-    let rb = receipt_cbor.clone();
-    let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => {
-            MockResponse::json(200, "OK", durable_verdict_json(d.load(Ordering::SeqCst)))
-        }
-        ("GET", p) if p.ends_with("/receipt") => MockResponse::cbor(rb.clone()),
-        other => panic!("unexpected {other:?}"),
-    })
-    .await;
-
-    let coord = ReleaseCoordinator::with_clock(
-        server.client(),
-        vec![att_key],
-        DEFAULT_REVERIFY_WINDOW_SECS,
-        TestClock::at(now_base()),
-    );
-
-    // Non-durable: retain, do not release.
-    assert_eq!(
-        coord.evaluate(&request()).await,
-        ReleaseDecision::Retain(RetainReason::NotDurable)
-    );
-
-    // The server now durably holds the bytes → the next attempt re-queries (non-durable verdicts
-    // are never cached) and the release proceeds.
-    durable.store(true, Ordering::SeqCst);
-    assert_eq!(coord.evaluate(&request()).await, ReleaseDecision::Release);
-}
-
-/// The transfer durability doc's receipt-gated release: a device-owned-original
-/// release with the receipt fetch failing is refused **even on `durable = true`**; once the
-/// receipt endpoint is restored, the release proceeds.
-#[tokio::test]
-async fn receipt_gated_release_smoke() {
-    let (att_key, receipt_cbor) = signed_receipt();
-    let receipt_ok = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let ro = receipt_ok.clone();
-    let rb = receipt_cbor.clone();
-    let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => MockResponse::json(200, "OK", durable_verdict_json(true)),
-        ("GET", p) if p.ends_with("/receipt") => {
-            if ro.load(Ordering::SeqCst) {
-                MockResponse::cbor(rb.clone())
-            } else {
-                // Session Completed but the receipt is withheld — 409 (invariant 33 shape).
-                MockResponse::json(
-                    409,
-                    "Conflict",
-                    r#"{"code":"error.upload.receipt_not_available","error":"withheld"}"#,
-                )
-            }
-        }
-        other => panic!("unexpected {other:?}"),
-    })
-    .await;
-
-    let coord = ReleaseCoordinator::with_clock(
-        server.client(),
-        vec![att_key],
-        DEFAULT_REVERIFY_WINDOW_SECS,
-        TestClock::at(now_base()),
-    );
-
-    // Durable, but the receipt is withheld → refuse to release the only copy.
-    assert_eq!(
-        coord.evaluate(&request()).await,
-        ReleaseDecision::Retain(RetainReason::ReceiptUnavailable)
-    );
-
-    // Receipt endpoint restored → release proceeds.
-    receipt_ok.store(true, Ordering::SeqCst);
-    assert_eq!(coord.evaluate(&request()).await, ReleaseDecision::Release);
-}
-
-/// A receipt that verifies structurally but was signed by a **different** attestation key (or
-/// carries mismatched fields) never releases — the pin is load-bearing.
-#[tokio::test]
-async fn unpinned_receipt_key_refuses_release() {
-    let (_real_key, receipt_cbor) = signed_receipt();
-    let rb = receipt_cbor.clone();
-    let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => MockResponse::json(200, "OK", durable_verdict_json(true)),
-        ("GET", p) if p.ends_with("/receipt") => MockResponse::cbor(rb.clone()),
-        other => panic!("unexpected {other:?}"),
-    })
-    .await;
-
-    // Pin an unrelated key: the real receipt's signature will not verify under it.
-    let wrong_key = HybridSigningKey::from_seed64(&[3u8; 64]).verifying_key();
-    let coord = ReleaseCoordinator::with_clock(
-        server.client(),
-        vec![wrong_key],
-        DEFAULT_REVERIFY_WINDOW_SECS,
-        TestClock::at(now_base()),
-    );
-    assert_eq!(
-        coord.evaluate(&request()).await,
-        ReleaseDecision::Retain(RetainReason::ReceiptMissing)
-    );
-}
-
-/// The 60 s re-verify window: a second release attempt inside the window reuses the cached
-/// verdict (no extra `/storage/verify` round-trip); past the window it re-fetches.
-#[tokio::test]
-async fn reverify_window_reuses_then_refetches() {
-    let (att_key, receipt_cbor) = signed_receipt();
-    let verify_hits = Arc::new(AtomicUsize::new(0));
-    let vh = verify_hits.clone();
-    let rb = receipt_cbor.clone();
-    let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => {
-            vh.fetch_add(1, Ordering::SeqCst);
-            MockResponse::json(200, "OK", durable_verdict_json(true))
-        }
-        ("GET", p) if p.ends_with("/receipt") => MockResponse::cbor(rb.clone()),
-        other => panic!("unexpected {other:?}"),
-    })
-    .await;
-
-    let clock = TestClock::at(now_base());
-    // Take a handle to advance the shared clock after construction.
-    let coord = ReleaseCoordinator::with_clock(
-        server.client(),
-        vec![att_key],
-        DEFAULT_REVERIFY_WINDOW_SECS,
-        clock,
-    );
-
-    assert_eq!(coord.evaluate(&request()).await, ReleaseDecision::Release);
-    assert_eq!(
-        verify_hits.load(Ordering::SeqCst),
-        1,
-        "first verdict fetched"
-    );
-
-    // A second attempt within the window reuses the cached verdict.
-    assert_eq!(coord.evaluate(&request()).await, ReleaseDecision::Release);
-    assert_eq!(
-        verify_hits.load(Ordering::SeqCst),
-        1,
-        "verdict reused within the 60 s window"
-    );
-
-    // Advance past the window: the stale verdict is re-fetched.
-    coord.clock.advance(DEFAULT_REVERIFY_WINDOW_SECS + 1);
-    assert_eq!(coord.evaluate(&request()).await, ReleaseDecision::Release);
-    assert_eq!(
-        verify_hits.load(Ordering::SeqCst),
-        2,
-        "verdict re-fetched past the window"
-    );
-}
-
 /// Wire mapping: a `/storage/verify` response decodes into the core `StorageVerdict` (hex →
 /// `Hash32`, role string → closed enum) so `release_is_safe` can re-check it.
 #[tokio::test]
@@ -481,7 +308,8 @@ async fn verify_response_maps_into_core_verdict() {
     assert_eq!(v.blobs.len(), 1);
     assert_eq!(v.blobs[0].hash, ct_hash());
     assert_eq!(v.blobs[0].role, BlobRole::Original);
-    assert!(capsule_library::library::release_is_safe(v, true));
+    assert!(v.holds(&[ct_hash()]));
+    assert_eq!(v.blobs[0].deep, Some(DeepResult::Intact));
 }
 
 /// `fetch_receipt` decodes the raw `application/cbor` body: the receipt it returns re-encodes to
@@ -1025,13 +853,11 @@ async fn resolved_custody_releases_on_a_durable_verdict_and_a_logged_receipt() {
     assert_eq!(gate(&verifier), ReleaseDecision::Release);
 }
 
-/// The issue's case through the production verifier: a non-durable verdict keeps the bytes,
-/// and the receipt log is not even fetched.
+/// The issue's case through the production verifier: a non-durable verdict keeps the bytes.
 #[tokio::test]
 async fn resolved_custody_retains_on_a_non_durable_verdict() {
     let (key, receipt) = signed_receipt();
-    let hits = Arc::new(AtomicUsize::new(0));
-    let server = custody_server(false, Some(vec![receipt]), hits.clone()).await;
+    let server = custody_server(false, Some(vec![receipt]), Arc::default()).await;
 
     let verifier = coordinator(&server, key)
         .resolve_custody(&[held_release()])
@@ -1041,7 +867,136 @@ async fn resolved_custody_retains_on_a_non_durable_verdict() {
         gate(&verifier),
         ReleaseDecision::Retain(RetainReason::NotDurable)
     );
-    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+/// The verdict that releases is a deep one, asked for only once the receipts are in hand; an
+/// asset without its receipts is asked about structurally and spends no budget.
+#[tokio::test]
+async fn the_deep_check_is_asked_for_after_the_receipts_and_only_with_them() {
+    for (log, deep) in [
+        (Some(vec![signed_receipt().1]), true),
+        (Some(vec![]), false),
+    ] {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
+            ("POST", "/storage/verify") => {
+                let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+                seen.lock()
+                    .unwrap()
+                    .push(format!("verify deep={}", body["deep"]));
+                MockResponse::json(200, "OK", durable_verdict_json(true))
+            }
+            ("GET", _) => {
+                seen.lock().unwrap().push("receipts".to_owned());
+                MockResponse::json(200, "OK", receipt_log_json(log.as_ref().unwrap()))
+            }
+            other => panic!("unexpected {other:?}"),
+        })
+        .await;
+
+        coordinator(&server, signed_receipt().0)
+            .resolve_custody(&[held_release()])
+            .await;
+
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec!["receipts".to_owned(), format!("verify deep={deep}")]
+        );
+    }
+}
+
+/// A server that answers `durable` without having re-read the bytes, whether it says nothing of
+/// it or that the budget is spent, or that found them damaged, never releases.
+#[tokio::test]
+async fn resolved_custody_retains_without_an_intact_reread() {
+    for (deep, reason) in [
+        ("", RetainReason::NotReread),
+        (r#","deep":"rate_limited""#, RetainReason::NotReread),
+        (r#","deep":"corrupt""#, RetainReason::ServerCopyCorrupt),
+    ] {
+        let (key, receipt) = signed_receipt();
+        let verdict = durable_verdict_json(true).replace(r#","deep":"intact""#, deep);
+        let log = receipt_log_json(&[receipt]);
+        let server = MockServer::start(move |req| match req.method.as_str() {
+            "POST" => MockResponse::json(200, "OK", verdict.clone()),
+            _ => MockResponse::json(200, "OK", log.clone()),
+        })
+        .await;
+
+        let verifier = coordinator(&server, key)
+            .resolve_custody(&[held_release()])
+            .await;
+
+        assert_eq!(gate(&verifier), ReleaseDecision::Retain(reason), "{deep}");
+    }
+}
+
+/// The 60 s re-verify window holds however the caller drives the gate: resolved facts stop
+/// answering once it passes, and a clock that went back is not a fresh verdict.
+#[tokio::test]
+async fn resolved_custody_expires_with_the_reverify_window() {
+    let (key, receipt) = signed_receipt();
+    let server = custody_server(true, Some(vec![receipt]), Arc::default()).await;
+    let coord = coordinator(&server, key);
+    let verifier = coord.resolve_custody(&[held_release()]).await;
+
+    coord.clock.advance(DEFAULT_REVERIFY_WINDOW_SECS - 1);
+    assert_eq!(gate(&verifier), ReleaseDecision::Release);
+    coord.clock.advance(1);
+    assert_eq!(
+        gate(&verifier),
+        ReleaseDecision::Retain(RetainReason::VerdictExpired)
+    );
+    coord.clock.advance(-2 * DEFAULT_REVERIFY_WINDOW_SECS);
+    assert_eq!(
+        gate(&verifier),
+        ReleaseDecision::Retain(RetainReason::VerdictExpired)
+    );
+    // Asked again, it answers again.
+    let again = coord.resolve_custody(&[held_release()]).await;
+    assert_eq!(gate(&again), ReleaseDecision::Release);
+}
+
+/// A release that declares the manifest is refused by a server that answers for the other two.
+#[tokio::test]
+async fn a_verdict_that_leaves_out_the_manifest_retains() {
+    let (key, receipt) = signed_receipt();
+    let server = custody_server(true, Some(vec![receipt]), Arc::default()).await;
+    let mut release = held_release();
+    release.blobs.push(ReceiptExpectations {
+        ciphertext_hash: Hash32::from_bytes([0xCD; 32]),
+        size: 512,
+        role: BlobRole::Provenance,
+        envelope_hash: Some(Hash32::from_bytes([0xCD; 32])),
+    });
+    let declared = release.blob_hashes();
+
+    let verifier = coordinator(&server, key).resolve_custody(&[release]).await;
+
+    assert_eq!(
+        capsule_library::library::ReleaseGate::new(&verifier).may_release(
+            asset_id(),
+            &declared,
+            true
+        ),
+        ReleaseDecision::Retain(RetainReason::NotDurable)
+    );
+}
+
+#[test]
+fn custody_batches_are_bounded_by_assets_and_by_bytes() {
+    let sizes = |batches: Vec<Vec<u64>>| batches.iter().map(Vec::len).collect::<Vec<_>>();
+    assert!(custody_batches(Vec::<u64>::new(), |b| *b).is_empty());
+    assert_eq!(sizes(custody_batches(vec![1; 250], |b| *b)), [100, 100, 50]);
+    // An original past the byte bound is asked about alone, never left out.
+    let big = MAX_DEEP_BATCH_BYTES + 1;
+    assert_eq!(
+        sizes(custody_batches(vec![1, big, 1, 1], |b| *b)),
+        [1, 1, 2]
+    );
+    let half = MAX_DEEP_BATCH_BYTES / 2;
+    assert_eq!(sizes(custody_batches(vec![half; 4], |b| *b)), [2, 2]);
 }
 
 /// A log whose receipt names a different size than the client sent covers nothing.
@@ -1146,12 +1101,13 @@ fn receipt_for(key: &HybridSigningKey, asset: Uuid, expected: &ReceiptExpectatio
         asset_id: asset.to_string(),
         blob_role: match expected.role {
             BlobRole::Metadata => "metadata",
+            BlobRole::Provenance => "provenance",
             _ => "original",
         }
         .into(),
         ciphertext_hash: expected.ciphertext_hash,
         size: expected.size,
-        envelope_hash: None,
+        envelope_hash: expected.envelope_hash,
         uploaded_by_user: Uuid::from_u128(7).to_string(),
         uploaded_by_device: None,
         received_at: RECEIVED_AT.into(),
@@ -1196,7 +1152,16 @@ async fn a_real_move_import_releases_its_source_through_the_resolved_verifier() 
     };
     let asset = ws.import_asset_with(album, &src, &opts).unwrap().asset_id;
     let release = HeldRelease::for_original(&ws.upload_bundle(&asset).unwrap());
-    assert_eq!(release.blobs.len(), 2, "the original and its metadata blob");
+    assert_eq!(
+        release,
+        HeldRelease::for_head(ws.asset(&asset).unwrap()),
+        "the bundle and the chain head declare one set"
+    );
+    assert_eq!(
+        release.blobs.len(),
+        3,
+        "the original, its metadata blob and its manifest"
+    );
     assert_eq!(release.blobs[1].role, BlobRole::Metadata);
 
     let signer = HybridSigningKey::from_seed64(&[9u8; 64]);
@@ -1210,7 +1175,7 @@ async fn a_real_move_import_releases_its_source_through_the_resolved_verifier() 
         .iter()
         .map(|b| {
             format!(
-                r#"{{"hash":{:?},"role":"original","stored":true,"indexed":true,"retrievable":true}}"#,
+                r#"{{"hash":{:?},"role":"original","stored":true,"indexed":true,"retrievable":true,"deep":"intact"}}"#,
                 b.ciphertext_hash.to_hex()
             )
         })

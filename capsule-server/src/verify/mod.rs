@@ -43,6 +43,8 @@
 //!   them over. Reporting `retrievable` would tell a client it may release its only local copy
 //!   of something it can never fetch back, which is the exact decision this surface exists to
 //!   inform.
+//! - An asset still **pending** is reported `stored` and **not** `retrievable`: until its
+//!   manifest and metadata blob are both held, nothing serves its original either.
 //! - **GC state** is reported: a blob the collector has marked is `stored` and **not**
 //!   `retrievable`, which is the combination that matters most here. Its bytes are on disk
 //!   right now and on their way out, so a client that read `stored` alone and released its copy
@@ -348,11 +350,17 @@ async fn verify_one(
             stored,
             indexed: true,
             deep,
+            // Retrievable means `GET /v1/blob` would serve it. A pending row is served to nobody:
+            // its index tier is incomplete, so the manifest or metadata blob never arrived.
+            //
             // A held asset's bytes are present and will stay present — but the server will not
             // hand them over, so promising `retrievable` would be telling a client it can drop
             // its only copy of something it can never fetch back. `stored` stays true, which is
             // the honest pair: *we have your bytes, and we will not serve them.*
-            retrievable: stored && !collectable && row.hold.is_none(),
+            retrievable: stored
+                && !collectable
+                && row.hold.is_none()
+                && row.state != AssetState::Pending,
         });
     }
 

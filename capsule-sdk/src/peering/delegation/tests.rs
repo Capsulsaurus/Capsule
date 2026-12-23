@@ -212,7 +212,6 @@ fn a_sealed_hand_off_verifies_and_carries_the_bundle_exactly_as_the_origin_would
             .map(|(_, bytes)| hash_bytes(bytes).to_hex())
             .collect::<Vec<_>>()
     );
-    assert_eq!(sealed.release[0], fixture.bundle.ciphertext_hash);
 }
 
 #[test]
@@ -608,6 +607,7 @@ impl StorageVerifier for Facts {
                     stored: self.durable,
                     indexed: self.durable,
                     retrievable: self.durable,
+                    deep: Some(capsule_library::library::DeepResult::Intact),
                 })
                 .collect(),
             checked_at: "2026-10-22T00:00:00Z".into(),
@@ -722,6 +722,16 @@ fn the_origin_releases_only_on_its_own_custody_check_of_its_own_hashes() {
     let fixture = Fixture::new();
     let (mut ledger, sealed) = ledger_with(&fixture);
     let id = sealed.asset_id;
+    let release = ledger
+        .get(&id)
+        .expect("recorded")
+        .held_release()
+        .blob_hashes();
+    assert_eq!(
+        release,
+        HeldRelease::for_original(&fixture.bundle).blob_hashes(),
+        "the original, the metadata blob and the signed manifest"
+    );
 
     // A delegate's acknowledgement, or anything short of durable + receipted, keeps it pinned.
     for (facts, reason) in [
@@ -765,7 +775,7 @@ fn the_origin_releases_only_on_its_own_custody_check_of_its_own_hashes() {
     // The gate was asked about the hashes the origin computed itself, never anything else.
     assert_eq!(
         facts.asked.lock().expect("lock").as_slice(),
-        std::slice::from_ref(&sealed.release)
+        std::slice::from_ref(&release)
     );
     assert_eq!(
         ledger.get(&id).expect("recorded").state,
@@ -919,7 +929,7 @@ impl Courier {
                 let held = durable && finalized.iter().any(|(h, _, _)| h == hash);
                 all &= held;
                 format!(
-                    r#"{{"hash":{hash:?},"role":"original","stored":{held},"indexed":{held},"retrievable":{held}}}"#
+                    r#"{{"hash":{hash:?},"role":"original","stored":{held},"indexed":{held},"retrievable":{held},"deep":"intact"}}"#
                 )
             })
             .collect();

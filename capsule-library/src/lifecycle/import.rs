@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{
@@ -17,6 +17,7 @@ use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceChain, ProvenanceRecord,
 };
+use capsule_core::crypto::receipts::ReceiptExpectations;
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
@@ -30,6 +31,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::derivatives::{PreparedStill, StillSource};
+use super::upload::FileIdentity;
 use super::{
     AssetState, DerivativeStatus, LifecycleError, Result, SidecarEnrichment, SignedImport,
     SignedImportOptions, StackPlacement, StreamedImport, Workspace, asset_is_deleted, media_dir,
@@ -37,7 +39,9 @@ use super::{
 };
 use crate::db::{AssetRow, CachedRepresentationRow, LocationRow};
 use crate::exif::{ExifExtract, extract_exif, resolve_timezone};
-use crate::library::{ReleaseDecision, RetainReason, StorageVerifier, release_move_source};
+use crate::library::{
+    ReleaseDecision, RetainReason, StorageVerifier, release_blobs, release_move_source,
+};
 use crate::utils::paths::{sync_dir, tmp_path};
 
 /// A rename in [`Workspace::write_signed_artifacts`] a test can make fail after its `.tmp`
@@ -1246,32 +1250,27 @@ impl Workspace {
         })
     }
 
-    /// Delete a Move-mode `src` that the library holds as `asset_id` — only on server custody
-    /// (invariant 7), and only when both copies still read back as the signed original.
+    /// Check that `src` and the library's copy of `asset_id` both still read back as the signed
+    /// original: the half of [`release_move_source`](Self::release_move_source) that takes as
+    /// long as reading the file twice.
     ///
-    /// In order, and every step before the delete is a reason to keep the source:
+    /// It runs before the server is asked, so the verdict that is acted on is seconds old
+    /// however large the file is. What it checked is recorded as each file's identity, and
+    /// [`ReadBackSource::release`] refuses if either has changed since.
     ///
-    /// 1. **Read-back.** The library's copy and `src` are each read back and hashed; both must
-    ///    equal the hash the signed sidecar commits to. A library copy that is torn or missing,
-    ///    or a source edited since it was imported, is [`RetainReason::ReadBackMismatch`] —
-    ///    whatever the server says, deleting `src` could lose bytes nothing else holds.
-    /// 2. **The gate.** [`release_move_source`] over
-    ///    `verifier` for the asset's required blobs (original ciphertext and sealed metadata
-    ///    blob), with a fresh `verify_asset` as the crypto half: a `durable` verdict and a
-    ///    verified custody receipt, or the source stays.
-    ///
-    /// `src` that resolves to the asset's own media file is never deleted.
+    /// `Err` inside the `Ok` is the reason the source is kept: a library copy that is torn or
+    /// missing, a source edited since it was imported, or a `src` that is the library copy
+    /// itself. Deleting it could lose bytes nothing else holds, whatever the server says.
     ///
     /// # Errors
     ///
     /// [`LifecycleError::NotFound`] when the workspace does not hold `asset_id`.
-    #[tracing::instrument(skip(self, verifier), fields(%asset_id, src = %src.display()))]
-    pub fn release_move_source<V: StorageVerifier + ?Sized>(
+    #[tracing::instrument(skip(self), fields(%asset_id, src = %src.display()))]
+    pub fn read_back_move_source(
         &self,
-        verifier: &V,
         asset_id: Uuid,
         src: &Path,
-    ) -> Result<ReleaseDecision> {
+    ) -> Result<std::result::Result<ReadBackSource, RetainReason>> {
         let asset = self
             .assets
             .get(&asset_id)
@@ -1279,32 +1278,105 @@ impl Workspace {
         let media_path = self.media_path(asset);
         if is_same_file(src, &media_path) {
             tracing::warn!("move release: the source is the library copy itself; keeping it");
-            return Ok(ReleaseDecision::Retain(RetainReason::ReadBackMismatch));
+            return Ok(Err(RetainReason::ReadBackMismatch));
         }
         let signed = asset.sidecar.hash;
-        let reads_back = |path: &Path| fs::read(path).is_ok_and(|b| hash::hash_bytes(&b) == signed);
-        if !reads_back(&media_path) {
+        // The identity is taken before the bytes are read, so a change made during the read
+        // differs from it.
+        let reads_back = |path: &Path| -> Option<FileIdentity> {
+            let identity = FileIdentity::of(path).ok()?;
+            let hash = hash::hash_reader(fs::File::open(path).ok()?).ok()?;
+            (hash == signed).then_some(identity)
+        };
+        let Some(media) = reads_back(&media_path) else {
             tracing::warn!(
                 media = %media_path.display(),
                 "move release: the library copy does not read back as the signed original; keeping the source"
             );
-            return Ok(ReleaseDecision::Retain(RetainReason::ReadBackMismatch));
-        }
-        if !reads_back(src) {
+            return Ok(Err(RetainReason::ReadBackMismatch));
+        };
+        let Some(source) = reads_back(src) else {
             tracing::warn!(
                 "move release: the source no longer hashes to the signed original; keeping it"
             );
-            return Ok(ReleaseDecision::Retain(RetainReason::ReadBackMismatch));
+            return Ok(Err(RetainReason::ReadBackMismatch));
+        };
+        Ok(Ok(ReadBackSource {
+            asset_id,
+            copies: [(media_path, media), (src.to_path_buf(), source)],
+            blobs: release_blobs(asset),
+            verify_asset_accepted: self
+                .verify(&asset_id)
+                .is_ok_and(|outcome| outcome == VerifyOutcome::Accept),
+        }))
+    }
+
+    /// Delete a Move-mode `src` that the library holds as `asset_id` — only on server custody
+    /// (invariant 7), and only when both copies still read back as the signed original.
+    ///
+    /// [`read_back_move_source`](Self::read_back_move_source), then [`ReadBackSource::release`].
+    /// A caller whose verifier answers from facts fetched earlier runs the two itself and
+    /// fetches between them.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::NotFound`] when the workspace does not hold `asset_id`.
+    pub fn release_move_source<V: StorageVerifier + ?Sized>(
+        &self,
+        verifier: &V,
+        asset_id: Uuid,
+        src: &Path,
+    ) -> Result<ReleaseDecision> {
+        Ok(match self.read_back_move_source(asset_id, src)? {
+            Ok(source) => source.release(verifier),
+            Err(reason) => ReleaseDecision::Retain(reason),
+        })
+    }
+}
+
+/// A Move source that read back as its asset's signed original, as did the library's copy, and
+/// now waits only on the server ([`Workspace::read_back_move_source`]).
+#[derive(Debug, Clone)]
+pub struct ReadBackSource {
+    asset_id: Uuid,
+    /// The library's copy, then the source, each as it was when it was read back.
+    copies: [(PathBuf, FileIdentity); 2],
+    blobs: Vec<ReceiptExpectations>,
+    verify_asset_accepted: bool,
+}
+
+impl ReadBackSource {
+    /// The asset.
+    #[must_use]
+    pub fn asset_id(&self) -> Uuid {
+        self.asset_id
+    }
+
+    /// The blobs the server must hold, as [`release_blobs`] declares them.
+    #[must_use]
+    pub fn blobs(&self) -> &[ReceiptExpectations] {
+        &self.blobs
+    }
+
+    /// Delete the source if neither copy has changed since it was read back and `verifier`
+    /// clears the gate ([`release_move_source`]).
+    #[tracing::instrument(skip_all, fields(asset_id = %self.asset_id))]
+    pub fn release<V: StorageVerifier + ?Sized>(self, verifier: &V) -> ReleaseDecision {
+        for (path, identity) in &self.copies {
+            let unchanged =
+                FileIdentity::of(path).is_ok_and(|now| identity.difference(&now).is_none());
+            if !unchanged {
+                tracing::warn!(path = %path.display(), "move release: a copy changed since it was read back; keeping the source");
+                return ReleaseDecision::Retain(RetainReason::ReadBackMismatch);
+            }
         }
-        let verify_asset_accepted = self
-            .verify(&asset_id)
-            .is_ok_and(|outcome| outcome == VerifyOutcome::Accept);
+        let hashes: Vec<Hash32> = self.blobs.iter().map(|b| b.ciphertext_hash).collect();
         let decision = release_move_source(
             verifier,
-            asset_id,
-            src,
-            &release_blob_hashes(asset),
-            verify_asset_accepted,
+            self.asset_id,
+            &self.copies[1].0,
+            &hashes,
+            self.verify_asset_accepted,
         );
         match &decision {
             ReleaseDecision::Release => {
@@ -1314,25 +1386,16 @@ impl Workspace {
                 tracing::info!(?reason, "move release: source kept");
             }
         }
-        Ok(decision)
+        decision
     }
 }
 
-/// The blobs a release of `asset`'s original waits on — the original ciphertext and, when the
-/// head binds one, the sealed metadata blob — from the provenance chain head.
+/// The addresses of the blobs a release of `asset`'s original waits on ([`release_blobs`]).
 fn release_blob_hashes(asset: &AssetState) -> Vec<Hash32> {
-    let head = &asset
-        .chain
-        .records()
-        .last()
-        .expect("provenance chain is never empty")
-        .manifest
-        .core;
-    let mut blob_hashes = vec![head.ciphertext_hash];
-    if let Some(h) = head.metadata_blob_hash {
-        blob_hashes.push(h);
-    }
-    blob_hashes
+    release_blobs(asset)
+        .iter()
+        .map(|blob| blob.ciphertext_hash)
+        .collect()
 }
 
 #[cfg(test)]

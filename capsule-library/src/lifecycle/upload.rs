@@ -320,7 +320,7 @@ pub struct OriginalChanged {
 /// A cheap stand-in for the content: an edit that keeps every one of these is not seen. The
 /// per-chunk authentication tags recorded beside it close that gap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
+pub(super) struct FileIdentity {
     len: u64,
     modified: Option<std::time::SystemTime>,
     file_id: Option<(u64, u64)>,
@@ -329,7 +329,7 @@ struct FileIdentity {
 
 impl FileIdentity {
     /// The identity of the file at `path` now.
-    fn of(path: &std::path::Path) -> io::Result<Self> {
+    pub(super) fn of(path: &std::path::Path) -> io::Result<Self> {
         let meta = fs::metadata(path)?;
         #[cfg(unix)]
         let (file_id, status_changed) = {
@@ -350,7 +350,7 @@ impl FileIdentity {
     }
 
     /// What differs between `self` (as recorded) and `now`, or `None` when nothing does.
-    fn difference(&self, now: &Self) -> Option<String> {
+    pub(super) fn difference(&self, now: &Self) -> Option<String> {
         if self.len != now.len {
             return Some(format!("its length is {} bytes, not {}", now.len, self.len));
         }

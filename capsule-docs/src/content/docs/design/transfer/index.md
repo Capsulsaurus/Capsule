@@ -73,7 +73,7 @@ I5 (planned #1367, #1368). An index row never points at a missing blob: the blob
 
 I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
 
-I7 (planned #1358, #1369). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. Two of the conditions are not checked yet.
+I7 (planned #1358). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. One of the conditions is not checked yet.
 
 I8 (planned #1632). Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
 
@@ -216,4 +216,4 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 
 ## Gaps
 
-Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release condition [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

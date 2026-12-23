@@ -316,6 +316,7 @@ impl StorageVerifier for StagedVerifier {
                 stored: self.t2_durable,
                 indexed: self.t2_durable,
                 retrievable: self.t2_durable,
+                deep: Some(capsule_library::library::DeepResult::Intact),
             })
             .collect();
         Ok(StorageVerdict {

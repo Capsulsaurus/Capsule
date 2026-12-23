@@ -115,21 +115,6 @@ fn the_boot_clock_names_one_boot_and_never_runs_backwards_within_it() {
 }
 
 #[test]
-fn every_retain_reason_has_a_distinct_stable_name() {
-    let names = [
-        kept_because(&RetainReason::NotDurable),
-        kept_because(&RetainReason::ReceiptMissing),
-        kept_because(&RetainReason::VerifyUnavailable),
-        kept_because(&RetainReason::ReceiptUnavailable),
-        kept_because(&RetainReason::ReadBackMismatch),
-    ];
-    let mut unique = names.to_vec();
-    unique.sort_unstable();
-    unique.dedup();
-    assert_eq!(unique.len(), names.len());
-}
-
-#[test]
 fn the_peer_commands_parse_with_json() {
     let to = Uuid::from_u128(1).to_string();
     let asset = Uuid::from_u128(2).to_string();
@@ -690,7 +675,7 @@ fn a_settled_hand_off_reports_no_failure_fields() {
         Uuid::nil(),
         "aa",
         "kept",
-        Some(kept_because(&RetainReason::NotDurable)),
+        Some("not_durable"),
     ))
     .expect("serializes");
     assert_eq!(kept["kind"], "not_durable");
@@ -853,7 +838,6 @@ fn delegation(
         "delegate": DELEGATE,
         "hand_off": format!("handoff-{asset_id}"),
         "own": [],
-        "release": [],
         "clock_epoch": epoch,
         "deadline_ms": deadline_ms,
         "state": state,

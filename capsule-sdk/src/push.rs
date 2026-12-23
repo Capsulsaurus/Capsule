@@ -1154,7 +1154,8 @@ fn check_receipt(
 /// 1. **Durability.** `POST /storage/verify` over exactly `report.custody_hashes`. The verdict's
 ///    aggregate is not trusted on its own: every declared hash must appear in the per-blob
 ///    detail as stored ∧ indexed ∧ retrievable, the re-check
-///    [`release_is_safe`](capsule_library::library::release_is_safe) makes before a release.
+///    [`StorageVerdict::holds`](capsule_library::library::StorageVerdict::holds) makes before a
+///    release.
 /// 2. **Accountability.** The asset's receipt log (`GET /assets/{id}/receipts`), and for every
 ///    declared blob a receipt that verifies under one of `attestation_keys` (the pinned
 ///    history, not a fetch the caller has not checked against its pin) and names the

@@ -165,4 +165,3 @@ The negative cases are the point of this page, and each rejection has a test.
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): closed epochs.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): the MLS authority and its committer checks.
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.
-- [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369): the deep durability verdict before release.

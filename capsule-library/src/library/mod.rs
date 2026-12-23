@@ -45,6 +45,6 @@ pub use receipts::{
 };
 pub use space::{available_bytes, largest_asset_fits, streaming_recommended};
 pub use storage_verify::{
-    BlobRole, BlobVerdict, ReleaseDecision, ReleaseGate, RetainReason, StorageVerdict,
-    StorageVerifier, VerifierError, release_is_safe, release_move_source, release_owned_original,
+    BlobRole, BlobVerdict, DeepResult, ReleaseDecision, ReleaseGate, RetainReason, StorageVerdict,
+    StorageVerifier, VerifierError, release_blobs, release_move_source, release_owned_original,
 };
