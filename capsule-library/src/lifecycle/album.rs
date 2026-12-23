@@ -335,8 +335,8 @@ impl Workspace {
     ///
     /// An authority or signing seed this build cannot use is no inconsistency. The album is adopted
     /// with its content keys and is read-only, and the refused bytes are kept, as when a library is
-    /// opened ([`apply_album_store`](Self::apply_album_store)). Refusing it would make one such
-    /// album cost the account every other one.
+    /// opened (`apply_album_store`). Refusing it would make one such album cost the account every
+    /// other one.
     ///
     /// An escrow that does **not open** under this master key is skipped and counted in
     /// [`AdoptedAlbumKeys::unopenable`]. It is sealed under another master key — the escrow was
