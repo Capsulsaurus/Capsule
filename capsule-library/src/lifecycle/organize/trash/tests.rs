@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::*;
 use crate::db::rows::CachedRepresentationRow;
 use crate::library::{open_library, rebuild_index};
+use crate::lifecycle::import::{WriteFault, with_write_fault};
 use crate::lifecycle::{FAST_PARAMS, fast_workspace};
 
 /// A workspace with `n` plain (non-decodable) assets imported into one album.
@@ -390,6 +391,67 @@ fn a_purge_records_a_tombstone_and_keeps_the_reissue_retrievable_across_a_reopen
     assert_eq!(ws.purge_record(&gone), Some(&reissue));
     assert_eq!(ws.purge_record(&kept), None);
     assert_eq!(ws.local_heads().get(&gone), Some(&reissue.record_hash()));
+}
+
+/// A process killed after the original went and before the sidecar did left an asset in neither
+/// the trash nor the tombstones, which could not be purged again and which a backup could bring
+/// back.
+#[test]
+fn an_interrupted_purge_is_finished_on_the_next_open() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (gone, kept, dir) = {
+        let (mut ws, ids) = library(&lib, &src, 2);
+        ws.soft_delete(&ids[0], 30).unwrap();
+        let asset = ws.asset(&ids[0]).unwrap();
+        let (original, sidecar) = (ws.media_path(asset), ws.sidecar_path(asset));
+        let failed = with_write_fault(WriteFault::PurgeSidecar, 0, || ws.purge(&ids[0]));
+        assert!(matches!(failed, Err(LifecycleError::Io(_))), "{failed:?}");
+        assert!(!original.exists() && sidecar.exists());
+        (ids[0], ids[1], original.parent().unwrap().to_path_buf())
+    };
+
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(ws.tombstones(), BTreeSet::from([gone]));
+    assert!(ws.asset(&gone).is_none() && ws.asset(&kept).is_some());
+    assert!(
+        ws.library
+            .db
+            .find_by_uuid(&gone.to_string())
+            .unwrap()
+            .is_none()
+    );
+    let left: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with(&gone.simple().to_string()))
+        .collect();
+    assert_eq!(left, [format!("{}.provenance.cbor", gone.simple())]);
+    assert!(!purge_marker(lib.path(), &gone).exists());
+}
+
+/// The marker names the chain head it purges, so it can never purge an asset whose chain moved
+/// on: one restored, or deleted again with a new window.
+#[test]
+fn a_marker_for_another_chain_head_purges_nothing() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let ids = {
+        let (mut ws, ids) = library(&lib, &src, 2);
+        for id in &ids {
+            ws.soft_delete(id, 30).unwrap();
+            ws.mark_purging(id).unwrap();
+            ws.restore(id).unwrap();
+        }
+        ws.soft_delete(&ids[1], 30).unwrap();
+        ids
+    };
+
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(ws.tombstones().is_empty());
+    assert!(ws.trash_entry(&ids[0]).is_none() && ws.trash_entry(&ids[1]).is_some());
+    for id in &ids {
+        assert!(ws.media_path(ws.asset(id).unwrap()).exists());
+        assert!(!purge_marker(lib.path(), id).exists());
+    }
 }
 
 #[test]

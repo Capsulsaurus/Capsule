@@ -109,3 +109,25 @@ fn test_startup_scrub_updates_timestamp_if_overdue() {
     startup_scrub(tmp.path(), &mut config).unwrap();
     assert!(config.last_scrubbed_at.unwrap() >= now);
 }
+
+/// `import_bytes` stages plaintext before it signs; a killed app used to leave it there for good.
+#[test]
+fn opening_removes_an_interrupted_imports_plaintext_and_no_other_staging() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path().join("lib");
+    drop(crate::library::init_library(&root, "T").unwrap());
+    let staged = root.join(".library/staging/0190.jpg");
+    let camera = root.join(".library/camera-staging/x100/DSCF0001.RAF.partial");
+    for path in [&staged, &camera] {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"plaintext").unwrap();
+    }
+
+    drop(crate::library::open_library(&root).unwrap());
+
+    assert!(!staged.exists());
+    assert!(
+        camera.exists(),
+        "a camera transfer resumes from its own staging"
+    );
+}

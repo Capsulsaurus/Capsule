@@ -35,5 +35,22 @@ pub fn tmp_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Replace `path` with `bytes`, durably: write [`tmp_path`], flush it, rename it into place and
+/// flush the directory. A crash at any point leaves the previous file or the new one, whole.
+///
+/// The parent directory must exist. Every library file that is replaced as a whole and cannot
+/// be rebuilt from another goes through here; a bare `fs::write` truncates the old bytes first,
+/// and a rename without the flush can publish an empty file after a power cut.
+pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let tmp = tmp_path(path);
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)?;
+    path.parent().map_or(Ok(()), sync_dir)
+}
+
 #[cfg(test)]
 mod tests;

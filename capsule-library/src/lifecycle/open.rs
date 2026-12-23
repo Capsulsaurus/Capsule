@@ -27,6 +27,7 @@ use super::{
 };
 use crate::account::{DeviceSignerRecord, HardwareSignerBinding};
 use crate::album_store::AlbumStoreFile;
+use crate::utils::paths::write_durable;
 
 /// A device is treated as added far in the past so any import timestamp postdates it.
 const DEVICE_ADDED_AT: &str = "2020-01-01T00:00:00Z";
@@ -178,7 +179,7 @@ pub(super) fn month_dir_timestamp(dir: &Path) -> i64 {
 
 /// Read a `{uuid}.provenance.cbor` file, replayed through `append` so the chain's own link
 /// invariants are re-checked rather than assumed.
-fn read_chain(provenance_path: &Path) -> Result<ProvenanceChain> {
+pub(super) fn read_chain(provenance_path: &Path) -> Result<ProvenanceChain> {
     let bytes = fs::read(provenance_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
     let records: Vec<ProvenanceRecord> =
         cbor::from_slice(&bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
@@ -419,9 +420,7 @@ impl Workspace {
             cbor::to_canonical_vec(&file).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         // Temp-then-rename: this file is the only local wrapped copy of the master and identity
         // keys, so a crash mid-write must leave the old file intact rather than truncated.
-        let tmp = crate::utils::paths::tmp_path(&path);
-        fs::write(&tmp, &bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
-        fs::rename(&tmp, &path).map_err(|e| LifecycleError::Io(e.to_string()))?;
+        write_durable(&path, &bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
 
         self.account.user_id = user_id;
         let mut core = self.directory.core.clone();
@@ -569,7 +568,7 @@ impl Workspace {
         let file = account.to_file_with(passphrase, params)?;
         let acct_bytes =
             cbor::to_canonical_vec(&file).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        fs::write(root.join(".library").join("account.cbor"), &acct_bytes)
+        write_durable(&root.join(".library").join("account.cbor"), &acct_bytes)
             .map_err(|e| LifecycleError::Io(e.to_string()))?;
 
         // The album keystore exists from day one, even empty: a library whose `albums.cbor` is
@@ -748,7 +747,8 @@ impl Workspace {
             let file = account.to_file_with(passphrase, params)?;
             let acct_bytes =
                 cbor::to_canonical_vec(&file).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-            fs::write(&account_path, &acct_bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
+            write_durable(&account_path, &acct_bytes)
+                .map_err(|e| LifecycleError::Io(e.to_string()))?;
             // First use of this library: seed an empty album keystore alongside the account, so
             // the next open sees "no albums yet" rather than the keys-never-persisted migration
             // case.
@@ -907,6 +907,19 @@ impl Workspace {
             let Some(stem) = name.strip_suffix(".provenance.cbor") else {
                 continue;
             };
+            match self.resume_purge(path, stem) {
+                Ok(Some((asset_id, chain))) => {
+                    purged += 1;
+                    self.purged.insert(asset_id, chain);
+                    continue;
+                }
+                Ok(None) => {}
+                Err(e) => tracing::warn!(
+                    provenance = %path.display(),
+                    error = %e,
+                    "workspace open: could not finish an interrupted purge; the next open retries"
+                ),
+            }
             match self.restore_one_asset(path, stem) {
                 Ok(asset) => {
                     restored += 1;
@@ -1175,9 +1188,7 @@ impl Workspace {
         let path = Self::directory_path(root);
         let bytes =
             cbor::to_canonical_vec(directory).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        let tmp = crate::utils::paths::tmp_path(&path);
-        fs::write(&tmp, &bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
-        fs::rename(&tmp, &path).map_err(|e| LifecycleError::Io(e.to_string()))?;
+        write_durable(&path, &bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
         tracing::debug!(
             directory_version = directory.core.directory_version,
             devices = directory.core.devices.len(),

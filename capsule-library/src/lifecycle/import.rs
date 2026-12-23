@@ -50,6 +50,8 @@ pub(super) enum WriteFault {
     SidecarRename,
     /// Before the provenance chain is renamed into place — the sidecar and blob already are.
     ChainRename,
+    /// After a purge removed the original, before it removes anything else.
+    PurgeSidecar,
 }
 
 // The armed fault and how many matching renames to let through before it fires.
@@ -89,7 +91,7 @@ fn write_fault_fires(point: WriteFault) -> bool {
 
 /// Fail with an injected-fault error when the armed fault fires at `point`.
 #[cfg(test)]
-fn inject_write_fault(point: WriteFault) -> Result<()> {
+pub(super) fn inject_write_fault(point: WriteFault) -> Result<()> {
     if write_fault_fires(point) {
         return Err(LifecycleError::Io(format!(
             "injected fault: crashed before the {point:?} rename"

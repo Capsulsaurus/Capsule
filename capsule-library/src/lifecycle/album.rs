@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
-use crate::utils::paths::tmp_path;
+use crate::utils::paths::write_durable;
 
 /// What [`Workspace::plan_album_key_escrows`] decided, per album, in album id order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -577,9 +577,7 @@ pub(super) fn write_doc_file(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| LifecycleError::Io(e.to_string()))?;
     }
-    let tmp = tmp_path(path);
-    fs::write(&tmp, bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
-    fs::rename(&tmp, path).map_err(|e| LifecycleError::Io(e.to_string()))
+    write_durable(path, bytes).map_err(|e| LifecycleError::Io(e.to_string()))
 }
 
 /// Read a record file, `None` when absent.

@@ -64,7 +64,26 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
     }
 }
 
+/// A one-record chain as an import writes it. A rebuild reads its action and album and verifies
+/// nothing, so every fixture shares it, whichever asset it was signed for.
+static CREATE_CHAIN: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let photo = src.path().join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFFfixture").unwrap();
+    let mut ws = crate::lifecycle::fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let asset = ws.import_asset(album, &photo).unwrap();
+    cbor::to_canonical_vec(&ws.asset(&asset).unwrap().chain.records().to_vec()).unwrap()
+});
+
+/// A signed sidecar and the chain beside it.
 fn write_signed(dir: &Path, sidecar: &SidecarV1) {
+    write_sidecar_alone(dir, sidecar);
+    let chain = dir.join(format!("{}.provenance.cbor", sidecar.uuid.simple()));
+    fs::write(chain, &*CREATE_CHAIN).unwrap();
+}
+
+fn write_sidecar_alone(dir: &Path, sidecar: &SidecarV1) {
     fs::create_dir_all(dir).unwrap();
     fs::write(
         dir.join(format!("{}.cbor", sidecar.uuid.simple())),
@@ -439,11 +458,6 @@ fn signed_rebuild_ignores_provenance_receipt_and_attestation_siblings() {
     write_signed(&dir, &sidecar);
     // Garbage in the sibling logs: they must not even be opened as sidecars.
     fs::write(
-        dir.join(format!("{}.provenance.cbor", id.simple())),
-        b"not a sidecar",
-    )
-    .unwrap();
-    fs::write(
         dir.join(format!("{}.receipts.cbor", id.simple())),
         b"not a sidecar either",
     )
@@ -461,23 +475,29 @@ fn signed_rebuild_ignores_provenance_receipt_and_attestation_siblings() {
     );
 }
 
-/// An asset whose chain is missing is still worth indexing — but it is indexed as
-/// **not** trashed, which is the permissive answer, so the `warn` in `chain_facts` is the
-/// only record that the state was unknown rather than known-false.
+/// Without a chain nothing says whether the asset was trashed, so it is not indexed: a guess
+/// would show a deleted photo again. The files stay for `unanchored_sidecars` to report.
 #[test]
-fn signed_rebuild_without_a_chain_indexes_the_asset_as_not_trashed() {
+fn a_rebuild_does_not_index_a_sidecar_without_a_readable_chain() {
     let tmp = TempDir::new().unwrap();
     let root = tmp.path().join("lib");
     let lib = init_library(&root, "T").unwrap();
+    let media = root.join(FIXTURE_MEDIA);
 
-    let id = Uuid::from_u128(0x00C0_FFEE);
-    write_signed(&root.join(FIXTURE_MEDIA), &signed_sidecar(id, 0x33));
+    let missing = Uuid::from_u128(0x00C0_FFEE);
+    let torn = Uuid::from_u128(0x00C0_FFEF);
+    write_sidecar_alone(&media, &signed_sidecar(missing, 0x33));
+    write_sidecar_alone(&media, &signed_sidecar(torn, 0x34));
+    let chain = media.join(format!("{}.provenance.cbor", torn.simple()));
+    fs::write(&chain, b"torn").unwrap();
 
     rebuild_index(&lib).unwrap();
 
-    let row = lib.db.find_by_uuid(&id.to_string()).unwrap().unwrap();
-    assert!(!row.is_deleted);
-    assert_eq!(row.album_id, None, "no chain, no album to claim");
+    for id in [missing, torn] {
+        assert!(lib.db.find_by_uuid(&id.to_string()).unwrap().is_none());
+        assert!(media.join(format!("{}.cbor", id.simple())).exists());
+    }
+    assert_eq!(fs::read(&chain).unwrap(), b"torn");
 }
 
 /// Overwrite an asset's signed sidecar with `mutate` applied.

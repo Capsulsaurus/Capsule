@@ -162,9 +162,8 @@ impl DeviceSignerRecord {
         let path = Self::path(root);
         let bytes =
             cbor::to_canonical_vec(self).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        let tmp = crate::utils::paths::tmp_path(&path);
-        fs::write(&tmp, &bytes).map_err(|e| LifecycleError::Io(e.to_string()))?;
-        fs::rename(&tmp, &path).map_err(|e| LifecycleError::Io(e.to_string()))?;
+        crate::utils::paths::write_durable(&path, &bytes)
+            .map_err(|e| LifecycleError::Io(e.to_string()))?;
         tracing::debug!(key_alias = %self.key_alias, "device signer: record persisted");
         Ok(())
     }

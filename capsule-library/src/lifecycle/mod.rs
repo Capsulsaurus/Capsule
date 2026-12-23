@@ -807,6 +807,6 @@ const FAST_PARAMS: Argon2Params = Argon2Params {
 /// A fast-Argon2 workspace over `dir` — the shared fixture every `lifecycle` test module
 /// builds on (the production cost would dominate the suite's runtime).
 #[cfg(test)]
-fn fast_workspace(dir: &Path) -> Workspace {
+pub(crate) fn fast_workspace(dir: &Path) -> Workspace {
     Workspace::create_with_params(dir, b"passphrase", FAST_PARAMS).unwrap()
 }

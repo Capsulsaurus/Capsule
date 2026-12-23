@@ -27,19 +27,23 @@ Operating-system backups would copy that plaintext to someone else's cloud, so t
 
 The names are a contract: a rebuild assumes exactly these.
 
-| Path                                           | Holds                                                             | Protection | Status                   |
-| ---------------------------------------------- | ----------------------------------------------------------------- | ---------- | ------------------------ |
-| `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}`          | The original, if it is on this device                             | Plaintext  | Canonical                |
-| `media/…/{uuid}.cbor`                          | Signed metadata sidecar ([](/design/metadata/#sidecar-schema-v1)) | Plaintext  | Canonical                |
-| `media/…/{uuid}.provenance.cbor`               | Signed, append-only provenance chain                              | Plaintext  | Canonical, never deleted |
-| `cache/`                                       | Thumbnails, previews, sealed metadata, transcodes                 | Mixed      | Deletable at any time    |
-| `index/library.sqlite`                         | Query index over the sidecars                                     | Plaintext  | Migrated in place        |
-| `.library/docs/{albums,stacks}/{uuid}.cbor`    | Signed label records ([](/design/organization/#labels))           | Plaintext  | Canonical                |
-| `.library/` (version, config, lock, key files) | Library state; key files are sealed                               | Mixed      | Canonical                |
+| Path                                                                | Holds                                                                | Protection | Status                                                                          |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------- |
+| `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}`                               | The original, if it is on this device                                | Plaintext  | Canonical                                                                       |
+| `media/…/{uuid}.cbor`                                               | Signed metadata sidecar ([](/design/metadata/#sidecar-schema-v1))    | Plaintext  | Canonical                                                                       |
+| `media/…/{uuid}.provenance.cbor`                                    | Signed, append-only provenance chain                                 | Plaintext  | Canonical, never deleted                                                        |
+| `media/…/{uuid}.metadata.bin`, `media/…/create-metadata/{uuid}.bin` | The sealed metadata blobs the chain binds                            | Sealed     | Canonical: they cannot be sealed again (:rule[design/organization/deletion#H4]) |
+| `media/…/{uuid}.receipts.cbor`, `media/…/{uuid}.attestations.cbor`  | Custody evidence ([](/design/transfer/durability/#custody-receipts)) | Plaintext  | Canonical, never deleted                                                        |
+| `media/…/derivatives/`                                              | Signed thumbnails and previews                                       | Plaintext  | Can be made again from the original                                             |
+| `index/library.sqlite`                                              | Query index over the sidecars                                        | Plaintext  | Migrated in place                                                               |
+| `index/` (the rest)                                                 | Cached renditions                                                    | Plaintext  | Deletable at any time                                                           |
+| `.library/docs/{albums,stacks}/{uuid}.cbor`                         | Signed label records ([](/design/organization/#labels))              | Plaintext  | Canonical                                                                       |
+| `.library/staging/`, `.library/purging/`                            | Work in progress                                                     | Plaintext  | Settled on the next open ([](/design/filesystem/maintenance/#scrubbing))        |
+| `.library/` (version, config, lock, key files)                      | Library state; key files are sealed                                  | Mixed      | Canonical                                                                       |
 
 :::rules[Layout]{complete}
 
-L1. The library is reconstructible from the original, the sidecar and the chain of each asset alone.
+L1. What a library shows is reconstructible from the original, the sidecar and the chain of each asset alone. Uploading an asset or exporting it to a backup also needs its sealed metadata blob and the album keys.
 
 L2. Trash is a signed `delete` in the chain, not a place: no file moves, and a rebuild derives it ([](/design/organization/#deletion-state-machine)).
 
@@ -47,7 +51,7 @@ L3. Purge removes the original, the sidecar and every derivative and leaves the 
 
 L4. Stems are UUIDv7 and extensions lowercase. The date bucket is fixed at import; a later capture-date correction does not move the files, because the sidecar is authoritative.
 
-L5. `cache/` is derived and never a source of truth.
+L5. Cached renditions are derived and never a source of truth.
 
 L6. The index is migrated forward in place, never dropped, because a rebuild cannot recover what was never written to a sidecar ([](/design/versioning/#client-catalog-migration)).
 
@@ -87,7 +91,7 @@ Capsule reclaims space itself rather than leave it to the operating system, whic
 
 :::rules[Eviction]{complete}
 
-C1 (planned #1630). Only `cache/` and fetched, unpinned originals are evictable. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
+C1 (planned #1630). Only cached renditions and fetched, unpinned originals are evictable. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
 
 C2 (planned #1630). Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
 
@@ -97,7 +101,7 @@ C4. The client samples the connection class before each sweep and transfer and r
 
 C5. An evicted representation is fetched again when needed ([](/design/transfer/download/#tiered-on-demand-fetch)).
 
-C6. Releasing an original the device owns passes the verify-before-destroy gate ([](/design/transfer/durability/#verify-before-destroy)). Afterwards it is an ordinary re-fetchable asset.
+C6. Releasing an original the device owns passes the verify-before-destroy gate ([](/design/transfer/durability/#verify-before-destroy)). Afterwards it is an ordinary asset that can be fetched again (:rule[design/filesystem/maintenance#R4]).
 
 :::
 

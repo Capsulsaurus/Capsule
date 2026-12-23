@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::keys::{ALBUM_STORE_FILE, Account, AlbumStore, AlbumStoreError};
 
-use crate::utils::paths::tmp_path;
+use crate::utils::paths::write_durable;
 
 /// Reading and durably replacing an [`AlbumStore`] on disk.
 pub trait AlbumStoreFile: Sized {
@@ -54,9 +54,7 @@ impl AlbumStoreFile for AlbumStore {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| AlbumStoreError::Io(e.to_string()))?;
         }
-        let tmp = tmp_path(&path);
-        fs::write(&tmp, &sealed).map_err(|e| AlbumStoreError::Io(e.to_string()))?;
-        fs::rename(&tmp, &path).map_err(|e| AlbumStoreError::Io(e.to_string()))?;
+        write_durable(&path, &sealed).map_err(|e| AlbumStoreError::Io(e.to_string()))?;
         tracing::info!(
             path = %path.display(),
             sealed_bytes = sealed.len(),

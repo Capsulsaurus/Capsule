@@ -71,19 +71,18 @@ use crate::db::rows::{AssetRow, AssetStackRow, StackMemberRow};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
 
-/// A signed sidecar together with the directory it was found in (its provenance chain,
-/// which carries the album and the trash state, is that directory's sibling file).
+/// A signed sidecar together with what its provenance chain, the sibling file, says of it.
 struct SignedOnDisk {
-    dir: PathBuf,
     sidecar: SidecarV1,
+    facts: ChainFacts,
 }
 
 /// The per-asset state that lives in the provenance chain rather than in the signed sidecar:
 /// the owning album, and whether the asset is currently in the trash.
 ///
-/// [`Default`] is the honest answer for an asset whose chain could not be read — album
-/// unknown, not trashed — and it is always accompanied by a `warn`, because "not trashed"
-/// is the permissive answer and a reader after the fact must be able to see it was a guess.
+/// An asset whose chain cannot be read has none: whether it was trashed is unknown, and a guess
+/// would put a deleted photo back in the timeline. It is reported and not indexed, as
+/// `Workspace::open` does not restore it either.
 #[derive(Debug, Default)]
 struct ChainFacts {
     album_id: Option<String>,
@@ -96,6 +95,9 @@ struct ChainFacts {
 /// Every `{uuid}.cbor` under `media/` is decoded as the signed [`SidecarV1`] shape and upserted
 /// as an `assets` row together with its user tags (one transaction per asset); stacks are then
 /// reconstructed from the `stack_membership` registers.
+///
+/// A sidecar whose provenance chain is missing or unreadable is skipped too, and any row it has
+/// is left as it was: whether the asset was trashed is unknown.
 ///
 /// A sidecar that does not decode as the signed shape — a torn or foreign file, or a retired
 /// unsigned pre-signed-path record — is warned about and skipped: a rebuild holds no keys and
@@ -218,7 +220,8 @@ fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
                 shape = "sidecar-v1-signed",
                 "rebuild_index: decoded sidecar"
             );
-            Some(SignedOnDisk { dir, sidecar })
+            let facts = chain_facts(&dir, &sidecar.uuid)?;
+            Some(SignedOnDisk { sidecar, facts })
         }
         Err(signed_err) => {
             tracing::warn!(
@@ -234,7 +237,7 @@ fn decode_signed(path: &Path, media_dir: &Path) -> Option<SignedOnDisk> {
 
 /// Upsert `found`'s `assets` row and replace its user tags and location, atomically, returning the row.
 fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, LibraryError> {
-    let facts = chain_facts(&found.dir, &found.sidecar.uuid);
+    let facts = &found.facts;
     // The row already in the index, if any. A rebuild normally runs against a lost index
     // and finds nothing here; when it is run against a live one (`capsule rebuild`), this
     // is what keeps it from erasing the index-only stack placement described below.
@@ -243,7 +246,7 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
         .find_by_uuid(&found.sidecar.uuid.to_string())
         .ok()
         .flatten();
-    let row = signed_asset_row(&found.sidecar, &facts, prior.as_ref());
+    let row = signed_asset_row(&found.sidecar, facts, prior.as_ref());
     let location = LocationRow::project(&found.sidecar, facts.is_deleted);
     let tags: Vec<String> = found.sidecar.tags_user.value().into_iter().collect();
     tracing::trace!(
@@ -272,7 +275,7 @@ fn index_signed(library: &Library, found: &SignedOnDisk) -> Result<AssetRow, Lib
 /// state (a `delete` moves an asset to trash, a later `trash-restore` brings it back) and for
 /// the owning album (the head manifest names it). Signatures are not checked here; see the
 /// module docs.
-fn chain_facts(dir: &Path, asset_id: &Uuid) -> ChainFacts {
+fn chain_facts(dir: &Path, asset_id: &Uuid) -> Option<ChainFacts> {
     let path = dir.join(format!("{}.provenance.cbor", asset_id.simple()));
     let bytes = match fs::read(&path) {
         Ok(b) => b,
@@ -281,10 +284,9 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> ChainFacts {
                 asset_id = %asset_id,
                 provenance = %path.display(),
                 error = %e,
-                "rebuild_index: no readable provenance chain; rebuilding this asset with an \
-                 unknown album and as NOT trashed"
+                "rebuild_index: no readable provenance chain; this sidecar is not indexed"
             );
-            return ChainFacts::default();
+            return None;
         }
     };
     let records: Vec<ProvenanceRecord> = match cbor::from_slice(&bytes) {
@@ -294,14 +296,18 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> ChainFacts {
                 asset_id = %asset_id,
                 provenance = %path.display(),
                 error = %e,
-                "rebuild_index: undecodable provenance chain; rebuilding this asset with an \
-                 unknown album and as NOT trashed"
+                "rebuild_index: undecodable provenance chain; this sidecar is not indexed"
             );
-            return ChainFacts::default();
+            return None;
         }
     };
 
-    let mut facts = ChainFacts::default();
+    // A chain with no record says as little as a missing one.
+    let head = records.last()?;
+    let mut facts = ChainFacts {
+        album_id: Some(head.manifest.core.album_id.to_string()),
+        ..ChainFacts::default()
+    };
     for rec in &records {
         match rec.manifest.core.action {
             Action::Delete => {
@@ -315,9 +321,6 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> ChainFacts {
             _ => {}
         }
     }
-    facts.album_id = records
-        .last()
-        .map(|rec| rec.manifest.core.album_id.to_string());
     tracing::debug!(
         asset_id = %asset_id,
         records = records.len(),
@@ -325,7 +328,7 @@ fn chain_facts(dir: &Path, asset_id: &Uuid) -> ChainFacts {
         is_deleted = facts.is_deleted,
         "rebuild_index: replayed provenance chain"
     );
-    facts
+    Some(facts)
 }
 
 /// Project a signed sidecar (plus its chain facts) onto an `assets` row.

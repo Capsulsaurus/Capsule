@@ -280,7 +280,7 @@ fn restoring_into_an_unpinned_library_writes_the_pin_byte_for_byte() {
         fs::read(attestation_key_pins_path(dir.path())).unwrap(),
         carried
     );
-    assert!(!tmp_path(&attestation_key_pins_path(dir.path())).exists());
+    assert!(!crate::utils::paths::tmp_path(&attestation_key_pins_path(dir.path())).exists());
 }
 
 /// The point of carrying the pin: a server that drops a key pinned before the backup is

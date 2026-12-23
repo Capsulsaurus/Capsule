@@ -67,7 +67,7 @@ fn a_persisted_attestation_round_trips_byte_for_byte_and_still_verifies() {
     );
     assert!(attestations_path(dir.path(), &asset, CAPTURE).exists());
     assert!(
-        !tmp_path(&attestations_path(dir.path(), &asset, CAPTURE)).exists(),
+        !crate::utils::paths::tmp_path(&attestations_path(dir.path(), &asset, CAPTURE)).exists(),
         "no temporary is left behind"
     );
 }

@@ -32,7 +32,8 @@ pub use capsule_core::crypto::storage_attestation::StorageAttestation;
 use serde_bytes::ByteBuf;
 use uuid::Uuid;
 
-use crate::library::paths::{attestations_path, tmp_path};
+use crate::library::paths::attestations_path;
+use crate::utils::paths::write_durable;
 
 /// Errors reading or persisting an asset's attestation log.
 #[derive(Debug, thiserror::Error)]
@@ -123,9 +124,7 @@ pub fn append_attestation(
     }
     let entries: Vec<ByteBuf> = log.into_iter().map(ByteBuf::from).collect();
     let bytes = cbor::to_canonical_vec(&entries)?;
-    let tmp = tmp_path(&path);
-    fs::write(&tmp, &bytes).map_err(|e| AttestationStoreError::Io(e.to_string()))?;
-    fs::rename(&tmp, &path).map_err(|e| AttestationStoreError::Io(e.to_string()))?;
+    write_durable(&path, &bytes).map_err(|e| AttestationStoreError::Io(e.to_string()))?;
     tracing::debug!(
         entries = entries.len(),
         checked_at = %attestation.core.checked_at,

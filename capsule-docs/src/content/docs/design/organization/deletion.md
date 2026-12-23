@@ -97,6 +97,8 @@ P3. The provenance chain stays and is the tombstone, with no second file. A kept
 
 P4. The workspace reads its tombstones on open, refuses any backup or peer copy of those assets, and resends a purge record whose delivery failed.
 
+P5. A purge is recorded in `.library/purging/` before the first file goes, with the hash of the chain head it purges. The next open finishes a purge the process did not live to finish. A record that names another head is dropped, so it can never purge an asset restored, or deleted again, since. Without it the asset would be in neither the trash nor the tombstones, because a missing original alone proves nothing (:rule[S3]).
+
 :::
 
 ## Deleting Before the Upload Finished
@@ -155,16 +157,16 @@ H8. Held delivery never loses a restore made before `retention_until` by the dev
 
 ## Failure handling
 
-A session that is already finalizing when the delete aborts it completes, and the `delete` sent afterwards supersedes it. A redaction that fails is reported and the delete is still sent. A purge that fails part way is run again.
+A session that is already finalizing when the delete aborts it completes, and the `delete` sent afterwards supersedes it. A redaction that fails is reported and the delete is still sent. A purge that fails part way is run again, and one that the process did not survive is finished on the next open (:rule[P5]).
 
 ## Validation
 
 - States: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_survives_a_rebuild_still_trashed_with_its_window`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_at_or_after_retention_until_is_refused_and_writes_nothing`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone`.
 - Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`.
-- Purge: `capsule-library/src/lifecycle/organize/trash/tests.rs::an_early_purge_appends_the_signed_shorter_retention_reissue_first`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`.
+- Purge: `capsule-library/src/lifecycle/organize/trash/tests.rs::an_early_purge_appends_the_signed_shorter_retention_reissue_first`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_interrupted_purge_is_finished_on_the_next_open`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_marker_for_another_chain_head_purges_nothing`.
 - Server: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`, `capsule-server/src/gc/tests.rs::a_restore_between_listing_and_purge_keeps_its_bytes`, `capsule-server/tests/ops.rs::a_restore_after_the_retention_window_is_refused`.
 - Redaction and held records: `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`, `capsule-cli/src/remote/tests.rs::an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_undoing_a_held_delete_whose_window_closed_is_withheld`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_is_judged_against_the_delete_it_undoes`.
-- Not tested: a power cut between the steps of a purge.
+- Not tested: a real power cut. The interrupted purge is an injected failure after the original is removed.
 
 ## Gaps
 

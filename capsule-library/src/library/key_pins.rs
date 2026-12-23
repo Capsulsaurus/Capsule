@@ -44,7 +44,7 @@ use capsule_core::crypto::keys::HybridVerifyingKey;
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 
-use crate::utils::paths::tmp_path;
+use crate::utils::paths::write_durable;
 
 /// The pin file's schema version. A file stamped with another one is refused, never rewritten.
 const PIN_FILE_VERSION: u8 = 1;
@@ -218,10 +218,7 @@ fn store_pin_bytes(root: &Path, bytes: &[u8]) -> Result<(), KeyPinError> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| KeyPinError::Io(e.to_string()))?;
     }
-    let tmp = tmp_path(&path);
-    fs::write(&tmp, bytes).map_err(|e| KeyPinError::Io(e.to_string()))?;
-    fs::rename(&tmp, &path).map_err(|e| KeyPinError::Io(e.to_string()))?;
-    Ok(())
+    write_durable(&path, bytes).map_err(|e| KeyPinError::Io(e.to_string()))
 }
 
 fn decode_pin(origin: &str, pinned: &[ByteBuf]) -> Result<Vec<HybridVerifyingKey>, KeyPinError> {

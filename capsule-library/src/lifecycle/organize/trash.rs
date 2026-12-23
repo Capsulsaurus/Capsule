@@ -19,10 +19,14 @@ use capsule_core::crypto::provenance::{Action, ProvenanceChain, ProvenanceRecord
 use jiff::Timestamp;
 use uuid::Uuid;
 
-use super::super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted, media_dir};
+use super::super::open::{original_extension, read_chain};
+use super::super::{
+    AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
+};
 use crate::library::paths::{
     ThumbnailSize, meta_cache_path, thumbnail_path, transcode_h264_path, transcode_live_path,
 };
+use crate::utils::paths::{sync_dir, write_durable};
 
 /// One asset in the trash, as its latest signed `delete` record describes it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +151,23 @@ fn entry_of(asset: &AssetState) -> Option<TrashEntry> {
 
 /// Remove `path` if it exists. A missing file is not an error: a purge that is retried after a
 /// partial one finds some files already gone.
+/// Where a purge that has begun is recorded: `.library/purging/{uuid}`, outside the media
+/// shards, where a client that predates it could take the file for an original.
+const PURGING_DIR: &str = "purging";
+
+fn purge_marker(root: &Path, asset_id: &Uuid) -> PathBuf {
+    let dir = root.join(".library").join(PURGING_DIR);
+    dir.join(asset_id.simple().to_string())
+}
+
+/// Remove a marker whose purge is finished or void. A failure leaves it for the next open,
+/// which finds nothing left to remove, so it is logged and not returned.
+fn remove_marker(marker: &Path) {
+    if let Err(error) = fs::remove_file(marker) {
+        tracing::warn!(marker = %marker.display(), %error, "purge: could not remove the marker");
+    }
+}
+
 fn remove_if_present(path: &Path, removed: &mut usize) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => {
@@ -308,7 +329,8 @@ impl Workspace {
     /// provenance chain stays on disk: it is the record that the asset was deleted, and without
     /// it the purge could not be told from a lost file. The original goes first, so a failure
     /// part-way leaves the asset in the trash for a retry rather than its bytes behind a
-    /// vanished row.
+    /// vanished row. A marker written before the first removal lets the next open finish a
+    /// purge the process did not live to finish.
     ///
     /// # Errors
     ///
@@ -326,12 +348,10 @@ impl Workspace {
             self.assets[asset_id].chain.records().last().cloned()
         };
 
+        let marker = self.mark_purging(asset_id)?;
         let removed_files = self.remove_asset_files(asset_id)?;
-        let id = asset_id.to_string();
-        let db = &self.library.db;
-        db.purge_asset(&id)
-            .and_then(|()| db.delete_embeddings_for(&id))
-            .map_err(|e| LifecycleError::Db(e.to_string()))?;
+        self.remove_index_rows(asset_id)?;
+        remove_marker(&marker);
         if let Some(asset) = self.assets.remove(asset_id) {
             // The peering tombstone: the kept chain, headed by its `delete`, which a reopen
             // reads back from the provenance file.
@@ -361,11 +381,23 @@ impl Workspace {
     /// Remove every file of `asset_id` but its provenance, receipt and attestation logs.
     fn remove_asset_files(&self, asset_id: &Uuid) -> Result<usize> {
         let asset = &self.assets[asset_id];
-        let mut removed = 0;
-        remove_if_present(&self.media_path(asset), &mut removed)?;
+        let dir = media_dir(&self.root, asset.capture_utc);
+        self.remove_files_in(&dir, asset_id, Some(&asset.ext))
+    }
 
-        let stem = format!("{}.", asset_id.simple());
-        let derivatives = media_dir(&self.root, asset.capture_utc).join("derivatives");
+    /// [`remove_asset_files`](Self::remove_asset_files) from the shard directory alone, for an
+    /// asset this workspace has not restored. `ext` is the original's, when one is left.
+    fn remove_files_in(&self, dir: &Path, asset_id: &Uuid, ext: Option<&str>) -> Result<usize> {
+        let simple = asset_id.simple();
+        let mut removed = 0;
+        if let Some(ext) = ext {
+            remove_if_present(&dir.join(format!("{simple}.{ext}")), &mut removed)?;
+        }
+        #[cfg(test)]
+        super::super::import::inject_write_fault(super::super::import::WriteFault::PurgeSidecar)?;
+
+        let stem = format!("{simple}.");
+        let derivatives = dir.join("derivatives");
         match fs::read_dir(&derivatives) {
             Ok(entries) => {
                 for entry in entries.filter_map(std::result::Result::ok) {
@@ -387,10 +419,71 @@ impl Workspace {
             remove_if_present(&path, &mut removed)?;
         }
 
-        remove_if_present(&self.sidecar_path(asset), &mut removed)?;
-        remove_if_present(&self.metadata_blob_path(asset), &mut removed)?;
-        remove_if_present(&self.create_metadata_blob_path_of(asset), &mut removed)?;
+        remove_if_present(&dir.join(format!("{simple}.cbor")), &mut removed)?;
+        remove_if_present(&dir.join(format!("{simple}.metadata.bin")), &mut removed)?;
+        let create_blob = dir.join(CREATE_METADATA_DIR).join(format!("{simple}.bin"));
+        remove_if_present(&create_blob, &mut removed)?;
         Ok(removed)
+    }
+
+    /// Drop the purged asset's index rows.
+    fn remove_index_rows(&self, asset_id: &Uuid) -> Result<()> {
+        let id = asset_id.to_string();
+        let db = &self.library.db;
+        db.purge_asset(&id)
+            .and_then(|()| db.delete_embeddings_for(&id))
+            .map_err(|e| LifecycleError::Db(e.to_string()))
+    }
+
+    /// Durably record that `asset_id`'s purge has begun, before any of its files goes. The
+    /// marker holds the hash of the chain head being purged, so one left behind can never
+    /// purge an asset that was restored, or deleted again, since.
+    fn mark_purging(&self, asset_id: &Uuid) -> Result<PathBuf> {
+        let marker = purge_marker(&self.root, asset_id);
+        let io = |e: std::io::Error| LifecycleError::Io(format!("purge: marking: {e}"));
+        let dir = self.root.join(".library").join(PURGING_DIR);
+        if !dir.is_dir() {
+            fs::create_dir_all(&dir).map_err(io)?;
+            sync_dir(&self.root.join(".library")).map_err(io)?;
+        }
+        let head = self.assets[asset_id].chain.records().last();
+        let head = head.map(|record| record.record_hash().to_hex());
+        write_durable(&marker, head.unwrap_or_default().as_bytes()).map_err(io)?;
+        tracing::debug!(%asset_id, "purge: marked as begun");
+        Ok(marker)
+    }
+
+    /// Finish the purge that a killed process began on the asset whose chain is at
+    /// `provenance`, and return its tombstone. `None` when no purge of this chain head was
+    /// begun; a marker that names another head is stale and is dropped.
+    #[tracing::instrument(skip_all, fields(asset = stem))]
+    pub(in crate::lifecycle) fn resume_purge(
+        &self,
+        provenance: &Path,
+        stem: &str,
+    ) -> Result<Option<(Uuid, ProvenanceChain)>> {
+        let (Some(dir), Ok(asset_id)) = (provenance.parent(), Uuid::parse_str(stem)) else {
+            return Ok(None);
+        };
+        let marker = purge_marker(&self.root, &asset_id);
+        let Ok(marked) = fs::read_to_string(&marker) else {
+            return Ok(None);
+        };
+        let chain = read_chain(provenance)?;
+        let begun = chain.records().last().is_some_and(|head| {
+            head.manifest.core.action == Action::Delete && head.record_hash().to_hex() == marked
+        });
+        if !begun {
+            tracing::warn!("purge: a marker names an older chain head; dropped, nothing purged");
+            remove_marker(&marker);
+            return Ok(None);
+        }
+        let ext = original_extension(dir, &asset_id);
+        let removed_files = self.remove_files_in(dir, &asset_id, ext.as_deref())?;
+        self.remove_index_rows(&asset_id)?;
+        remove_marker(&marker);
+        tracing::info!(removed_files, "purge: finished one that was interrupted");
+        Ok(Some((asset_id, chain)))
     }
 
     /// Every local cache path `asset_id` may occupy: the `index/` tree's fixed layout and every

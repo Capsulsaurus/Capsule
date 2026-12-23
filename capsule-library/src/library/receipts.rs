@@ -32,6 +32,7 @@ pub use capsule_core::crypto::receipts::{
 use uuid::Uuid;
 
 use crate::library::paths::receipts_path;
+use crate::utils::paths::write_durable;
 
 /// Read the persisted custody-receipt log for an asset. An absent file is an empty log (`Ok`).
 pub fn load_receipts(
@@ -83,8 +84,7 @@ pub fn append_receipt(
         fs::create_dir_all(parent).map_err(|e| ReceiptStoreError::Io(e.to_string()))?;
     }
     let bytes = cbor::to_canonical_vec(&log)?;
-    fs::write(&path, bytes).map_err(|e| ReceiptStoreError::Io(e.to_string()))?;
-    Ok(())
+    write_durable(&path, &bytes).map_err(|e| ReceiptStoreError::Io(e.to_string()))
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use crate::db::{DatabaseDriver, MigrationError};
 use crate::library::error::LibraryError;
 use crate::library::library::Library;
 use crate::library::lock;
-use crate::library::scrub::startup_scrub;
+use crate::library::scrub::{scrub_import_staging, startup_scrub};
 use crate::sidecar_io::{read_library_config, read_library_version, write_library_config};
 
 /// Open an existing Capsule library at `root`.
@@ -48,6 +48,8 @@ pub fn open_library(root: &Path) -> Result<Library, LibraryError> {
         let _ = lock::release(root);
         LibraryError::Cbor(e.to_string())
     })?;
+
+    scrub_import_staging(root);
 
     // 5. Startup scrub (release lock on failure).
     startup_scrub(root, &mut config).inspect_err(|_e| {
