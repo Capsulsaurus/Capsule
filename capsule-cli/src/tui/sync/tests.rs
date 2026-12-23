@@ -34,6 +34,7 @@ fn summary(applied: usize, resynced: bool) -> SyncSummary {
         dry_run: false,
         resynced,
         held: Vec::new(),
+        unverified: Vec::new(),
     }
 }
 
@@ -134,5 +135,27 @@ fn what_a_resync_kept_is_surfaced() {
     assert!(
         text.iter()
             .any(|line| line.contains("capsule sync reannounce"))
+    );
+}
+
+/// Assets nothing verified are said, with the command that verifies them.
+#[test]
+fn what_did_not_verify_is_surfaced() {
+    let held = SyncSummary {
+        unverified: vec![crate::syncstore::Unverified::new(
+            b"asset",
+            &crate::syncverify::Hold::no_library(),
+        )],
+        ..summary(0, false)
+    };
+    let text: Vec<String> = summary_lines(&held)
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
+    assert!(
+        text.iter()
+            .any(|line| line.contains("1 synced asset(s)")
+                && line.contains("capsule sync --library")),
+        "{text:?}"
     );
 }

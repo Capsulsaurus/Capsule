@@ -303,7 +303,7 @@ the known ones, so a round trip is byte-stable.
 D4. Floats take the shortest form that round-trips exactly, with the canonical quiet NaN. Signed structures prefer
 integers or strings.
 
-D5 (planned #1484). Conformance is a blocking gate against known-answer vectors shared by every language that encodes
+D5. Conformance is a blocking gate against known-answer vectors shared by every language that encodes
 one, made by an independent encoder.
 
 :::

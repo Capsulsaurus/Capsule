@@ -14,6 +14,10 @@ governs:
   - capsule-server/src/federation/peers.rs
   - capsule-server/src/federation/subscriptions.rs
   - capsule-server/src/discovery/revocation.rs
+  - capsule-core/src/crypto/attestation_keys.rs
+  - capsule-server/src/attestation/rotation.rs
+  - capsule-library/src/library/key_pins.rs
+  - capsule-cli/src/server_keys.rs
   - capsule-server/src/routes/federation.rs
   - capsule-sdk/src/federation.rs
 ---
@@ -33,7 +37,7 @@ A remote server is hostile until proven otherwise. It may be outdated, buggy, co
 Limits that stay or apply today:
 
 - **One key does everything.** The token key signs sessions, capabilities, request signatures and reports. Domain separation keeps the kinds apart, but rotating the key signs every user out, invalidates every capability this server issued and makes every peer refuse it until its operator pins the new key. The operator has no second key to rotate (:rule[design/sessions#T4]).
-- A client accepts a new attestation key of its own server on sight ([#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)).
+- A client trusts the first attestation key it sees of its own server (:rule[K3]). Whoever answers for the server at that moment is believed.
 - A receiving server cannot check who wrote an entry, because a capability does not reach the writer's device directory. The receiving client checks it.
 - A scope hides bytes and not identifiers. A peer with derivatives only still learns that an original exists, its address and its size, because the manifest it must verify names them.
 - A request signature does not cover the query string. Changing it needs a position inside the TLS session, and what a query can ask for is bounded by the capability and by a MAC on the cursor.
@@ -182,19 +186,21 @@ What a pulled album may store is bounded on the receiving side (:rule[design/fed
 
 A server has two published keys. The **operational key** signs traffic between servers and capabilities. The **attestation key**, a hybrid pair, signs custody receipts, and its history is append-only so that old receipts still verify.
 
+The history is public, so a client must not believe a key because the record lists it. The operator rotates with `capsule-server rotate-attestation-key`, which signs the new key in under the old one and prints the history to publish ([](/guides/self-hosting/#rotating-the-attestation-key)). The history holds public keys only, and the old seed can then be destroyed.
+
 :::rules[Capsule policy — Key trust]{complete}
 
 K1. A peer's operational key is pinned by the operator from a value read out of band, and never on first contact. A rotated key takes effect only when the operator pins it, and until then the peer is refused.
 
 K2. Blocking a peer refuses it at every boundary and revokes and publishes every live grant it holds. Unblocking keeps the key and restores no grant.
 
-K3. A client pins the first attestation history it sees, or the one a backup restores. A history that drops a pinned key is refused.
+K3. A client pins the first attestation key it sees, and the ones that follow from it by :rule[K4], or the history a backup restores. A history that drops a pinned key is refused.
 
 :::
 
 :::rules[Protocol — Key succession]{complete}
 
-K4 (planned #1376). Each attestation key after the first carries a hybrid signature by its predecessor over the server's origin, the new key's id and public key and its start time. A client extends its pin one verified link at a time. A key without a valid succession is not pinned, receipts under it are reported unverified, and the user may pin it explicitly. A server that has lost its key cannot rotate in silence.
+K4. Each attestation key after the first carries a hybrid signature by its predecessor over the server's origin, the new key's id and public key and its start time. A client extends its pin one verified link at a time. A key without a valid succession is not pinned, receipts under it are reported unverified, and the user may pin it explicitly. A server that has lost its key cannot rotate in silence.
 
 :::
 
@@ -220,8 +226,8 @@ The schema and its signature are on :rule[design/federation/albums#A1].
 
 Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reason`, `capability/tests.rs::a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa` and `capability/tests.rs::a_received_capability_is_refused_under_any_other_key_issuer_or_recipient`. Signature: `scheme/tests.rs::the_signing_bytes_are_stable`, `scheme/tests.rs::every_component_is_covered_by_the_signature` and, in the SDK, `federation/tests.rs::the_signing_bytes_match_the_servers_vector`. Server: `federation.rs::a_signed_request_is_accepted_once_and_a_replay_costs_the_peer_nothing`, `federation.rs::a_peer_with_no_pinned_key_cannot_present_a_capability`, `federation.rs::a_full_request_nonce_partition_refuses_closed_never_open`, `federation.rs::a_capability_is_refused_on_every_surface_that_is_not_a_federated_read`, `federation.rs::a_capability_whose_member_left_the_roster_is_refused_and_a_re_admission_needs_a_fresh_one`, `federation.rs::blocking_a_peer_cuts_and_publishes_every_grant_it_holds`, `federation.rs::a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_overhang_it` and `federation.rs::a_deployment_that_does_not_federate_answers_404_before_any_work`. Revocation: `discovery/tests.rs::a_list_past_the_staleness_bound_stops_honoring_anything`. `capsule-e2e/tests/case_04_federation_cross_server_pull.rs` runs two servers.
 
-`key_pins/tests.rs::an_appended_key_is_accepted_and_re_pinned` pins today's behaviour, which :rule[K4] replaces. Nothing tests a rotation of the operational key across peers.
+Key succession: `capsule-core/src/crypto/attestation_keys/tests.rs::a_succession_binds_the_server_the_key_and_the_start_time`, `capsule-library/src/library/key_pins/tests.rs::a_key_no_pinned_key_signed_in_is_reported_and_not_pinned`, `capsule-library/src/library/key_pins/tests.rs::first_contact_pins_only_what_follows_from_the_first_key` and `capsule-server/src/boot/tests.rs::a_rotated_server_publishes_the_history_it_was_given`. Nothing tests a rotation of the operational key across peers.
 
 ## Gaps
 
-[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376) and the standalone protocol specification [#1691](https://github.com/Capsulsaurus/Capsule/issues/1691).
+The standalone protocol specification [#1691](https://github.com/Capsulsaurus/Capsule/issues/1691).

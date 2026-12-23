@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "استخدم هذا العنصر قيمة التشفير هذه من قبل، لذا لم يُحفظ الملف. يجب تشفيره من جديد.",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "فقد الرفع تزامنه وتجري إعادة محاذاته.",
     "origin": "machine",
@@ -10619,15 +10624,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "نفدت مساحة التخزين على الخادم. سيُستأنف الرفع بمجرد تحرير مساحة.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "واجه الخادم مشكلة في التخزين. يُرجى المحاولة مرة أخرى.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "نفدت مساحة التخزين على الخادم. سيُستأنف الرفع بمجرد تحرير مساحة.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "واجه الخادم مشكلة في التخزين. يُرجى المحاولة مرة أخرى.",

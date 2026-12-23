@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK};
+use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, HEADER_LEN, PLAINTEXT_CHUNK};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_sdk::fetch::RangeOutcome;
 use capsule_sdk::sync::{BlobManifest, BlobRef};
@@ -201,9 +201,9 @@ fn staged_original(out: &Scratch, asset: &Uuid, hash: &str) -> PathBuf {
     staging.join(fetch_staging_name(asset, hash))
 }
 
-/// One STREAM chunk, opened and sealed: what a resume of these tests holds.
+/// One STREAM chunk, opened, and sealed behind the blob's header: what a resume of these tests holds.
 const HELD_PLAINTEXT: u64 = PLAINTEXT_CHUNK as u64;
-const HELD_CIPHERTEXT: u64 = CIPHERTEXT_CHUNK as u64;
+const HELD_CIPHERTEXT: u64 = (HEADER_LEN + CIPHERTEXT_CHUNK) as u64;
 
 /// A server reached the way [`capsule_sdk::fetch::HttpBlobSource`] reaches it: each `Range` is
 /// read whole and answered `Complete`, and a response whose body drops hands over nothing
@@ -873,6 +873,89 @@ async fn a_corrupt_blob_is_refused_and_its_staging_file_discarded() {
         [0, 0],
         "it is fetched once more, whole, before it is given up"
     );
+}
+
+/// Bytes that are not the ones a custody receipt names are evidence, not a damaged copy: they are
+/// kept, reported under their own code, and never resumed from. A receipt for another blob of the
+/// asset changes nothing.
+#[tokio::test]
+async fn bytes_that_disagree_with_a_receipt_are_kept_and_reported() {
+    use capsule_core::crypto::keys::HybridSigningKey;
+    use capsule_core::crypto::signed_kind::SignedKind;
+    use capsule_library::library::{CustodyReceipt, CustodyReceiptCore, append_receipt};
+
+    for named in [true, false] {
+        let fx = fixture(&format!("receipt-{named}"), 1);
+        let out = Scratch::new(&format!("receipt-{named}-out"));
+        let original = fx.entries[0].blobs.original.clone().expect("an original");
+        let core = CustodyReceiptCore {
+            version: "custody-receipt/v1".into(),
+            owner_id: None,
+            crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+            protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+            server_id: "capsule.example".into(),
+            server_key_id: Hash32([0x11; 32]),
+            receipt_seq: 1,
+            prior_receipt_hash: None,
+            upload_id: "sess-1".into(),
+            asset_id: fx.assets[0].to_string(),
+            blob_role: "original".into(),
+            ciphertext_hash: if named {
+                Hash32::from_hex(&original.ciphertext_hash).expect("an address")
+            } else {
+                Hash32([7; 32])
+            },
+            size: original.size,
+            envelope_hash: None,
+            uploaded_by_user: Uuid::nil().to_string(),
+            uploaded_by_device: None,
+            received_at: "2026-01-01T00:00:00Z".into(),
+            unknown: Default::default(),
+        };
+        let server_sig = HybridSigningKey::from_seed64(&[0x42; 64])
+            .sign(SignedKind::CustodyReceipt, &core.signing_bytes());
+        let capture = fx.workspace.asset(&fx.assets[0]).map(|a| a.capture_utc);
+        append_receipt(
+            fx.workspace.root(),
+            capture,
+            &CustodyReceipt { core, server_sig },
+        )
+        .expect("the receipt is kept");
+
+        let mut blobs = fx.blobs.clone();
+        let served = blobs
+            .get_mut(&original.ciphertext_hash)
+            .expect("the original is served");
+        served[10] ^= 0x01;
+        let served = served.clone();
+        let summary = restore_entries(
+            &fx.workspace,
+            &MockSource::new(blobs),
+            fx.entries.clone(),
+            &options(out.path(), RestoreScope::Library),
+        )
+        .await
+        .expect("the run completes");
+
+        let failure = summary.outcomes[0].error.as_ref().expect("a reason");
+        let staged = staged_original(&out, &fx.assets[0], &original.ciphertext_hash);
+        let kept = staged.with_extension("disagrees");
+        assert!(!staged.exists(), "nothing resumes from bad bytes");
+        if named {
+            assert_eq!(
+                (failure.kind, failure.state),
+                ("address_disagreement", None)
+            );
+            assert_eq!(std::fs::read(kept).expect("the evidence"), served);
+        } else {
+            assert_eq!(
+                (failure.kind, failure.state),
+                ("fetch", Some(Unreadable::Corrupt))
+            );
+            assert!(!kept.exists());
+        }
+        assert!(present_stems(out.path()).expect("reads").is_empty());
+    }
 }
 
 /// An original the server does not hold yet is a failure that names the remedy.

@@ -33,6 +33,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_server::auth::SessionTokens;
 use capsule_server::store::SystemClock;
 
@@ -91,6 +93,8 @@ fn server(args: &[&str]) -> Command {
         "JWT_ED25519_DER",
         "SYNC_CURSOR_MAC_KEY",
         "ATTESTATION_KEY_SEED",
+        "ATTESTATION_KEY_NEXT_SEED",
+        "ATTESTATION_KEY_HISTORY",
         "ACCOUNT_SECRET_KEY",
         "SERVER_HOST",
         "SERVER_PORT",
@@ -1341,4 +1345,48 @@ fn a_second_signal_does_not_wait_for_the_drain() {
         std::thread::sleep(Duration::from_millis(25));
     };
     assert_eq!(status.code(), Some(1), "an unfinished drain is a failure");
+}
+
+/// A rotation from end to end: the printed history is what `serve` accepts under the new seed, and
+/// refuses under the old one.
+#[test]
+fn a_rotated_attestation_key_boots_with_the_history_the_command_printed() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let [old, new] = [[1u8; 64], [2u8; 64]].map(|seed| BASE64.encode(seed));
+    let (code, document, stderr) = run(server(&["rotate-attestation-key"])
+        .env("SERVER_DOMAIN", "capsule.example")
+        .env("ATTESTATION_KEY_SEED", &old)
+        .env("ATTESTATION_KEY_NEXT_SEED", &new));
+    assert_eq!(code, Some(0), "{stderr}");
+    let history = root.path().join("keys.json");
+    std::fs::write(&history, document).expect("the history is written");
+
+    let again = |seed: &str| {
+        run(server(&["rotate-attestation-key"])
+            .env("SERVER_DOMAIN", "capsule.example")
+            .env("ATTESTATION_KEY_HISTORY", &history)
+            .env("ATTESTATION_KEY_SEED", seed)
+            .env("ATTESTATION_KEY_NEXT_SEED", BASE64.encode([3u8; 64])))
+    };
+    let (code, longer, stderr) = again(&new);
+    assert_eq!(code, Some(0), "{stderr}");
+    let longer: serde_json::Value = serde_json::from_str(&longer).expect("one JSON document");
+    assert_eq!(longer["keys"].as_array().map(Vec::len), Some(3));
+
+    let (code, _, stderr) = again(&old);
+    assert_ne!(code, Some(0));
+    assert!(stderr.contains("ATTESTATION_KEY_HISTORY"), "{stderr}");
+}
+
+#[test]
+fn rotating_an_attestation_key_names_every_setting_it_lacks() {
+    let (code, _, stderr) = run(&mut server(&["rotate-attestation-key"]));
+    assert_eq!(code, Some(2));
+    for key in [
+        "SERVER_DOMAIN",
+        "ATTESTATION_KEY_SEED",
+        "ATTESTATION_KEY_NEXT_SEED",
+    ] {
+        assert!(stderr.contains(key), "{key} is not in {stderr}");
+    }
 }

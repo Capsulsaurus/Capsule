@@ -131,9 +131,9 @@ V6. The client recomputes the content hash against the requested address. A mism
 
 V7 (planned #1388). Before extending a partial, a client holding the key verifies the held prefix chunk by chunk against the STREAM tags and truncates at the first failure. A keyless holder relies on :rule[V6].
 
-V8. Bytes that do not hash to their address are discarded and fetched once more from the same server, because damage on the way passes. A second mismatch is reported and its bytes are discarded too. Keeping them where a receipt names the address is :rule[design/cryptography/encryption#R4] (planned #1357). A fetch into a caller's own writer cannot take back what it wrote, so there the caller repeats it.
+V8. Bytes that do not hash to their address are discarded and fetched once more from the same server, because damage on the way passes. A second mismatch is reported and its bytes are discarded too, unless a receipt names the address (:rule[design/cryptography/encryption#R4]). A fetch into a caller's own writer cannot take back what it wrote, so there the caller repeats it.
 
-V9 (planned #1357). A blob that will not open is classified as corrupt, unsupported, key not held, wrong key or sealed bad at source, each with its own action. A fetch never reports one undifferentiated failure.
+V9. A blob that will not open is classified into one of the six states of [](/design/cryptography/encryption/#reading-a-blob), each with its own action. A fetch never reports one undifferentiated failure.
 
 V10 (planned #1429). A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)). Today the blob is dropped and nothing regenerates it.
 
@@ -143,7 +143,7 @@ V12. A restore hashes and decrypts an original in one streaming read, after its 
 
 V12.1 (planned #1756). The apps open a synced original the same way. Today they store its ciphertext and read it again.
 
-V13 (planned #1388, #1693). A representation that is only displayed may stream into the decoder as each chunk verifies against the manifest's signed root of chunk hashes (:rule[design/core/crypto/payloads#L1]). A STREAM tag alone is not enough: it proves that a holder of the key sealed the chunk, not that the signer did. Nothing decoded this way is cached, exported or promoted before :rule[V6] passes. Today nothing is decoded before :rule[V6].
+V13 (planned #1388). A representation that is only displayed may stream into the decoder as each chunk verifies against the manifest's signed root of chunk hashes (:rule[design/core/crypto/payloads#L1]). A STREAM tag alone is not enough: it proves that a holder of the key sealed the chunk, not that the signer did. Nothing decoded this way is cached, exported or promoted before :rule[V6] passes. Today nothing is decoded before :rule[V6].
 
 V14. Discarding the only local copy of a local-origin asset is gated by [](/design/transfer/durability/#verify-before-destroy). Re-fetchable blobs are always safe to drop.
 
@@ -176,4 +176,4 @@ Order, deduplication and cancellation across every transfer are [](/design/trans
 
 ## Gaps
 
-Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), classification [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

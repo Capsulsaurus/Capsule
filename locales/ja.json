@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "この項目ではこの暗号化の値がすでに使われているため、ファイルは受け付けられませんでした。もう一度暗号化する必要があります。",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "アップロードの同期がずれたため、再調整しています。",
     "origin": "machine",
@@ -10619,15 +10624,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "サーバーのストレージ容量が不足しています。空き容量が確保されるとアップロードが再開されます。",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "サーバーでストレージの問題が発生しました。もう一度お試しください。",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "サーバーのストレージ容量が不足しています。空き容量が確保されるとアップロードが再開されます。",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "サーバーでストレージの問題が発生しました。もう一度お試しください。",

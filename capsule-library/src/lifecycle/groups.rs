@@ -3,7 +3,7 @@
 
 use capsule_core::cbor;
 use capsule_core::crypto::encryption::{open_document, seal_document};
-use capsule_core::crypto::keys::{Amk, DocKind};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DocKind};
 use capsule_core::federation::{
     AggregateAsset, AlbumGroupAssertion, AlbumGroupInvite, Constituent, MemberHint, mint_group_id,
 };
@@ -212,6 +212,7 @@ impl Workspace {
             cbor::to_canonical_vec(&emitted).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         Ok(seal_document(
             &amk,
+            AmkVersion(album.current_epoch),
             DocKind::GroupAssertion,
             album_id,
             &plaintext,

@@ -103,6 +103,30 @@ fn passphrase_unwrap_is_client_side() {
     );
 }
 
+/// The server holds the wrapped scope and so chooses the cost it declares. One no issuer uses is
+/// reported as itself: the passphrase was not tried, so it was not wrong.
+#[test]
+fn a_scope_of_a_refused_cost_is_not_reported_as_a_wrong_passphrase() {
+    let fragment = [0xA1; LINK_SECRET_LEN];
+    let opaque_id = [0x5E; OPAQUE_ID_LEN];
+    let mut wrapped = encapsulate_scope(
+        &sample_material(),
+        &fragment,
+        &opaque_id,
+        Some("right"),
+        fast(),
+    )
+    .unwrap();
+    let WrappedScope::Passphrase { wrapped: inner } = &mut wrapped else {
+        panic!("a passphrase-protected link must yield the wrapped form");
+    };
+    inner.mem_kib = u32::MAX;
+    assert_eq!(
+        open_scope(&wrapped, &opaque_id, &fragment, Some("right")),
+        Err(SharingError::PassphraseCost),
+    );
+}
+
 /// The unprotected path: the scope material round-trips under the fragment secret
 /// alone, and the encapsulation is bound to its opaque id.
 #[test]
@@ -342,8 +366,10 @@ fn a_record_that_breaks_a_rule_is_malformed() {
     let seal = |record: &ShareMetadata| {
         seal_blob(
             &metadata_key(&fragment, &opaque_id),
+            NO_EPOCH,
             &cbor::to_canonical_vec(record).unwrap(),
         )
+        .unwrap()
     };
     let good = ShareMetadata {
         version: SHARE_METADATA_VERSION.to_owned(),
@@ -374,7 +400,7 @@ fn a_record_that_breaks_a_rule_is_malformed() {
             Err(SharingError::Malformed(_))
         ));
     }
-    let not_a_record = seal_blob(&metadata_key(&fragment, &opaque_id), b"\x01");
+    let not_a_record = seal_blob(&metadata_key(&fragment, &opaque_id), NO_EPOCH, b"\x01").unwrap();
     assert!(matches!(
         open_share_metadata(&not_a_record, &opaque_id, &fragment),
         Err(SharingError::Malformed(_))
@@ -454,8 +480,10 @@ fn a_share_record_over_its_bound_is_neither_published_nor_opened() {
 
     let sealed = seal_blob(
         &metadata_key(&fragment, &opaque_id),
+        NO_EPOCH,
         &vec![0; MAX_SHARE_RECORD_LEN],
-    );
+    )
+    .unwrap();
     assert_eq!(
         open_share_metadata(&sealed, &opaque_id, &fragment),
         Err(SharingError::TooLarge(sealed.len()))

@@ -23,12 +23,11 @@ A server tells a client that an album has a new photo. The client must decide wh
 
 ## Threat
 
-The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Five limits of what is built:
+The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Four limits of what is built:
 
 - **A removed writer can still create under a closed epoch.** It keeps that epoch's write key, and nothing yet fixes what the epoch admitted ([](#closing-an-epoch)).
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 - **"The album attests" means the owner's signed ledger.** In production no MLS group stands behind it ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
-- **`capsule sync` lists what the server sent without verifying signatures** (:rule[W1]).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
 
 ## Design
@@ -56,7 +55,7 @@ Any step before the last can reject. The ciphertext is passed as a hash, so a fi
 
 :::rules[The chokepoint]{complete}
 
-W1 (planned #1628). `verify_asset` is the only path by which a client acknowledges an asset: on import, sync, federation, peering and restore. The library does this. The CLI's synced listing shows feed entries after the chain-link and anti-rewind checks alone. `verify_derivative` is the same for a derivative, and shares its epoch and write-signature check.
+W1. `verify_asset` is the only path by which a client acknowledges an asset: on import, sync, federation, peering and restore, and before a listing shows it. It needs the album's authority, so an entry a client receives with no library open is kept, reported and not shown. `verify_derivative` is the same for a derivative, and shares its epoch and write-signature check.
 
 W2. Both signatures must verify, and both halves of each. A server assertion never substitutes for either.
 
@@ -156,6 +155,7 @@ The negative cases are the point of this page, and each rejection has a test.
 - `capsule-core/src/crypto/verify_asset/tests.rs`: `reject_reader_signed_no_write_capability`, `reject_removed_writer_wrong_epoch_key`, `reject_wrong_epoch_above_ceiling`, `reject_forged_chain_stale_prior`, `reject_replayed_create_when_asset_exists`, `reject_unknown_suite_downgrade`, `reject_unknown_device`, `reject_bad_device_sig`, `reject_wrong_album`, `reject_untrusted_authority`, `pending_when_amk_within_range_but_not_local`, `only_the_current_manifest_schema_is_judged`, `wrapped_mode_tampering_a_signed_field_terminally_rejects`.
 - `capsule-core/src/crypto/verify_derivative/tests.rs`: one test per step, `rejects_a_derivative_transplanted_from_another_asset` among them.
 - Both authorities agree over one history: `authority/openmls_authority/tests.rs::parity_with_reference_authority_over_equivalent_history`.
+- A synced entry before it is listed: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies` and `an_entry_that_does_not_verify_replaces_nothing`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
 
 `verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids (:rule[design/cryptography/devices#J2]) and changes with it. Closed epochs are not tested, because they are unbuilt.

@@ -18,6 +18,7 @@ fn published(signer: &LocalAttestationKey) -> PublishedKey {
         public: signer.verifying_key(),
         active_from: Timestamp::UNIX_EPOCH,
         active_to: None,
+        succession: None,
     }
 }
 

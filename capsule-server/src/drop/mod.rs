@@ -42,11 +42,13 @@
 //! `drop_pubkey` and take the guests' deposits, or reset the running totals past a spent cap
 //! (#553). The refusal is one answer whoever holds the id.
 //!
-//! # Rate limiting is absent, and named
+//! # Requests are rate limited, and the caps are not a substitute
 //!
-//! Invariant 31 wants the same two limiters the share-link serve path wants, and they need the
-//! same counter port, which is not wired to this route. The `429` is **not declared**. The caps
-//! are not a substitute — they bound total damage, not request rate — and saying so is the point.
+//! Opening a drop session charges two budgets before the link is looked up
+//! ([`budgets::DROP_SOURCE`](crate::counter::budgets::DROP_SOURCE), then
+//! [`budgets::DROP_LINK`](crate::counter::budgets::DROP_LINK)), and a spent one answers `429`
+//! (invariant 31). The caps bound the total damage a link can do and not the rate of requests, so
+//! a link has both.
 //!
 //! # Adapters
 //!
@@ -70,8 +72,8 @@ use crate::store::{StoreFuture, UploadId, UserId};
 /// The opaque id as it travels in a URL: lowercase hex over 128 bits.
 ///
 /// The same shape and the same reason as a share link's — a structured id would cut real
-/// entropy to about 62 bits, and enumeration resistance here cannot lean on a rate limiter that
-/// does not exist.
+/// entropy to about 62 bits, and a rate limiter keyed on the source address does not stop a caller
+/// with many addresses from enumerating what is left.
 pub const OPAQUE_ID_HEX_LEN: usize = 32;
 
 /// Per-link caps, as the server holds them.

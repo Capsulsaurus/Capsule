@@ -3,7 +3,7 @@ use uuid::Uuid;
 use super::*;
 use crate::crypto::authority::ReferenceAuthority;
 use crate::crypto::encryption::{
-    decrypt_asset_vec, encrypt_asset_vec_with_prefix, seal_file_key, unseal_file_key,
+    StreamId, decrypt_asset_vec, encrypt_asset_vec_with_prefix, seal_file_key, unseal_file_key,
 };
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
@@ -79,11 +79,17 @@ impl Fixture {
             plaintext_size: 12,
             chunk_size: 65_520,
             nonce_prefix: [1, 2, 3, 4, 5, 6, 7],
+            key_commitment: Hash32([0; 32]),
+            chunk_root: Hash32([0; 32]),
             key_mode: KeyMode::Derived,
             wrapped_file_key: None,
             // Present exactly on the metadata-bearing actions, so `structural_ok` (checked
             // before any signature) holds for every otherwise-valid fixture.
             metadata_blob_hash: action.binds_metadata_blob().then_some(Hash32([0x4D; 32])),
+            metadata_key_commitment: action
+                .binds_metadata_blob()
+                .then_some(Hash32([0x4D; 32]))
+                .map(|_| Hash32([0; 32])),
             created_by_user: Uuid::from_u128(USER),
             created_by_device: Uuid::from_u128(DEVICE),
             client_version: "capsule-cli/0.1.0".into(),
@@ -566,7 +572,11 @@ fn wrapped_mode_member_unwraps_and_decrypts() {
     // A guest chose a random file key K and STREAM-encrypted the asset under it.
     let k = [0x77u8; 32];
     let plaintext = b"adopted web-upload drop bytes";
-    let (enc, ct) = encrypt_asset_vec_with_prefix(&k, [1, 2, 3, 4, 5, 6, 7], plaintext);
+    let (enc, ct) = encrypt_asset_vec_with_prefix(
+        &k,
+        StreamId::without_epoch([1, 2, 3, 4, 5, 6, 7]),
+        plaintext,
+    );
 
     let mut c = f.core(Action::Create, None);
     c.key_mode = KeyMode::Wrapped;
@@ -585,7 +595,7 @@ fn wrapped_mode_member_unwraps_and_decrypts() {
         unseal_file_key(&amk, &file_id, &m.core.wrapped_file_key.as_ref().unwrap().0).unwrap();
     assert_eq!(recovered, k);
     assert_eq!(
-        decrypt_asset_vec(&recovered, &enc.nonce_prefix, &ct).unwrap(),
+        decrypt_asset_vec(&recovered, &enc.id(), &ct).unwrap(),
         plaintext
     );
 }
@@ -673,9 +683,16 @@ use crate::crypto::encryption::seal_metadata_blob;
 fn sealed_create(f: &Fixture, sidecar: &[u8]) -> (AssetManifest, Vec<u8>, [u8; 32]) {
     let amk = Amk::from_bytes([0x5A; 32]);
     let file_id = Uuid::from_u128(0xF11E);
-    let (blob, blob_key) = seal_metadata_blob(&amk, &file_id, sidecar, None).unwrap();
+    let (blob, blob_key) = seal_metadata_blob(
+        &amk,
+        &file_id,
+        sidecar,
+        &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
+    )
+    .unwrap();
     let mut c = f.core(Action::Create, None);
     c.metadata_blob_hash = Some(blob_ciphertext_hash(&blob));
+    c.metadata_key_commitment = crate::crypto::encryption::blob_commitment(&blob);
     let m = c.sign(&f.device, &f.write1).unwrap();
     (m, blob, blob_key)
 }
@@ -724,7 +741,23 @@ fn metadata_binding_one_byte_blob_mutation_quarantines() {
     );
 }
 
-/// The blob hashes correctly but the wrong key can't decrypt it → `Undecryptable`
+/// The bytes are the ones the manifest names, but the manifest describes another key: the header
+/// decides before anything is decrypted.
+#[test]
+fn metadata_binding_header_the_manifest_does_not_describe_quarantines() {
+    let f = Fixture::new();
+    let sidecar = b"canonical CBOR sidecar bytes for the asset";
+    let (m, blob, blob_key) = sealed_create(&f, sidecar);
+    let mut other = m.core;
+    other.metadata_key_commitment = Some(Hash32([0; 32]));
+    let m = other.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        verify_metadata_binding(&m, &blob, &blob_key, sidecar),
+        MetadataBinding::Quarantine(BindingReject::Unreadable(Unreadable::BadStructure)),
+    );
+}
+
+/// The blob hashes correctly but the wrong key can't decrypt it → the wrong key
 /// (distinct from a hash mismatch — the content address held, the AEAD did not).
 #[test]
 fn metadata_binding_undecryptable_under_wrong_key() {
@@ -733,7 +766,7 @@ fn metadata_binding_undecryptable_under_wrong_key() {
     let (m, blob, _blob_key) = sealed_create(&f, sidecar);
     assert_eq!(
         verify_metadata_binding(&m, &blob, &[0u8; 32], sidecar),
-        MetadataBinding::Quarantine(BindingReject::Undecryptable),
+        MetadataBinding::Quarantine(BindingReject::Unreadable(Unreadable::WrongKey)),
     );
 }
 

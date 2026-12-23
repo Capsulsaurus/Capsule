@@ -52,12 +52,14 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use crate::cbor;
-use crate::crypto::encryption::{MIN_BLOB_LEN, open_blob, seal_blob};
+use crate::crypto::encryption::{
+    MIN_BLOB_LEN, NO_EPOCH, StreamId, open_blob, open_key_envelope, seal_blob, seal_key_envelope,
+};
 use crate::crypto::keys::Amk;
 use crate::crypto::label::Label;
 use crate::crypto::primitives::Argon2Params;
-use crate::crypto::pwkdf::{self, WrappedSecret};
-use crate::crypto::{kdf, rng};
+use crate::crypto::pwkdf::{self, WrapPurpose, WrappedSecret};
+use crate::crypto::{CryptoError, kdf, rng};
 
 /// Length of the random link secret carried in the URL fragment. 32 bytes = 256 bits,
 /// comfortably above the design's ≥128-bit floor for the link secret.
@@ -225,7 +227,7 @@ impl ScopeMaterial {
 pub enum WrappedScope {
     /// Encapsulated around the link secret only — opened with the fragment secret alone.
     LinkOnly {
-        /// `seal_blob(HKDF(link_secret, opaque_id), CBOR(scope_material))`.
+        /// `seal_key_envelope(HKDF(link_secret, opaque_id), CBOR(scope_material))`.
         blob: Vec<u8>,
     },
     /// The link-secret encapsulation, **additionally** wrapped under an Argon2id
@@ -342,6 +344,10 @@ pub enum SharingError {
     /// The supplied passphrase was wrong (or the wrapped secret was tampered with).
     #[error("wrong passphrase or corrupt wrapped secret")]
     WrongPassphrase,
+    /// The wrapped secret declares a derivation cost outside the accepted bounds, so the
+    /// passphrase was not tried.
+    #[error("the share link's passphrase cost is out of bounds")]
+    PassphraseCost,
     /// Key material could not be prepared or opened for the link secret.
     #[error("share crypto failure: {0}")]
     Crypto(&'static str),
@@ -401,11 +407,11 @@ pub fn encapsulate_scope(
 ) -> Result<WrappedScope, SharingError> {
     let plaintext = cbor::to_canonical_vec(material)
         .map_err(|_| SharingError::Crypto("scope serialization failed"))?;
-    let blob = seal_blob(&link_wrap_key(fragment_secret, opaque_id), &plaintext);
+    let blob = seal_key_envelope(&link_wrap_key(fragment_secret, opaque_id), &plaintext);
     match passphrase {
         None => Ok(WrappedScope::LinkOnly { blob }),
         Some(pw) => {
-            let wrapped = pwkdf::wrap_with(&blob, pw.as_bytes(), argon2)
+            let wrapped = pwkdf::wrap_with(WrapPurpose::ShareScope, &blob, pw.as_bytes(), argon2)
                 .map_err(|_| SharingError::Crypto("passphrase wrap failed"))?;
             Ok(WrappedScope::Passphrase { wrapped })
         }
@@ -430,10 +436,15 @@ pub fn open_scope(
         WrappedScope::LinkOnly { blob } => Zeroizing::new(blob.clone()),
         WrappedScope::Passphrase { wrapped } => {
             let pw = passphrase.ok_or(SharingError::PassphraseRequired)?;
-            pwkdf::unwrap(wrapped, pw.as_bytes()).map_err(|_| SharingError::WrongPassphrase)?
+            pwkdf::unwrap(WrapPurpose::ShareScope, wrapped, pw.as_bytes()).map_err(|error| {
+                match error {
+                    CryptoError::PasswordCost { .. } => SharingError::PassphraseCost,
+                    _ => SharingError::WrongPassphrase,
+                }
+            })?
         }
     };
-    let plaintext = open_blob(&link_wrap_key(fragment_secret, opaque_id), &blob)
+    let plaintext = open_key_envelope(&link_wrap_key(fragment_secret, opaque_id), &blob)
         .map(Zeroizing::new)
         .map_err(|_| SharingError::Crypto("scope decapsulation failed"))?;
     cbor::from_slice(&plaintext).map_err(|_| SharingError::Crypto("scope deserialization failed"))
@@ -470,8 +481,8 @@ pub struct SharedAsset {
     pub content_type: String,
     /// The plaintext byte length.
     pub size: u64,
-    /// The AMK epoch the asset was written under; `0` for an asset-scoped grant, whose key the
-    /// scope material carries directly.
+    /// The epoch the asset's file names: the AMK epoch its key is derived from. `0` for an
+    /// asset-scoped grant of a file whose key no album key gives.
     pub amk_version: u32,
     /// The STREAM nonce prefix the ciphertext was written with.
     pub nonce_prefix: [u8; crate::crypto::encryption::NONCE_PREFIX_LEN],
@@ -493,6 +504,22 @@ pub struct SharedAsset {
     /// [Privacy on Export]: https://docs/design/metadata/#privacy-on-export
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub sidecar: Option<Vec<u8>>,
+}
+
+impl SharedAsset {
+    /// Which sealing the served file is: a wrapped key comes from no album key, so its file names
+    /// no epoch.
+    #[must_use]
+    pub fn stream_id(&self) -> StreamId {
+        StreamId {
+            key_epoch: if self.key_mode.is_derived() {
+                self.amk_version
+            } else {
+                NO_EPOCH
+            },
+            nonce_prefix: self.nonce_prefix,
+        }
+    }
 }
 
 #[cfg(feature = "native")]
@@ -640,7 +667,12 @@ pub fn publish_share(
     let plaintext = cbor::to_canonical_vec(&record)
         .map_err(|_| SharingError::Crypto("share metadata serialization failed"))?;
     check_record_len(plaintext.len() + MIN_BLOB_LEN)?;
-    let metadata_blob = seal_blob(&metadata_key(fragment_secret, opaque_id), &plaintext);
+    let metadata_blob = seal_blob(
+        &metadata_key(fragment_secret, opaque_id),
+        NO_EPOCH,
+        &plaintext,
+    )
+    .map_err(|_| SharingError::Crypto("the sealed share record does not open"))?;
     let metadata_hash = crate::crypto::hash::hash_bytes(&metadata_blob);
 
     let mut serves = vec![metadata_hash];

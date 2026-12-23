@@ -110,6 +110,8 @@ uuid = { workspace = true }
 # listener. Already in the graph under reqwest; named here so the listener does not hand-roll
 # percent-decoding.
 url = "2.5.8"
+# The master key an opened escrow yields is wiped when it is dropped.
+zeroize = { workspace = true }
 # `capsule camera discover`, and `capsule camera import` without `--address`: browses DNS-SD
 # `_ptp._tcp` for a bounded window, behind a seam its tests script. Pure Rust, no async runtime,
 # builds for every client target; MIT OR Apache-2.0. Not `zeroconf` (binds Avahi/Bonjour) or
@@ -119,10 +121,15 @@ url = "2.5.8"
 mdns-sd = { version = "0.21.7", default-features = false }
 
 [dev-dependencies]
+# `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
+# shipping build refuses one, and a dev-dependency keeps the feature out of it.
+capsule-core = { path = "../capsule-core", features = ["test-support"] }
 # `tests/oidc_dex.rs` plays the person at the browser against dex: it follows the
 # authorization URL, submits dex's password form, and follows the redirect to the CLI's loopback
 # listener. The workspace pin, already in the graph through capsule-sdk.
 reqwest = { workspace = true }
+# A scratch library directory that a test removes on drop, as in the other crates' tests.
+tempfile = "3"
 # `test-util` gives the OIDC loopback listener's tests a paused clock, so its ten-second read
 # timeout is exercised without the test waiting ten seconds.
 tokio = { workspace = true, features = ["test-util"] }

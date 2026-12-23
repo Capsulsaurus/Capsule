@@ -30,7 +30,7 @@ use std::io::{self, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use capsule_core::content_type::extension_for;
-use capsule_core::crypto::encryption::held_plaintext;
+use capsule_core::crypto::encryption::{Unreadable, held_plaintext};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 /// The staging directory under the output directory: originals not yet complete.
@@ -112,8 +112,11 @@ pub enum AssetRestoreStatus {
 pub struct AssetRestoreFailure {
     /// A stable name for where the asset stopped: `no_original`, `awaiting_original`,
     /// `malformed_feed`, `fetch`, `keys_unavailable`, `quarantined`, `undecryptable`,
-    /// `digest_mismatch`, `workspace`, `write` or `local_storage`.
+    /// `address_disagreement`, `digest_mismatch`, `workspace`, `write` or `local_storage`.
     pub kind: &'static str,
+    /// What the blob that did not open is, when that is what stopped the asset: `corrupt`,
+    /// `unsupported`, `bad_structure`, `key_not_held`, `wrong_key` or `sealed_bad`.
+    pub state: Option<Unreadable>,
     /// The server's stable `error.*` code, when it supplied one.
     pub code: Option<String>,
     /// The English detail.
@@ -124,6 +127,7 @@ impl AssetRestoreFailure {
     fn new(kind: &'static str, message: impl Into<String>) -> Self {
         Self {
             kind,
+            state: None,
             code: None,
             message: message.into(),
         }
@@ -132,9 +136,27 @@ impl AssetRestoreFailure {
     fn fetch(what: &str, error: &FetchError) -> Self {
         Self {
             kind: "fetch",
+            state: matches!(error, FetchError::IntegrityFailed { .. })
+                .then_some(Unreadable::Corrupt),
             code: error.error_code().map(str::to_owned),
             message: format!("fetching the {what} failed: {error}"),
         }
+    }
+
+    fn unreadable(mut self, state: Option<Unreadable>) -> Self {
+        self.state = state;
+        self
+    }
+
+    /// The server signed a receipt for an address and serves other bytes under it.
+    fn address_disagreement(expected: &Hash32) -> Self {
+        Self::new(
+            "address_disagreement",
+            format!(
+                "the bytes served for {} are not the ones its custody receipt names",
+                expected.to_hex()
+            ),
+        )
     }
 }
 
@@ -519,8 +541,15 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
         loop {
             // Boxed: the attempt holds the whole fetch, which every caller up to the CLI's
             // dispatch would otherwise carry inline.
-            match Box::pin(self.open_original(remote, hash, original.size, &staged, outcome))
-                .await?
+            match Box::pin(self.open_original(
+                head.asset,
+                remote,
+                hash,
+                original.size,
+                &staged,
+                outcome,
+            ))
+            .await?
             {
                 Attempt::Opened { facts, file } => {
                     let ext = facts
@@ -561,6 +590,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
     /// earlier run left there.
     async fn open_original(
         &self,
+        asset: Uuid,
         remote: RemoteHead<'_>,
         hash: &str,
         size: u64,
@@ -603,6 +633,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             );
         }
         outcome.resumed_bytes = prefix.len();
+        let resumed = !prefix.is_empty();
         let mut sink = Counted {
             inner: &mut opening,
             bytes: 0,
@@ -616,9 +647,14 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             Ok(_signals) => {}
             // Bytes that do not hash to their address are no prefix to resume from.
             Err(error @ FetchError::IntegrityFailed { .. }) => {
-                return Ok(Attempt::StartOver(AssetRestoreFailure::fetch(
-                    "original", &error,
-                )));
+                let failure = AssetRestoreFailure::fetch("original", &error);
+                let address = remote.original_ciphertext_hash;
+                if !resumed && self.workspace.holds_receipt_for(&asset, &address) {
+                    discard_staged(staged);
+                    let failure = AssetRestoreFailure::address_disagreement(&address);
+                    return self.keep_disagreeing(hash, size, staged, failure).await;
+                }
+                return Ok(Attempt::StartOver(failure));
             }
             Err(FetchError::Sink(error)) if is_failed_flush(&error) => {
                 return Ok(Attempt::StartOver(storage_fault(&error)));
@@ -644,6 +680,42 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             Err(error) => {
                 discard_staged(staged);
                 Err(lifecycle_failure(&error))
+            }
+        }
+    }
+
+    /// Keep the bytes a server serves under an address its own receipt names, when they do not hash
+    /// to it: they are evidence. What arrived was decrypted as it came, so they are asked for once
+    /// more, as they are, into a file nothing resumes from. Should the right bytes come this time,
+    /// the original is started over.
+    async fn keep_disagreeing(
+        &self,
+        hash: &str,
+        size: u64,
+        staged: &Path,
+        failure: AssetRestoreFailure,
+    ) -> Result<Attempt, AssetRestoreFailure> {
+        let kept = staged.with_extension("disagrees");
+        let mut file = File::create(&kept).map_err(|error| write_failure(&error))?;
+        let fetched = self
+            .fetcher
+            .fetch_into(self.source, hash, size, &mut file)
+            .await;
+        match fetched {
+            Ok(_signals) => {
+                discard_staged(&kept);
+                Ok(Attempt::StartOver(failure))
+            }
+            Err(FetchError::IntegrityFailed { .. }) => {
+                if let Err(error) = file.sync_all() {
+                    tracing::warn!(kept = %kept.display(), %error, "restore: the disagreeing bytes could not be flushed");
+                }
+                tracing::error!(hash, kept = %kept.display(), "restore: the server serves other bytes than its receipt names; they are kept");
+                Err(failure)
+            }
+            Err(error) => {
+                tracing::warn!(hash, %error, "restore: the disagreeing bytes could not be fetched whole");
+                Err(failure)
             }
         }
     }
@@ -685,9 +757,8 @@ fn take_up(
 ) -> io::Result<HeldPrefix> {
     let file = OpenOptions::new().read(true).write(true).open(staged)?;
     file.set_len(held)?;
-    let mut prefix = HeldPrefix::default();
-    opening.take_held(&file, held, |sealed| prefix.absorb(sealed))?;
-    Ok(prefix)
+    let (len, hasher) = opening.take_held(&file, held)?;
+    Ok(HeldPrefix::hashed(len, hasher))
 }
 
 /// Plaintext written between two flushes of a staging file: the most a crash costs a resume.
@@ -790,10 +861,14 @@ fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {
 fn not_opened<W>(verdict: RemoteOriginal<W>) -> AssetRestoreFailure {
     match verdict {
         RemoteOriginal::Refused(verdict) => refusal(&verdict),
-        RemoteOriginal::Undecryptable { .. } => AssetRestoreFailure::new(
+        RemoteOriginal::Undecryptable { state, .. } => AssetRestoreFailure::new(
             "undecryptable",
-            "the original did not open under this library's album keys",
-        ),
+            format!("the original did not open: {state}"),
+        )
+        .unreadable(Some(state)),
+        RemoteOriginal::AddressDisagreement { expected, .. } => {
+            AssetRestoreFailure::address_disagreement(&expected)
+        }
         RemoteOriginal::DigestMismatch { .. } => AssetRestoreFailure::new(
             "digest_mismatch",
             "the decrypted original does not match the digest its signed metadata records",
@@ -832,7 +907,11 @@ fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
         SyncApplyOutcome::Quarantined(reason) => AssetRestoreFailure::new(
             "quarantined",
             format!("the asset did not verify: {reason:?}"),
-        ),
+        )
+        .unreadable(match reason {
+            QuarantineReason::Binding(binding) => binding.unreadable(),
+            _ => None,
+        }),
         SyncApplyOutcome::Applied(_) => {
             AssetRestoreFailure::new("quarantined", "the asset applied but was not opened")
         }

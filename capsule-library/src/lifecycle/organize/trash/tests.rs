@@ -542,10 +542,7 @@ fn an_older_backup_or_peer_copy_never_resurrects_a_purged_asset() {
     ws.soft_delete(&ids[0], 30).unwrap();
     ws.purge(&ids[0]).unwrap();
 
-    let added = ws
-        .import_backup(&archive, b"pw", &ws.exporter_verifying_key())
-        .unwrap()
-        .added;
+    let added = ws.import_backup(&archive, b"pw").unwrap().added;
     assert_eq!(added, 0);
     assert!(ws.asset(&ids[0]).is_none());
 

@@ -238,7 +238,8 @@ fn the_active_key_is_always_published() {
 
 #[tokio::test]
 async fn a_retired_key_still_resolves_a_receipt_it_signed() {
-    let retired = attestation_key();
+    let retired_key = HybridSigningKey::generate();
+    let retired = LocalAttestationKey::new("capsule.test", retired_key.clone());
     let log = InMemoryReceipts::new();
     let old_receipt = log
         .issue(draft("u1", "a1", b"signed before the rotation"), &retired)
@@ -247,17 +248,27 @@ async fn a_retired_key_still_resolves_a_receipt_it_signed() {
 
     // Rotate: a new active key, with the old one kept in the published history.
     let active = std::sync::Arc::new(attestation_key());
+    let rotated_at = Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(24);
+    let history = rotation::KeyHistory::checked(
+        "capsule.test",
+        vec![PublishedKey::first(&retired, Timestamp::UNIX_EPOCH)],
+        None,
+    )
+    .and_then(|history| {
+        history.succeeded_by(
+            "capsule.test",
+            &retired_key,
+            &active.verifying_key(),
+            rotated_at,
+        )
+    })
+    .expect("the retired key signs the active one in");
     let context = AttestationContext::new(
         std::sync::Arc::new(InMemoryReceipts::new()),
         active.clone(),
-        Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(24),
+        rotated_at,
     )
-    .with_retired(vec![PublishedKey {
-        key_id: retired.key_id(),
-        public: retired.verifying_key(),
-        active_from: Timestamp::UNIX_EPOCH,
-        active_to: Some(Timestamp::UNIX_EPOCH + jiff::SignedDuration::from_hours(24)),
-    }]);
+    .with_history(history);
 
     let resolved = context
         .resolve(&old_receipt.core.server_key_id)

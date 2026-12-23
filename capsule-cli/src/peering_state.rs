@@ -372,7 +372,7 @@ pub async fn record_purged(db: &LocalDb, assets: &[Uuid], at: Timestamp) -> Resu
 }
 
 /// Every asset this device holds a tombstone for: the purges it recorded, less any asset the sync
-/// store holds live. An asset in trash is not in the set: it is still restorable, and its delete
+/// store holds live and verified. An asset in trash is not in the set: it is still restorable, and its delete
 /// manifest is the local chain head, so ingest already quarantines a peer's older copy as stale.
 /// A live sync row for a purged asset is not a sequence the protocol allows (a `trash-restore`
 /// recovers only an asset still in trash, and a purge is what ends that), but it can reach the
@@ -392,8 +392,9 @@ pub async fn load_tombstones(db: &LocalDb) -> Result<BTreeSet<Uuid>, PeeringStat
             let recorded = stmt
                 .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut stmt =
-                conn.prepare("SELECT asset_id FROM synced_assets WHERE tombstoned = 0")?;
+            let mut stmt = conn.prepare(
+                "SELECT asset_id FROM synced_assets WHERE tombstoned = 0 AND verified = 1",
+            )?;
             let live = stmt
                 .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;

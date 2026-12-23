@@ -102,7 +102,7 @@ pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
-    RemoteOriginal, SyncApplyOutcome, hash_ciphertext_from,
+    RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,
 };
 pub use self::unanchored::{UnanchoredShape, UnanchoredSidecar, unanchored_sidecars};
 pub use self::upload::{

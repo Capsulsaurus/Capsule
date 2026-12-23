@@ -82,3 +82,33 @@ fn every_document_kind_derives_its_own_key() {
     let distinct: std::collections::BTreeSet<[u8; 32]> = keys.into_iter().collect();
     assert_eq!(distinct.len(), keys.len());
 }
+
+/// Each album-key derivation puts its id and its fresh value in the salt in the order the design
+/// gives, against an implementation that shares no code with this one.
+#[test]
+fn every_scoped_key_matches_the_independent_vectors() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../tests/vectors/vectors.json")).unwrap();
+    let cases = vectors["amk_scoped_hkdf_sha512"].as_array().unwrap();
+    assert_eq!(cases.len(), 6);
+    for case in cases {
+        let bytes = |name: &str| hex::decode(case[name].as_str().unwrap()).unwrap();
+        let amk = Amk::from_bytes(bytes("ikm").try_into().unwrap());
+        let id = Uuid::from_slice(&bytes("id")).unwrap();
+        let fold = bytes("fold");
+        let nonce = || -> [u8; 12] { fold[..].try_into().unwrap() };
+        let key = match case["label"].as_str().unwrap() {
+            "asset-file/v1" => {
+                let prefix: [u8; 7] = fold[..].try_into().unwrap();
+                amk.derive_file_key(&id, &prefix)
+            }
+            "metadata-blob/v1" => amk.derive_blob_key(&id, &nonce()),
+            "asset-keywrap/v1" => amk.derive_wrap_key(&id, &nonce()),
+            "album-doc/v1" => amk.derive_doc_key(DocKind::Album, &id, &nonce()),
+            "stack-doc/v1" => amk.derive_doc_key(DocKind::Stack, &id, &nonce()),
+            "group-assertion/v1" => amk.derive_doc_key(DocKind::GroupAssertion, &id, &nonce()),
+            other => panic!("no derivation for {other}"),
+        };
+        assert_eq!(hex::encode(key), case["okm"].as_str().unwrap());
+    }
+}

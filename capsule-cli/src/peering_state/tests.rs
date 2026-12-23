@@ -2,6 +2,7 @@
 //! is refused rather than read as empty, a lost floor is detected, a delete stays restorable, and
 //! a purge's tombstone outlives the process.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use capsule_sdk::sync::{BlobManifest, ChangeKind, FeedEntry, SyncCursor, SyncPage};
@@ -400,6 +401,7 @@ async fn a_deleted_then_restored_asset_is_never_a_tombstone() {
             entry(ChangeKind::Created, text_id.as_bytes(), 2),
         ]),
         &std::collections::HashSet::new(),
+        &HashMap::new(),
     )
     .await
     .expect("lands");
@@ -410,6 +412,7 @@ async fn a_deleted_then_restored_asset_is_never_a_tombstone() {
             entry(ChangeKind::Deleted, text_id.as_bytes(), 4),
         ]),
         &std::collections::HashSet::new(),
+        &HashMap::new(),
     )
     .await
     .expect("lands the deletes");
@@ -425,6 +428,7 @@ async fn a_deleted_then_restored_asset_is_never_a_tombstone() {
             entry(ChangeKind::Updated, text_id.as_bytes(), 6),
         ]),
         &std::collections::HashSet::new(),
+        &HashMap::new(),
     )
     .await
     .expect("lands the restores");
@@ -456,6 +460,7 @@ async fn a_purged_asset_stays_tombstoned_after_a_restart() {
                 entry(ChangeKind::Created, b"not-a-uuid", 3),
             ]),
             &std::collections::HashSet::new(),
+            &HashMap::new(),
         )
         .await
         .expect("lands");
@@ -467,6 +472,7 @@ async fn a_purged_asset_stays_tombstoned_after_a_restart() {
                 entry(ChangeKind::Deleted, b"not-a-uuid", 6),
             ]),
             &std::collections::HashSet::new(),
+            &HashMap::new(),
         )
         .await
         .expect("lands the deletes");
@@ -502,6 +508,7 @@ async fn a_purged_asset_the_sync_store_holds_live_is_not_returned() {
         &db,
         &page(vec![entry(ChangeKind::Updated, asset.as_bytes(), 1)]),
         &std::collections::HashSet::new(),
+        &HashMap::new(),
     )
     .await
     .expect("lands");
@@ -546,8 +553,8 @@ async fn an_unreadable_synced_id_refuses_the_whole_set() {
     let db = file.connect().await;
     exec(
         &db,
-        "INSERT INTO synced_assets (asset_id, album_id, sync_seq, kind, original_held, tombstoned) \
-         VALUES ('!!not base64!!', 'YQ==', 1, 'created', 0, 0)",
+        "INSERT INTO synced_assets (asset_id, album_id, sync_seq, kind, original_held, tombstoned, verified) \
+         VALUES ('!!not base64!!', 'YQ==', 1, 'created', 0, 0, 1)",
     )
     .await
     .expect("writes");

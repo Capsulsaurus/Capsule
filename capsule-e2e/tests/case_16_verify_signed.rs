@@ -81,7 +81,9 @@ async fn e2e_case_16_signed_verify_keeps_a_verified_attestation_beside_the_recei
     .await
     .expect("the attestation keys are published");
     assert!(
-        keys.iter().any(|key| log[0].verify_under(key)),
+        keys.keys
+            .iter()
+            .any(|entry| log[0].verify_under(&entry.key)),
         "the kept attestation verifies under the server's published key"
     );
 

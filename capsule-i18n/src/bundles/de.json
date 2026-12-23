@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "Die Upload-Anfrage ist fehlerhaft.",
   "error.upload.missing_checksum": "Der Upload-Anfrage fehlte ihre Integritätsprüfsumme.",
   "error.upload.missing_offset": "Der Upload-Anfrage fehlte ihre Positionsmarkierung.",
+  "error.upload.nonce_reused": "Für dieses Element wurde dieser Verschlüsselungswert schon verwendet, daher wurde die Datei nicht angenommen. Sie muss neu verschlüsselt werden.",
   "error.upload.offset_mismatch": "Der Upload ist aus dem Takt geraten und richtet sich neu aus.",
   "error.upload.owner_not_permitted": "Sie können nicht im Namen dieses Benutzers hochladen.",
   "error.upload.range_conflict": "Ein Teil dieses Uploads ist bereits unterwegs. Wird fortgesetzt…",

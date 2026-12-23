@@ -41,7 +41,9 @@ use capsule_cli::restore::{
     AssetRestoreStatus, RESTORE_RANGE_WINDOW, RestoreOptions, RestoreScope, STAGING_DIR,
 };
 use capsule_cli::session::SessionStore;
-use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK, ciphertext_len};
+use capsule_core::crypto::encryption::{
+    CIPHERTEXT_CHUNK, HEADER_LEN, PLAINTEXT_CHUNK, ciphertext_len,
+};
 use capsule_core::crypto::keys::MasterKey;
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::provenance::ProvenanceChain;
@@ -70,7 +72,6 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
     a.workspace
         .export_backup_with_params(&archive, BACKUP_PASSPHRASE, FAST_KDF)
         .expect("the backup exports");
-    let exporter = a.workspace.exporter_verifying_key();
 
     let escrow = a
         .workspace
@@ -193,7 +194,7 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
     );
 
     let restored = b
-        .import_backup(&archive, BACKUP_PASSPHRASE, &exporter)
+        .import_backup(&archive, BACKUP_PASSPHRASE)
         .expect("the backup imports under the exporter's key");
     assert_eq!(restored.added, 1);
     assert!(restored.refused.is_empty(), "{:?}", restored.refused);
@@ -968,7 +969,8 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
     assert_eq!(restored.restored, sources.len(), "{restored:#?}");
     assert_eq!(restored.failed, 0, "{restored:#?}");
     assert_eq!(
-        restored.resumed_bytes, CIPHERTEXT_CHUNK as u64,
+        restored.resumed_bytes,
+        (HEADER_LEN + CIPHERTEXT_CHUNK) as u64,
         "the interrupted original resumed from its staging file"
     );
     for outcome in &restored.outcomes {
@@ -981,11 +983,14 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
             outcome.asset_id
         );
         if outcome.asset_id == resumed_asset.to_string() {
-            assert_eq!(outcome.resumed_bytes, CIPHERTEXT_CHUNK as u64);
+            assert_eq!(
+                outcome.resumed_bytes,
+                (HEADER_LEN + CIPHERTEXT_CHUNK) as u64
+            );
             assert_eq!(
                 outcome.fetched_bytes,
                 ciphertext_len(sources[&resumed_asset.to_string()].len() as u64)
-                    - CIPHERTEXT_CHUNK as u64,
+                    - (HEADER_LEN + CIPHERTEXT_CHUNK) as u64,
                 "only the bytes past the part file were fetched"
             );
         }

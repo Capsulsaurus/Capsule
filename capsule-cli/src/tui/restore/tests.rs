@@ -132,6 +132,7 @@ fn outcome(n: usize, status: AssetRestoreStatus) -> AssetRestoreOutcome {
         resumed_bytes: 0,
         error: (status == AssetRestoreStatus::Failed).then(|| AssetRestoreFailure {
             kind: "digest_mismatch",
+            state: None,
             code: None,
             message: "the original does not match its manifest".to_owned(),
         }),

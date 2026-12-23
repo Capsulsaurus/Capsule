@@ -2094,6 +2094,7 @@
     <string name="error_upload_malformed_request">La solicitud de subida está mal formada.</string>
     <string name="error_upload_missing_checksum">A la solicitud de subida le faltaba su suma de comprobación de integridad.</string>
     <string name="error_upload_missing_offset">A la solicitud de subida le faltaba su marcador de posición.</string>
+    <string name="error_upload_nonce_reused">Este elemento ya usó este valor de cifrado, así que no se aceptó el archivo. Hay que cifrarlo de nuevo.</string>
     <string name="error_upload_offset_mismatch">La subida se desincronizó y se está realineando.</string>
     <string name="error_upload_owner_not_permitted">No puedes subir en nombre de este usuario.</string>
     <string name="error_upload_range_conflict">Parte de esta subida ya está en camino. Reanudando…</string>

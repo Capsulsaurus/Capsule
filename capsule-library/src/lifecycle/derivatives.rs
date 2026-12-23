@@ -20,19 +20,16 @@
 //! that mean the pixels were unreadable.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
 use capsule_core::cbor;
-use capsule_core::crypto::encryption::{
-    AssetEncryption, NONCE_PREFIX_LEN, encrypt_asset_rekey_with_prefix,
-};
+use capsule_core::crypto::encryption::{AssetEncryption, Spent, encrypt_asset_rekey};
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
-use capsule_core::crypto::rng;
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{
     DecodedImage, DerivativeContext, DerivativeSealer, DerivativeTier, GeneratedDerivative,
@@ -199,25 +196,20 @@ pub(super) struct ExistingDerivatives {
     /// The link is SHA-256 over the manifest's canonical CBOR, signatures included: the same
     /// content-hash link the asset provenance chain uses.
     pub(super) heads: HashMap<DerivativeRole, Hash32>,
-    /// Every `nonce_prefix` already used for this `file_id` by a derivative.
-    ///
-    /// The encryption doc makes the refusal normative: "the writer additionally refuses to emit
-    /// a `nonce_prefix` it has already used for that `file_id` … the same rule governs
-    /// derivative re-encryption". A prefix is folded into the file-key salt, so reusing one
-    /// reuses the *key* as well as the nonce — the keystream separation the whole construction
-    /// rests on.
-    pub(super) used_prefixes: HashSet<[u8; NONCE_PREFIX_LEN]>,
+    /// Every sealing of a derivative of this asset, by its epoch and key commitment. Derivatives
+    /// share the original's id, so the next one refuses all of these too ([`Spent`]).
+    pub(super) sealed: Vec<(AmkVersion, Hash32)>,
 }
 
 /// Read `asset_id`'s persisted derivative bundle, if it has one.
 ///
 /// A bundle that does not decode yields the empty answer *and a warning*: treating an
 /// unreadable bundle as "no constraints" is the safe direction for the chain (a role restarts)
-/// but the unsafe one for prefixes, so the warning says which risk is being taken.
+/// but the unsafe one for keys, so the warning says which risk is being taken.
 pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDerivatives {
     let empty = ExistingDerivatives {
         heads: HashMap::new(),
-        used_prefixes: HashSet::new(),
+        sealed: Vec::new(),
     };
     let path = dir.join(format!("{}.derivatives.cbor", asset_id.simple()));
     let Ok(bytes) = fs::read(&path) else {
@@ -226,17 +218,18 @@ pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDeriva
     let Ok(manifests) = cbor::from_slice::<Vec<DerivativeManifest>>(&bytes) else {
         tracing::warn!(
             path = %path.display(),
-            "derivatives: undecodable bundle; every role's chain restarts and no previously used \
-             nonce prefix can be excluded from the next draw"
+            "derivatives: undecodable bundle; every role's chain restarts and no key used \
+             before can be excluded from the next draw"
         );
         return empty;
     };
 
     // Generation order is the chain order, so the last manifest of a role is that role's head.
     let mut heads = HashMap::new();
-    let mut used_prefixes = HashSet::new();
+    let mut sealed = Vec::new();
     for manifest in &manifests {
-        used_prefixes.insert(manifest.core.nonce_prefix);
+        let epoch = manifest.core.amk_version.unwrap_or(AmkVersion(0));
+        sealed.push((epoch, manifest.core.key_commitment));
         match cbor::to_canonical_vec(manifest) {
             Ok(canonical) => {
                 heads.insert(manifest.core.role, hash::hash_bytes(&canonical));
@@ -248,50 +241,26 @@ pub(super) fn existing_derivatives(dir: &Path, asset_id: Uuid) -> ExistingDeriva
             ),
         }
     }
-    ExistingDerivatives {
-        heads,
-        used_prefixes,
-    }
+    ExistingDerivatives { heads, sealed }
 }
 
 /// The album-key half of derivative generation: `media` produces the bytes, this encrypts them.
 ///
-/// One `encrypt_asset_rekey_with_prefix` per derivative under the **source asset's** `file_id`
+/// One [`encrypt_asset_rekey`] per derivative under the **source asset's** `file_id`
 /// and the album's current AMK, so every derivative gets its own file key per the encryption
 /// doc's per-file derivation. The ciphertext is deliberately dropped: the client keeps the
 /// plaintext derivative on disk (the local gallery paints it) and re-derives the ciphertext at
 /// push time from the recorded prefix, exactly as it already does for the original.
 ///
-/// # The reuse refusal
-///
-/// A CSPRNG draw is not on its own what the design asks for. The encryption doc requires that
-/// the writer *refuse* a `nonce_prefix` it has already used for that `file_id`, "defense in
-/// depth on top of the CSPRNG draw", and says the same rule governs derivative re-encryption.
-/// So [`used`](Self::used) starts as the original's prefix plus every prefix in the existing
-/// bundle, each newly sealed prefix joins it, and a collision is redrawn.
-///
-/// A prefix is folded into the file-key salt, so a reused one reuses the **key** as well as the
-/// nonce — two blobs under one keystream, which is the failure the whole construction exists to
-/// prevent.
+/// `spent` starts as the original's sealing and every one in the existing bundle, and each new
+/// derivative joins it, so no key and nonce of this id is used twice.
 struct AlbumSealer<'a> {
     amk: &'a Amk,
     asset_id: Uuid,
-    /// Prefixes already spoken for on this `file_id`. `RefCell` because [`DerivativeSealer`]
-    /// takes `&self` — the seam is shared, and each seal has to see what the last one used.
-    used: RefCell<HashSet<[u8; NONCE_PREFIX_LEN]>>,
-    /// Where a candidate prefix comes from: the OS CSPRNG in production, forced in the test
-    /// that proves the refusal fires.
-    draw: &'a dyn Fn() -> [u8; NONCE_PREFIX_LEN],
+    /// `RefCell` because [`DerivativeSealer`] takes `&self`: the seam is shared, and each seal has
+    /// to see what the last one used.
+    spent: RefCell<Spent>,
 }
-
-/// How many times a collision is redrawn before the draw itself is called broken.
-///
-/// A 7-byte prefix collides by chance at about 1 in 2^56, so a run of eight is not bad luck —
-/// it is a CSPRNG returning something it should not, which is a **workspace** fault and not
-/// this asset's. Hence `MediaError::Sign`, which decision 22 routes to a propagated error
-/// rather than to a missing thumbnail: an import that cannot draw a safe nonce must stop, not
-/// quietly write one derivative fewer.
-const MAX_PREFIX_DRAWS: usize = 8;
 
 /// Test-only fault injection for the sealer.
 ///
@@ -345,33 +314,17 @@ impl DerivativeSealer for AlbumSealer<'_> {
             }
         }
 
-        for attempt in 0..MAX_PREFIX_DRAWS {
-            let prefix = (self.draw)();
-            if self.used.borrow().contains(&prefix) {
-                tracing::warn!(
-                    asset_id = %self.asset_id,
-                    attempt,
-                    "derivatives: drew a nonce prefix already used for this file_id; redrawing"
-                );
-                continue;
-            }
-            let (enc, _ciphertext, _file_key) =
-                encrypt_asset_rekey_with_prefix(self.amk, &self.asset_id, plaintext, prefix, None)
-                    .map_err(|e| MediaError::Sign {
-                        detail: format!("sealing the derivative: {e}"),
-                    })?;
-            self.used.borrow_mut().insert(enc.nonce_prefix);
-            return Ok(SealedDerivative {
-                ciphertext_hash: enc.ciphertext_hash,
-                nonce_prefix: enc.nonce_prefix,
-            });
-        }
-        Err(MediaError::Sign {
-            detail: format!(
-                "could not draw an unused nonce prefix for {} in {MAX_PREFIX_DRAWS} attempts",
-                self.asset_id
-            ),
-        })
+        // Any failure here is the workspace's and not this asset's: a broken random source, a bound
+        // reached, or bytes that do not open again. Hence `Sign`, which decision 22 propagates
+        // rather than writing one derivative fewer.
+        let mut spent = self.spent.borrow_mut();
+        let (enc, _ciphertext, _file_key) =
+            encrypt_asset_rekey(self.amk, &self.asset_id, plaintext, &mut spent).map_err(|e| {
+                MediaError::Sign {
+                    detail: format!("sealing the derivative: {e}"),
+                }
+            })?;
+        Ok((&enc).into())
     }
 }
 
@@ -412,7 +365,7 @@ impl Workspace {
     /// ([`reseal_create`](Self::reseal_create)): its derivatives start **fresh chains** at the
     /// album's current epoch, because the ones on disk were sealed under a key the album has
     /// moved past and were never published, so nothing may link to them. It still hands in every
-    /// prefix the asset has spent, so the reuse refusal covers them.
+    /// sealing the asset has had, so the reuse refusal covers them.
     pub(super) fn prepare_still_with(
         &self,
         source: &StillSource<'_>,
@@ -492,12 +445,13 @@ impl Workspace {
         let lqip = lqip_from(&decoded, src);
 
         let album = self.album(&album_id)?;
-        let ExistingDerivatives {
-            heads,
-            mut used_prefixes,
-        } = existing;
-        // The original's prefix is spoken for too: it is a prefix used for this `file_id`.
-        used_prefixes.insert(original.nonce_prefix);
+        let ExistingDerivatives { heads, sealed } = existing;
+        // The original is a file of this id too.
+        let mut spent = Spent::new(AmkVersion(album.current_epoch));
+        spent.add(AmkVersion(original.key_epoch), original.key_commitment);
+        for (epoch, commitment) in sealed {
+            spent.add(epoch, commitment);
+        }
 
         let ctx = DerivativeContext {
             source_asset_id: asset_id,
@@ -512,19 +466,13 @@ impl Workspace {
             sealer: &AlbumSealer {
                 amk,
                 asset_id,
-                // Seeded with the original's own prefix and every prefix the existing bundle
-                // already spent on this `file_id`.
-                used: RefCell::new(used_prefixes),
-                draw: &rng::random_array::<NONCE_PREFIX_LEN>,
+                spent: RefCell::new(spent),
             },
             // Empty on a create; a regeneration continues each role's chain from here.
             prior_heads: &heads,
             // The `original` sentinel references the original blob rather than encrypting
             // anything, so it signs what the original's own manifest signs.
-            original: SealedDerivative {
-                ciphertext_hash: original.ciphertext_hash,
-                nonce_prefix: original.nonce_prefix,
-            },
+            original: original.into(),
         };
         // Guarded, and **not** propagated on failure. A codec refusing a frame the decoder just
         // produced is a real defect, but it is this asset's derivative that is broken, not the

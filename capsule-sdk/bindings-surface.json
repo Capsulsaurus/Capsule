@@ -717,7 +717,7 @@
               "kind": "func",
               "name": "verifyEscrowBlob",
               "signature": "func verifyEscrowBlob(blob: Data, recoverySecret: Data) throws -> Bool",
-              "doc": "Local, network-free check that `recovery_secret` still opens `blob` to *this* device's\nmaster key — the recovery verification cadence's predicate. `blob` is the canonical CBOR\n[`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returns.\n\nA `false` is not necessarily a wrong secret: the cached blob may be stale after a\nrotation on another device, so refresh it and re-check once before telling the user\nanything.",
+              "doc": "Local, network-free check that `recovery_secret` still opens `blob` to *this* device's\nmaster key — the recovery verification cadence's predicate. `blob` is the canonical CBOR\n[`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returns.\n\nA `false` is not necessarily a wrong secret: the cached blob may be stale after a\nrotation on another device, so refresh it and re-check once before telling the user\nanything. A blob that declares a cost no writer uses is refused as an invalid argument, and\nnever as a wrong secret.",
               "members": []
             }
           ]
@@ -2699,7 +2699,14 @@
               "kind": "case",
               "name": "undecryptable",
               "signature": "case undecryptable",
-              "doc": "The entry applied, but its file key could not be recovered or its ciphertext failed\nauthentication under it.",
+              "doc": "The entry applied and the file is the one it names, but it does not open.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "addressDisagreement",
+              "signature": "case addressDisagreement",
+              "doc": "The file is not the one the entry names, and a custody receipt this library holds says the\nserver did hold that one. Keep the file and report it.",
               "members": []
             },
             {
@@ -3326,6 +3333,56 @@
               "name": "retentionElapsed",
               "signature": "case retentionElapsed",
               "doc": "The signed retention window has closed, so the asset can no longer be restored. It\nstays in the trash until it is purged.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "FfiUnreadable",
+          "signature": "public enum FfiUnreadable: Equatable, Hashable",
+          "doc": "What a sealed blob that will not open is: exactly one of these, each with its own action.",
+          "members": [
+            {
+              "kind": "case",
+              "name": "corrupt",
+              "signature": "case corrupt",
+              "doc": "The copy is damaged: fetch it again.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "unsupported",
+              "signature": "case unsupported",
+              "doc": "It needs a newer version of Capsule: keep it and offer the update.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "badStructure",
+              "signature": "case badStructure",
+              "doc": "It is not the blob its record describes: only its author can repair it.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "keyNotHeld",
+              "signature": "case keyNotHeld",
+              "doc": "Its key is not on this device yet: wait for it.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "wrongKey",
+              "signature": "case wrongKey",
+              "doc": "The key held for it is another one: fetch the album key again.",
+              "members": []
+            },
+            {
+              "kind": "case",
+              "name": "sealedBad",
+              "signature": "case sealedBad",
+              "doc": "Its author sealed it badly: only its author can repair it.",
               "members": []
             }
           ]
@@ -4380,7 +4437,7 @@
               "kind": "fun",
               "name": "verifyEscrowBlob",
               "signature": "fun verifyEscrowBlob(blob: kotlin.ByteArray, recoverySecret: kotlin.ByteArray): kotlin.Boolean",
-              "doc": "Local, network-free check that `recovery_secret` still opens `blob` to *this* device's\nmaster key — the recovery verification cadence's predicate. `blob` is the canonical CBOR\n[`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returns.\n\nA `false` is not necessarily a wrong secret: the cached blob may be stale after a\nrotation on another device, so refresh it and re-check once before telling the user\nanything.",
+              "doc": "Local, network-free check that `recovery_secret` still opens `blob` to *this* device's\nmaster key — the recovery verification cadence's predicate. `blob` is the canonical CBOR\n[`FfiSession::escrow_get`](crate::ffi::FfiSession::escrow_get) returns.\n\nA `false` is not necessarily a wrong secret: the cached blob may be stale after a\nrotation on another device, so refresh it and re-check once before telling the user\nanything. A blob that declares a cost no writer uses is refused as an invalid argument, and\nnever as a wrong secret.",
               "members": []
             }
           ]
@@ -6362,7 +6419,14 @@
               "kind": "variant",
               "name": "Undecryptable",
               "signature": "data class Undecryptable",
-              "doc": "The entry applied, but its file key could not be recovered or its ciphertext failed\nauthentication under it.",
+              "doc": "The entry applied and the file is the one it names, but it does not open.",
+              "members": []
+            },
+            {
+              "kind": "variant",
+              "name": "AddressDisagreement",
+              "signature": "data class AddressDisagreement",
+              "doc": "The file is not the one the entry names, and a custody receipt this library holds says the\nserver did hold that one. Keep the file and report it.",
               "members": []
             },
             {
@@ -6989,6 +7053,56 @@
               "name": "RETENTION_ELAPSED",
               "signature": "RETENTION_ELAPSED;",
               "doc": "The signed retention window has closed, so the asset can no longer be restored. It\nstays in the trash until it is purged.",
+              "members": []
+            }
+          ]
+        },
+        {
+          "kind": "enum class",
+          "name": "FfiUnreadable",
+          "signature": "enum class FfiUnreadable",
+          "doc": "What a sealed blob that will not open is: exactly one of these, each with its own action.",
+          "members": [
+            {
+              "kind": "entry",
+              "name": "CORRUPT",
+              "signature": "CORRUPT,",
+              "doc": "The copy is damaged: fetch it again.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "UNSUPPORTED",
+              "signature": "UNSUPPORTED,",
+              "doc": "It needs a newer version of Capsule: keep it and offer the update.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "BAD_STRUCTURE",
+              "signature": "BAD_STRUCTURE,",
+              "doc": "It is not the blob its record describes: only its author can repair it.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "KEY_NOT_HELD",
+              "signature": "KEY_NOT_HELD,",
+              "doc": "Its key is not on this device yet: wait for it.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "WRONG_KEY",
+              "signature": "WRONG_KEY,",
+              "doc": "The key held for it is another one: fetch the album key again.",
+              "members": []
+            },
+            {
+              "kind": "entry",
+              "name": "SEALED_BAD",
+              "signature": "SEALED_BAD;",
+              "doc": "Its author sealed it badly: only its author can repair it.",
               "members": []
             }
           ]

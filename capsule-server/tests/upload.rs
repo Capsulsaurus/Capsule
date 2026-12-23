@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use capsule_server::upload::ChunkPace;
 use kynos::http::StatusCode;
 use support::{
-    Fixture, PROTOCOL_VERSION, album, checksum, create_request, declare_bytes, device, owner,
-    payload, provenance_upload, second_album, signed_provenance_by, two_chunks, user,
+    Fixture, PROTOCOL_VERSION, album, checksum, create_request, declare_bytes, described, device,
+    owner, payload, provenance_upload, second_album, signed_provenance_by, two_chunks, user,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -5115,4 +5115,72 @@ async fn an_original_the_held_manifest_does_not_name_is_refused() {
         mismatched_original(false).await,
         ["completed", "failed_processing"]
     );
+}
+
+// ===========================================================================================
+// A blob's header and its manifest
+// ===========================================================================================
+
+/// Upload `bytes` under `request` and return how the session ended.
+async fn finish(
+    fixture: &Fixture,
+    bearer: &str,
+    request: &serde_json::Value,
+    bytes: &[u8],
+) -> &'static str {
+    let id = fixture.open_session_with(request, bearer).await;
+    for (index, chunk) in bytes.chunks(CHUNK).enumerate() {
+        fixture
+            .chunk(&id, (index * CHUNK) as u64, chunk, bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    terminal_status(fixture, &id).await
+}
+
+#[tokio::test]
+async fn a_blob_whose_header_is_not_its_manifests_is_refused_in_either_order() {
+    // Invariant 36. The header lies about its epoch, which is the one thing the manifest here
+    // says otherwise, for each of the two blobs a manifest names and whichever side lands last.
+    for role in ["original", "metadata"] {
+        for epoch in [4, 5] {
+            for manifest_first in [false, true] {
+                let fixture = Fixture::working();
+                let bearer = fixture.bearer().await;
+                let blob = described(role, epoch, &payload(b'h', 512));
+                let blob_request = create_request(&fixture.clock, &blob, role);
+                let (manifest_request, manifest) = provenance_upload(&fixture.clock, |request| {
+                    let envelope = &mut request["manifest_envelope"];
+                    envelope["amk_version"] = 4.into();
+                    envelope[if role == "metadata" {
+                        "metadata_blob_hash"
+                    } else {
+                        "original_blob_hash"
+                    }] = checksum(&blob).into();
+                });
+                let blob_side = (&blob_request, &blob);
+                let manifest_side = (&manifest_request, &manifest);
+                let (early, late) = if manifest_first {
+                    (manifest_side, blob_side)
+                } else {
+                    (blob_side, manifest_side)
+                };
+                assert_eq!(
+                    finish(&fixture, &bearer, early.0, early.1).await,
+                    "completed"
+                );
+                let expected = if epoch == 4 {
+                    "completed"
+                } else {
+                    "failed_processing"
+                };
+                assert_eq!(
+                    finish(&fixture, &bearer, late.0, late.1).await,
+                    expected,
+                    "{role} at epoch {epoch}, manifest first: {manifest_first}"
+                );
+            }
+        }
+    }
 }

@@ -264,4 +264,4 @@ one sidecar: the two-device tests hand the records over themselves.
 - Album membership on MLS ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
 - A group assertion and the list of its verified versions are held in memory only, so a restart forgets both ([#1770](https://github.com/Capsulsaurus/Capsule/issues/1770)).
 - Documents on a server ([#1771](https://github.com/Capsulsaurus/Capsule/issues/1771)).
-- The CLI applies no other device's record to its library ([#1628](https://github.com/Capsulsaurus/Capsule/issues/1628)).
+- The CLI applies no other device's record to its library ([#1775](https://github.com/Capsulsaurus/Capsule/issues/1775)).

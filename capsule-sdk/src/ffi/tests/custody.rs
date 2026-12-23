@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::attestation_keys::{AttestationKeyEntry, AttestationKeyHistory};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
@@ -328,7 +329,14 @@ async fn an_ffi_push_stops_at_a_rewritten_key_history() {
     capsule_library::library::pin_attestation_keys(
         lib.path(),
         &crate::push::custody::server_origin(&server.base_url()).unwrap(),
-        &[HybridSigningKey::from_seed64(&[3u8; 64]).verifying_key()],
+        &AttestationKeyHistory {
+            server_id: "capsule.example".into(),
+            keys: vec![AttestationKeyEntry {
+                key: HybridSigningKey::from_seed64(&[3u8; 64]).verifying_key(),
+                active_from: "2026-01-01T00:00:00Z".into(),
+                succession: None,
+            }],
+        },
     )
     .unwrap();
 

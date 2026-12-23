@@ -15,7 +15,7 @@
 
 use capsule_core::crypto::authority::ReferenceAuthority;
 use capsule_core::crypto::encryption::{decrypt_asset_vec, seal_file_key, unseal_file_key};
-use capsule_core::crypto::hash::hash_bytes;
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{
     Amk, AmkVersion, DekKeypair, DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey,
 };
@@ -134,9 +134,12 @@ fn browser_sealed_drop_adopts_and_verifies() {
         plaintext_size: sealed.descriptor.plaintext_size,
         chunk_size: sealed.descriptor.chunk_size,
         nonce_prefix: sealed.descriptor.nonce_prefix,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Wrapped,
         wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
         metadata_blob_hash: Some(hash_bytes(b"the adopter's freshly authored sidecar")),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: f.user_id,
         created_by_device: f.device_id,
         client_version: "capsule-core/0.1.0".into(),
@@ -175,7 +178,7 @@ fn browser_sealed_drop_adopts_and_verifies() {
     assert_eq!(
         decrypt_asset_vec(
             &member_k,
-            &sealed.descriptor.nonce_prefix,
+            &sealed.descriptor.stream_id(),
             &sealed.ciphertext
         )
         .expect("STREAM-decrypt the drop ciphertext"),

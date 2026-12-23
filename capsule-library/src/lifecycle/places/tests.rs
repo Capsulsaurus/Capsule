@@ -431,9 +431,7 @@ fn a_name_reaches_no_sidecar_and_no_backup() {
     )
     .unwrap();
     restored.extend_account_directory(&ws.directory).unwrap();
-    restored
-        .import_backup(&archive, b"backup", &ws.exporter_verifying_key())
-        .unwrap();
+    restored.import_backup(&archive, b"backup").unwrap();
     assert!(restored.asset(&ids[0]).is_some());
     assert_eq!(cached(&restored), 0);
     assert!(files_with(other.path(), b"East v1").is_empty());

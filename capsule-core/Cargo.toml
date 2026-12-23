@@ -76,12 +76,14 @@ mls = [
     "dep:openmls_basic_credential",
     "dep:openmls_memory_storage",
 ]
-# `test-support` exposes the entry points that let a caller choose the backup artifact's Argon2id
-# wrap cost (`backup::export_with_params`, `backup::export_with_salt_and_params`; the Workspace
-# verb over them is `capsule-library`'s `test-support`). **Never in `default`, and never in a
-# shipping manifest.** A weak cost there produces a brute-forceable backup and nothing downstream
-# re-checks it — `pwkdf::derive_wrap_key` accepts anything `argon2::Params::new` validates — so
-# the ability to ask for one is a compile-time capability a reviewer can see in a manifest diff,
+# `test-support` weakens the crate for its tests: a password derivation accepts a token cost
+# (`crypto::pwkdf`), and the entry points that let a caller choose the backup artifact's Argon2id
+# wrap cost exist (`backup::export_with_params`, `backup::export_with_salt_and_params`; the Workspace
+# verb over them is `capsule-library`'s `test-support`). So do the ones that let a caller choose a
+# nonce (`crypto::encryption::encrypt_asset_with_prefix`, `drop::seal_drop_derand`): one that repeats
+# under a key breaks both files. **Never in `default`, and never in a
+# shipping manifest** (`xtask architecture-check` refuses one that asks for it). A weak cost
+# produces a brute-forceable backup, so the ability to ask for one is a compile-time capability a reviewer can see in a manifest diff,
 # not a documented convention. `capsule-core`'s own tests reach the same items through
 # `cfg(test)`; a downstream test crate enables this on a **dev**-dependency, which resolver 3
 # keeps out of every build that is not building tests. Enables no dependency and changes no
@@ -195,6 +197,8 @@ sha3 = "0.12"            # SHA3-256 combiner for the X-Wing KEM
 # carried, which sha3 0.12 moved into this crate. No other XOF is used.
 shake = "0.1"
 argon2 = { workspace = true }
+# Compares a blob's key commitment in constant time.
+subtle = { workspace = true }
 zeroize = { workspace = true }
 ed25519-dalek = { workspace = true }
 # RustCrypto NIST P-256 ECDSA + ECDH — the classical half of the hardware-backed hybrid device
@@ -265,9 +269,16 @@ getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 uuid = { workspace = true, features = ["rng-getrandom"] }
 
 [dev-dependencies]
+# This crate with `test-support` on, so its own integration tests (`tests/drop_adopt_kat.rs`) reach
+# what `cfg(test)` gives the unit tests, under `-p capsule-core` alone too. Defaults stay off here:
+# the build under test chooses them.
+capsule-core = { path = ".", default-features = false, features = ["test-support"] }
 # Property tests for the CRDT merge laws and the canonical codecs, per the testing plan. The pin
 # and its feature set live in the root `[workspace.dependencies]`.
 proptest = { workspace = true }
+# A second SHA-256, to compare the core's with (`crypto/hash/tests.rs`). Tests only: what ships hashes
+# with one implementation.
+ring = { workspace = true }
 # The encoders the fixtures need and the shipping graph does not. Cargo unifies features per
 # build, so a `cargo build` links decode only while `cargo test` gets the encoders, and no
 # release binary carries an encoder nothing a user does needs. `jxl` adds libjxl (cmake and a

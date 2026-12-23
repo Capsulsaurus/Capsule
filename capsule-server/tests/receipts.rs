@@ -19,7 +19,8 @@ use support::{Fixture, PROTOCOL_VERSION, checksum, payload};
 
 /// Two 4 KiB chunks and the whole they make.
 fn blob() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-    let first = payload(b'a', 4096);
+    let mut first = support::described("original", 1, &payload(b'a', 4096));
+    first.truncate(4096);
     let second = payload(b'b', 4096);
     let whole: Vec<u8> = first.iter().chain(second.iter()).copied().collect();
     (first, second, whole)

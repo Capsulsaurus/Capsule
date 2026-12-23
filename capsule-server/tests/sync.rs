@@ -948,9 +948,16 @@ async fn an_upload_through_the_surface_becomes_a_feed_entry() {
     );
 }
 
+/// Two chunks of a blob of `role`, under the header the uploaded manifest describes.
+fn blob_of(role: &str, marker: u8) -> Vec<u8> {
+    let mut bytes = support::described(role, 1, &support::payload(marker, 8192));
+    bytes.truncate(8192);
+    bytes
+}
+
 /// Upload one blob of `role` end to end and return the address it committed to.
 async fn upload(fixture: &Fixture, bearer: &str, role: &str, marker: u8) -> ContentAddress {
-    let bytes = support::payload(marker, 8192);
+    let bytes = blob_of(role, marker);
     let id = fixture.open_session(&bytes, role, bearer).await;
     for offset in [0_u64, 4096] {
         let start = usize::try_from(offset).expect("a test offset fits");
@@ -969,9 +976,9 @@ async fn upload_manifest(fixture: &Fixture, bearer: &str) -> (ContentAddress, Ve
     let (request, bytes) = support::provenance_upload(&fixture.clock, |request| {
         // The metadata and original blobs the case uploads beside it.
         request["manifest_envelope"]["metadata_blob_hash"] =
-            support::checksum(&support::payload(0xB2, 8192)).into();
+            support::checksum(&blob_of("metadata", 0xB2)).into();
         request["manifest_envelope"]["original_blob_hash"] =
-            support::checksum(&support::payload(0xC3, 8192)).into();
+            support::checksum(&blob_of("original", 0xC3)).into();
     });
     let (first, second) = support::two_chunks(&bytes);
     let id = fixture.open_session_with(&request, bearer).await;

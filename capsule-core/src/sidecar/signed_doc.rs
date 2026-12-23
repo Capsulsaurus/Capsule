@@ -23,7 +23,7 @@ pub(crate) use crate::cbor::merge_unknown;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{open_document, seal_document};
 use crate::crypto::hash::Hash32;
-use crate::crypto::keys::{Amk, Author, DocKind};
+use crate::crypto::keys::{Amk, AmkVersion, Author, DocKind};
 
 /// Why a signed organization document could not be decoded or opened.
 #[derive(Debug, Error)]
@@ -306,14 +306,16 @@ pub(crate) fn encode(entries: Vec<(Value, Value)>) -> Vec<u8> {
     cbor::value_to_canonical_vec(&Value::Map(entries))
 }
 
-/// Seal `plaintext` under `amk` with a fresh nonce, as a document of `kind` with this `id`.
+/// Seal `plaintext` under `amk`, the key of `epoch`, with a fresh nonce, as a document of `kind`
+/// with this `id`.
 pub(crate) fn seal(
     amk: &Amk,
+    epoch: AmkVersion,
     kind: DocKind,
     id: &Uuid,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, DocError> {
-    Ok(seal_document(amk, kind, id, plaintext)?)
+    Ok(seal_document(amk, epoch, kind, id, plaintext)?)
 }
 
 /// Open a document sealed by [`seal`].

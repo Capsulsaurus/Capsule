@@ -24,7 +24,6 @@ Read these before the design.
 - **The local library is not encrypted.** Originals are ordinary files on the user's disk. These pages protect data that leaves the device.
 - **Every enrolled device holds the account.** A device stores the master key, so a compromised device is a compromised account, and the past is readable ([](/design/cryptography/keys/#master-key-compromise)). Taking the root keys off the devices is proposed (:adr[0050]).
 - **Album membership is not MLS yet.** Every production album runs on an offline, owner-signed ledger. The MLS code is built and tested in the core, but no client creates or joins a group ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
-- **The sealed blob format is not final.** Blobs carry no header and no key commitment yet ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)), so today's stored bytes will not be readable by the first release.
 - **The server sees metadata.** It holds owner ids, blob sizes, timing, and signed manifests in plaintext, though no key and no photo.
 
 ## Goals
@@ -71,7 +70,7 @@ One piece of work follows and is not built: hybrid signatures everywhere (:adr[0
 
 ### Attackers Who Find Bugs Faster
 
-Automated analysis, by AI among others, makes flaws in code cheaper to find than flaws in mathematics. A hybrid helps only when its halves fail separately. Here they run in one process and share the same callers, so a memory error or a wrong nonce in Capsule's own composition defeats both. What limits that today is that the composed part is small, safe Rust with known-answer vectors. What is missing is an audit, and a second implementation of the whole path to compare with ([#1484](https://github.com/Capsulsaurus/Capsule/issues/1484) covers the hasher only).
+Automated analysis, by AI among others, makes flaws in code cheaper to find than flaws in mathematics. A hybrid helps only when its halves fail separately. Here they run in one process and share the same callers, so a memory error or a wrong nonce in Capsule's own composition defeats both. What limits that today is that the composed part is small, safe Rust, and that its hashes, key derivations, blobs and canonical encoding match vectors from a second implementation (:rule[design/threat-model/risks#T1]). What is missing is an audit, and the same comparison for signatures and MLS.
 
 ## The Whole Path
 
@@ -154,6 +153,4 @@ G5. A signed or stored structure is one canonical encoding. The canonical encode
 ## Gaps
 
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): blob header and key commitment.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): production albums on MLS.
-- [#1484](https://github.com/Capsulsaurus/Capsule/issues/1484): the shared hasher has no independent check.

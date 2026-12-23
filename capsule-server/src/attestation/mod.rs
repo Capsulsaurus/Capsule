@@ -66,6 +66,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use capsule_core::crypto::attestation_keys::attestation_key_id;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{HybridSignature, HybridSigningKey};
 use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
@@ -151,10 +152,7 @@ impl LocalAttestationKey {
     /// The fingerprint is derived from the verifying key rather than supplied, so it cannot
     /// disagree with the key that actually signs.
     pub fn new(server_id: impl Into<String>, signing: HybridSigningKey) -> Self {
-        let key_id = hash_bytes(
-            &capsule_core::cbor::to_canonical_vec(&signing.verifying_key())
-                .expect("a verifying key serializes"),
-        );
+        let key_id = attestation_key_id(&signing.verifying_key());
         Self {
             server_id: server_id.into(),
             signing,
@@ -184,6 +182,21 @@ pub struct PublishedKey {
     pub active_from: Timestamp,
     /// When it stopped, or `None` while it is the active key.
     pub active_to: Option<Timestamp>,
+    /// The signature of the key before it, which lets a client that pinned that one follow it.
+    pub succession: Option<HybridSignature>,
+}
+
+impl PublishedKey {
+    /// The entry of a key that signs now and that no other preceded.
+    pub fn first(signer: &dyn ReceiptSigner, active_from: Timestamp) -> Self {
+        Self {
+            key_id: signer.key_id(),
+            public: signer.verifying_key(),
+            active_from,
+            active_to: None,
+            succession: None,
+        }
+    }
 }
 
 impl ReceiptSigner for LocalAttestationKey {
@@ -680,12 +693,7 @@ impl AttestationContext {
         signer: Arc<dyn ReceiptSigner>,
         active_from: Timestamp,
     ) -> Self {
-        let history = vec![PublishedKey {
-            key_id: signer.key_id(),
-            public: signer.verifying_key(),
-            active_from,
-            active_to: None,
-        }];
+        let history = vec![PublishedKey::first(signer.as_ref(), active_from)];
         Self {
             receipts,
             signer,
@@ -741,16 +749,13 @@ impl AttestationContext {
         Ok(entry)
     }
 
-    /// The same, with keys this server has retired.
+    /// The same, publishing `history` in place of the active key alone.
     ///
-    /// Prepended, so the published history reads oldest-first and the active key is last —
-    /// which is the order a reader walking for a `server_key_id` wants and the order a rotation
-    /// appends in.
+    /// Only a [`KeyHistory`](rotation::KeyHistory) will do, since that was checked to end in the
+    /// key that signs.
     #[must_use]
-    pub fn with_retired(mut self, retired: Vec<PublishedKey>) -> Self {
-        let mut history = retired;
-        history.extend(self.history);
-        self.history = history;
+    pub fn with_history(mut self, history: rotation::KeyHistory) -> Self {
+        self.history = history.into_keys();
         self
     }
 
@@ -848,6 +853,7 @@ impl AttestationContext {
 pub mod conformance;
 pub mod fill;
 pub mod postgres;
+pub mod rotation;
 
 pub use self::postgres::PostgresReceipts;
 

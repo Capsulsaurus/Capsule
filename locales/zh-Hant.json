@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "該項目已使用過此加密值，因此未接受該檔案。需要重新加密。",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "上傳失去同步，正在重新對齊。",
     "origin": "machine",
@@ -10619,15 +10624,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "伺服器的儲存空間已滿。釋放空間後，上傳將會恢復。",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "伺服器遇到儲存問題。請重試。",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "伺服器的儲存空間已滿。釋放空間後，上傳將會恢復。",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "伺服器遇到儲存問題。請重試。",

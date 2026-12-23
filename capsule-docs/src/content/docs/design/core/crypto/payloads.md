@@ -21,7 +21,7 @@ Opening a file is easy to get wrong in a way that no cipher prevents. A 4 GB vid
 The server serves a truncated, swapped or old blob. A member seals a hostile file. An image decoder has a bug that such a file reaches. A process is killed between writing plaintext and checking it. The limits:
 
 - **The decryptor cannot hold plaintext back by itself.** It writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then. The code that supplies the writer has to keep them private.
-- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. A signed root over the chunks closes this ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)).
+- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. The signed root over the chunks closes this for a reader that checks it ([](/design/cryptography/encryption/#chunk-root)). The readers that release plaintext do not yet ask for it ([#1388](https://github.com/Capsulsaurus/Capsule/issues/1388)).
 
 ## Payloads
 
@@ -46,13 +46,13 @@ P1. A document is sealed and opened by kind and id. No call seals one without na
 
 P2 (planned #1454). The settings key is a subkey of the master key and never an AMK, so an album member cannot open the document.
 
-P3. A derivative, and a never-published create that is sealed again, draw against every prefix already spent under their id, and give up after eight draws.
+P3. Every file and metadata writer draws against every sealing its id has had (:rule[design/cryptography/encryption#Q3]), and gives up after eight draws.
 
 P4. A share record is sealed once. Changing it takes a new link.
 
 P5. A retry sends the stored bytes again and never seals again, because a new seal is a new address.
 
-P6. A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM. The bound is 8 MiB for a share record, which carries a few hundred bytes for each covered asset, and 16 MiB for every other single-shot payload. A writer seals nothing over it, because no reader would open it.
+P6. A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM. The bound is 8 MiB for a share record, which carries a few hundred bytes for each covered asset, and 16 MiB for every other single-shot payload and for a list of chunk hashes. A writer seals nothing over it, because no reader would open it.
 
 :::
 
@@ -83,7 +83,7 @@ flowchart LR
 
 :::rules[Release]{complete}
 
-L1 (planned #1693). A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
+L1. A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
 
 L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after :rule[L1].
 
@@ -145,9 +145,9 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 
 - `capsule-library/src/lifecycle/sync_apply/tests.rs::an_entry_that_does_not_apply_is_refused_without_decrypting`, `a_stream_that_is_not_the_named_ciphertext_is_refused`, `a_head_naming_other_bytes_is_refused_before_reading`, `a_streamed_original_opens_one_chunk_at_a_time`.
 - `capsule-core/src/crypto/encryption/stream/tests.rs::stream_decryptor_stays_failed`.
-- Draws: `capsule-library/src/lifecycle/reseal/tests.rs::the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source`, `derivatives/sealer_tests.rs::a_prefix_already_used_for_this_file_id_is_refused`.
+- Draws: `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`, `capsule-library/src/lifecycle/derivatives/sealer_tests.rs::each_sealed_derivative_is_spent_for_the_next`.
 - Documents: `capsule-library/src/lifecycle/groups/tests.rs::a_group_assertion_opens_only_as_a_group_assertion`, `a_merge_refuses_an_assertion_its_writer_did_not_sign`.
-- Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`.
+- Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`. The browser holds a shared file to its address: `capsule-web/src/lib/share-open.test.ts`.
 - Bounds: `capsule-core/src/crypto/encryption/blob/tests.rs::a_payload_over_the_bound_is_neither_sealed_nor_opened`, `capsule-core/src/sharing/tests.rs::a_share_record_over_its_bound_is_neither_published_nor_opened`, `capsule-library/src/bounded/tests.rs::a_huge_file_is_refused_before_it_is_read`, `capsule-core/src/backup/artifact/tests.rs::an_entry_over_the_whole_payload_bound_is_refused_by_its_size`.
 - Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
 
@@ -156,7 +156,5 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 
 ## Gaps
 
-- [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693): the signed root of chunk hashes.
-- [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
-- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
+- [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption, and the check against the chunk root, in production fetches.
 - [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364): unsigned share records.

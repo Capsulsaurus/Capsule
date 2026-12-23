@@ -209,7 +209,14 @@ fn a_group_operation_must_be_signed_by_the_albums_writer() {
         (altered, false),
     ] {
         let plaintext = cbor::to_canonical_vec(&assertion).unwrap();
-        let wire = seal_document(&amk, DocKind::GroupAssertion, &album, &plaintext).unwrap();
+        let wire = seal_document(
+            &amk,
+            AmkVersion(1),
+            DocKind::GroupAssertion,
+            &album,
+            &plaintext,
+        )
+        .unwrap();
         assert_eq!(
             ws.open_album_group_op(&album, &wire, &author).is_ok(),
             accepted

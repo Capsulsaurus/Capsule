@@ -2094,6 +2094,7 @@
     <string name="error_upload_malformed_request">上传请求格式不正确。</string>
     <string name="error_upload_missing_checksum">上传请求缺少完整性校验和。</string>
     <string name="error_upload_missing_offset">上传请求缺少位置标记。</string>
+    <string name="error_upload_nonce_reused">该项目已使用过此加密值，因此未接受该文件。需要重新加密。</string>
     <string name="error_upload_offset_mismatch">上传失去同步，正在重新对齐。</string>
     <string name="error_upload_owner_not_permitted">您无法代表此用户上传。</string>
     <string name="error_upload_range_conflict">此上传的一部分已在发送中。正在继续…</string>

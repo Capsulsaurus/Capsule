@@ -15,7 +15,7 @@ use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
-use capsule_core::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyingKey};
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
@@ -26,6 +26,7 @@ use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
 use capsule_core::domain::CaptureTime;
 use capsule_core::metadata::crdt::Lww;
+use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, STACK_DOC_SCHEMA_V1, StackDocV1};
 use jiff::Timestamp;
@@ -50,6 +51,9 @@ pub struct BackupImport {
     pub added: usize,
     /// Assets the artifact carried that were not written, and why. Nothing of them was.
     pub refused: Vec<RefusedAsset>,
+    /// The device that exported the artifact, when the account's directory lists it as revoked.
+    /// The import is not refused for it: every asset was judged on its own.
+    pub revoked_exporter: Option<Uuid>,
 }
 
 /// One asset a backup carried and the import refused.
@@ -243,7 +247,7 @@ impl Workspace {
             docs,
             attestation_key_pins,
             exporter_device: self.account.device.device_id,
-            source_library_version: "1".into(),
+            source_library_version: CURRENT_LIBRARY_VERSION.to_string(),
             export_timestamp: now_rfc3339(),
         })
     }
@@ -387,7 +391,7 @@ impl Workspace {
         for album_id in albums {
             let sealed = self.album_doc(&album_id).and_then(|doc| {
                 let (epoch, amk) = current_amk(album_id, amks)?;
-                Ok((epoch, doc.seal(&amk)?))
+                Ok((epoch, doc.seal(&amk, AmkVersion(epoch))?))
             });
             match sealed {
                 Ok((epoch, sealed)) => docs.push(BackupDoc {
@@ -421,7 +425,11 @@ impl Workspace {
                 }
                 let doc = self.stack_doc(stack_id)?;
                 let (epoch, amk) = current_amk(doc.album_id, amks)?;
-                Ok(Some((doc.album_id, epoch, doc.seal(&amk)?)))
+                Ok(Some((
+                    doc.album_id,
+                    epoch,
+                    doc.seal(&amk, AmkVersion(epoch))?,
+                )))
             });
             match sealed {
                 Ok(None) => {}
@@ -506,8 +514,10 @@ impl Workspace {
     }
 
     /// Open a backup artifact and restore (commit) its assets into this workspace, writing
-    /// decrypted plaintext + provenance into the library. `exporter_pub` is the exporting
-    /// device's signing key (resolved from the user's device directory).
+    /// decrypted plaintext + provenance into the library. The exporting
+    /// device's key is the one this workspace's device directory lists for the device the
+    /// artifact names. A revoked one is accepted and reported in
+    /// [`BackupImport::revoked_exporter`]: no time is compared, since a signer states its own.
     ///
     /// The artifact's own HMAC and signature vouch for the artifact. Each asset in it is then
     /// verified by its own provenance, every record of its chain through `verify_asset` against
@@ -517,7 +527,8 @@ impl Workspace {
     ///
     /// The directory has to be the account's: a device that joined an existing account adopts it
     /// first ([`extend_account_directory`](Self::extend_account_directory)), and against a
-    /// directory that does not list the devices that signed them every asset is refused.
+    /// directory that does not list its exporter the artifact is refused
+    /// ([`backup::BackupError::UnknownExporter`]).
     ///
     /// The archive is read twice and never held: the first pass verifies all of it before
     /// anything is written, the second streams each original into the library, checking it again.
@@ -528,16 +539,24 @@ impl Workspace {
     /// [`backup::BackupError::Changed`] when it changed between the passes, and an I/O error:
     /// the import stops there, with the assets already added whole and nothing of the next.
     #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
-    pub fn import_backup(
-        &mut self,
-        archive: &Path,
-        passphrase: &[u8],
-        exporter_pub: &HybridVerifyingKey,
-    ) -> Result<BackupImport> {
+    pub fn import_backup(&mut self, archive: &Path, passphrase: &[u8]) -> Result<BackupImport> {
         let file = fs::File::open(archive)
             .map_err(|e| LifecycleError::Io(format!("open {}: {e}", archive.display())))?;
-        let mut artifact = BackupArtifact::open_from(file, passphrase, exporter_pub)?;
-        self.import_verified(&mut artifact)
+        let mut artifact = BackupArtifact::open_from(file, passphrase, &self.directory)?;
+        let exporter = artifact.exporter_device();
+        let revoked_exporter = self
+            .directory
+            .device(&exporter)
+            .is_some_and(|entry| entry.revoked_at.is_some())
+            .then_some(exporter);
+        if revoked_exporter.is_some() {
+            tracing::warn!(%exporter, "backup: the artifact was exported by a revoked device");
+        }
+        let import = self.import_verified(&mut artifact)?;
+        Ok(BackupImport {
+            revoked_exporter,
+            ..import
+        })
     }
 
     /// The committing half of [`import_backup`](Self::import_backup), over an opened artifact.

@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use super::*;
+use crate::crypto::encryption::NO_EPOCH;
 use crate::crypto::keys::{AmkVersion, HybridSigningKey};
 use crate::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::{ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore};
@@ -74,9 +75,12 @@ fn core(action: Action, prior: Option<Hash32>, amk: u32) -> ManifestCore {
         plaintext_size: 10,
         chunk_size: 65_520,
         nonce_prefix: [0; 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: None,
+        metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(3),
         created_by_device: Uuid::from_u128(4),
         client_version: "t".into(),
@@ -161,7 +165,7 @@ fn envelope_rejects_each_invariant() {
 fn invariant_25_metadata_blob_hash_matches_key_free() {
     use crate::crypto::encryption::seal_blob;
 
-    let blob = seal_blob(&[0x33; 32], b"the canonical sidecar bytes");
+    let blob = seal_blob(&[0x33; 32], NO_EPOCH, b"the canonical sidecar bytes").unwrap();
     let committed = crate::crypto::encryption::blob_ciphertext_hash(&blob);
 
     // A create manifest committing to the blob's content address accepts, no key needed.

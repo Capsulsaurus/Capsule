@@ -566,6 +566,9 @@ pub mod error_codes {
     /// `error.upload.missing_offset`
     pub const UPLOAD_MISSING_OFFSET: &str = "error.upload.missing_offset";
 
+    /// `error.upload.nonce_reused`
+    pub const UPLOAD_NONCE_REUSED: &str = "error.upload.nonce_reused";
+
     /// `error.upload.offset_mismatch`
     pub const UPLOAD_OFFSET_MISMATCH: &str = "error.upload.offset_mismatch";
 

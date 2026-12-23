@@ -3,12 +3,13 @@ use std::collections::HashSet;
 use super::*;
 
 /// The full variant set, written out so the exhaustive match below is meaningful.
-fn every_sharing_error() -> [SharingError; 7] {
+fn every_sharing_error() -> [SharingError; 8] {
     [
         SharingError::ScopeUnavailable,
         SharingError::NotFound,
         SharingError::PassphraseRequired,
         SharingError::WrongPassphrase,
+        SharingError::PassphraseCost,
         SharingError::Crypto("kem"),
         SharingError::Malformed("record"),
         SharingError::TooLarge(9_000_000),
@@ -53,6 +54,8 @@ fn open_code_cannot_distinguish_a_wrong_passphrase_from_a_wrong_fragment() {
     );
     assert_eq!(open_code(&SharingError::ScopeUnavailable), err::MALFORMED);
     assert_eq!(open_code(&SharingError::NotFound), err::MALFORMED);
+    // No passphrase was tried, so none was wrong.
+    assert_eq!(open_code(&SharingError::PassphraseCost), err::MALFORMED);
     // A record that opened but is not understood is not a wrong secret: telling the guest
     // their link is wrong would send them to re-check a link that is fine.
     assert_eq!(
@@ -85,6 +88,7 @@ fn every_sharing_error_variant_maps_to_a_declared_code() {
             | SharingError::NotFound
             | SharingError::PassphraseRequired
             | SharingError::WrongPassphrase
+            | SharingError::PassphraseCost
             | SharingError::Crypto(_)
             | SharingError::Malformed(_)
             | SharingError::TooLarge(_) => {}

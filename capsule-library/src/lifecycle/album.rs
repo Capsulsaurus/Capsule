@@ -884,7 +884,9 @@ impl Workspace {
     pub fn seal_album_doc(&self, album_id: &Uuid) -> Result<Vec<u8>> {
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
-        Ok(self.album_doc(album_id)?.seal(&amk)?)
+        Ok(self
+            .album_doc(album_id)?
+            .seal(&amk, AmkVersion(album.current_epoch))?)
     }
 
     /// Open a sealed record another device of this account sent for `album_id`, verify it under

@@ -60,7 +60,7 @@ Applying a deletion needs only its signed record. Restoring one needs the photo,
 
 D1. In the owner's feed a `delete` in trash also names the asset's live metadata blob and original. It names no derivative; the restore's own entry does.
 
-D2 (planned #1628). A device that first sees an asset at its delete fetches its earlier records and those blobs, adopts it from its `create` and can sign the restore. If the window has closed, or the server answers `410` or `404` on the way, it passes the delete rather than retrying. Only the FFI path adopts it; the CLI applies no entry to the library.
+D2 (planned #1775). A device that first sees an asset at its delete fetches its earlier records and those blobs, adopts it from its `create` and can sign the restore. If the window has closed, or the server answers `410` or `404` on the way, it passes the delete rather than retrying. Only the FFI path adopts it; the CLI applies no entry to the library.
 
 D3. A device that holds the asset applies the delete against what it holds and fetches nothing.
 
@@ -94,7 +94,7 @@ C7. Across a resync the client keeps each asset's chain head. An entry that is t
 
 C8 (planned #1604). :rule[C6] and :rule[C7] hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
 
-C9 (planned #1628). Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at.
+C9. Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at. An entry that does not verify is kept with its reason and judged again, and what was verified before it stands.
 
 :::
 
@@ -140,6 +140,7 @@ S2 (planned #1387). New remote content is fetched per library setting: metadata 
 - Anti-rewind: `capsule-sdk/src/sync/tests.rs::older_valid_cursor_is_refused_by_the_high_water_mark`, `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-sdk/src/sync/tests.rs::an_epoch_that_does_not_increase_resets_nothing`, `capsule-sdk/src/sync/tests.rs::a_resynced_entry_is_judged_by_its_chain`.
 - Disclosure: `capsule-server/tests/sync.rs::a_members_page_does_not_count_the_owners_other_albums`, `capsule-server/tests/sync.rs::a_members_cursor_does_not_state_the_owners_position`, `capsule-server/tests/sync.rs::a_non_member_a_former_member_and_an_unknown_album_get_one_refusal`.
 - Deletes: `capsule-server/tests/sync.rs::a_tombstone_carries_its_delete_record_and_names_what_a_restore_needs`, `capsule-server/tests/sync.rs::a_purged_tombstone_carries_no_manifest_and_the_purge_signal`.
+- Verification: `capsule-cli/src/remote/tests.rs::a_sync_lists_only_what_verifies`, `an_entry_that_does_not_verify_replaces_nothing` and `an_unverified_store_is_judged_when_the_library_opens`.
 - Not tested: withholding, which cannot be, and rewind against the native bindings and the web client.
 
 ## Gaps

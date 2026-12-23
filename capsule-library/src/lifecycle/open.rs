@@ -487,22 +487,7 @@ impl Workspace {
         &mut self,
         published: &DeviceDirectory,
     ) -> Result<Option<DeviceDirectory>> {
-        if !published.verify(&self.account.user_ik.verifying_key()) {
-            tracing::warn!("account directory refused: it does not verify under the user IK");
-            return Err(LifecycleError::UntrustedDirectory(
-                "the signature does not verify under this account's user identity key".into(),
-            ));
-        }
-        if published.core.user_id != self.account.user_id {
-            tracing::warn!(
-                published_user = %published.core.user_id,
-                "account directory refused: it names another account"
-            );
-            return Err(LifecycleError::UntrustedDirectory(format!(
-                "it names account {}, not {}",
-                published.core.user_id, self.account.user_id
-            )));
-        }
+        self.require_own_directory(published)?;
 
         let device_id = self.account.device.device_id;
         let own = self.directory.device(&device_id).cloned().ok_or_else(|| {
@@ -531,6 +516,43 @@ impl Workspace {
             "account directory extended with this device"
         );
         Ok(Some(self.directory.clone()))
+    }
+
+    /// Judge records by `published`, a signed directory of this account, and store nothing: what a
+    /// dry run does in place of [`extend_account_directory`](Self::extend_account_directory).
+    /// Returns the directory it stands in for, which the caller puts back the same way, or a later
+    /// run would take `published` for stored.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::UntrustedDirectory`] when `published` does not verify or names another
+    /// account. This workspace's directory is then unchanged.
+    #[tracing::instrument(skip_all, fields(published_version = published.core.directory_version))]
+    pub fn use_account_directory(&mut self, published: DeviceDirectory) -> Result<DeviceDirectory> {
+        self.require_own_directory(&published)?;
+        tracing::debug!("account directory held in memory; nothing stored");
+        Ok(std::mem::replace(&mut self.directory, published))
+    }
+
+    /// Refuse a directory this account did not sign, or that is another account's.
+    fn require_own_directory(&self, published: &DeviceDirectory) -> Result<()> {
+        if !published.verify(&self.account.user_ik.verifying_key()) {
+            tracing::warn!("account directory refused: it does not verify under the user IK");
+            return Err(LifecycleError::UntrustedDirectory(
+                "the signature does not verify under this account's user identity key".into(),
+            ));
+        }
+        if published.core.user_id != self.account.user_id {
+            tracing::warn!(
+                published_user = %published.core.user_id,
+                "account directory refused: it names another account"
+            );
+            return Err(LifecycleError::UntrustedDirectory(format!(
+                "it names account {}, not {}",
+                published.core.user_id, self.account.user_id
+            )));
+        }
+        Ok(())
     }
 
     fn create_inner(

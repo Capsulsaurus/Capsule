@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "The upload request was malformed.",
   "error.upload.missing_checksum": "The upload request was missing its integrity checksum.",
   "error.upload.missing_offset": "The upload request was missing its position marker.",
+  "error.upload.nonce_reused": "This item has already used this encryption value, so the file was not accepted. It must be encrypted again.",
   "error.upload.offset_mismatch": "The upload got out of sync and is realigning.",
   "error.upload.owner_not_permitted": "You can't upload on behalf of this user.",
   "error.upload.range_conflict": "Part of this upload is already on its way. Resuming…",

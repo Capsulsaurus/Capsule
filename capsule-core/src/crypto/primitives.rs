@@ -76,6 +76,34 @@ pub struct Argon2Params {
     pub p_cost: u32,
 }
 
+impl Argon2Params {
+    /// The cheapest cost a password derivation accepts.
+    pub const FLOOR: Self = Self {
+        mem_kib: 128 * 1024,
+        t_cost: 3,
+        p_cost: 1,
+    };
+
+    /// The dearest cost a password derivation accepts: what an opener can be made to pay.
+    pub const CEILING: Self = Self {
+        mem_kib: 1024 * 1024,
+        t_cost: 8,
+        p_cost: 4,
+    };
+
+    /// Whether every parameter lies between [`FLOOR`](Self::FLOOR) and
+    /// [`CEILING`](Self::CEILING).
+    #[must_use]
+    pub const fn within_bounds(self) -> bool {
+        self.mem_kib >= Self::FLOOR.mem_kib
+            && self.mem_kib <= Self::CEILING.mem_kib
+            && self.t_cost >= Self::FLOOR.t_cost
+            && self.t_cost <= Self::CEILING.t_cost
+            && self.p_cost >= Self::FLOOR.p_cost
+            && self.p_cost <= Self::CEILING.p_cost
+    }
+}
+
 impl DeviceTier {
     /// Canonical Argon2id parameters for this tier (see the primitives doc's table).
     pub fn params(self) -> Argon2Params {

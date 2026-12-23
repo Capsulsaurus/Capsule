@@ -113,6 +113,9 @@ pub fn summary_lines(summary: &SyncSummary) -> Vec<Line<'static>> {
             .fg(Color::Yellow),
         ));
     }
+    for advice in crate::syncstore::unverified_advice(&summary.unverified) {
+        lines.push(Line::from(advice.fg(Color::Yellow)));
+    }
     if summary.resynced || !summary.held.is_empty() {
         lines.push(Line::from(
             "Run `capsule sync reannounce --library PATH` to give it back what your library holds.",

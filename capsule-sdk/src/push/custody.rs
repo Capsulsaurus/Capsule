@@ -173,8 +173,8 @@ pub fn server_origin(endpoint: &str) -> Result<String, ServerKeysError> {
 }
 
 /// Fetch the published attestation-key history of the server at `endpoint` and check it against
-/// the history the library at `root` pinned for its origin: pinned on first contact, re-pinned
-/// when only extended, refused when a pinned key was dropped or replaced
+/// the history the library at `root` pinned for its origin: pinned on first contact, extended by a
+/// key a pinned one signed in, refused when a pinned key was dropped or replaced
 /// ([`pin_attestation_keys`]). The returned pinned history is what every receipt and signed
 /// attestation is verified under.
 ///
@@ -195,8 +195,9 @@ pub async fn pinned_attestation_keys(
     let pinned = pin_attestation_keys(root, &origin, &published)?;
     tracing::info!(
         %origin,
-        published = published.len(),
+        published = published.keys.len(),
         pinned = pinned.keys.len(),
+        unverified = pinned.unverified.len(),
         outcome = ?pinned.outcome,
         "attestation keys checked against the pin"
     );

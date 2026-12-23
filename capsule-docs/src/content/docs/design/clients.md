@@ -47,7 +47,7 @@ The full list is [](/design/threat-model/validation/#client-side-validation-inva
 
 :::rules[Checking received state]{complete}
 
-A1 (planned #1628). A client applies no state it cannot validate. Every received manifest, on every path, goes through the core's one `verify_asset` ([](/design/cryptography/write-authorization/)), and a failure is quarantined and shown: never dropped, never accepted.
+A1. A client applies no state it cannot validate. Every received manifest, on every path, goes through the core's one `verify_asset` ([](/design/cryptography/write-authorization/)), and a failure is quarantined and shown: never dropped, never accepted.
 
 A2. A remote head resolves to applied, held or quarantined. There is no fourth outcome in which it is ignored.
 

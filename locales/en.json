@@ -8467,6 +8467,10 @@
     "message": "The upload request was missing its position marker.",
     "context": "HTTP 400, invariant 9 family: X-Capsule-Offset header missing or unparseable on PATCH."
   },
+  "error.upload.nonce_reused": {
+    "message": "This item has already used this encryption value, so the file was not accepted. It must be encrypted again.",
+    "context": "Reported when an upload is finalized: the signed manifest repeats the key epoch and nonce prefix of an earlier version of the same item with a different file. The client encrypts the file again with a fresh random value; the user has nothing to correct."
+  },
   "error.upload.offset_mismatch": {
     "message": "The upload got out of sync and is realigning.",
     "context": "HTTP 409, sent only by servers that predate block-grid uploads: PATCH offset differs from the current received-byte count, with the authoritative offset; the client realigns. A current server admits ranges in any order and answers range_conflict instead; the key stays so a client talking to an older server still localizes it."

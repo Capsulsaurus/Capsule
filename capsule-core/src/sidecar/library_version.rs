@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-pub const CURRENT_LIBRARY_VERSION: u8 = 1;
+/// The library layout this build reads and writes. 2: a password wrap binds its purpose, and a
+/// blob's bytes begin with its header.
+pub const CURRENT_LIBRARY_VERSION: u8 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LibraryVersionCbor {

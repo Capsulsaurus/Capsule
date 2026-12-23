@@ -14,7 +14,9 @@ use uuid::Uuid;
 
 use super::manifest::{ASSET_MANIFEST_SCHEMA, AssetManifest, ManifestCore, ManifestSchema};
 use crate::cbor;
+use crate::crypto::encryption::Spent;
 use crate::crypto::hash::{self, Hash32};
+use crate::crypto::keys::AmkVersion;
 
 /// The provenance-record version this build writes, and the newest it reads.
 pub const PROVENANCE_RECORD_VERSION: u16 = 1;
@@ -174,6 +176,10 @@ pub enum ChainError {
     /// A record's manifest prior hash does not mirror the record's prior hash.
     #[error("manifest prior hash does not mirror the record")]
     MirrorMismatch,
+    /// A continuation carries a wrapped file key its predecessor did not, or alters or drops it
+    /// without replacing the bytes.
+    #[error("record changes how the asset's file key is obtained")]
+    FileKeyChanged,
 }
 
 /// An in-memory append-only provenance chain for one asset.
@@ -210,6 +216,32 @@ impl ProvenanceChain {
         &self.records
     }
 
+    /// Every sealing of the original this chain names, for the next one under `epoch`'s key. The
+    /// asset's derivatives are sealed under the same id and are added by whoever holds their
+    /// manifests.
+    #[must_use]
+    pub fn spent_originals(&self, epoch: AmkVersion) -> Spent {
+        let mut spent = Spent::new(epoch);
+        for record in &self.records {
+            let core = &record.manifest.core;
+            spent.add(core.amk_version, core.key_commitment);
+        }
+        spent
+    }
+
+    /// Every sealing of the metadata blob this chain names, for the next one under `epoch`'s key.
+    #[must_use]
+    pub fn spent_metadata(&self, epoch: AmkVersion) -> Spent {
+        let mut spent = Spent::new(epoch);
+        for record in &self.records {
+            let core = &record.manifest.core;
+            if let Some(commitment) = core.metadata_key_commitment {
+                spent.add(core.amk_version, commitment);
+            }
+        }
+        spent
+    }
+
     /// Append a record, enforcing the chain invariants:
     /// the first record must be a `create` with a null prior; every later record's prior
     /// must equal the current head; and each record's manifest prior must mirror it.
@@ -231,6 +263,13 @@ impl ProvenanceChain {
                 }
                 if record.prior_provenance_hash != Some(head) {
                     return Err(ChainError::BrokenLink);
+                }
+                let prior = self
+                    .records
+                    .last()
+                    .expect("a chain with a head has a record");
+                if !record.manifest.core.keeps_file_key_of(&prior.manifest.core) {
+                    return Err(ChainError::FileKeyChanged);
                 }
             }
         }
@@ -258,6 +297,10 @@ impl ProvenanceChain {
                 }
                 if rec.prior_provenance_hash != expected_prior {
                     return Err(ChainError::BrokenLink);
+                }
+                let prior = &records[i - 1].manifest.core;
+                if !rec.manifest.core.keeps_file_key_of(prior) {
+                    return Err(ChainError::FileKeyChanged);
                 }
             }
             expected_prior = Some(rec.record_hash());

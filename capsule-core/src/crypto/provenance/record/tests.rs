@@ -24,9 +24,12 @@ fn record(action: Action, prior: Option<Hash32>) -> ProvenanceRecord {
         plaintext_size: 10,
         chunk_size: 65_520,
         nonce_prefix: [0; 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: None,
+        metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
         created_by_device: Uuid::from_u128(0xD1),
         client_version: "t".into(),
@@ -210,4 +213,117 @@ fn manifest_prior_must_mirror_record_prior() {
     let mut rec = record(Action::Delete, Some(head));
     rec.manifest.core.prior_provenance_hash = Some(Hash32([0x77; 32]));
     assert_eq!(chain.append(rec), Err(ChainError::MirrorMismatch));
+}
+
+/// `record` with its manifest core altered before signing.
+fn record_with(
+    action: Action,
+    prior: Option<Hash32>,
+    alter: impl FnOnce(&mut ManifestCore),
+) -> ProvenanceRecord {
+    let mut core = record(action, prior).manifest.core;
+    alter(&mut core);
+    ProvenanceRecord::new(
+        Uuid::from_u128(ASSET),
+        core.sign(&dev(), &wt()).unwrap(),
+        prior,
+    )
+}
+
+fn wrap(core: &mut ManifestCore) {
+    core.key_mode = KeyMode::Wrapped;
+    core.wrapped_file_key = Some(crate::crypto::provenance::WrappedFileKey(vec![0xAB; 60]));
+}
+
+/// The answer `append` and `verify_walk` both give for `next` after `first`.
+fn follows(first: &ProvenanceRecord, next: ProvenanceRecord) -> Result<(), ChainError> {
+    let mut chain = ProvenanceChain::new();
+    chain.append(first.clone()).unwrap();
+    let walked = ProvenanceChain::verify_walk(&[first.clone(), next.clone()]);
+    assert_eq!(chain.append(next), walked);
+    walked
+}
+
+#[test]
+fn only_the_create_introduces_a_wrapped_file_key() {
+    let derived = record(Action::Create, None);
+    let adopted = record_with(Action::Create, None, wrap);
+    let after_derived = Some(derived.record_hash());
+    let after_adopted = Some(adopted.record_hash());
+
+    // An adopted asset keeps its key through every action that keeps its bytes.
+    for action in [Action::MetadataUpdate, Action::Delete, Action::TrashRestore] {
+        assert_eq!(
+            follows(&adopted, record_with(action, after_adopted, wrap)),
+            Ok(())
+        );
+    }
+    // A replacement derives.
+    let replace = record_with(Action::Replace, after_adopted, |core| {
+        core.ciphertext_hash = Hash32([0xDD; 32]);
+    });
+    assert_eq!(follows(&adopted, replace), Ok(()));
+
+    let refused = [
+        // Introduced later.
+        follows(
+            &derived,
+            record_with(Action::MetadataUpdate, after_derived, wrap),
+        ),
+        // Dropped while the bytes stay, which would leave them unopenable.
+        follows(&adopted, record(Action::Delete, after_adopted)),
+        // Another key for the same bytes.
+        follows(
+            &adopted,
+            record_with(Action::MetadataUpdate, after_adopted, |core| {
+                wrap(core);
+                core.wrapped_file_key =
+                    Some(crate::crypto::provenance::WrappedFileKey(vec![1; 60]));
+            }),
+        ),
+        // The key kept for other bytes.
+        follows(
+            &adopted,
+            record_with(Action::MetadataUpdate, after_adopted, |core| {
+                wrap(core);
+                core.ciphertext_hash = Hash32([0xDD; 32]);
+            }),
+        ),
+        // A replacement under a wrapped key.
+        follows(&adopted, record_with(Action::Replace, after_adopted, wrap)),
+    ];
+    assert_eq!(refused, [const { Err(ChainError::FileKeyChanged) }; 5]);
+}
+
+/// A client's database keeps the binding of a head, so its value for given fields never moves.
+#[test]
+fn the_wrapped_key_binding_is_fixed_and_covers_every_kept_field() {
+    let mut core = record(Action::Create, None).manifest.core;
+    assert_eq!(
+        core.wrapped_key_binding(),
+        None,
+        "a derived key binds nothing"
+    );
+    core.ciphertext_hash = Hash32([1; 32]);
+    core.nonce_prefix = [2; 7];
+    core.amk_version = crate::crypto::keys::AmkVersion(3);
+    wrap(&mut core);
+    let binding = core.wrapped_key_binding().unwrap();
+    assert_eq!(
+        binding.to_hex(),
+        "2beea2555561c69ade53db18a1a2bfa2d9fb87c53d1dcb7eae315f1f6aae8087"
+    );
+    let changes: [fn(&mut ManifestCore); 4] = [
+        |core| core.ciphertext_hash = Hash32([9; 32]),
+        |core| core.nonce_prefix = [9; 7],
+        |core| core.amk_version = crate::crypto::keys::AmkVersion(9),
+        |core| {
+            core.wrapped_file_key = Some(crate::crypto::provenance::WrappedFileKey(vec![9; 60]));
+        },
+    ];
+    for change in changes {
+        let mut other = core.clone();
+        change(&mut other);
+        assert_ne!(other.wrapped_key_binding(), Some(binding));
+    }
 }

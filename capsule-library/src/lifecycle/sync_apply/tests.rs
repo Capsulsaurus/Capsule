@@ -1,4 +1,6 @@
 use capsule_core::cbor;
+use capsule_core::crypto::encryption::blob_commitment;
+use capsule_core::crypto::keys::AmkVersion;
 use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 
@@ -320,12 +322,18 @@ fn a_sidecar_not_written_with_its_record_is_quarantined() {
     let signed = ws.asset(&asset).unwrap().sidecar.clone();
     let amk = Amk::from_bytes(ws.album(&album).unwrap().amks[&1]);
     let verdict = |sidecar: &SidecarV1| {
-        let (blob, _) =
-            seal_metadata_blob(&amk, &asset, &sidecar.to_canonical_vec(), None).unwrap();
+        let (blob, _) = seal_metadata_blob(
+            &amk,
+            &asset,
+            &sidecar.to_canonical_vec(),
+            &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .unwrap();
         // The second device writes the record, whoever signed the sidecar.
         let mut core = core.clone();
         core.created_by_device = ws.device_id();
         core.metadata_blob_hash = Some(blob_ciphertext_hash(&blob));
+        core.metadata_key_commitment = blob_commitment(&blob);
         let wire = Wire {
             manifest_cbor: cbor::to_canonical_vec(&signed_record(&ws, album, core)).unwrap(),
             metadata_blob: blob,
@@ -672,10 +680,10 @@ fn a_whole_file_sealed_by_another_member_is_refused_though_every_tag_verifies() 
     let epoch = core.amk_version.0;
     let file_key = ws.file_key(&ws.albums[&album], epoch, &core.file_id, &core.nonce_prefix);
     let other = vec![7; ws.read_plaintext(&asset).unwrap().len()];
-    let (_, swapped) = encrypt_asset_vec_with_prefix(&file_key, core.nonce_prefix, &other);
+    let (_, swapped) = encrypt_asset_vec_with_prefix(&file_key, core.stream_id(), &other);
     assert_eq!(swapped.len(), wire.ciphertext.len());
     assert_eq!(
-        decrypt_asset_vec(&file_key, &core.nonce_prefix, &swapped).unwrap(),
+        decrypt_asset_vec(&file_key, &core.stream_id(), &swapped).unwrap(),
         other
     );
 
@@ -1187,9 +1195,10 @@ fn replacement(pair: &mut Pair, original: &[u8]) -> Wire {
         .b
         .original_file_key(pair.b.album(&album).unwrap(), &core)
         .unwrap();
-    let ciphertext = encrypt_asset_vec_with_prefix(&key, core.nonce_prefix, original).1;
-    core.ciphertext_hash = capsule_core::crypto::hash::hash_bytes(&ciphertext);
-    core.plaintext_size = original.len() as u64;
+    let (sealed, ciphertext) = encrypt_asset_vec_with_prefix(&key, core.stream_id(), original);
+    core.ciphertext_hash = sealed.ciphertext_hash;
+    core.plaintext_size = sealed.plaintext_size;
+    core.chunk_root = sealed.chunk_root;
     Wire {
         manifest_cbor: cbor::to_canonical_vec(&signed_record(&pair.b, album, core)).unwrap(),
         metadata_blob: next.metadata_blob,
@@ -1873,6 +1882,67 @@ fn a_held_asset_adopts_with_the_history_unread() {
     );
 }
 
+/// Bytes that are not the ones a receipt names are told apart from a damaged copy, whether the
+/// disagreement shows in the head's digest or in the stream. Without a receipt they are refused.
+#[test]
+fn bytes_that_disagree_with_a_receipt_are_an_address_disagreement() {
+    use capsule_core::crypto::keys::HybridSigningKey;
+    use capsule_core::crypto::receipts::{CustodyReceipt, CustodyReceiptCore};
+    use capsule_core::crypto::signed_kind::SignedKind;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (ws, album, asset, wire) = seeded(&lib, &src);
+    let expected = hash_bytes(&wire.ciphertext);
+    let mut other = wire.ciphertext.clone();
+    *other.last_mut().unwrap() ^= 1;
+    let mut lying = entry(album, &wire, None).head();
+    lying.original_ciphertext_hash = hash_bytes(&other);
+    let open = |head, bytes: &[u8]| {
+        ws.open_remote_original_from(head, bytes, Vec::new())
+            .unwrap()
+    };
+    let honest = entry(album, &wire, None).head();
+    assert!(matches!(open(lying, &other), RemoteOriginal::Refused(_)));
+    assert!(matches!(open(honest, &other), RemoteOriginal::Refused(_)));
+
+    let core = CustodyReceiptCore {
+        version: "custody-receipt/v1".into(),
+        owner_id: None,
+        crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+        protocol_version: "2026-05-31".into(),
+        server_id: "capsule.example".into(),
+        server_key_id: Hash32([0x11; 32]),
+        receipt_seq: 1,
+        prior_receipt_hash: None,
+        upload_id: "sess-1".into(),
+        asset_id: asset.to_string(),
+        blob_role: "original".into(),
+        ciphertext_hash: expected,
+        size: wire.ciphertext.len() as u64,
+        envelope_hash: None,
+        uploaded_by_user: Uuid::nil().to_string(),
+        uploaded_by_device: None,
+        received_at: "2026-01-01T00:00:00Z".into(),
+        unknown: Default::default(),
+    };
+    let server_sig = HybridSigningKey::from_seed64(&[0x42; 64])
+        .sign(SignedKind::CustodyReceipt, &core.signing_bytes());
+    let capture = ws.asset(&asset).map(|asset| asset.capture_utc);
+    crate::library::append_receipt(ws.root(), capture, &CustodyReceipt { core, server_sig })
+        .unwrap();
+    let disagreement = RemoteOriginal::AddressDisagreement {
+        asset_id: asset,
+        expected,
+    };
+    assert_eq!(open(lying, &other), disagreement);
+    assert_eq!(open(honest, &other), disagreement);
+    assert!(matches!(
+        open(honest, &wire.ciphertext),
+        RemoteOriginal::Opened { .. }
+    ));
+}
+
 /// The sweep takes an original fetched from the server and never one this device is the source
 /// of. The swept asset stays held, across a reopen too.
 #[test]
@@ -1905,4 +1975,101 @@ fn the_cache_sweep_takes_a_fetched_original_and_never_an_owned_one() {
     assert!(b.assets_without_original().is_empty());
     let again = crate::library::cache_sweep(b.db(), b.root(), 0).unwrap();
     assert_eq!(again.evicted.len(), 1);
+}
+
+/// A chain verifies whole from its create, or from a head verified before, and changes nothing. One
+/// with a record missing, or a head that names another original, does not.
+#[test]
+fn a_remote_chain_verifies_from_its_create_or_from_a_held_head() {
+    let mut pair = pair();
+    let (asset, album) = (pair.asset, pair.album);
+    pair.a.tag_add(&asset, "dusk").unwrap();
+    pair.a.soft_delete(&asset, 30).unwrap();
+    let history = history_of(&pair.a, asset);
+    let head = live_wire(&pair.a, asset).manifest_cbor;
+    let whole = [history.clone(), vec![head.clone()]].concat();
+    let verify = |records: &[Vec<u8>], original, held| {
+        pair.b
+            .verify_remote_chain(album, records, original, held)
+            .unwrap()
+    };
+
+    assert_eq!(verify(&whole, None, None), Ok(()));
+    let tail = std::slice::from_ref(&head);
+    let held = VerifiedHead::of(&ProvenanceRecord::decode(history.last().unwrap()).unwrap());
+    assert_eq!(verify(tail, None, Some(held)), Ok(()));
+    assert!(pair.b.asset(&asset).is_none(), "nothing is applied");
+
+    let forged_chain = SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+        capsule_core::crypto::verify_asset::RejectReason::ForgedChain,
+    ));
+    assert_eq!(verify(tail, None, None), Err(forged_chain.clone()));
+    let gap = [history[0].clone(), head];
+    assert_eq!(verify(&gap, None, None), Err(forged_chain));
+    assert!(verify(&whole, Some(Hash32([9; 32])), None).is_err());
+}
+
+/// M6: a record that keeps the bytes keeps their key. One that gains a wrapped key, loses it or
+/// swaps it is refused, though a device and a writer of the album signed it, whether it follows
+/// another fetched record or the head held from before. A replace may leave the wrapped key.
+#[test]
+fn a_remote_chain_that_changes_its_file_key_is_refused() {
+    use capsule_core::crypto::provenance::{KeyMode, ManifestCore, WrappedFileKey};
+
+    let mut pair = pair();
+    let (asset, album) = (pair.asset, pair.album);
+    pair.a.tag_add(&asset, "dusk").unwrap();
+    let edit = pair.a.asset(&asset).unwrap().chain.records()[1]
+        .manifest
+        .core
+        .clone();
+    let wrapped = |core: &ManifestCore, key: u8| {
+        let mut core = core.clone();
+        core.key_mode = KeyMode::Wrapped;
+        core.wrapped_file_key = Some(WrappedFileKey(vec![key; 60]));
+        core
+    };
+    let derived_create = pair.a.asset(&asset).unwrap().chain.records()[0].clone();
+    let adopted_create = signed_record(&pair.a, album, wrapped(&derived_create.manifest.core, 1));
+    let after = |create: &ProvenanceRecord, mut core: ManifestCore| {
+        core.prior_provenance_hash = Some(create.record_hash());
+        signed_record(&pair.a, album, core)
+    };
+    let verdicts = |create: &ProvenanceRecord, next: ProvenanceRecord| {
+        let bytes = [create, &next].map(|record| cbor::to_canonical_vec(record).unwrap());
+        let verify = |records: &[Vec<u8>], held| {
+            pair.b
+                .verify_remote_chain(album, records, None, held)
+                .unwrap()
+        };
+        let whole = verify(&bytes, None);
+        let from_held = verify(&bytes[1..], Some(VerifiedHead::of(create)));
+        assert_eq!(whole, from_held);
+        whole
+    };
+
+    let kept = after(&adopted_create, wrapped(&edit, 1));
+    assert_eq!(verdicts(&adopted_create, kept), Ok(()));
+    let mut replace = edit.clone();
+    replace.action = Action::Replace;
+    replace.ciphertext_hash = Hash32([7; 32]);
+    let replaced = after(&adopted_create, replace);
+    assert_eq!(verdicts(&adopted_create, replaced), Ok(()));
+
+    for (create, core) in [
+        (&derived_create, wrapped(&edit, 1)),
+        (&adopted_create, edit.clone()),
+        (&adopted_create, wrapped(&edit, 2)),
+    ] {
+        let verdict = verdicts(create, after(create, core));
+        assert!(
+            matches!(
+                verdict,
+                Err(SyncApplyOutcome::Quarantined(
+                    QuarantineReason::MalformedManifest(_)
+                ))
+            ),
+            "{verdict:?}"
+        );
+    }
 }

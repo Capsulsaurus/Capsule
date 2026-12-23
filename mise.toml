@@ -369,6 +369,7 @@ description = "Type-check the wasm32 sealing surface (capsule-core no-default-fe
 run = [
   "cargo check --locked -p capsule-core --target wasm32-unknown-unknown --no-default-features",
   "cargo check --locked -p capsule-wasm --target wasm32-unknown-unknown",
+  "cargo check --locked -p capsule-wasm --target wasm32-unknown-unknown --features kat",
 ]
 
 # Boundary gate for the retired architecture (Salvo, GraphQL/gRPC, Progenitor, the legacy
@@ -551,6 +552,13 @@ run = "cargo clippy --locked -p capsule-sdk --features ffi --all-targets -- $CLI
 [tasks.build-http3]
 run = "cargo build --locked -p capsule-sdk --features http3"
 
+# The known answers the Rust and browser crypto tests read. The generator is Python over hashlib and
+# OpenSSL, written from the design pages: never point it at the Rust code. Needs `uv`,
+# which fetches the one dependency.
+[tasks.crypto-vectors]
+description = "Regenerate capsule-core/tests/vectors/vectors.json with the independent implementation"
+run = "uv run -q capsule-core/tests/vectors/generate.py"
+
 [tasks.lint-check-http3]
 run = "cargo clippy --locked -p capsule-sdk --features http3 --all-targets -- $CLIPPY_FLAGS"
 
@@ -634,6 +642,18 @@ run = [
   "wasm-bindgen target/wasm32-unknown-unknown/release/capsule_wasm.wasm --out-dir capsule-web/src/generated/wasm --target web",
 ]
 
+# The same module with the `kat` feature: it adds `sealDropDerand`, which takes every random value of
+# a drop seal from its caller, for `drop-seal.test.ts`. A second build into its own directory, so
+# the module `build-web` bundles never has it. Ordered behind `build-wasm` because both builds
+# write the same `target/` file.
+[tasks.build-wasm-kat]
+description = "Build capsule-wasm's test-only variant for the guest-drop bun KAT"
+depends = ["build-wasm"]
+run = [
+  "cargo build --locked -p capsule-wasm --target wasm32-unknown-unknown --release --features kat",
+  "wasm-bindgen target/wasm32-unknown-unknown/release/capsule_wasm.wasm --out-dir capsule-web/src/generated/wasm-kat --target web",
+]
+
 # Digest the public half of the capsule_wasm.d.ts `build-wasm` emits into the committed
 # capsule-wasm/wasm-surface.d.ts that /reference/sdk/wasm/ is generated from. The check is in
 # `check-web`, not `check-rust`: producing the declaration file needs wasm-bindgen-cli, which
@@ -653,7 +673,7 @@ run = "cargo run --locked -q -p xtask -- wasm-surface --check"
 # seals via the real issuer crypto; wasm reopens — proving byte-identical interop). Written to the
 # gitignored capsule-web/src/generated/ tree.
 #
-# Ordered behind `build-wasm`, and `drop-kat` behind this one, so the three cargo tasks under
+# Ordered behind `build-wasm-kat`, and `drop-kat` behind this one, so the cargo tasks under
 # `check-web` never run at once. They are the only cargo in that graph, and mise runs independent
 # dependencies in parallel: concurrently they thrash the single `target/` lock — the same reason
 # `check` and `check-rust` are sequential — and on a cold machine each one triggers rustup's
@@ -662,18 +682,18 @@ run = "cargo run --locked -q -p xtask -- wasm-surface --check"
 # build; the edge is ordering, exactly as `test-swift-ui` depends on `test-swift`.
 [tasks.share-kat]
 description = "Generate the share-link cross-language KAT fixture for the web bun test"
-depends = ["build-wasm"]
-run = "cargo run --locked -q -p xtask -- share-kat"
+depends = ["build-wasm-kat"]
+run = "cargo run --locked -q -p xtask --features kat -- share-kat"
 
 # Generate the deterministic cross-language guest-drop KAT fixture the bun test reproduces: the browser (WASM) seals, and this fixture pins the byte-identical Rust `seal_drop_derand`
 # output + the passphrase abuse-gate proof. Written to the gitignored capsule-web/src/generated/.
 [tasks.drop-kat]
 description = "Generate the guest-drop cross-language KAT fixture for the web bun test"
 depends = ["share-kat"]
-run = "cargo run --locked -q -p xtask -- drop-kat"
+run = "cargo run --locked -q -p xtask --features kat -- drop-kat"
 
-# test-web loads the wasm module + both KAT fixtures. Naming `drop-kat` alone is enough: it
-# pulls in `share-kat`, which pulls in `build-wasm`. Listing all three would say nothing extra
+# test-web loads both wasm modules + both KAT fixtures. Naming `drop-kat` alone is enough: it
+# pulls in `share-kat`, which pulls in both wasm builds. Listing them all would say nothing extra
 # and would invite someone to "parallelise" them again — see the note on `share-kat`.
 #
 # No `--pass-with-no-tests`: suites exist under capsule-web/src/**, so bare `bun test` is green
@@ -685,13 +705,13 @@ depends = ["drop-kat"]
 run = "bun test"
 
 # Neither rsbuild (which strips types) nor `bun test` runs the TypeScript compiler, so without
-# this gate type errors in capsule-web reach master unseen. It depends on `build-wasm` because
-# the share and drop modules import the generated glue's declarations; the wasm build is the one
-# `test-web` and `build-web` already share, so this adds no cargo run to the graph.
+# this gate type errors in capsule-web reach master unseen. It depends on both wasm builds because
+# the share and drop modules and their tests import the generated glue's declarations; `test-web`
+# already runs both, so this adds no cargo run to the graph.
 [tasks.typecheck-web]
 description = "Type-check capsule-web, its bun tests included"
 dir = "capsule-web"
-depends = ["build-wasm"]
+depends = ["build-wasm-kat"]
 run = "bunx tsc --noEmit -p ."
 
 # build-web bundles the guest share viewer, which imports the generated wasm glue.

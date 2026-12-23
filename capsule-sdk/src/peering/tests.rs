@@ -158,10 +158,21 @@ impl Fx {
     ) -> (Vec<ProvenanceRecord>, Vec<u8>, Vec<u8>) {
         let amk = Amk::from_bytes(self.amk);
         let file_id = Uuid::from_u128(asset);
-        let (enc, ct, _fk) = encrypt_asset_rekey(&amk, &file_id, plaintext, None).unwrap();
-        let meta = seal_metadata_blob(&amk, &file_id, b"{sidecar}", None)
-            .unwrap()
-            .0;
+        let (enc, ct, _fk) = encrypt_asset_rekey(
+            &amk,
+            &file_id,
+            plaintext,
+            &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .unwrap();
+        let meta = seal_metadata_blob(
+            &amk,
+            &file_id,
+            b"{sidecar}",
+            &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .unwrap()
+        .0;
         let metadata_blob_hash = commit_meta.then(|| hash_bytes(&meta));
 
         let mut chain: Vec<ProvenanceRecord> = Vec::new();
@@ -183,9 +194,12 @@ impl Fx {
                 plaintext_size: enc.plaintext_size,
                 chunk_size: enc.chunk_size,
                 nonce_prefix: enc.nonce_prefix,
+                key_commitment: enc.key_commitment,
+                chunk_root: enc.chunk_root,
                 key_mode: KeyMode::Derived,
                 wrapped_file_key: None,
                 metadata_blob_hash,
+                metadata_key_commitment: metadata_blob_hash.map(|_| Hash32([0; 32])),
                 created_by_user: Uuid::from_u128(USER),
                 created_by_device: self.id_a,
                 client_version: "t".into(),
