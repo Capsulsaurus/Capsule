@@ -298,7 +298,11 @@ fn the_signature_itself_is_the_one_unsigned_pull_request_that_passes() {
     assert_eq!(github.check().0, Some(0));
 
     github.proposed(&signature_but("/committer/login", "Octocat".into()), PATCH);
-    assert_eq!(github.check().0, Some(0), "signed with the author's own key");
+    assert_eq!(
+        github.check().0,
+        Some(0),
+        "signed with the author's own key"
+    );
 
     let rewrites_last_line = "@@ -1 +1,2 @@\n-- hubot agrees to CLA.md, 2026-01-01\n\\ No newline at end of file\n+- hubot agrees to CLA.md, 2026-01-01\n+- octocat agrees to CLA.md, 2026-01-31";
     github.proposed(
