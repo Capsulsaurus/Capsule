@@ -50,8 +50,8 @@ use super::ids::{
     OidcNonce, OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
 };
 use super::upload::{
-    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,
-    UploadSessionStatus, UploadSessionStore,
+    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UnclaimedFail,
+    UploadSessionRecord, UploadSessionStatus, UploadSessionStore,
 };
 use super::{StoreError, StoreFuture, deadline};
 
@@ -1198,6 +1198,60 @@ pub async fn an_unclaimed_discard_never_takes_a_claimed_session(h: &dyn Harness)
             .fail_processing(&failed.upload_id, "error.upload.hash_mismatch")
             .await,
         "fail_processing",
+    );
+
+    let refused = upload("unclaimed-refused", "a", "uploader", 0);
+    ok(store.open(refused.clone()).await, "open");
+    match ok(
+        store
+            .fail_unclaimed(&refused.upload_id, "error.quota.suspended")
+            .await,
+        "fail_unclaimed",
+    ) {
+        UnclaimedFail::Failed(record) => {
+            assert_eq!(record.status, UploadSessionStatus::FailedProcessing);
+            assert_eq!(
+                record.failure_code.as_deref(),
+                Some("error.quota.suspended")
+            );
+            assert_eq!(
+                present(
+                    ok(store.read(&refused.upload_id).await, "read"),
+                    "a failed session keeps its record"
+                ),
+                *record
+            );
+        }
+        other => panic!("an open session must be failed, got {other:?}"),
+    }
+    for (record, status) in [
+        (&claimed, UploadSessionStatus::WaitingForProcessing),
+        (&failed, UploadSessionStatus::FailedProcessing),
+        (&refused, UploadSessionStatus::FailedProcessing),
+    ] {
+        assert_eq!(
+            ok(
+                store.fail_unclaimed(&record.upload_id, "error.other").await,
+                "fail_unclaimed"
+            ),
+            UnclaimedFail::Claimed,
+            "a {status:?} session is not failed again"
+        );
+        let held = present(
+            ok(store.read(&record.upload_id).await, "read"),
+            "the session",
+        );
+        assert_eq!(held.status, status);
+        assert_ne!(held.failure_code.as_deref(), Some("error.other"));
+    }
+    assert_eq!(
+        ok(
+            store
+                .fail_unclaimed(&UploadId::new("unclaimed-unknown"), "error.other")
+                .await,
+            "fail_unclaimed"
+        ),
+        UnclaimedFail::NotFound
     );
 
     match ok(

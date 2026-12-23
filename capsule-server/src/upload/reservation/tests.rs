@@ -612,14 +612,15 @@ impl Harness {
         (record.status, record.failure_code)
     }
 
-    /// Whether `upload` is gone from the session store.
-    async fn discarded(&self, upload: &UploadId) -> bool {
-        self.context
-            .sessions()
-            .read(upload)
+    /// Suspend `user`'s quota, as an operator does.
+    async fn suspend(&self, user: &UserId) {
+        self.quotas
+            .suspend(
+                user,
+                Timestamp::from_second(1_800_000_000).expect("in range"),
+            )
             .await
-            .expect("the store answers")
-            .is_none()
+            .expect("suspended");
     }
 
     /// Whether `upload`'s stage is gone: dropping it again finds nothing.
@@ -633,7 +634,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn another_accounts_session_over_its_hard_limit_is_discarded_not_charged() {
+async fn another_accounts_uploading_session_is_charged_past_its_limit_and_keeps_running() {
     let h = limited_harness(tight());
     let other = UserId::new("reservation-other".to_owned());
     h.charge(&uploader()).await;
@@ -644,35 +645,50 @@ async fn another_accounts_session_over_its_hard_limit_is_discarded_not_charged()
 
     assert_eq!(
         release(&h.context, &ended).await.expect("answers"),
-        Released::Released
+        Released::Restored
     );
     assert_eq!(
         h.used(&other).await,
-        BYTES.len() as u64,
-        "the dedup never carries the other account over its hard limit"
+        2 * BYTES.len() as u64,
+        "the session was admitted when it was created, so its bytes are charged"
     );
-    assert!(
-        h.discarded(&theirs.upload_id).await,
-        "a session that cannot be charged may not go on to store its bytes"
+    assert_eq!(
+        h.status(&theirs.upload_id).await,
+        (UploadSessionStatus::Uploading, None),
+        "and it goes on uploading"
     );
-    assert!(
-        h.unstaged(&theirs.upload_id).await,
-        "its stage was already dropped"
-    );
+    assert!(!h.unstaged(&theirs.upload_id).await, "its stage is kept");
 }
 
 #[tokio::test]
-async fn another_accounts_suspended_session_is_discarded_not_charged() {
+async fn a_session_charged_past_its_limit_gives_the_charge_back_when_it_ends() {
+    let h = limited_harness(tight());
+    let other = UserId::new("reservation-other".to_owned());
+    h.charge(&uploader()).await;
+    h.fill(&other).await;
+    let theirs = session_of(&other, "theirs", UploadSessionStatus::Uploading);
+    h.open(theirs.clone()).await;
+    let ended = session("cancelled", UploadSessionStatus::Pending);
+    release(&h.context, &ended).await.expect("answers");
+
+    h.context
+        .sessions()
+        .discard(&theirs.upload_id)
+        .await
+        .expect("answers");
+    assert_eq!(
+        release(&h.context, &theirs).await.expect("answers"),
+        Released::Released
+    );
+    assert_eq!(h.used(&other).await, BYTES.len() as u64);
+}
+
+#[tokio::test]
+async fn another_accounts_suspended_session_is_failed_with_its_quota_code() {
     let h = harness();
     let other = UserId::new("reservation-other".to_owned());
     h.charge(&uploader()).await;
-    h.quotas
-        .suspend(
-            &other,
-            Timestamp::from_second(1_800_000_000).expect("in range"),
-        )
-        .await
-        .expect("suspended");
+    h.suspend(&other).await;
     let theirs = session_of(&other, "theirs", UploadSessionStatus::Pending);
     h.open(theirs.clone()).await;
     let ended = session("cancelled", UploadSessionStatus::Pending);
@@ -686,19 +702,26 @@ async fn another_accounts_suspended_session_is_discarded_not_charged() {
         0,
         "a suspended account is never charged"
     );
-    assert!(h.discarded(&theirs.upload_id).await);
+    assert_eq!(
+        h.status(&theirs.upload_id).await,
+        (
+            UploadSessionStatus::FailedProcessing,
+            Some(error_codes::QUOTA_SUSPENDED.to_owned())
+        ),
+        "its next request is told why, rather than that it never existed"
+    );
     assert!(h.unstaged(&theirs.upload_id).await);
 }
 
 #[tokio::test]
-async fn a_refused_session_hands_the_charge_to_the_next_live_one() {
-    let h = limited_harness(tight());
-    let full = UserId::new("reservation-full".to_owned());
+async fn a_suspended_session_hands_the_charge_to_the_next_live_one() {
+    let h = harness();
+    let suspended = UserId::new("reservation-suspended".to_owned());
     let roomy = UserId::new("reservation-roomy".to_owned());
     h.charge(&uploader()).await;
-    h.fill(&full).await;
-    // Listed smallest id first, so the full account's session is asked first.
-    let refused = session_of(&full, "a-full", UploadSessionStatus::Uploading);
+    h.suspend(&suspended).await;
+    // Listed smallest id first, so the suspended account's session is asked first.
+    let refused = session_of(&suspended, "a-suspended", UploadSessionStatus::Uploading);
     let charged = session_of(&roomy, "b-roomy", UploadSessionStatus::Uploading);
     h.open(refused.clone()).await;
     h.open(charged.clone()).await;
@@ -708,9 +731,12 @@ async fn a_refused_session_hands_the_charge_to_the_next_live_one() {
         release(&h.context, &ended).await.expect("answers"),
         Released::Restored
     );
-    assert_eq!(h.used(&full).await, BYTES.len() as u64);
+    assert_eq!(h.used(&suspended).await, 0);
     assert_eq!(h.used(&roomy).await, BYTES.len() as u64);
-    assert!(h.discarded(&refused.upload_id).await);
+    assert_eq!(
+        h.status(&refused.upload_id).await.0,
+        UploadSessionStatus::FailedProcessing
+    );
     assert_eq!(
         h.status(&charged.upload_id).await.0,
         UploadSessionStatus::Uploading

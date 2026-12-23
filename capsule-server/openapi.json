@@ -19103,7 +19103,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Quota suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",

@@ -686,6 +686,17 @@ pub enum ChunkRejection {
         code: crate::problem::Code,
     },
 
+    /// The account's quota was suspended while this session's bytes were nobody's charge, so the
+    /// session was failed. Nothing more of it can be stored until the operator lifts the
+    /// suspension.
+    #[error("this account's quota is suspended")]
+    #[problem(status = 403, title = "Quota suspended")]
+    QuotaSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// The chunk is larger than the protocol's 16 MiB ceiling.
     #[error("a chunk may be at most {MAX_CHUNK_BYTES} bytes")]
     #[problem(status = 413, title = "Chunk too large")]
@@ -1527,6 +1538,11 @@ pub async fn append_chunk(
             "a chunk was refused: not an album upload of this caller's"
         );
         return Err(ChunkRejection::session_not_found());
+    }
+    if record.failure_code.as_deref() == Some(error_codes::QUOTA_SUSPENDED) {
+        return Err(ChunkRejection::QuotaSuspended {
+            code: error_codes::QUOTA_SUSPENDED.into(),
+        });
     }
     if !record.status.is_active() || record.status == UploadSessionStatus::WaitingForProcessing {
         return Err(ChunkRejection::session_not_active());

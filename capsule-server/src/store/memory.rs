@@ -37,8 +37,8 @@ use super::ids::{
     SessionId, UploadId, UserId,
 };
 use super::upload::{
-    CommittedRange, FinalizeClaim, LIFETIME_CAP, UnclaimedDiscard, UploadSessionRecord,
-    UploadSessionStatus, UploadSessionStore,
+    CommittedRange, FinalizeClaim, LIFETIME_CAP, UnclaimedDiscard, UnclaimedFail,
+    UploadSessionRecord, UploadSessionStatus, UploadSessionStore,
 };
 use super::{Clock, StoreError, StoreFuture, deadline};
 
@@ -707,6 +707,30 @@ impl UploadSessionStore for InMemoryUploadSessions {
             };
             tracing::info!(%upload, "discarded an unclaimed upload session");
             Ok(UnclaimedDiscard::Discarded(Box::new(removed.record)))
+        })
+    }
+
+    fn fail_unclaimed<'a>(
+        &'a self,
+        upload: &'a UploadId,
+        failure_code: &'a str,
+    ) -> StoreFuture<'a, UnclaimedFail> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            let Some(entry) = state.sessions.get_mut(upload) else {
+                tracing::debug!(%upload, "an unclaimed failure found no session");
+                return Ok(UnclaimedFail::NotFound);
+            };
+            if !entry.record.status.is_evictable() {
+                tracing::debug!(%upload, "an unclaimed failure found the session claimed");
+                return Ok(UnclaimedFail::Claimed);
+            }
+            entry.record.status = UploadSessionStatus::FailedProcessing;
+            entry.record.failure_code = Some(failure_code.to_owned());
+            tracing::info!(%upload, failure_code, "failed an unclaimed upload session");
+            Ok(UnclaimedFail::Failed(Box::new(entry.record.clone())))
         })
     }
 

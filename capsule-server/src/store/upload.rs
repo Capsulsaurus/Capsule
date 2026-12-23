@@ -409,6 +409,18 @@ pub enum UnclaimedDiscard {
     NotFound,
 }
 
+/// The outcome of failing a session only while nobody has claimed its finalization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnclaimedFail {
+    /// The session was `Pending` or `Uploading` and is `FailedProcessing` now. The record is the
+    /// session as it was failed.
+    Failed(Box<UploadSessionRecord>),
+    /// The session's finalization is claimed, or it is terminal: it was left as it is.
+    Claimed,
+    /// No such session.
+    NotFound,
+}
+
 /// The lifetime cap an upload session is stored under.
 ///
 /// 24 hours, from design/filesystem/server.md: the store's own expiry *is* the cap. The record
@@ -509,6 +521,17 @@ pub trait UploadSessionStore: std::fmt::Debug + Send + Sync {
     /// finalizer: one of the two wins, and the other sees [`UnclaimedDiscard::Claimed`] or
     /// [`FinalizeClaim::NotFound`].
     fn discard_unclaimed<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, UnclaimedDiscard>;
+
+    /// [`Self::fail_processing`] `upload` only if it is `Pending` or `Uploading`, in one step.
+    ///
+    /// What ends a session the server may not go on storing bytes for while its client can still
+    /// be told why: the record stays, carrying `failure_code`, where a discard would leave its
+    /// next request the uniform `404`.
+    fn fail_unclaimed<'a>(
+        &'a self,
+        upload: &'a UploadId,
+        failure_code: &'a str,
+    ) -> StoreFuture<'a, UnclaimedFail>;
 
     /// The active session `uploader` currently has open for `expected_hash`, if any.
     ///

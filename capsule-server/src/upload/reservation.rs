@@ -62,15 +62,14 @@
 //! ([`crate::store::UploadSessionStore::live_for_address`]). Without that step such a session,
 //! whose own post-open re-charge passed long ago, would store its bytes charged to nobody.
 //!
-//! That charge is an upload's charge ([`crate::quota::reserve_upload`]), with its hard-limit and
-//! suspension checks, so a dedup never pushes an account over its limit. A session whose
-//! uploader is refused is discarded with its stage, the way a refused post-open re-charge
-//! undoes a session, and the next live session for the address is tried. Its client's next
-//! request finds no session, and re-creating it is refused with the same code. Discarding
-//! leaves the session state machine as it is: a session is claimed for finalization only once
-//! every byte has arrived. The one exception is a session whose finalization is already
-//! claimed: every byte is on the server and ending it would race its finalizer, so it is
-//! charged past the check, as [`crate::quota`] records.
+//! That charge is a promise already made: the session was admitted, for nothing, when it was
+//! created, and session creation is quota's one enforcement point. So a session whose uploader is
+//! past the hard limit by now is charged past it and keeps running, as [`crate::quota`] records.
+//! A **suspended** account's session is not: it may store nothing, so it is failed with
+//! `error.quota.suspended` and its stage dropped, which its client reads from its next chunk or
+//! `HEAD`, and the next live session for the address is tried. The one exception is a session
+//! whose finalization is already claimed: every byte is on the server and ending it would race
+//! its finalizer, so it is charged whatever the account's state.
 //!
 //! # Racing a create for the same bytes
 //!
@@ -92,8 +91,8 @@ use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::drop::DropStore;
 use crate::quota::{ExpiredReservation, QuotaLimits, QuotaStore, reservation_deadline};
 use crate::store::{
-    StoreError, StoreFuture, UnclaimedDiscard, UploadId, UploadSessionRecord, UploadSessionStatus,
-    UploadSessionStore,
+    StoreError, StoreFuture, UnclaimedDiscard, UnclaimedFail, UploadId, UploadSessionRecord,
+    UploadSessionStatus, UploadSessionStore,
 };
 use crate::upload::UploadContext;
 
@@ -198,23 +197,18 @@ pub async fn release(
 /// attribution's place. `true` when the address is charged again — to `holder`'s uploader, or
 /// already to somebody else — so no other session needs charging.
 ///
-/// The charge is the upload's own ([`crate::quota::reserve_upload`]), so the hard limit and a
-/// suspension refuse it exactly as they would have refused the session at creation. A session
-/// whose uploader is refused may not go on to store bytes it is not charged for, and is undone
-/// the way a refused post-open re-charge undoes it: the session discarded and its stage
-/// dropped. Its client's next request is the uniform `404`, and the re-create it answers with
-/// is refused with the code this charge was. The discard is a compare-and-set
-/// ([`crate::store::UploadSessionStore::discard_unclaimed`]), so a session whose finalization
-/// is already under way is never discarded out from under its finalizer; see
-/// [`charge_finalizing`]. The next live session for the address is then tried, and `false`
-/// says so.
+/// A holder past its hard limit is charged past it: it was admitted, and is still uploading. One
+/// whose account is suspended is failed with the quota code instead, by compare-and-set
+/// ([`crate::store::UploadSessionStore::fail_unclaimed`]), so a session whose finalization is
+/// already under way is never ended out from under its finalizer; see [`charge_past_check`]. The
+/// next live session for the address is then tried, and `false` says so.
 async fn recharge(
     context: &UploadContext,
     address: &ContentAddress,
     holder: &UploadSessionRecord,
 ) -> Result<bool, StoreError> {
     let other = &holder.upload_id;
-    let code = match crate::quota::reserve_upload(
+    match crate::quota::reserve_upload(
         context.quota(),
         &holder.upload_user_id,
         address,
@@ -231,13 +225,22 @@ async fn recharge(
             );
             return Ok(true);
         }
-        crate::quota::UploadCharge::Refused => error_codes::QUOTA_EXCEEDED,
-        crate::quota::UploadCharge::Suspended => error_codes::QUOTA_SUSPENDED,
-    };
-    match context.sessions().discard_unclaimed(other).await? {
-        UnclaimedDiscard::Discarded(_) => {
+        crate::quota::UploadCharge::Refused => {
+            return charge_past_check(context, address, holder, error_codes::QUOTA_EXCEEDED).await;
+        }
+        crate::quota::UploadCharge::Suspended => {}
+    }
+    // Serialised with admission, so no range is admitted against a session being failed.
+    let turn = super::chunk::admission_turn(other).await;
+    let failed = context
+        .sessions()
+        .fail_unclaimed(other, error_codes::QUOTA_SUSPENDED)
+        .await;
+    drop(turn);
+    match failed? {
+        UnclaimedFail::Failed(_) => {
             // The record first, so a finalizer can no longer claim the session; a stage left by
-            // a failed drop is an orphan the startup scrub deletes.
+            // a failed drop is an orphan the sweep deletes.
             if let Err(error) = context.blobs().abandon(other).await {
                 tracing::error!(%error, %other, "a refused session's stage could not be dropped");
             }
@@ -245,66 +248,69 @@ async fn recharge(
                 %other,
                 uploader = %holder.upload_user_id,
                 size = holder.total_size,
-                refusal = code,
-                "a live session for the released address could not be charged; discarded it"
+                refusal = error_codes::QUOTA_SUSPENDED,
+                "a live session for the released address belongs to a suspended account; failed it"
             );
             Ok(false)
         }
-        UnclaimedDiscard::Claimed => match context.sessions().read(other).await? {
+        UnclaimedFail::Claimed => match context.sessions().read(other).await? {
             Some(current)
                 if matches!(
                     current.status,
                     UploadSessionStatus::WaitingForProcessing | UploadSessionStatus::Completed
                 ) =>
             {
-                charge_finalizing(context, address, &current, code).await
+                charge_past_check(context, address, &current, error_codes::QUOTA_SUSPENDED).await
             }
             _ => {
                 tracing::debug!(%other, "a refused session for the address has since failed");
                 Ok(false)
             }
         },
-        UnclaimedDiscard::NotFound => {
+        UnclaimedFail::NotFound => {
             tracing::debug!(%other, "a refused session for the address has since gone");
             Ok(false)
         }
     }
 }
 
-/// Charge `holder`, whose finalization is claimed or has completed, past the check that
-/// refused it.
+/// Charge `holder`, an admitted session, past the check that refused it (`refusal`).
 ///
-/// Every byte is on the server and a finalizer is committing them (or has), so refusing now
-/// costs storage rather than saving it — the reason session creation is quota's one
-/// enforcement point ([`crate::quota`], "One hard enforcement point") — and ending the session
-/// would race the finalizer's own terminal write. The bytes are charged to their uploader
-/// through the ledger directly, which may carry the account over its hard limit: the
-/// documented exception in [`crate::quota`], "How an account reaches `HardExceeded`". Should
-/// the finalization then fail, its own [`release`] gives the charge back.
-async fn charge_finalizing(
+/// Session creation is quota's one enforcement point ([`crate::quota`], "One hard enforcement
+/// point"), and `holder` passed it. The bytes are charged to their uploader through the ledger
+/// directly, which may carry the account over its hard limit: the documented exception in
+/// [`crate::quota`], "How an account reaches `HardExceeded`". It is a reservation until the
+/// finalization settles it, unless `holder` already `Completed` and nothing will. Should the
+/// session end without its bytes, its own [`release`] gives the charge back.
+async fn charge_past_check(
     context: &UploadContext,
     address: &ContentAddress,
     holder: &UploadSessionRecord,
     refusal: &str,
 ) -> Result<bool, StoreError> {
     let limits = context.quota().limits_of(&holder.upload_user_id).await?;
-    let outcome = context
-        .quotas()
-        .charge(
-            &holder.upload_user_id,
-            address,
-            holder.total_size,
-            context.clock().now(),
-            limits,
-        )
-        .await?;
+    let now = context.clock().now();
+    let (user, size) = (&holder.upload_user_id, holder.total_size);
+    let outcome = if holder.status == UploadSessionStatus::Uploading
+        || holder.status == UploadSessionStatus::Pending
+    {
+        context
+            .quotas()
+            .reserve(user, address, size, now, reservation_deadline(now), limits)
+            .await?
+    } else {
+        context
+            .quotas()
+            .charge(user, address, size, now, limits)
+            .await?
+    };
     tracing::warn!(
         other = %holder.upload_id,
-        uploader = %holder.upload_user_id,
-        size = holder.total_size,
+        uploader = %user,
+        size,
         refusal,
         charged = matches!(outcome, crate::quota::ChargeOutcome::Charged { .. }),
-        "a finalizing session for the released address was charged past its quota check"
+        "an admitted session for the released address was charged past its quota check"
     );
     Ok(true)
 }

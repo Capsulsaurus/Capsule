@@ -111,7 +111,7 @@ E3. A reservation whose session expired is released by a sweep that asks for a c
 
 E4. When the released attribution had let another account's session in free, that account is charged instead. A session already finalizing is charged past its limit.
 
-E5 (planned #1468). A still-uploading session is likewise charged past the limit and keeps running, and a suspended account's session answers its quota code. Today either is discarded, and its next request sees only `404`.
+E5. A still-uploading session is likewise charged past the limit and keeps running. A suspended account's session is failed instead, and its next chunk or `HEAD` answers `error.quota.suspended`.
 
 E6. Below a free-space reserve on the blob root, by default the larger of 2% of the volume and 4 GiB, session creation and chunks answer `507` whatever the account's quota says. Finalization, ledger appends, deletes, purges and collection still run, so bytes already received always finish and deleting always works.
 
@@ -128,7 +128,7 @@ Per-album quotas and billing are out of scope; billing would only set the limits
 ## Validation
 
 - Charging: `capsule-server/tests/quota.rs::an_upload_past_the_hard_limit_is_refused_at_creation`, `capsule-server/tests/quota.rs::a_blob_another_account_already_holds_costs_nothing`, `capsule-server/src/upload/reservation/tests.rs::a_session_opening_as_the_sweep_releases_gets_the_reservation_back`.
-- Transfer of a charge: `capsule-server/src/upload/reservation/tests.rs::a_finalizing_session_is_charged_past_its_limit_and_left_to_its_finalizer`, `capsule-server/src/upload/reservation/tests.rs::another_accounts_session_over_its_hard_limit_is_discarded_not_charged`.
+- Transfer of a charge: `capsule-server/src/upload/reservation/tests.rs::a_finalizing_session_is_charged_past_its_limit_and_left_to_its_finalizer`, `capsule-server/src/upload/reservation/tests.rs::another_accounts_uploading_session_is_charged_past_its_limit_and_keeps_running`, `capsule-server/tests/quota.rs::a_session_failed_for_a_suspended_quota_says_so_to_its_next_chunk`.
 - States: `capsule-server/src/quota/tests.rs::a_lifecycle_write_is_admitted_in_every_state`, `capsule-server/tests/quota.rs::the_grace_window_stops_metadata_growth_but_never_a_delete`, `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`.
 - Limits: `capsule-server/tests/quota.rs::an_accounts_own_limit_replaces_the_deployments`, `capsule-server/src/config/tests.rs::open_registration_without_a_default_limit_is_refused_and_unlimited_is_an_answer`.
 - Credit: `capsule-server/src/gc/tests.rs::a_swept_blob_credits_its_bytes_back_to_the_account_they_were_charged_to`.
@@ -138,4 +138,4 @@ Per-album quotas and billing are out of scope; billing would only set the limits
 
 ## Gaps
 
-Refusal code [#1468](https://github.com/Capsulsaurus/Capsule/issues/1468).
+None.

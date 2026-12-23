@@ -31,8 +31,8 @@ use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::to_micros;
 use crate::store::upload::{
-    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,
-    UploadSessionStatus, UploadSessionStore,
+    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UnclaimedFail,
+    UploadSessionRecord, UploadSessionStatus, UploadSessionStore,
 };
 use crate::store::{
     AlbumId, AssetId, Clock, OwnerId, StoreError, StoreFuture, UploadId, UserId, deadline,
@@ -509,6 +509,45 @@ impl UploadSessionStore for PostgresUploadSessions {
             Ok(UnclaimedDiscard::Discarded(Box::new(record_from(
                 &removed,
             )?)))
+        })
+    }
+
+    fn fail_unclaimed<'a>(
+        &'a self,
+        upload: &'a UploadId,
+        failure_code: &'a str,
+    ) -> StoreFuture<'a, UnclaimedFail> {
+        Box::pin(async move {
+            let failed = self
+                .connection
+                .query_one_raw(statement(
+                    &format!(
+                        "UPDATE upload_sessions \
+                         SET status = 'failed_processing', failure_code = $3 \
+                         WHERE upload_id = $1 AND expires_at > $2 AND status IN {EVICTABLE} \
+                         RETURNING {COLUMNS}"
+                    ),
+                    [
+                        Value::from(upload.as_str().to_owned()),
+                        self.now(),
+                        Value::from(failure_code.to_owned()),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("failing an unclaimed session"))?;
+            if let Some(row) = failed {
+                tracing::info!(%upload, failure_code, "failed an unclaimed upload session");
+                return Ok(UnclaimedFail::Failed(Box::new(record_from(&row)?)));
+            }
+            // A session never leaves the claimed and terminal states, so this read cannot see one
+            // the update above should have taken.
+            let held = self.read(upload).await?;
+            tracing::debug!(%upload, held = held.is_some(), "an unclaimed failure left the session");
+            Ok(if held.is_some() {
+                UnclaimedFail::Claimed
+            } else {
+                UnclaimedFail::NotFound
+            })
         })
     }
 
