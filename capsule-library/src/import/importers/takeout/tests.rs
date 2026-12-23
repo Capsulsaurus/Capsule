@@ -284,6 +284,8 @@ fn takeout_mapping_table() {
     // Row: `(1)` duplicate pairs with its own sidecar (counter after the extension).
     let dup = meta(&ex, tmp.path(), "beach(1).jpg");
     assert_eq!(dup.description.as_deref(), Some("Second beach"));
+    // Row: the record's name, not the one the archive numbered.
+    assert_eq!(dup.original_filename.as_deref(), Some("beach.jpg"));
     assert_eq!(dup.taken_time.unwrap().as_second(), 1_622_509_200);
 
     // Row: truncated-filename pairing (no `title`, prefix fallback only).
@@ -309,6 +311,18 @@ fn takeout_mapping_table() {
             .members
             .iter()
             .any(|(p, r)| p.ends_with("edit-edited.jpg") && *r == MemberRole::Alternate)
+    );
+    let index = crate::import::SourceMetadataIndex::from_extracted(&ex);
+    let names: Vec<_> = edit_entry
+        .candidate
+        .members
+        .iter()
+        .map(|(path, _)| index.get(path).unwrap().original_filename.as_deref())
+        .collect();
+    assert_eq!(
+        names,
+        [Some("edit.jpg"), None],
+        "an edit keeps its own name"
     );
     // The edited rendition is NOT a standalone entry.
     assert!(

@@ -23,10 +23,10 @@ use capsule_core::crypto::verify_asset::{
 };
 use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat};
 use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
-use capsule_core::sidecar::normalize_label;
 use capsule_core::sidecar::sidecar_v1::{
     Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
 };
+use capsule_core::sidecar::{clean_file_name, normalize_label};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -866,7 +866,7 @@ impl Workspace {
     }
 
     /// Import **bytes already in memory** into `album_id` under the file name `file_name`
-    /// (consulted for its extension and nothing else), returning the asset id.
+    /// (its extension types the file, and the sidecar records the name), returning the asset id.
     ///
     /// This is the entry point a platform app needs and the CLI does not: PhotoKit, the Android
     /// MediaStore, and a browser upload all hand over a byte buffer rather than a path the
@@ -898,7 +898,10 @@ impl Workspace {
             move_source: true,
             defer_source_release: false,
             stack: None,
-            enrichment: None,
+            enrichment: Some(SidecarEnrichment {
+                original_filename: Some(file_name.to_owned()),
+                ..SidecarEnrichment::default()
+            }),
         };
         let imported = self.import_asset_with(album_id, &staged, &opts);
         if imported.is_err() {
@@ -1018,6 +1021,14 @@ impl Workspace {
             gps_capture = gps_capture.is_some(),
             "import: location resolved"
         );
+
+        // The source's own name, unless whoever handed the file over knows a truer one.
+        let original_filename = match enrichment.and_then(|e| e.original_filename.as_deref()) {
+            Some(name) => clean_file_name(name),
+            None => src
+                .file_name()
+                .and_then(|name| clean_file_name(&name.to_string_lossy())),
+        };
 
         // Exporter-authoritative registers: the description, favorite flag, and album
         // membership the file bytes never carried. Each is stamped `(now, device_id)` exactly as
@@ -1202,7 +1213,10 @@ impl Workspace {
             regions: Default::default(),
             cull: Lww::new(),
             hidden: Lww::new(),
-            camera_id: None,
+            camera_id: exif.camera_id,
+            capture_settings: exif.capture_settings,
+            media_subtype: exif.media_subtype,
+            original_filename,
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
             gps_capture,

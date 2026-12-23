@@ -14,10 +14,9 @@ use serde::de::{DeserializeOwned, Error as _, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, forward_to_deserialize_any};
 use serde_json::{Map, Value};
 
+use super::capture_facts::CaptureSettings;
 use super::gps_capture::{Altitude, Bearing, GpsAccuracy, GpsCapture};
-use super::planned::{
-    self, CaptureSettings, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity, VideoInfo,
-};
+use super::planned::{self, CropRect, EditRecipe, LibrarySettingsV1, Sensitivity, VideoInfo};
 use super::region::Region;
 use super::sidecar_v1::{self, AiTag, CameraId, Dimensions, Gps, Lqip, StackMembership};
 use crate::crypto::hash::Hash32;
@@ -575,7 +574,7 @@ pub fn describe() -> Result<Description, String> {
 /// Each described type's module, read from the type itself (`schema_id` is its module path and
 /// name), so the files the artifact is hashed against follow the code.
 fn modules() -> BTreeMap<String, String> {
-    use super::planned::MediaSubtype;
+    use super::capture_facts::MediaSubtype;
     use super::{CullFlag, GpsSource, RegionShape, StackRole};
     use crate::domain::{GpsDatum, StackType};
     use crate::sidecar::gps_capture::{

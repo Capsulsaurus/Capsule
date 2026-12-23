@@ -16,6 +16,7 @@
 //! | `description` | `caption` LWW register | exporter-authoritative |
 //! | `favorite` | `rating` LWW register = [`FAVORITE_RATING`] | exporter-authoritative |
 //! | `albums` | `tags_user` OR-set | exporter-authoritative |
+//! | `original_filename` | `original_filename`, of the primary member | wins over the archive's own file name |
 //!
 //! Two of those mappings are **not** stated by the design docs and are recorded here as the
 //! decision this change took, so a later change can revisit them deliberately:
@@ -57,7 +58,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use capsule_core::domain::GpsDatum;
+use capsule_core::domain::{GpsDatum, MemberRole};
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
 use crate::import::importers::{ExtractedImport, ExtractedMetadata};
@@ -96,8 +97,13 @@ impl SourceMetadataIndex {
     pub fn from_extracted(extracted: &ExtractedImport) -> Self {
         let mut by_path = BTreeMap::new();
         for entry in &extracted.entries {
-            for (path, _role) in &entry.candidate.members {
-                by_path.insert(path.clone(), entry.metadata.clone());
+            for (path, role) in &entry.candidate.members {
+                let mut metadata = entry.metadata.clone();
+                if *role != MemberRole::Primary {
+                    // The record names the photograph's primary file and no other.
+                    metadata.original_filename = None;
+                }
+                by_path.insert(path.clone(), metadata);
             }
         }
         Self { by_path }
@@ -146,6 +152,7 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
         caption: metadata.description.as_deref().map(bounded_caption),
         rating: metadata.favorite.then_some(FAVORITE_RATING),
         tags: metadata.albums.clone(),
+        original_filename: metadata.original_filename.clone(),
     };
     (enrichment != SidecarEnrichment::default()).then_some(enrichment)
 }

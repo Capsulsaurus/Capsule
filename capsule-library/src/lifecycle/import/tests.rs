@@ -90,6 +90,8 @@ fn import_bytes_lands_a_signed_asset_and_clears_its_staging_copy() {
     // The extension came off the file name, lowercased, exactly as a file import derives it.
     assert_eq!(ws.asset(&asset).unwrap().ext, "jpg");
     assert!(ws.asset(&asset).unwrap().sidecar.signature.is_some());
+    let named = |ws: &Workspace, id| ws.asset(id).unwrap().sidecar.original_filename.clone();
+    assert_eq!(named(&ws, &asset).as_deref(), Some("IMG_0042.JPG"));
 
     // Move mode released the staged copy: no plaintext is left in the scratch directory.
     let staging = lib.path().join(".library").join("staging");

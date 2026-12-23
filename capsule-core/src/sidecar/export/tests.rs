@@ -53,6 +53,9 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         cull: Lww::new(),
         hidden: Lww::new(),
         camera_id: None,
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: None,
@@ -304,6 +307,8 @@ const DEVICE: Uuid = Uuid::from_u128(0xD1);
 const OTHER_DEVICE: Uuid = Uuid::from_u128(0xD2);
 const SESSION: Uuid = Uuid::from_u128(0x5E);
 const SERIAL: &str = "SN-0042-SECRET";
+/// A name a person gave the file.
+const FILE_NAME: &str = "Bobs passport.jpg";
 /// A caption the user later rewrote, so it survives only in the superseded log.
 const REWRITTEN_CAPTION: &str = "Bob at the beach";
 
@@ -319,6 +324,7 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
         serial: SERIAL.into(),
         unknown: Default::default(),
     });
+    s.original_filename = Some(FILE_NAME.into());
     let first = AddId {
         device: DEVICE,
         counter: 0,
@@ -393,6 +399,7 @@ fn the_strict_copy_carries_no_row_of_the_privacy_table() {
         !contains(&bytes, SERIAL),
         "the camera serial does not leave"
     );
+    assert!(!contains(&bytes, FILE_NAME), "the file name does not leave");
     assert!(!contains(&bytes, "Alice"), "no personal contact tag leaves");
     assert!(
         !contains(&bytes, "unknown-to-this-reader"),
@@ -473,6 +480,16 @@ fn each_identifier_is_kept_only_on_its_own_opt_in() {
     assert_eq!(serial.camera_id, library.camera_id);
     assert_eq!(serial.device_id, Uuid::nil());
     assert_eq!(serial.session_id, Uuid::nil());
+
+    let named = sidecar_for_export(
+        &library,
+        ExportPrivacy {
+            retain_original_filename: true,
+            ..ExportPrivacy::default()
+        },
+    );
+    assert_eq!(named.original_filename.as_deref(), Some(FILE_NAME));
+    assert_eq!(named.device_id, Uuid::nil());
 
     let device = sidecar_for_export(
         &library,

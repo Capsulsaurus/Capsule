@@ -29,6 +29,7 @@ use capsule_core::drop::{
 };
 use capsule_core::media::StillFormat;
 use capsule_core::metadata::crdt::Lww;
+use capsule_core::sidecar::clean_file_name;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
@@ -528,6 +529,12 @@ impl capsule_core::drop::DropAdopter for Workspace {
             cull: Lww::new(),
             hidden: Lww::new(),
             camera_id: None,
+            capture_settings: None,
+            media_subtype: None,
+            original_filename: descriptor
+                .suggested_filename
+                .as_deref()
+                .and_then(clean_file_name),
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
             gps: None,

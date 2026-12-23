@@ -14,6 +14,7 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::capture_facts::{CaptureSettings, MediaSubtype};
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
 use crate::cbor::{self, OpenValue, Unknown, closed_value, open_record};
@@ -332,6 +333,11 @@ sidecar_fields! {
         required import_timestamp: String as "RFC3339",
         /// Canonical media type, from a closed set (E1, E2).
         required content_type: String,
+        /// The kind of capture, as imported (E3). Absent for an ordinary capture.
+        optional media_subtype: Option<MediaSubtype>,
+        /// The name the original had when it entered the library (N1–N5). Absent when unknown.
+        /// Stripped on export.
+        optional original_filename: Option<String>,
         /// Pixel dimensions. Absent when unknown.
         optional dimensions: Option<Dimensions>,
     }
@@ -385,6 +391,8 @@ sidecar_fields! {
     group "Identifiers" {
         /// Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.
         optional camera_id: Option<CameraId>,
+        /// The lens and the exposure, as imported (K1–K6). Absent when the original records none.
+        optional capture_settings: Option<CaptureSettings>,
         /// Importing device. Nil on export.
         required device_id: Uuid as "UUIDv4",
         /// Authenticated import session. Nil on export.

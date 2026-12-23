@@ -31,12 +31,6 @@ macro_rules! planned_fields {
 }
 
 planned_fields! {
-    /// The kind of capture, as imported (E3). Absent for an ordinary capture.
-    optional media_subtype: Option<MediaSubtype>,
-    /// The name the original had when it entered the library (N1–N5). Absent when unknown.
-    optional original_filename: Option<String>,
-    /// The lens and the exposure (K1–K6). Absent when the original records none.
-    optional capture_settings: Option<CaptureSettings>,
     /// What a video's container says about its main video track (I1–I4).
     optional video: Option<VideoInfo>,
     /// The recipe a client applies when it renders (R1–R5). Reset is a stamped `None`. Absent
@@ -55,52 +49,7 @@ macro_rules! record {
     )+ };
 }
 
-/// The kind of capture, where it is not an ordinary one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum MediaSubtype {
-    /// A screenshot.
-    Screenshot,
-    /// A screen recording.
-    ScreenRecording,
-}
-
 record! {
-    /// The lens and the exposure, from the original's EXIF. Every rational is kept as stored
-    /// (K3) and every string cleaned and bounded (K4).
-    CaptureSettings {
-        /// EXIF `Make`.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        camera_make: Option<String>,
-        /// EXIF `LensMake`.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        lens_make: Option<String>,
-        /// EXIF `LensModel`.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        lens_model: Option<String>,
-        /// EXIF `FocalLength`: millimetres, the rational as stored.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        focal_length: Option<[u32; 2]>,
-        /// EXIF `FocalLengthIn35mmFilm`.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        focal_length_35mm: Option<u32>,
-        /// EXIF `FNumber`: the rational as stored.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        f_number: Option<[u32; 2]>,
-        /// EXIF `ExposureTime`: seconds, the rational as stored.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        exposure_time: Option<[u32; 2]>,
-        /// EXIF `PhotographicSensitivity`.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        iso: Option<u32>,
-        /// EXIF `ExposureBiasValue`: EV, the signed rational as stored.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        exposure_bias: Option<[i32; 2]>,
-        /// EXIF `Flash`, bit 0.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        flash_fired: Option<bool>,
-    }
-
     /// What a video's container says about its main video track.
     VideoInfo {
         /// The container's codec identifier: an ISO BMFF sample entry (`hvc1`) or a Matroska

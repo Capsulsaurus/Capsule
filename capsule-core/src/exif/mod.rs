@@ -1,3 +1,4 @@
+mod camera;
 mod extract;
 mod gps;
 mod timezone;

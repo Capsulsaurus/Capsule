@@ -109,6 +109,9 @@ pub struct ExtractedMetadata {
     /// Album memberships this entry belongs to — **exporter-authoritative**. Deterministically
     /// ordered (sorted, de-duplicated).
     pub albums: Vec<String>,
+    /// The name the exporter's record gives the entry's primary media file, which the archive may
+    /// have shortened or numbered.
+    pub original_filename: Option<String>,
 }
 
 impl Default for ExtractedMetadata {
@@ -121,6 +124,7 @@ impl Default for ExtractedMetadata {
             description: None,
             favorite: false,
             albums: Vec::new(),
+            original_filename: None,
         }
     }
 }

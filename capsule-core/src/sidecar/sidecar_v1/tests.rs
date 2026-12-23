@@ -32,6 +32,9 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
             serial: "ABC123".into(),
             unknown: Default::default(),
         }),
+        capture_settings: None,
+        media_subtype: None,
+        original_filename: None,
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: Some(Gps {
@@ -838,6 +841,21 @@ pub(in crate::sidecar) fn populated() -> SidecarV1 {
     let (with_region, _) = with_region();
     let mut s = with_capture();
     s.regions = with_region.regions;
+    s.original_filename = Some("IMG_0042.HEIC".into());
+    s.media_subtype = Some(MediaSubtype::Screenshot);
+    s.capture_settings = Some(CaptureSettings {
+        camera_make: Some("Apple".into()),
+        lens_make: Some("Apple".into()),
+        lens_model: Some("back camera 6.86mm f/1.78".into()),
+        focal_length: Some([686, 100]),
+        focal_length_35mm: Some(24),
+        f_number: Some([178, 100]),
+        exposure_time: Some([1, 120]),
+        iso: Some(64),
+        exposure_bias: Some([-1, 3]),
+        flash_fired: Some(false),
+        unknown: Unknown::default(),
+    });
     s.lqip = Some(Lqip {
         chromahash: vec![1, 2, 3],
         format_version: 7,

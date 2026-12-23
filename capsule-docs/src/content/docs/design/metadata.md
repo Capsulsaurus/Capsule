@@ -78,9 +78,9 @@ Their fields are in [](/reference/metadata/#crdt-types).
 ### Original File Name
 
 `original_filename` is the name the original had when it entered the library. Export's `original` naming scheme and the
-info page use it. Nothing writes it yet.
+info page use it.
 
-:::rules[Original file name]{complete planned="#1447"}
+:::rules[Original file name]{complete}
 
 N1. Where it comes from:
 
@@ -89,7 +89,8 @@ N1. Where it comes from:
 | Desktop             | The imported file's name                                      |
 | Apple platforms     | The original filename Photos records for the asset's resource |
 | Android             | The MediaStore display name                                   |
-| An exporter archive | The name the exporter's record gives                          |
+| An exporter archive | The name the exporter's record gives the primary file         |
+| A guest's drop      | The name the guest's browser gave                             |
 
 N2. It is a base name, never a path.
 
@@ -105,17 +106,16 @@ plaintext export for oneself keeps it, because its file names come from it.
 
 ### Capture Settings
 
-`capture_settings` records the lens and the exposure; `camera_id` records the body. Import does not fill either yet.
+`capture_settings` records the lens and the exposure; `camera_id` records the body. Import reads both from a still's EXIF.
 
 Its fields: [](/reference/metadata/#capturesettings).
 
-:::rules[Capture settings]{complete planned="#1447"}
+:::rules[Capture settings]{complete}
 
 K1. These values are in the sidecar, because it is the only record that reaches every device without the original, and
 derivatives carry no EXIF.
 
-K2. They are as imported, with no user register. Re-deriving them from the original is a `metadata-update` that rewrites
-only `capture_settings` and `camera_id`.
+K2. They are as imported, with no user register.
 
 K3. An EXIF rational is kept verbatim as the `[numerator, denominator]` pair the file holds. A zero denominator makes the
 field absent.
@@ -125,8 +125,11 @@ character boundary to 128 bytes. An empty result is absent.
 
 K5. The lens serial number is not stored.
 
-K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
+K6 (planned #1381). Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
 `capture_settings.focal_length_35mm` are smart-album terms.
+
+K7 (planned #1778). Re-deriving them from the original is a `metadata-update` that rewrites only `capture_settings` and
+`camera_id`. An asset imported before import read them has neither.
 
 :::
 
@@ -136,7 +139,7 @@ K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `cam
 
 Its fields: [](/reference/metadata/#videoinfo).
 
-:::rules[Video info]{complete planned="#1447"}
+:::rules[Video info]{complete planned="#1777"}
 
 I1. Import fills it for every `video/*` `content_type` and never for a still.
 
@@ -251,9 +254,10 @@ new, later-dated protocol version.
 E2. `content_type` has exactly one canonical MIME value per format, never an alias such as `image/jpg`. The RAW row is
 the set that search and smart albums call `raw`.
 
-E3 (planned #1447). Import sets `media_subtype` from the platform's own flag where there is one, else from a source scope
-of kind `screenshots`, else from the file's own screenshot marker. It is never inferred from the pixels. Absent means an
-ordinary capture.
+E3. Import sets `media_subtype` from the file's own screenshot marker, the EXIF comment a phone writes. It is never
+inferred from the pixels. Absent means an ordinary capture.
+
+E3.1 (planned #1779). The platform's own flag comes first where there is one, then a source scope of kind `screenshots`.
 
 E4 (planned #990). A `derived` fix is computed from other evidence, such as a GPS track or a neighbouring asset. It is
 written only by an explicit user action, and never over an `exif` or `manual` fix.
@@ -486,6 +490,7 @@ as-imported fix only, never a pin the user set.
 - Additive keys: `capsule-core/src/sidecar/sidecar_v1/tests.rs::wgs84_datum_is_wire_absent_and_byte_identical`, `absent_gps_capture_is_wire_absent_and_byte_stable`, `an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign` and `a_planned_key_is_unknown_and_survives_a_re_sign`.
 - Nested unknown keys: `unknown_keys_at_every_depth_survive_an_edit_and_a_re_sign`, `a_whole_value_write_keeps_the_unknown_keys_of_the_value_it_replaces` and `an_unknown_key_in_an_add_id_or_a_signature_refuses_the_sidecar` in the same file, and `capsule-core/src/sidecar/export/tests.rs::unknown_keys_inside_known_values_leave_under_no_opt_in`.
 - Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
+- Capture facts: `capsule-core/src/exif/camera/tests.rs::the_body_the_lens_and_the_exposure_are_read_as_stored`, `a_value_the_original_does_not_know_is_absent` and `only_the_comment_a_phone_writes_marks_a_screenshot`; `capsule-core/src/sidecar/capture_facts/tests.rs::a_file_name_keeps_its_extension_and_no_separator`; `capsule-library/src/lifecycle/import/stream_tests.rs::an_import_records_the_camera_and_the_file_name`.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`.
@@ -498,5 +503,5 @@ Nothing tests a round trip between readers of two schemas, because there is one.
 
 - A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
 - Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
-- Import fills neither `capture_settings` nor `camera_id`, nor the name, subtype and video facts ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
+- Video facts ([#1777](https://github.com/Capsulsaurus/Capsule/issues/1777)), the platform's screenshot flag ([#1779](https://github.com/Capsulsaurus/Capsule/issues/1779)), and the camera facts of assets imported before they were recorded ([#1778](https://github.com/Capsulsaurus/Capsule/issues/1778)).
 - The caption's 4096-byte bound is documented and not enforced (:rule[design/threat-model/schema-rules#E5]).

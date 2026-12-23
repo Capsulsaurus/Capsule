@@ -230,6 +230,7 @@ fn fold(
         description: sidecar.and_then(TakeoutSidecar::description),
         favorite: sidecar.is_some_and(|s| s.favorited),
         albums,
+        original_filename: sidecar.and_then(|s| s.title.clone()),
     }
 }
 

@@ -8,11 +8,12 @@
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
     "capsule-core/src/metadata/crdt/or_set.rs": "8b01ca6a6e387cf049ba31f8124378f024326e7cea3675f4d318813862ca4a44",
+    "capsule-core/src/sidecar/capture_facts.rs": "4392a0354cc8f2c42012ad7f98c93c9e276492789a129ca31770474638052c26",
     "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
-    "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
+    "capsule-core/src/sidecar/planned.rs": "21411e219b28c35dbeb765ead7b8199616317997b2485e2b2f31392a9bda4a6a",
     "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
-    "capsule-core/src/sidecar/schema.rs": "be0957ef8f1781135176af0516b939c0744f06c334dfead3e88e84cb724147cb",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "c93a6d5b862c7db28f23a2fdd880e598a47b4af1ec82e96e57bbd076d4be38f8",
+    "capsule-core/src/sidecar/schema.rs": "f0c9fd702efe4a2eed16628af578bd8e52cdbbee320c9ec73ea7f426e3c795e9",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "fc6011cc90e24006e59a00797fb1d705bce47bf4c34f8cc07894dc46c1eb9fe5",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -84,6 +85,22 @@
           "type": "String",
           "presence": "required",
           "doc": "Canonical media type, from a closed set (E1, E2).",
+          "status": "live"
+        },
+        {
+          "key": "media_subtype",
+          "group": "Identity and import",
+          "type": "MediaSubtype",
+          "presence": "optional",
+          "doc": "The kind of capture, as imported (E3). Absent for an ordinary capture.",
+          "status": "live"
+        },
+        {
+          "key": "original_filename",
+          "group": "Identity and import",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The name the original had when it entered the library (N1–N5). Absent when unknown. Stripped on export.",
           "status": "live"
         },
         {
@@ -175,6 +192,14 @@
           "status": "live"
         },
         {
+          "key": "capture_settings",
+          "group": "Identifiers",
+          "type": "CaptureSettings",
+          "presence": "optional",
+          "doc": "The lens and the exposure, as imported (K1–K6). Absent when the original records none.",
+          "status": "live"
+        },
+        {
           "key": "device_id",
           "group": "Identifiers",
           "type": "UUIDv4",
@@ -245,30 +270,6 @@
           "presence": "optional",
           "doc": "Covers every other byte, unknown keys included (V3). Absent only on an unsigned copy (X4).",
           "status": "live"
-        },
-        {
-          "key": "media_subtype",
-          "group": "Planned",
-          "type": "MediaSubtype",
-          "presence": "optional",
-          "doc": "The kind of capture, as imported (E3). Absent for an ordinary capture.",
-          "status": "planned"
-        },
-        {
-          "key": "original_filename",
-          "group": "Planned",
-          "type": "String",
-          "presence": "optional",
-          "doc": "The name the original had when it entered the library (N1–N5). Absent when unknown.",
-          "status": "planned"
-        },
-        {
-          "key": "capture_settings",
-          "group": "Planned",
-          "type": "CaptureSettings",
-          "presence": "optional",
-          "doc": "The lens and the exposure (K1–K6). Absent when the original records none.",
-          "status": "planned"
         },
         {
           "key": "video",
@@ -440,7 +441,7 @@
     {
       "name": "CaptureSettings",
       "doc": "The lens and the exposure, from the original's EXIF. Every rational is kept as stored (K3) and every string cleaned and bounded (K4).",
-      "status": "planned",
+      "status": "live",
       "kind": "record",
       "fields": [
         {
@@ -448,70 +449,70 @@
           "type": "String",
           "presence": "optional",
           "doc": "EXIF `Make`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "lens_make",
           "type": "String",
           "presence": "optional",
           "doc": "EXIF `LensMake`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "lens_model",
           "type": "String",
           "presence": "optional",
           "doc": "EXIF `LensModel`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "focal_length",
           "type": "[u32; 2]",
           "presence": "optional",
           "doc": "EXIF `FocalLength`: millimetres, the rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "focal_length_35mm",
           "type": "u32",
           "presence": "optional",
-          "doc": "EXIF `FocalLengthIn35mmFilm`.",
-          "status": "planned"
+          "doc": "EXIF `FocalLengthIn35mmFilm`. Absent when the original says it does not know.",
+          "status": "live"
         },
         {
           "key": "f_number",
           "type": "[u32; 2]",
           "presence": "optional",
           "doc": "EXIF `FNumber`: the rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "exposure_time",
           "type": "[u32; 2]",
           "presence": "optional",
           "doc": "EXIF `ExposureTime`: seconds, the rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "iso",
           "type": "u32",
           "presence": "optional",
           "doc": "EXIF `PhotographicSensitivity`.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "exposure_bias",
           "type": "[i32; 2]",
           "presence": "optional",
           "doc": "EXIF `ExposureBiasValue`: EV, the signed rational as stored.",
-          "status": "planned"
+          "status": "live"
         },
         {
           "key": "flash_fired",
           "type": "bool",
           "presence": "optional",
           "doc": "EXIF `Flash`, bit 0.",
-          "status": "planned"
+          "status": "live"
         }
       ]
     },
@@ -942,7 +943,7 @@
     {
       "name": "MediaSubtype",
       "doc": "The kind of capture, where it is not an ordinary one.",
-      "status": "planned",
+      "status": "live",
       "kind": "enum",
       "values": [
         {

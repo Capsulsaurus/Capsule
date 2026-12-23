@@ -452,6 +452,10 @@ pub struct SidecarEnrichment {
     /// ([`normalize_label`](capsule_core::sidecar::normalize_label)); a tag the rule refuses is
     /// dropped and the import proceeds.
     pub tags: Vec<String>,
+    /// The name the original had, where the source path does not carry it: a buffer staged under
+    /// a name of the library's own, or a file an exporter renamed. `None` records the source
+    /// path's own name.
+    pub original_filename: Option<String>,
 }
 
 /// Options for a signed import driven by the import executor. Defaults (`Copy` mode, no stack,
