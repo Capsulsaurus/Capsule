@@ -156,6 +156,56 @@ async fn a_rotation_replaces_the_escrow_and_the_old_one_is_gone() {
 }
 
 #[tokio::test]
+async fn every_fetch_of_the_recovery_blobs_is_in_the_owners_log() {
+    use capsule_server::activity::{ActivityKind, ActivityStore as _};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    // Nothing was served, so nothing is recorded.
+    fetch(&fixture, &bearer, StatusCode::NOT_FOUND).await;
+    store(&fixture, &bearer, wrapped(1, 256), StatusCode::OK).await;
+    let identity = |method| {
+        fixture
+            .client
+            .method(method, "/v1/auth/escrow/identity")
+            .header("authorization", &bearer)
+            .body("application/octet-stream", wrapped(2, 64))
+    };
+    identity(kynos::http::Method::PUT)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    fetch(&fixture, &bearer, StatusCode::OK).await;
+    identity(kynos::http::Method::GET)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    fetch(&fixture, &bearer, StatusCode::OK).await;
+
+    let events = fixture
+        .activity
+        .recent(&support::user(), jiff::Timestamp::MIN, 10)
+        .await
+        .expect("reads");
+    let kinds: Vec<_> = events.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ActivityKind::EscrowFetched,
+            ActivityKind::SealedIdentityFetched,
+            ActivityKind::EscrowFetched,
+            ActivityKind::SignInPassword,
+        ]
+    );
+    assert!(events[0].session_id.is_some(), "which session took it");
+
+    // A log that cannot record does not stand between a person and their recovery.
+    fixture.activity.set_unavailable(true);
+    fetch(&fixture, &bearer, StatusCode::OK).await;
+}
+
+#[tokio::test]
 async fn an_account_with_no_escrow_is_a_distinct_answer_from_a_failure() {
     // A client tells "you have no recovery backup" (a setup prompt) from "we could not read it"
     // (a retry) by the code, and getting that wrong sends a user to the wrong screen.

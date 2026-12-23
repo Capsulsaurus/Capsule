@@ -183,11 +183,15 @@ pub enum ActivityKind {
     /// [`DETACHED_COALESCE_WINDOW`], and one with no subject for the peers past
     /// [`MAX_NAMED_SERVED_PER_ACCOUNT`].
     PeerServed,
+    /// The master-key escrow was served to a session of the account.
+    EscrowFetched,
+    /// The sealed identity was served to a session of the account.
+    SealedIdentityFetched,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -209,6 +213,8 @@ impl ActivityKind {
         Self::DropLinkRevoked,
         Self::ShareLinkServed,
         Self::PeerServed,
+        Self::EscrowFetched,
+        Self::SealedIdentityFetched,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -235,6 +241,8 @@ impl ActivityKind {
             Self::DropLinkRevoked => "drop_link.revoked",
             Self::ShareLinkServed => "share_link.served",
             Self::PeerServed => "peer.served",
+            Self::EscrowFetched => "escrow.fetched",
+            Self::SealedIdentityFetched => "escrow.identity_fetched",
         }
     }
 

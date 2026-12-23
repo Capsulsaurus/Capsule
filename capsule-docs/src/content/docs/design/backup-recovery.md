@@ -82,7 +82,7 @@ E7 (planned #1444). Each device remembers the generation and hash it last saw, a
 
 E8. Storing the escrow or the sealed identity also needs a fresh credential (:rule[design/authorization#F3]).
 
-E9 (planned #1437). Every fetch of the escrow is recorded in the activity log.
+E9. Every fetch of the escrow is recorded in the activity log.
 
 :::
 
@@ -342,4 +342,4 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), fetch log [#1437](https://github.com/Capsulsaurus/Capsule/issues/1437), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

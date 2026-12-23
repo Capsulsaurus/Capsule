@@ -242,6 +242,7 @@ pub async fn store_escrow(
 pub async fn fetch_escrow(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
+    Inject(activity): Inject<ActivityContext>,
 ) -> Result<Binary<OctetStream>, FetchEscrowRejection> {
     let user = UserId::new(credential.user.as_str());
     let held = escrow
@@ -261,6 +262,17 @@ pub async fn fetch_escrow(
             }
         })?;
 
+    // The blob is what an attacker holding a session takes away to guess at offline, so the
+    // owner is told it left. Recorded before it is served; a log that cannot record does not
+    // refuse a recovery.
+    activity
+        .record(
+            &user,
+            ActivityKind::EscrowFetched,
+            Some(&credential.session),
+            None,
+        )
+        .await;
     tracing::debug!(%user, bytes = held.blob.len(), "serving an escrow");
     Ok(Binary::new(held.blob))
 }
@@ -360,6 +372,7 @@ pub async fn store_sealed_identity(
 pub async fn fetch_sealed_identity(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
+    Inject(activity): Inject<ActivityContext>,
 ) -> Result<Binary<OctetStream>, FetchSealedIdentityRejection> {
     let user = UserId::new(credential.user.as_str());
     let held = escrow
@@ -379,6 +392,14 @@ pub async fn fetch_sealed_identity(
             }
         })?;
 
+    activity
+        .record(
+            &user,
+            ActivityKind::SealedIdentityFetched,
+            Some(&credential.session),
+            None,
+        )
+        .await;
     tracing::debug!(%user, bytes = held.blob.len(), "serving a sealed identity");
     Ok(Binary::new(held.blob))
 }
