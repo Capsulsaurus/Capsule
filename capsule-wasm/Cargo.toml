@@ -55,6 +55,11 @@ url = "2.5.9"
 js-sys = "0.3.107"
 wasm-bindgen-futures = "0.4.80"
 
+[dev-dependencies]
+# `capsule-core` with `test-support` on, so the tests can seal under a nonce prefix they chose. A
+# dev-dependency, so resolver 3 leaves the feature out of the module `mise run build-wasm` ships.
+capsule-core = { path = "../capsule-core", default-features = false, features = ["test-support"] }
+
 [build-dependencies]
 # The generator, as in `capsule-sdk/build.rs`; see the rationale there.
 spargen = { version = "0.8.0", default-features = false }
