@@ -75,6 +75,22 @@ pub const SHARE_LINK: Budget = Budget::new(60, SignedDuration::from_mins(1));
 /// address is hopeless long before the entropy is.
 pub const SHARE_SOURCE: Budget = Budget::new(120, SignedDuration::from_mins(1));
 
+/// Ciphertext served to one source address through share links, in kibibytes.
+///
+/// Four gibibytes an hour by default, the operator's to change (`SHARE_SOURCE_GIB_PER_HOUR`): a
+/// household opening a shared album of photos and a few videos, and not a mirror of it. Charged
+/// before [`SHARE_LINK_KIBIBYTES`], so one viewer cannot spend a link for everybody else faster
+/// than its own budget lets it.
+pub const SHARE_SOURCE_KIBIBYTES: Budget =
+    Budget::new(4 * 1024 * 1024, SignedDuration::from_hours(1));
+
+/// Ciphertext served through one share link, in kibibytes, whoever asks.
+///
+/// Sixteen gibibytes an hour by default (`SHARE_LINK_GIB_PER_HOUR`). It bounds what a link
+/// posted in public costs the operator's connection.
+pub const SHARE_LINK_KIBIBYTES: Budget =
+    Budget::new(16 * 1024 * 1024, SignedDuration::from_hours(1));
+
 /// Drop-session creations against one upload link (invariant 31).
 ///
 /// Thirty an hour. A guest depositing a holiday's photos makes tens of requests; a script
@@ -145,12 +161,22 @@ pub const OIDC_AUTHORIZE_REFUSED: Budget = Budget::new(60, SignedDuration::from_
 /// is never asked for.
 pub const OIDC_DEVICE: Budget = Budget::new(60, SignedDuration::from_mins(1));
 
-/// Deep storage verifications per account.
+/// Bytes one account may have re-read by deep storage verification, in kibibytes.
 ///
-/// Four an hour. The contract calls the limiter *half of the feature*: a deep verify reads and
-/// re-hashes every declared blob, so an unbounded one is an I/O-amplification attack costing the
-/// attacker one small JSON body.
-pub const DEEP_VERIFY: Budget = Budget::new(4, SignedDuration::from_hours(1));
+/// Sixteen gibibytes an hour. A deep verify reads and re-hashes every declared blob, so what it
+/// costs is its bytes and not the request that asked. Releasing an original needs a deep verdict
+/// each, so a count of requests would stop an honest client after a few and let another ask for
+/// a hundred of the largest blobs it holds in one. Charged per blob just before it is read
+/// ([`CounterStore::charge`](super::CounterStore::charge)); a blob bigger than the whole budget
+/// is admitted by a window nothing has been charged to, so none is ever past verifying.
+pub const DEEP_VERIFY_KIBIBYTES: Budget =
+    Budget::new(16 * 1024 * 1024, SignedDuration::from_hours(1));
+
+/// What a signed storage verdict costs of [`DEEP_VERIFY_KIBIBYTES`]: 64 MiB.
+///
+/// A signed verdict reads no blob, and costs a hybrid signature computed on demand. Two hundred
+/// and fifty-six an hour is far past a client asking per release batch.
+pub const SIGNED_VERDICT_KIBIBYTES: u32 = 64 * 1024;
 
 /// Upload sessions one account may open (transfer/upload.md, Hostile Clients).
 ///

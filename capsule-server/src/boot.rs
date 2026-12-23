@@ -1473,7 +1473,8 @@ fn compose(
         },
         enrollment: EnrollmentContext::new(enrollments, channels, clock.clone()),
         moderation: ModerationContext::new(moderation),
-        share: ShareContext::new(shares, blobs.clone(), clock.clone()),
+        share: ShareContext::new(shares, blobs.clone(), clock.clone())
+            .with_served_budgets(config.share_served),
         drops: DropContext::new(drops, uploads.clone(), blobs.clone(), clock.clone()),
         counters,
         activity: ActivityContext::new(activity, clock.clone()),

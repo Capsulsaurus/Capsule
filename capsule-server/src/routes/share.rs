@@ -42,15 +42,16 @@ use kynos::extract::body::binary::Binary;
 use kynos::http::etag::ETag;
 use kynos::http::media::OctetStream;
 use kynos::prelude::*;
-use kynos::response::range::served::{Conditions, Delivery, Served};
+use kynos::response::range::served::{Conditions, Served};
 use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
 
+use super::blob::MeteredDelivery;
 use crate::activity::{ActivityContext, ActivityKind, Served as ServedTo};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
-use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets, unix_seconds};
 use crate::moderation::{self, ModerationContext, NotActive};
 use crate::quota::{QuotaContext, WriteClass};
 use crate::serve::BlobSource;
@@ -547,7 +548,7 @@ pub async fn share_blob(
     client: ClientAddr,
     Path(path): Path<ShareBlobPath>,
     conditions: Conditions,
-) -> Result<Delivery<OctetStream>, ShareRejection> {
+) -> Result<MeteredDelivery, ShareRejection> {
     throttle(&counters, client, &path.opaque_id).await?;
     let record = live(&share, &path.opaque_id).await?;
 
@@ -581,6 +582,15 @@ pub async fn share_blob(
             tracing::error!(%error, "a shared blob vanished between resolution and delivery");
             ShareRejection::unavailable()
         })?;
+    let delivery = MeteredDelivery::new(delivery);
+    charge_served(
+        &share,
+        &counters,
+        client,
+        &path.opaque_id,
+        delivery.blob_bytes(),
+    )
+    .await?;
     // A revalidation or a refused range sends none of the blob, so it is not a serve.
     if super::blob::delivers_bytes(delivery.status()) {
         activity.record_served(&record.owner_id, ServedTo::ShareLink(&record.opaque_id));
@@ -603,45 +613,52 @@ async fn throttle(
     client: ClientAddr,
     opaque_id: &str,
 ) -> Result<(), ShareRejection> {
-    charge(
-        counters,
-        &CounterKey::ShareSource(client.source_key()),
-        budgets::SHARE_SOURCE,
-    )
-    .await?;
-    charge(
-        counters,
-        &CounterKey::ShareLink(opaque_id.to_owned()),
-        budgets::SHARE_LINK,
-    )
-    .await
+    counters
+        .admit(
+            &CounterKey::ShareSource(client.source_key()),
+            budgets::SHARE_SOURCE,
+        )
+        .await?;
+    counters
+        .admit(
+            &CounterKey::ShareLink(opaque_id.to_owned()),
+            budgets::SHARE_LINK,
+        )
+        .await?;
+    Ok(())
 }
 
-/// Charge one limiter, failing closed.
-async fn charge(
+/// Charge what a delivery is about to send, and refuse it whole if either budget is spent.
+///
+/// The source first, for the reason [`throttle`] gives. Charged once the delivery is decided and
+/// before a byte of it is sent, so a spent budget is a `429` in place of the body and never a
+/// body cut short.
+async fn charge_served(
+    share: &ShareContext,
     counters: &CounterContext,
-    key: &CounterKey,
-    budget: Budget,
+    client: ClientAddr,
+    opaque_id: &str,
+    bytes: u64,
 ) -> Result<(), ShareRejection> {
-    let verdict = counters.hit(key, budget).await.map_err(|error| {
-        // Fail closed, like every other limiter here — but say which failure it was. A full
-        // partition is the limiter working as designed and clears inside the window; only a
-        // store that could not answer is a `503`.
-        if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
-            tracing::warn!(%error, limiter = key.as_str(), "the share limiter is at capacity");
-            ShareRejection::at_capacity(retry_after)
-        } else {
-            tracing::error!(%error, limiter = key.as_str(), "the share limiter could not be reached");
-            ShareRejection::unavailable()
-        }
-    })?;
-    match verdict {
-        Verdict::Admitted { .. } => Ok(()),
-        Verdict::Limited { retry_after } => Err(ShareRejection::RateLimited {
-            code: error_codes::SHARE_RATE_LIMITED.into(),
-            retry_after: unix_seconds(retry_after),
-        }),
+    if bytes == 0 {
+        return Ok(());
     }
+    let allowed = share.served_budgets();
+    counters
+        .admit_bytes(
+            &CounterKey::ShareSourceBytes(client.source_key()),
+            bytes,
+            allowed.per_source,
+        )
+        .await?;
+    counters
+        .admit_bytes(
+            &CounterKey::ShareLinkBytes(opaque_id.to_owned()),
+            bytes,
+            allowed.per_link,
+        )
+        .await?;
+    Ok(())
 }
 
 /// Resolve `opaque_id` to a link that may serve right now, or refuse.
@@ -860,6 +877,19 @@ impl IssueShareRejection {
         Self::Malformed {
             detail: detail.to_owned(),
             code: error_codes::SHARE_MALFORMED.into(),
+        }
+    }
+}
+
+impl From<Refusal> for ShareRejection {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::Limited { retry_after } => Self::RateLimited {
+                code: error_codes::SHARE_RATE_LIMITED.into(),
+                retry_after: unix_seconds(retry_after),
+            },
+            Refusal::AtCapacity { retry_after } => Self::at_capacity(retry_after),
+            Refusal::Unreachable => Self::unavailable(),
         }
     }
 }

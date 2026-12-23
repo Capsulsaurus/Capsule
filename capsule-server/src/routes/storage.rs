@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::attestation::{AttestationContext, sign_storage_attestation};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
-use crate::counter::{CounterKey, Verdict, unix_seconds};
+use crate::counter::{CounterKey, Refusal, budgets, unix_seconds};
 use crate::store::{AssetId, OwnerId};
 use crate::verify::{AssetQuery, MAX_ASSETS_PER_REQUEST, MAX_BLOBS_PER_ASSET, VerifyContext};
 
@@ -243,58 +243,37 @@ pub async fn verify_storage(
     // a verdict about another account's asset is disclosure about another account.
     let owner = OwnerId::new(credential.user.as_str());
 
-    // The limiter is half the feature, not a refinement of it: a deep scan reads and
-    // re-hashes every declared blob, so an unbounded one lets one authenticated account make
-    // the server walk its whole store, repeatedly, for the price of a small JSON body. A signed
-    // verdict is priced the same way (transfer/durability.md, Signed Storage Attestation): each
-    // one is a hybrid signature the server computes on demand.
-    //
-    // Charged once per request that asks for either, from one budget. A structural check is
-    // cheap and unlimited, and spending the budget on one would throttle the operation clients
-    // actually run.
-    let limited_until = if request.deep || nonce.is_some() {
-        match counters
-            .hit(
+    // A signed verdict spends the deep scan's budget (transfer/durability.md, Signed Storage
+    // Attestation): each one is a hybrid signature the server computes on demand. A throttled
+    // one refuses the whole request, unlike `deep`: a client that asked for evidence and got an
+    // unsigned answer would hold nothing it could later show anyone, and would not know it.
+    if nonce.is_some() {
+        counters
+            .admit_bytes(
                 &CounterKey::DeepVerify(crate::store::UserId::new(credential.user.as_str())),
-                crate::counter::budgets::DEEP_VERIFY,
+                u64::from(budgets::SIGNED_VERDICT_KIBIBYTES) * 1024,
+                budgets::DEEP_VERIFY_KIBIBYTES,
             )
             .await
-            .map_err(|error| {
-                // Fail closed, like every other limiter: one that an attacker turns off by
-                // loading the counter store is not a limiter.
-                tracing::error!(%error, %owner, "the deep-verify limiter could not be reached");
-                VerifyRejection::unavailable()
-            })? {
-            Verdict::Admitted { .. } => None,
-            Verdict::Limited { retry_after } => Some(retry_after),
-        }
-    } else {
-        None
-    };
-
-    if nonce.is_some()
-        && let Some(retry_after) = limited_until
-    {
-        // The whole request, unlike `deep`: a client that asked for evidence and got an
-        // unsigned answer would hold nothing it could later show anyone, and would not know it.
-        tracing::info!(%owner, %retry_after, "a signed verify was throttled");
-        return Err(VerifyRejection::RateLimited {
-            code: error_codes::STORAGE_DEEP_RATE_LIMITED.into(),
-            retry_after: unix_seconds(retry_after),
-        });
+            .map_err(|refusal| match refusal {
+                Refusal::Limited { retry_after } | Refusal::AtCapacity { retry_after } => {
+                    tracing::info!(%owner, %retry_after, "a signed verify was throttled");
+                    VerifyRejection::RateLimited {
+                        code: error_codes::STORAGE_DEEP_RATE_LIMITED.into(),
+                        retry_after: unix_seconds(retry_after),
+                    }
+                }
+                Refusal::Unreachable => VerifyRejection::unavailable(),
+            })?;
     }
 
-    let depth = match (request.deep, limited_until) {
-        (false, _) => crate::verify::Depth::Structural,
-        (true, None) => crate::verify::Depth::Deep,
-        (true, Some(_)) => {
-            // Deliberately **not** a `429` for the whole request. A deep scan is an addition to
-            // a structural verdict; refusing the structural half because the optional half was
-            // throttled would make the limiter cost a client more than it saves them, and a
-            // client that stopped verifying at all is the outcome nobody wants.
-            tracing::info!(%owner, "a deep verify was throttled to a structural one");
-            crate::verify::Depth::RateLimited
-        }
+    // A deep scan is charged blob by blob as it reads. One past the budget is reported and not
+    // refused: a deep scan is an addition to a structural verdict, and a client that stopped
+    // verifying at all is the outcome nobody wants.
+    let depth = if request.deep {
+        crate::verify::Depth::Deep(&counters)
+    } else {
+        crate::verify::Depth::Structural
     };
 
     let verdicts = crate::verify::verify(&verify, &owner, &queries, depth)

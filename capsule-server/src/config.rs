@@ -45,6 +45,7 @@ use jiff::SignedDuration;
 use crate::auth::account_key::ACCOUNT_KEY_LEN;
 use crate::auth::oidc::{ClientSecret, RedirectPolicy};
 use crate::client_addr::{DEFAULT_TRUSTED_PROXY_HEADER, ProxyTrust};
+use crate::counter::Budget;
 use crate::sync::CURSOR_KEY_LEN;
 
 /// The bind address a deployment gets without saying anything.
@@ -396,6 +397,9 @@ pub struct Config {
     /// [`ChunkBody`](crate::upload::body::ChunkBody) and therefore over before finalization
     /// starts: see [`crate::upload::policy::DEFAULT_CHUNK_STALL_TIMEOUT`].
     pub chunk_pace: crate::upload::policy::ChunkPace,
+    /// How many bytes the public share path serves to one source and through one link
+    /// (`SHARE_SOURCE_GIB_PER_HOUR`, `SHARE_LINK_GIB_PER_HOUR`).
+    pub share_served: crate::share::ServedBudgets,
     /// Which reverse-proxy hops may name the client, and through which forwarding field
     /// (`TRUSTED_PROXY_HOPS`, `TRUSTED_PROXIES`, `TRUSTED_PROXY_HEADER`).
     ///
@@ -567,6 +571,7 @@ impl fmt::Debug for Config {
             max_connections,
             header_read_timeout,
             chunk_pace,
+            share_served,
             trusted_proxies,
             log_format,
             backends,
@@ -609,6 +614,7 @@ impl fmt::Debug for Config {
             .field("max_connections", max_connections)
             .field("header_read_timeout", header_read_timeout)
             .field("chunk_pace", chunk_pace)
+            .field("share_served", share_served)
             .field("trusted_proxies", trusted_proxies)
             .field("log_format", log_format)
             .field("backends", backends)
@@ -961,6 +967,23 @@ impl Config {
             parse_number::<u64>(env, "CHUNK_MIN_RATE_BYTES_PER_SECOND", &mut faults)
                 .unwrap_or(crate::upload::policy::DEFAULT_CHUNK_MIN_RATE),
         );
+        let share_served = {
+            let default = crate::share::ServedBudgets::default();
+            crate::share::ServedBudgets {
+                per_source: parse_gibibytes(
+                    env,
+                    "SHARE_SOURCE_GIB_PER_HOUR",
+                    default.per_source,
+                    &mut faults,
+                ),
+                per_link: parse_gibibytes(
+                    env,
+                    "SHARE_LINK_GIB_PER_HOUR",
+                    default.per_link,
+                    &mut faults,
+                ),
+            }
+        };
         // Which proxy hops may name the client (#704). Unset trusts nobody, the one default a
         // spoofed `X-Forwarded-For` cannot move; a malformed entry is a fault rather than an entry
         // quietly dropped, because a dropped proxy is every client sharing that proxy's bucket.
@@ -1102,6 +1125,7 @@ impl Config {
                 max_connections,
                 header_read_timeout,
                 chunk_pace,
+                share_served,
                 trusted_proxies,
                 log_format,
                 backends,
@@ -1274,6 +1298,33 @@ where
                 detail: format!("`{raw}` is not a number this setting accepts ({error})"),
             });
             None
+        }
+    }
+}
+
+/// Read `key` as whole gibibytes per window of `default`, which counts kibibytes, or `default`
+/// when unset.
+///
+/// From one to 4095, the most a counter holds in kibibytes. Zero is refused: it would serve
+/// nothing, and revoking the links says that better.
+fn parse_gibibytes(
+    env: &dyn Environment,
+    key: &'static str,
+    default: Budget,
+    faults: &mut Vec<ConfigFault>,
+) -> Budget {
+    const MOST: u32 = u32::MAX / (1024 * 1024);
+    match parse_number::<u32>(env, key, faults) {
+        None => default,
+        Some(gibibytes) if (1..=MOST).contains(&gibibytes) => {
+            Budget::new(gibibytes * 1024 * 1024, default.window)
+        }
+        Some(gibibytes) => {
+            faults.push(ConfigFault::Invalid {
+                key,
+                detail: format!("`{gibibytes}` is not between 1 and {MOST} GiB"),
+            });
+            default
         }
     }
 }

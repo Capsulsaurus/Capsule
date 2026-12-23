@@ -336,8 +336,8 @@ Name your reverse proxy so the per-source rate limits see the client rather than
 | `TRUSTED_PROXY_HEADER` | The one forwarding field the server reads: `x-forwarded-for` (the default) or `forwarded` (RFC 7239). Any other value refuses to start. |
 
 Unset, no forwarding header is believed. That is safe, but every client behind the proxy then
-shares one budget for registration, share links and guest uploads. Password sign-in has no limit per
-source yet, only a lock on the account ([](/design/rate-limits/#what-is-enforced)). The server logs a warning when it sees a forwarding
+shares one budget for password sign-in, registration, share links and guest uploads
+([](/design/rate-limits/#what-is-enforced)). The server logs a warning when it sees a forwarding
 header while trusting no hop. The opposite mistake is worse: trusting a hop that does not append
 the client's address lets every client pick its own rate-limit key. The field `TRUSTED_PROXY_HEADER` does not name is ignored whoever sends
 it, so a client cannot choose its own rate-limit key by sending one that your proxy passes on. Name
@@ -350,6 +350,10 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 
 Set `TRUSTED_PROXY_HEADER=forwarded` only if your proxy appends its own element to `Forwarded`
 and does not write `X-Forwarded-For`.
+
+A share link anyone can open spends your upstream. The server serves at most
+`SHARE_SOURCE_GIB_PER_HOUR` (default 4) to one viewer's address and `SHARE_LINK_GIB_PER_HOUR`
+(default 16) through one link, in whole GiB, and then answers `429` until the hour is over.
 
 A session lasts `SESSION_TTL_DAYS` (default 180) without an access-token issuance, and never
 longer than `SESSION_HARD_CAP_DAYS` (default 365) from sign-in. The server refuses to start if

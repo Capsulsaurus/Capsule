@@ -85,13 +85,17 @@ The number, the window and the argument for each are in the code, which is the o
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="SHARE_LINK"}
 
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SHARE_SOURCE_KIBIBYTES"}
+
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SHARE_LINK_KIBIBYTES"}
+
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="DROP_SOURCE"}
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="DROP_LINK"}
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="UPLOAD_SESSIONS"}
 
-::source{file="capsule-server/src/counter/budgets.rs" symbol="DEEP_VERIFY"}
+::source{file="capsule-server/src/counter/budgets.rs" symbol="DEEP_VERIFY_KIBIBYTES"}
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="PEER_REQUESTS"}
 
@@ -115,9 +119,9 @@ B5 (planned #1542). Issuing an enrollment code is 10 an hour per account. Redeem
 
 B6 (planned #1542). Fetching the escrow or the sealed identity is 10 an hour per account.
 
-B7 (planned #1442). Deep verification is charged by bytes: 16 GiB re-read an hour, at most 100 assets a request, and 64 MiB for a signed attestation. Releasing an original needs one deep verdict each, so a request count would throttle honest use and not cost. An original larger than the window is admitted alone, so none is ever unreleasable.
+B7. Deep verification is charged by bytes, blob by blob: 16 GiB re-read an hour, at most 100 assets a request, and 64 MiB for a signed attestation. Releasing an original needs one deep verdict each, so a request count would throttle honest use and not cost. An original larger than the window is admitted alone, so none is ever unreleasable.
 
-B8 (planned #1442). Share responses are charged their length: 4 GiB an hour per source, then 16 GiB an hour per link, both configurable.
+B8. Ciphertext served through a share link is charged its length, a range the length of the range: 4 GiB an hour per source, then 16 GiB an hour per link, both configurable. A delivery that does not fit is refused before its first byte.
 
 B9 (planned #1296). Starting a trusted-contact claim is 3 per 24 hours per claiming account, with at most 5 open claims per target. A blocked claim cannot be restarted by the same contact for 7 days.
 
@@ -141,7 +145,7 @@ F4. Discovery and the version endpoint answer without the database.
 
 ## Validation
 
-The counter contract runs against both stores: `counter/conformance.rs::concurrent_hits_admit_exactly_the_budget` and `counter/conformance.rs::a_window_admits_exactly_its_budget_and_then_refuses`. `counter/split/tests.rs::only_the_per_chunk_throughput_budgets_are_process_local` pins :rule[R7]. `client_addr/tests.rs::a_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored` and `auth.rs::an_ipv6_source_is_limited_per_slash_64` cover :rule[R4]. `share.rs::a_saturated_limiter_partition_is_a_429_and_not_an_outage` covers :rule[F3]. `conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route` covers :rule[F2].
+The counter contract runs against both stores: `counter/conformance.rs::concurrent_hits_admit_exactly_the_budget` and `counter/conformance.rs::a_window_admits_exactly_its_budget_and_then_refuses`. `counter/split/tests.rs::only_the_per_chunk_throughput_budgets_are_process_local` pins :rule[R7]. `client_addr/tests.rs::a_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored` and `auth.rs::an_ipv6_source_is_limited_per_slash_64` cover :rule[R4]. `share.rs::a_saturated_limiter_partition_is_a_429_and_not_an_outage` covers :rule[F3]. `storage.rs::the_deep_budget_throttles_the_deep_half_and_keeps_the_structural_one` covers :rule[B7] and `share.rs::served_bytes_are_limited_per_source_and_then_per_link` covers :rule[B8]. `conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route` covers :rule[F2].
 
 `counter/tests.rs::every_budget_is_declared_in_one_place` checks the relation of a few numbers. It does not enumerate the budgets, despite its name.
 

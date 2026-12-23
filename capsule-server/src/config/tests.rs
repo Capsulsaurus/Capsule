@@ -88,6 +88,31 @@ fn the_connection_bounds_are_explicit_and_configurable() {
     );
 }
 
+/// What share links serve is the operator's to set, in whole gibibytes an hour.
+#[test]
+fn the_share_byte_budgets_are_configurable() {
+    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(
+        config.share_served,
+        crate::share::ServedBudgets::default(),
+        "unset is the default"
+    );
+
+    let mut environment = serveable();
+    environment.insert("SHARE_SOURCE_GIB_PER_HOUR".to_owned(), "1".to_owned());
+    environment.insert("SHARE_LINK_GIB_PER_HOUR".to_owned(), "4095".to_owned());
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(config.share_served.per_source.limit, 1024 * 1024);
+    assert_eq!(config.share_served.per_link.limit, 4095 * 1024 * 1024);
+
+    for value in ["0", "4096", "lots"] {
+        let mut environment = serveable();
+        environment.insert("SHARE_LINK_GIB_PER_HOUR".to_owned(), value.to_owned());
+        let error = Config::load(&environment, &memory(), Demands::Serve).expect_err("it refuses");
+        assert!(error.names("SHARE_LINK_GIB_PER_HOUR"), "{value}: {error}");
+    }
+}
+
 /// The stall bound must sit below the idle timeout a typical reverse proxy applies (sixty
 /// seconds for nginx and AWS ALB), or a stalled chunk is cut by the proxy with a bare `504`
 /// before this server can answer its `408`.

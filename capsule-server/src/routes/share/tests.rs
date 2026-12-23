@@ -4,7 +4,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::*;
-use crate::counter::{Backoff, CounterStore, InMemoryCounters};
+use crate::counter::{Backoff, Budget, CounterStore, InMemoryCounters, Verdict};
 use crate::store::memory::ManualClock;
 use crate::store::{StoreError, StoreFuture};
 

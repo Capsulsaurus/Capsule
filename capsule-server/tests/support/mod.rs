@@ -5192,6 +5192,19 @@ impl Fixture {
         }
     }
 
+    /// Charge `units` of `budget` to `key` at once, as one weighted request would.
+    pub(crate) async fn spend_units(
+        &self,
+        key: &capsule_server::counter::CounterKey,
+        units: u32,
+        budget: capsule_server::counter::Budget,
+    ) {
+        self.counters
+            .charge(key, units, budget, self.clock.now())
+            .await
+            .expect("the in-memory counters answer");
+    }
+
     /// Fail at `email` until the next sign-in there has to wait.
     pub(crate) async fn slow_address(&self, email: &str) {
         for _ in 0..=capsule_server::counter::budgets::SIGN_IN_ADDRESS.free {

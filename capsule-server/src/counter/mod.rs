@@ -182,7 +182,7 @@ pub enum CounterKey {
     ///
     /// Keyed as [`Self::ShareSource`] is.
     DropSource(String),
-    /// Deep storage verifications for one account.
+    /// Kibibytes re-read by one account's deep storage verifications, and its signed verdicts.
     DeepVerify(UserId),
     /// Upload sessions opened by one account (transfer/upload.md, Hostile Clients).
     ///
@@ -368,6 +368,13 @@ pub enum CounterKey {
     SignInDevice(String),
     /// Wrong passwords presented on one session, by re-authentication and password change (L6).
     SessionReauth(String),
+    /// Ciphertext served to one source address through share links, in kibibytes.
+    ///
+    /// Keyed as [`Self::ShareSource`] is, in a partition of its own because the two count
+    /// different things.
+    ShareSourceBytes(String),
+    /// Ciphertext served through one share link, in kibibytes. Keyed on the opaque id.
+    ShareLinkBytes(String),
 }
 
 /// Which of the two spellings an enrollment code was presented in.
@@ -432,6 +439,8 @@ impl CounterKey {
             Self::PeerPullErrors(_) => "peer_pull_errors",
             Self::PeerPullCpu(_) => "peer_pull_cpu",
             Self::CapabilityMints(_) => "capability_mints",
+            Self::ShareLinkBytes(_) => "share_link_bytes",
+            Self::ShareSourceBytes(_) => "share_source_bytes",
             Self::SessionReauth(_) => "session_reauth",
             Self::SignInDevice(_) => "sign_in_device",
             Self::SignInAddress(_) => "sign_in_address",
@@ -478,6 +487,8 @@ impl CounterKey {
             Self::PeerPullErrors(_) => Slot::PeerPullErrors,
             Self::PeerPullCpu(_) => Slot::PeerPullCpu,
             Self::CapabilityMints(_) => Slot::CapabilityMints,
+            Self::ShareLinkBytes(_) => Slot::ShareLinkBytes,
+            Self::ShareSourceBytes(_) => Slot::ShareSourceBytes,
             Self::SessionReauth(_) => Slot::SessionReauth,
             Self::SignInDevice(_) => Slot::SignInDevice,
             Self::SignInAddress(_) => Slot::SignInAddress,
@@ -501,9 +512,10 @@ impl CounterKey {
         match self {
             Self::EnrollmentRedemption(_) => ceilings::ENROLLMENT_REDEMPTION,
             Self::EnrollmentRedemptionMalformed => ceilings::ENROLLMENT_REDEMPTION_MALFORMED,
-            Self::ShareLink(_) => ceilings::SHARE_LINK,
+            Self::ShareLink(_) | Self::ShareLinkBytes(_) => ceilings::SHARE_LINK,
             Self::DropLink(_) => ceilings::DROP_LINK,
             Self::ShareSource(_)
+            | Self::ShareSourceBytes(_)
             | Self::SignInSource(_)
             | Self::DropSource(_)
             | Self::RegistrationSource(_) => ceilings::SOURCE_ADDRESS,
@@ -571,6 +583,8 @@ impl CounterKey {
             | Self::SignInAddress(scope)
             | Self::SignInDevice(scope)
             | Self::SessionReauth(scope)
+            | Self::ShareSourceBytes(scope)
+            | Self::ShareLinkBytes(scope)
             | Self::RegistrationSource(scope) => scope,
             // The two unit variants are each **one** global bucket by construction — that is why
             // they are unit variants rather than a scoped one carrying a sentinel string (see
@@ -1052,6 +1066,8 @@ partition_slots!(
     PeerPullErrors,
     PeerPullCpu,
     CapabilityMints,
+    ShareLinkBytes,
+    ShareSourceBytes,
     SessionReauth,
     SignInDevice,
     SignInAddress,
@@ -1421,6 +1437,12 @@ impl CounterStore for InMemoryCounters {
     }
 }
 
+/// How many kibibytes `bytes` is charged as: rounded up, so nothing is free.
+#[must_use]
+pub fn kibibytes(bytes: u64) -> u32 {
+    u32::try_from(bytes.div_ceil(1024)).unwrap_or(u32::MAX)
+}
+
 /// The counter module's collaborators.
 #[derive(Debug, Clone)]
 pub struct CounterContext {
@@ -1459,6 +1481,24 @@ impl CounterContext {
     /// The [`Refusal`] to render.
     pub async fn admit(&self, key: &CounterKey, budget: Budget) -> Result<(), Refusal> {
         self.settle(key, budget, self.hit(key, budget).await)
+    }
+
+    /// [`Self::admit`] for a request that costs `bytes` of the kibibytes `budget` counts.
+    ///
+    /// All or nothing, and a window nothing has been charged to admits any cost
+    /// ([`CounterStore::charge`]).
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn admit_bytes(
+        &self,
+        key: &CounterKey,
+        bytes: u64,
+        budget: Budget,
+    ) -> Result<(), Refusal> {
+        let answer = self.charge(key, kibibytes(bytes), budget).await;
+        self.settle(key, budget, answer)
     }
 
     /// [`CounterStore::back_off`], answering as [`Self::admit`] does.

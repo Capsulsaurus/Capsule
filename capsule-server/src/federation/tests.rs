@@ -298,19 +298,6 @@ async fn admission_charges_the_events_budget_of_the_tier_it_answers() {
     );
 }
 
-#[test]
-fn a_delivery_is_charged_in_whole_kibibytes_rounded_up() {
-    assert_eq!(kibibytes(0), 0);
-    assert_eq!(kibibytes(1), 1);
-    assert_eq!(kibibytes(1024), 1);
-    assert_eq!(kibibytes(1025), 2);
-    assert_eq!(
-        kibibytes(u64::MAX),
-        u32::MAX,
-        "saturates rather than wrapping"
-    );
-}
-
 #[tokio::test]
 async fn served_bytes_are_charged_in_one_call_and_refused_whole_past_the_budget() {
     let clock = Arc::new(ManualClock::default());

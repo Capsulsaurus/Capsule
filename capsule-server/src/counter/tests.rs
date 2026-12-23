@@ -444,7 +444,23 @@ fn every_budget_is_declared_in_one_place() {
     // account first, so the address keeps room for the other accounts behind it.
     const { assert!(budgets::UPLOAD_SESSIONS_SOURCE.limit > budgets::UPLOAD_SESSIONS.limit) };
     const { assert!(budgets::UPLOAD_CHUNKS_SOURCE.limit > budgets::UPLOAD_CHUNKS.limit) };
-    assert_eq!(budgets::DEEP_VERIFY.window.as_hours(), 1);
+    assert_eq!(budgets::DEEP_VERIFY_KIBIBYTES.window.as_hours(), 1);
+    const {
+        assert!(budgets::SHARE_LINK_KIBIBYTES.limit > budgets::SHARE_SOURCE_KIBIBYTES.limit);
+    };
+}
+
+#[test]
+fn a_delivery_is_charged_in_whole_kibibytes_rounded_up() {
+    assert_eq!(kibibytes(0), 0);
+    assert_eq!(kibibytes(1), 1);
+    assert_eq!(kibibytes(1024), 1);
+    assert_eq!(kibibytes(1025), 2);
+    assert_eq!(
+        kibibytes(u64::MAX),
+        u32::MAX,
+        "saturates rather than wrapping"
+    );
 }
 
 /// An account may spend its whole upload budget on distinct source keys, one fresh `/64` a
@@ -592,6 +608,8 @@ fn one_key_per_variant() -> Vec<CounterKey> {
         CounterKey::SignInAddress(String::new()),
         CounterKey::SignInDevice(String::new()),
         CounterKey::SessionReauth(String::new()),
+        CounterKey::ShareSourceBytes(String::new()),
+        CounterKey::ShareLinkBytes(String::new()),
     ]
 }
 

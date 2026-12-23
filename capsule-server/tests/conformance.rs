@@ -2162,16 +2162,13 @@ async fn walk_every_declared_response() {
         "assets": [{ "asset_id": "anything", "blob_hashes": [checksum(b"anything")] }],
         "attestation_nonce": "ab".repeat(32),
     });
-    for _ in 0..4 {
-        client
-            .post("/v1/storage/verify")
-            .header("authorization", &bearer)
-            .header("accept", "application/json")
-            .json(&signed)
-            .send()
-            .await
-            .assert_status(StatusCode::OK);
-    }
+    fixture
+        .spend_units(
+            &CounterKey::DeepVerify(support::user()),
+            budgets::DEEP_VERIFY_KIBIBYTES.limit,
+            budgets::DEEP_VERIFY_KIBIBYTES,
+        )
+        .await;
     client
         .post("/v1/storage/verify")
         .header("authorization", &bearer)
