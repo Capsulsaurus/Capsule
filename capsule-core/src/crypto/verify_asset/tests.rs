@@ -343,7 +343,8 @@ fn reject_a_timestamp_that_does_not_parse() {
 fn reject_bad_device_sig() {
     let f = Fixture::new();
     let mut m = f.valid_create();
-    m.device_sig = HybridSigningKey::from_seed_bytes(&[99; 32], &[99; 32]).sign(b"garbage");
+    m.device_sig = HybridSigningKey::from_seed_bytes(&[99; 32], &[99; 32])
+        .sign(SignedKind::AssetManifest, b"garbage");
     assert_eq!(
         f.verify(&m, None),
         VerifyOutcome::TerminalReject(RejectReason::BadDeviceSig)

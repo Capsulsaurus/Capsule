@@ -219,7 +219,7 @@ No other length decodes. A third classical algorithm needs a new `crypto_suite_i
 
 G5 (planned #1589). A P-256 half verifies only in its low-S form, and every signer converts the secure element's output to that form before it leaves Capsule's code.
 
-G6 (planned #1507). Every signed object states its kind and version in what is signed, so no signature can be read as another object's. Today a few objects carry a context prefix, and most are distinguished only by their fields.
+G6. Every hybrid signature covers a context that names the kind of object, in both halves, so no signature can be read as another object's (:rule[design/core/crypto/signature-coverage#N7]).
 
 :::
 
@@ -233,7 +233,7 @@ It matters here because a record's hash can cover its signatures. With both form
 
 Details a reviewer will ask for:
 
-- ML-DSA-65 is the deterministic variant with an empty context.
+- ML-DSA-65 is the deterministic variant with an empty context parameter. The context of :rule[G6] is in the message, because Ed25519 and ECDSA have no such parameter and both halves must cover the same bytes.
 - Ed25519 verification is the standard one, not the strict one that also refuses small-order keys.
 - A P-256 half is DER-encoded ECDSA over SHA-256. **Both low-S and high-S forms are accepted** until :rule[G5] is built. The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
 - The maintainers of the `p256` crate [advise against P-256 for new applications](https://github.com/RustCrypto/elliptic-curves/tree/master/p256) as a precaution, over reports they have not assessed. Capsule uses it only where a secure element offers nothing else, and never alone.
@@ -307,7 +307,7 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 
 - Hash: `capsule-core/src/crypto/hash/tests.rs::kat_abc`, `kat_empty` and `kat_million_a`.
 - HKDF wiring: `kdf/tests.rs::golden_vector_pins_the_wiring`.
-- Labels: `label/tests.rs::no_label_equals_or_begins_another`, `no_label_uses_a_reserved_prefix` and `the_text_of_every_label_is_pinned`. `xtask/tests/domain_strings.rs::every_domain_string_is_a_registered_label` finds one written anywhere else, in Rust, Swift or Kotlin.
+- Labels: `label/tests.rs::no_label_equals_or_begins_another`, `no_label_uses_a_reserved_prefix` and `the_text_of_every_label_is_pinned`. `xtask/tests/domain_strings.rs::every_domain_string_is_a_registered_one` finds one written anywhere else, in Rust, Swift or Kotlin.
 - STREAM, against an independent AES-GCM: `encryption/stream/tests.rs::known_answer_vectors`.
 - X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. The P-256 variant has no independent vector, so `keys/kem_p256/tests.rs::p256_hybrid_encapsulation_is_pinned` holds it to its own earlier output.
 - Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`.
@@ -323,6 +323,5 @@ Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against pu
 - [#1589](https://github.com/Capsulsaurus/Capsule/issues/1589): low-S signatures.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): the Argon2id bounds are not enforced.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
-- [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507): signature contexts.
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): authenticated suite id and key commitment.

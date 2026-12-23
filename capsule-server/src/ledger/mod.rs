@@ -151,6 +151,7 @@ use std::pin::Pin;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{HybridSignature, HybridVerifyingKey};
 use capsule_core::crypto::receipts::CustodyReceipt;
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::Timestamp;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
@@ -453,9 +454,13 @@ impl LedgerEntry {
 
     /// Whether `key` signed this entry.
     pub fn verify_under(&self, key: &HybridVerifyingKey) -> bool {
-        self.server_sig
-            .as_ref()
-            .is_some_and(|signature| key.verify(&self.core.signing_bytes(), signature))
+        self.server_sig.as_ref().is_some_and(|signature| {
+            key.verify(
+                SignedKind::LedgerEntry,
+                &self.core.signing_bytes(),
+                signature,
+            )
+        })
     }
 
     /// Whether this entry must carry a signature of its own to be believed at all.
@@ -795,7 +800,7 @@ pub(crate) fn next_entry(
     };
     LedgerEntry {
         server_sig: (core.event.always_signed() || unsigned + 1 >= CHECKPOINT_ENTRIES)
-            .then(|| signer.sign(&core.signing_bytes())),
+            .then(|| signer.sign(SignedKind::LedgerEntry, &core.signing_bytes())),
         core,
     }
 }

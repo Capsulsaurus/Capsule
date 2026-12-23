@@ -6,6 +6,8 @@ audit:
   date: 2026-12-23
   digest: sha256:1ec12a7a6d83efbe666ce6ab04d0268674836ffd2cec6959ba7e56794f13ceca
 governs:
+  - capsule-core/src/crypto/signed_kind.rs
+  - capsule-core/src/crypto/signed_kind/**
   - capsule-core/src/crypto/revoke.rs
   - capsule-core/src/crypto/revoke/**
   - capsule-core/src/crypto/receipts.rs
@@ -22,7 +24,6 @@ A signature protects only what someone checks, over exactly the bytes they act o
 An attacker who cannot forge looks for a valid signature to reuse: on another object, in another album, under another account, or later. A verifier that decodes and encodes again may check bytes other than the ones it received. The checks that are missing today, in order of consequence:
 
 - **MLS leaf bindings are checked by the device that adds a leaf and by no other** (:rule[design/cryptography/mls#B3]).
-- **Most objects do not state their kind** in what is signed ([#1507](https://github.com/Capsulsaurus/Capsule/issues/1507)). Two kinds are kept apart by having different fields, which nothing enforces for the next kind.
 - **Clients compare a signed directory time with a time the signer chose** (:rule[design/cryptography/devices#J2]).
 - **The server does not check a derivative manifest's signer** ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **Share records, escrow writes and registration are not signed** ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
@@ -44,7 +45,11 @@ N5. A value that a structure takes from its surroundings is signed and refused i
 
 N6. The server never signs a client's object, and no one signs for another party.
 
-N7 (planned #1507). Every signed object states its kind and version in what is signed.
+N7. A hybrid signature covers the kind of object as well as its bytes. The message both halves sign is the context of that kind, a zero byte, and the signed bytes. No context holds a zero byte and no two are equal, so no signature can be read as another object's, whatever the bytes are.
+
+N7.1. A context ends in a version, which moves when the choice or the order of the signed bytes does. A version field of the object is inside those bytes and moves on its own.
+
+N7.2. Signing and verifying take the kind as an argument with no default, so code that leaves it out does not compile.
 
 :::
 
@@ -72,6 +77,12 @@ C10 (planned #1364). The issuing device signs the share record and its scope, in
 
 :::
 
+The kinds are one closed registry in the core, and each has its context there:
+
+::source{file="capsule-core/src/crypto/signed_kind.rs" symbol="SignedKind"}
+
+An Ed25519 signature between servers is not of this registry. Its claims carry a `context` field of their own ([](/design/federation/#federation-capabilities)), and a token or a capability is a JWT.
+
 ## Client-Signed Objects
 
 "Core" is the canonical CBOR of the structure without its signatures. "Built" means that the signature is made and that the checks named are in code. The table is closed: a new signed kind adds a row.
@@ -85,14 +96,14 @@ C10 (planned #1364). The issuing device signs the share record and its scope, in
 | Album and stack documents              | User IK, to become the writing device (#1591) | Map without `signature`                                                  | Own IK                                                 | Sealed                               | Built                                                                                      |
 | Album-group assertion                  | User IK, to become the writing device (#1591) | Map without `signature`, with the carrying album's id                    | IK the caller supplies, at the open and at the merge   | Sealed                               | Nothing resolves the author ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516)) |
 | Device directory                       | User IK                                       | Core                                                                     | IK. Version floor in peering only                      | IK anchor, version advance           | Built in part                                                                              |
-| Revoke-all proof                       | User IK                                       | `capsule/revoke-all/v1` and the challenge                                |                                                        | IK anchor                            | Built                                                                                      |
+| Revoke-all proof                       | User IK                                       | The challenge                                |                                                        | IK anchor                            | Built                                                                                      |
 | Album roster                           | An owner's device                             | `AlbumRoster`                                                            | None                                                   | Device, unrevoked, version step      | Built on the server                                                                        |
 | Upgrade intent                         | Proposing device                              | `UpgradeIntent`, `album_id` included                                     | Device, unrevoked, this album, the proposer's own leaf | Device, unrevoked, this album        | Built in core                                                                              |
 | MLS leaf binding                       | Device                                        | User, device and leaf key                                                | By the adding device only                              |                                      | Missing for others                                                                         |
 | MLS commits, messages, GroupInfo       | Leaf key, Ed25519                             | As MLS defines                                                           | OpenMLS                                                |                                      | Built in core                                                                              |
 | Epoch attestation                      | Album admin key                               | Album, epoch and write-tier public key                                   | Whole ledger, on load and on each verification         |                                      | Built                                                                                      |
 | Backup manifest                        | Exporting device                              | Core, also under an HMAC ([](/design/backup-recovery/#container-format)) | On restore, with a key the caller supplies             |                                      | [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)                               |
-| Peering hello                          | Device                                        | `capsule-peering-hello-v1/`, role and TLS exporter                       | Both peers                                             |                                      | Built                                                                                      |
+| Peering hello                          | Device                                        | Role and TLS exporter                       | Both peers                                             |                                      | Built                                                                                      |
 | Delegation hand-off                    | None of its own                               | The sealed bundle's manifests                                            | Every member against the signed manifest               | As the manifest                      | Built                                                                                      |
 | Registration proof                     | User IK                                       |                                                                          |                                                        | Proof of possession                  | Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)                       |
 | Identity rotation, recovery-key change | Recovery key, or IK with a lock               | [](/design/cryptography/keys/#identity-rotation)                         | Pinned recovery key                                    | Pinned recovery key                  | Planned [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)                       |
@@ -135,13 +146,13 @@ Sigstore, so the project holds no long-lived signing key ([](/development/supply
 - Upgrade intents: `authority/openmls_authority/tests.rs::an_upgrade_intent_is_bound_to_its_album`, `a_revoked_device_may_not_propose_an_upgrade`, `an_upgrade_intent_is_accepted_only_from_its_proposers_leaf`.
 - Assertions: `capsule-library/src/lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer`, `an_assertion_merged_into_is_signed_again_when_emitted`.
 - The server's signer check: `capsule-server/src/upload/signer/tests.rs`, all of it. Delegation end to end: `capsule-e2e/tests/case_15_upload_delegation.rs`.
-- One cross-kind test exists: `storage_attestation/tests.rs::a_custody_receipt_signature_does_not_verify_as_an_attestation`.
+- Kinds: `signed_kind/tests.rs::a_signature_verifies_as_its_own_kind_and_no_other` tries every pair, `two_kinds_never_share_a_message` and `no_context_equals_or_begins_another` hold the registry, and `keys/hybrid_sig/tests.rs::each_half_covers_the_kind_by_itself` and `keys/p256/tests.rs::a_hardware_half_covers_the_kind` hold each half. The missing argument is a `compile_fail` example on the registry.
 
-Not tested: that no two kinds can share bytes, a leaf binding a receiver must refuse, and a derivative manifest no device signed (:rule[C8]).
+Not tested: a leaf binding a receiver must refuse, and a derivative manifest no device signed (:rule[C8]).
 
 ## Gaps
 
-- [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): kind, freshness and author.
+- [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): freshness and author.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header and manifest agreement.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): MLS.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483), [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): missing checks.

@@ -882,7 +882,7 @@ fn reauthenticated(
         .finalize()
         .into_bytes()
         .to_vec();
-    manifest.exporter_sig = f.device.sign(&core_bytes);
+    manifest.exporter_sig = f.device.sign(SignedKind::BackupManifest, &core_bytes);
 
     let mut builder = tar::Builder::new(Vec::new());
     for (path, data) in &files {
@@ -1213,12 +1213,12 @@ proptest! {
         let bytes = from_newer_writer(&core, &unknown, &["entries"]);
         let keys = ArtifactKeys { seal: [1; 32], mac: [2; 32] };
         let tag = keys.manifest_mac(&bytes).finalize().into_bytes();
-        let signature = f.device.sign(&bytes);
+        let signature = f.device.sign(SignedKind::BackupManifest, &bytes);
         let authentic = |core: &ManifestCore| {
             let bytes = cbor::to_canonical_vec(core).unwrap();
             (
                 keys.manifest_mac(&bytes).verify_slice(&tag).is_ok(),
-                f.device.verifying_key().verify(&bytes, &signature),
+                f.device.verifying_key().verify(SignedKind::BackupManifest, &bytes, &signature),
             )
         };
         let received: ManifestCore = cbor::from_slice(&bytes).unwrap();

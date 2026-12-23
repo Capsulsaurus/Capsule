@@ -22,13 +22,13 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
     assert_eq!(vk.classical_algorithm(), ClassicalAlgorithm::EcdsaP256);
 
     let msg = b"asset manifest bytes";
-    let sig = signer.sign(msg).unwrap();
+    let sig = signer.sign(SignedKind::AssetManifest, msg).unwrap();
     assert_eq!(sig.classical_algorithm(), ClassicalAlgorithm::EcdsaP256);
     assert!(
-        vk.verify(msg, &sig),
+        vk.verify(SignedKind::AssetManifest, msg, &sig),
         "the hardware-composed P-256 hybrid signature must verify against the published key"
     );
-    assert!(!vk.verify(b"tampered", &sig));
+    assert!(!vk.verify(SignedKind::AssetManifest, b"tampered", &sig));
 
     // The hardware P-256 half is load-bearing: a different element (different P-256 key) with
     // the SAME software ML-DSA seed must not verify — so the P-256 half genuinely gates.
@@ -39,7 +39,9 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
     )
     .unwrap();
     assert!(
-        !other.verifying_key().verify(msg, &sig),
+        !other
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, msg, &sig),
         "the hardware P-256 half must gate, not just the shared software PQ half"
     );
 
@@ -47,7 +49,7 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
     let ed_vk = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]).verifying_key();
     assert_eq!(ed_vk.classical_algorithm(), ClassicalAlgorithm::Ed25519);
     assert!(
-        !ed_vk.verify(msg, &sig),
+        !ed_vk.verify(SignedKind::AssetManifest, msg, &sig),
         "an Ed25519 verifier must reject a P-256 signature"
     );
 
@@ -68,7 +70,7 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
         sig_back.classical_algorithm(),
         ClassicalAlgorithm::EcdsaP256
     );
-    assert!(vk.verify(msg, &sig_back));
+    assert!(vk.verify(SignedKind::AssetManifest, msg, &sig_back));
     let vk_back: HybridVerifyingKey =
         crate::cbor::from_slice(&crate::cbor::to_canonical_vec(&vk).unwrap()).unwrap();
     assert_eq!(vk_back, vk);
@@ -98,12 +100,19 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
         ClassicalAlgorithm::EcdsaP256
     );
     assert!(
-        entry.dsk_public.verify(msg, &sig),
+        entry
+            .dsk_public
+            .verify(SignedKind::AssetManifest, msg, &sig),
         "the directory's P-256 entry verifies the P-256 signature"
     );
     // A cross-algorithm Ed25519 signature does not pass the P-256 directory entry.
-    let ed_sig = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]).sign(msg);
-    assert!(!entry.dsk_public.verify(msg, &ed_sig));
+    let ed_sig =
+        HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]).sign(SignedKind::AssetManifest, msg);
+    assert!(
+        !entry
+            .dsk_public
+            .verify(SignedKind::AssetManifest, msg, &ed_sig)
+    );
 }
 
 /// What a P-256 key wrote stays readable: these bytes were produced by `p256` 0.13, and a release
@@ -131,10 +140,47 @@ fn p256_encodings_and_signatures_are_pinned() {
         hex::encode(&vk.to_bytes()[..33]),
         "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e"
     );
-    let ml = signer.ml.sign(MSG).encode().to_vec();
-    assert!(vk.verify(MSG, &HybridSignature::from_p256_halves(der, ml.clone())));
+    // The hybrid covers the message under its kind, so what verifies here is a signature over that.
+    let message = SignedKind::AssetManifest.message(MSG);
+    let element = MockP256Element::new([7u8; 32], false);
+    let der = element.sign_classical("k".into(), message.clone()).unwrap();
+    let ml = signer.ml.sign(&message).encode().to_vec();
+    assert!(vk.verify(
+        SignedKind::AssetManifest,
+        MSG,
+        &HybridSignature::from_p256_halves(der.clone(), ml.clone())
+    ));
 
     // The same signature with `n - s`: a secure element emits either form, and both verify.
-    let twin = hex::decode("30450221009e67631b669abd71a647f88327c0b8183ccdb7c400dfedf51f3aa5204cec0f7d0220266cfbfc69df785509f6ef2235fe584eaa0eefc66eb1c6b0c6c5133718059751").unwrap();
-    assert!(vk.verify(MSG, &HybridSignature::from_p256_halves(twin, ml)));
+    let signature = p256::ecdsa::Signature::from_der(&der).unwrap();
+    let (r, s) = signature.split_scalars();
+    let twin = p256::ecdsa::Signature::from_scalars(r, -s).unwrap();
+    let twin = twin.to_der().as_bytes().to_vec();
+    assert_ne!(twin, der);
+    assert!(vk.verify(
+        SignedKind::AssetManifest,
+        MSG,
+        &HybridSignature::from_p256_halves(twin, ml)
+    ));
+}
+
+/// A secure element signs whatever it is handed, so the kind has to be in what it is handed.
+#[test]
+fn a_hardware_half_covers_the_kind() {
+    let element = Arc::new(MockP256Element::new([7u8; 32], false));
+    let signer = P256HybridSigningKey::enroll(element.clone(), "k".into(), &[3u8; 32]).unwrap();
+    let vk = signer.verifying_key();
+    let sig = signer.sign(SignedKind::Sidecar, b"msg").unwrap();
+    assert!(vk.verify(SignedKind::Sidecar, b"msg", &sig));
+    assert!(!vk.verify(SignedKind::AlbumDoc, b"msg", &sig));
+
+    // The right software half beside a hardware half over the bare bytes is refused.
+    let bare = element.sign_classical("k".into(), b"msg".to_vec()).unwrap();
+    let ml = signer
+        .ml
+        .sign(&SignedKind::Sidecar.message(b"msg"))
+        .encode()
+        .to_vec();
+    let mixed = HybridSignature::from_p256_halves(bare, ml);
+    assert!(!vk.verify(SignedKind::Sidecar, b"msg", &mixed));
 }

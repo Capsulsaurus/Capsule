@@ -5,6 +5,7 @@
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::{AmkVersion, DeviceEntry, HybridSigningKey};
 use capsule_core::crypto::provenance::{ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore};
+use capsule_core::crypto::signed_kind::SignedKind;
 
 use super::*;
 use crate::attestation::{LocalAttestationKey, PublishedKey, ReceiptSigner as _};
@@ -782,6 +783,7 @@ async fn a_tampered_ledger_stops_only_its_own_owner() {
             entry.core.prior_entry_hash = head;
             entry.server_sig = Some(crate::attestation::ReceiptSigner::sign(
                 &forger,
+                SignedKind::LedgerEntry,
                 &entry.core.signing_bytes(),
             ));
         }
@@ -1862,7 +1864,9 @@ async fn a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed() {
         receipt: Box::new(receipt),
     };
     let resigned = |mut receipt: capsule_core::crypto::receipts::CustodyReceipt| {
-        receipt.server_sig = server.signer.sign(&receipt.core.signing_bytes());
+        receipt.server_sig = server
+            .signer
+            .sign(SignedKind::CustodyReceipt, &receipt.core.signing_bytes());
         receipt
     };
     let first = sign_receipt(draft("alice", "1"), &server.signer, 1, None);
@@ -1870,7 +1874,7 @@ async fn a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed() {
     "custody-receipt/v9".clone_into(&mut unknown.core.version);
     // Forged: it names the server's key, another key signed it, and it would be the chain head.
     let mut forged = sign_receipt(draft("alice", "forged"), &server.signer, 90, None);
-    forged.server_sig = device_key().sign(&forged.core.signing_bytes());
+    forged.server_sig = device_key().sign(SignedKind::CustodyReceipt, &forged.core.signing_bytes());
     let events = [
         first.clone(),
         sign_receipt(draft("mallory", "theirs"), &server.signer, 2, None),

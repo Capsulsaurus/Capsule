@@ -15,19 +15,21 @@
 
 use super::hybrid_sig::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
 use crate::crypto::CryptoError;
+use crate::crypto::signed_kind::SignedKind;
 
-/// Produces hybrid signatures over arbitrary bytes and exposes the matching public key.
+/// Produces hybrid signatures over an object of a stated kind and exposes the matching public key.
 ///
 /// This is the abstraction the device signing key (DSK) is consumed through. Keeping it
 /// object-safe (`&dyn Signer`) lets a software key and a Secure Enclave / StrongBox / TPM
 /// backend be used interchangeably at every signing site. `Send + Sync` so a `Box<dyn Signer>`
 /// can live inside the (`Mutex`-shared) `Workspace`.
 pub trait Signer: Send + Sync {
-    /// Sign `msg`, producing both signature halves (Ed25519 ‖ ML-DSA-65).
+    /// Sign `signed` as an object of `kind`, producing both signature halves (Ed25519 ‖
+    /// ML-DSA-65) over [`SignedKind::message`].
     ///
     /// Returns [`CryptoError`] only for a backend that can fail (hardware); the software
     /// [`HybridSigningKey`] implementation is infallible.
-    fn sign(&self, msg: &[u8]) -> Result<HybridSignature, CryptoError>;
+    fn sign(&self, kind: SignedKind, signed: &[u8]) -> Result<HybridSignature, CryptoError>;
 
     /// The hybrid public key both halves of [`sign`](Self::sign) verify against.
     fn verifying_key(&self) -> HybridVerifyingKey;
@@ -35,8 +37,8 @@ pub trait Signer: Send + Sync {
 
 /// The software signer: an in-memory hybrid key. Its `sign` never fails.
 impl Signer for HybridSigningKey {
-    fn sign(&self, msg: &[u8]) -> Result<HybridSignature, CryptoError> {
-        Ok(HybridSigningKey::sign(self, msg))
+    fn sign(&self, kind: SignedKind, signed: &[u8]) -> Result<HybridSignature, CryptoError> {
+        Ok(HybridSigningKey::sign(self, kind, signed))
     }
 
     fn verifying_key(&self) -> HybridVerifyingKey {

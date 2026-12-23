@@ -197,6 +197,13 @@ const FORMATS: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Signature contexts",
+        declared: "{SignedKind}, one per kind of object",
+        constants: &[("SignedKind", "capsule-core/src/crypto/signed_kind.rs")],
+        bump: "Choice or order of the signed bytes changes",
+        class: "R",
+    },
+    Row {
         scheme: "Blob header",
         declared: "planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357))",
         constants: &[],
@@ -606,11 +613,6 @@ const NOT_A_SCHEME: &[(&str, &str, &str)] = &[
         "EXT_DEVICE_INFO_VERSION",
         "ptpip-rs/src/vendor/sony.rs",
         "the camera vendor's version",
-    ),
-    (
-        "HELLO_PROOF_CONTEXT",
-        "capsule-sdk/src/peering/channel.rs",
-        "a signature context, replaced by the registry of #1507",
     ),
 ];
 

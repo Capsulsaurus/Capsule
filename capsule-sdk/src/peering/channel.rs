@@ -77,6 +77,7 @@ use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, HybridSignature, HybridVerifyingKey, Signer,
 };
 use capsule_core::crypto::label::Label;
+use capsule_core::crypto::signed_kind::SignedKind;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -421,20 +422,11 @@ impl HandshakeRole {
     }
 }
 
-/// The domain prefix of the message a hello's proof signs.
-const HELLO_PROOF_CONTEXT: &[u8] = b"capsule-peering-hello-v1/";
-
-/// The exact bytes a hello sent by `role` signs: a domain prefix, the sender's role, a
-/// separator, and the channel-binding `exporter`. Binding the role means the two hellos of one
-/// session sign different messages even though both ends derive the same exporter.
+/// The exact bytes a hello sent by `role` signs, under [`SignedKind::PeeringHello`]: the sender's
+/// role, a separator, and the channel-binding `exporter`. Binding the role means the two hellos of
+/// one session sign different messages even though both ends derive the same exporter.
 pub(crate) fn hello_proof_message(role: HandshakeRole, exporter: &[u8; EXPORTER_LEN]) -> Vec<u8> {
-    let tag = role.tag();
-    let mut message = Vec::with_capacity(HELLO_PROOF_CONTEXT.len() + tag.len() + 1 + EXPORTER_LEN);
-    message.extend_from_slice(HELLO_PROOF_CONTEXT);
-    message.extend_from_slice(tag);
-    message.push(0);
-    message.extend_from_slice(exporter);
-    message
+    [role.tag(), &[0], exporter.as_slice()].concat()
 }
 
 /// Build this device's hello as `role`: sign the role-bound channel-binding `exporter` with the
@@ -444,7 +436,10 @@ fn build_hello(
     role: HandshakeRole,
     exporter: &[u8; EXPORTER_LEN],
 ) -> Result<PeerHello, PeeringError> {
-    let proof = local.signer.sign(&hello_proof_message(role, exporter))?;
+    let proof = local.signer.sign(
+        SignedKind::PeeringHello,
+        &hello_proof_message(role, exporter),
+    )?;
     Ok(PeerHello {
         device_id: local.device_id,
         peering_protocol: PEERING_PROTOCOL.to_string(),
@@ -503,10 +498,11 @@ pub fn verify_hello(
         return Err(PeeringError::SelfPeer(local_device));
     }
     let entry = admit_device(trust, hello.device_id)?;
-    if !entry
-        .dsk_public
-        .verify(&hello_proof_message(from, exporter), &hello.proof)
-    {
+    if !entry.dsk_public.verify(
+        SignedKind::PeeringHello,
+        &hello_proof_message(from, exporter),
+        &hello.proof,
+    ) {
         return Err(PeeringError::HybridCheckFailed);
     }
     tracing::debug!(

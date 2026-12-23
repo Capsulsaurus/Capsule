@@ -25,6 +25,7 @@
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::CustodyReceipt;
+use capsule_core::crypto::signed_kind::SignedKind;
 
 use super::{
     FiledReceipt, LocalAttestationKey, RECEIPT_VERSION, ReceiptDraft, ReceiptLog, ReceiptPlace,
@@ -357,7 +358,7 @@ pub async fn a_refiled_chain_continues(h: &dyn Harness) {
     let mut old = sign_receipt(draft(case, "0", "asset", b"zero"), &signer, 900, None);
     "custody-receipt/v1".clone_into(&mut old.core.version);
     old.core.owner_id = None;
-    old.server_sig = signer.sign(&old.core.signing_bytes());
+    old.server_sig = signer.sign(SignedKind::CustodyReceipt, &old.core.signing_bytes());
     let first = sign_receipt(draft(case, "1", "asset", b"one"), &signer, 1, None);
     let second = sign_receipt(
         draft(case, "2", "asset", b"two"),

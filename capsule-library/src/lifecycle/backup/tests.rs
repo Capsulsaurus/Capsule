@@ -4,6 +4,7 @@ use capsule_core::crypto::authority::{OpenMlsAuthority, ReferenceAuthority};
 use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAlbum};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey, MasterKey, Signer};
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use tempfile::TempDir;
 
@@ -165,7 +166,7 @@ fn evidence_logs_ride_the_backup_and_restore_byte_for_byte() {
         unknown: Default::default(),
     };
     let attestation = StorageAttestation {
-        server_sig: server.sign(&core.signing_bytes()),
+        server_sig: server.sign(SignedKind::StorageAttestation, &core.signing_bytes()),
         core,
     }
     .to_canonical_cbor();

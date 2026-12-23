@@ -13,6 +13,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::signed_kind::SignedKind;
 use capsule_i18n::error_codes;
 use capsule_library::library::CustodyReceiptCore;
 use capsule_library::lifecycle::{UploadBundle, Workspace};
@@ -490,7 +491,7 @@ fn receipt_for(
         received_at: RECEIVED_AT.into(),
         unknown: Default::default(),
     };
-    let server_sig = key.sign(&core.signing_bytes());
+    let server_sig = key.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     CustodyReceipt { core, server_sig }
 }
 
@@ -537,7 +538,8 @@ fn issued_receipts(bundle: &UploadBundle, faults: Faults) -> HashMap<String, Cus
         let mut receipt = receipt_for(&signer, bundle, seq as u64 + 1, blob, hash);
         if faults.wrong_size == Some(blob.role) {
             receipt.core.size += 1;
-            receipt.server_sig = signer.sign(&receipt.core.signing_bytes());
+            receipt.server_sig =
+                signer.sign(SignedKind::CustodyReceipt, &receipt.core.signing_bytes());
         }
         if faults.drop_receipt != Some(blob.role) {
             issued.insert(hash.clone(), receipt);
@@ -1032,7 +1034,7 @@ fn a_derivative_manifest_receipt_is_checked_against_its_wire_role() {
 
     let mut wrong_role = good.clone();
     wrong_role.core.blob_role = "derivative".into();
-    wrong_role.server_sig = key.sign(&wrong_role.core.signing_bytes());
+    wrong_role.server_sig = key.sign(SignedKind::CustodyReceipt, &wrong_role.core.signing_bytes());
     assert_eq!(
         check_receipt(&wrong_role, &pinned, blob, parsed, now()),
         Err(ReceiptRejection::FieldMismatch("blob_role"))

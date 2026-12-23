@@ -38,6 +38,7 @@ use crate::ambient::IdSource;
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::Lww;
 use crate::sidecar::signed_doc::merge_unknown;
 
@@ -177,13 +178,17 @@ impl AlbumGroupAssertion {
     /// a mutation (a rename or hint merge) — the caller clears and re-signs.
     pub fn sign(&mut self, album_id: &Uuid, ik: &HybridSigningKey) {
         self.signature = None;
-        self.signature = Some(ik.sign(&self.signing_bytes(album_id)));
+        self.signature = Some(ik.sign(SignedKind::GroupAssertion, &self.signing_bytes(album_id)));
     }
 
     /// Verify the assertion's signature against the author's identity public key.
     pub fn verify(&self, album_id: &Uuid, ik_public: &HybridVerifyingKey) -> bool {
         match &self.signature {
-            Some(sig) => ik_public.verify(&self.signing_bytes(album_id), sig),
+            Some(sig) => ik_public.verify(
+                SignedKind::GroupAssertion,
+                &self.signing_bytes(album_id),
+                sig,
+            ),
             None => false,
         }
     }

@@ -1,6 +1,7 @@
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::BlobRole;
+use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 
 use super::*;
@@ -33,7 +34,7 @@ fn core(seq: u64, ct: Hash32, size: u64) -> CustodyReceiptCore {
 }
 
 fn sign(key: &HybridSigningKey, core: CustodyReceiptCore) -> CustodyReceipt {
-    let server_sig = key.sign(&core.signing_bytes());
+    let server_sig = key.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     CustodyReceipt { core, server_sig }
 }
 
@@ -159,8 +160,10 @@ fn a_receipt_from_a_newer_server_verifies_and_keeps_its_unknown_fields() {
     ));
     let future_core = Value::Map(entries);
     let signed_bytes = cbor::value_to_canonical_vec(&future_core);
-    let server_sig: Value =
-        cbor::from_slice(&cbor::to_canonical_vec(&key.sign(&signed_bytes)).unwrap()).unwrap();
+    let server_sig: Value = cbor::from_slice(
+        &cbor::to_canonical_vec(&key.sign(SignedKind::CustodyReceipt, &signed_bytes)).unwrap(),
+    )
+    .unwrap();
     let wire = cbor::value_to_canonical_vec(&Value::Map(vec![
         (Value::Text("core".into()), future_core),
         (Value::Text("server_sig".into()), server_sig),

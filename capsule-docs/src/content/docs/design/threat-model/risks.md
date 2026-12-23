@@ -430,17 +430,17 @@ R23 (planned #1490). Every primitive, its crate, whether it has been audited, it
 
 ### Signatures without a context
 
-**High.** A device key signs several kinds of object, and not every signature says which kind it is over. If the bytes of one kind can be read as another, a signature given for one purpose authorizes another. ML-DSA is used without its context parameter.
+**High.** A device key signs several kinds of object. If the bytes of one kind can be read as another, a signature given for one purpose authorizes another.
 
 **Why the checks miss it.** Each kind is tested against its own verifier, and the decoders differ enough that no known pair collides. **What would show it:** nothing at run time.
 
 :::rules[Mitigation]{complete}
 
-R24 (planned #1507). Every signed object kind has its own signature context, in both halves of the hybrid, and a test proves that no signature verifies under another kind's context.
+R24. Every kind of object a hybrid key signs has its own signature context, in both halves, and a test proves that no signature verifies under another kind's context (:rule[design/core/crypto/signature-coverage#N7]).
 
 :::
 
-**Status.** Open. Some kinds carry a domain string today (revocation proofs, federation requests); manifests do not. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
+**Status.** Built for hybrid signatures. The Ed25519 ones between servers carry a `context` claim. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
 
 ## Validation
 

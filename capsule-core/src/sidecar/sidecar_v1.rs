@@ -19,6 +19,7 @@ use super::region::Regions;
 use crate::cbor;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 use crate::domain::{GpsDatum, StackType};
 use crate::metadata::crdt::{Lww, OrSet};
 
@@ -449,13 +450,13 @@ impl SidecarV1 {
 
     /// Sign the sidecar with the user IK, setting `signature`.
     pub fn sign(&mut self, ik: &HybridSigningKey) {
-        self.signature = Some(ik.sign(&self.signing_bytes()));
+        self.signature = Some(ik.sign(SignedKind::Sidecar, &self.signing_bytes()));
     }
 
     /// Verify the sidecar's signature against the user IK public key.
     pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
         match &self.signature {
-            Some(sig) => ik_public.verify(&self.signing_bytes(), sig),
+            Some(sig) => ik_public.verify(SignedKind::Sidecar, &self.signing_bytes(), sig),
             None => false,
         }
     }

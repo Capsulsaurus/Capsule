@@ -56,6 +56,7 @@ use crate::crypto::keys::{Amk, HybridVerifyingKey, Signer};
 use crate::crypto::label::Label;
 use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::ProvenanceRecord;
+use crate::crypto::signed_kind::SignedKind;
 use crate::crypto::{kdf, pwkdf, rng};
 
 mod entries;
@@ -827,7 +828,7 @@ fn export_inner(
         .finalize()
         .into_bytes()
         .to_vec();
-    let exporter_sig = exporter.sign(&core_bytes)?;
+    let exporter_sig = exporter.sign(SignedKind::BackupManifest, &core_bytes)?;
     let manifest = Manifest {
         core,
         hmac,
@@ -1179,7 +1180,11 @@ impl<S: Read + Seek> BackupArtifact<S> {
                 BackupError::Auth("MANIFEST HMAC mismatch (tamper or wrong passphrase)")
             })?;
         // (2) Exporter hybrid signature (defeats a wrap-key thief).
-        if !exporter_pub.verify(&core_bytes, &manifest.exporter_sig) {
+        if !exporter_pub.verify(
+            SignedKind::BackupManifest,
+            &core_bytes,
+            &manifest.exporter_sig,
+        ) {
             return Err(BackupError::Auth("MANIFEST exporter signature invalid"));
         }
         // An authenticated manifest from a newer format is refused rather than half-read.

@@ -61,7 +61,8 @@ fn forged_attestation_fails_admin_chain() {
     );
     // Tamper an entry's signature: the admin chain must no longer verify.
     auth.entries.get_mut(&1).unwrap().admin_sig =
-        HybridSigningKey::from_seed_bytes(&[9; 32], &[9; 32]).sign(b"not the attestation");
+        HybridSigningKey::from_seed_bytes(&[9; 32], &[9; 32])
+            .sign(SignedKind::EpochAttestation, b"not the attestation");
     assert!(!auth.admin_chain_verifies());
 }
 
@@ -73,12 +74,10 @@ fn attestation_signed_by_wrong_admin_fails() {
     let mut auth = ReferenceAuthority::new(album, admin.verifying_key());
     // Bypass the debug_assert by inserting a wrongly-signed entry directly.
     let wt = w1.verifying_key();
-    let sig = imposter.sign(&attestation_bytes(
-        album,
-        AmkVersion(1),
-        &wt,
-        &BTreeMap::new(),
-    ));
+    let sig = imposter.sign(
+        SignedKind::EpochAttestation,
+        &attestation_bytes(album, AmkVersion(1), &wt, &BTreeMap::new()),
+    );
     auth.entries.insert(
         1,
         Entry {
@@ -165,7 +164,7 @@ proptest! {
             &BTreeMap::new(),
         ))
         .unwrap();
-        ledger.entries[0].admin_sig = admin.sign(&from_newer_writer(&attestation, &unknown, &[]));
+        ledger.entries[0].admin_sig = admin.sign(SignedKind::EpochAttestation, &from_newer_writer(&attestation, &unknown, &[]));
         let decode = |ledger: &SignedEpochLedger, unknown: &BTreeMap<String, Value>| {
             let wire = from_newer_writer(&ledger.entries, unknown, &[]);
             cbor::from_slice::<Vec<LedgerEntry>>(&wire)

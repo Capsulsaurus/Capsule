@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use super::signed_doc::{self, DocError};
 use crate::crypto::keys::{Amk, DocKind, HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::{Lww, OrSet};
 
 /// The current album-document schema version.
@@ -81,14 +82,14 @@ impl AlbumDocV1 {
 
     /// Sign with the user identity key.
     pub fn sign(&mut self, ik: &HybridSigningKey) {
-        self.signature = Some(ik.sign(&self.signing_bytes()));
+        self.signature = Some(ik.sign(SignedKind::AlbumDoc, &self.signing_bytes()));
     }
 
     /// Verify against the user identity key. An unsigned record never verifies.
     pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
         self.signature
             .as_ref()
-            .is_some_and(|sig| ik_public.verify(&self.signing_bytes(), sig))
+            .is_some_and(|sig| ik_public.verify(SignedKind::AlbumDoc, &self.signing_bytes(), sig))
     }
 
     /// Decode from canonical CBOR, refusing a schema newer than `max_known`.

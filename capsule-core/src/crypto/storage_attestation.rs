@@ -38,11 +38,9 @@ use serde::{Deserialize, Serialize};
 use crate::cbor::{self, CanonicalError, OpenMap};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 
 /// The schema version every storage attestation carries.
-///
-/// Also the domain separator from a custody receipt, which the same key signs: a receipt core
-/// carries `custody-receipt/v1` and a different field set, so neither decodes as the other.
 pub const STORAGE_ATTESTATION_VERSION: &str = "storage-attestation/v1";
 
 /// The length of the client's nonce, in bytes.
@@ -202,7 +200,11 @@ impl StorageAttestation {
     /// Verify the hybrid signature under a specific attestation public key.
     #[must_use]
     pub fn verify_under(&self, key: &HybridVerifyingKey) -> bool {
-        key.verify(&self.core.signing_bytes(), &self.server_sig)
+        key.verify(
+            SignedKind::StorageAttestation,
+            &self.core.signing_bytes(),
+            &self.server_sig,
+        )
     }
 }
 

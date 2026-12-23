@@ -24,6 +24,7 @@ use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature};
 use crate::crypto::primitives::SuiteId;
 use crate::crypto::provenance::{AssetManifest, ManifestSchema};
+use crate::crypto::signed_kind::SignedKind;
 
 /// Why a manifest was terminally rejected. Each maps to a damage scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -225,10 +226,11 @@ pub fn verify_device_signature(
     if manifest.device_sig.classical_algorithm() != entry.dsk_public.classical_algorithm() {
         return Err(RejectReason::BadDeviceSig);
     }
-    if !entry
-        .dsk_public
-        .verify(&manifest.signing_bytes(), &manifest.device_sig)
-    {
+    if !entry.dsk_public.verify(
+        SignedKind::AssetManifest,
+        &manifest.signing_bytes(),
+        &manifest.device_sig,
+    ) {
         return Err(RejectReason::BadDeviceSig);
     }
     Ok(())
@@ -246,6 +248,7 @@ fn authorize_and_place(
     let core = &manifest.core;
     // 9–10. Epoch ceiling and write-tier signature.
     if let Some(reason) = authorize_write(
+        SignedKind::AssetManifest,
         core.amk_version,
         signing_bytes,
         &manifest.write_sig,
@@ -272,6 +275,7 @@ fn authorize_and_place(
 /// under that epoch's attested write-tier key. Reader-signed and removed-writer records both
 /// fail the second check. `None` when both hold.
 pub(super) fn authorize_write(
+    kind: SignedKind,
     amk_version: AmkVersion,
     signing_bytes: &[u8],
     write_sig: &HybridSignature,
@@ -283,7 +287,7 @@ pub(super) fn authorize_write(
     let Some(write_pub) = authority.write_tier_pubkey(amk_version) else {
         return Some(RejectReason::WrongEpoch);
     };
-    if !write_pub.verify(signing_bytes, write_sig) {
+    if !write_pub.verify(kind, signing_bytes, write_sig) {
         return Some(RejectReason::BadWriteSig);
     }
     None
@@ -344,9 +348,11 @@ pub fn diagnose_misattributed_signer(
         entry.device_id != core.created_by_device
             && rfc3339_le(&entry.added_at, &core.timestamp) == Some(true)
             && manifest.device_sig.classical_algorithm() == entry.dsk_public.classical_algorithm()
-            && entry
-                .dsk_public
-                .verify(&signing_bytes, &manifest.device_sig)
+            && entry.dsk_public.verify(
+                SignedKind::AssetManifest,
+                &signing_bytes,
+                &manifest.device_sig,
+            )
     })?;
     if authorize_and_place(manifest, &signing_bytes, authority, local_chain_head).is_some() {
         return None;

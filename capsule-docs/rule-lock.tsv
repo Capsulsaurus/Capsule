@@ -385,7 +385,9 @@ design/core/crypto/signature-coverage	N3	ceb674ad116a8f1e
 design/core/crypto/signature-coverage	N4	a16464e4ff576123
 design/core/crypto/signature-coverage	N5	5a99cbe799f4a003
 design/core/crypto/signature-coverage	N6	6be265d716c9ef44
-design/core/crypto/signature-coverage	N7	beb3ab6e2c40858e
+design/core/crypto/signature-coverage	N7	aa4f85ea49e97014
+design/core/crypto/signature-coverage	N7.1	4c014f559593c035
+design/core/crypto/signature-coverage	N7.2	e3860f8a1220ad0a
 design/core/media/derivative-versions	A1	1a1ce9d7cabc434c
 design/core/media/derivative-versions	A2	ebb84ed3b2c411cb
 design/core/media/derivative-versions	A3	ef277aad1d6777be
@@ -582,7 +584,7 @@ design/cryptography/primitives	G2	95b7ae2866423f4d
 design/cryptography/primitives	G3	75d1b4bcbfcd6125
 design/cryptography/primitives	G4	8547198d4a095e7f
 design/cryptography/primitives	G5	2e366af73bdb8761
-design/cryptography/primitives	G6	ab02be9598445db7
+design/cryptography/primitives	G6	942009f8968a2641
 design/cryptography/primitives	H1	781155afad75ae1d
 design/cryptography/primitives	M1	81f6eec1af0296ef
 design/cryptography/primitives	M2	82ed408446f7e913
@@ -1498,7 +1500,7 @@ design/peering	V1	06a443d023c6bf64
 design/peering	V2	1558ab5ee9054be8
 design/peering	W1	9814115264cf0b43
 design/peering	W2	27058f18b6b598bc
-design/peering	W3	b7c6b7eeb071fbf7
+design/peering	W3	0756b2682ea964f4
 design/peering	W4	4c9ef451b7ac1bad
 design/peering	W5	14c898b064f538de
 design/peering	W6	091d85ff85ae9898
@@ -1908,7 +1910,7 @@ design/threat-model/risks	R20	902f9a7dde14217b
 design/threat-model/risks	R21	a976b1e7fe2811f6
 design/threat-model/risks	R22	5ef50869b23881b8
 design/threat-model/risks	R23	356edd2c4da831af
-design/threat-model/risks	R24	1cc048b81ae98770
+design/threat-model/risks	R24	af62330d25f8c85b
 design/threat-model/risks	T1	dbaf5bf5aab7c60f
 design/threat-model/risks	T2	b94c0b505d00e6d2
 design/threat-model/risks	T3	fc4ebd507c7838d3

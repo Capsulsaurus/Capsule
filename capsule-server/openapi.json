@@ -38920,7 +38920,7 @@
           },
           "proof": {
             "type": "string",
-            "description": "The account identity key's hybrid signature over\n[`revoke_all_signing_bytes`](capsule_core::crypto::revoke::revoke_all_signing_bytes),\ncanonical CBOR, base64."
+            "description": "The account identity key's hybrid signature over `capsule/revoke-all/v1`, a zero byte and\nthe challenge, canonical CBOR, base64."
           }
         },
         "additionalProperties": false,

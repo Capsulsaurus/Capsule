@@ -8,6 +8,7 @@ use capsule_core::crypto::encryption::{decrypt_asset_vec, open_blob};
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::provenance::DerivativeManifest;
+use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 
 use super::*;
@@ -312,7 +313,7 @@ fn an_asset_with_a_custody_receipt_is_refused() {
         received_at: "2026-01-01T00:00:00Z".into(),
         unknown: Default::default(),
     };
-    let server_sig = key.sign(&core.signing_bytes());
+    let server_sig = key.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     let capture_utc = ws.asset(&asset).map(|a| a.capture_utc);
     append_receipt(ws.root(), capture_utc, &CustodyReceipt { core, server_sig }).unwrap();
     ws.rotate_epoch(album).unwrap();

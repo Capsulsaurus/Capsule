@@ -334,6 +334,7 @@ mod postgres_conformance {
     #[tokio::test]
     async fn the_receipt_chain_migration_keeps_every_old_receipt() {
         use capsule_core::crypto::keys::HybridSigningKey;
+        use capsule_core::crypto::signed_kind::SignedKind;
 
         use crate::attestation::{
             LocalAttestationKey, PostgresReceipts, ReceiptLog as _, ReceiptPlace,
@@ -364,7 +365,8 @@ mod postgres_conformance {
             let mut receipt = sign_receipt(draft, &key, seq, None);
             receipt.core.version = "custody-receipt/v1".to_owned();
             receipt.core.owner_id = None;
-            receipt.server_sig = key.sign(&receipt.core.signing_bytes());
+            receipt.server_sig =
+                key.sign(SignedKind::CustodyReceipt, &receipt.core.signing_bytes());
             receipt
         };
         let receipts = [old("1", 41), old("2", 97)];

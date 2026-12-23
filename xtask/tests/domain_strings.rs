@@ -1,9 +1,10 @@
 //! No domain-separation string is written outside its registry.
 //!
-//! `capsule_core::crypto::label::Label` holds every derivation label. A type cannot stop someone
-//! hashing a literal, or a Swift signer deriving under a name of its own, so this reads the
-//! sources: a string literal shaped like a versioned domain has to be a registered one, and in
-//! Rust it has to be written in the registry and nowhere else.
+//! `capsule_core::crypto::label::Label` holds every derivation label, and `SignedKind` every
+//! hybrid signature context. A type cannot stop someone hashing a literal, or a Swift signer
+//! deriving under a name of its own, so this reads the sources: a string literal shaped like a
+//! versioned domain has to be a registered one, and in Rust it has to be written in its registry
+//! and nowhere else.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -11,15 +12,23 @@ use std::path::Path;
 use std::process::Command;
 
 use capsule_core::crypto::label::Label;
+use capsule_core::crypto::signed_kind::SignedKind;
 use regex::Regex;
 
 /// Where the registries themselves are written.
-const REGISTRIES: &[&str] = &["capsule-core/src/crypto/label.rs"];
+const REGISTRIES: &[&str] = &[
+    "capsule-core/src/crypto/label.rs",
+    "capsule-core/src/crypto/signed_kind.rs",
+];
 
-/// Strings of the same shape that are not derivation labels, each with its reason.
+/// Every registered label and context.
+fn registered() -> impl Iterator<Item = &'static str> {
+    let labels = Label::ALL.iter().map(|label| label.as_str());
+    labels.chain(SignedKind::ALL.iter().map(|kind| kind.context()))
+}
+
+/// Strings of the same shape that are neither, each with its reason.
 const OTHER: &[(&str, &str)] = &[
-    ("capsule/revoke-all/v1", "a signature context"),
-    ("capsule-peering-hello-v1/", "a signature context"),
     ("capsule-federation-request-v1", "an Ed25519 context"),
     ("capsule-federation-hint-v1", "an Ed25519 context"),
     ("asset-manifest/v1", "a record's version field"),
@@ -79,7 +88,7 @@ fn sources(root: &Path) -> Vec<String> {
 }
 
 #[test]
-fn every_domain_string_is_a_registered_label() {
+fn every_domain_string_is_a_registered_one() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("xtask has a parent");
@@ -91,7 +100,7 @@ fn every_domain_string_is_a_registered_label() {
             continue;
         };
         for literal in literals(&source) {
-            let registered = Label::ALL.iter().any(|label| label.as_str() == literal);
+            let registered = registered().any(|text| text == literal);
             let other = OTHER.iter().any(|(text, _)| *text == literal);
             let native = Path::new(&path)
                 .extension()
@@ -104,7 +113,7 @@ fn every_domain_string_is_a_registered_label() {
     }
     assert!(
         wrong.is_empty(),
-        "take these from `Label`, adding them there if they are new:\n{}",
+        "take these from `Label` or `SignedKind`, adding them there if they are new:\n{}",
         wrong.join("\n")
     );
     assert!(seen.contains("asset-file/v1"), "the registry was read");
@@ -116,10 +125,10 @@ fn every_domain_string_is_a_registered_label() {
 
 #[test]
 fn the_pattern_knows_a_label_from_other_text() {
-    for label in Label::ALL {
+    for text in registered() {
         // The draft that defines X-Wing fixes its label, which has no version.
-        if *label != Label::XWing {
-            let line = format!("let x = b\"{}\";", label.as_str());
+        if text != Label::XWing.as_str() {
+            let line = format!("let x = b\"{text}\";");
             assert_eq!(literals(&line).len(), 1, "{line}");
         }
     }

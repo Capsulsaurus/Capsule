@@ -35,6 +35,7 @@ use super::kem::{DEK_PUBLIC_LEN, encapsulate_to_public};
 use super::kem_p256::{DEK_P256_PUBLIC_LEN, encapsulate_to_p256_public};
 use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
+use crate::crypto::signed_kind::SignedKind;
 
 /// A device's published **DEK** public encapsulation key: the bytes a peer wraps a key to so
 /// that only that device can open it (SSoT: [Cryptography — Devices § Device Keys]).
@@ -321,7 +322,7 @@ impl DirectoryCore {
 
     /// Sign this core with the user IK, producing a [`DeviceDirectory`].
     pub fn sign(self, ik: &HybridSigningKey) -> DeviceDirectory {
-        let signature = ik.sign(&self.signing_bytes());
+        let signature = ik.sign(SignedKind::DeviceDirectory, &self.signing_bytes());
         DeviceDirectory {
             core: self,
             signature,
@@ -332,7 +333,11 @@ impl DirectoryCore {
 impl DeviceDirectory {
     /// Verify the directory's signature against the user IK public key.
     pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
-        ik_public.verify(&self.core.signing_bytes(), &self.signature)
+        ik_public.verify(
+            SignedKind::DeviceDirectory,
+            &self.core.signing_bytes(),
+            &self.signature,
+        )
     }
 
     /// Look up a device entry by id.

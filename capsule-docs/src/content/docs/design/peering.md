@@ -104,7 +104,7 @@ W1. One TCP connection carries one TLS 1.3 session with mandatory client authent
 
 W2. Both exporters are RFC 5705 exporters of 32 bytes with a context of 32 zero bytes. The value a hello proves has the label `EXPORTER-capsule-peering-hybrid-v1`, and the secret that seals an artifact `EXPORTER-capsule-peering-artifact-v1`.
 
-W3. Each side sends one hello: a big-endian 32-bit length and that many bytes of JSON, at most 64 KiB. The dialer writes first. The proof signs `capsule-peering-hello-v1/`, the sender's role as `dialer` or `listener`, a zero byte and the exporter. The whole handshake is bounded at 15 seconds.
+W3. Each side sends one hello: a big-endian 32-bit length and that many bytes of JSON, at most 64 KiB. The dialer writes first. The proof signs `capsule/peering-hello/v1`, a zero byte, the sender's role as `dialer` or `listener`, a zero byte and the exporter. The whole handshake is bounded at 15 seconds.
 
 W4. Every later frame is a one-byte tag, a big-endian 32-bit length and a payload: tag 1 for a JSON control message of at most 64 KiB, tag 2 for at most 1 MiB of raw bytes. A wrong tag or an oversized length ends the channel. Byte strings in JSON are arrays of integers.
 
