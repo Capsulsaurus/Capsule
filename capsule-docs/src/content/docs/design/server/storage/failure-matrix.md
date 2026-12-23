@@ -117,6 +117,7 @@ Each row is a finding of [](/design/filesystem/maintenance/#repair).
 | `cursor_rewind`                                         | High-water mark      | A     | Page refused                   | Contact the operator             | Built in the CLI; :rule[design/sync#C8]         |
 | `stale_revival`                                         | Chain                | U     | Quarantined                    | Review                           | Built                                           |
 | `sync_unverified`                                       | `verify_asset`       | U     | Kept, not listed, judged again | `capsule sync --library`         | Built                                           |
+| `sync_server_behind`                                    | Resync               | U     | Kept, not listed               | `capsule sync reannounce`        | Built                                           |
 | `album_version_newer`                                   | Entry version        | U     | Page kept, not applied         | Upgrade                          | Built                                           |
 | `quota_exceeded`                                        | Create               | U     | Queue paused                   | Free space or raise the limit    | Built                                           |
 | `disk_full`                                             | Write                | U     | Partial kept                   | Free space                       | :rule[design/transfer#F12]                      |

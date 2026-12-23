@@ -154,7 +154,8 @@ fn what_did_not_verify_is_surfaced() {
         .collect();
     assert!(
         text.iter()
-            .any(|line| line.contains("1 asset(s)") && line.contains("capsule sync --library")),
+            .any(|line| line.contains("1 synced asset(s)")
+                && line.contains("capsule sync --library")),
         "{text:?}"
     );
 }

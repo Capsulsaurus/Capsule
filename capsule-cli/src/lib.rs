@@ -2287,6 +2287,12 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
 
 /// Say which assets are not listed and why, and what verifies them when no library was given.
 fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
+    if !library_given {
+        for line in syncstore::unverified_advice(unverified) {
+            println!("{}", line.yellow());
+        }
+        return;
+    }
     if unverified.is_empty() {
         return;
     }
@@ -2298,13 +2304,6 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
         )
         .yellow()
     );
-    if !library_given {
-        println!(
-            "{}",
-            "Run `capsule sync --library PATH` to verify them.".yellow()
-        );
-        return;
-    }
     for asset in unverified {
         println!(
             "  {}  {}  {}  {}",
@@ -2313,6 +2312,9 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
             asset.reason,
             asset.detail
         );
+    }
+    if let Some(line) = syncstore::server_behind_advice(unverified) {
+        println!("{}", line.yellow());
     }
 }
 
@@ -3886,16 +3888,8 @@ async fn list(include_deleted: bool) -> Result<()> {
     let unverified = syncstore::unverified(&db)
         .await
         .map_err(|error| eyre!("Failed to read the local store: {error}"))?;
-    if !unverified.is_empty() {
-        println!(
-            "{}",
-            format!(
-                "{} synced asset(s) did not verify and are not shown. Run `capsule sync \
-                 --library PATH` to verify them.",
-                unverified.len()
-            )
-            .yellow()
-        );
+    for line in syncstore::unverified_advice(&unverified) {
+        println!("{}", line.yellow());
     }
     if rows.is_empty() {
         if unverified.is_empty() {

@@ -113,14 +113,8 @@ pub fn summary_lines(summary: &SyncSummary) -> Vec<Line<'static>> {
             .fg(Color::Yellow),
         ));
     }
-    if !summary.unverified.is_empty() {
-        lines.push(Line::from(
-            format!(
-                "{} asset(s) are not listed until they verify. Run `capsule sync --library PATH`.",
-                summary.unverified.len()
-            )
-            .fg(Color::Yellow),
-        ));
+    for advice in crate::syncstore::unverified_advice(&summary.unverified) {
+        lines.push(Line::from(advice.fg(Color::Yellow)));
     }
     if summary.resynced || !summary.held.is_empty() {
         lines.push(Line::from(

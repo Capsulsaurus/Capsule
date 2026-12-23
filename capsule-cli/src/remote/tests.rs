@@ -3565,3 +3565,35 @@ async fn an_unverified_store_is_judged_when_the_library_opens() {
         1
     );
 }
+
+/// An asset an older build listed, which the server serves from before the head this device took:
+/// no sync can verify it, so once the resync is over it says that the server is behind.
+#[tokio::test]
+async fn an_upgraded_asset_the_server_is_behind_on_says_so() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    ws.set_caption(&asset, "one").expect("edited");
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    // What the upgrade from version 2 leaves.
+    db.call(|conn| {
+        conn.execute_batch(
+            "UPDATE synced_assets SET verified = 0, sync_seq = 0; \
+             UPDATE sync_cursor SET cursor = x'', resyncing = 1;",
+        )
+    })
+    .await
+    .expect("writes");
+    assert_eq!(not_listed(&db).await[0].2, "never_verified");
+
+    let (remote, session) = feed_of(vec![listed(&ws, &asset, 0)]).await;
+    let summary = sync_with(&remote, &db, session, Some(&ws), 10, false, false)
+        .await
+        .expect("the sync");
+
+    assert_eq!(summary.held, [asset.to_string()]);
+    assert_eq!(not_listed(&db).await[0].2, "server_behind");
+    let advice = syncstore::unverified_advice(&summary.unverified);
+    assert_eq!(advice.len(), 1);
+    assert!(advice[0].contains("capsule sync reannounce"), "{advice:?}");
+}

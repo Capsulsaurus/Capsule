@@ -85,7 +85,8 @@ impl Hold {
         Self::pending("library_not_open", "no library was open to verify it")
     }
 
-    /// The hold of an asset synced by a build that verified nothing.
+    /// The hold of an asset synced by a build that verified nothing, until the feed has been drained
+    /// again.
     #[must_use]
     pub(crate) fn never_judged() -> Self {
         Self::pending(
@@ -93,6 +94,19 @@ impl Hold {
             "it was synced before records were verified",
         )
     }
+
+    /// The hold of such an asset once the whole feed was drained again and served nothing to verify
+    /// it by. Another sync changes nothing.
+    #[must_use]
+    pub(crate) fn server_behind() -> Self {
+        Self::pending(
+            Self::SERVER_BEHIND,
+            "the server serves no record that follows the one this device synced before",
+        )
+    }
+
+    /// The reason of [`server_behind`](Self::server_behind).
+    pub(crate) const SERVER_BEHIND: &'static str = "server_behind";
 }
 
 /// One entry as it is judged, off the feed or out of the store.

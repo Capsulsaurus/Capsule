@@ -713,6 +713,39 @@ impl Unverified {
     }
 }
 
+/// What to do about the assets in `unverified`, a line for each way out.
+#[must_use]
+pub fn unverified_advice(unverified: &[Unverified]) -> Vec<String> {
+    let judged = |asset: &&Unverified| asset.reason != Hold::SERVER_BEHIND;
+    let others = unverified.iter().filter(judged).count();
+    let verify = (others > 0).then(|| {
+        format!(
+            "{others} synced asset(s) did not verify and are not shown. Run `capsule sync \
+             --library PATH` to verify them."
+        )
+    });
+    verify
+        .into_iter()
+        .chain(server_behind_advice(unverified))
+        .collect()
+}
+
+/// What to do about those of `unverified` that no sync can verify, because the server is behind.
+#[must_use]
+pub fn server_behind_advice(unverified: &[Unverified]) -> Option<String> {
+    let behind = unverified
+        .iter()
+        .filter(|asset| asset.reason == Hold::SERVER_BEHIND)
+        .count();
+    (behind > 0).then(|| {
+        format!(
+            "{behind} synced asset(s) are not shown, because the server's copy is behind the one \
+             this device synced before. Run `capsule sync reannounce --library PATH` to give it \
+             back what your library holds, then sync again."
+        )
+    })
+}
+
 /// Every asset with an entry that did not verify, by id: one held, or one synced by a build that
 /// did not verify.
 ///
@@ -720,7 +753,7 @@ impl Unverified {
 ///
 /// [`SyncStoreError`] when the store cannot be read or holds an id that does not decode.
 pub async fn unverified(db: &LocalDb) -> Result<Vec<Unverified>, SyncStoreError> {
-    let (held, older) = db
+    let (held, older, resyncing) = db
         .call(|conn| {
             let held = conn
                 .prepare("SELECT asset_id, state, reason, detail FROM synced_held")?
@@ -740,7 +773,16 @@ pub async fn unverified(db: &LocalDb) -> Result<Vec<Unverified>, SyncStoreError>
                 )?
                 .query_map([], |row| row.get::<_, String>(0))?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((held, older))
+            // The upgrade that began to verify also began a resync, so until that is over the feed
+            // may still serve them.
+            let resyncing: Option<bool> = conn
+                .query_row(
+                    "SELECT resyncing FROM sync_cursor WHERE id = ?1",
+                    [CURSOR_ROW_ID],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok((held, older, resyncing.unwrap_or(true)))
         })
         .await?;
     let mut assets = Vec::with_capacity(held.len() + older.len());
@@ -752,8 +794,13 @@ pub async fn unverified(db: &LocalDb) -> Result<Vec<Unverified>, SyncStoreError>
             detail,
         });
     }
+    let older_hold = if resyncing {
+        Hold::never_judged()
+    } else {
+        Hold::server_behind()
+    };
     for asset in older {
-        assets.push(Unverified::new(&decode_id(&asset)?, &Hold::never_judged()));
+        assets.push(Unverified::new(&decode_id(&asset)?, &older_hold));
     }
     assets.sort_by(|a, b| a.asset.cmp(&b.asset));
     Ok(assets)
