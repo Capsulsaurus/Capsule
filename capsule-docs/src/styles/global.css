@@ -684,6 +684,7 @@ header.header {
    (src/lib/remark-source.mjs). A browser without anchor positioning centres
    the panel, which is what a popover does by itself. */
 .sl-markdown-content button.source-ref {
+    margin: 0;
     padding: 0;
     border: 0;
     background: none;
@@ -747,4 +748,51 @@ header.header {
     border: 1px solid currentColor;
     border-radius: 50%;
     font-size: 0.85em;
+}
+
+/* The key hierarchy: nested entries on a line (src/lib/remark-key-tree.mjs). */
+.sl-markdown-content .key-tree ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.sl-markdown-content .key-tree li {
+    position: relative;
+    margin: 0.5rem 0 0;
+}
+
+.sl-markdown-content .key-tree li > ul {
+    margin-inline-start: 0.9rem;
+    padding-inline-start: 1.1rem;
+    border-inline-start: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content .key-tree li > ul > li::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 1.3rem;
+    inset-inline-start: -1.1rem;
+    width: 1.1rem;
+    border-block-start: 1px solid var(--sl-color-gray-5);
+}
+
+.sl-markdown-content .key-tree details {
+    margin: 0;
+    padding: 0.55rem 0.9rem;
+    border: 1px solid var(--sl-color-hairline-light);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg-sidebar);
+    font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content .key-tree details[open],
+.sl-markdown-content .key-tree details:hover {
+    border-color: var(--sl-color-accent);
+}
+
+.sl-markdown-content .key-tree summary {
+    margin: 0;
+    font-weight: 400;
+    cursor: pointer;
 }

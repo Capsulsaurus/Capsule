@@ -61,8 +61,8 @@ export function rustItem(source, symbol) {
     };
 }
 
-/** `:source[SYMBOL]{file="…"}` in a sentence. */
-const INLINE = /(?<![:`]):source\[([^\]]+)\]\{file="([^"]+)"\}/g;
+/** `:source[SYMBOL]{file="…"}` or `:size[…]{…}` in a sentence. */
+const INLINE = /(?<![:`]):(?:source|size)\[([^\]]+)\]\{file="([^"]+)"[^}]*\}/g;
 /** `::source{file="…" symbol="…"}` on a line of its own. */
 const EMBED = /^::source\{file="([^"]+)" symbol="([^"]+)"\}\s*$/gm;
 
@@ -83,3 +83,30 @@ export const embedsOf = (source) =>
         ...embed,
         line: source.slice(0, index).split('\n').length,
     }));
+
+/**
+ * The bytes a constant counts, or that the one byte array of a type holds:
+ * numbers and other constants of the same file, added up.
+ *
+ * @param {string} source
+ * @param {string} symbol
+ * @returns {number | null}
+ */
+export function byteSize(source, symbol) {
+    const text = rustItem(source, symbol)?.text;
+    const sum =
+        /\b(?:const|static) \w+: usize = ([^;]+);/.exec(text ?? '')?.[1] ??
+        /\[u8; ([^\]]+)\]/.exec(text ?? '')?.[1];
+    if (!sum) return null;
+    const terms = sum
+        .split('+')
+        .map((term) => term.trim())
+        .map((term) =>
+            /^[\d_]+$/.test(term)
+                ? Number(term.replaceAll('_', ''))
+                : /^\w+$/.test(term) && term !== symbol
+                  ? byteSize(source, term)
+                  : null,
+        );
+    return terms.includes(null) ? null : terms.reduce((a, b) => a + b, 0);
+}

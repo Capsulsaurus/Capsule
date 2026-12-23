@@ -38,11 +38,13 @@ import { sidebarTranslations } from './src/lib/nav-labels.mjs';
 import { installScript as pageTransitionScript } from './src/lib/page-transition.mjs';
 import rehypeNoTranslate from './src/lib/rehype-notranslate.mjs';
 import remarkBackground from './src/lib/remark-background.mjs';
+import remarkKeyTree from './src/lib/remark-key-tree.mjs';
 import remarkLibraryLinks from './src/lib/remark-library-links.mjs';
 import remarkLinkTitles from './src/lib/remark-link-titles.mjs';
 import remarkMermaid from './src/lib/remark-mermaid.mjs';
 import remarkReferences from './src/lib/remark-references.mjs';
 import remarkRules from './src/lib/remark-rules.mjs';
+import remarkSize from './src/lib/remark-size.mjs';
 import remarkSource from './src/lib/remark-source.mjs';
 import remarkTerms from './src/lib/remark-terms.mjs';
 import remarkTestNames from './src/lib/remark-test-names.mjs';
@@ -141,6 +143,13 @@ export default defineConfig({
                     remarkTestNames,
                     { root: fileURLToPath(new URL('..', import.meta.url)) },
                 ],
+                // :size[…] is a length read from the code.
+                [
+                    remarkSize,
+                    { root: fileURLToPath(new URL('..', import.meta.url)) },
+                ],
+                // :::key-tree is a nested list whose entries open.
+                remarkKeyTree,
                 // :::background[…] folds what a reader may already know.
                 remarkBackground,
                 // The first mention of each library links its source repo,

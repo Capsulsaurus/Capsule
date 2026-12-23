@@ -7,6 +7,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { embedsOf } from '../../scripts/lib/rust-items.mjs';
 import { testNamesOf, testResolver } from '../../scripts/lib/test-names.mjs';
 import remarkBackground from './remark-background.mjs';
+import remarkKeyTree from './remark-key-tree.mjs';
+import remarkSize from './remark-size.mjs';
 import remarkSource from './remark-source.mjs';
 import remarkTestNames from './remark-test-names.mjs';
 import { watchSourceRefs } from './source-popover.mjs';
@@ -18,7 +20,10 @@ beforeAll(() => {
         mkdirSync(join(root, dir), { recursive: true });
     writeFileSync(join(root, 'a/x/tests.rs'), 'fn both() {}\nfn one() {}\n');
     writeFileSync(join(root, 'b/x/tests.rs'), 'fn both() {}\n');
-    writeFileSync(join(root, 'a/lib.rs'), '\npub struct Core;\n');
+    writeFileSync(
+        join(root, 'a/lib.rs'),
+        '\npub struct Core;\nconst A: usize = 1184;\npub const B: usize = A + 32;\npub struct Key([u8; 32]);\n',
+    );
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -90,6 +95,65 @@ describe(':source', () => {
         expect(embedsOf('\na :source[Core]{file="a/lib.rs"} b')).toEqual([
             { file: 'a/lib.rs', symbol: 'Core', line: 2 },
         ]);
+    });
+});
+
+describe(':size', () => {
+    const size = (symbol, attributes = {}) => ({
+        type: 'textDirective',
+        name: 'size',
+        attributes: { file: 'a/lib.rs', ...attributes },
+        children: [text(symbol)],
+    });
+    const shown = (...args) =>
+        run(remarkSize, paragraph(size(...args)))[0].children[0].value;
+
+    it('adds up constants, reads an array, and multiplies', () => {
+        expect(shown('B')).toBe('1,216 bytes');
+        expect(shown('Key')).toBe('32 bytes');
+        expect(shown('Key', { times: '2' })).toBe('64 bytes');
+    });
+
+    it('fails on what has no size, and is read by the check', () => {
+        expect(() => shown('Core')).toThrow(/cannot read Core/);
+        expect(embedsOf('a :size[B]{file="a/lib.rs"} b')).toEqual([
+            { file: 'a/lib.rs', symbol: 'B', line: 1 },
+        ]);
+    });
+});
+
+describe(':::key-tree', () => {
+    it('opens an entry over its text and hangs its children below', () => {
+        const child = {
+            type: 'list',
+            children: [
+                { type: 'listItem', children: [paragraph(text('Child'))] },
+            ],
+        };
+        const [tree] = run(remarkKeyTree, {
+            type: 'containerDirective',
+            name: 'key-tree',
+            children: [
+                {
+                    type: 'list',
+                    children: [
+                        {
+                            type: 'listItem',
+                            children: [
+                                paragraph(text('Root')),
+                                paragraph(text('More')),
+                                child,
+                            ],
+                        },
+                    ],
+                },
+            ],
+        });
+        const [entry, below] = tree.children[0].children[0].children;
+        expect(entry.data.hName).toBe('details');
+        expect(entry.children[0].data.hName).toBe('summary');
+        expect(entry.children[1]).toEqual(paragraph(text('More')));
+        expect(below.children[0].children[0].data.hName).toBe('details');
     });
 });
 
