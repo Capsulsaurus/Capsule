@@ -4,7 +4,7 @@
 //! server just sent is one its own description predicts. The other direction — every response
 //! the description promises has been produced by *some* test — is
 //! `every_declared_response_is_exercised` in `conformance.rs`, and it is why the unhappy paths
-//! below are as thorough as the happy ones: a 423 nothing produces is exactly a declared-but-
+//! below are as thorough as the happy ones: a 429 nothing produces is exactly a declared-but-
 //! unreachable status, the defect pointing the other way.
 //!
 //! Nothing here needs a container. The session store is the deterministic in-memory
@@ -233,26 +233,145 @@ async fn a_wrong_password_and_an_unknown_account_are_the_same_answer() {
     fixture.client.assert_conformance();
 }
 
+/// Sign in from `address`, presenting `device_token` if there is one.
+async fn login_from(
+    fixture: &Fixture,
+    address: &str,
+    email: &str,
+    password: &str,
+    device_token: Option<&str>,
+) -> kynos::test::TestResponse {
+    let mut body = json!({ "email": email, "password": password });
+    if let Some(token) = device_token {
+        body["device_token"] = json!(token);
+    }
+    fixture
+        .client
+        .post("/v1/auth/login")
+        .header("accept", "application/json")
+        .peer(std::net::SocketAddr::new(
+            address.parse().expect("a test address"),
+            40_000,
+        ))
+        .json(&body)
+        .send()
+        .await
+}
+
 #[tokio::test]
-async fn a_locked_account_is_refused_with_423_and_says_so() {
-    // A status that must be declared, not merely rendered. It is reachable — lockout is
-    // account state the directory owns, not a counter — so it is documented rather than deleted,
-    // and a correct password still gets it, which is exactly why it must be distinguishable
-    // from a 401.
+async fn failures_make_the_next_sign_in_wait_and_never_lock_the_account() {
     let fixture = Fixture::working();
-    fixture.accounts.lock(EMAIL);
+    fixture.slow_address(EMAIL).await;
 
-    let body: serde_json::Value = post_json!(
-        fixture.client,
-        "/v1/auth/login",
-        json!({ "email": EMAIL, "password": PASSWORD })
-    )
-    .assert_status(StatusCode::LOCKED)
-    .json();
+    let refused = login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_rate_limited(&refused, &fixture);
 
-    assert_eq!(code_of(&body), "error.auth.account_locked");
+    // The correct password works the moment the wait is over, and ends the run.
+    fixture.clock.advance(SignedDuration::from_secs(1));
+    login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None)
+        .await
+        .assert_status(StatusCode::OK);
+    fixture.slow_address(EMAIL).await;
 
     fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn an_unknown_address_is_slowed_exactly_like_a_known_one() {
+    let fixture = Fixture::working();
+    let mut answers = Vec::new();
+    for email in [EMAIL, "nobody@example.test"] {
+        fixture.slow_address(email).await;
+        let refused = login_from(&fixture, "203.0.113.9", email, "a guess", None).await;
+        refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+        let mut body: serde_json::Value = refused.json();
+        body.as_object_mut()
+            .expect("a problem is an object")
+            .remove(capsule_server::problem::REQUEST_ID_MEMBER);
+        answers.push(body);
+    }
+    assert_eq!(
+        answers[0], answers[1],
+        "a wait must not say an account exists"
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_has_signed_in_before_gets_in_while_strangers_are_slowed() {
+    let fixture = Fixture::working();
+    let token = login(&fixture)
+        .await
+        .device_token
+        .expect("a password sign-in returns a device token");
+    fixture.slow_address(EMAIL).await;
+
+    login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None)
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, Some(&token))
+        .await
+        .assert_status(StatusCode::OK);
+
+    // Bound to its address: at another one it is worth nothing.
+    fixture.slow_address("nobody@example.test").await;
+    login_from(
+        &fixture,
+        "203.0.113.9",
+        "nobody@example.test",
+        "a guess",
+        Some(&token),
+    )
+    .await
+    .assert_status(StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn sign_ins_are_limited_per_source_whatever_address_they_try() {
+    let fixture = Fixture::working();
+    for n in 0..capsule_server::counter::budgets::SIGN_IN_SOURCE.limit {
+        login_from(
+            &fixture,
+            "203.0.113.7",
+            &format!("sweep-{n}@example.test"),
+            "a guess",
+            None,
+        )
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    let refused = login_from(&fixture, "203.0.113.7", EMAIL, PASSWORD, None).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_rate_limited(&refused, &fixture);
+    login_from(&fixture, "203.0.113.8", EMAIL, PASSWORD, None)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_strangers_failures_do_not_stop_an_owner_proving_a_password_again() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.slow_address(EMAIL).await;
+    let reauthenticate = |password: &'static str| {
+        fixture
+            .client
+            .post("/v1/auth/reauthenticate")
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+            .json(&json!({ "password": password }))
+            .send()
+    };
+    reauthenticate(PASSWORD).await.assert_status(StatusCode::OK);
+
+    for _ in 0..capsule_server::counter::budgets::SESSION_REAUTH.limit {
+        reauthenticate("a guess")
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    let refused = reauthenticate(PASSWORD).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_rate_limited(&refused, &fixture);
 }
 
 #[tokio::test]
@@ -1663,12 +1782,11 @@ async fn an_oidc_only_server_refuses_an_existing_account_its_correct_password() 
 
 #[tokio::test]
 async fn an_oidc_only_server_refuses_before_the_account_directory_is_asked() {
-    // The directory is down and the account locked, and the answer is still the switch's rather
-    // than an outage or a lockout: the refusal comes before any password reaches a directory, so
-    // no Argon2 runs and no account's existence or lockout state is disclosed.
+    // The directory is down, and the answer is still the switch's rather than an outage: the
+    // refusal comes before any password reaches a directory, so no Argon2 runs and no account's
+    // existence is disclosed.
     let fixture = Fixture::without_passwords();
     fixture.accounts.set_unavailable(true);
-    fixture.accounts.lock(EMAIL);
 
     for body in [
         json!({ "email": EMAIL, "password": PASSWORD }),

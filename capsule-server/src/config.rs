@@ -74,29 +74,6 @@ const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 /// ([`crate::limits::http1`]).
 const DEFAULT_HEADER_READ_TIMEOUT: u64 = 30;
 
-/// How long an account stays locked after enough failed credential presentations.
-///
-/// Fifteen minutes. `design/authentication.md` names no figure — it says only that a locked
-/// account is locked at password change too — so this is a decision recorded here rather than a
-/// value read from somewhere: long enough that an online guessing run is throttled to
-/// uselessness, short enough that a person who mistyped their password four times gets back into
-/// their own account without an operator.
-///
-/// It has to decay at all, because there is **no unlock endpoint and no operator command that
-/// clears it**: every route that could reset the state (`login`, `reauthenticate`,
-/// `password`) refuses on `Locked` before it verifies anything, so a permanent lockout is
-/// a permanently lost account. Seconds rather than minutes as the unit so a test can pick a
-/// window it can actually wait out.
-const DEFAULT_LOCKOUT_WINDOW_SECONDS: u64 = 15 * 60;
-
-/// How many consecutive failures inside that window lock an account.
-///
-/// The companion number to the window — a lockout is not one policy but two, and a deployment
-/// that wants a tighter one needs to move both. Ten is
-/// [`MAX_FAILED_ATTEMPTS`](crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS), which is where the
-/// reasoning for the figure lives.
-const DEFAULT_LOCKOUT_ATTEMPTS: u32 = crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS;
-
 /// The seed [`HybridSigningKey`](capsule_core::crypto::keys::HybridSigningKey) is built from.
 const ATTESTATION_SEED_LEN: usize = 64;
 
@@ -386,10 +363,6 @@ pub struct Config {
     pub min_client_build: String,
     /// How long a blob sits at zero references before the collector may sweep it.
     pub grace_window: SignedDuration,
-    /// How long an account stays locked after too many failed credential presentations.
-    pub lockout_window: SignedDuration,
-    /// How many consecutive failures inside that window lock it.
-    pub lockout_attempts: u32,
     /// A session's sliding inactivity window (`SESSION_TTL_DAYS`): how long it survives without
     /// an access-token issuance. Defaults to
     /// [`DEFAULT_SESSION_TTL`](crate::store::auth::DEFAULT_SESSION_TTL), 180 days.
@@ -586,8 +559,6 @@ impl fmt::Debug for Config {
             protocol_max,
             min_client_build,
             grace_window,
-            lockout_window,
-            lockout_attempts,
             session_ttl,
             session_hard_cap,
             oidc,
@@ -630,8 +601,6 @@ impl fmt::Debug for Config {
             .field("protocol_max", protocol_max)
             .field("min_client_build", min_client_build)
             .field("grace_window", grace_window)
-            .field("lockout_window", lockout_window)
-            .field("lockout_attempts", lockout_attempts)
             .field("session_ttl", session_ttl)
             .field("session_hard_cap", session_hard_cap)
             .field("oidc", oidc)
@@ -917,32 +886,6 @@ impl Config {
             .map_or(crate::gc::DEFAULT_GRACE_WINDOW, |hours| {
                 SignedDuration::from_hours(i64::try_from(hours).unwrap_or(i64::MAX))
             });
-        let lockout_window = SignedDuration::from_secs(
-            parse_number::<i64>(env, "LOCKOUT_WINDOW_SECONDS", &mut faults).map_or_else(
-                || {
-                    i64::try_from(DEFAULT_LOCKOUT_WINDOW_SECONDS)
-                        .expect("the built-in lockout window fits")
-                },
-                |seconds| seconds.max(0),
-            ),
-        );
-        let lockout_attempts = parse_number::<u32>(env, "LOCKOUT_MAX_ATTEMPTS", &mut faults)
-            .and_then(|attempts| {
-                if attempts == 0 {
-                    // Zero would lock every account on its first wrong keystroke and never
-                    // unlock it before the window passed, which is a denial of service dressed
-                    // as a policy. Refused rather than clamped to one: an operator who typed it
-                    // meant something, and guessing what is worse than saying it is not allowed.
-                    faults.push(ConfigFault::Invalid {
-                        key: "LOCKOUT_MAX_ATTEMPTS",
-                        detail: "zero would lock every account on its first failure".to_owned(),
-                    });
-                    None
-                } else {
-                    Some(attempts)
-                }
-            })
-            .unwrap_or(DEFAULT_LOCKOUT_ATTEMPTS);
         // The session lifetime (design/authentication.md, Session Expiry and Revocation; #1085):
         // a sliding window under a hard cap from sign-in. A cap shorter than the window is
         // refused rather than accepted: every session would then die at the cap, so the window
@@ -1151,8 +1094,6 @@ impl Config {
                 protocol_max,
                 min_client_build,
                 grace_window,
-                lockout_window,
-                lockout_attempts,
                 session_ttl,
                 session_hard_cap,
                 oidc,

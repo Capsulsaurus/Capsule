@@ -1,26 +1,16 @@
-use std::sync::Arc;
-
-use jiff::SignedDuration;
-
 use super::{Harness, run_all};
-use crate::auth::accounts_memory::{InMemoryAccounts, MAX_FAILED_ATTEMPTS};
+use crate::auth::accounts_memory::InMemoryAccounts;
 use crate::auth::administration::AccountLinks;
-use crate::auth::credential::{Credentials, VerificationHold};
+use crate::auth::credential::Credentials;
 use crate::auth::directory::AccountDirectory;
 use crate::auth::oidc::FederatedAccounts;
 use crate::auth::profile::{AccountProfiles, PasswordChange};
 use crate::auth::registry::AccountRegistry;
-use crate::store::StoreFuture;
-use crate::store::memory::ManualClock;
 
-/// A fifteen-minute lockout window, as a deployment gets by default.
-const WINDOW: SignedDuration = SignedDuration::from_mins(15);
-
-/// The deterministic double, on a clock the suite drives.
+/// The deterministic double.
 #[derive(Debug)]
 struct MemoryHarness {
     accounts: InMemoryAccounts,
-    clock: Arc<ManualClock>,
 }
 
 impl Harness for MemoryHarness {
@@ -47,41 +37,13 @@ impl Harness for MemoryHarness {
     fn links(&self) -> &dyn AccountLinks {
         &self.accounts
     }
-
-    fn lockout_attempts(&self) -> u32 {
-        MAX_FAILED_ATTEMPTS
-    }
-
-    fn lockout_window(&self) -> SignedDuration {
-        WINDOW
-    }
-
-    fn advance(&self, by: SignedDuration) -> StoreFuture<'_, ()> {
-        Box::pin(async move {
-            self.clock.advance(by);
-            Ok(())
-        })
-    }
-
-    fn recorded_failures<'a>(&'a self, address: &'a str) -> StoreFuture<'a, Option<u32>> {
-        Box::pin(async move { Ok(self.accounts.recorded_failures(address)) })
-    }
-
-    fn hold_verification(&self) -> VerificationHold {
-        self.accounts.hold_verification()
-    }
 }
 
 fn harness() -> MemoryHarness {
-    let clock = Arc::new(ManualClock::default());
     MemoryHarness {
         accounts: InMemoryAccounts::new(
             Credentials::with_reduced_cost().expect("the platform hashes"),
-            clock.clone(),
-            MAX_FAILED_ATTEMPTS,
-            WINDOW,
         ),
-        clock,
     }
 }
 

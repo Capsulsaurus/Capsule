@@ -12,6 +12,7 @@
 import {
     clearTokens,
     getAccessToken,
+    getDeviceToken,
     getRefreshToken,
     isAccessTokenValid,
     saveTokens,
@@ -156,6 +157,7 @@ export function needsSecondFactor(
 export async function login(
     body: LoginRequest,
 ): Promise<TokenPair | LoginMfaRequiredResponse> {
+    const deviceToken = getDeviceToken();
     const res = await fetch(`${AUTH_BASE}/login`, {
         method: 'POST',
         headers: {
@@ -163,7 +165,9 @@ export async function login(
             Accept: 'application/json',
             'X-Capsule-Protocol': PROTOCOL_VERSION,
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(
+            deviceToken ? { ...body, device_token: deviceToken } : body,
+        ),
     });
     return readLoginReply(res);
 }

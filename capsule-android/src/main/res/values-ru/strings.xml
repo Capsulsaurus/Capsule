@@ -1928,7 +1928,6 @@
     <string name="error_album_upgrade_malformed">Capsule не удалось прочитать этот запрос на обновление альбома.</string>
     <string name="error_album_upgrade_not_found">Этот альбом не ваш или не существует.</string>
     <string name="error_album_upgrade_proposer">Обновить альбом может только устройство администратора этой учётной записи.</string>
-    <string name="error_auth_account_locked">Эта учётная запись заблокирована после слишком большого числа неудачных попыток входа.</string>
     <string name="error_auth_at_capacity">Сейчас этим пользуется слишком много людей. Повторите попытку немного позже.</string>
     <string name="error_auth_credential_stale">Подтвердите, что это вы, войдя снова, и повторите попытку.</string>
     <string name="error_auth_current_password_invalid">Это не ваш текущий пароль.</string>

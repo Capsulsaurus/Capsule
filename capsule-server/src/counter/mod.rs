@@ -39,6 +39,10 @@
 //! the algorithm changed, and this paragraph is the record of that trade rather than a comment
 //! somebody later mistakes for a bug.
 //!
+//! One limit has the other shape: a failed sign-in makes the next one wait, longer each time
+//! ([`Backoff`], [`CounterStore::back_off`]). It is one row per key like the rest, counted and
+//! decided in one step.
+//!
 //! # The map of windows is bounded, twice — and partitioned, so the bounds are not shared
 //!
 //! A counter's *key* is frequently derived from something a caller sent — a share-link id, a
@@ -142,8 +146,6 @@ use crate::store::{StoreFuture, UserId};
 /// counters — and the one that mattered was whichever the *attacker* did not hit.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CounterKey {
-    /// Failed sign-in attempts for one account.
-    LoginAttempts(UserId),
     /// Enrollment-code redemptions presenting one [`EnrollmentSpelling`], deployment-wide
     /// (issue #528).
     ///
@@ -352,6 +354,20 @@ pub enum CounterKey {
     SecondFactorSpent(String),
     /// Authenticator enrolments begun by one account.
     SecondFactorEnrolment(UserId),
+    /// Passwords presented from one source address: sign-in, re-authentication and password
+    /// change (L2).
+    SignInSource(String),
+    /// The run of failed sign-ins against one presented address (L3), keyed on its keyed hash and
+    /// never on an account.
+    ///
+    /// So the store holds no addresses, and an address nobody registered is slowed exactly like
+    /// one somebody did (L4). Charged through [`CounterStore::back_off`], not
+    /// [`CounterStore::hit`].
+    SignInAddress(String),
+    /// Failed sign-ins presenting one sign-in device token (L5), keyed on the token's id.
+    SignInDevice(String),
+    /// Wrong passwords presented on one session, by re-authentication and password change (L6).
+    SessionReauth(String),
 }
 
 /// Which of the two spellings an enrollment code was presented in.
@@ -388,7 +404,6 @@ impl CounterKey {
     /// The name this key travels under, for a log field.
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::LoginAttempts(_) => "login_attempts",
             Self::EnrollmentRedemption(_) => "enrollment_redemption",
             Self::EnrollmentRedemptionMalformed => "enrollment_redemption_malformed",
             Self::ShareLink(_) => "share_link",
@@ -417,6 +432,10 @@ impl CounterKey {
             Self::PeerPullErrors(_) => "peer_pull_errors",
             Self::PeerPullCpu(_) => "peer_pull_cpu",
             Self::CapabilityMints(_) => "capability_mints",
+            Self::SessionReauth(_) => "session_reauth",
+            Self::SignInDevice(_) => "sign_in_device",
+            Self::SignInAddress(_) => "sign_in_address",
+            Self::SignInSource(_) => "sign_in_source",
             Self::SecondFactorEnrolment(_) => "second_factor_enrolment",
             Self::SecondFactorSpent(_) => "second_factor_spent",
             Self::SecondFactorAccount(_) => "second_factor_account",
@@ -431,7 +450,6 @@ impl CounterKey {
     /// and a [`Slot`] rather than a number, so it cannot name a partition the store lacks.
     fn partition_slot(&self) -> Slot {
         match self {
-            Self::LoginAttempts(_) => Slot::LoginAttempts,
             Self::EnrollmentRedemption(_) => Slot::EnrollmentRedemption,
             Self::EnrollmentRedemptionMalformed => Slot::EnrollmentRedemptionMalformed,
             Self::ShareLink(_) => Slot::ShareLink,
@@ -460,6 +478,10 @@ impl CounterKey {
             Self::PeerPullErrors(_) => Slot::PeerPullErrors,
             Self::PeerPullCpu(_) => Slot::PeerPullCpu,
             Self::CapabilityMints(_) => Slot::CapabilityMints,
+            Self::SessionReauth(_) => Slot::SessionReauth,
+            Self::SignInDevice(_) => Slot::SignInDevice,
+            Self::SignInAddress(_) => Slot::SignInAddress,
+            Self::SignInSource(_) => Slot::SignInSource,
             Self::SecondFactorEnrolment(_) => Slot::SecondFactorEnrolment,
             Self::SecondFactorSpent(_) => Slot::SecondFactorSpent,
             Self::SecondFactorAccount(_) => Slot::SecondFactorAccount,
@@ -477,14 +499,14 @@ impl CounterKey {
     /// ceiling is a shared fate, and [`ceilings`] for each number's arithmetic.
     pub fn ceiling(&self) -> usize {
         match self {
-            Self::LoginAttempts(_) => ceilings::LOGIN_ATTEMPTS,
             Self::EnrollmentRedemption(_) => ceilings::ENROLLMENT_REDEMPTION,
             Self::EnrollmentRedemptionMalformed => ceilings::ENROLLMENT_REDEMPTION_MALFORMED,
             Self::ShareLink(_) => ceilings::SHARE_LINK,
             Self::DropLink(_) => ceilings::DROP_LINK,
-            Self::ShareSource(_) | Self::DropSource(_) | Self::RegistrationSource(_) => {
-                ceilings::SOURCE_ADDRESS
-            }
+            Self::ShareSource(_)
+            | Self::SignInSource(_)
+            | Self::DropSource(_)
+            | Self::RegistrationSource(_) => ceilings::SOURCE_ADDRESS,
             Self::UploadSessionsSource(_) => ceilings::UPLOAD_SESSIONS_SOURCE,
             Self::UploadChunksSource(_) => ceilings::UPLOAD_CHUNKS_SOURCE,
             Self::DeepVerify(_) => ceilings::DEEP_VERIFY,
@@ -505,6 +527,9 @@ impl CounterKey {
             Self::FederatedHints(_) => ceilings::FEDERATED_HINTS,
             Self::FederatedHintNonce(_) => ceilings::FEDERATED_HINT_NONCE,
             Self::CapabilityMints(_) => ceilings::CAPABILITY_MINTS,
+            Self::SessionReauth(_) => ceilings::SESSION_REAUTH,
+            Self::SignInDevice(_) => ceilings::SIGN_IN_DEVICE,
+            Self::SignInAddress(_) => ceilings::SIGN_IN_ADDRESS,
             Self::SecondFactorAccount(_) | Self::SecondFactorEnrolment(_) => {
                 ceilings::SECOND_FACTOR_ACCOUNT
             }
@@ -515,8 +540,7 @@ impl CounterKey {
     /// that carries it. Paired with [`Self::as_str`], which names the kind.
     pub fn scope(&self) -> &str {
         match self {
-            Self::LoginAttempts(user)
-            | Self::SecondFactorEnrolment(user)
+            Self::SecondFactorEnrolment(user)
             | Self::SecondFactorAccount(user)
             | Self::DeepVerify(user)
             | Self::UploadSessions(user)
@@ -543,6 +567,10 @@ impl CounterKey {
             | Self::FederatedHints(scope)
             | Self::FederatedHintNonce(scope)
             | Self::SecondFactorSpent(scope)
+            | Self::SignInSource(scope)
+            | Self::SignInAddress(scope)
+            | Self::SignInDevice(scope)
+            | Self::SessionReauth(scope)
             | Self::RegistrationSource(scope) => scope,
             // The two unit variants are each **one** global bucket by construction — that is why
             // they are unit variants rather than a scoped one carrying a sentinel string (see
@@ -574,6 +602,43 @@ impl Budget {
     /// A budget of `limit` hits per `window`.
     pub const fn new(limit: u32, window: SignedDuration) -> Self {
         Self { limit, window }
+    }
+}
+
+/// How a run of failures makes the next attempt wait.
+///
+/// The first `free` failures cost nothing. The one after them makes the next attempt wait
+/// `first`, and each one after that doubles the wait, up to `cap`. A run nothing adds to for
+/// `quiet` is forgotten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backoff {
+    /// How many failures cost no wait.
+    pub free: u32,
+    /// The first wait.
+    pub first: SignedDuration,
+    /// The longest one.
+    pub cap: SignedDuration,
+    /// How long after its last failure a run is forgotten. At least `cap`.
+    pub quiet: SignedDuration,
+}
+
+impl Backoff {
+    /// How long after the `failures`-th failure the next attempt may be made.
+    #[must_use]
+    pub fn delay(self, failures: u32) -> SignedDuration {
+        let Some(doublings) = failures.checked_sub(self.free + 1) else {
+            return SignedDuration::ZERO;
+        };
+        // Past thirty doublings the cap has long decided it, whatever the first wait is.
+        self.first
+            .checked_mul(1_i32 << doublings.min(30))
+            .map_or(self.cap, |delay| delay.min(self.cap))
+    }
+
+    /// When an attempt after `failures`, the last at `last`, may be made, if `at` is before it.
+    fn not_before(self, failures: u32, last: Timestamp, at: Timestamp) -> Option<Timestamp> {
+        let earliest = crate::store::deadline(last, self.delay(failures));
+        (at < earliest).then_some(earliest)
     }
 }
 
@@ -653,6 +718,24 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
         at: Timestamp,
     ) -> StoreFuture<'a, Verdict>;
 
+    /// Take the next attempt of `key`'s run of failures, or say when it may be made.
+    ///
+    /// The other shape a limit has here: not so many per window, but a wait that grows with the
+    /// run ([`Backoff`]). An attempt is counted **as a failure when it is made**, and
+    /// [`Self::reset`] ends the run when it turns out to have succeeded, so a parallel burst
+    /// cannot get past the wait and a dropped request is not a free guess. An attempt before its
+    /// time is refused and **not** counted, or anybody could hold the wait at its longest by
+    /// hammering.
+    ///
+    /// Checking and counting are one operation, as they are in [`Self::hit`], and the errors are
+    /// the same. A key is charged through this or through [`Self::charge`], never both.
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict>;
+
     /// The verdict a hit *would* get, without charging one.
     ///
     /// Returns a [`Verdict`] and not a count, deliberately: handing back a number is handing
@@ -668,7 +751,8 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
     /// Clear `key`'s window.
     ///
     /// What a *successful* sign-in does to a failed-attempt counter: the policy counts
-    /// consecutive failures, so a success is not merely one more event, it ends the run.
+    /// consecutive failures, so a success is not merely one more event, it ends the run. It ends a
+    /// [`Self::back_off`] run too.
     fn reset<'a>(&'a self, key: &'a CounterKey) -> StoreFuture<'a, ()>;
 }
 
@@ -678,14 +762,6 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
 /// up for headroom. The budget bounds hits **per key**; it says nothing about how many keys
 /// exist, so the key rate is the assumption each number is built on and each is written down.
 pub mod ceilings {
-    /// [`CounterKey::LoginAttempts`](super::CounterKey::LoginAttempts) — 15-minute window, keyed
-    /// on an account.
-    ///
-    /// 900 s × ~1 account entering a failure window per second = 900. Rounded to ten thousand:
-    /// the key is an account id, so the true bound is the size of the directory, and a
-    /// deployment large enough to exceed this has other numbers to raise first.
-    pub const LOGIN_ATTEMPTS: usize = 10_000;
-
     /// [`CounterKey::EnrollmentRedemption`](super::CounterKey::EnrollmentRedemption) — keyed on
     /// one of the two [`EnrollmentSpelling`](super::EnrollmentSpelling)s, so two windows.
     ///
@@ -724,7 +800,7 @@ pub mod ceilings {
     /// [`CounterKey::DeepVerify`](super::CounterKey::DeepVerify) — 1-hour window, keyed on an
     /// authenticated account.
     ///
-    /// Bounded by the directory, as `LOGIN_ATTEMPTS` is, and reached only by accounts that asked
+    /// Bounded by the directory, as [`DEEP_VERIFY`] is, and reached only by accounts that asked
     /// for a deep scan in the last hour.
     pub const DEEP_VERIFY: usize = 10_000;
 
@@ -732,7 +808,7 @@ pub mod ceilings {
     /// [`CounterKey::UploadChunks`](super::CounterKey::UploadChunks) — 1-minute windows, keyed on
     /// an authenticated account.
     ///
-    /// Bounded by the directory, as `LOGIN_ATTEMPTS` is: only an account that uploaded in the
+    /// Bounded by the directory, as [`DEEP_VERIFY`] is: only an account that uploaded in the
     /// last minute holds a window, and no caller can mint a key without an account. Each variant
     /// is its own partition at this size.
     pub const UPLOADING_ACCOUNT: usize = 10_000;
@@ -809,7 +885,7 @@ pub mod ceilings {
     ///
     /// Not caller-controlled: a peer origin reaches either key only off a capability this
     /// server minted, so the true bound is the size of the peer list an operator pinned. Ten
-    /// thousand is the same rounding as [`LOGIN_ATTEMPTS`], and for the same reason — a
+    /// thousand is the same rounding as [`DEEP_VERIFY`], and for the same reason — a
     /// deployment federating with more peers than that has other numbers to raise first.
     pub const PEER_ORIGIN: usize = 10_000;
 
@@ -871,21 +947,38 @@ pub mod ceilings {
     pub const FEDERATED_HINT_NONCE: usize = 100_000;
 
     /// [`CounterKey::CapabilityMints`](super::CounterKey::CapabilityMints) — 1-hour window, keyed
-    /// on an authenticated account. Bounded by the directory, as `LOGIN_ATTEMPTS` is.
+    /// on an authenticated account. Bounded by the directory, as [`DEEP_VERIFY`] is.
     pub const CAPABILITY_MINTS: usize = 10_000;
 
     /// [`CounterKey::SecondFactorAccount`](super::CounterKey::SecondFactorAccount) and
     /// [`CounterKey::SecondFactorEnrolment`](super::CounterKey::SecondFactorEnrolment) — 1-hour
     /// windows, keyed on an authenticated account and so bounded by the directory, as
-    /// [`LOGIN_ATTEMPTS`] is.
+    /// [`DEEP_VERIFY`] is.
     pub const SECOND_FACTOR_ACCOUNT: usize = 10_000;
+
+    /// [`CounterKey::SignInAddress`](super::CounterKey::SignInAddress) — 24-hour quiet period,
+    /// keyed on whatever string a caller presents.
+    ///
+    /// Caller-controlled, so the source budget is what bounds it: one address starts at most
+    /// 5,760 runs a day ([`budgets::SIGN_IN_SOURCE`](super::budgets::SIGN_IN_SOURCE)), and
+    /// 200,000 is 34 sources doing nothing else all day. Full, it refuses an address it holds no
+    /// run for, and a device that has signed in before never asks it.
+    pub const SIGN_IN_ADDRESS: usize = 200_000;
+
+    /// [`CounterKey::SignInDevice`](super::CounterKey::SignInDevice) — 24-hour window, keyed on a
+    /// token this server signed after a sign-in, so bounded by the devices that have signed in.
+    pub const SIGN_IN_DEVICE: usize = 10_000;
+
+    /// [`CounterKey::SessionReauth`](super::CounterKey::SessionReauth) — 15-minute window, keyed
+    /// on a live session, so bounded by the directory.
+    pub const SESSION_REAUTH: usize = 10_000;
 }
 
 /// A deterministic in-memory adapter.
 ///
 /// Windows are purged as they lapse, and each [`CounterKey`] variant is bounded in a partition of
 /// its own; see the module docs.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct InMemoryCounters {
     /// Set by [`InMemoryCounters::with_ceiling`], and then the ceiling of **every** partition.
     /// `None` in production, where each variant carries its own.
@@ -931,7 +1024,6 @@ macro_rules! partition_slots {
 }
 
 partition_slots!(
-    LoginAttempts,
     EnrollmentRedemption,
     EnrollmentRedemptionMalformed,
     ShareLink,
@@ -960,6 +1052,10 @@ partition_slots!(
     PeerPullErrors,
     PeerPullCpu,
     CapabilityMints,
+    SessionReauth,
+    SignInDevice,
+    SignInAddress,
+    SignInSource,
     SecondFactorEnrolment,
     SecondFactorSpent,
     SecondFactorAccount,
@@ -1010,6 +1106,15 @@ impl Partition {
 /// indexed by [`CounterKey::partition_index`].
 type Partitions = [Partition; PARTITION_COUNT];
 
+impl Default for InMemoryCounters {
+    fn default() -> Self {
+        Self {
+            ceiling_override: None,
+            windows: std::array::from_fn(|_| Partition::default()),
+        }
+    }
+}
+
 impl InMemoryCounters {
     /// An empty set of counters, each variant bounded by its own [`CounterKey::ceiling`].
     pub fn new() -> Self {
@@ -1059,6 +1164,36 @@ impl InMemoryCounters {
         self.ceiling_override.unwrap_or_else(|| key.ceiling())
     }
 
+    /// Refuse `key` when its partition holds `occupancy` windows and none of them is its own.
+    ///
+    /// Only a key with no window yet can be refused, and only by its own partition's occupancy. A
+    /// key already being counted keeps being counted, and another variant's flood is not visible
+    /// here at all.
+    fn room_for(
+        &self,
+        key: &CounterKey,
+        held: bool,
+        occupancy: usize,
+    ) -> Result<(), crate::store::StoreError> {
+        let ceiling = self.ceiling_for(key);
+        if held || occupancy < ceiling {
+            return Ok(());
+        }
+        tracing::warn!(
+            counter = key.as_str(),
+            windows = occupancy,
+            ceiling,
+            "a counter partition is full; a hit was refused rather than counted"
+        );
+        Err(crate::store::StoreError::Rejected {
+            store: COUNTER_STORE,
+            detail: format!(
+                "{ceiling} open windows is the ceiling for `{}`",
+                key.as_str()
+            ),
+        })
+    }
+
     /// `key`'s partition. Infallible: [`CounterKey::partition_index`] is a [`Slot`]'s
     /// discriminant, and [`PARTITION_COUNT`] is counted from the same declaration.
     fn partition(&self, key: &CounterKey) -> &Partition {
@@ -1079,6 +1214,18 @@ impl InMemoryCounters {
         partition
             .next_lapse_ms
             .store(next_lapse_ms, Ordering::Relaxed);
+    }
+
+    /// [`Self::purge_others`], traced under the key whose write did it.
+    fn sweep_others(&self, key: &CounterKey, own: usize, now: Timestamp) {
+        let swept = self.purge_others(own, now);
+        if swept > 0 {
+            tracing::trace!(
+                counter = key.as_str(),
+                swept,
+                "a hit collected lapsed windows from other partitions"
+            );
+        }
     }
 
     /// Purge every partition except `own` that holds a lapsed window and that nobody else
@@ -1168,14 +1315,7 @@ impl CounterStore for InMemoryCounters {
         Box::pin(async move {
             let own = key.partition_index();
             let partition = self.partition(key);
-            let swept = self.purge_others(own, at);
-            if swept > 0 {
-                tracing::trace!(
-                    counter = key.as_str(),
-                    swept,
-                    "a hit collected lapsed windows from other partitions"
-                );
-            }
+            self.sweep_others(key, own, at);
 
             // Everything from here is under this key's partition lock alone: the charge and the
             // decision stay one critical section, and no other variant's caller waits on it.
@@ -1183,26 +1323,8 @@ impl CounterStore for InMemoryCounters {
             Self::purge(partition, &mut windows, at);
 
             let held = windows.get(key).copied();
-            let ceiling = self.ceiling_for(key);
             let occupancy = windows.len();
-            // Only a key with no window yet can be refused, and only by its own partition's
-            // occupancy. A key already being counted keeps being counted, and another variant's
-            // flood is not visible here at all.
-            if held.is_none() && occupancy >= ceiling {
-                tracing::warn!(
-                    counter = key.as_str(),
-                    windows = occupancy,
-                    ceiling,
-                    "a counter partition is full; a hit was refused rather than counted"
-                );
-                return Err(crate::store::StoreError::Rejected {
-                    store: COUNTER_STORE,
-                    detail: format!(
-                        "{ceiling} open windows is the ceiling for `{}`",
-                        key.as_str()
-                    ),
-                });
-            }
+            self.room_for(key, held.is_some(), occupancy)?;
             let (decision, live) = verdict(held, units, budget, at);
 
             match decision {
@@ -1237,6 +1359,41 @@ impl CounterStore for InMemoryCounters {
                     })
                 }
             }
+        })
+    }
+
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        Box::pin(async move {
+            self.sweep_others(key, key.partition_index(), at);
+            let partition = self.partition(key);
+            let mut windows = lock(&partition.windows);
+            Self::purge(partition, &mut windows, at);
+
+            let run = windows.get(key).copied();
+            if let Some(retry_after) =
+                run.and_then(|run| backoff.not_before(run.hits, run.opened_at, at))
+            {
+                tracing::info!(counter = key.as_str(), %retry_after, "a delay engaged");
+                return Ok(Verdict::Limited { retry_after });
+            }
+            self.room_for(key, run.is_some(), windows.len())?;
+            // The window opens again at every failure, so its start is when the last one was.
+            let failures = run.map_or(0, |run| run.hits).saturating_add(1);
+            let updated = Window {
+                hits: failures,
+                opened_at: at,
+                purge_after: crate::store::deadline(at, backoff.quiet),
+            };
+            windows.insert(key.clone(), updated);
+            partition.note_lapse(updated.purge_after);
+            Ok(Verdict::Admitted {
+                remaining: backoff.free.saturating_sub(failures),
+            })
         })
     }
 
@@ -1302,6 +1459,16 @@ impl CounterContext {
     /// The [`Refusal`] to render.
     pub async fn admit(&self, key: &CounterKey, budget: Budget) -> Result<(), Refusal> {
         self.settle(key, budget, self.hit(key, budget).await)
+    }
+
+    /// [`CounterStore::back_off`], answering as [`Self::admit`] does.
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn back_off(&self, key: &CounterKey, backoff: Backoff) -> Result<(), Refusal> {
+        let answer = self.counters.back_off(key, backoff, self.clock.now()).await;
+        self.settle(key, Budget::new(backoff.free, backoff.cap), answer)
     }
 
     /// The [`Refusal`] a charge or a peek against `key` amounts to.

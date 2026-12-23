@@ -8,8 +8,7 @@
 //! argue at length for keeping them apart. They are not four stores. Every adapter that exists
 //! or is planned implements all four over one account row, and most of the properties worth
 //! asserting cross them: a password change is only interesting because the *directory* then
-//! grants the new password and refuses the old one, and a lockout is only interesting because a
-//! password change clears it.
+//! grants the new password and refuses the old one.
 //!
 //! So the harness hands out all four, and a case reaches for the ones its property spans.
 //!
@@ -35,37 +34,23 @@
 //! works — and the structural guarantee stays in the adapter, as one lock here and as a unique
 //! index in Postgres.
 //!
-//! The lockout is the exception, because its race *is* exhibitable in one process (#510): a
-//! burst of guesses presented together all reach the adapter before any of them is verified, so
-//! an adapter that checks the count, verifies and only then records the failure admits every
-//! one of them. [`parallel_guesses_admit_at_most_the_ceiling`] presents such a burst and counts
-//! how many were actually verified.
-//!
 //! # Reusing a harness
 //!
 //! Every case scopes its addresses and ids to itself, so cases may share one harness and
-//! [`run_all`] does. A case may move the harness clock forward and never moves it back.
+//! [`run_all`] does.
 
-use std::task::Poll;
-
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 
 use super::administration::{AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity};
-use super::credential::VerificationHold;
-use super::directory::{AccountDirectory, Authentication, DirectoryError, DirectoryFuture};
+use super::directory::{AccountDirectory, Authentication, DirectoryError};
 use super::oidc::{FederatedAccounts, FederatedLink, VerifiedIdentity};
 use super::profile::{
     AccountProfiles, PasswordChange, PasswordChanged, ProfileRecord, ProfileUpdate,
 };
 use super::registry::{AccountRegistry, Registration};
-use crate::store::{StoreFuture, UserId};
+use crate::store::UserId;
 
-/// The four account ports under test, plus the two things a suite cannot do through them.
-///
-/// `lockout_attempts` is asked of the harness rather than read from a constant because the
-/// threshold is a **deployment setting** (`LOCKOUT_MAX_ATTEMPTS`), so a harness built with a
-/// tighter one must still pass — and a suite that hardcoded ten would silently stop testing the
-/// ceiling the moment a deployment moved it.
+/// The account ports under test.
 pub trait Harness: Send + Sync {
     /// Where accounts are created.
     fn registry(&self) -> &dyn AccountRegistry;
@@ -80,35 +65,6 @@ pub trait Harness: Send + Sync {
     fn federated(&self) -> &dyn FederatedAccounts;
     /// The same links as an operator reads and corrects them (#1714).
     fn links(&self) -> &dyn AccountLinks;
-
-    /// How many consecutive failures this harness locks an account out after.
-    fn lockout_attempts(&self) -> u32;
-    /// How long that lockout lasts.
-    fn lockout_window(&self) -> SignedDuration;
-
-    /// Move the harness `by` forward in its own time.
-    ///
-    /// The seam that keeps the lockout cases backend-agnostic: the deterministic double advances
-    /// a manual clock, and a container-backed harness rebuilds its adapter over a clock it drives.
-    fn advance(&self, by: SignedDuration) -> StoreFuture<'_, ()>;
-
-    /// The failure count the adapter has **committed** for `address`, read beneath the ports,
-    /// or `None` when no account holds that address.
-    ///
-    /// No port discloses it, on purpose. The one case that needs it,
-    /// [`a_cancelled_attempt_keeps_its_charge`], must know an attempt's charge has landed before
-    /// it cancels the attempt, and on an adapter whose reservation is a network round trip a
-    /// pending future says nothing about whether that round trip has finished.
-    fn recorded_failures<'a>(&'a self, address: &'a str) -> StoreFuture<'a, Option<u32>>;
-
-    /// Hold every password verification the adapter starts until the returned hold is dropped:
-    /// `Credentials::hold_verification` (test builds only) on the verifier the harness built its
-    /// adapter over.
-    ///
-    /// [`a_cancelled_attempt_keeps_its_charge`] needs its attempt still verifying when it drops
-    /// it. Without a hold that is a race against the blocking pool, and a reduced-cost hash
-    /// finishing before the next poll on a busy host loses it (#1322).
-    fn hold_verification(&self) -> VerificationHold;
 }
 
 /// Unwrap a directory result, failing with the operation that was expected to work.
@@ -169,13 +125,6 @@ async fn seed(h: &dyn Harness, case: &str) -> (String, UserId) {
         Registration::Created(id.clone()),
     );
     (address, id)
-}
-
-/// Present a wrong password `times` times against `address`.
-async fn fail(h: &dyn Harness, address: &str, times: u32) {
-    for _ in 0..times {
-        let _ = h.directory().authenticate(address, "wrong").await;
-    }
 }
 
 // ===========================================================================================
@@ -300,294 +249,6 @@ pub async fn re_authentication_takes_the_account_from_the_credential(h: &dyn Har
 }
 
 // ===========================================================================================
-// The lockout
-// ===========================================================================================
-
-/// Enough failures lock the account, and a correct password is told so.
-///
-/// `Locked` is the one refusal a *correct* password also receives, which is why it is a separate
-/// value: a client showing "wrong password" here would send somebody round a loop that cannot
-/// succeed.
-pub async fn enough_failures_lock_the_account_and_a_correct_password_is_told_so(h: &dyn Harness) {
-    let (address, id) = seed(h, "lockout").await;
-    fail(h, &address, h.lockout_attempts()).await;
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate a locked account",
-        ),
-        Authentication::Locked(id),
-        "a lockout names the locked account, for its activity log",
-    );
-}
-
-/// A success before the ceiling clears the count.
-pub async fn a_success_before_the_ceiling_clears_the_count(h: &dyn Harness) {
-    let (address, id) = seed(h, "clears").await;
-    fail(h, &address, h.lockout_attempts() - 1).await;
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate",
-        ),
-        Authentication::Granted(id.clone()),
-    );
-    // Back to zero: the next wrong password does not tip an already-full counter over.
-    fail(h, &address, 1).await;
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate",
-        ),
-        Authentication::Granted(id),
-    );
-}
-
-/// The lockout decays, because nothing else in this server can clear it.
-///
-/// There is no unlock operation on any surface, and `login`, `reauthenticate` and `password` all
-/// refuse on `Locked` before they verify anything — so without a decay a lockout is a
-/// permanently lost account rather than a throttle. The boundary is asserted from both sides
-/// because an off-by-one here is a lockout that never engages.
-pub async fn a_lockout_decays_because_nothing_else_can_clear_it(h: &dyn Harness) {
-    let (address, id) = seed(h, "decay").await;
-    fail(h, &address, h.lockout_attempts()).await;
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate a locked account",
-        ),
-        Authentication::Locked(id.clone()),
-    );
-
-    ok_store(
-        h.advance(h.lockout_window() - SignedDuration::from_secs(1))
-            .await,
-    );
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate one second inside the window",
-        ),
-        Authentication::Locked(id.clone()),
-    );
-
-    ok_store(h.advance(SignedDuration::from_secs(1)).await);
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate past the window",
-        ),
-        Authentication::Granted(id),
-    );
-}
-
-/// Attempts made during a lockout do not extend it.
-///
-/// Deliberate, and the direction is not obvious. Extending the window on every attempt would
-/// hand anybody who can reach the endpoint a way to keep somebody else's account locked forever
-/// by hammering it — a denial of service on an account rather than a defence of it. So the
-/// window runs from the last **counted** failure.
-pub async fn attempts_during_a_lockout_do_not_extend_it(h: &dyn Harness) {
-    let (address, id) = seed(h, "hammer").await;
-    fail(h, &address, h.lockout_attempts()).await;
-    // Hammer it three times, each a little later, all inside the window.
-    let step = h.lockout_window() / 8;
-    for _ in 0..3 {
-        ok_store(h.advance(step).await);
-        fail(h, &address, 1).await;
-    }
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate inside the window",
-        ),
-        Authentication::Locked(id.clone()),
-    );
-    ok_store(h.advance(h.lockout_window()).await);
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate past the window",
-        ),
-        Authentication::Granted(id),
-        "hammering a locked account must not move the deadline",
-    );
-}
-
-/// A burst of parallel guesses is admitted at most `lockout_attempts` times.
-///
-/// The lockout is only a ceiling if the check and the charge are one step. Twice the
-/// ceiling is presented at once, all polled together, so every guess reaches the adapter before
-/// any verification completes; a guess that was verified answers `Refused`, and one that was
-/// turned away answers `Locked`. At most the ceiling may be `Refused`, and the account must be
-/// locked afterwards — to a correct password too.
-pub async fn parallel_guesses_admit_at_most_the_ceiling(h: &dyn Harness) {
-    let (address, id) = seed(h, "burst").await;
-    let ceiling = h.lockout_attempts();
-    let guesses = (0..ceiling * 2)
-        .map(|_| h.directory().authenticate(&address, "wrong"))
-        .collect();
-    let outcomes = join_all(guesses).await;
-
-    let mut admitted = 0_u32;
-    for outcome in outcomes {
-        match ok(outcome, "authenticate a parallel guess") {
-            Authentication::Refused(_) => admitted += 1,
-            Authentication::Locked(_) => {}
-            Authentication::Granted(_) => panic!("a wrong password must never be granted"),
-        }
-    }
-    assert!(
-        admitted <= ceiling,
-        "{admitted} parallel guesses were verified against a ceiling of {ceiling}"
-    );
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate after the burst",
-        ),
-        Authentication::Locked(id),
-    );
-}
-
-/// How many times [`a_cancelled_attempt_keeps_its_charge`] polls its attempt for the charge to
-/// land before failing. Each poll pays a read of the count, so this is generous for a reservation
-/// that takes a few round trips and still ends a case whose adapter never charges.
-const CANCELLED_ATTEMPT_POLLS: u32 = 1_000;
-
-/// An attempt cancelled during verification keeps its charge.
-///
-/// The charge is taken before verification, and nothing refunds it when the request goes away:
-/// a refund on drop would make disconnecting mid-verification a free guess. So a correct password
-/// whose request is dropped once its charge has been committed — by then reserved, and waiting
-/// on the hash — counts as a failure, and the ceiling is reached one attempt sooner than
-/// [`a_success_before_the_ceiling_clears_the_count`] reaches it: `lockout_attempts - 1` failures
-/// plus the dropped attempt lock the account, where the same failures plus a *completed* correct
-/// password would have cleared them.
-///
-/// The password is the correct one on purpose. A dropped wrong guess and a completed one leave
-/// the same count, so only a correct password can tell a kept charge from a refunded one — and
-/// every poll must still be pending, or the attempt completed rather than being cancelled.
-///
-/// The attempt is dropped only after [`Harness::recorded_failures`] shows its charge, not after
-/// its first poll. A pending first poll proves the reservation has *started*; where the
-/// reservation is a network round trip it may still be in flight, and dropping it there would
-/// cancel the charge itself — a different event from cancelling a verification, and one this
-/// case does not assert about. Between polls the case yields, so a driver that needs the
-/// runtime to make progress gets it; a fixed poll budget bounds the wait.
-///
-/// The verification is held ([`Harness::hold_verification`]) from before the attempt starts
-/// until after it is dropped, so "every poll is pending" is a property of the adapter rather
-/// than of how fast the blocking pool ran the hash (#1322): an adapter that completes the
-/// attempt without verifying, or refunds the charge on drop, still fails.
-pub async fn a_cancelled_attempt_keeps_its_charge(h: &dyn Harness) {
-    let (address, id) = seed(h, "cancelled").await;
-    let ceiling = h.lockout_attempts();
-    fail(h, &address, ceiling - 1).await;
-
-    // The hold is released when this block ends, after the attempt is dropped: the attempt
-    // must never verify, and the authentication after it must be free to.
-    {
-        let _hold = h.hold_verification();
-        let mut attempt = h.directory().authenticate(&address, PASSWORD);
-        let mut charged = false;
-        for _ in 0..CANCELLED_ATTEMPT_POLLS {
-            let pending =
-                std::future::poll_fn(|cx| Poll::Ready(attempt.as_mut().poll(cx).is_pending()))
-                    .await;
-            assert!(
-                pending,
-                "the attempt finished before its charge was observed, so there was no verification \
-                 to cancel"
-            );
-            let recorded = match h.recorded_failures(&address).await {
-                Ok(recorded) => present(recorded, "the seeded account"),
-                Err(error) => {
-                    panic!("a conforming harness must be able to read its own count: {error}")
-                }
-            };
-            if recorded == ceiling {
-                charged = true;
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert!(
-            charged,
-            "the attempt's charge was not committed within {CANCELLED_ATTEMPT_POLLS} polls"
-        );
-        drop(attempt);
-    }
-
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate after a cancelled attempt",
-        ),
-        Authentication::Locked(id),
-        "a cancelled attempt must keep its charge, or disconnecting is a free guess",
-    );
-}
-
-/// Drive every future in `futures` concurrently on the calling task, and collect their outputs
-/// in order.
-///
-/// The suite holds its harness by reference, so its futures borrow it and cannot be spawned; this
-/// is the borrow-friendly join a `futures::join_all` would be, without adding the crate for one
-/// test. Concurrent on one task is exactly the interleaving the case needs: each future runs to
-/// its first await before any is resumed.
-async fn join_all<'a, T>(futures: Vec<DirectoryFuture<'a, T>>) -> Vec<Result<T, DirectoryError>> {
-    let mut pending: Vec<Option<DirectoryFuture<'a, T>>> = futures.into_iter().map(Some).collect();
-    let mut done: Vec<Option<Result<T, DirectoryError>>> = std::iter::repeat_with(|| None)
-        .take(pending.len())
-        .collect();
-    std::future::poll_fn(|cx| {
-        let mut waiting = false;
-        for (slot, out) in pending.iter_mut().zip(done.iter_mut()) {
-            if let Some(future) = slot {
-                match future.as_mut().poll(cx) {
-                    Poll::Ready(value) => {
-                        *out = Some(value);
-                        *slot = None;
-                    }
-                    Poll::Pending => waiting = true,
-                }
-            }
-        }
-        if waiting {
-            Poll::Pending
-        } else {
-            Poll::Ready(())
-        }
-    })
-    .await;
-    done.into_iter().flatten().collect()
-}
-
-/// Failures spread wider than the window never accumulate.
-///
-/// Ten mistypes over a year is not a guessing run, and counting them as one would lock an
-/// account on a tenth attempt made months after the ninth.
-pub async fn failures_spread_wider_than_the_window_never_accumulate(h: &dyn Harness) {
-    let (address, id) = seed(h, "spread").await;
-    for _ in 0..h.lockout_attempts() * 2 {
-        fail(h, &address, 1).await;
-        ok_store(
-            h.advance(h.lockout_window() + SignedDuration::from_secs(1))
-                .await,
-        );
-    }
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate",
-        ),
-        Authentication::Granted(id),
-    );
-}
-
-// ===========================================================================================
 // Password change
 // ===========================================================================================
 
@@ -621,30 +282,22 @@ pub async fn a_password_change_grants_the_new_password_and_refuses_the_old(h: &d
     );
 }
 
-/// A password change clears a lockout.
-///
-/// The port requires it: a change is a successful credential presentation, and leaving the
-/// failure count behind would bar somebody from an account they just proved they own.
-pub async fn a_password_change_clears_a_lockout(h: &dyn Harness) {
-    let (address, id) = seed(h, "unlock").await;
-    fail(h, &address, h.lockout_attempts()).await;
+/// The account holding an address is found by it, and an address nobody holds names nobody.
+pub async fn an_address_names_the_account_that_holds_it(h: &dyn Harness) {
+    let (address, id) = seed(h, "account-at").await;
     assert_eq!(
         ok(
-            h.passwords()
-                .set_password(&id, "a brand new password", Timestamp::UNIX_EPOCH)
-                .await,
-            "replace a password",
+            h.directory().account_at(&address).await,
+            "look an address up"
         ),
-        PasswordChanged::Yes,
+        Some(id)
     );
     assert_eq!(
         ok(
-            h.directory()
-                .authenticate(&address, "a brand new password")
-                .await,
-            "authenticate after the change",
+            h.directory().account_at(&email("account-at-nobody")).await,
+            "look an unknown address up",
         ),
-        Authentication::Granted(id),
+        None
     );
 }
 
@@ -954,9 +607,7 @@ pub async fn addressless_identities_are_accounts_too(h: &dyn Harness) {
 ///
 /// "No password for OIDC accounts" made structural (#460): by its verified address or by its id,
 /// every presentation is `Refused` naming no account — the timing-equalized miss an unknown
-/// account gets, which leaves nothing in an activity log — and never `Granted`. It is never charged either, so past the lockout ceiling it is still `Refused`
-/// rather than `Locked`, which would be a refusal only a real credential can earn. A password
-/// change reports no such account, and leaves nothing behind that a later presentation could
+/// account gets, which leaves nothing in an activity log — and never `Granted`. A password change reports no such account, and leaves nothing behind that a later presentation could
 /// match.
 pub async fn a_null_credential_never_authenticates(h: &dyn Harness) {
     let case = "fed-null-credential";
@@ -984,17 +635,6 @@ pub async fn a_null_credential_never_authenticates(h: &dyn Harness) {
             "{presented:?} by id"
         );
     }
-    for _ in 0..=h.lockout_attempts() {
-        let _ = h.directory().authenticate(&address, "a guess").await;
-    }
-    assert_eq!(
-        ok(
-            h.directory().authenticate(&address, PASSWORD).await,
-            "authenticate past the ceiling",
-        ),
-        Authentication::Refused(None),
-        "a federated account is never charged, so never locked"
-    );
     assert_eq!(
         ok(
             h.passwords()
@@ -1264,14 +904,6 @@ pub async fn an_issuer_rewrite_moves_every_link_or_none(h: &dyn Harness) {
     }
 }
 
-/// Unwrap the harness's own seam, which speaks `StoreError` rather than `DirectoryError`.
-#[track_caller]
-fn ok_store(result: Result<(), crate::store::StoreError>) {
-    if let Err(error) = result {
-        panic!("a conforming harness must be able to move its own clock: {error}");
-    }
-}
-
 // ===========================================================================================
 // The whole suite
 // ===========================================================================================
@@ -1284,16 +916,8 @@ pub async fn run_all(h: &dyn Harness) {
     addresses_are_compared_verbatim(h).await;
     re_authentication_takes_the_account_from_the_credential(h).await;
 
-    enough_failures_lock_the_account_and_a_correct_password_is_told_so(h).await;
-    a_success_before_the_ceiling_clears_the_count(h).await;
-    a_lockout_decays_because_nothing_else_can_clear_it(h).await;
-    attempts_during_a_lockout_do_not_extend_it(h).await;
-    failures_spread_wider_than_the_window_never_accumulate(h).await;
-    parallel_guesses_admit_at_most_the_ceiling(h).await;
-    a_cancelled_attempt_keeps_its_charge(h).await;
-
     a_password_change_grants_the_new_password_and_refuses_the_old(h).await;
-    a_password_change_clears_a_lockout(h).await;
+    an_address_names_the_account_that_holds_it(h).await;
     changing_a_password_for_an_absent_account_writes_nothing(h).await;
 
     a_profile_reads_back_what_registration_wrote_and_takes_an_edit(h).await;

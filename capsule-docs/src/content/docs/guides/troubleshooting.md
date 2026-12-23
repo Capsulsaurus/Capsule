@@ -71,9 +71,11 @@ A server that is running prints `listening on <url>` to stdout.
   last five minutes. Run `capsule auth reauth`, or `capsule auth reauth --oidc` for single sign-on, then try again.
 - **Single sign-on says the redirect is not allowed.** The server admits none until the operator sets
   `OIDC_ALLOW_LOOPBACK_REDIRECT` or `OIDC_REDIRECT_URL` ([](/guides/self-hosting/#single-sign-on)).
-- **The account is locked.** Ten wrong passwords lock it for 15 minutes, whoever typed them.
+- **Too many attempts.** After several wrong passwords for one address, a device that has not signed in to it before
+  waits before each new try, from one second up to 15 minutes, whoever typed them. A device that has signed in before
+  does not wait, and no account is ever locked.
 - Behind a reverse proxy, every client shares the proxy's limits on registration, share links and
-  guest uploads until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
+  guest uploads, and on password sign-ins, until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
   single sign-on are for the whole server, and naming the proxy does not change them ([](/guides/self-hosting/#configure)).
 
 ### The index and the blob store disagree

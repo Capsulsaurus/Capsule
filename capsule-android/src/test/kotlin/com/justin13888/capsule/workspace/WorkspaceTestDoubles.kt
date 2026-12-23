@@ -44,8 +44,12 @@ fun unlockStore(
 ): UnlockSecretStore = UnlockSecretStore(File(dir, "unlock.sealed"), sealer, random::bytes)
 
 /** A session handle that reaches no core: the session object is only ever held here. */
-class FakeSession : FfiSession(NoHandle) {
+class FakeSession(
+    private val deviceToken: String? = null,
+) : FfiSession(NoHandle) {
     var closed = false
+
+    override fun deviceToken(): String? = deviceToken
 
     override fun close() {
         closed = true
@@ -88,5 +92,16 @@ class MemoryAddressStore(
 
     override fun save(address: ServerAddress) {
         stored = address
+    }
+
+    private val deviceTokens = mutableMapOf<String, String>()
+
+    override fun deviceToken(server: ServerAddress): String? = deviceTokens[server.origin]
+
+    override fun saveDeviceToken(
+        server: ServerAddress,
+        token: String,
+    ) {
+        deviceTokens[server.origin] = token
     }
 }

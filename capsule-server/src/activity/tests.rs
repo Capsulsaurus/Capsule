@@ -220,7 +220,7 @@ async fn windows_are_per_account_and_per_kind() {
     assert_eq!(
         activity.record_detached(&alice, ActivityKind::SignInLocked),
         Detached::Started,
-        "a lockout is not coalesced into a wrong password"
+        "another kind is not coalesced into a wrong password"
     );
     assert_eq!(
         activity.record_detached(&bob, ActivityKind::SignInPasswordRefused),

@@ -160,6 +160,7 @@ fn a_token_from_another_issuer_is_unreadable() {
         iat: clock.now().as_second(),
         exp: clock.now().as_second() + 3600,
         auth_time: None,
+        address: None,
     };
     let token = jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), &foreign, &tokens.signing)
         .expect("signing succeeds");

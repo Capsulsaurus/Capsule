@@ -16,8 +16,8 @@ class SignInModelTest {
     private val addresses = MemoryAddressStore()
     private val connected = mutableListOf<ServerAddress>()
     private val sessions =
-        ServerSessions(addresses) {
-            connected += it
+        ServerSessions(addresses) { server, _ ->
+            connected += server
             client
         }
 
@@ -127,12 +127,28 @@ class SignInModelTest {
     fun eachCodeTheFormNamesMapsToItsMessage() {
         fun refused(code: String?) = SignInMessage.of(SignInFailure(SignInFailure.Kind.Refused, code))
         assertEquals(SignInMessage.RateLimited, refused("error.auth.rate_limited"))
-        assertEquals(SignInMessage.AccountLocked, refused("error.auth.account_locked"))
         assertEquals(SignInMessage.ProtocolUnsupported, refused("error.protocol.version_unsupported"))
         assertEquals(SignInMessage.Unavailable, refused("error.auth.unavailable"))
         assertEquals(SignInMessage.Unavailable, refused(null))
         assertEquals(SignInMessage.InvalidAddress, SignInMessage.of(SignInFailure(SignInFailure.Kind.InvalidAddress, null)))
     }
+
+    @Test
+    fun aDeviceTokenIsKeptForTheServerThatReturnedItAndPresentedAtTheNextSignIn() =
+        runBlocking {
+            val presented = mutableListOf<String?>()
+            val sessions =
+                ServerSessions(addresses) { _, deviceToken ->
+                    presented += deviceToken
+                    client
+                }
+            client.login = { FfiLoginOutcome.Session(FakeSession("device-1")) }
+            sessions.signIn(ServerAddress.parse("capsule.example.com")!!, "ada", "pw")
+            client.login = { FfiLoginOutcome.Session(FakeSession()) }
+            sessions.signIn(ServerAddress.parse("capsule.example.com")!!, "ada", "pw")
+            sessions.signIn(ServerAddress.parse("other.example.com")!!, "ada", "pw")
+            assertEquals(listOf(null, "device-1", null), presented)
+        }
 
     @Test
     fun signingInAgainReleasesTheSessionItReplaces() =
@@ -151,7 +167,7 @@ class SignInModelTest {
     @Test
     fun anAddressTheSdkRefusesIsAnInvalidAddress() =
         runBlocking {
-            val refusing = ServerSessions(addresses) { throw FfiException.InvalidArgument("bad url") }
+            val refusing = ServerSessions(addresses) { _, _ -> throw FfiException.InvalidArgument("bad url") }
             val model = SignInModel(refusing).apply { fill() }
             model.submit()
             assertEquals(SignInMessage.InvalidAddress, model.state.value.message)

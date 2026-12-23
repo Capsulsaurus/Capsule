@@ -499,23 +499,6 @@ fn the_cursor_key_and_the_attestation_seed_are_derived_from_the_signing_key() {
 }
 
 #[test]
-fn the_lockout_threshold_is_configurable_and_may_not_be_zero() {
-    // A lockout is two numbers, not one, and a deployment that wants a tighter policy has to
-    // be able to move both.
-    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_attempts, 10);
-
-    let mut environment = serveable();
-    environment.insert("LOCKOUT_MAX_ATTEMPTS".to_owned(), "3".to_owned());
-    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_attempts, 3);
-
-    environment.insert("LOCKOUT_MAX_ATTEMPTS".to_owned(), "0".to_owned());
-    let error = Config::load(&environment, &memory(), Demands::Serve).expect_err("it refuses");
-    assert!(error.names("LOCKOUT_MAX_ATTEMPTS"), "{error}");
-}
-
-#[test]
 fn the_peer_caching_budget_defaults_to_a_quarter_and_may_not_pass_the_whole() {
     let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
     assert_eq!(config.peer_budget_percent, 25);
@@ -583,19 +566,6 @@ fn the_rejected_hash_bounds_default_to_the_design_and_refuse_zero() {
             assert!(error.names(key), "{error}");
         }
     }
-}
-
-#[test]
-fn the_lockout_window_defaults_to_fifteen_minutes_and_is_configurable() {
-    // It has to decay at all: no route resets a lockout — every one of them refuses on
-    // `Locked` before it verifies anything — so a permanent lockout is a lost account.
-    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_window, SignedDuration::from_mins(15));
-
-    let mut environment = serveable();
-    environment.insert("LOCKOUT_WINDOW_SECONDS".to_owned(), "1".to_owned());
-    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_window, SignedDuration::from_secs(1));
 }
 
 #[test]

@@ -296,13 +296,13 @@ Configuration is environment only. `capsule-server/.env.example` is a starting t
 page names the variables an operator must decide. A durable server refuses to start (exit 2),
 naming every missing variable at once, without:
 
-| Variable               | Purpose                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `DATABASE_URL`         | PostgreSQL connection                                                         |
-| `BLOB_ROOT`            | Blob directory                                                                |
-| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                  |
-| `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key |
-| `ACCOUNT_SECRET_KEY` | 32 random bytes in base64, which seal second-factor secrets in the database; independent of both |
+| Variable               | Purpose                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | PostgreSQL connection                                                                                                   |
+| `BLOB_ROOT`            | Blob directory                                                                                                          |
+| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                                                            |
+| `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key                                           |
+| `ACCOUNT_SECRET_KEY`   | 32 random bytes in base64, which seal second-factor secrets in the database and sign device tokens; independent of both |
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every

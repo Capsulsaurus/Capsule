@@ -1945,7 +1945,6 @@
   "error.album.upgrade_malformed": "O Capsule não conseguiu ler essa solicitação de atualização do álbum.",
   "error.album.upgrade_not_found": "Esse álbum não é seu ou não existe.",
   "error.album.upgrade_proposer": "Somente um dispositivo administrador desta conta pode atualizar um álbum.",
-  "error.auth.account_locked": "Esta conta está bloqueada após muitas tentativas de login sem sucesso.",
   "error.auth.at_capacity": "Muitas pessoas estão usando isso agora. Tente novamente em instantes.",
   "error.auth.credential_stale": "Confirme que é você entrando novamente e tente outra vez.",
   "error.auth.current_password_invalid": "Essa não é a sua senha atual.",

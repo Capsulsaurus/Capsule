@@ -9729,11 +9729,6 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "هذا الحساب مقفل بعد محاولات تسجيل دخول فاشلة كثيرة جدًا.",
-    "origin": "machine",
-    "source": "f336fe2953645e74"
-  },
   "error.auth.at_capacity": {
     "message": "يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.",
     "origin": "machine",

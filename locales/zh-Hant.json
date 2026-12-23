@@ -9729,11 +9729,6 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "由於登入失敗次數過多，此帳號已被鎖定。",
-    "origin": "machine",
-    "source": "f336fe2953645e74"
-  },
   "error.auth.at_capacity": {
     "message": "目前使用的人太多，請稍後再試。",
     "origin": "machine",

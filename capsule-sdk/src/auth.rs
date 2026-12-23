@@ -160,9 +160,6 @@ pub enum AuthError {
     /// Login was rejected: the credentials were wrong.
     #[error("invalid credentials")]
     InvalidCredentials,
-    /// Login was rejected: the account is temporarily locked.
-    #[error("account locked after repeated failed logins")]
-    AccountLocked,
     /// The server asked the client to back off.
     ///
     /// One variant for every `429`, because the client's response is the same: wait
@@ -420,6 +417,9 @@ struct LoginRequestBody<'a> {
     /// the wire (no `null` field). Never read by any authorization decision.
     #[serde(skip_serializing_if = "Option::is_none")]
     cohort_hash: Option<&'a str>,
+    /// What an earlier sign-in at this server returned; see [`AuthClient::with_device_token`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_token: Option<&'a str>,
 }
 
 /// The registration body: an address and a password, and nothing else.
@@ -466,6 +466,9 @@ struct TokenResponseBody {
     access_token: String,
     refresh_token: String,
     expires_by: u64,
+    /// Only a password sign-in or a registration returns one.
+    #[serde(default)]
+    device_token: Option<String>,
 }
 
 /// The server's `ApiError` shape.
@@ -733,6 +736,8 @@ pub struct AuthClient {
     /// primary identifier via [`crate::cohort`] and set with
     /// [`with_cohort_hash`](AuthClient::with_cohort_hash).
     cohort_hash: Option<Arc<str>>,
+    /// What an earlier sign-in at this server returned, presented with a password sign-in.
+    device_token: Option<SecretString>,
 }
 
 impl AuthClient {
@@ -781,7 +786,20 @@ impl AuthClient {
             clock,
             refresh_skew_secs,
             cohort_hash: None,
+            device_token: None,
         })
+    }
+
+    /// Present `token`, which [`Session::device_token`] returned from an earlier sign-in at this
+    /// server, with every password sign-in from this client.
+    ///
+    /// It keeps a device that has signed in before from waiting while strangers guess at its
+    /// address. It proves nothing else: the password is still checked, and the server ignores a
+    /// token it did not issue for the address being signed in to.
+    #[must_use]
+    pub fn with_device_token(mut self, token: SecretString) -> Self {
+        self.device_token = Some(token);
+        self
     }
 
     /// Attach the advisory device-cohort hash that rides every subsequent
@@ -821,6 +839,7 @@ impl AuthClient {
                 email,
                 password,
                 cohort_hash: self.cohort(),
+                device_token: self.device_token.as_ref().map(ExposeSecret::expose_secret),
             })
             .send_screened()
             .await?;
@@ -961,16 +980,17 @@ impl AuthClient {
                 })
             }
             rest::CompleteOidcLoginResponse::Status200(pair) => {
-                let tokens = TokenSet::from_wire(
+                let session = self.signed_in(
                     Endpoint::OidcCallback,
                     TokenResponseBody {
                         access_token: pair.access_token,
                         refresh_token: pair.refresh_token,
                         expires_by: pair.expires_by,
+                        device_token: None,
                     },
                 )?;
                 tracing::info!("the identity provider sign-in succeeded; session established");
-                Ok(LoginOutcome::Session(self.session_with_tokens(tokens)))
+                Ok(LoginOutcome::Session(session))
             }
             rest::CompleteOidcLoginResponse::Status204 => Err(AuthError::MalformedResponse {
                 endpoint: Endpoint::OidcCallback.name(),
@@ -1247,16 +1267,17 @@ impl AuthClient {
                 }
             }
             rest::PollOidcDeviceLoginResponse::Status200(pair) => {
-                let tokens = TokenSet::from_wire(
+                let session = self.signed_in(
                     Endpoint::OidcDevicePoll,
                     TokenResponseBody {
                         access_token: pair.access_token,
                         refresh_token: pair.refresh_token,
                         expires_by: pair.expires_by,
+                        device_token: None,
                     },
                 )?;
                 tracing::info!("the device sign-in succeeded; session established");
-                LoginOutcome::Session(self.session_with_tokens(tokens))
+                LoginOutcome::Session(session)
             }
         };
         Ok(OidcDevicePoll::Complete(outcome))
@@ -1288,9 +1309,9 @@ impl AuthClient {
                 expires_by: challenge.expires_by,
             });
         }
-        let tokens = read_tokens(endpoint, response).await?;
+        let session = self.signed_in(endpoint, read_tokens(endpoint, response).await?)?;
         tracing::info!("the sign-in succeeded; session established");
-        Ok(LoginOutcome::Session(self.session_with_tokens(tokens)))
+        Ok(LoginOutcome::Session(session))
     }
 
     /// Complete a sign-in with the code an authenticator app is showing.
@@ -1314,9 +1335,10 @@ impl AuthClient {
             })
             .send_screened()
             .await?;
-        let tokens = read_tokens(Endpoint::VerifyTotp, response).await?;
+        let body = read_tokens(Endpoint::VerifyTotp, response).await?;
+        let session = self.signed_in(Endpoint::VerifyTotp, body)?;
         tracing::info!("second factor accepted; session established");
-        Ok(self.session_with_tokens(tokens))
+        Ok(session)
     }
 
     /// Create a new account and return an authenticated [`Session`] (the server
@@ -1334,9 +1356,10 @@ impl AuthClient {
             .json(&RegisterRequestBody { email, password })
             .send_screened()
             .await?;
-        let tokens = read_tokens(Endpoint::Register, response).await?;
+        let body = read_tokens(Endpoint::Register, response).await?;
+        let session = self.signed_in(Endpoint::Register, body)?;
         tracing::info!("registration succeeded; session established");
-        Ok(self.session_with_tokens(tokens))
+        Ok(session)
     }
 
     /// Rebuild a [`Session`] from a persisted token set (e.g. loaded from the
@@ -1350,14 +1373,28 @@ impl AuthClient {
                     reason: e.to_string(),
                 }
             })?;
-        Ok(self.session_with_tokens(TokenSet {
-            access_token: persisted.access_token,
-            refresh_token: persisted.refresh_token,
-            access_expires_at,
-        }))
+        Ok(self.session_with_tokens(
+            TokenSet {
+                access_token: persisted.access_token,
+                refresh_token: persisted.refresh_token,
+                access_expires_at,
+            },
+            None,
+        ))
     }
 
-    fn session_with_tokens(&self, tokens: TokenSet) -> Session {
+    /// The session a sign-in opened, with the device token it came with.
+    fn signed_in(
+        &self,
+        endpoint: Endpoint,
+        mut body: TokenResponseBody,
+    ) -> Result<Session, AuthError> {
+        let device_token = body.device_token.take().map(SecretString::from);
+        let tokens = TokenSet::from_wire(endpoint, body)?;
+        Ok(self.session_with_tokens(tokens, device_token))
+    }
+
+    fn session_with_tokens(&self, tokens: TokenSet, device_token: Option<SecretString>) -> Session {
         Session {
             http: self.http.clone(),
             base: self.base.clone(),
@@ -1366,6 +1403,7 @@ impl AuthClient {
             inner: Arc::new(SessionInner {
                 tokens: RwLock::new(Some(tokens)),
                 refresh_gate: Mutex::new(()),
+                device_token,
             }),
         }
     }
@@ -1378,6 +1416,8 @@ impl AuthClient {
 struct SessionInner {
     tokens: RwLock<Option<TokenSet>>,
     refresh_gate: Mutex<()>,
+    /// What the sign-in that opened this session returned for the next one.
+    device_token: Option<SecretString>,
 }
 
 /// What prompted a refresh, and therefore how to decide (under the single-flight
@@ -1541,9 +1581,9 @@ impl Session {
                     | rest::ReauthenticateError::Status413(problem)
                     | rest::ReauthenticateError::Status415(problem)
                     | rest::ReauthenticateError::Status422(problem)
-                    | rest::ReauthenticateError::Status423(problem)
                     | rest::ReauthenticateError::Status425(problem)
                     | rest::ReauthenticateError::Status426(problem)
+                    | rest::ReauthenticateError::Status429(problem)
                     | rest::ReauthenticateError::Status503(problem) => Some(*problem),
                 })
             })?;
@@ -1560,6 +1600,15 @@ impl Session {
                 reason: error.to_string(),
             },
         )
+    }
+
+    /// The device token the sign-in that opened this session returned, to keep across sign-outs
+    /// and hand to [`AuthClient::with_device_token`] at the next one.
+    ///
+    /// `None` for a resumed session, and for a sign-in through the identity provider.
+    #[must_use]
+    pub fn device_token(&self) -> Option<&SecretString> {
+        self.inner.device_token.as_ref()
     }
 
     /// Revoke the session server-side and clear the local store. Idempotent: a
@@ -1667,7 +1716,10 @@ impl Session {
             })
             .send_screened()
             .await?;
-        read_tokens(Endpoint::Refresh, response).await
+        TokenSet::from_wire(
+            Endpoint::Refresh,
+            read_tokens(Endpoint::Refresh, response).await?,
+        )
     }
 }
 
@@ -1677,19 +1729,17 @@ impl Session {
 async fn read_tokens(
     endpoint: Endpoint,
     response: reqwest::Response,
-) -> Result<TokenSet, AuthError> {
+) -> Result<TokenResponseBody, AuthError> {
     if !response.status().is_success() {
         return Err(error_from_response(endpoint, response).await);
     }
-    let body: TokenResponseBody =
-        response
-            .json()
-            .await
-            .map_err(|e| AuthError::MalformedResponse {
-                endpoint: endpoint.name(),
-                reason: e.to_string(),
-            })?;
-    TokenSet::from_wire(endpoint, body)
+    response
+        .json()
+        .await
+        .map_err(|e| AuthError::MalformedResponse {
+            endpoint: endpoint.name(),
+            reason: e.to_string(),
+        })
 }
 
 /// Map a non-success response to a typed [`AuthError`], capturing the server's
@@ -1724,7 +1774,6 @@ fn error_for(
     }
     match status {
         401 => endpoint.unauthorized_error(code),
-        423 => AuthError::AccountLocked,
         429 => AuthError::RateLimited {
             retry_after_secs: retry_after.unwrap_or(0),
             code,

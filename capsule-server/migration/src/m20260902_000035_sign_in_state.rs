@@ -1,5 +1,6 @@
 //! The columns the sign-in rules need: which sign-in a session descends from, and which session
-//! an identity-provider ceremony re-authenticates.
+//! an identity-provider ceremony re-authenticates. The account lockout's columns go: no account is
+//! ever locked (ADR-0024).
 //!
 //! A session open when this runs becomes a lineage of its own, named by its session id: nothing
 //! recorded which sign-in it came from, and one row is the whole of what is known about it.
@@ -16,9 +17,15 @@ ALTER TABLE auth_sessions ALTER COLUMN lineage SET NOT NULL;
 CREATE INDEX idx_auth_sessions_lineage ON auth_sessions (lineage);
 
 ALTER TABLE oidc_authorizations ADD COLUMN reauthenticates TEXT;
+
+ALTER TABLE accounts DROP COLUMN failures, DROP COLUMN last_failure_at;
 ";
 
 const DOWN: &str = r"
+ALTER TABLE accounts
+    ADD COLUMN failures BIGINT NOT NULL DEFAULT 0,
+    ADD COLUMN last_failure_at BIGINT;
+
 ALTER TABLE oidc_authorizations DROP COLUMN reauthenticates;
 
 DROP INDEX idx_auth_sessions_lineage;

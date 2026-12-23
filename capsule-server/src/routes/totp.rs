@@ -785,5 +785,10 @@ pub async fn totp_verify_login(
     })?;
 
     tracing::info!(%user, "completed a sign-in with a second factor");
-    Ok(Json(TokenResponse::from(issued)))
+    let answer = TokenResponse::from(issued);
+    // Only a sign-in a password began has an address to bind a token to.
+    Ok(Json(match &verified.address {
+        Some(address) => answer.for_device(&auth, address),
+        None => answer,
+    }))
 }

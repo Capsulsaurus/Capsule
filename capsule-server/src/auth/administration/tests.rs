@@ -1,8 +1,6 @@
-use jiff::SignedDuration;
-
 use super::*;
 use crate::activity::{ActivityStore, InMemoryActivity};
-use crate::auth::accounts_memory::{InMemoryAccounts, MAX_FAILED_ATTEMPTS};
+use crate::auth::accounts_memory::InMemoryAccounts;
 use crate::auth::credential::Credentials;
 use crate::auth::registry::AccountRegistry;
 use crate::auth::totp::InMemoryTotp;
@@ -18,9 +16,6 @@ fn harness() -> Harness {
     let clock = Arc::new(ManualClock::default());
     let accounts = Arc::new(InMemoryAccounts::new(
         Credentials::with_reduced_cost().expect("the platform hashes"),
-        clock.clone(),
-        MAX_FAILED_ATTEMPTS,
-        SignedDuration::from_mins(15),
     ));
     let activity = Arc::new(InMemoryActivity::new());
     Harness {

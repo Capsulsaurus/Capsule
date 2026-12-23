@@ -20,10 +20,7 @@ A server whose operator has an identity provider should turn passwords off and u
 
 The server is not trusted with content, so a password it verifies must not open anything encrypted. An attacker with a phished password, a stolen session or a copy of the database must not gain the account's write identity. A stranger who knows an address must not be able to lock its owner out.
 
-Two limits apply today, and each has an issue:
-
-- The server pins a password account's identity at its first directory publish, not at registration. Whoever holds the password before that publish can pin their own key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
-- Ten consecutive failures lock an account, so a stranger can keep an owner out ([#1374](https://github.com/Capsulsaurus/Capsule/issues/1374)).
+One limit applies today: the server pins a password account's identity at its first directory publish, not at registration. Whoever holds the password before that publish can pin their own key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 
 ## Design
 
@@ -144,17 +141,17 @@ Locking an account after failures gives every stranger who knows an address a wa
 
 :::rules[Guessing]{complete}
 
-L1 (planned #1374). An account is never locked.
+L1. An account is never locked.
 
-L2 (planned #1374). Login, re-authentication and registration are charged to the resolved client address (an IPv4 address or an IPv6 `/64`) on every attempt whose body parses, before Argon2 runs.
+L2. Login, re-authentication, password change and registration are charged to the resolved client address (an IPv4 address or an IPv6 `/64`) on every attempt whose body parses, before Argon2 runs.
 
-L3 (planned #1374). Failed sign-ins against one presented address are free up to a small allowance. After it, each failure sets a not-before instant that doubles up to a cap, and the run decays after a quiet period. An attempt before the instant is answered `429` with `Retry-After`, without verifying the password and without a charge. A success or a password change clears the run.
+L3. Failed sign-ins against one presented address are free up to a small allowance. After it, each failure sets a not-before instant that doubles up to a cap, and the run decays after a quiet period. An attempt before the instant is answered `429` with `Retry-After`, without verifying the password and without a charge. A success or a password change clears the run.
 
-L4 (planned #1374). The delay is keyed on a keyed hash of the presented string, never on the account. The counter store holds no addresses, and an unknown address is slowed exactly like a known one. The answer depends on the presented string alone.
+L4. The delay is keyed on a keyed hash of the presented string, never on the account. The counter store holds no addresses, and an unknown address is slowed exactly like a known one. The answer depends on the presented string alone.
 
-L5 (planned #1374). A successful sign-in also returns a device token: server-signed, bound to the keyed hash of the address and valid for 365 days. A later sign-in presenting it for the same address spends that token's own small budget instead of the address delay, which also bounds a thief who holds the token.
+L5. A successful sign-in also returns a device token: server-signed, bound to the keyed hash of the address and valid for 365 days. A later sign-in presenting it for the same address spends that token's own small budget instead of the address delay, which also bounds a thief who holds the token. The token opens nothing, and one that does not verify is ignored. A client keeps it across sign-outs. A refresh and a provider sign-in return none.
 
-L6 (planned #1374). Re-authentication and password change are charged per session. A stranger's failures cannot block an owner's re-prove, and a stolen session's guesses are bounded by that session.
+L6. Re-authentication and password change are charged per session. A stranger's failures cannot block an owner's re-prove, and a stolen session's guesses are bounded by that session.
 
 L7. At most 4 password checks run at once and 16 more wait. The next is refused at once with `503` and `Retry-After`, the same for a known and an unknown address. A check costs 19 MiB, so a flood can take 76 MiB and never the server's memory or the threads the file store needs.
 
@@ -219,9 +216,10 @@ A directory or session store that cannot answer is a server error, never a refus
 - Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::a_challenge_opens_one_session_and_a_later_code_reopens_nothing`, `totp.rs::confirming_and_removing_a_factor_are_charged_like_a_sign_in`, `totp.rs::fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::an_operator_removes_a_lost_second_factor_and_ends_the_sessions`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
 - Profile: `profile.rs::an_email_cannot_be_changed_through_the_profile` and `profile.rs::a_password_change_ends_every_other_session_and_keeps_this_one`.
 - Bounded password checks: `capsule-server/src/auth/credential/tests.rs::a_full_pool_refuses_a_check_and_a_miss_alike` and `capsule-server/src/auth/credential/tests.rs::no_more_than_the_pool_runs_at_once`.
+- Limits on guessing: `auth.rs::failures_make_the_next_sign_in_wait_and_never_lock_the_account`, `auth.rs::an_unknown_address_is_slowed_exactly_like_a_known_one`, `auth.rs::a_device_that_has_signed_in_before_gets_in_while_strangers_are_slowed`, `auth.rs::sign_ins_are_limited_per_source_whatever_address_they_try`, `auth.rs::a_strangers_failures_do_not_stop_an_owner_proving_a_password_again`, `profile.rs::a_session_guesses_the_current_password_a_bounded_number_of_times` and `profile.rs::a_password_change_ends_the_wait_at_the_address`.
 - Refusals: `auth.rs::a_wrong_password_and_an_unknown_account_are_the_same_answer`.
 
-The planned rules have no tests. `auth.rs::a_locked_account_is_refused_with_423_and_says_so` pins today's lockout, which :rule[L1] replaces.
+Nothing tests the planned rules.
 
 ## Gaps
 

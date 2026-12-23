@@ -794,7 +794,6 @@ pub(crate) struct InMemoryAccounts {
 struct Account {
     user_id: UserId,
     password: String,
-    locked: bool,
     display_name: Option<String>,
     created_at: Timestamp,
 }
@@ -812,7 +811,6 @@ impl InMemoryAccounts {
             Account {
                 user_id: user_id.clone(),
                 password: password.to_owned(),
-                locked: false,
                 display_name: None,
                 created_at: Timestamp::UNIX_EPOCH,
             },
@@ -843,20 +841,6 @@ impl InMemoryAccounts {
     /// change reached the store rather than only the response.
     pub(crate) fn password_of(&self, email: &str) -> Option<String> {
         self.accounts().get(email).map(|held| held.password.clone())
-    }
-
-    /// Put an existing account into the locked-out state.
-    pub(crate) fn lock(&self, email: &str) {
-        if let Some(account) = self.accounts().get_mut(email) {
-            account.locked = true;
-        }
-    }
-
-    /// Take it back out, so a case can produce a `423` without poisoning the rest of a walk.
-    pub(crate) fn unlock(&self, email: &str) {
-        if let Some(account) = self.accounts().get_mut(email) {
-            account.locked = false;
-        }
     }
 
     /// Make every subsequent lookup fail, or stop.
@@ -1015,9 +999,6 @@ impl AccountDirectory for InMemoryAccounts {
             let Some(account) = accounts.get(email) else {
                 return Ok(Authentication::Refused(None));
             };
-            if account.locked {
-                return Ok(Authentication::Locked(account.user_id.clone()));
-            }
             if account.password == password {
                 Ok(Authentication::Granted(account.user_id.clone()))
             } else {
@@ -1046,9 +1027,6 @@ impl AccountDirectory for InMemoryAccounts {
             else {
                 return Ok(Authentication::Refused(None));
             };
-            if account.locked {
-                return Ok(Authentication::Locked(account.user_id));
-            }
             if account.password != password {
                 return Ok(Authentication::Refused(Some(account.user_id)));
             }
@@ -1059,6 +1037,15 @@ impl AccountDirectory for InMemoryAccounts {
                 accounts.retain(|_, held| held.user_id != account.user_id);
             }
             Ok(Authentication::Granted(account.user_id))
+        })
+    }
+
+    fn account_at<'a>(&'a self, email: &'a str) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .get(email)
+                .map(|account| account.user_id.clone()))
         })
     }
 }
@@ -1088,7 +1075,6 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
                 Account {
                     user_id: user.clone(),
                     password: password.to_owned(),
-                    locked: false,
                     display_name: None,
                     created_at: at,
                 },
@@ -1161,10 +1147,6 @@ impl PasswordChange for InMemoryAccounts {
                 return Ok(PasswordChanged::NoSuchAccount);
             };
             password.clone_into(&mut held.password);
-            // The port requires it: a change is a successful credential presentation, and
-            // leaving the lockout behind would bar somebody from an account they just proved
-            // they own.
-            held.locked = false;
             Ok(PasswordChanged::Yes)
         })
     }
@@ -4843,6 +4825,7 @@ impl Fixture {
                 challenges: challenges.clone(),
                 cohorts: cohorts.clone(),
                 tokens: tokens.clone(),
+                account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
             })
             .with_password_setting(passwords.clone()),
@@ -5041,6 +5024,7 @@ impl Fixture {
                 challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
                 cohorts: Arc::new(InMemoryCohorts::new()),
                 tokens: tokens.clone(),
+                account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
             }),
             upload: UploadContext::new(
@@ -5187,6 +5171,19 @@ impl Fixture {
                 .hit(key, budget, self.clock.now())
                 .await
                 .expect("the in-memory counters answer");
+        }
+    }
+
+    /// Fail at `email` until the next sign-in there has to wait.
+    pub(crate) async fn slow_address(&self, email: &str) {
+        for _ in 0..=capsule_server::counter::budgets::SIGN_IN_ADDRESS.free {
+            self.client
+                .post("/v1/auth/login")
+                .header("accept", "application/json")
+                .json(&serde_json::json!({ "email": email, "password": "not the password" }))
+                .send()
+                .await
+                .assert_status(kynos::http::StatusCode::UNAUTHORIZED);
         }
     }
 

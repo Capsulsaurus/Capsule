@@ -14,10 +14,10 @@
 //! The two per-chunk throughput budgets are routed past this adapter by
 //! [`super::split::SplitCounters`] (ADR-0015), so commits here stay synchronous.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
 
-use super::{Budget, COUNTER_STORE, CounterKey, CounterStore, Verdict};
+use super::{Backoff, Budget, COUNTER_STORE, CounterKey, CounterStore, Verdict};
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::{StoreError, StoreFuture, deadline};
@@ -57,6 +57,59 @@ impl PostgresCounters {
     fn ceiling_for(&self, key: &CounterKey) -> usize {
         self.ceiling_override.unwrap_or_else(|| key.ceiling())
     }
+
+    /// Refuse a `key` with no live row when its partition is full.
+    ///
+    /// Takes the partition's lock for the rest of the transaction, so racing first hits cannot
+    /// pass the ceiling together.
+    async fn room_for(
+        &self,
+        transaction: &impl ConnectionTrait,
+        key: &CounterKey,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        transaction
+            .execute_raw(statement(
+                "SELECT pg_advisory_xact_lock(hashtext('rate_counter_partition'), \
+                                              hashtext($1))",
+                [Value::from(key.as_str().to_owned())],
+            ))
+            .await
+            .map_err(PORT.failing("locking a counter partition"))?;
+        let ceiling = self.ceiling_for(key);
+        let occupancy = transaction
+            .query_one_raw(statement(
+                "SELECT count(*) AS live FROM rate_counters \
+                 WHERE kind = $1 AND scope <> $2 AND expires_at > $3",
+                [
+                    Value::from(key.as_str().to_owned()),
+                    Value::from(key.scope().to_owned()),
+                    Value::from(to_micros(at)),
+                ],
+            ))
+            .await
+            .map_err(PORT.failing("counting a partition's windows"))?
+            .map(|row| row.try_get::<i64>("", "live"))
+            .transpose()
+            .map_err(PORT.failing("reading a partition's occupancy"))?
+            .unwrap_or(0);
+        if usize::try_from(occupancy).unwrap_or(usize::MAX) >= ceiling {
+            tracing::warn!(
+                counter = key.as_str(),
+                windows = occupancy,
+                ceiling,
+                "a counter partition is full; a hit was refused rather than counted"
+            );
+            return Err(StoreError::Rejected {
+                store: COUNTER_STORE,
+                detail: format!(
+                    "{ceiling} open windows is the ceiling for `{}`",
+                    key.as_str()
+                ),
+            });
+        }
+        Ok(())
+    }
 }
 
 fn statement(sql: &str, values: impl IntoIterator<Item = Value>) -> Statement {
@@ -70,13 +123,19 @@ fn key_values(key: &CounterKey) -> [Value; 2] {
     ]
 }
 
-/// The open window `key` holds at `at` under `budget`: its hit count and when it ends.
+/// A key's live row.
+struct Live {
+    hits: i64,
+    opened_at: Timestamp,
+}
+
+/// The row `key` holds, if it was opened less than `window` before `at`.
 async fn open_window(
     connection: &impl ConnectionTrait,
     key: &CounterKey,
-    budget: Budget,
+    window: SignedDuration,
     at: Timestamp,
-) -> Result<Option<(i64, Timestamp)>, StoreError> {
+) -> Result<Option<Live>, StoreError> {
     let row = connection
         .query_one_raw(statement(
             "SELECT opened_at, hits FROM rate_counters WHERE kind = $1 AND scope = $2",
@@ -93,13 +152,49 @@ async fn open_window(
     let hits: i64 = row
         .try_get("", "hits")
         .map_err(PORT.failing("reading a window's hits"))?;
-    let opened = from_micros(opened)
+    let opened_at = from_micros(opened)
         .ok_or_else(|| PORT.undecodable(format!("{opened}µs is not a representable instant")))?;
-    let ends = deadline(opened, budget.window);
-    if ends <= at {
-        return Ok(None);
-    }
-    Ok(Some((hits, ends)))
+    Ok((at < deadline(opened_at, window)).then_some(Live { hits, opened_at }))
+}
+
+/// Take `key`'s lock for the rest of the transaction.
+async fn lock_key(transaction: &impl ConnectionTrait, key: &CounterKey) -> Result<(), StoreError> {
+    transaction
+        .execute_raw(statement(
+            "SELECT pg_advisory_xact_lock(hashtext('rate_counter'), \
+                                          hashtext($1 || ':' || $2))",
+            key_values(key),
+        ))
+        .await
+        .map_err(PORT.failing("locking a counter key"))?;
+    Ok(())
+}
+
+/// Write `key`'s row as `hits` counted from `at`, collectable at `expires_at`.
+async fn put_window(
+    transaction: &impl ConnectionTrait,
+    key: &CounterKey,
+    hits: i64,
+    at: Timestamp,
+    expires_at: Timestamp,
+) -> Result<(), StoreError> {
+    transaction
+        .execute_raw(statement(
+            "INSERT INTO rate_counters (kind, scope, opened_at, hits, expires_at) \
+             VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (kind, scope) DO UPDATE SET opened_at = EXCLUDED.opened_at, \
+               hits = EXCLUDED.hits, expires_at = EXCLUDED.expires_at",
+            [
+                Value::from(key.as_str().to_owned()),
+                Value::from(key.scope().to_owned()),
+                Value::from(to_micros(at)),
+                Value::from(hits),
+                Value::from(to_micros(expires_at)),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("opening a counter window"))?;
+    Ok(())
 }
 
 fn admitted(limit: u32, hits: i64) -> Verdict {
@@ -125,16 +220,10 @@ impl CounterStore for PostgresCounters {
                 .begin()
                 .await
                 .map_err(PORT.failing("beginning a counter hit"))?;
-            transaction
-                .execute_raw(statement(
-                    "SELECT pg_advisory_xact_lock(hashtext('rate_counter'), \
-                                                  hashtext($1 || ':' || $2))",
-                    key_values(key),
-                ))
-                .await
-                .map_err(PORT.failing("locking a counter key"))?;
+            lock_key(&transaction, key).await?;
 
-            if let Some((hits, ends)) = open_window(&transaction, key, budget, at).await? {
+            if let Some(live) = open_window(&transaction, key, budget.window, at).await? {
+                let (hits, ends) = (live.hits, deadline(live.opened_at, budget.window));
                 if hits + i64::from(units) > i64::from(budget.limit) {
                     tracing::info!(counter = key.as_str(), units, retry_after = %ends, "a rate limit engaged");
                     return Ok(Verdict::Limited { retry_after: ends });
@@ -167,68 +256,68 @@ impl CounterStore for PostgresCounters {
             }
 
             // A new window: the partition's ceiling decides whether it may open.
-            transaction
-                .execute_raw(statement(
-                    "SELECT pg_advisory_xact_lock(hashtext('rate_counter_partition'), \
-                                                  hashtext($1))",
-                    [Value::from(key.as_str().to_owned())],
-                ))
-                .await
-                .map_err(PORT.failing("locking a counter partition"))?;
-            let ceiling = self.ceiling_for(key);
-            let occupancy = transaction
-                .query_one_raw(statement(
-                    "SELECT count(*) AS live FROM rate_counters \
-                     WHERE kind = $1 AND scope <> $2 AND expires_at > $3",
-                    [
-                        Value::from(key.as_str().to_owned()),
-                        Value::from(key.scope().to_owned()),
-                        Value::from(to_micros(at)),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("counting a partition's windows"))?
-                .map(|row| row.try_get::<i64>("", "live"))
-                .transpose()
-                .map_err(PORT.failing("reading a partition's occupancy"))?
-                .unwrap_or(0);
-            if usize::try_from(occupancy).unwrap_or(usize::MAX) >= ceiling {
-                tracing::warn!(
-                    counter = key.as_str(),
-                    windows = occupancy,
-                    ceiling,
-                    "a counter partition is full; a hit was refused rather than counted"
-                );
-                return Err(StoreError::Rejected {
-                    store: COUNTER_STORE,
-                    detail: format!(
-                        "{ceiling} open windows is the ceiling for `{}`",
-                        key.as_str()
-                    ),
-                });
-            }
-            transaction
-                .execute_raw(statement(
-                    "INSERT INTO rate_counters (kind, scope, opened_at, hits, expires_at) \
-                     VALUES ($1, $2, $3, $4, $5) \
-                     ON CONFLICT (kind, scope) DO UPDATE SET opened_at = EXCLUDED.opened_at, \
-                       hits = EXCLUDED.hits, expires_at = EXCLUDED.expires_at",
-                    [
-                        Value::from(key.as_str().to_owned()),
-                        Value::from(key.scope().to_owned()),
-                        Value::from(to_micros(at)),
-                        Value::from(i64::from(units)),
-                        Value::from(to_micros(deadline(at, budget.window))),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("opening a counter window"))?;
+            self.room_for(&transaction, key, at).await?;
+            put_window(
+                &transaction,
+                key,
+                i64::from(units),
+                at,
+                deadline(at, budget.window),
+            )
+            .await?;
             transaction
                 .commit()
                 .await
                 .map_err(PORT.failing("committing a counter hit"))?;
             tracing::trace!(counter = key.as_str(), units, "opened a counter window");
             Ok(admitted(budget.limit, i64::from(units)))
+        })
+    }
+
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        Box::pin(async move {
+            let transaction = self
+                .connection
+                .begin()
+                .await
+                .map_err(PORT.failing("beginning a counted attempt"))?;
+            lock_key(&transaction, key).await?;
+            // The row opens again at every failure, so its start is when the last one was.
+            let failures =
+                if let Some(run) = open_window(&transaction, key, backoff.quiet, at).await? {
+                    let failures = u32::try_from(run.hits).unwrap_or(u32::MAX);
+                    if let Some(retry_after) = backoff.not_before(failures, run.opened_at, at) {
+                        tracing::info!(counter = key.as_str(), %retry_after, "a delay engaged");
+                        return Ok(Verdict::Limited { retry_after });
+                    }
+                    failures.saturating_add(1)
+                } else {
+                    self.room_for(&transaction, key, at).await?;
+                    1
+                };
+            put_window(
+                &transaction,
+                key,
+                i64::from(failures),
+                at,
+                deadline(at, backoff.quiet),
+            )
+            .await?;
+            transaction
+                .commit()
+                .await
+                .map_err(PORT.failing("committing a counted attempt"))?;
+            tracing::trace!(
+                counter = key.as_str(),
+                failures,
+                "counted an attempt in a run"
+            );
+            Ok(admitted(backoff.free, i64::from(failures)))
         })
     }
 
@@ -239,12 +328,12 @@ impl CounterStore for PostgresCounters {
         at: Timestamp,
     ) -> StoreFuture<'a, Verdict> {
         Box::pin(async move {
-            match open_window(&self.connection, key, budget, at).await? {
+            match open_window(&self.connection, key, budget.window, at).await? {
                 None => Ok(admitted(budget.limit, 0)),
-                Some((hits, ends)) if hits >= i64::from(budget.limit) => {
-                    Ok(Verdict::Limited { retry_after: ends })
-                }
-                Some((hits, _)) => Ok(admitted(budget.limit, hits)),
+                Some(live) if live.hits >= i64::from(budget.limit) => Ok(Verdict::Limited {
+                    retry_after: deadline(live.opened_at, budget.window),
+                }),
+                Some(live) => Ok(admitted(budget.limit, live.hits)),
             }
         })
     }

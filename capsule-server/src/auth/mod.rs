@@ -17,6 +17,7 @@
 //! | Token minting and reading | [`SessionTokens`] | a pure function of a key and a clock, so a concrete type rather than a port |
 //! | What protects account secrets at rest | [`account_key`] | one server key, a derived key per use |
 //! | Whether a credential was proved recently | [`freshness`] | one window for every operation gated on it |
+//! | What bounds guessing a password | [`sign_in`] | counters keyed on what was presented, never on whether it exists |
 //! | What an operator may do to an account | [`administration`] | reached from the command line only, never from a route |
 //! | Presenting a credential | [`AccessToken`] | a Kynos `SecurityScheme`, which is the only way to guard an operation *and* describe it |
 //!
@@ -70,6 +71,7 @@ pub mod oidc;
 pub mod profile;
 pub mod registry;
 pub mod scheme;
+pub mod sign_in;
 pub mod tokens;
 pub mod totp;
 
@@ -118,6 +120,8 @@ pub struct AuthCollaborators {
     pub cohorts: Arc<dyn crate::store::CohortStore>,
     /// The token signer.
     pub tokens: Arc<SessionTokens>,
+    /// What presented addresses are hashed under and sign-in device tokens are signed with.
+    pub account_key: Arc<AccountKey>,
     /// The clock every record and every deadline is stamped from.
     pub clock: Arc<dyn Clock>,
 }
@@ -137,6 +141,7 @@ pub struct AuthContext {
     challenges: Arc<dyn crate::store::ChallengeStore>,
     cohorts: Arc<dyn crate::store::CohortStore>,
     tokens: Arc<SessionTokens>,
+    account_key: Arc<AccountKey>,
     clock: Arc<dyn Clock>,
     password_setting: Arc<dyn PasswordSetting>,
 }
@@ -164,7 +169,7 @@ impl PasswordSetting for bool {
 }
 
 impl AuthContext {
-    /// Assembles the module from its nine collaborators.
+    /// Assembles the module from its collaborators.
     ///
     /// `clock` is passed separately rather than read back out of `tokens` because the session
     /// records and the token deadlines must be stamped from the *same* instant source; handing
@@ -180,6 +185,7 @@ impl AuthContext {
             challenges,
             cohorts,
             tokens,
+            account_key,
             clock,
         } = collaborators;
         Self {
@@ -191,6 +197,7 @@ impl AuthContext {
             challenges,
             cohorts,
             tokens,
+            account_key,
             clock,
             password_setting: Arc::new(false),
         }
@@ -250,6 +257,11 @@ impl AuthContext {
     /// The token signer.
     pub fn tokens(&self) -> &SessionTokens {
         self.tokens.as_ref()
+    }
+
+    /// What presented addresses are hashed under and sign-in device tokens are signed with.
+    pub fn account_key(&self) -> &AccountKey {
+        self.account_key.as_ref()
     }
 
     /// The clock every record and every deadline is stamped from.

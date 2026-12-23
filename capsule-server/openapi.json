@@ -592,7 +592,7 @@
           "auth"
         ],
         "summary": "Exchange an email and password for a session — or for a second-factor challenge.",
-        "description": "The two advisory identifiers a client may send — `cohort_hash` and `device_id` — are recorded\non the session for the devices listing and gate nothing; an unusable one is dropped rather\nthan refused.\n\n# Two statuses, because there are two outcomes\n\nAn account with a confirmed second factor gets **`202`** and a short-lived\nchallenge: the credentials were accepted and the request is not complete. No session is\nopened, no cohort is recorded and no refresh token is minted, because none of those may exist\nfor an authentication that has not finished — and the client's advisory identifiers ride the\n*completing* request instead, since that is what creates the session they describe.\n\nThe retired surface got this wrong in the most consequential way available: it had all four\nTOTP operations and its login never issued a challenge, so a confirmed second factor gated\nnothing at all.",
+        "description": "The two advisory identifiers a client may send — `cohort_hash` and `device_id` — are recorded\non the session for the devices listing and gate nothing; an unusable one is dropped rather\nthan refused.\n\n# No account is ever locked\n\nEach attempt is charged to its source address, then to the address it presents or, for a\ndevice that has signed in there before, to that device's token ([`crate::auth::sign_in`]). A\nrefused attempt is `429` with `Retry-After` before the password is checked, and says nothing\nabout whether the address exists.\n\n# Two statuses, because there are two outcomes\n\nAn account with a confirmed second factor gets **`202`** and a short-lived\nchallenge: the credentials were accepted and the request is not complete. No session is\nopened, no cohort is recorded and no refresh token is minted, because none of those may exist\nfor an authentication that has not finished — and the client's advisory identifiers ride the\n*completing* request instead, since that is what creates the session they describe.\n\nThe retired surface got this wrong in the most consequential way available: it had all four\nTOTP operations and its login never issued a challenge, so a confirmed second factor gated\nnothing at all.",
         "operationId": "login_user",
         "parameters": [
           {
@@ -1026,8 +1026,8 @@
               }
             }
           },
-          "423": {
-            "description": "Account locked",
+          "429": {
+            "description": "Too many requests",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -2095,7 +2095,7 @@
           "auth"
         ],
         "summary": "Prove a credential again on the current session, without opening a new one.",
-        "description": "The password's way past the freshness gate sensitive operations enforce (a session opened\nthrough a provider has [`crate::routes::oidc::begin_oidc_reauthentication`]), and it exists\nbecause without it the gate is unusable: `authenticated_at` is deliberately *not* reset by a\nrefresh, so a user signed in an hour ago would otherwise have to sign out entirely to add a\ndevice — and the session they abandoned would linger in their own devices listing.\n\nIt does not mint tokens and does not rotate the session. The caller keeps the credential\nthey already hold; what changes is one timestamp on the record behind it.\n\n# Errors\n\nThe same refusals as a sign-in, for the same reasons: a wrong password is\n`401 error.auth.invalid_credentials`, a locked account is `403`, and the account directory\nfailing is `503`. A caller that guessed a password here learns exactly what it would learn\nat `/v1/auth/login`, and no more. A deployment that refuses passwords answers\n`403 error.auth.password_disabled` before the password is checked, as login does.",
+        "description": "The password's way past the freshness gate sensitive operations enforce (a session opened\nthrough a provider has [`crate::routes::oidc::begin_oidc_reauthentication`]), and it exists\nbecause without it the gate is unusable: `authenticated_at` is deliberately *not* reset by a\nrefresh, so a user signed in an hour ago would otherwise have to sign out entirely to add a\ndevice — and the session they abandoned would linger in their own devices listing.\n\nIt does not mint tokens and does not rotate the session. The caller keeps the credential\nthey already hold; what changes is one timestamp on the record behind it.\n\n# Errors\n\nThe same refusals as a sign-in, for the same reasons: a wrong password is\n`401 error.auth.invalid_credentials`, too many attempts are `429`, and the account directory\nfailing is `503`. A caller that guessed a password here learns exactly what it would learn\nat `/v1/auth/login`, and no more. A deployment that refuses passwords answers\n`403 error.auth.password_disabled` before the password is checked, as login does.",
         "operationId": "reauthenticate",
         "parameters": [
           {
@@ -2536,8 +2536,8 @@
               }
             }
           },
-          "423": {
-            "description": "Account locked",
+          "429": {
+            "description": "Too many requests",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -7155,8 +7155,8 @@
               }
             }
           },
-          "423": {
-            "description": "Account locked",
+          "429": {
+            "description": "Too many requests",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -38419,6 +38419,13 @@
             "minimum": 0.0,
             "format": "uint64",
             "description": "The **absolute** Unix-seconds instant `access_token` stops being honoured.\n\nAbsolute rather than a duration, which is what the field has always carried despite its\nname; the SDK depends on it."
+          },
+          "device_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A token for this device to present at its next sign-in to this address.\n\nPresent after a registration and a password sign-in, absent after a refresh and a provider\nsign-in. It opens nothing ([`LoginRequest::device_token`]) and lasts a year; keep it when\nsigning out."
           }
         },
         "type": "object",
@@ -38455,6 +38462,13 @@
               "null"
             ],
             "description": "The directory device the client claims to be, as a UUID.\n\nClient-asserted and unverified. Dropped, not refused, when it is not a usable UUID, for\nthe same reason as `cohort_hash`."
+          },
+          "device_token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `device_token` an earlier sign-in to this address returned, if the client kept one.\n\nIt opens nothing. It exempts this device from the wait other people's failures at the\naddress have earned. One that does not verify is ignored, not refused."
           }
         },
         "type": "object",

@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Budget, CounterKey, CounterStore, Verdict};
+use super::{Backoff, Budget, CounterKey, CounterStore, Verdict};
 use crate::store::{StoreError, UserId, deadline};
 
 /// Unwrap a store result, failing with the operation that was expected to work.
@@ -40,7 +40,7 @@ fn ok<T>(result: Result<T, StoreError>, operation: &str) -> T {
 
 /// A key scoped to one case.
 fn key(case: &str) -> CounterKey {
-    CounterKey::LoginAttempts(UserId::new(format!("counter-conformance-{case}")))
+    CounterKey::DeepVerify(UserId::new(format!("counter-conformance-{case}")))
 }
 
 /// Three hits per ten minutes.
@@ -313,6 +313,89 @@ pub async fn concurrent_charges_admit_exactly_what_fits(counters: Arc<dyn Counte
     );
 }
 
+/// Two free failures, then one, two and four minutes, and at most four.
+const BACKOFF: Backoff = Backoff {
+    free: 2,
+    first: SignedDuration::from_mins(1),
+    cap: SignedDuration::from_mins(4),
+    quiet: SignedDuration::from_mins(60),
+};
+
+/// The free failures cost nothing, then the wait doubles to its cap, and an attempt made before
+/// its time is neither admitted nor counted.
+pub async fn a_run_of_failures_makes_each_next_attempt_wait_longer(counters: &dyn CounterStore) {
+    let key = fresh(counters, "run").await;
+    for remaining in [1, 0, 0] {
+        assert_eq!(
+            ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off"),
+            Verdict::Admitted { remaining }
+        );
+    }
+    let mut now = 0;
+    for wait in [1, 2, 4, 4] {
+        for early in now..now + wait {
+            assert_eq!(
+                ok(
+                    counters.back_off(&key, BACKOFF, at(early)).await,
+                    "back off"
+                ),
+                Verdict::Limited {
+                    retry_after: at(now + wait)
+                },
+                "hammering at minute {early} does not move the instant"
+            );
+        }
+        now += wait;
+        assert!(
+            ok(counters.back_off(&key, BACKOFF, at(now)).await, "back off").admits(),
+            "the attempt at minute {now} is on time"
+        );
+    }
+}
+
+/// A run nothing adds to is forgotten, and a success ends one at once.
+pub async fn a_run_is_forgotten_after_a_quiet_period_and_ended_by_a_reset(
+    counters: &dyn CounterStore,
+) {
+    let key = fresh(counters, "quiet").await;
+    for _ in 0..3 {
+        ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off");
+    }
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off"),
+        Verdict::Admitted { remaining: 1 },
+        "an hour of quiet starts a new run"
+    );
+    for _ in 0..2 {
+        ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off");
+    }
+    assert!(!ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off").admits());
+    ok(counters.reset(&key).await, "reset");
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off"),
+        Verdict::Admitted { remaining: 1 }
+    );
+}
+
+/// Racing attempts admit exactly the free failures and the one that starts the wait.
+pub async fn racing_attempts_cannot_get_past_the_wait(counters: Arc<dyn CounterStore>) {
+    let key = fresh(&*counters, "racing-run").await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..24 {
+        let counters = Arc::clone(&counters);
+        let key = key.clone();
+        tasks.spawn(async move { ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off") });
+    }
+    let verdicts = tasks.join_all().await;
+    assert_eq!(
+        verdicts
+            .into_iter()
+            .filter(|verdict| verdict.admits())
+            .count(),
+        3
+    );
+}
+
 /// The partition ceiling every case above leaves alone, with its own key space.
 pub const CEILING: usize = 3;
 
@@ -402,6 +485,9 @@ pub async fn run_all(counters: Arc<dyn CounterStore>) {
     a_weighted_charge_is_all_or_nothing(&*counters).await;
     a_fresh_window_admits_a_charge_larger_than_its_limit(&*counters).await;
     a_zero_charge_writes_nothing(&*counters).await;
+    a_run_of_failures_makes_each_next_attempt_wait_longer(&*counters).await;
+    a_run_is_forgotten_after_a_quiet_period_and_ended_by_a_reset(&*counters).await;
+    racing_attempts_cannot_get_past_the_wait(counters.clone()).await;
     concurrent_charges_admit_exactly_what_fits(counters.clone()).await;
     concurrent_hits_admit_exactly_the_budget(counters).await;
 }

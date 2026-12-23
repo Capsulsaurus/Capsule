@@ -202,6 +202,7 @@ impl Ceremony for SdkReauthentication<'_> {
 /// The real [`Ceremony`]: `capsule-sdk`'s two OIDC legs, persisting into the CLI's store.
 pub struct SdkCeremony<'a> {
     client: AuthClient,
+    remote: &'a RemoteConfig,
     store: &'a SessionStore,
 }
 
@@ -211,9 +212,10 @@ impl<'a> SdkCeremony<'a> {
     /// # Errors
     ///
     /// [`RemoteError::Auth`] when the auth endpoint is not a usable URL.
-    pub fn new(remote: &RemoteConfig, store: &'a SessionStore) -> Result<Self, RemoteError> {
+    pub fn new(remote: &'a RemoteConfig, store: &'a SessionStore) -> Result<Self, RemoteError> {
         Ok(Self {
             client: AuthClient::new(&remote.auth_endpoint)?,
+            remote,
             store,
         })
     }
@@ -236,7 +238,7 @@ impl Ceremony for SdkCeremony<'_> {
             .client
             .complete_oidc_login(pending, state, code)
             .await?;
-        remote::settle_login(self.store, outcome).await
+        remote::settle_login(self.remote, self.store, outcome).await
     }
 }
 
@@ -288,7 +290,7 @@ impl DeviceCeremony for SdkCeremony<'_> {
             OidcDevicePoll::Pending => Ok(DeviceStep::Pending),
             OidcDevicePoll::SlowDown => Ok(DeviceStep::SlowDown),
             OidcDevicePoll::Complete(outcome) => Ok(DeviceStep::Settled(
-                remote::settle_login(self.store, outcome).await?,
+                remote::settle_login(self.remote, self.store, outcome).await?,
             )),
         }
     }

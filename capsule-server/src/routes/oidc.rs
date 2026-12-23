@@ -888,6 +888,7 @@ async fn settle_federated(
                 &user,
                 &challenge,
                 authenticated_at,
+                None,
                 crate::auth::CHALLENGE_TTL,
             )
             .map_err(|error| {

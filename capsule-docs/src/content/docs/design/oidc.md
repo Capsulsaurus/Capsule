@@ -55,7 +55,7 @@ O2. A redirect URI is admitted if it equals the configured one exactly. `http` o
 
 O3. The counter key is chosen after the redirect is validated, and every refused redirect shares one bucket, so a caller cannot mint counter keys ([](/design/rate-limits/)). The ceremony store has a capacity of its own.
 
-O4 (planned #1374). Beginning and calling back are charged per source address first, so one caller cannot spend the deployment-wide buckets or probe `state`.
+O4 (planned #1542). Beginning and calling back are charged per source address first, so one caller cannot spend the deployment-wide buckets or probe `state`.
 
 O5. `state` is single-use and is burned on the first callback whatever the outcome. Unknown, spent and expired are one answer.
 
@@ -109,7 +109,7 @@ G5. A pending answer, a slow-down and an unreachable provider keep the ceremony.
 
 G6. A verification address is held to the endpoint rule of :rule[O9], and a user code to 64 characters without control characters. A provider without the grant is reported as such and not as an outage.
 
-G7 (planned #1374). Begin is charged per source address before the deployment-wide budget.
+G7 (planned #1542). Begin is charged per source address before the deployment-wide budget.
 
 :::
 

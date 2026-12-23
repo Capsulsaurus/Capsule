@@ -68,9 +68,6 @@ pub mod error_codes {
     /// `error.album.upgrade_proposer`
     pub const ALBUM_UPGRADE_PROPOSER: &str = "error.album.upgrade_proposer";
 
-    /// `error.auth.account_locked`
-    pub const AUTH_ACCOUNT_LOCKED: &str = "error.auth.account_locked";
-
     /// `error.auth.at_capacity`
     pub const AUTH_AT_CAPACITY: &str = "error.auth.at_capacity";
 

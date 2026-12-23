@@ -9729,11 +9729,6 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "로그인 시도 실패 횟수가 너무 많아 이 계정이 잠겼습니다.",
-    "origin": "machine",
-    "source": "f336fe2953645e74"
-  },
   "error.auth.at_capacity": {
     "message": "지금 이용자가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "origin": "machine",

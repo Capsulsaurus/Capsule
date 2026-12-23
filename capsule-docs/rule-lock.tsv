@@ -1,6 +1,6 @@
 # page	label	digest of its text, or "retired"	why it was retired
 design/activity-log	E1	eba25fe2eac217cb
-design/activity-log	E2	417b1c461225749d
+design/activity-log	E2	7dc612b7b61eccd2
 design/activity-log	E3	1ae9a792e39bcb22
 design/activity-log	E4	9d60e65799d698a4
 design/activity-log	E5	0de7cab2102166e7
@@ -146,10 +146,10 @@ design/authentication	I5	bf3d9a9e71170a5e
 design/authentication	I6	931e36bc7de68686
 design/authentication	I7	3d11333ecf5a0a61
 design/authentication	L1	aa5a495fbcd91b5e
-design/authentication	L2	fdc6903544801b99
+design/authentication	L2	320ad8f2278336b2
 design/authentication	L3	cb4f635d3627aba3
 design/authentication	L4	d28e96ddb1813815
-design/authentication	L5	b929034c037e0be9
+design/authentication	L5	38a42b8374f782b2
 design/authentication	L6	c04af79468e43d5f
 design/authentication	L7	159e231d0d5e39f5
 design/authentication	M1	60d4fb6acc1d8c33
@@ -1679,7 +1679,7 @@ design/quota	T2	8f6261e6630af8b1
 design/quota	T3	6bb70c167c4c9203
 design/quota	T4	5732ef4a253df013
 design/quota	T5	3d8c37bd6eb8f233
-design/rate-limits	B1	de20868373a39cc8
+design/rate-limits	B1	f344a9bca890c1f5
 design/rate-limits	B2	cb5a50a8f100ec75
 design/rate-limits	B3	79ba1017866d066b
 design/rate-limits	B4	24bf9978c8f50471

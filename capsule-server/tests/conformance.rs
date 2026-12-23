@@ -502,15 +502,16 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 
-    // 423: the account is locked. Reachable, therefore documented — the case that
-    // is closed by declaring rather than deleting.
-    fixture.accounts.lock(EMAIL);
+    // 429: the source has presented too many passwords.
+    let source = CounterKey::SignInSource("unknown".to_owned());
+    fixture.spend_budget(&source, budgets::SIGN_IN_SOURCE).await;
     client
         .post("/v1/auth/login")
         .json(&json!({ "email": EMAIL, "password": PASSWORD }))
         .send()
         .await
-        .assert_status(StatusCode::LOCKED);
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.refill(&source).await;
     fixture.accounts.insert(EMAIL, PASSWORD, &support::user());
 
     // 500: a collaborator could not answer.
@@ -2866,17 +2867,18 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
-    // 423: the account is locked. Locked and unlocked around the one request, so nothing after
-    // this block inherits the state.
-    fixture.accounts.lock(support::EMAIL);
+    // 429: the source has presented too many passwords. Refilled around the one request, so
+    // nothing after this block inherits the state.
+    let source = CounterKey::SignInSource("unknown".to_owned());
+    fixture.spend_budget(&source, budgets::SIGN_IN_SOURCE).await;
     client
         .post("/v1/auth/reauthenticate")
         .header("authorization", &bearer)
         .json(&serde_json::json!({ "password": support::PASSWORD }))
         .send()
         .await
-        .assert_status(StatusCode::LOCKED);
-    fixture.accounts.unlock(support::EMAIL);
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.refill(&source).await;
 
     fixture.accounts.set_unavailable(true);
     client
@@ -5400,7 +5402,7 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
     // The password change's own refusals, cheapest first: the floor, then the wrong current
-    // password, then the lockout.
+    // password, then a spent budget.
     client
         .post("/v1/auth/password")
         .header("authorization", &bearer)
@@ -5420,7 +5422,8 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
         .send()
         .await
         .assert_status(StatusCode::FORBIDDEN);
-    fixture.accounts.lock(OWN_EMAIL);
+    let source = CounterKey::SignInSource("unknown".to_owned());
+    fixture.spend_budget(&source, budgets::SIGN_IN_SOURCE).await;
     client
         .post("/v1/auth/password")
         .header("authorization", &bearer)
@@ -5431,8 +5434,8 @@ async fn profile_block(client: &support::Client, fixture: &Fixture) {
         }))
         .send()
         .await
-        .assert_status(StatusCode::LOCKED);
-    fixture.accounts.unlock(OWN_EMAIL);
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.refill(&source).await;
 
     // 500 on all three, from the one collaborator all three reach.
     fixture.accounts.set_unavailable(true);

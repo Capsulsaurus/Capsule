@@ -48,6 +48,7 @@ use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 
+use super::account_key::AddressHash;
 use crate::store::{Clock, SessionId, UserId};
 
 /// The issuer every Capsule token carries and every Capsule token is checked against.
@@ -120,6 +121,11 @@ struct Claims {
     /// only, so the session it opens is no fresher than the credential behind it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     auth_time: Option<i64>,
+    /// The keyed hash of the address the password was presented with: a
+    /// [`TokenKind::SecondFactor`] token's only, and only one a password began. The sign-in it
+    /// completes hands the device a token bound to that address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
 }
 
 /// A freshly minted pair.
@@ -261,6 +267,8 @@ pub struct VerifiedChallenge {
     /// challenge opens. [`NEVER_PROVED`](super::freshness::NEVER_PROVED) when the token does not
     /// say.
     pub authenticated_at: Timestamp,
+    /// The address the password was presented with, when a password began this sign-in.
+    pub address: Option<AddressHash>,
 }
 
 /// Mints and reads Capsule's session tokens.
@@ -425,7 +433,8 @@ impl SessionTokens {
     ///
     /// `authenticated_at` is when the first factor was proved. The token carries it because the
     /// session it leads to is opened by a later request, which otherwise could not tell a
-    /// password just typed from a provider cookie a month old.
+    /// password just typed from a provider cookie a month old. `address` is carried for the same
+    /// reason, and is `None` when no password was presented.
     ///
     /// # Errors
     ///
@@ -435,6 +444,7 @@ impl SessionTokens {
         user: &UserId,
         challenge: &ChallengeId,
         authenticated_at: Timestamp,
+        address: Option<&AddressHash>,
         ttl: SignedDuration,
     ) -> Result<IssuedChallenge, TokenError> {
         let now = self.clock.now();
@@ -447,6 +457,7 @@ impl SessionTokens {
             iat: now.as_second(),
             exp: expires_at.as_second(),
             auth_time: Some(authenticated_at.as_second()),
+            address: address.map(|address| address.as_str().to_owned()),
         })?;
 
         tracing::debug!(
@@ -492,6 +503,7 @@ impl SessionTokens {
                 .auth_time
                 .and_then(|seconds| Timestamp::from_second(seconds).ok())
                 .unwrap_or(super::freshness::NEVER_PROVED),
+            address: claims.address.map(AddressHash::from_claim),
         })
     }
 
@@ -565,6 +577,7 @@ impl SessionTokens {
             iat: issued_at.as_second(),
             exp: expires_at.as_second(),
             auth_time: None,
+            address: None,
         })
     }
 

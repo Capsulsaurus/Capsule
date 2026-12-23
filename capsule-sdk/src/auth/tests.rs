@@ -605,6 +605,55 @@ async fn login_invalid_credentials_maps_typed_error_and_code() {
     );
 }
 
+/// The device token a sign-in returns is held on the session, survives a refresh that returns
+/// none, and rides the next password sign-in from a client given it.
+#[tokio::test]
+async fn a_device_token_is_returned_by_one_sign_in_and_presented_by_the_next() {
+    let handler: Handler = Arc::new(move |req| {
+        Box::pin(async move {
+            match req.path.as_str() {
+                "/login" => {
+                    let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
+                    let presented = body.get("device_token").and_then(|token| token.as_str());
+                    let issued = if presented == Some("device-1") {
+                        "device-2"
+                    } else {
+                        assert!(body.get("device_token").is_none(), "absent, not null");
+                        "device-1"
+                    };
+                    MockResponse::json(
+                        200,
+                        format!(
+                            r#"{{"access_token":"a","refresh_token":"r","token_type":"Bearer","expires_by":{},"device_token":"{issued}"}}"#,
+                            far_future()
+                        ),
+                    )
+                }
+                "/refresh" => MockResponse::json(200, token_json("a2", "r2", far_future())),
+                _ => MockResponse::json(404, r#"{"error":"x"}"#),
+            }
+        })
+    });
+    let server = start_mock(handler).await;
+    let client = AuthClient::new(&server.base_url).unwrap();
+    let session = finished(client.login("a@example.com", "pw").await.unwrap());
+    session.refresh().await.unwrap();
+    let token = session.device_token().expect("a device token").clone();
+    assert_eq!(token.expose_secret(), "device-1");
+
+    let next = finished(
+        client
+            .with_device_token(token)
+            .login("a@example.com", "pw")
+            .await
+            .unwrap(),
+    );
+    assert_eq!(
+        next.device_token().map(ExposeSecret::expose_secret),
+        Some("device-2")
+    );
+}
+
 /// Login `429` maps to `RateLimited` with the `Retry-After` seconds and the
 /// catalog code.
 #[tokio::test]

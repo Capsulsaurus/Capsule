@@ -65,7 +65,7 @@ Not recorded, and this list is complete: a sign-in against an address with no ac
 
 E1. Every fetch of the master-key escrow or the sealed identity is recorded, with which one and the fetching session, and never the bytes.
 
-E2 (planned #1374). A sign-in refused by the address delay is recorded as throttled. It replaces the event for a locked account, which the server writes today.
+E2. A sign-in refused by the address delay is recorded as throttled, against the account at that address if there is one.
 
 E3 (planned #1438). A lineage revoked for reuse records one event per closed session.
 
@@ -124,8 +124,8 @@ S4. No blob request makes a store write of its own or waits on one.
 
 `activity.rs::an_account_reads_only_its_own_log`, `activity.rs::an_unknown_address_records_nothing`, `escrow.rs::every_fetch_of_the_recovery_blobs_is_in_the_owners_log`, `activity.rs::a_refused_sign_in_is_answered_the_same_when_the_log_is_down`, `activity.rs::a_refused_sign_in_is_answered_without_waiting_for_its_write`, `share.rs::serving_a_links_blobs_leaves_one_event_per_window_naming_the_link_only` and `federation.rs::a_peers_fetches_land_in_the_owners_log_once_per_window_naming_the_peer_only`. Both stores pass one suite, `capsule-server/src/activity/conformance.rs`.
 
-`activity.rs::a_sign_in_to_a_locked_account_is_recorded_against_it` pins the event that :rule[E2] replaces.
+`activity.rs::a_throttled_sign_in_is_recorded_against_the_account_at_the_address` covers :rule[E2].
 
 ## Gaps
 
-:rule[E2] and :rule[E3].
+:rule[E3].

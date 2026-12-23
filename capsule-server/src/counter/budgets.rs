@@ -11,14 +11,19 @@
 
 use jiff::SignedDuration;
 
-use super::Budget;
+use super::{Backoff, Budget};
 
-/// Failed sign-ins per account before the account is locked out for a window.
+/// The wait a run of failed sign-ins against one presented address earns (L3).
 ///
-/// Five in fifteen minutes. Low, because the thing being guessed is a password and the cost of a
-/// legitimate user waiting is a support conversation while the cost of getting it wrong is an
-/// account.
-pub const LOGIN_ATTEMPTS: Budget = Budget::new(5, SignedDuration::from_mins(15));
+/// Five free failures cover a person mistyping. After them the wait doubles from a second to
+/// fifteen minutes, so a day of guessing from any number of sources is about a hundred guesses. A
+/// day without one forgets the run.
+pub const SIGN_IN_ADDRESS: Backoff = Backoff {
+    free: 5,
+    first: SignedDuration::from_secs(1),
+    cap: SignedDuration::from_mins(15),
+    quiet: SignedDuration::from_hours(24),
+};
 
 /// Redemption attempts presenting one spelling of a code, deployment-wide (issue #528).
 ///
@@ -332,3 +337,21 @@ pub const SECOND_FACTOR_SPENT: Budget = Budget::new(1, SignedDuration::from_mins
 /// Authenticator enrolments begun by one account. Each mints a secret and replaces the pending
 /// one, and a person who mis-scans needs two or three.
 pub const SECOND_FACTOR_ENROLMENT: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// Passwords presented from one source address, on every route that checks one.
+///
+/// Sixty in fifteen minutes. A household behind one address signs in a handful of times a day,
+/// and a script guessing from one address gets four guesses a minute.
+pub const SIGN_IN_SOURCE: Budget = Budget::new(60, SignedDuration::from_mins(15));
+
+/// Failed sign-ins presenting one sign-in device token.
+///
+/// Ten a day, cleared by a success. The token exempts its device from the address delay, so this
+/// is what bounds a thief who holds one.
+pub const SIGN_IN_DEVICE: Budget = Budget::new(10, SignedDuration::from_hours(24));
+
+/// Wrong passwords presented on one session.
+///
+/// Five in fifteen minutes, cleared by a success. It bounds what a stolen session can guess, and
+/// a stranger cannot spend it.
+pub const SESSION_REAUTH: Budget = Budget::new(5, SignedDuration::from_mins(15));

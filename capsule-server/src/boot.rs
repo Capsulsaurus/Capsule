@@ -422,8 +422,8 @@ pub async fn assemble(config: &Config) -> Result<Assembled, BootError> {
 
 /// [`assemble`] on `clock` rather than the system clock.
 ///
-/// The seam exists for the tests: a property that depends on time passing — a lockout window
-/// decaying — is asserted by moving a [`crate::store::memory::ManualClock`] rather than by
+/// The seam exists for the tests: a property that depends on time passing — a session
+/// expiring — is asserted by moving a [`crate::store::memory::ManualClock`] rather than by
 /// sleeping across the window on a loaded machine (#784). Production reaches it only through
 /// [`assemble`], with the [`SystemClock`].
 async fn assemble_on(config: &Config, clock: Arc<dyn Clock>) -> Result<Assembled, BootError> {
@@ -446,7 +446,7 @@ async fn assemble_on(config: &Config, clock: Arc<dyn Clock>) -> Result<Assembled
             let stores = base.durable(&connection, &state);
             let account_key = account_key(config)?;
             seal_second_factors(&connection, &account_key).await?;
-            let ports = durable_ports(config, &stores.clock, &connection, &state, account_key)?;
+            let ports = durable_ports(&stores.clock, &connection, &state, account_key)?;
             compose(config, stores, ports, "the Postgres adapters")
         }
     }
@@ -1033,7 +1033,7 @@ impl AccountStores {
     /// Empty ones, for a command run over the development profile.
     fn in_memory(config: &Config, clock: &Arc<dyn Clock>) -> Result<Self, BootError> {
         Ok(Self {
-            links: in_memory_accounts(config, clock)?,
+            links: in_memory_accounts()?,
             sessions: Arc::new(InMemoryAuthState::new(clock.clone(), config.session_ttl)),
             second_factors: Arc::new(InMemoryTotp::new()),
         })
@@ -1086,16 +1086,8 @@ fn credentials() -> Result<Credentials, BootError> {
 }
 
 /// The development profile's accounts.
-fn in_memory_accounts(
-    config: &Config,
-    clock: &Arc<dyn Clock>,
-) -> Result<Arc<InMemoryAccounts>, BootError> {
-    Ok(Arc::new(InMemoryAccounts::new(
-        credentials()?,
-        clock.clone(),
-        config.lockout_attempts,
-        config.lockout_window,
-    )))
+fn in_memory_accounts() -> Result<Arc<InMemoryAccounts>, BootError> {
+    Ok(Arc::new(InMemoryAccounts::new(credentials()?)))
 }
 
 /// The development profile's ports: every deterministic in-crate adapter.
@@ -1109,7 +1101,7 @@ fn memory_ports(
     receipts: Arc<InMemoryReceipts>,
     facts: InMemoryFacts,
 ) -> Result<Ports, BootError> {
-    let accounts = in_memory_accounts(config, clock)?;
+    let accounts = in_memory_accounts()?;
     let sessions = Arc::new(
         InMemoryAuthState::new(clock.clone(), config.session_ttl)
             .with_hard_cap(config.session_hard_cap),
@@ -1147,7 +1139,6 @@ fn memory_ports(
 /// The one exception is the per-chunk throughput budgets, which [`SplitCounters`] counts in this
 /// process; every other counter, the replay nonces among them, is the shared Postgres count.
 fn durable_ports(
-    config: &Config,
     clock: &Arc<dyn Clock>,
     connection: &DatabaseConnection,
     state: &PostgresStores,
@@ -1159,8 +1150,6 @@ fn durable_ports(
             db(),
             credentials()?,
             clock.clone(),
-            config.lockout_attempts,
-            config.lockout_window,
         ))),
         account_stores: AccountStores::durable(connection, state),
         sessions: state.auth(),
@@ -1421,6 +1410,7 @@ fn compose(
             challenges,
             cohorts,
             tokens: tokens.clone(),
+            account_key: account_key(config)?,
             clock: clock.clone(),
         })
         // The same switch the discovery record above publishes, read from the same field.

@@ -15,8 +15,8 @@
             {
               "kind": "init",
               "name": "init",
-              "signature": "public convenience init(authBaseUrl: String, uploadBaseUrl: String, protocolVersion: String, cohortHash: String?) throws",
-              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).",
+              "signature": "public convenience init(authBaseUrl: String, uploadBaseUrl: String, protocolVersion: String, cohortHash: String?, deviceToken: String?) throws",
+              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).\n- `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at\nthis server; it keeps this device from waiting while strangers guess at its address.",
               "members": []
             },
             {
@@ -205,8 +205,15 @@
           "kind": "class",
           "name": "FfiSession",
           "signature": "open class FfiSession: FfiSessionProtocol, @unchecked Sendable",
-          "doc": "An authenticated session handle. Owns the SDK token store internally (auto\npre-flight refresh, single-flight, `401`-retry-once); **no token ever crosses\nthe FFI boundary**. Every flow rides this handle.",
+          "doc": "An authenticated session handle. Owns the SDK token store internally (auto\npre-flight refresh, single-flight, `401`-retry-once); **no session token ever\ncrosses the FFI boundary**. Every flow rides this handle.",
           "members": [
+            {
+              "kind": "func",
+              "name": "deviceToken",
+              "signature": "func deviceToken() -> String?",
+              "doc": "The device token this sign-in returned, for the app to keep across sign-outs and pass to\nthe next [`FfiCapsuleClient`] it builds for this server.\n\nNot a session credential: it opens nothing, and only exempts this device from the wait\nstrangers' failed guesses impose on its address.",
+              "members": []
+            },
             {
               "kind": "func",
               "name": "escrowGet",
@@ -3664,8 +3671,8 @@
             {
               "kind": "constructor",
               "name": "constructor",
-              "signature": "constructor(authBaseUrl: kotlin.String, uploadBaseUrl: kotlin.String, protocolVersion: kotlin.String, cohortHash: kotlin.String?)",
-              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).",
+              "signature": "constructor(authBaseUrl: kotlin.String, uploadBaseUrl: kotlin.String, protocolVersion: kotlin.String, cohortHash: kotlin.String?, deviceToken: kotlin.String?)",
+              "doc": "Build a client.\n\n- `auth_base_url` is the auth endpoint root (e.g. `https://api.example.com/auth`).\n- `upload_base_url` is the upload endpoint root (`POST` target; chunk/HEAD hang\nunder `{upload_base_url}/{id}`).\n- `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).\n- `cohort_hash` is the optional advisory device-cohort digest; `None`\nsends nothing (the server behaves identically).\n- `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at\nthis server; it keeps this device from waiting while strangers guess at its address.",
               "members": []
             },
             {
@@ -3854,8 +3861,15 @@
           "kind": "class",
           "name": "FfiSession",
           "signature": "open class FfiSession: Disposable, AutoCloseable, FfiSessionInterface",
-          "doc": "An authenticated session handle. Owns the SDK token store internally (auto\npre-flight refresh, single-flight, `401`-retry-once); **no token ever crosses\nthe FFI boundary**. Every flow rides this handle.",
+          "doc": "An authenticated session handle. Owns the SDK token store internally (auto\npre-flight refresh, single-flight, `401`-retry-once); **no session token ever\ncrosses the FFI boundary**. Every flow rides this handle.",
           "members": [
+            {
+              "kind": "fun",
+              "name": "deviceToken",
+              "signature": "fun deviceToken(): kotlin.String?",
+              "doc": "The device token this sign-in returned, for the app to keep across sign-outs and pass to\nthe next [`FfiCapsuleClient`] it builds for this server.\n\nNot a session credential: it opens nothing, and only exempts this device from the wait\nstrangers' failed guesses impose on its address.",
+              "members": []
+            },
             {
               "kind": "fun",
               "name": "escrowGet",

@@ -1945,7 +1945,6 @@
   "error.album.upgrade_malformed": "Capsule이 해당 앨범 업그레이드 요청을 읽지 못했습니다.",
   "error.album.upgrade_not_found": "사용자의 앨범이 아니거나 존재하지 않는 앨범입니다.",
   "error.album.upgrade_proposer": "이 계정의 관리자 기기만 앨범을 업그레이드할 수 있습니다.",
-  "error.auth.account_locked": "로그인 시도 실패 횟수가 너무 많아 이 계정이 잠겼습니다.",
   "error.auth.at_capacity": "지금 이용자가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
   "error.auth.credential_stale": "다시 로그인하여 본인임을 확인한 후 다시 시도해 주세요.",
   "error.auth.current_password_invalid": "현재 비밀번호가 올바르지 않습니다.",

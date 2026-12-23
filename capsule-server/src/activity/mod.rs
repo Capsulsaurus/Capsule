@@ -143,7 +143,9 @@ pub enum ActivityKind {
     SignInPassword,
     /// A password sign-in was refused: the password was wrong for this account.
     SignInPasswordRefused,
-    /// A password sign-in was refused because this account is locked.
+    /// A password sign-in was refused because this account was locked. No account is locked any
+    /// more (ADR-0024): the server writes [`Self::SignInThrottled`], and this names rows an older
+    /// one wrote.
     SignInLocked,
     /// A sign-in completed its second factor and opened a session.
     SignInSecondFactor,
@@ -193,11 +195,14 @@ pub enum ActivityKind {
     SessionsRevokedByOperator,
     /// The operator removed a second factor its owner had lost.
     TotpRemovedByOperator,
+    /// A sign-in was refused before its password was checked, because too many had failed at the
+    /// address or on the device.
+    SignInThrottled,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -224,6 +229,7 @@ impl ActivityKind {
         Self::IdentityLinked,
         Self::SessionsRevokedByOperator,
         Self::TotpRemovedByOperator,
+        Self::SignInThrottled,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -255,6 +261,7 @@ impl ActivityKind {
             Self::IdentityLinked => "account.identity_linked",
             Self::SessionsRevokedByOperator => "sessions.revoked_by_operator",
             Self::TotpRemovedByOperator => "totp.removed_by_operator",
+            Self::SignInThrottled => "sign_in.throttled",
         }
     }
 

@@ -1412,60 +1412,6 @@ async fn the_assembled_collector_sweeps_the_activity_the_application_records() {
 }
 
 #[tokio::test]
-async fn a_locked_account_recovers_through_the_login_route_once_the_window_passes() {
-    // Asserted through the **route** rather than against the adapter, because that is where
-    // the property actually has to hold: `login` asks the directory first and answers `423`
-    // before it verifies anything, so a lockout that did not decay would be an account no
-    // request could ever open again — there is no unlock operation on any surface.
-    //
-    // A one-attempt threshold and a one-second window, crossed by moving an injected clock
-    // rather than by sleeping (#784). Both numbers are settings rather than constants so this
-    // is expressible: driving the default ten-failure ceiling through the route would cost
-    // ten Argon2id verifications. A real wait raced the window on a loaded machine, so time
-    // is the one input taken off the composition root under test; everything else is the
-    // assembly `serve` runs. The clock starts at the real present because `jsonwebtoken`
-    // checks `exp` against the system clock, so a token minted at the epoch would be stale.
-    let root = tempfile::tempdir().expect("a scratch directory");
-    let config = memory_config_with(
-        root.path(),
-        &[
-            ("LOCKOUT_MAX_ATTEMPTS", "1"),
-            ("LOCKOUT_WINDOW_SECONDS", "1"),
-        ],
-    );
-    let clock = ManualClock::new(jiff::Timestamp::now());
-    let assembled = assemble_on(&config, std::sync::Arc::new(clock.clone()))
-        .await
-        .expect("it assembles");
-    let client = kynos::test::TestClient::new(assembled.service().expect("the router builds"));
-
-    register(&client, "correct horse battery staple").await;
-    assert_eq!(
-        login(&client, "wrong").await,
-        kynos::http::StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        login(&client, "correct horse battery staple").await,
-        kynos::http::StatusCode::LOCKED,
-        "the ceiling engages, and a correct password is told so rather than refused"
-    );
-
-    clock.advance(jiff::SignedDuration::from_millis(999));
-    assert_eq!(
-        login(&client, "correct horse battery staple").await,
-        kynos::http::StatusCode::LOCKED,
-        "inside the window the lockout holds, so the recovery below is the clock's doing"
-    );
-
-    clock.advance(jiff::SignedDuration::from_millis(1_001));
-    assert_eq!(
-        login(&client, "correct horse battery staple").await,
-        kynos::http::StatusCode::OK,
-        "the window passed, so the account is the owner's again"
-    );
-}
-
-#[tokio::test]
 async fn a_durable_maintenance_command_without_a_database_url_refuses_by_name() {
     // An operator running `capsule-server scrub` without `--memory` is asking for the
     // durable stores, and every one of them is on the database. `Config::load` names it
@@ -1592,8 +1538,8 @@ async fn the_configured_session_window_and_hard_cap_reach_the_session_store() {
     // Through the refresh route on the assembly `serve --memory` runs, so what is asserted is
     // that `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` reach the store boot builds, not that
     // the store honours a lifetime it was handed (the store's own tests do that). A one-day
-    // window under a two-day cap, crossed on an injected clock that starts at the real present
-    // for the reason the lockout case above records.
+    // window under a two-day cap, crossed on an injected clock. It starts at the real present
+    // because `jsonwebtoken` checks `exp` against the system clock.
     let root = tempfile::tempdir().expect("a scratch directory");
     let config = memory_config_with(
         root.path(),
@@ -1640,9 +1586,6 @@ fn empty_account_stores() -> super::AccountStores {
     super::AccountStores {
         links: std::sync::Arc::new(crate::auth::InMemoryAccounts::new(
             super::credentials().expect("the platform hashes"),
-            clock.clone(),
-            crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS,
-            jiff::SignedDuration::from_mins(15),
         )),
         sessions: std::sync::Arc::new(crate::store::memory::InMemoryAuthState::with_default_ttl(
             clock,

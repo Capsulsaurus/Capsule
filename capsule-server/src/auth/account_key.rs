@@ -17,9 +17,11 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use jiff::{SignedDuration, Timestamp};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
-use ring::hkdf;
 use ring::rand::{SecureRandom as _, SystemRandom};
+use ring::{hkdf, hmac};
+use uuid::Uuid;
 
 /// The length of `ACCOUNT_SECRET_KEY`, decoded.
 pub const ACCOUNT_KEY_LEN: usize = 32;
@@ -33,6 +35,15 @@ const SEAL_V1: &str = "v1:";
 /// HKDF `info` for the key TOTP secrets are sealed under.
 const TOTP_SEAL_INFO: &[u8] = b"capsule/account/totp-seal/v1";
 
+/// HKDF `info` for the key presented sign-in addresses are hashed under.
+const ADDRESS_HASH_INFO: &[u8] = b"capsule/account/address-hash/v1";
+
+/// HKDF `info` for the key sign-in device tokens are authenticated under.
+const DEVICE_TOKEN_INFO: &[u8] = b"capsule/account/device-token/v1";
+
+/// How long a sign-in device token is honoured.
+pub const DEVICE_TOKEN_TTL: SignedDuration = SignedDuration::from_hours(365 * 24);
+
 /// A sealed value did not open.
 ///
 /// The wrong key, a changed ciphertext, or a value moved from another account's row. Which one is
@@ -41,9 +52,30 @@ const TOTP_SEAL_INFO: &[u8] = b"capsule/account/totp-seal/v1";
 #[error("a sealed value does not open under this server's ACCOUNT_SECRET_KEY")]
 pub struct Unsealable;
 
+/// The keyed hash of a presented sign-in address.
+///
+/// What a failed-sign-in run is counted under and what a device token is bound to. Without the
+/// server's key it says nothing about the address, so neither the counter table nor a token does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddressHash(String);
+
+impl AddressHash {
+    /// A hash this server made, read back from a token it signed.
+    pub(super) fn from_claim(claim: String) -> Self {
+        Self(claim)
+    }
+
+    /// The hash as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The keys derived from `ACCOUNT_SECRET_KEY`.
 pub struct AccountKey {
     totp: LessSafeKey,
+    addresses: hmac::Key,
+    device_tokens: hmac::Key,
     random: SystemRandom,
 }
 
@@ -69,10 +101,65 @@ impl AccountKey {
                 .expand(&[TOTP_SEAL_INFO], &AES_256_GCM)
                 .expect("HKDF-SHA256 yields an AES-256 key"),
         );
+        let authenticator = |info: &[u8]| {
+            hmac::Key::from(
+                master
+                    .expand(&[info], hmac::HMAC_SHA256)
+                    .expect("HKDF-SHA256 yields an HMAC-SHA256 key"),
+            )
+        };
         Self {
             totp: LessSafeKey::new(totp),
+            addresses: authenticator(ADDRESS_HASH_INFO),
+            device_tokens: authenticator(DEVICE_TOKEN_INFO),
             random: SystemRandom::new(),
         }
+    }
+
+    /// Hash the sign-in address `presented`, exactly as it was presented.
+    ///
+    /// Not trimmed or folded: the directory compares addresses verbatim, so two spellings are two
+    /// addresses here as they are there.
+    #[must_use]
+    pub fn hash_address(&self, presented: &str) -> AddressHash {
+        AddressHash(
+            URL_SAFE_NO_PAD.encode(hmac::sign(&self.addresses, presented.as_bytes()).as_ref()),
+        )
+    }
+
+    /// Mint a token for a device that just signed in to `address` at `at`.
+    ///
+    /// `{id}.{issued, Unix seconds}.{MAC}`. It is not a credential: it opens nothing, and all it
+    /// buys is that a later attempt at the same address is counted against the token and not
+    /// against the address (design/authentication.md, L5).
+    #[must_use]
+    pub fn mint_device_token(&self, address: &AddressHash, at: Timestamp) -> String {
+        // Version 4: the token leaves the server, and its id must not say when it was minted. The
+        // issue time beside it is for expiry and says no more than the client already knows.
+        let body = format!("{}.{}", Uuid::new_v4().simple(), at.as_second());
+        let mac = hmac::sign(&self.device_tokens, &device_token_input(&body, address));
+        format!("{body}.{}", URL_SAFE_NO_PAD.encode(mac.as_ref()))
+    }
+
+    /// The id of `token`, if this server minted it for `address` and it is still honoured at `at`.
+    #[must_use]
+    pub fn read_device_token(
+        &self,
+        token: &str,
+        address: &AddressHash,
+        at: Timestamp,
+    ) -> Option<String> {
+        let (body, mac) = token.rsplit_once('.')?;
+        let mac = URL_SAFE_NO_PAD.decode(mac).ok()?;
+        hmac::verify(
+            &self.device_tokens,
+            &device_token_input(body, address),
+            &mac,
+        )
+        .ok()?;
+        let (id, issued) = body.split_once('.')?;
+        let issued = Timestamp::from_second(issued.parse().ok()?).ok()?;
+        (at < crate::store::deadline(issued, DEVICE_TOKEN_TTL)).then(|| id.to_owned())
     }
 
     /// Seal `secret`, bound to `owner`: it opens for no other account.
@@ -118,6 +205,11 @@ impl AccountKey {
             .map_err(|_| Unsealable)?;
         String::from_utf8(opened.to_vec()).map_err(|_| Unsealable)
     }
+}
+
+/// What a device token's MAC covers. No dot-separated body holds a NUL, so the join is unambiguous.
+fn device_token_input(body: &str, address: &AddressHash) -> Vec<u8> {
+    [body.as_bytes(), b"\0", address.0.as_bytes()].concat()
 }
 
 /// Whether a stored secret is sealed, whatever key it was sealed under.

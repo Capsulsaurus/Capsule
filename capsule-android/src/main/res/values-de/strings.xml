@@ -1928,7 +1928,6 @@
     <string name="error_album_upgrade_malformed">Capsule konnte diese Anfrage zur Album-Aktualisierung nicht lesen.</string>
     <string name="error_album_upgrade_not_found">Dieses Album gehört nicht dir oder existiert nicht.</string>
     <string name="error_album_upgrade_proposer">Nur ein Administratorgerät in diesem Konto kann ein Album aktualisieren.</string>
-    <string name="error_auth_account_locked">Dieses Konto ist nach zu vielen fehlgeschlagenen Anmeldeversuchen gesperrt.</string>
     <string name="error_auth_at_capacity">Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.</string>
     <string name="error_auth_credential_stale">Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.</string>
     <string name="error_auth_current_password_invalid">Das ist nicht dein aktuelles Passwort.</string>

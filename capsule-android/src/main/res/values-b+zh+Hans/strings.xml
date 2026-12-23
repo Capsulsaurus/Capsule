@@ -1928,7 +1928,6 @@
     <string name="error_album_upgrade_malformed">Capsule 无法读取该相册升级请求。</string>
     <string name="error_album_upgrade_not_found">该相册不属于您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此账户中的管理员设备才能升级相册。</string>
-    <string name="error_auth_account_locked">由于登录失败次数过多，此账户已被锁定。</string>
     <string name="error_auth_at_capacity">目前使用的人太多，请稍后重试。</string>
     <string name="error_auth_credential_stale">请重新登录以确认是你本人，然后重试。</string>
     <string name="error_auth_current_password_invalid">这不是您的当前密码。</string>

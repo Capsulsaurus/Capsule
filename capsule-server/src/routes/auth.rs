@@ -22,8 +22,8 @@
 //! | login `202` | **added**. The account has a confirmed second factor, so the credentials were accepted and the sign-in is not finished. Salvo had the TOTP operations and never issued a challenge |
 //! | login `400` "Bad request" | **deleted as unreachable.** `LoginResponses::BadRequest` was never constructed; the 400 a malformed body actually produces comes from the `Json` extractor, and Kynos declares it |
 //! | login `401` | kept — [`LoginRejection::InvalidCredentials`], now carrying `error.auth.invalid_credentials` |
-//! | login `423` | **kept and now documented.** Reachable: lockout is account state the directory owns, not a counter, so it ports. Carries the new `error.auth.account_locked` |
-//! | login `429` | **deleted as unreachable.** Rate limiting is a *counter*, and counters are deliberately not a session-store port. Nothing in this crate can produce a 429, so declaring one would fail `assert_declared_responses_covered`. See "What this port does not have" |
+//! | login `423` | **deleted.** No account is ever locked (ADR-0024) |
+//! | login `429` | kept — the source, address, device and session limits of [`crate::auth::sign_in`] |
 //! | login `503` | kept — [`LoginRejection::Unavailable`], JSON rather than the old debug-leaking `text/plain` |
 //! | refresh `200` / `401` / `503` | all kept |
 //! | logout `200` | **changed to `204`.** The Salvo success body was `{"error":"Logout successful"}` — a success rendered in the error envelope |
@@ -37,13 +37,6 @@
 //! document promises and no test has made the server send.
 //!
 //! # What this port does not have
-//!
-//! **Rate limiting.** The Salvo login is limited to ten attempts per IP per minute, and the port
-//! has none, because the counter port that would back it does not exist here — the session
-//! store excludes counters on the grounds that a lost record and a lost increment are different
-//! contracts, and the counter port is where the replacement belongs. Inventing one here would
-//! be building that port behind its back. This is a real gap against Salvo parity and is
-//! reported as one, not papered over with a 429 the server cannot send.
 //!
 //! **`user_agent` and `ip_address` on the session record.** Both are always `None`, exactly as
 //! in Salvo, which never filled them either. They are read by the devices listing, which is not
@@ -61,12 +54,13 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::activity::{ActivityContext, ActivityKind};
+use crate::auth::account_key::AddressHash;
 use crate::auth::{
     AccessToken, AuthContext, Authentication, DirectoryError, IssuedTokens, MIN_PASSWORD_LENGTH,
-    Registration, TokenKind, VerifiedToken,
+    Registration, TokenKind, VerifiedToken, sign_in,
 };
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, Refusal, Verdict, budgets, unix_seconds};
 use crate::store::{
     ChallengeToken, LineageId, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
 };
@@ -286,6 +280,12 @@ pub struct LoginRequest {
     /// Client-asserted and unverified. Dropped, not refused, when it is not a usable UUID, for
     /// the same reason as `cohort_hash`.
     pub device_id: Option<String>,
+
+    /// The `device_token` an earlier sign-in to this address returned, if the client kept one.
+    ///
+    /// It opens nothing. It exempts this device from the wait other people's failures at the
+    /// address have earned. One that does not verify is ignored, not refused.
+    pub device_token: Option<String>,
 }
 
 impl fmt::Debug for LoginRequest {
@@ -295,6 +295,7 @@ impl fmt::Debug for LoginRequest {
             .field("password", &"<redacted>")
             .field("cohort_hash", &self.cohort_hash)
             .field("device_id", &self.device_id)
+            .field("device_token", &"<redacted>")
             .finish()
     }
 }
@@ -343,6 +344,25 @@ pub struct TokenResponse {
     /// Absolute rather than a duration, which is what the field has always carried despite its
     /// name; the SDK depends on it.
     pub expires_by: u64,
+
+    /// A token for this device to present at its next sign-in to this address.
+    ///
+    /// Present after a registration and a password sign-in, absent after a refresh and a provider
+    /// sign-in. It opens nothing ([`LoginRequest::device_token`]) and lasts a year; keep it when
+    /// signing out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_token: Option<String>,
+}
+
+impl TokenResponse {
+    /// The same answer, handing the device a token for `address`.
+    pub(super) fn for_device(mut self, auth: &AuthContext, address: &AddressHash) -> Self {
+        self.device_token = Some(
+            auth.account_key()
+                .mint_device_token(address, auth.clock().now()),
+        );
+        self
+    }
 }
 
 impl fmt::Debug for TokenResponse {
@@ -352,6 +372,10 @@ impl fmt::Debug for TokenResponse {
             .field("refresh_token", &"<redacted>")
             .field("token_type", &self.token_type)
             .field("expires_by", &self.expires_by)
+            .field(
+                "device_token",
+                &self.device_token.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -365,6 +389,7 @@ impl From<IssuedTokens> for TokenResponse {
             // A pre-epoch deadline is not representable and would mean a token that expired
             // before Unix time began; reporting `0` says "already expired", which is true.
             expires_by: u64::try_from(issued.access_expires_at.as_second()).unwrap_or(0),
+            device_token: None,
         }
     }
 }
@@ -427,13 +452,16 @@ pub enum LoginRejection {
         code: crate::problem::Code,
     },
 
-    /// The account is refusing attempts after too many failures.
-    #[error("the account is locked after too many failed sign-in attempts")]
-    #[problem(status = 423, title = "Account locked")]
-    AccountLocked {
+    /// Too many password attempts from this source, at this address, by this device or on this session, or a limiter that is holding as many keys as it will hold.
+    #[error("too many password attempts; try again later")]
+    #[problem(status = 429, title = "Too many requests")]
+    RateLimited {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// A collaborator could not answer, so the request neither succeeded nor was refused.
@@ -459,18 +487,14 @@ impl LoginRejection {
         }
     }
 
-    fn account_locked() -> Self {
-        Self::AccountLocked {
-            code: error_codes::AUTH_ACCOUNT_LOCKED.into(),
-        }
-    }
-
     fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
 }
+
+super::limited_on_accounts!(LoginRejection);
 
 /// Why a refresh was refused.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -672,7 +696,10 @@ pub async fn register_user(
             Some(session_id.as_str()),
         )
         .await;
-    Ok(Json(TokenResponse::from(issued)))
+    let address = auth.account_key().hash_address(email);
+    Ok(Json(
+        TokenResponse::from(issued).for_device(&auth, &address),
+    ))
 }
 
 /// Exchange an email and password for a session — or for a second-factor challenge.
@@ -680,6 +707,13 @@ pub async fn register_user(
 /// The two advisory identifiers a client may send — `cohort_hash` and `device_id` — are recorded
 /// on the session for the devices listing and gate nothing; an unusable one is dropped rather
 /// than refused.
+///
+/// # No account is ever locked
+///
+/// Each attempt is charged to its source address, then to the address it presents or, for a
+/// device that has signed in there before, to that device's token ([`crate::auth::sign_in`]). A
+/// refused attempt is `429` with `Retry-After` before the password is checked, and says nothing
+/// about whether the address exists.
 ///
 /// # Two statuses, because there are two outcomes
 ///
@@ -696,15 +730,37 @@ pub async fn register_user(
 pub async fn login_user(
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<crate::auth::TotpContext>,
+    Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
+    client: ClientAddr,
     Json(request): Json<LoginRequest>,
 ) -> Result<LoginReply, LoginRejection> {
     // Before the directory is asked anything, so no password is hashed and no account's
-    // existence or lockout state is disclosed (#1004).
+    // existence is disclosed (#1004).
     if auth.passwords_disabled() {
         tracing::info!("a sign-in was refused: password sign-in is disabled");
         return Err(LoginRejection::password_disabled());
     }
+
+    sign_in::charge_source(&counters, client.source_key()).await?;
+    let address = auth.account_key().hash_address(&request.email);
+    let charged = match sign_in::charge_address(
+        &counters,
+        auth.account_key(),
+        &address,
+        request.device_token.as_deref(),
+        auth.clock().now(),
+    )
+    .await
+    {
+        Ok(charged) => charged,
+        Err(refusal) => {
+            if matches!(refusal, Refusal::Limited { .. }) {
+                record_throttled(&auth, &activity, &request.email).await;
+            }
+            return Err(refusal.into());
+        }
+    };
 
     // The password crosses this line once and never comes back: `authenticate` borrows it, and
     // what returns is a decision.
@@ -718,15 +774,13 @@ pub async fn login_user(
         })?;
 
     let user = match outcome {
-        Authentication::Granted(user) => user,
+        Authentication::Granted(user) => {
+            sign_in::succeeded(&counters, &charged).await;
+            user
+        }
         // The account a refusal names goes to that account's activity log and nowhere else: not
         // into the answer, which is the same for every address, and not onto the response path,
         // where a write made only for an address that exists would show in the response time.
-        Authentication::Locked(user) => {
-            tracing::warn!("a sign-in was refused: the account is locked");
-            activity.record_detached(&user, ActivityKind::SignInLocked);
-            return Err(LoginRejection::account_locked());
-        }
         Authentication::Refused(account) => {
             tracing::info!("a sign-in was refused: the credentials did not match");
             if let Some(user) = account {
@@ -759,6 +813,7 @@ pub async fn login_user(
                 &user,
                 &challenge,
                 auth.clock().now(),
+                Some(&address),
                 crate::auth::CHALLENGE_TTL,
             )
             .map_err(|error| {
@@ -793,7 +848,26 @@ pub async fn login_user(
         LoginRejection::unavailable()
     })?;
 
-    Ok(LoginReply::Signed(TokenResponse::from(issued)))
+    Ok(LoginReply::Signed(
+        TokenResponse::from(issued).for_device(&auth, &address),
+    ))
+}
+
+/// Record a sign-in refused before its password was checked, for the account at `email` if there
+/// is one.
+///
+/// The owner learns that somebody is guessing, and the caller learns nothing: the answer is the
+/// same whatever this finds, and finding it is one indexed read either way.
+async fn record_throttled(auth: &AuthContext, activity: &ActivityContext, email: &str) {
+    match auth.accounts().account_at(email).await {
+        Ok(Some(user)) => {
+            activity.record_detached(&user, ActivityKind::SignInThrottled);
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "a throttled sign-in could not be recorded against an account");
+        }
+    }
 }
 
 /// Open a session for `user` and mint its pair.
@@ -803,12 +877,9 @@ pub async fn login_user(
 /// path and not the other is how a TOTP sign-in ends up in the devices view as an unknown,
 /// ungrouped device.
 ///
-/// **The OIDC door does not consult the password lockout**, and that is a decision rather than
-/// an omission. The lockout counts failed *credential presentations* against the local
-/// directory, and a federated sign-in presents none: the identity provider already
-/// authenticated the person. Refusing here on a locked local account would let anyone who can
-/// guess passwords at `/v1/auth/login` lock a person out of single sign-on too — turning a
-/// throttle on one door into a denial of service on the other.
+/// **The OIDC door is not slowed by failed passwords.** They count presentations against the
+/// local directory and a federated sign-in presents none, so slowing it would let anyone who can
+/// guess passwords at `/v1/auth/login` hold a person out of single sign-on too.
 ///
 /// # Errors
 ///
@@ -1129,7 +1200,7 @@ pub struct ReauthenticateResponse {
 /// # Errors
 ///
 /// The same refusals as a sign-in, for the same reasons: a wrong password is
-/// `401 error.auth.invalid_credentials`, a locked account is `403`, and the account directory
+/// `401 error.auth.invalid_credentials`, too many attempts are `429`, and the account directory
 /// failing is `503`. A caller that guessed a password here learns exactly what it would learn
 /// at `/v1/auth/login`, and no more. A deployment that refuses passwords answers
 /// `403 error.auth.password_disabled` before the password is checked, as login does.
@@ -1141,6 +1212,8 @@ pub struct ReauthenticateResponse {
 pub async fn reauthenticate(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
+    Inject(counters): Inject<CounterContext>,
+    client: ClientAddr,
     Json(request): Json<ReauthenticateRequest>,
 ) -> Result<Json<ReauthenticateResponse>, LoginRejection> {
     let user = UserId::new(credential.user.as_str());
@@ -1150,6 +1223,11 @@ pub async fn reauthenticate(
         tracing::info!(%user, "a re-authentication was refused: password sign-in is disabled");
         return Err(LoginRejection::password_disabled());
     }
+
+    // Charged to the session and never to the account, so a stranger's failures cannot stop an
+    // owner re-proving, and a stolen session's guesses are bounded.
+    sign_in::charge_source(&counters, client.source_key()).await?;
+    let charged = sign_in::charge_session(&counters, &credential.session).await?;
 
     // The account is the credential's, never a request field: this operation must not be usable
     // to test another account's password.
@@ -1163,11 +1241,7 @@ pub async fn reauthenticate(
         })?;
 
     match outcome {
-        Authentication::Granted(_) => {}
-        Authentication::Locked(_) => {
-            tracing::warn!(%user, "a re-authentication was refused: the account is locked");
-            return Err(LoginRejection::account_locked());
-        }
+        Authentication::Granted(_) => sign_in::succeeded(&counters, &charged).await,
         Authentication::Refused(_) => {
             tracing::info!(%user, "a re-authentication was refused: the password did not match");
             return Err(LoginRejection::invalid_credentials());

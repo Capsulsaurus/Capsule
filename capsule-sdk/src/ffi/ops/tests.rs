@@ -91,6 +91,7 @@ async fn login(server: &MockServer) -> Arc<FfiSession> {
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
+        None,
     )
     .unwrap()
     .login("a@example.com".into(), "pw".into())

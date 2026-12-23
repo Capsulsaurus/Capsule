@@ -61,11 +61,19 @@ Behind a proxy the operator must name it, or every client shares the proxy's bud
 
 ## What is enforced
 
-The number, the window and the argument for each are in the code, which is the only copy. Every variant of the key is charged somewhere except `LoginAttempts`, which nothing charges.
+The number, the window and the argument for each are in the code, which is the only copy. Every variant of the key is charged somewhere.
 
 ::source{file="capsule-server/src/counter/mod.rs" symbol="CounterKey"}
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="REGISTRATION_SOURCE"}
+
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SIGN_IN_SOURCE"}
+
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SIGN_IN_ADDRESS"}
+
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SIGN_IN_DEVICE"}
+
+::source{file="capsule-server/src/counter/budgets.rs" symbol="SESSION_REAUTH"}
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="SECOND_FACTOR"}
 
@@ -87,7 +95,7 @@ The number, the window and the argument for each are in the code, which is the o
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="PEER_REQUESTS"}
 
-A signed-in route without a budget is bounded by its structural caps: body size, live sessions, slots and quota. Four routes that need no session have no budget either: login, token refresh, the provider callback and the device-grant poll. Login is bounded only by the account lockout ([](/design/authentication/#sign-in-limits)). The rules below close that gap.
+A signed-in route without a budget is bounded by its structural caps: body size, live sessions, slots and quota. Three routes that need no session have no budget either: token refresh, the provider callback and the device-grant poll. The rules below close that gap.
 
 ## The numbers
 
@@ -95,7 +103,7 @@ Each rule states a budget. One marked planned is not enforced yet. The numbers a
 
 :::rules[Budgets]{open="numbers are unmeasured"}
 
-B1 (planned #1374). Login and re-authentication share 60 attempts per source per 15 minutes. A presented address has 5 free failures, then a delay doubling from 1 second to 15 minutes that decays after 24 hours. A sign-in device token has 10 failures per 24 hours. Re-authentication and password change have 5 failures per session per 15 minutes.
+B1. Login, re-authentication and password change share 60 attempts per source per 15 minutes. A presented address has 5 free failures, then a delay doubling from 1 second to 15 minutes that decays after 24 hours. A sign-in device token has 10 failures per 24 hours. Re-authentication and password change have 5 failures per session per 15 minutes.
 
 B2. Checking a TOTP code is 5 per ceremony per 5 minutes on every route that checks one, and 10 an hour per account across them. A ceremony is a login challenge, or the session that confirms or removes a factor. Beginning an enrolment is 10 an hour per account.
 

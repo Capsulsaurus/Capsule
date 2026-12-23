@@ -208,13 +208,13 @@ The schema and its signature are on :rule[design/federation/albums#A1].
 
 ## Failure handling
 
-| Failure                   | Answer                                                                                                                        |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Federation not enabled    | Not configured, before any work                                                                                               |
-| Peer without a pinned key | `401` on a read, refused on a report or hint                                                                                  |
-| Revocation list too old   | Refused at the holder                                                                                                         |
+| Failure                   | Answer                                                            |
+| ------------------------- | ----------------------------------------------------------------- |
+| Federation not enabled    | Not configured, before any work                                   |
+| Peer without a pinned key | `401` on a read, refused on a report or hint                      |
+| Revocation list too old   | Refused at the holder                                             |
 | Store cannot answer       | Refused as an outage with `503` and `Retry-After`, never admitted |
-| Replay memory full        | Refused                                                                                                                       |
+| Replay memory full        | Refused                                                           |
 
 ## Validation
 

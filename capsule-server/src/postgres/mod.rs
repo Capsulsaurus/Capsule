@@ -195,7 +195,7 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
     },
     ExpectedMigration {
         name: "m20260902_000035_sign_in_state",
-        checksum: "37d66b971f6b85553b491ef26c11bc4f1fa678e1196059e5606443eb4820ec95",
+        checksum: "86d1e11392050c7424b93bf8dce6391e87ce6e68dbe1312a604f13190bcaf15b",
     },
 ];
 
