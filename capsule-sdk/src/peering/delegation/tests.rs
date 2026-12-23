@@ -951,6 +951,7 @@ impl Courier {
             .map(|(seq, (hash, size, role))| {
                 let core = CustodyReceiptCore {
                     version: "custody-receipt/v1".into(),
+                    owner_id: None,
                     crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
                     protocol_version: self.protocol.clone(),
                     server_id: "capsule.example".into(),

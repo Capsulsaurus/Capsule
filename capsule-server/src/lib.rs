@@ -27,7 +27,7 @@
 //! (ADR-0015). No generic CAS, transfer or TTL abstraction is planned.
 //!
 //! Each module owns one port and, where it has one, the surface over it. [`routes`](mod@routes) is the only
-//! module that knows about HTTP: everything under it — [`activity`], [`album`], [`directory`], [`discovery`],
+//! module that knows about HTTP: everything under it — [`activity`], [`album`], [`clock`], [`directory`], [`discovery`],
 //! [`enrollment`], [`escrow`], [`federation`], [`gc`], [`health`], [`index`], [`membership`],
 //! [`moderation`],
 //! [`negotiation`], [`quota`],
@@ -71,6 +71,7 @@ pub mod body;
 pub mod boot;
 pub mod cli;
 pub mod client_addr;
+pub mod clock;
 pub mod config;
 pub mod counter;
 pub mod directory;
@@ -80,14 +81,17 @@ pub mod enrollment;
 pub mod escrow;
 pub mod federation;
 pub mod gc;
+pub mod hashing;
 pub mod health;
 pub mod index;
 pub mod ledger;
 pub mod limits;
+pub mod loss;
 pub mod membership;
 pub mod moderation;
 pub mod negotiation;
 mod openapi;
+mod page_cache;
 pub mod postgres;
 pub mod problem;
 pub mod quota;

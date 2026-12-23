@@ -29,6 +29,7 @@
 //! replica during a rolling deploy — a schema change racing itself — and gives every replica
 //! the privileges a DDL statement needs.
 
+pub(crate) mod address;
 pub mod error;
 pub mod time;
 
@@ -196,6 +197,34 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
     ExpectedMigration {
         name: "m20260902_000035_sign_in_state",
         checksum: "c72b50373859161b3cbb56979b49b350a8c10b3dd9715cb950f17c669eacc1d0",
+    },
+    ExpectedMigration {
+        name: "m20260902_000036_quota_overrides",
+        checksum: "2ed6c433e35a1de91b935fa5b04c56c145f2540fbc9843ce9b542db8ec1c0140",
+    },
+    ExpectedMigration {
+        name: "m20260902_000037_recorded_instants",
+        checksum: "7b4cc030f9d27d9ad74cb73358eb390eb5a37c7c27b8dfe8b157c8f477f5cf00",
+    },
+    ExpectedMigration {
+        name: "m20260902_000038_receipt_chains",
+        checksum: "1ac0daf758c225d59c461b3c5c58a6aed266afa5f0edaf40f67499607eb39982",
+    },
+    ExpectedMigration {
+        name: "m20260902_000039_inbox_by_address",
+        checksum: "ccf331701d16b15b4687f5c08bf14f4ba0b76e4195b46dfe536a2fed9020e142",
+    },
+    ExpectedMigration {
+        name: "m20260902_000040_lost_blobs",
+        checksum: "e435d72891e1389d9905e027f1082b77e77700bb65614bcbf53971a41000ebc2",
+    },
+    ExpectedMigration {
+        name: "m20260902_000041_applied_manifest_age",
+        checksum: "968078b96780d823eec2e8a1f6f527171734f06148becdbc0b1ca07dad82cc9a",
+    },
+    ExpectedMigration {
+        name: "m20260902_000042_binary_addresses",
+        checksum: "a15b3714dcbc65fa62b950e6b3d39fbd2ba072e3125a5fd6cf234597841110b0",
     },
 ];
 

@@ -50,7 +50,11 @@ impl Harness for TempStore {
     }
 
     fn faults(&self) -> &conformance::DurabilityFaults {
-        &self.store.faults
+        &self.store.steps
+    }
+
+    fn restart(&self) {
+        self.store.faults.clear();
     }
 }
 
@@ -75,10 +79,10 @@ conformance_cases! {
     the_staged_listing_is_ordered_and_holds_only_open_uploads,
     an_upload_id_that_cannot_name_a_file_is_refused_by_every_operation,
     committing_places_the_staged_bytes_at_their_content_address,
-    committing_onto_an_occupied_address_keeps_the_bytes_already_there,
+    committing_onto_an_occupied_address_replaces_the_bytes_there,
     committing_an_upload_that_was_never_staged_is_not_staged,
     staged_bytes_are_not_a_blob_until_they_are_committed,
-    put_stores_bytes_at_its_address_and_never_overwrites,
+    put_stores_bytes_at_its_address_and_replaces_what_was_there,
     an_absent_address_stats_and_reads_as_none,
     a_ranged_read_returns_exactly_its_window_and_clamps_at_the_end,
     a_staged_upload_reads_back_in_windows,
@@ -148,6 +152,261 @@ async fn a_short_write_on_a_full_disk_is_overwritten_by_the_retry() {
             .expect("read_staged_at"),
         Some(b"0123456789".to_vec())
     );
+}
+
+impl TempStore {
+    fn fail_next_flush(&self, site: FlushSite) {
+        *self
+            .store
+            .fail_flush
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(site);
+    }
+
+    /// The same root as a restarted process opens it.
+    async fn restart(&self) -> FilesystemBlobStore {
+        FilesystemBlobStore::open(&self.root)
+            .await
+            .expect("the root reopens")
+    }
+}
+
+/// A flush that fails is not retried: every write is refused until a restart, and reads go on.
+#[tokio::test]
+async fn a_failed_flush_degrades_the_root_until_it_is_reopened() {
+    let temp = TempStore::open().await;
+    let kept = address("ab");
+    temp.store.put(&kept, b"kept").await.expect("put");
+    let upload = UploadId::new("failed-flush");
+    temp.store.begin(&upload).await.expect("begin");
+
+    temp.fail_next_flush(FlushSite::Range);
+    let failed = temp.store.write_staged(&upload, 0, b"0123").await;
+    assert!(
+        matches!(failed, Err(BlobError::FlushFailed { .. })),
+        "{failed:?}"
+    );
+
+    let next = UploadId::new("after");
+    let refusals = [
+        temp.store.admits_writes().await,
+        temp.store.begin(&next).await,
+        temp.store.write_staged(&upload, 0, b"0123").await.map(drop),
+        temp.store.commit(&upload, &address("cd")).await.map(drop),
+        temp.store.put(&address("ef"), b"new").await.map(drop),
+    ];
+    for refused in refusals {
+        assert!(matches!(refused, Err(BlobError::Degraded)), "{refused:?}");
+    }
+    assert_eq!(
+        temp.store.read_at(&kept, 0, 16).await.expect("reads go on"),
+        Some(b"kept".to_vec())
+    );
+    assert!(
+        temp.store.abandon(&upload).await.expect("abandon"),
+        "a stage can still be dropped"
+    );
+
+    temp.restart()
+        .await
+        .begin(&next)
+        .await
+        .expect("a restart clears the mark");
+}
+
+/// A rename whose directory flush failed is a failed commit, and the next commit of the address
+/// replaces the file it left.
+#[tokio::test]
+async fn a_commit_whose_directory_flush_failed_is_replaced_by_the_next() {
+    let temp = TempStore::open().await;
+    let target = address("ab12");
+    let upload = UploadId::new("first");
+    temp.store.begin(&upload).await.expect("begin");
+    temp.store
+        .write_staged(&upload, 0, b"verified")
+        .await
+        .expect("write");
+    temp.fail_next_flush(FlushSite::Shard);
+    let failed = temp.store.commit(&upload, &target).await;
+    assert!(
+        matches!(failed, Err(BlobError::FlushFailed { .. })),
+        "{failed:?}"
+    );
+
+    // What a crash could leave under the name the rename made.
+    std::fs::write(blob_path(&temp.root, &target), b"\0\0\0").expect("damage it");
+    let restarted = temp.restart().await;
+    let again = UploadId::new("second");
+    restarted.begin(&again).await.expect("begin");
+    restarted
+        .write_staged(&again, 0, b"verified")
+        .await
+        .expect("write");
+    restarted.commit(&again, &target).await.expect("commit");
+    assert_eq!(
+        restarted.read_at(&target, 0, 16).await.expect("read"),
+        Some(b"verified".to_vec())
+    );
+}
+
+/// A process can stop between a commit's rename and its flush. Whoever then finds the blob in place
+/// flushes every entry that reaches it, and gets no answer when that fails.
+#[tokio::test]
+async fn claiming_a_blob_found_in_place_flushes_it_first() {
+    let target = address("ab12");
+    for site in [FlushSite::Parent, FlushSite::Shard] {
+        let temp = TempStore::open().await;
+        std::fs::create_dir_all(shard_dir(&temp.root, &target)).expect("a shard");
+        std::fs::write(blob_path(&temp.root, &target), b"renamed").expect("a blob");
+
+        temp.fail_next_flush(site);
+        let claimed = temp.store.claim(&target).await;
+        assert!(
+            matches!(claimed, Err(BlobError::FlushFailed { .. })),
+            "{site:?}: {claimed:?}"
+        );
+        let again = temp.store.claim(&target).await;
+        assert!(matches!(again, Err(BlobError::Degraded)), "{again:?}");
+
+        let restarted = temp.restart().await;
+        let claimed = restarted.claim(&target).await.expect("flushed");
+        assert_eq!(claimed.map(|stat| stat.size), Some(7));
+    }
+
+    let temp = TempStore::open().await;
+    assert_eq!(temp.store.claim(&target).await.expect("absent"), None);
+    assert!(!shard_dir(&temp.root, &target).exists());
+}
+
+/// Prunes `ab/12` as `gc` in its own process does, and makes it again as another commit does before
+/// it flushes anything.
+fn prune_and_make_again(root: &Path) {
+    let shard = shard_dir(root, &address("ab12"));
+    std::fs::remove_dir(&shard).expect("the prune of an empty shard");
+    std::fs::remove_dir(shard.parent().expect("a parent")).expect("the prune of its parent");
+    std::fs::create_dir_all(&shard).expect("the other commit's mkdir");
+}
+
+/// A shard this process flushed once can have been pruned by another process and made again since,
+/// and its entry in its parent is then nobody's yet: every write that lands there flushes it.
+#[tokio::test]
+async fn a_shard_another_process_pruned_and_made_again_is_flushed_again() {
+    let target = address("ab12");
+    for write in ["commit", "put", "claim"] {
+        let temp = TempStore::open().await;
+        let upload = UploadId::new("staged");
+        temp.store.begin(&upload).await.expect("begin");
+        temp.store
+            .write_staged(&upload, 0, b"one")
+            .await
+            .expect("write");
+        temp.store.put(&target, b"one").await.expect("put");
+
+        let gc = temp.restart().await;
+        assert!(gc.remove(&target).await.expect("remove"));
+        std::fs::create_dir_all(shard_dir(&temp.root, &target)).expect("the other commit's mkdir");
+
+        temp.fail_next_flush(FlushSite::Parent);
+        let landed = match write {
+            "commit" => temp.store.commit(&upload, &target).await.map(drop),
+            "put" => temp.store.put(&target, b"one").await.map(drop),
+            _ => {
+                std::fs::write(blob_path(&temp.root, &target), b"one").expect("its rename");
+                temp.store.claim(&target).await.map(drop)
+            }
+        };
+        assert!(
+            matches!(landed, Err(BlobError::FlushFailed { .. })),
+            "{write}: {landed:?}"
+        );
+    }
+}
+
+/// The same prune can land between a commit's look at its shard and its rename, so what is flushed
+/// before the rename vouches for nothing: each directory on the way to the blob is flushed after.
+#[tokio::test]
+async fn a_shard_pruned_and_made_again_under_a_commit_is_flushed_after_the_rename() {
+    let target = address("ab12");
+    // The steps from the rename on: the rename, the shard, its parent, `blobs/`, `incoming/`.
+    for after_the_rename in 1..=4 {
+        let temp = TempStore::open().await;
+        let upload = UploadId::new("staged");
+        temp.store.begin(&upload).await.expect("begin");
+        temp.store
+            .write_staged(&upload, 0, b"one")
+            .await
+            .expect("write");
+        *temp.store.before_rename.lock().expect("unpoisoned") = Some(prune_and_make_again);
+
+        temp.store.steps.arm(after_the_rename);
+        let committed = temp.store.commit(&upload, &target).await;
+        assert!(
+            matches!(committed, Err(BlobError::FlushFailed { .. })),
+            "step {after_the_rename}: {committed:?}"
+        );
+        assert!(
+            blob_path(&temp.root, &target).exists(),
+            "step {after_the_rename} is after the rename"
+        );
+    }
+}
+
+/// A prune that nobody followed with a new directory fails the commit, and its stage is still whole.
+#[tokio::test]
+async fn a_shard_pruned_under_a_commit_fails_it_and_keeps_the_stage() {
+    let temp = TempStore::open().await;
+    let target = address("ab12");
+    let upload = UploadId::new("staged");
+    temp.store.begin(&upload).await.expect("begin");
+    temp.store
+        .write_staged(&upload, 0, b"one")
+        .await
+        .expect("write");
+    *temp.store.before_rename.lock().expect("unpoisoned") = Some(|root| {
+        std::fs::remove_dir(shard_dir(root, &address("ab12"))).expect("the prune");
+    });
+    let committed = temp.store.commit(&upload, &target).await;
+    assert!(
+        matches!(committed, Err(BlobError::Backend { .. })),
+        "{committed:?}"
+    );
+    temp.store.commit(&upload, &target).await.expect("again");
+    assert_eq!(
+        temp.store.read_at(&target, 0, 16).await.expect("read"),
+        Some(b"one".to_vec())
+    );
+}
+
+/// Below the reserve only new upload bytes are refused. What finishes an upload, records one or
+/// frees space still runs.
+#[tokio::test]
+async fn below_the_reserve_only_new_upload_bytes_are_refused() {
+    let mut temp = TempStore::open().await;
+    let upload = UploadId::new("in-flight");
+    temp.store.begin(&upload).await.expect("begin");
+    temp.store
+        .write_staged(&upload, 0, b"staged")
+        .await
+        .expect("above the reserve a range lands");
+
+    temp.store.reserve = FreeSpaceReserve::Bytes(u64::MAX);
+    let full = |result: Result<(), BlobError>| {
+        assert!(
+            matches!(result, Err(BlobError::StorageFull { .. })),
+            "{result:?}"
+        );
+    };
+    full(temp.store.admits_writes().await);
+    full(temp.store.begin(&UploadId::new("new")).await);
+    full(temp.store.write_staged(&upload, 6, b"more").await.map(drop));
+
+    let address = address("aa");
+    temp.store.commit(&upload, &address).await.expect("commit");
+    temp.store
+        .put(&address, b"metadata")
+        .await
+        .expect("a put lands");
+    assert!(temp.store.remove(&address).await.expect("remove"));
 }
 
 /// An `ENOSPC` from any operation is the port's `StorageFull`, never a backend detail.
@@ -395,7 +654,11 @@ async fn a_quarantined_blob_keeps_a_sibling_reason_record() {
 
     assert_eq!(
         temp.store.quarantined().await.expect("quarantined"),
-        vec![QuarantinedBlob { address, reason }],
+        vec![QuarantinedBlob {
+            address,
+            reason,
+            size: 20,
+        }],
         "and the record round-trips back through the port"
     );
 }
@@ -448,7 +711,11 @@ async fn a_quarantine_that_cannot_write_its_reason_leaves_the_blob_in_place() {
     );
     assert_eq!(
         temp.store.quarantined().await.expect("listing"),
-        vec![QuarantinedBlob { address, reason }]
+        vec![QuarantinedBlob {
+            address,
+            reason,
+            size: 4,
+        }]
     );
 }
 
@@ -503,4 +770,131 @@ async fn the_staged_listing_ignores_names_this_port_would_never_have_written() {
         .expect("plant a suffixless name");
 
     assert_eq!(temp.store.staged().await.expect("staged"), vec![upload]);
+}
+
+/// The address `bytes` hash to.
+fn address_of(bytes: &[u8]) -> ContentAddress {
+    ContentAddress::parse(&capsule_core::crypto::hash::hash_bytes(bytes).to_hex())
+        .expect("a digest is an address")
+}
+
+/// A blob the device cannot read is held like one that reads wrong, and the listing says why
+/// (#1370).
+#[tokio::test]
+async fn a_blob_the_device_cannot_read_is_quarantined() {
+    let temp = TempStore::open().await;
+    let address = address_of(b"on a bad sector");
+    temp.store
+        .put(&address, b"on a bad sector")
+        .await
+        .expect("put");
+    *temp
+        .store
+        .fail_read
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+
+    let found = temp
+        .store
+        .recheck(&address, Timestamp::UNIX_EPOCH)
+        .await
+        .expect("recheck");
+    assert!(
+        matches!(found, crate::blob::Recheck::Unreadable { .. }),
+        "{found:?}"
+    );
+    assert_eq!(temp.store.stat(&address).await.expect("stat"), None);
+    let held = temp.store.quarantined().await.expect("listing");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].reason.code, crate::blob::UNREADABLE);
+}
+
+/// Bytes stored while the old ones were being condemned were hashed on the way in and may already
+/// be attested, so however the two interleave they are what the address holds afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn condemning_old_bytes_never_takes_the_ones_that_replaced_them() {
+    let temp = TempStore::open().await;
+    let address = address_of(b"good");
+    for round in 0..200 {
+        std::fs::write(blob_path(&temp.root, &address), b"rot").unwrap_or_else(|_| {
+            // The last round's shard was pruned.
+            std::fs::create_dir_all(shard_dir(&temp.root, &address)).expect("a shard");
+            std::fs::write(blob_path(&temp.root, &address), b"rot").expect("damage");
+        });
+        let (condemned, stored) = tokio::join!(
+            temp.store.recheck(&address, Timestamp::UNIX_EPOCH),
+            temp.store.put(&address, b"good"),
+        );
+        // A shard pruned under a write fails the write, which its caller retries.
+        if stored.is_err() {
+            continue;
+        }
+        condemned.expect("recheck");
+        assert_eq!(
+            temp.store.read_at(&address, 0, 8).await.expect("read"),
+            Some(b"good".to_vec()),
+            "round {round}"
+        );
+    }
+}
+
+/// The measurement #1244 asks for: a 1 GiB upload written chunk by chunk through the store, which
+/// flushes each, and the same writes with one flush at the end. Prints; asserts nothing.
+///
+/// Run it on the disk in question, which `/tmp` often is not:
+/// `CAPSULE_MEASURE_DIR=/srv/blobs cargo test --release -p capsule-server --lib -- --ignored
+/// --nocapture measure_the_flush_of_each_chunk`.
+#[tokio::test]
+#[ignore = "a measurement, not a check"]
+async fn measure_the_flush_of_each_chunk() {
+    use std::time::Instant;
+
+    use tokio::io::AsyncWriteExt as _;
+
+    const MIB: usize = 1024 * 1024;
+    let dir = std::env::var_os("CAPSULE_MEASURE_DIR").expect("CAPSULE_MEASURE_DIR names a disk");
+    let root = tempfile::tempdir_in(dir).expect("a directory on that disk");
+    let store = FilesystemBlobStore::open(root.path())
+        .await
+        .expect("a store");
+    for (total, chunk) in [
+        (64 * MIB, 64 * 1024),
+        (1024 * MIB, MIB),
+        (1024 * MIB, 4 * MIB),
+        (1024 * MIB, 16 * MIB),
+    ] {
+        let bytes = vec![0xA5_u8; chunk];
+        let chunks = total / chunk;
+
+        let upload = UploadId::new(format!("each-{chunk}"));
+        store.begin(&upload).await.expect("a stage");
+        let started = Instant::now();
+        for n in 0..chunks {
+            store
+                .write_staged(&upload, (n * chunk) as u64, &bytes)
+                .await
+                .expect("a chunk");
+        }
+        let each = started.elapsed();
+        store.abandon(&upload).await.expect("the stage goes");
+
+        let path = root.path().join("one-flush");
+        let started = Instant::now();
+        let mut file = tokio::fs::File::create(&path).await.expect("a file");
+        for _ in 0..chunks {
+            file.write_all(&bytes).await.expect("a chunk");
+            file.flush().await.expect("the write is handed over");
+        }
+        file.sync_all().await.expect("one flush");
+        let once = started.elapsed();
+        tokio::fs::remove_file(&path).await.expect("the file goes");
+
+        let rate = |took: std::time::Duration| chunks as f64 / took.as_secs_f64();
+        println!(
+            "{chunks} chunks of {} KiB: {:.0}/s flushed each ({each:?}), {:.0}/s flushed once ({once:?})",
+            chunk / 1024,
+            rate(each),
+            rate(once),
+        );
+    }
 }

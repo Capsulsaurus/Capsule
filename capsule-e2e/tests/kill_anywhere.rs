@@ -32,6 +32,9 @@
 //!   outcome per library asset, and the files in its output directory are the corpus, byte for
 //!   byte.
 //!
+//! A collector with no grace window runs beside every seeded phase (#1366, #1367). Whatever it can
+//! take from a finalization shows as a row without its blob, or as a phase that never converges.
+//!
 //! A kill point is a fraction of the phase (see `capsule_e2e::killpoints`), scaled by how long
 //! the same phase took in an unkilled baseline run over the same corpus. A point that lands
 //! after the process already exited is logged as such: the rerun must converge either way.
@@ -52,6 +55,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use capsule_e2e::fixtures::synthetic_jpeg_sized;
@@ -64,12 +69,12 @@ use capsule_e2e::{
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::AuthClient;
 use capsule_sdk::sync::ChangeKind;
-use capsule_server::boot;
 use capsule_server::client_addr::ClientAddr;
 use capsule_server::config::{Config, Demands, Overrides};
 use capsule_server::counter::postgres::PostgresCounters;
 use capsule_server::counter::{CounterKey, CounterStore as _};
 use capsule_server::scrub::{self, Depth, Finding};
+use capsule_server::{boot, gc};
 use capsule_test_postgres::{DATABASE, PostgresContainer, Request};
 use server_migration::MigratorTrait as _;
 use tempfile::TempDir;
@@ -159,6 +164,7 @@ impl Backends {
     fn environment(&self) -> Vec<(String, String)> {
         vec![
             ("DATABASE_URL".to_owned(), self.database_url.clone()),
+            ("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned()),
             ("JWT_ED25519_DER".to_owned(), JWT_ED25519_DER.to_owned()),
             (
                 "ATTESTATION_KEY_SEED".to_owned(),
@@ -218,24 +224,65 @@ impl World {
         }
     }
 
-    /// The server's integrity scrub over the same Postgres and blob root the server
-    /// process writes, run in-process through the composition root `capsule-server scrub` runs,
-    /// so the findings come back typed rather than parsed out of a report.
-    async fn scrub(&self) -> Vec<Finding> {
+    /// The operator's workers over the same Postgres and blob root the server process writes,
+    /// assembled in-process through the composition root the subcommands run.
+    async fn maintenance(&self) -> boot::Maintenance {
         let mut env: BTreeMap<String, String> = self.backends.environment().into_iter().collect();
         env.insert(
             "BLOB_ROOT".to_owned(),
             self.blob_root.path().display().to_string(),
         );
+        // No window: what keeps a blob is then only what names it (#1366, #1367).
+        env.insert("GC_GRACE_WINDOW_HOURS".to_owned(), "0".to_owned());
         let config = Config::load(&env, &Overrides::default(), Demands::Maintenance)
             .expect("the durable maintenance profile loads");
-        let maintenance = boot::assemble_maintenance(&config)
+        boot::assemble_maintenance(&config)
             .await
-            .expect("the maintenance workers assemble over the durable backends");
+            .expect("the maintenance workers assemble over the durable backends")
+    }
+
+    /// Collect without pause until the answer is dropped, beside whatever the phases do.
+    async fn collect_throughout(&self) -> Collecting {
+        let maintenance = self.maintenance().await;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let task = tokio::spawn(async move {
+            let mut swept = 0;
+            while !stopping.load(Ordering::SeqCst) {
+                swept += gc::collect(&maintenance.collection, gc::Mode::Apply)
+                    .await
+                    .expect("a collection pass finishes")
+                    .swept
+                    .len();
+                tokio::task::yield_now().await;
+            }
+            swept
+        });
+        Collecting { stop, task }
+    }
+
+    /// The server's integrity scrub, `capsule-server scrub`, with the findings typed rather than
+    /// parsed out of a report.
+    async fn scrub(&self) -> Vec<Finding> {
+        let maintenance = self.maintenance().await;
         scrub::scrub(&maintenance.scrub, Depth::Structural)
             .await
             .expect("the scrub finishes")
             .findings
+    }
+}
+
+/// A collector running beside the pipeline.
+struct Collecting {
+    stop: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<usize>,
+}
+
+impl Collecting {
+    /// Stop after the pass under way, answering how many blobs were swept.
+    async fn stop(self) -> usize {
+        self.stop.store(true, Ordering::SeqCst);
+        self.task.await.expect("every collection pass finished")
     }
 }
 
@@ -534,8 +581,11 @@ async fn every_seeded_kill_converges_to_durable_once_and_indexed_once() {
         );
         let mut run = Run::provision(&world, &format!("seed-{seed}")).await;
         for phase in PHASES {
+            let collecting = world.collect_throughout().await;
             run.run_killed(&mut world, plan.point(phase), reference[&phase]);
             let output = run.run(phase).success();
+            let swept = collecting.stop().await;
+            eprintln!("  the collector swept {swept} blobs meanwhile");
             assert_converged(&world, &run, phase, &output).await;
         }
     }

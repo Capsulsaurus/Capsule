@@ -13,18 +13,6 @@ trust, with registration closed to strangers.
 
 You build the server from source. It stores only ciphertext and never decodes media.
 
-## What protects a server today, and what does not
-
-Read this before the rest. Each of these is designed and **not built**, and the sections below do not rely on it.
-
-| Not built                           | What that means for you                                       | Issue                                                        |
-| ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| A quota on new accounts             | Anyone who can register can fill your disk                    | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
-| A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
-| A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
-| A lock on the blob directory        | Nothing stops two servers from sharing one                    | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
-| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
-
 ## What you need
 
 - **PostgreSQL 18**: the durable index (accounts, assets, quota) and the server's expiring state
@@ -63,9 +51,9 @@ PostgreSQL may live on a different filesystem, disk or host from `BLOB_ROOT`.
   each owner's `ledger/<owner>/.lock` before appending
   ([](/design/filesystem/server/#concurrent-appenders)).
 - **One `serve` per blob directory.** Upload chunks and finalization are claimed inside the serving
-  process ([](/design/transfer/upload/)), so two `serve` processes on one tree, on one host or on
-  two, are not supported. `gc`, `purge` and `scrub` may run beside it; `rebuild --apply` needs it
-  stopped ([](#maintenance)).
+  process ([](/design/transfer/upload/)), so it locks `.server/lock` and a second `serve` on the tree
+  refuses to start, on the same host or another. `gc`, `purge` and `scrub` may run beside it;
+  `rebuild --apply` takes the same lock, so it needs the server stopped ([](#maintenance)).
 
 | Concern       | Supported                                                                                       | Not supported                                                                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -75,6 +63,10 @@ PostgreSQL may live on a different filesystem, disk or host from `BLOB_ROOT`.
 | NFS           | NFSv4, or NFSv3 with its lock manager, exported `sync`                                          | Exported `async`, which acknowledges writes the NFS server has not stored; mounted `nolock`, `local_lock=flock` or `local_lock=all`, which keep locks to one host |
 | Several disks | One filesystem over RAID, LVM, ZFS or btrfs                                                     | Pooling and union filesystems (mergerfs, Unraid user shares under `/mnt/user`): a rename between member disks is a copy, not an atomic rename                     |
 | Containers    | A Kubernetes PersistentVolume or a container volume, on a filesystem supported above            | A container's own writable layer; a macOS or Windows host directory bind-mounted into a container VM. Use a volume inside the VM                                  |
+
+`serve` refuses to start on a FUSE, SMB, 9P, VirtualBox shared or FAT filesystem, and where a trial rename or lock
+does not behave. It cannot see the rest of the table: a wrong mount option, a disabled barrier, a disk that
+lies about flushes. Starting is not proof that the directory is safe.
 
 On Linux, `flock` over NFS is emulated with byte-range locks, which the lock manager shares between
 hosts. With locking disabled, `serve` and `purge --apply` on different hosts can interleave their
@@ -162,6 +154,10 @@ Start `serve` only once the clock is synchronized. Under systemd, order it after
 `time-sync.target` with `chrony-wait.service` enabled. A virtual
 machine restored from a snapshot resumes with the snapshot's clock: let chrony step it before `serve`
 starts. `makestep` steps only in the first three updates, so restart chrony after a restore.
+
+`serve` refuses to start when its clock is more than five minutes behind the newest instant it has
+recorded, and names both. It cannot detect a clock that is ahead, which looks the same as a server that
+was stopped. While it runs, a backward step of more than a second is logged at `ERROR`.
 
 ## Hardware
 
@@ -262,8 +258,8 @@ Quadlet and Kubernetes.
   use one replica with the `Recreate` update strategy: a rolling update starts the new server
   while the old one still serves.
 - **Migrations** run from the same image tag before `serve` starts, as a Job, an init container or
-  a one-shot unit: `capsule-server-migration up` ([](#migrate-then-start)). Run one at a time:
-  two concurrent runs are not serialized.
+  a one-shot unit: `capsule-server-migration up` ([](#migrate-then-start)). A second run started
+  beside it waits, then finds nothing left to do.
 - **Upgrades** stop the old server before the migration runs: scale the Deployment to 0, or stop the
   unit, after taking a backup. The old server then never runs on a newer schema.
 - **Maintenance** commands run from the same image, as the same user, on the same volume, as
@@ -303,6 +299,7 @@ naming every missing variable at once, without:
 | `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                                                            |
 | `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key                                           |
 | `ACCOUNT_SECRET_KEY`   | 32 random bytes in base64, which seal second-factor secrets in the database and sign device tokens; independent of both |
+| `QUOTA_HARD_LIMIT`     | What one account may store, such as `100GiB`, or `unlimited`. Not needed when passwords are disabled                    |
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every
@@ -326,6 +323,24 @@ Two more have defaults that suit only a server on your own machine, and `serve` 
 `SYNC_CURSOR_MAC_KEY` is derived from `JWT_ED25519_DER` when unset, so rotating the token key also
 invalidates outstanding sync cursors unless you set it explicitly. Federation is off unless
 `FEDERATION_ENABLED=true` and `FEDERATION_URL` are set; leave it off.
+
+### Storage limits
+
+`QUOTA_HARD_LIMIT` bounds each account. Anyone who can register can fill a disk that has no limit, so
+`unlimited` is a value you have to write, and the log repeats it at every start. Clients warn at
+`QUOTA_SOFT_LIMIT` (80% of the hard limit unless set), and `QUOTA_GRACE_DAYS` (14) is how long an
+account past its hard limit may still change metadata. Deleting always works.
+
+```sh
+capsule-server quota set-limit USER_ID --hard 500GiB
+capsule-server quota clear-limit USER_ID
+```
+
+`BLOB_RESERVE` is free space on the blob volume that uploads may not use, by default the larger of 2%
+of the volume and 4 GiB. Below it new uploads wait, while uploads already received finish and deleting
+still works. On a volume smaller than that, set it lower or nothing can be uploaded.
+
+### Reverse proxy addresses
 
 Name your reverse proxy so the per-source rate limits see the client rather than the proxy.
 
@@ -428,9 +443,15 @@ default to a dry run:
   also needs the server's `ATTESTATION_KEY_SEED`, because each purge is signed into the
   owner ledger ([](/design/filesystem/server/#the-owner-ledger)) first, and refuses without it. It
   exits non-zero when the ledger could not record a purge; that asset is kept for the next run.
-- `capsule-server scrub [--deep]`: read-only integrity check of the index against the blob store.
-  It **exits non-zero on any finding**, so alert on that
-  ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
+- `capsule-server scrub [--deep]`: checks the index against the blob store. It **exits non-zero on
+  any finding**, so alert on that ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
+  With `--deep` it also reads stored bytes back from the disk. Run it daily: each run goes on where
+  the last one stopped and reads up to `--budget` bytes, or more when it would otherwise not read
+  every blob within 30 days. A blob that is damaged or missing is recorded as lost, its bytes are
+  set aside, and a device that still holds the photo uploads it again at its next `capsule push`.
+- `capsule-server quarantine`: lists what was set aside, how long ago, and whether an asset still
+  needs it. `--apply` deletes what it lists, and `--older-than-days` narrows both. `gc --apply`
+  deletes the damaged copy of a photo by itself 30 days after a device uploaded it again.
 
 After restoring a backup or losing the database, rebuild the index from the owner ledgers under
 `BLOB_ROOT` ([](/design/filesystem/server/#rebuild)). Set `ATTESTATION_KEY_SEED` on the host so it

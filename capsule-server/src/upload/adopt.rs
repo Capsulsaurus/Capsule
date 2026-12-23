@@ -138,7 +138,7 @@ pub async fn adopt(
     // The size is the store's, never the request's: a receipt attests to what the server holds.
     let Some(stat) = context
         .blobs()
-        .stat(adoption.address)
+        .claim(adoption.address)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the blob store could not answer for an adopted blob");
@@ -287,6 +287,7 @@ fn draft(
         FinalizeFailure::Unavailable("a content address is not a digest".to_owned())
     })?;
     Ok(ReceiptDraft {
+        owner_id: adoption.owner.clone(),
         crypto_suite_id: adoption.crypto_suite_id,
         protocol_version: adoption.protocol_version.to_owned(),
         upload_id: UploadId::new(Uuid::now_v7().to_string()),

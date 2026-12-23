@@ -35,11 +35,11 @@ use uuid::Uuid;
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, FeedPosition,
-    HoldOutcome, LifecycleOp, NamedBlobs, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome,
-    Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
+    HoldOutcome, LifecycleOp, Loss, LossRecord, NamedBlobs, OpAction, OpBlob, OpOutcome,
+    PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
 };
 use crate::album::{AlbumRecord, AlbumStore};
-use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptSigner};
+use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptPlace, ReceiptSigner};
 use crate::blob::ContentAddress;
 use crate::blob::address::CONTENT_ADDRESS_LEN;
 use crate::directory::{DeviceDirectoryStore, PublishedDirectory};
@@ -371,6 +371,77 @@ pub async fn original_held_follows_the_original_blob(index: &dyn AssetIndex) {
         ChangeKind::Updated,
         "a reader that had already seen the asset saw it created a second time"
     );
+}
+
+/// A lost blob leaves every entry that names it, which is published again, and comes back the same
+/// way when it is repaired; one nothing names is not recorded (#1370).
+pub async fn a_lost_blob_leaves_the_feed_until_it_is_repaired(index: &dyn AssetIndex) {
+    let owner = OwnerId::new("lost-owner");
+    let (asset, _) = publish(index, "lost", 1).await;
+    let seq = record(index, &asset, blob(BlobRole::Original, "lost-o"))
+        .await
+        .expect("published");
+    let whole = ok(index.feed_page(&owner, 0, 10).await, "page the feed").remove(0);
+    let original = whole.blobs[0].address.clone();
+    let at = |seconds| Timestamp::from_second(seconds).expect("an instant");
+    let mine = || async {
+        ok(index.losses().await, "losses")
+            .into_iter()
+            .find(|loss| loss.address == original)
+    };
+
+    assert!(!ok(index.record_repair(&original, at(1)).await, "repair"));
+    assert_eq!(
+        ok(index.record_loss(&original, at(2)).await, "lose"),
+        LossRecord::Recorded { entries: 1 }
+    );
+    assert_eq!(
+        ok(index.record_loss(&original, at(3)).await, "lose again"),
+        LossRecord::Known
+    );
+    assert_eq!(
+        mine().await,
+        Some(Loss {
+            address: original.clone(),
+            found_at: at(2),
+            repaired_at: None
+        })
+    );
+    let entry = ok(index.feed_page(&owner, seq, 10).await, "page the feed").remove(0);
+    assert_eq!(entry.asset_id, asset);
+    assert!(!entry.original_held);
+    assert!(entry.blobs.is_empty());
+    assert_eq!(entry.metadata, whole.metadata);
+    let album = ok(
+        index.album_feed_page(&owner, &entry.album_id, 0, 10).await,
+        "page the album",
+    );
+    assert!(!album[0].original_held, "the album's page says the same");
+
+    assert!(ok(index.record_repair(&original, at(4)).await, "repair"));
+    let back = ok(
+        index.feed_page(&owner, entry.sync_seq, 10).await,
+        "page the feed",
+    )
+    .remove(0);
+    assert!(back.original_held);
+    assert_eq!(back.blobs, whole.blobs);
+
+    // Lost a second time, it is a new loss.
+    assert_eq!(
+        ok(index.record_loss(&original, at(5)).await, "lose"),
+        LossRecord::Recorded { entries: 1 }
+    );
+    assert_eq!(mine().await.map(|loss| loss.found_at), Some(at(5)));
+    assert!(ok(index.forget_loss(&original).await, "forget"));
+    assert_eq!(mine().await, None);
+
+    let stray = blob(BlobRole::Original, "lost-stray").address;
+    assert_eq!(
+        ok(index.record_loss(&stray, at(6)).await, "lose"),
+        LossRecord::Unreferenced
+    );
+    assert!(!ok(index.forget_loss(&stray).await, "forget"));
 }
 
 /// A derivative's signed manifest is a plural role that reaches the feed on its own list (#556):
@@ -2981,6 +3052,7 @@ pub async fn a_lifecycle_write_moves_the_names_it_repoints(index: &dyn AssetInde
 /// The draft a finalization of `upload` against `case`'s asset `n` hands the index.
 pub(crate) fn draft(case: &str, n: u32, upload: &str, record: &BlobRecord) -> ReceiptDraft {
     ReceiptDraft {
+        owner_id: OwnerId::new(format!("{case}-owner")),
         crypto_suite_id: 1,
         protocol_version: "2026-01-01".to_owned(),
         upload_id: UploadId::new(format!("{case}-{upload}")),
@@ -2997,8 +3069,11 @@ pub(crate) fn draft(case: &str, n: u32, upload: &str, record: &BlobRecord) -> Re
 
 /// What the log holds for `upload` — the read a client's receipt request makes.
 async fn logged(receipts: &dyn ReceiptLog, upload: &UploadId) -> Option<CustodyReceipt> {
-    match receipts.for_upload(upload).await {
-        Ok(found) => found,
+    match receipts.filed_for_upload(upload).await {
+        Ok(found) => found.map(|filed| match filed.place {
+            ReceiptPlace::Held(receipt) => *receipt,
+            ReceiptPlace::Ledger(at) => panic!("nothing ledgered {upload}, and it is at {at}"),
+        }),
         Err(error) => panic!("the receipt log could not answer for {upload}: {error}"),
     }
 }
@@ -3429,7 +3504,7 @@ pub async fn a_retried_custody_write_returns_the_same_receipt(
     );
     assert_eq!(
         ok(
-            receipts.for_asset(&asset).await,
+            receipts.filed_for_asset(&asset).await,
             "list the asset's receipts"
         )
         .len(),
@@ -3622,25 +3697,33 @@ pub async fn a_ledger_head_only_rises_until_it_is_reset(index: &dyn AssetIndex) 
 
     assert_eq!(read(&owner).await, None);
     ok(
-        index.record_ledger_head(&owner, head(2, b"two")).await,
+        index
+            .record_ledger_head(&owner, head(2, b"two"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a head",
     );
     assert_eq!(read(&owner).await, Some(head(2, b"two")));
 
     // A late, lower record does not pull the anchor back below an entry the ledger holds.
     ok(
-        index.record_ledger_head(&owner, head(1, b"one")).await,
+        index
+            .record_ledger_head(&owner, head(1, b"one"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a lower head",
     );
     assert_eq!(read(&owner).await, Some(head(2, b"two")));
     // A second claim to the recorded position does not replace its hash.
     ok(
-        index.record_ledger_head(&owner, head(2, b"rival")).await,
+        index
+            .record_ledger_head(&owner, head(2, b"rival"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a rival head",
     );
     assert_eq!(read(&owner).await, Some(head(2, b"two")));
     ok(
-        index.record_ledger_head(&owner, head(5, b"five")).await,
+        index
+            .record_ledger_head(&owner, head(5, b"five"), Timestamp::UNIX_EPOCH)
+            .await,
         "record a higher head",
     );
     assert_eq!(read(&owner).await, Some(head(5, b"five")));
@@ -3672,6 +3755,44 @@ pub async fn a_ledger_head_only_rises_until_it_is_reset(index: &dyn AssetIndex) 
         "clear an absent head",
     );
     assert_eq!(read(&other).await, None);
+}
+
+/// The newest recorded instant is the newest any owner recorded, whatever came after it, until an
+/// operator acknowledges it; then none is past the instant they did (#1480).
+///
+/// Far in the future, so the instants other cases record do not reach it.
+pub async fn the_newest_recorded_instant_holds_until_it_is_acknowledged(index: &dyn AssetIndex) {
+    let owner = OwnerId::new("recorded-owner");
+    let other = OwnerId::new("recorded-other-owner");
+    let at = |seconds: i64| Timestamp::from_second(9_000_000_000 + seconds).expect("an instant");
+    let record = |owner, seq, seconds| async move {
+        let head = LedgerHead {
+            seq,
+            hash: capsule_core::crypto::hash::hash_bytes(b"recorded"),
+        };
+        ok(
+            index.record_ledger_head(owner, head, at(seconds)).await,
+            "record a head",
+        );
+    };
+    let newest = || async { ok(index.newest_recorded().await, "read the newest instant") };
+
+    record(&owner, 1, 50).await;
+    record(&owner, 2, 20).await;
+    record(&other, 1, 30).await;
+    assert_eq!(newest().await, Some(at(50)));
+
+    ok(
+        index.acknowledge_recorded(at(50), at(10)).await,
+        "acknowledge an instant",
+    );
+    assert_eq!(newest().await, Some(at(10)));
+    record(&owner, 3, 15).await;
+    assert_eq!(newest().await, Some(at(15)));
+
+    for owner in [&owner, &other] {
+        ok(index.reset_ledger_head(owner, None).await, "clear a head");
+    }
 }
 
 /// The row a rebuild reconstructs for `case`'s asset `n`, published at `sync_seq`.
@@ -3835,6 +3956,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_singular_role_cannot_be_repointed(index).await;
     recording_against_an_unreserved_asset_is_not_found(index).await;
     original_held_follows_the_original_blob(index).await;
+    a_lost_blob_leaves_the_feed_until_it_is_repaired(index).await;
     derivative_manifests_are_plural_and_reach_the_feed_apart(index).await;
     the_change_kind_is_relative_to_the_reader(index).await;
     paging_is_ordered_bounded_and_resumable(index).await;
@@ -3875,6 +3997,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     the_row_walk_orders_by_the_identifiers_own_bytes(index).await;
     a_sync_epoch_starts_at_zero_and_only_rises(index).await;
     a_ledger_head_only_rises_until_it_is_reset(index).await;
+    the_newest_recorded_instant_holds_until_it_is_acknowledged(index).await;
     a_restored_row_keeps_its_number_and_the_allocator_moves_past_it(index).await;
     a_restored_row_without_a_number_takes_the_allocators_next(index).await;
     a_restored_rows_two_numbers_are_restored_apart(index).await;

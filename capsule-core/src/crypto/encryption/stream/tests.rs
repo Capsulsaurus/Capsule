@@ -416,3 +416,61 @@ fn fixed_prefix_regenerates_identical_ciphertext() {
     assert_eq!(m1.nonce_prefix, prefix);
     assert_eq!(decrypt_asset_vec(&KEY, &prefix, &c1).unwrap(), plaintext);
 }
+
+/// The reader yields what [`decrypt_asset`] writes, at every size around a chunk boundary and
+/// whatever the reads ask for.
+#[test]
+fn plaintext_reader_yields_the_plaintext() {
+    let key = [7; 32];
+    for len in [
+        0,
+        1,
+        PLAINTEXT_CHUNK - 1,
+        PLAINTEXT_CHUNK,
+        PLAINTEXT_CHUNK + 1,
+        3 * PLAINTEXT_CHUNK,
+    ] {
+        let plaintext: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+        let (meta, ciphertext) = encrypt_asset_vec_full(&key, &plaintext);
+        for piece in [7_000, PLAINTEXT_CHUNK * 4] {
+            let mut reader = PlaintextReader::new(&key, &meta.nonce_prefix, ciphertext.as_slice());
+            let mut got = Vec::new();
+            let mut buf = vec![0; piece];
+            loop {
+                match reader.read(&mut buf).unwrap() {
+                    0 => break,
+                    n => got.extend_from_slice(&buf[..n]),
+                }
+            }
+            assert_eq!(got, plaintext, "{len} bytes in pieces of {piece}");
+        }
+    }
+}
+
+/// Damage and truncation, at a chunk boundary included, are errors and never an early end, and a
+/// failed reader stays failed.
+#[test]
+fn plaintext_reader_never_ends_early_on_a_failure() {
+    let key = [7; 32];
+    let (meta, ciphertext) = encrypt_asset_vec_full(&key, &vec![0x5A; 3 * PLAINTEXT_CHUNK]);
+    let mut flipped = ciphertext.clone();
+    flipped[CIPHERTEXT_CHUNK + 5] ^= 1;
+    let cuts = [
+        0,
+        10,
+        CIPHERTEXT_CHUNK,
+        2 * CIPHERTEXT_CHUNK,
+        ciphertext.len() - 1,
+    ];
+    for damaged in cuts
+        .iter()
+        .map(|cut| &ciphertext[..*cut])
+        .chain([flipped.as_slice()])
+    {
+        let mut reader = PlaintextReader::new(&key, &meta.nonce_prefix, damaged);
+        for _ in 0..2 {
+            let error = io::copy(&mut reader, &mut io::sink()).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+    }
+}

@@ -50,11 +50,19 @@ a private report.
 ### It refuses to start
 
 - **Exit status 2, naming variables.** A durable server needs `DATABASE_URL`, `BLOB_ROOT`,
-  `JWT_ED25519_DER`, `ATTESTATION_KEY_SEED` and `ACCOUNT_SECRET_KEY`, and names every missing one at once. See
+  `JWT_ED25519_DER`, `ATTESTATION_KEY_SEED`, `ACCOUNT_SECRET_KEY` and `QUOTA_HARD_LIMIT`, and names every missing one at once. See
   [](/guides/self-hosting/#configure).
 - **The database schema is older than the binary.** `serve` never migrates. Run
   `capsule-server-migration up` on every upgrade, before `serve`
   ([](/guides/self-hosting/#migrate-then-start)).
+- **Another process owns the blob root.** One `serve` runs per blob directory, and
+  `rebuild --apply` counts as one. Stop the other process. The lock ends with the process that held
+  it, so there is no file to delete.
+- **The filesystem is refused.** The directory is on a kind of filesystem that breaks renames, flushes
+  or locks. Move it to one of the supported ones ([](/guides/self-hosting/#blob-directory)).
+- **The clock is behind what was recorded.** The message names the clock and the newest recorded
+  instant. Correct the clock. If it is right, an earlier wrong clock stamped the record: start once with
+  `CLOCK_ACKNOWLEDGE_RECORDED` set to exactly the recorded instant, then remove it.
 - **A trusted-proxy setting is refused.** `TRUSTED_PROXIES` refuses a `/0` network, and
   `TRUSTED_PROXY_HEADER` accepts only `x-forwarded-for` or `forwarded`.
 
@@ -77,6 +85,13 @@ A server that is running prints `listening on <url>` to stdout.
 - Behind a reverse proxy, every client shares the proxy's limits on registration, share links and
   guest uploads, and on password sign-ins, until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
   single sign-on are for the whole server, and naming the proxy does not change them ([](/guides/self-hosting/#configure)).
+
+### Every upload fails after a disk error
+
+A log line at `ERROR` saying a flush of the blob root failed means the disk could not store what it
+was given. The server then refuses new uploads (`503 error.upload.unavailable`) and keeps serving
+reads until it restarts. Check the disk and the kernel log and replace the disk if it is failing,
+then restart the server and run `capsule-server scrub`. Clients send the interrupted files again.
 
 ### The index and the blob store disagree
 
@@ -112,6 +127,7 @@ deleting can remove the context you need to recover.
 1. `capsule verify --library <path>` asks the server whether it durably holds each original.
    `--deep` has the server re-hash the stored bytes instead of only checking they are present, and
    `--signed` keeps the server's signed verdict in the library.
+   If the server lost or damaged a photo this library still holds, `capsule push` uploads it again.
 2. Trashed assets stay recoverable for their retention window:
    `capsule trash restore --library <path> --asset <id>` brings one back
    ([](/guides/user-guide/#delete-safely)).

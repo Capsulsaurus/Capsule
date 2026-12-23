@@ -92,7 +92,7 @@ extension MockTransferStore: UploadPort {
             protocolVersion: MockSidecarFactory.protocolVersion,
             serverID: "capsule.example",
             serverKeyID: Data(MockHash.hex(MockHash.mix(seed), digits: 16).utf8),
-            // Strictly monotonic per server: holding sequence N proves the log
+            // Counts in the owner's chain: holding sequence N proves the chain
             // has at least N entries, which is what bounds silent truncation.
             receiptSequence: UInt64(100000 + ordinal),
             priorReceiptHash: ordinal == 0 ? nil : MockSidecarFactory.chainHash(seed: seed, ref: ref, step: position),

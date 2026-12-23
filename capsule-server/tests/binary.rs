@@ -78,6 +78,11 @@ fn server(args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_capsule-server"));
     for key in [
         "BLOB_ROOT",
+        "BLOB_RESERVE",
+        "QUOTA_HARD_LIMIT",
+        "QUOTA_SOFT_LIMIT",
+        "QUOTA_GRACE_DAYS",
+        "CLOCK_ACKNOWLEDGE_RECORDED",
         "UPLOAD_DIR",
         "DATABASE_URL",
         // Retired (ADR-0015), but still read for the warning that it is ignored: a developer's
@@ -261,6 +266,51 @@ async fn it_binds_serves_the_generated_client_and_drains_on_sigterm() {
         Some(0),
         "a drained shutdown is a successful one"
     );
+}
+
+/// One process owns a blob root: a second `serve` and a `rebuild --apply` are refused while it
+/// runs, the passes that may run beside it are not, and a stopped server lets go.
+#[test]
+fn a_blob_root_has_one_serving_process() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let serving = Serving::spawn(root.path());
+
+    let path = root.path().display().to_string();
+    let mut second = server(&[
+        "serve",
+        "--listen",
+        EPHEMERAL,
+        "--blob-root",
+        &path,
+        "--memory",
+    ]);
+    let (code, stdout, stderr) = run(second.env("JWT_ED25519_DER", EXAMPLE_DER));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(!stdout.contains("listening on"), "it never binds");
+    assert!(
+        stderr.contains("another capsule-server process"),
+        "{stderr}"
+    );
+
+    let (code, _, stderr) = run(&mut operator("rebuild", root.path(), &["--apply"]));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.contains("another capsule-server process"),
+        "{stderr}"
+    );
+    for (beside, extra) in [
+        ("rebuild", &[][..]),
+        ("gc", &["--apply"][..]),
+        ("purge", &[][..]),
+        ("scrub", &[][..]),
+    ] {
+        let (code, _, stderr) = run(&mut operator(beside, root.path(), extra));
+        assert_eq!(code, Some(0), "{beside}: {stderr}");
+    }
+
+    assert_eq!(serving.terminate(), Some(0));
+    let (code, _, stderr) = run(&mut operator("rebuild", root.path(), &["--apply"]));
+    assert_eq!(code, Some(0), "a stopped server lets go: {stderr}");
 }
 
 #[tokio::test]
@@ -681,6 +731,36 @@ fn an_operator_suspends_and_unsuspends_an_accounts_quota() {
     assert_eq!(stdout.trim(), "quota was not suspended: user-1");
 }
 
+#[test]
+fn an_operator_sets_and_clears_an_accounts_own_limit() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let (code, stdout, stderr) = run(&mut operator_act(
+        &["quota", "set-limit", "user-1", "--hard", "2GiB"],
+        root.path(),
+    ));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "quota limit set: user-1 has a limit of its own: 2147483648 bytes; it stores 0 bytes"
+    );
+    let (code, stdout, stderr) = run(&mut operator_act(
+        &["quota", "clear-limit", "user-1"],
+        root.path(),
+    ));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("the deployment's limit: none"), "{stdout}");
+
+    for wrong in [
+        &["--hard", "2GB"][..],
+        &["--hard", "1GiB", "--soft", "2GiB"],
+    ] {
+        let mut args = vec!["quota", "set-limit", "user-1"];
+        args.extend_from_slice(wrong);
+        let (code, _, stderr) = run(&mut operator_act(&args, root.path()));
+        assert_ne!(code, Some(0), "{wrong:?}: {stderr}");
+    }
+}
+
 /// `<args…>` over `root`, in the development profile, holding no key material.
 fn operator_act(args: &[&str], root: &std::path::Path) -> Command {
     let root = root.display().to_string();
@@ -966,10 +1046,11 @@ mod postgres_conformance {
 
     impl Backends {
         /// The settings a durable process needs on top of its blob root and signing key.
-        fn environment(&self) -> [(&str, &str); 3] {
+        fn environment(&self) -> [(&str, &str); 4] {
             [
                 ("DATABASE_URL", self.database_url.as_str()),
                 ("ATTESTATION_KEY_SEED", EXAMPLE_SEED),
+                ("QUOTA_HARD_LIMIT", "unlimited"),
                 ("ACCOUNT_SECRET_KEY", EXAMPLE_ACCOUNT_KEY),
             ]
         }
@@ -1139,6 +1220,7 @@ fn sigterm_before_the_listener_binds_stops_cleanly() {
         )
         .env("JWT_ED25519_DER", EXAMPLE_DER)
         .env("ATTESTATION_KEY_SEED", EXAMPLE_SEED)
+        .env("QUOTA_HARD_LIMIT", "unlimited")
         .env("ACCOUNT_SECRET_KEY", EXAMPLE_ACCOUNT_KEY)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())

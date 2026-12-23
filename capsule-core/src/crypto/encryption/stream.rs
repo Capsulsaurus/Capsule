@@ -15,7 +15,8 @@
 //! any byte range of a ciphertext from its plaintext (a chunk's ciphertext depends only on its
 //! own plaintext, its index and whether it is last), which is what lets an upload resume at any
 //! offset without holding the ciphertext; and [`StreamDecryptor`] opens a ciphertext that
-//! arrives in arbitrary pieces, holding at most two chunks. ADR-0012 records why originals keep
+//! arrives in arbitrary pieces, holding at most two chunks, as [`PlaintextReader`] does for a
+//! consumer that reads. ADR-0012 records why originals keep
 //! this format rather than a new segmented one.
 //!
 //! [Cryptography — Encryption § STREAM Construction]: https://docs/design/cryptography/encryption/#stream-construction
@@ -219,6 +220,89 @@ pub fn decrypt_asset<R: Read, W: Write>(
         index += 1;
     }
     Ok(())
+}
+
+/// The plaintext of a STREAM ciphertext as a reader: the pull-shaped counterpart of
+/// [`StreamDecryptor`], for a consumer that reads, such as an encryptor. It holds two chunks.
+///
+/// Every byte it yields belongs to a chunk that authenticated, but only its end says the whole
+/// did: a truncated ciphertext fails at its last chunk. A chunk that does not authenticate is an
+/// [`io::ErrorKind::InvalidData`] carrying [`StreamError::Auth`], and every read after a failure
+/// fails too, so a failure is never mistaken for the end.
+pub struct PlaintextReader<R> {
+    ciphertext: R,
+    decryptor: Option<DecryptorBE32<Aes256Gcm>>,
+    /// The chunk after the one last opened, read ahead to know which is the last.
+    ahead: Option<Vec<u8>>,
+    plaintext: io::Cursor<Vec<u8>>,
+    index: u32,
+    ended: bool,
+}
+
+impl<R> std::fmt::Debug for PlaintextReader<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PlaintextReader")
+            .field("index", &self.index)
+            .field("ended", &self.ended)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: Read> PlaintextReader<R> {
+    /// The plaintext of `ciphertext`, which is read to its end.
+    pub fn new(file_key: &[u8; 32], nonce_prefix: &[u8; NONCE_PREFIX_LEN], ciphertext: R) -> Self {
+        let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(file_key));
+        Self {
+            ciphertext,
+            decryptor: Some(DecryptorBE32::from_aead(
+                cipher,
+                GenericArray::from_slice(nonce_prefix),
+            )),
+            ahead: None,
+            plaintext: io::Cursor::new(Vec::new()),
+            index: 0,
+            ended: false,
+        }
+    }
+
+    /// Open the next chunk. The decryptor is put back only on success, so a failure stays one.
+    fn open_next(&mut self) -> io::Result<()> {
+        let failed = |index| io::Error::new(io::ErrorKind::InvalidData, StreamError::Auth(index));
+        let mut decryptor = self.decryptor.take().ok_or_else(|| failed(self.index))?;
+        let chunk = match self.ahead.take() {
+            Some(chunk) => chunk,
+            None => read_chunk(&mut self.ciphertext, CIPHERTEXT_CHUNK)?,
+        };
+        let ahead = read_chunk(&mut self.ciphertext, CIPHERTEXT_CHUNK)?;
+        let opened = if ahead.is_empty() {
+            self.ended = true;
+            decryptor.decrypt_last(chunk.as_slice())
+        } else {
+            let opened = decryptor.decrypt_next(chunk.as_slice());
+            self.decryptor = opened.is_ok().then_some(decryptor);
+            self.ahead = Some(ahead);
+            opened
+        };
+        let Ok(opened) = opened else {
+            self.ended = false;
+            return Err(failed(self.index));
+        };
+        self.plaintext = io::Cursor::new(opened);
+        self.index += 1;
+        Ok(())
+    }
+}
+
+impl<R: Read> Read for PlaintextReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let read = self.plaintext.read(buf)?;
+            if read > 0 || buf.is_empty() || self.ended {
+                return Ok(read);
+            }
+            self.open_next()?;
+        }
+    }
 }
 
 /// Decrypt a single ciphertext chunk in isolation (ranged read). `index` is the 0-based

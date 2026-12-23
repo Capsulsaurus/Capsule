@@ -349,7 +349,8 @@ pub async fn get_blob(
     // is the only claim under which `If-Range` is defined — and one this store can make
     // honestly, unlike a mtime.
     let etag = ETag::strong(address.as_str());
-    let source = BlobSource::new(serve.blob_handle(), address, size);
+    let source =
+        BlobSource::new(serve.blob_handle(), address, size).reporting(serve.failures().clone());
 
     let delivery = Served::<_, OctetStream>::new(source)
         .etag(etag)

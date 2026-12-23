@@ -79,7 +79,6 @@
 //! cancellation gives its reservation back through [`crate::upload::reservation`], as every
 //! other way a session ends without its bytes does.
 
-use capsule_core::crypto::hash::hash_bytes;
 use capsule_i18n::error_codes;
 use kynos::extract::params::header::Headers;
 use kynos::prelude::*;
@@ -705,6 +704,17 @@ pub enum ChunkRejection {
         code: crate::problem::Code,
     },
 
+    /// The chunk could not be made durable: its flush failed, or an earlier one did. The session
+    /// is failed and its stage deleted, so the client re-creates the session and sends the blob
+    /// again from the start.
+    #[error("the chunk could not be stored durably, so its session failed")]
+    #[problem(status = 500, title = "Internal server error")]
+    StorageFailed {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// The account appended chunks faster than its budget allows.
     #[error("too many chunks")]
     #[problem(status = 429, title = "Too many requests")]
@@ -1237,6 +1247,21 @@ pub async fn create_upload(
             store_unavailable(&error, "look up a duplicate blob");
             CreateRejection::unavailable(upload.clock())
         })?;
+    // A row is not the bytes: an address whose blob is lost is not a duplicate, and an ordinary
+    // session is what restores it (#1370).
+    let duplicate = match duplicate {
+        Some(existing) => {
+            let stat = upload.blobs().stat(&address).await.map_err(|error| {
+                tracing::error!(%error, %address, "the blob store could not answer for a duplicate");
+                CreateRejection::unavailable(upload.clock())
+            })?;
+            if stat.is_none() {
+                tracing::info!(%owner, existing_asset = %existing, %address, "the store lost these bytes; taking them again");
+            }
+            stat.map(|_| existing)
+        }
+        None => None,
+    };
     // Only a *create* of a *different* asset adopts (#672). The same asset holding the blob is a
     // retry with a lost `201`, whose row already names it; a `replace` member records nothing
     // until its manifest applies the whole bundle as one op, which names the blob itself.
@@ -1326,6 +1351,12 @@ pub async fn create_upload(
         }
     }
 
+    // Before the quota is charged, so a session the disk could not take charges nothing.
+    upload.blobs().admits_writes().await.map_err(|error| {
+        tracing::warn!(%error, %owner, "a session was refused: the blob root takes no writes");
+        CreateRejection::from_blob_store(&error, upload.clock())
+    })?;
+
     // Quota's one hard enforcement point. After the duplicate check and the
     // reservation, because a refused duplicate must not be charged; before the stage, because a
     // refusal must not leave bytes. The reserved-but-unpublished row a refusal leaves behind
@@ -1353,24 +1384,10 @@ pub async fn create_upload(
 
     // The stage first, the record second. A stage with no session is an orphan the startup
     // scrub reclaims; a session with no stage would make every chunk a `500` until it expired.
-    upload
-        .blobs()
-        .begin(&upload_id)
-        .await
-        .map_err(|error| match error {
-            BlobError::StorageFull { .. } => {
-                tracing::warn!(%error, upload_id = %upload_id, "a session was refused: the disk is full");
-                CreateRejection::StorageFull {
-                    code: error_codes::UPLOAD_STORAGE_FULL.into(),
-                    retry_after: retry_at(upload.clock(), STORAGE_FULL_RETRY),
-                    retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
-                }
-            }
-            error => {
-                tracing::error!(%error, upload_id = %upload_id, "the stage could not be opened");
-                CreateRejection::unavailable(upload.clock())
-            }
-        })?;
+    upload.blobs().begin(&upload_id).await.map_err(|error| {
+        tracing::error!(%error, upload_id = %upload_id, "the stage could not be opened");
+        CreateRejection::from_blob_store(&error, upload.clock())
+    })?;
 
     let record = UploadSessionRecord {
         upload_id: upload_id.clone(),
@@ -1532,8 +1549,8 @@ pub async fn append_chunk(
 
     // Before any write: the bytes must be the bytes the header names. A mismatch persists
     // nothing and leaves the offset where it was, so the client re-sends the same chunk.
-    let received_hash = hash_bytes(bytes).to_hex();
-    if received_hash != checksum {
+    let (received_hash, body) = crate::hashing::digest(body).await;
+    if received_hash.to_hex() != checksum {
         tracing::info!(upload_id = %id, offset, "a chunk was refused: checksum mismatch");
         return Err(ChunkRejection::checksum_mismatch());
     }
@@ -1605,11 +1622,17 @@ pub async fn append_chunk(
         chunk::Accepted::SizeExceeded => {
             // A declared size the bytes exceed is a client that has lost track of its own
             // upload; resuming would keep failing, so the session goes.
-            abandon_failed(&upload, &id).await;
+            abandon_failed(&upload, &id, error_codes::UPLOAD_SIZE_EXCEEDED).await;
             return Err(ChunkRejection::size_exceeded());
         }
         chunk::Accepted::StorageInconsistent => {
             return Err(ChunkRejection::storage_inconsistent());
+        }
+        chunk::Accepted::StorageFailed => {
+            abandon_failed(&upload, &id, error_codes::UPLOAD_STORAGE_FAILED).await;
+            return Err(ChunkRejection::StorageFailed {
+                code: error_codes::UPLOAD_STORAGE_FAILED.into(),
+            });
         }
         chunk::Accepted::StorageFull => {
             return Err(ChunkRejection::StorageFull {
@@ -2041,18 +2064,14 @@ fn new_upload_id() -> UploadId {
 
 /// Drop a session's bytes, mark it failed and give its reservation back, for a chunk that
 /// broke the declaration.
-async fn abandon_failed(upload: &UploadContext, id: &UploadId) {
+async fn abandon_failed(upload: &UploadContext, id: &UploadId, failure_code: &'static str) {
     // Serialised with admission, as a cancellation is: no range is admitted against a session
     // being failed, and one already in flight is never recorded.
     let _turn = chunk::admission_turn(id).await;
     if let Err(error) = upload.blobs().abandon(id).await {
         tracing::error!(%error, upload_id = %id, "a failed upload's stage could not be dropped");
     }
-    match upload
-        .sessions()
-        .set_status(id, UploadSessionStatus::FailedProcessing)
-        .await
-    {
+    match upload.sessions().fail_processing(id, failure_code).await {
         Ok(Some(failed)) => crate::upload::reservation::release_logged(upload, &failed).await,
         Ok(None) => tracing::debug!(upload_id = %id, "a failed upload's session was already gone"),
         Err(error) => {
@@ -2188,6 +2207,19 @@ impl CreateRejection {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
             retry_after: retry_at(clock, UNAVAILABLE_RETRY),
             retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
+        }
+    }
+
+    /// The blob store will not take a session's bytes: a full disk is its own answer, and
+    /// anything else is an outage.
+    fn from_blob_store(error: &BlobError, clock: &dyn Clock) -> Self {
+        match error {
+            BlobError::StorageFull { .. } => Self::StorageFull {
+                code: error_codes::UPLOAD_STORAGE_FULL.into(),
+                retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+                retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
+            },
+            _ => Self::unavailable(clock),
         }
     }
 }

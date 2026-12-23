@@ -18,6 +18,34 @@ const FAST: Argon2Params = Argon2Params {
     p_cost: 1,
 };
 
+fn tar_read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, BackupError> {
+    let mut archive = tar::Archive::new(bytes);
+    let mut out = Vec::new();
+    for entry in archive
+        .entries()
+        .map_err(|e| BackupError::Format(e.to_string()))?
+    {
+        let mut e = entry.map_err(|e| BackupError::Format(e.to_string()))?;
+        let path = e
+            .path()
+            .map_err(|e| BackupError::Format(e.to_string()))?
+            .to_string_lossy()
+            .into_owned();
+        let mut buf = Vec::new();
+        e.read_to_end(&mut buf)
+            .map_err(|e| BackupError::Format(e.to_string()))?;
+        out.push((path, buf));
+    }
+    Ok(out)
+}
+
+/// The original of `asset_id`, streamed out of the artifact.
+fn plaintext_of<S: Read + Seek>(art: &mut BackupArtifact<S>, asset_id: &Uuid) -> Vec<u8> {
+    let mut out = Vec::new();
+    art.write_plaintext(asset_id, &mut out).unwrap();
+    out
+}
+
 struct Fix {
     device: HybridSigningKey,
     write: HybridSigningKey,
@@ -179,11 +207,11 @@ fn assert_equal_once_opened(f: &Fix, a: &[u8], b: &[u8]) {
             assert_eq!(da, db, "{pa}");
         }
     }
-    let open =
-        |bytes: &[u8]| BackupArtifact::open(bytes, b"pw", &f.device.verifying_key()).unwrap();
-    let (a, b) = (open(a), open(b));
+    let exporter = f.device.verifying_key();
+    let a = BackupArtifact::open(a, b"pw", &exporter).unwrap();
+    let b = BackupArtifact::open(b, b"pw", &exporter).unwrap();
     assert_eq!(a.ledger, b.ledger);
-    let core = |artifact: &BackupArtifact| {
+    let core = |artifact: &BackupArtifact<io::Cursor<&[u8]>>| {
         let mut core = artifact.core.clone();
         core.entries.retain(|entry| entry.path != SEALED);
         cbor::to_canonical_vec(&core).unwrap()
@@ -200,14 +228,18 @@ fn open_verifies_and_restore_to_fresh_library_recovers_plaintext() {
     ]);
     let bytes = export_with_params(&input, b"pw", FAST, &f.device).unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     // Fresh library (no local heads) → everything applies.
     let report = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
     assert_eq!(report.verified, 2);
     assert_eq!(report.would_add.len(), 2);
     assert_eq!(report.applied.len(), 2);
 
-    let mut plaintexts: Vec<Vec<u8>> = report.applied.iter().map(|a| a.plaintext.clone()).collect();
+    let mut plaintexts: Vec<Vec<u8>> = report
+        .applied
+        .iter()
+        .map(|a| plaintext_of(&mut art, &a.asset_id))
+        .collect();
     plaintexts.sort();
     assert_eq!(
         plaintexts,
@@ -363,7 +395,7 @@ fn a_wrapped_key_asset_round_trips_through_export_and_restore() {
         f.wrapped_asset(2, [0x77; 32], b"adopted guest photo"),
     ]);
     let bytes = export_with_params(&input, b"pw", FAST, &f.device).unwrap();
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     let report = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
     assert_eq!(report.applied.len(), 2);
     let adopted = report
@@ -371,7 +403,10 @@ fn a_wrapped_key_asset_round_trips_through_export_and_restore() {
         .iter()
         .find(|a| a.asset_id == Uuid::from_u128(2))
         .unwrap();
-    assert_eq!(adopted.plaintext, b"adopted guest photo");
+    assert_eq!(
+        plaintext_of(&mut art, &adopted.asset_id),
+        b"adopted guest photo"
+    );
     assert_eq!(
         adopted.provenance[0].manifest.core.key_mode,
         KeyMode::Wrapped
@@ -393,7 +428,7 @@ fn a_wrapped_key_sealed_under_another_amk_fails_restore() {
     ));
     asset.provenance[0].manifest = core.sign(&f.device, &f.write).unwrap();
     let bytes = export_with_params(&f.input(vec![asset]), b"pw", FAST, &f.device).unwrap();
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     assert!(matches!(
         art.restore(RestoreMode::DryRun, &BTreeMap::new()),
         Err(BackupError::Auth("asset file key recovery failed"))
@@ -411,7 +446,7 @@ fn custody_receipts_ride_the_artifact_and_restore_verbatim() {
     let input = f.input(vec![with_receipts, plain]);
     let bytes = export_with_params(&input, b"pw", FAST, &f.device).unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     let report = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
     let a1 = report
         .applied
@@ -438,7 +473,7 @@ fn storage_attestations_ride_the_artifact_and_restore_verbatim() {
     let bytes =
         export_with_params(&f.input(vec![with_log, plain]), b"pw", FAST, &f.device).unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     let paths: Vec<&str> = art.core.entries.iter().map(|e| e.path.as_str()).collect();
     assert!(paths.contains(&format!("attestations/{}", Uuid::from_u128(1)).as_str()));
     assert!(
@@ -467,7 +502,7 @@ fn the_creates_superseded_metadata_blob_rides_the_artifact_and_restores_verbatim
     let plain = f.asset(2, b"never edited"); // empty = no entry emitted
     let bytes = export_with_params(&f.input(vec![edited, plain]), b"pw", FAST, &f.device).unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     let paths: Vec<&str> = art.core.entries.iter().map(|e| e.path.as_str()).collect();
     assert!(paths.contains(&format!("create-meta/{}", Uuid::from_u128(1)).as_str()));
     assert!(
@@ -515,7 +550,7 @@ fn a_carried_create_blob_that_does_not_answer_the_create_is_dropped_not_refused(
     let bytes =
         export_with_params(&f.input(vec![edited, unbound]), b"pw", FAST, &f.device).unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     let report = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
     assert_eq!(
         report.applied.len(),
@@ -524,7 +559,7 @@ fn a_carried_create_blob_that_does_not_answer_the_create_is_dropped_not_refused(
     );
     for restored in &report.applied {
         assert!(restored.create_metadata_blob.is_empty());
-        assert!(!restored.plaintext.is_empty());
+        assert!(restored.plaintext_size > 0);
     }
 }
 
@@ -583,7 +618,7 @@ fn the_attestation_key_pin_rides_the_artifact_verbatim() {
     input.attestation_key_pins = b"attestation-key-pin-cbor".to_vec();
     let bytes = export_with_params(&input, b"pw", FAST, &f.device).unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
 
     assert!(
         art.core
@@ -612,7 +647,7 @@ fn an_artifact_without_a_pin_carries_none() {
     )
     .unwrap();
 
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
 
     assert!(
         !art.core
@@ -667,7 +702,7 @@ fn evidence_logs_the_manifest_does_not_list_are_never_restored() {
     }
     let planted = builder.into_inner().unwrap();
 
-    let art = BackupArtifact::open(&planted, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&planted, b"pw", &f.device.verifying_key()).unwrap();
     let report = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
 
     assert_eq!(report.applied.len(), 1);
@@ -747,7 +782,7 @@ fn restore_reconciliation_matrix() {
     let head = asset.provenance.last().unwrap().record_hash();
     let asset_id = asset.asset_id;
     let bytes = export_with_params(&f.input(vec![asset]), b"pw", FAST, &f.device).unwrap();
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
 
     // Identical local head → no-op.
     let mut heads = BTreeMap::new();
@@ -801,7 +836,7 @@ fn an_album_without_an_authority_exports_without_one() {
     let mut input = f.input(vec![f.asset(1, b"x")]);
     input.authorities.clear();
     let bytes = export_with_params(&input, b"pw", FAST, &f.device).unwrap();
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     assert!(art.authority_ledgers().is_empty());
     assert_eq!(
         art.restore(RestoreMode::DryRun, &BTreeMap::new())
@@ -979,7 +1014,7 @@ fn dry_run_writes_nothing() {
     let f = Fix::new();
     let bytes =
         export_with_params(&f.input(vec![f.asset(1, b"x")]), b"pw", FAST, &f.device).unwrap();
-    let art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
     let r = art.restore(RestoreMode::DryRun, &BTreeMap::new()).unwrap();
     // DryRun verifies (decrypts) but returns nothing to write.
     assert_eq!(r.verified, 1);
@@ -1080,7 +1115,7 @@ fn an_artifact_streamed_from_its_sources_matches_one_exported_from_memory() {
 
     assert_eq!(written, from_sources.len() as u64);
     assert_equal_once_opened(&f, &from_sources, &from_memory);
-    let art = BackupArtifact::open(&from_sources, b"pw", &f.device.verifying_key()).unwrap();
+    let mut art = BackupArtifact::open(&from_sources, b"pw", &f.device.verifying_key()).unwrap();
     let r = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
     assert_eq!(r.applied.len(), 2);
 }
@@ -1195,4 +1230,200 @@ proptest! {
         stripped.entries[0].unknown.clear();
         prop_assert_eq!(authentic(&stripped), (false, false));
     }
+}
+
+/// An artifact somewhere else, as a file is: what it holds can change while it is open. Records
+/// the largest read asked of it and how many bytes were read in all.
+#[derive(Clone, Default)]
+struct Shared {
+    bytes: std::rc::Rc<std::cell::RefCell<Vec<u8>>>,
+    at: u64,
+    largest: std::rc::Rc<std::cell::Cell<usize>>,
+    total: std::rc::Rc<std::cell::Cell<u64>>,
+}
+
+impl Shared {
+    fn holding(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: std::rc::Rc::new(std::cell::RefCell::new(bytes)),
+            ..Self::default()
+        }
+    }
+
+    /// Flip one bit of the body of the entry `path`, `at` bytes in.
+    fn flip(&self, path: &str, at: u64) {
+        let position = {
+            let bytes = self.bytes.borrow();
+            let mut archive = tar::Archive::new(bytes.as_slice());
+            archive
+                .entries()
+                .unwrap()
+                .map(Result::unwrap)
+                .find(|entry| entry.path().unwrap().to_str() == Some(path))
+                .map(|entry| entry.raw_file_position() + at)
+                .unwrap()
+        };
+        self.bytes.borrow_mut()[position as usize] ^= 1;
+    }
+}
+
+impl Read for Shared {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let bytes = self.bytes.borrow();
+        let rest = bytes.get(self.at as usize..).unwrap_or_default();
+        let n = rest.len().min(buf.len());
+        buf[..n].copy_from_slice(&rest[..n]);
+        self.at += n as u64;
+        self.largest.set(self.largest.get().max(buf.len()));
+        self.total.set(self.total.get() + n as u64);
+        Ok(n)
+    }
+}
+
+impl Seek for Shared {
+    fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+        self.at = match to {
+            io::SeekFrom::Start(at) => at,
+            io::SeekFrom::Current(by) => self.at.checked_add_signed(by).unwrap(),
+            io::SeekFrom::End(by) => (self.bytes.borrow().len() as u64)
+                .checked_add_signed(by)
+                .unwrap(),
+        };
+        Ok(self.at)
+    }
+}
+
+/// An artifact of one asset with a several-chunk original, and that asset's ciphertext path.
+fn one_large_original(f: &Fix, plaintext: &[u8]) -> (Shared, Uuid, String) {
+    let asset = f.asset(1, plaintext);
+    let id = asset.asset_id;
+    let hash = asset.provenance[0].manifest.core.ciphertext_hash;
+    let bytes = export_with_params(&f.input(vec![asset]), b"pw", FAST, &f.device).unwrap();
+    (
+        Shared::holding(bytes),
+        id,
+        format!("blobs/{}", hash.to_hex()),
+    )
+}
+
+/// C4: the verifying pass reads an original once, a small buffer at a time, and the committing
+/// pass once more.
+#[test]
+fn an_original_is_streamed_once_to_verify_and_once_to_commit() {
+    let f = Fix::new();
+    let plaintext: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+    let (source, id, _) = one_large_original(&f, &plaintext);
+    let len = source.bytes.borrow().len() as u64;
+
+    let mut art =
+        BackupArtifact::open_from(source.clone(), b"pw", &f.device.verifying_key()).unwrap();
+    let verified = source.total.get();
+    assert!(
+        verified < len + len / 10,
+        "verifying read {verified} bytes of a {len}-byte artifact"
+    );
+    let restored = art.restored(&id).unwrap();
+    assert_eq!(restored.plaintext_hash, hash::hash_bytes(&plaintext));
+    assert_eq!(restored.plaintext_size, plaintext.len() as u64);
+    assert_eq!(plaintext_of(&mut art, &id), plaintext);
+    assert!(source.total.get() - verified < len + len / 10);
+    assert!(
+        source.largest.get() <= 64 * 1024,
+        "asked for {} bytes at once",
+        source.largest.get()
+    );
+}
+
+/// What the verifying pass accepted is checked again as it is committed: an original or a record
+/// that changed in between is refused by name, whichever chunk it changed in.
+#[test]
+fn an_artifact_that_changes_between_the_passes_is_caught() {
+    let f = Fix::new();
+    let plaintext = vec![0x5A; 200_000];
+    for at in [0, 100_000, 200_000] {
+        let (source, id, blob) = one_large_original(&f, &plaintext);
+        let mut art =
+            BackupArtifact::open_from(source.clone(), b"pw", &f.device.verifying_key()).unwrap();
+        source.flip(&blob, at);
+        let mut out = Vec::new();
+        assert_eq!(
+            art.write_plaintext(&id, &mut out),
+            Err(BackupError::Changed(blob))
+        );
+        assert!(out.len() < plaintext.len(), "no whole original came out");
+    }
+
+    let (source, id, _) = one_large_original(&f, &plaintext);
+    let mut art =
+        BackupArtifact::open_from(source.clone(), b"pw", &f.device.verifying_key()).unwrap();
+    let meta = format!("meta/{id}");
+    source.flip(&meta, 3);
+    assert_eq!(art.restored(&id).unwrap_err(), BackupError::Changed(meta));
+
+    // Cut short rather than altered.
+    let (source, id, blob) = one_large_original(&f, &plaintext);
+    let mut art =
+        BackupArtifact::open_from(source.clone(), b"pw", &f.device.verifying_key()).unwrap();
+    source.bytes.borrow_mut().truncate(100_000);
+    assert_eq!(
+        art.write_plaintext(&id, &mut io::sink()),
+        Err(BackupError::Changed(blob))
+    );
+}
+
+/// An artifact cut anywhere does not open, wherever the cut falls short of its last entry's end.
+#[test]
+fn a_truncated_artifact_does_not_open() {
+    let f = Fix::new();
+    let (source, _, _) = one_large_original(&f, &vec![0x5A; 200_000]);
+    let whole = source.bytes.borrow().clone();
+    let end = tar_end(&whole);
+    for cut in [100, 2_000, whole.len() / 2, end - 1] {
+        assert!(
+            BackupArtifact::open(&whole[..cut], b"pw", &f.device.verifying_key()).is_err(),
+            "cut at {cut} of {}",
+            whole.len()
+        );
+    }
+}
+
+/// Where the last entry's body ends.
+fn tar_end(bytes: &[u8]) -> usize {
+    let mut archive = tar::Archive::new(bytes);
+    archive
+        .entries()
+        .unwrap()
+        .map(Result::unwrap)
+        .map(|entry| (entry.raw_file_position() + entry.size()) as usize)
+        .max()
+        .unwrap()
+}
+
+/// An original that hashes but does not open, or opens to another length than its head signs, is
+/// its own asset's failure, found by the verifying pass; the rest restore.
+#[test]
+fn an_original_that_does_not_open_is_one_assets_failure() {
+    let f = Fix::new();
+    let resigned = |id: u128, edit: fn(&mut MCore)| {
+        let mut asset = f.asset(id, b"sealed under something else");
+        let mut core = asset.provenance[0].manifest.core.clone();
+        edit(&mut core);
+        asset.provenance[0].manifest = core.sign(&f.device, &f.write).unwrap();
+        asset
+    };
+    let wrong_key = resigned(1, |core| core.nonce_prefix[0] ^= 1);
+    let wrong_length = resigned(2, |core| core.plaintext_size += 1);
+    let input = f.input(vec![wrong_key, wrong_length, f.asset(3, b"sound")]);
+    let bytes = export_with_params(&input, b"pw", FAST, &f.device).unwrap();
+
+    let mut art = BackupArtifact::open(&bytes, b"pw", &f.device.verifying_key()).unwrap();
+    for id in [1, 2] {
+        let id = Uuid::from_u128(id);
+        assert!(matches!(art.restored(&id), Err(BackupError::Auth(_))));
+        assert!(matches!(
+            art.write_plaintext(&id, &mut io::sink()),
+            Err(BackupError::Auth(_))
+        ));
+    }
+    assert_eq!(plaintext_of(&mut art, &Uuid::from_u128(3)), b"sound");
 }

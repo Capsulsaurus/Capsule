@@ -10624,6 +10624,11 @@
     "origin": "machine",
     "source": "3f5a359148a3bb0e"
   },
+  "error.upload.storage_failed": {
+    "message": "服务器遇到存储问题。请重试。",
+    "origin": "machine",
+    "source": "db76c20e9c6fa1bf"
+  },
   "error.upload.storage_inconsistent": {
     "message": "服务器遇到存储问题。请重试。",
     "origin": "machine",

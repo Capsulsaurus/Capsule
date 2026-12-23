@@ -22,7 +22,6 @@ The server serves a truncated, swapped or old blob. A member seals a hostile fil
 
 - **Plaintext reaches the caller before the last check.** The decryptor writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then ([#1508](https://github.com/Capsulsaurus/Capsule/issues/1508)).
 - **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names. Every album member holds the key, so a member and the server together can substitute a whole file whose every tag verifies. A signed root over the chunks closes this ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)).
-- **Adopting a drop holds the whole file in memory** ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
 
 ## Payloads
 
@@ -161,4 +160,3 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
 - [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): unsigned share records, stale documents, unresolved authors.
-- [#1474](https://github.com/Capsulsaurus/Capsule/issues/1474): drops in bounded memory.

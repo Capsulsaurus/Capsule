@@ -85,6 +85,12 @@ impl ChunkBody {
     }
 }
 
+impl AsRef<[u8]> for ChunkBody {
+    fn as_ref(&self) -> &[u8] {
+        self.bytes()
+    }
+}
+
 /// Why a chunk body could not be taken.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum ChunkBodyRejection {

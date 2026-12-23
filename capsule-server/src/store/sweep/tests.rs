@@ -18,7 +18,8 @@ fn every_state_table_is_swept() {
         }
         assert!(swept.contains(table), "`{table}` is never swept");
     }
-    for table in &swept {
+    // Not state that expires: what answers a replay after the row is the chain.
+    for table in swept.iter().filter(|table| **table != "applied_manifests") {
         assert!(
             created.contains(table),
             "`{table}` is swept but not created by 000031"

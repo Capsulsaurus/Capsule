@@ -26,6 +26,8 @@ use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, QueryResult, TransactionTrait, Value};
 
 use super::{column, instant, statement};
+use crate::blob::ContentAddress;
+use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::to_micros;
 use crate::store::upload::{
@@ -133,7 +135,7 @@ fn record_from(row: &QueryResult) -> Result<UploadSessionRecord, StoreError> {
         upload_user_id: UserId::new(column::<String>(PORT, row, "upload_user_id")?),
         album_id: album_id.map(AlbumId::new),
         content_type: column(PORT, row, "content_type")?,
-        expected_hash: column(PORT, row, "expected_hash")?,
+        expected_hash: column::<ContentAddress>(PORT, row, "expected_hash")?.to_string(),
         crypto_suite_id: u16::try_from(crypto_suite_id)
             .map_err(|_| PORT.undecodable(format!("crypto_suite_id {crypto_suite_id}")))?,
         protocol_version: column(PORT, row, "protocol_version")?,
@@ -201,7 +203,7 @@ impl UploadSessionStore for PostgresUploadSessions {
                         Value::from(record.upload_user_id.as_str().to_owned()),
                         Value::from(record.album_id.as_ref().map(|id| id.as_str().to_owned())),
                         Value::from(record.content_type.clone()),
-                        Value::from(record.expected_hash.clone()),
+                        Value::from(&address::from_hex(PORT, &record.expected_hash)?),
                         Value::from(i32::from(record.crypto_suite_id)),
                         Value::from(record.protocol_version.clone()),
                         Value::from(record.blob_role.as_str()),
@@ -526,7 +528,7 @@ impl UploadSessionStore for PostgresUploadSessions {
                     ),
                     vec![
                         Value::from(uploader.as_str().to_owned()),
-                        Value::from(expected_hash.to_owned()),
+                        Value::from(&address::from_hex(PORT, expected_hash)?),
                         self.now(),
                     ],
                     "looking up an uploader's session for an address",
@@ -545,7 +547,10 @@ impl UploadSessionStore for PostgresUploadSessions {
                          WHERE expected_hash = $1 AND expires_at > $2 AND status IN {ACTIVE} \
                          ORDER BY upload_id COLLATE \"C\""
                     ),
-                    vec![Value::from(expected_hash.to_owned()), self.now()],
+                    vec![
+                        Value::from(&address::from_hex(PORT, expected_hash)?),
+                        self.now(),
+                    ],
                     "listing live sessions for an address",
                 )
                 .await?;

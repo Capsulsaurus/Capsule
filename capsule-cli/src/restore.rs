@@ -594,22 +594,12 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             return Ok(Vec::new());
         }
         let hash = String::from_utf8_lossy(&entry.metadata_blob).into_owned();
-        // The feed names the metadata blob by address only: its blob list carries the original
-        // and the derivatives, so a size is there only when a server chose to list it.
-        let listed = entry
-            .blobs
-            .derivatives
-            .iter()
-            .find(|blob| blob.ciphertext_hash == hash)
-            .map(|blob| blob.size);
-        let fetched = match listed {
-            Some(size) => self.fetcher.fetch(self.source, &hash, size).await,
-            None => {
-                self.fetcher
-                    .fetch_unsized(self.source, &hash, MAX_METADATA_BLOB_BYTES)
-                    .await
-            }
-        };
+        // The feed names the metadata blob by address only, so the fetch is bounded by the most a
+        // sealed sidecar may be rather than by a size the server claims.
+        let fetched = self
+            .fetcher
+            .fetch_unsized(self.source, &hash, MAX_METADATA_BLOB_BYTES)
+            .await;
         fetched.map_err(|error| AssetRestoreFailure::fetch("metadata blob", &error))
     }
 }

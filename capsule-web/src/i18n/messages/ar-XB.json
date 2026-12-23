@@ -2123,6 +2123,7 @@
   "error.upload.size_exceeded": "\u200f\u202eThe upload sent more data than it declared.\u202c\u200f",
   "error.upload.source_changed": "\u200f\u202eThis file changed while it was uploading, so its upload was stopped.\u202c\u200f",
   "error.upload.stale_revival": "\u200f\u202eThis change is based on an out-of-date version of the item.\u202c\u200f",
+  "error.upload.storage_failed": "\u200f\u202eThe server hit a storage problem. Please try again.\u202c\u200f",
   "error.upload.storage_full": "\u200f\u202eThe server is out of storage space. Uploading will resume once space is freed.\u202c\u200f",
   "error.upload.storage_inconsistent": "\u200f\u202eThe server hit a storage problem. Please try again.\u202c\u200f",
   "error.upload.timestamp_out_of_range": "\u200f\u202eYour device's clock appears to be wrong. Check its date and time.\u202c\u200f",

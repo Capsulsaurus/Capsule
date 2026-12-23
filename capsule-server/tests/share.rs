@@ -884,11 +884,10 @@ async fn the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones() {
     let bearer = fixture.bearer().await;
     let (id, metadata, _) = live_link(&fixture, &bearer, 1).await;
     let collection = CollectionContext::new(
-        fixture.index.clone(),
+        fixture.references(),
         fixture.blobs.clone(),
         fixture.marks.clone(),
         fixture.quotas.clone(),
-        fixture.shares.clone(),
         fixture.clock.clone(),
         DEFAULT_GRACE_WINDOW,
     );

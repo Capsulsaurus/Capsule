@@ -117,8 +117,7 @@ pub async fn get_upload_receipt(
     }
 
     let receipt = attestation
-        .receipts()
-        .for_upload(&id)
+        .receipt_for_upload(&id)
         .await
         .map_err(|error| {
             tracing::error!(%error, upload_id = %id, "the receipt log could not answer");

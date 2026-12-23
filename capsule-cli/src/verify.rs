@@ -496,7 +496,8 @@ pub fn failed_run_reason(summary: &VerifySummary) -> Option<String> {
     let problems = summary.not_durable_assets + summary.failed_assets;
     (problems > 0).then(|| {
         format!(
-            "{problems} of {} assets are not confirmed durable on the server",
+            "{problems} of {} assets are not confirmed durable on the server; `capsule push` \
+             uploads again what it lost and this library still holds",
             summary.assets
         )
     })

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use jiff::Timestamp;
 
-use super::CollectionStore;
+use super::{CollectionStore, Swept};
 use crate::blob::ContentAddress;
 use crate::store::StoreFuture;
 
@@ -13,6 +13,8 @@ use crate::store::StoreFuture;
 #[derive(Debug, Default)]
 pub struct InMemoryCollection {
     marks: Mutex<BTreeMap<ContentAddress, Timestamp>>,
+    /// Held across a sweep. One for every address, where a database holds one each.
+    sweeping: tokio::sync::Mutex<()>,
 }
 
 impl InMemoryCollection {
@@ -36,7 +38,36 @@ impl CollectionStore for InMemoryCollection {
     }
 
     fn unmark<'a>(&'a self, address: &'a ContentAddress) -> StoreFuture<'a, bool> {
-        Box::pin(async move { Ok(lock(&self.marks).remove(address).is_some()) })
+        Box::pin(async move {
+            let _sweeping = self.sweeping.lock().await;
+            Ok(lock(&self.marks).remove(address).is_some())
+        })
+    }
+
+    fn sweep<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        marked_by: Timestamp,
+        keep: StoreFuture<'a, bool>,
+        removal: StoreFuture<'a, ()>,
+    ) -> StoreFuture<'a, Swept> {
+        Box::pin(async move {
+            let _sweeping = self.sweeping.lock().await;
+            if lock(&self.marks)
+                .get(address)
+                .is_none_or(|at| *at > marked_by)
+            {
+                return Ok(Swept::Unmarked);
+            }
+            let swept = if keep.await? {
+                Swept::Kept
+            } else {
+                removal.await?;
+                Swept::Removed
+            };
+            lock(&self.marks).remove(address);
+            Ok(swept)
+        })
     }
 
     fn marked_since<'a>(

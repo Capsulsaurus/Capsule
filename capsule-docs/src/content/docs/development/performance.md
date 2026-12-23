@@ -52,7 +52,7 @@ named by a profile.
 M7 (planned #1485). Import and transfer emit a timed event per stage, with no plaintext in it and no cost when nobody
 listens.
 
-M8 (planned #1377). The server does no hashing or other blocking work on an async worker.
+M8. The server hashes passwords and stored bytes on the blocking pool, not on an async worker. What a single request carries whole, a manifest or a metadata blob, is bounded in size and hashed in place.
 
 :::
 

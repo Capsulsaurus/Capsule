@@ -288,6 +288,16 @@ impl Server {
 
     /// Rebuild an empty index from this server's ledger and blobs.
     async fn rebuilt(&self) -> Arc<InMemoryAssetIndex> {
+        for unsigned in self.ledger.unsigned() {
+            self.ledger
+                .checkpoint(
+                    &unsigned.owner,
+                    crate::store::Clock::now(self.clock.as_ref()),
+                    self.signer.as_ref(),
+                )
+                .await
+                .expect("a checkpoint lands");
+        }
         let index = Arc::new(InMemoryAssetIndex::new());
         let context = RebuildContext::new(
             index.clone(),
@@ -574,14 +584,18 @@ async fn a_derivative_head_walks_back_to_the_manifest_naming_the_metadata() {
 async fn scrub_classes(server: &Server) -> Vec<&'static str> {
     use crate::scrub::{Depth, ScrubContext, scrub};
     let context = ScrubContext::new(
-        server.index.clone(),
+        crate::gc::References::new(
+            server.index.clone(),
+            Arc::new(InMemoryUploadSessions::new(
+                server.clock.clone(),
+                jiff::SignedDuration::from_hours(24),
+            )),
+            Arc::new(crate::drop::InMemoryDrops::new()),
+            Arc::new(crate::share::InMemoryShares::default()),
+        ),
         server.blobs.clone(),
-        Arc::new(InMemoryUploadSessions::new(
-            server.clock.clone(),
-            jiff::SignedDuration::from_hours(24),
-        )),
-        Arc::new(crate::share::InMemoryShares::default()),
         server.clock.clone(),
+        Arc::new(crate::scrub::position::InMemoryScrubPositions::default()),
     );
     scrub(&context, Depth::Structural)
         .await
@@ -1033,6 +1047,31 @@ async fn an_advance_missing_a_blob_applies_nothing() {
             missing: vec![address(b"never uploaded")]
         }
     );
+    assert_eq!(
+        server.index.read(&asset.asset_id()).await.expect("read"),
+        before
+    );
+}
+
+/// A manifest the walk found in place is flushed before a row names it.
+#[tokio::test]
+async fn an_advance_over_a_manifest_that_cannot_be_flushed_applies_nothing() {
+    let server = Server::new();
+    let asset = Asset::new("unflushed");
+    asset.hold(&server).await;
+    let create = asset.create();
+    server.store(&create).await;
+    server.reannounce(alice(), &create).await;
+    let before = server.index.read(&asset.asset_id()).await.expect("read");
+    let edited = b"edited metadata".to_vec();
+    server.store(&edited).await;
+    let update = asset.update(&create, &edited);
+    let found = server.store(&update).await;
+    let delete = asset.after(&update, Action::Delete);
+    server.blobs.fail_flush_of(&found);
+
+    let answer = reannounce(server.context(), &UserId::new(alice().to_string()), &delete).await;
+    assert!(answer.is_err(), "{answer:?}");
     assert_eq!(
         server.index.read(&asset.asset_id()).await.expect("read"),
         before

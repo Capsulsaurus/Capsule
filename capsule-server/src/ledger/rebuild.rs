@@ -83,8 +83,9 @@ use jiff::Timestamp;
 
 use super::directory::{DirectoryFault, DirectoryHistory, Position, Refusal};
 use super::manifest::{self, ManifestFault};
-use super::replay::{self, Custody, LedgerKeys, Resolution};
-use super::{ChainFault, LedgerError, OwnerLedger};
+use super::replay::{self, Custody, LedgerKeys, PurgeProof, Resolution};
+use super::{ChainFault, LedgerEntry, LedgerError, OwnerLedger};
+use crate::attestation::{ReceiptLog, filable};
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
 use crate::index::{
@@ -121,6 +122,8 @@ pub struct RebuildContext {
     clock: Arc<dyn Clock>,
     /// Whether `--apply` also re-anchors an owner whose ledger the anchor caught rewritten.
     accept_rewrites: bool,
+    /// The receipt log the ledgers' receipts are filed in again.
+    receipts: Option<Arc<dyn ReceiptLog>>,
 }
 
 impl RebuildContext {
@@ -141,6 +144,7 @@ impl RebuildContext {
             keys,
             clock,
             accept_rewrites: false,
+            receipts: None,
         }
     }
 
@@ -157,6 +161,16 @@ impl RebuildContext {
         self.accept_rewrites = true;
         self
     }
+
+    /// Also file every receipt the ledgers hold in `receipts`, where it is missing.
+    ///
+    /// Without it a rebuilt database answers that no blob was ever receipted, and starts each
+    /// owner's receipt chain again from 1.
+    #[must_use]
+    pub fn with_receipts(mut self, receipts: Arc<dyn ReceiptLog>) -> Self {
+        self.receipts = Some(receipts);
+        self
+    }
 }
 
 /// A row the index holds that disagrees with the one the ledger implies.
@@ -166,6 +180,15 @@ pub struct RowDifference {
     pub asset: AssetId,
     /// The facts that disagree, by name.
     pub facts: Vec<&'static str>,
+}
+
+/// A receipt in an owner's ledger that a rebuild does not file in the database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfiledReceipt {
+    /// The position of the entry that holds it.
+    pub ledger_seq: u64,
+    /// Why it is left out.
+    pub reason: String,
 }
 
 /// What a rebuild found, and did, for one owner.
@@ -214,6 +237,12 @@ pub struct OwnerReport {
     /// rewrite, under `--apply`: `Some(0)` when nothing of the ledger is left. `None` when the
     /// anchor was only raised, or left alone.
     pub reanchored: Option<u64>,
+    /// The entries no signature vouches for, and whether each was replayed ([`replay::admit`]).
+    pub unvouched: Vec<replay::Unvouched>,
+    /// How many of the ledger's receipts were missing from the database and were filed again.
+    pub receipts_filed: usize,
+    /// The ledger's receipts that are left out of the database. The entries keep them.
+    pub receipts_refused: Vec<UnfiledReceipt>,
 }
 
 impl OwnerReport {
@@ -226,6 +255,7 @@ impl OwnerReport {
             || !self.foreign_manifests.is_empty()
             || !self.unverified_manifests.is_empty()
             || !self.unusable_directories.is_empty()
+            || !self.receipts_refused.is_empty()
     }
 }
 
@@ -468,18 +498,38 @@ async fn rebuild_owner(
         unusable_directories: directories.faults(owner).to_vec(),
         epoch: None,
         reanchored: None,
+        unvouched: Vec::new(),
+        receipts_filed: 0,
+        receipts_refused: Vec::new(),
     };
 
     // Ledger order, uploads and lifecycle ops interleaved as the server accepted them, and
     // assets in the order they first appear, so unprovable rows are numbered in the order the
     // server took custody of them.
     let verified = &scan.entries[..chain.verified];
-    let mut replayed: Vec<Replayed> = replay::custody(verified)
+    let purges = if context.keys.checks_signatures() {
+        PurgeProof::Signature
+    } else {
+        // The anchor confirms what is before it only when the walk reached it.
+        PurgeProof::AnchoredThrough(
+            anchor
+                .filter(|anchor| verified_head.is_some_and(|head| head.seq >= anchor.seq))
+                .map_or(0, |anchor| anchor.seq),
+        )
+    };
+    let (admitted, unvouched) = replay::admit(verified, chain.signed, purges);
+    // A delete that was not replayed is one a client still holds and announces again, which it
+    // does only for a new epoch.
+    report.epoch_bump_needed |= unvouched
+        .iter()
+        .any(|entry| !entry.applied && entry.what == OpAction::Delete.as_str());
+    report.unvouched = unvouched;
+    let mut replayed: Vec<Replayed> = replay::custody(admitted.iter().copied())
         .into_iter()
         .filter(|record| record.resolution != Resolution::Refused)
         .map(Replayed::Custody)
         .chain(
-            replay::lifecycle(verified)
+            replay::lifecycle(admitted.iter().copied())
                 .into_iter()
                 .map(Replayed::Lifecycle),
         )
@@ -558,16 +608,72 @@ async fn rebuild_owner(
         compare_or_restore(context, mode, row, &facts, &mut report).await?;
     }
 
+    refile_receipts(context, mode, owner, verified, chain.signed, &mut report).await?;
     if mode == Mode::Apply && report.epoch_bump_needed {
         report.epoch = Some(context.index.bump_sync_epoch(owner).await?);
     }
     if mode == Mode::Apply {
-        reanchor(context, owner, lower, verified_head).await?;
+        // The newest rather than the last: a clock that stepped back wrote the last one.
+        let recorded_at = verified
+            .iter()
+            .filter_map(|entry| entry.core.recorded_at.parse::<Timestamp>().ok())
+            .max();
+        reanchor(context, owner, lower, verified_head, recorded_at).await?;
         if lower {
             report.reanchored = Some(verified_head.map_or(0, |head| head.seq));
         }
     }
     Ok(report)
+}
+
+/// File the receipts that `verified`, `owner`'s ledger, holds and the database lacks. A signature
+/// covers the first `signed` entries.
+///
+/// Past those, what vouches for a receipt is its own signature, so it is checked when a key is held:
+/// a receipt filed here can become the one the owner's next receipt names. One that is refused is
+/// reported, by a dry run too, and the rest are filed.
+async fn refile_receipts(
+    context: &RebuildContext,
+    mode: Mode,
+    owner: &OwnerId,
+    verified: &[LedgerEntry],
+    signed: usize,
+    report: &mut OwnerReport,
+) -> Result<(), RebuildError> {
+    let Some(receipts) = &context.receipts else {
+        return Ok(());
+    };
+    for (index, entry) in verified.iter().enumerate() {
+        let Some(receipt) = entry.core.event.receipt() else {
+            continue;
+        };
+        let ledger_seq = entry.core.seq;
+        let filed =
+            if index >= signed && context.keys.checks_signatures() && !context.keys.signed(receipt)
+            {
+                Err(StoreError::Rejected {
+                    store: "receipts",
+                    detail: "no attestation key of this server signed it".to_owned(),
+                })
+            } else if mode == Mode::Apply {
+                receipts.refile(owner, receipt, ledger_seq).await
+            } else {
+                filable(owner, receipt).map(|_| false)
+            };
+        match filed {
+            Ok(true) => report.receipts_filed += 1,
+            Ok(false) => {}
+            Err(StoreError::Rejected { detail, .. }) => {
+                tracing::warn!(%owner, ledger_seq, reason = %detail, "a ledger's receipt is not filed");
+                report.receipts_refused.push(UnfiledReceipt {
+                    ledger_seq,
+                    reason: detail,
+                });
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
 }
 
 /// Bring `owner`'s recorded ledger head in line with what this pass verified.
@@ -584,11 +690,19 @@ async fn reanchor(
     owner: &OwnerId,
     lower: bool,
     verified: Option<super::LedgerHead>,
+    recorded_at: Option<Timestamp>,
 ) -> Result<(), RebuildError> {
     if lower {
         context.index.reset_ledger_head(owner, verified).await?;
     } else if let Some(head) = verified {
-        context.index.record_ledger_head(owner, head).await?;
+        context
+            .index
+            .record_ledger_head(
+                owner,
+                head,
+                recorded_at.unwrap_or_else(|| context.clock.now()),
+            )
+            .await?;
     }
     Ok(())
 }
@@ -1012,22 +1126,34 @@ async fn compare_or_restore(
     let existing = match context.index.read(&asset).await? {
         Some(existing) => Some(existing),
         None if mode == Mode::DryRun => None,
-        None => match context.index.restore(row.clone()).await? {
-            RestoreOutcome::Restored => {
-                charge(context, &row, facts).await?;
-                None
+        None => {
+            // The process whose crash the rebuild follows may have renamed a blob into place and
+            // never flushed it. One that is missing is reported as dangling already.
+            for address in row
+                .blobs
+                .iter()
+                .map(|blob| &blob.address)
+                .chain(&row.superseded)
+            {
+                context.blobs.claim(address).await?;
             }
-            // A finalization landed between the read and the restore.
-            RestoreOutcome::Present(existing) => Some(*existing),
-            // A rebuild names no authority: the ledger's own checks are what admit its rows.
-            RestoreOutcome::Unauthorized(fault) => {
-                return Err(StoreError::Rejected {
-                    store: "asset-index",
-                    detail: format!("a rebuild's restore was refused: {fault:?}"),
+            match context.index.restore(row.clone()).await? {
+                RestoreOutcome::Restored => {
+                    charge(context, &row, facts).await?;
+                    None
                 }
-                .into());
+                // A finalization landed between the read and the restore.
+                RestoreOutcome::Present(existing) => Some(*existing),
+                // A rebuild names no authority: the ledger's own checks are what admit its rows.
+                RestoreOutcome::Unauthorized(fault) => {
+                    return Err(StoreError::Rejected {
+                        store: "asset-index",
+                        detail: format!("a rebuild's restore was refused: {fault:?}"),
+                    }
+                    .into());
+                }
             }
-        },
+        }
     };
     match existing {
         None => report.restored.push(asset),

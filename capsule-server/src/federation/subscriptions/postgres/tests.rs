@@ -94,7 +94,7 @@ mod postgres_conformance {
         )
         .await;
         let mut blob = job();
-        blob.extend([Value::from("wired-blob".to_owned()), Value::from(40_i64)]);
+        blob.extend([Value::from(vec![0xB1_u8; 32]), Value::from(40_i64)]);
         execute(
             &connection,
             "INSERT INTO federation_pulled_metadata_blobs (peer_id, album_id, address, size) \

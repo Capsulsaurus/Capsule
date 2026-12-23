@@ -84,7 +84,7 @@ pub async fn get_quota(
         }
     })?;
 
-    let limits = quota.limits();
+    let limits = usage.limits(quota.limits());
     let state = classify(usage, quota.clock().now(), limits);
     Ok(Json(QuotaResponse {
         used: usage.used,

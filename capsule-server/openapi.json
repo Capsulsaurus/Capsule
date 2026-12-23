@@ -39269,6 +39269,58 @@
               }
             }
           },
+          "507": {
+            "description": "Insufficient storage",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
+              "X-Capsule-Protocol-Min": {
+                "description": "The oldest protocol version this server accepts.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                }
+              },
+              "X-Capsule-Protocol-Max": {
+                "description": "The newest protocol version this server accepts.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                }
+              },
+              "X-Capsule-Min-Client-Build": {
+                "description": "The semver client build below which this server will stop answering. Advisory: `0.0.0` when no cutoff has been announced.",
+                "required": true,
+                "schema": {
+                  "type": "string",
+                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The UUIDv7 this server minted for the request. Quote it when reporting a failure: it names the request's log lines. Never taken from the client.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DropStorageFullProblem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Service unavailable",
             "headers": {
@@ -41794,7 +41846,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "Strictly monotonic per server. The chain position this receipt cannot be moved from."
+            "description": "The receipt's position, signed into it: counted from 1 in the owner's chain, or over the\nwhole server in a `custody-receipt/v1` receipt."
           },
           "server_id": {
             "type": "string",
@@ -42995,6 +43047,50 @@
           "code"
         ],
         "title": "DropRateLimitedProblem",
+        "description": "An RFC 9457 problem detail."
+      },
+      "DropStorageFullProblem": {
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "format": "uint16"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "The stable `error.*` catalog code. The client localizes this; `detail` stays English. Present on every problem this server renders."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "The UUIDv7 this server minted for the request, as the `X-Request-Id` header carries it. Quote it when reporting the failure: it names the request's log lines."
+          },
+          "retry_after": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "When the guest may retry, as Unix seconds; the `Retry-After` header carries the same instant as a delay. The guest waits, then opens the drop again."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type",
+          "status",
+          "code"
+        ],
+        "title": "DropStorageFullProblem",
         "description": "An RFC 9457 problem detail."
       },
       "EnrollmentRateLimitedProblem": {

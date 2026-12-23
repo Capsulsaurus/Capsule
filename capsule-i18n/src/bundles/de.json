@@ -2123,6 +2123,7 @@
   "error.upload.size_exceeded": "Der Upload hat mehr Daten gesendet als angegeben.",
   "error.upload.source_changed": "Diese Datei hat sich während des Uploads geändert, daher wurde der Upload angehalten.",
   "error.upload.stale_revival": "Diese Änderung basiert auf einer veralteten Version des Elements.",
+  "error.upload.storage_failed": "Auf dem Server ist ein Speicherproblem aufgetreten. Bitte versuchen Sie es erneut.",
   "error.upload.storage_full": "Der Server hat keinen Speicherplatz mehr. Das Hochladen wird fortgesetzt, sobald Speicherplatz frei ist.",
   "error.upload.storage_inconsistent": "Auf dem Server ist ein Speicherproblem aufgetreten. Bitte versuchen Sie es erneut.",
   "error.upload.timestamp_out_of_range": "Die Uhr Ihres Geräts scheint falsch zu sein. Überprüfen Sie Datum und Uhrzeit.",

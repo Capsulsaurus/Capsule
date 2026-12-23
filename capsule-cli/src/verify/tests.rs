@@ -359,7 +359,10 @@ async fn an_unsigned_run_reports_verdicts_and_keeps_nothing() {
     );
     assert_eq!(
         failed_run_reason(&summary).as_deref(),
-        Some("1 of 2 assets are not confirmed durable on the server")
+        Some(
+            "1 of 2 assets are not confirmed durable on the server; `capsule push` uploads \
+             again what it lost and this library still holds"
+        )
     );
 }
 

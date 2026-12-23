@@ -177,6 +177,7 @@ impl Custody {
                     protocol_version: PROTOCOL.into(),
                     server_id: "capsule.example".into(),
                     server_key_id: Hash32::from_bytes([0x11; 32]),
+                    owner_id: None,
                     receipt_seq: seq as u64 + 1,
                     prior_receipt_hash: None,
                     upload_id: format!("sess-{seq}"),

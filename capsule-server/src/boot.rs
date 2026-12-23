@@ -109,7 +109,7 @@ use crate::federation::{
 };
 use crate::gc::memory::InMemoryCollection;
 use crate::gc::postgres::PostgresCollection;
-use crate::gc::{CollectionContext, CollectionStore, HeldBlobs};
+use crate::gc::{ClaimedBlobs, CollectionContext, CollectionStore, HeldBlobs, References};
 use crate::health::{BlobRootReady, DatabaseReady, HealthContext, ReadinessCheck};
 use crate::index::AssetIndex;
 use crate::index::authority::InMemoryFacts;
@@ -123,6 +123,8 @@ use crate::moderation::postgres::PostgresModeration;
 use crate::moderation::{ModerationContext, ModerationStore};
 use crate::quota::{InMemoryQuota, PostgresQuota, QuotaContext, QuotaLimits, QuotaStore};
 use crate::scrub::ScrubContext;
+use crate::scrub::position::postgres::PostgresScrubPositions;
+use crate::scrub::position::{InMemoryScrubPositions, ScrubPositions};
 use crate::serve::ServeContext;
 use crate::share::postgres::PostgresShares;
 use crate::share::{InMemoryShares, ShareContext, ShareStore};
@@ -639,12 +641,20 @@ struct Stores {
     /// The owner ledgers under the blob root, on both backends.
     ledger: Arc<FilesystemLedger>,
     index: Arc<dyn AssetIndex>,
+    /// The receipt log the index issues into: read by the application, compared with the ledgers by
+    /// the scrub, and filled again by the rebuild.
+    receipts: Arc<dyn ReceiptLog>,
     uploads: Arc<dyn UploadSessionStore>,
     marks: Arc<dyn CollectionStore>,
+    /// Where the deep scrub stopped.
+    positions: Arc<dyn ScrubPositions>,
     quotas: Arc<dyn QuotaStore>,
     /// The share links: read by the application, and by the collector, which must not sweep a
     /// blob a live link serves (#653). Here rather than in [`Ports`] so both are one store.
     shares: Arc<dyn ShareStore>,
+    /// The upload links and the drops waiting for review: read by the application, and by the
+    /// collector, which must not sweep a drop nobody has looked at (#1366).
+    drops: Arc<dyn DropStore>,
     /// The capability store, which **is** the revocation list `revoked-jti` serves: one object,
     /// handed to discovery as the list, to federation as the store, and to the operator's peer
     /// commands as what a block cascades over (#476). Here so all three are one store.
@@ -676,6 +686,8 @@ struct Stores {
     /// The expired-state sweeper: run by `serve` on a tick and by every applied `gc` pass.
     /// `None` on the in-memory arm, whose adapters purge as they go.
     expiry: Option<Arc<ExpirySweeper>>,
+    /// The deployment's default limits, which every worker and the application charge under.
+    quota_limits: QuotaLimits,
 }
 
 impl Stores {
@@ -690,12 +702,20 @@ impl Stores {
         purge_signer: Option<AttestationContext>,
         accounts: AccountStores,
     ) -> Maintenance {
-        let mut collection = CollectionContext::new(
+        // One value for the collector and the scrub, so a blob the collector keeps is not one the
+        // scrub reports as an orphan (#653, #1141, #1366).
+        let references = References::new(
             self.index.clone(),
+            self.uploads.clone(),
+            self.drops.clone(),
+            self.shares.clone(),
+        )
+        .with_held_blobs(self.held.clone());
+        let mut collection = CollectionContext::new(
+            references.clone(),
             self.blobs.clone(),
             self.marks.clone(),
             self.quotas.clone(),
-            self.shares.clone(),
             self.clock.clone(),
             grace_window,
         )
@@ -711,18 +731,15 @@ impl Stores {
                     self.quotas.clone(),
                     self.blobs.clone(),
                     self.uploads.clone(),
-                    QuotaLimits::unlimited(),
+                    self.quota_limits,
                 ),
             )
             .with_expiry_sweep(self.expiry.clone()),
         ))
         // An account that stopped recording keeps its expired activity rows until a sweep
         // deletes them, so `gc --apply` does (#1112).
-        .with_activity_sweep(self.activity.clone())
-        // The pull worker writes pulled metadata blobs into the same blob store, and no asset
-        // row names them, so the collector must count the pulled albums' claims (#1141).
-        .with_held_blobs(self.held.clone());
-        if let Some(attestation) = purge_signer {
+        .with_activity_sweep(self.activity.clone());
+        if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
         }
         Maintenance {
@@ -734,19 +751,15 @@ impl Stores {
                 clock: self.clock.clone(),
             }),
             collection,
-            // The same share store as the collector's, so a record the collector keeps for a
-            // live link is not one the scrub reports as an orphan (#653).
-            //
             // Check 6 reads the owner ledgers under the same blob root the server appends to.
             scrub: ScrubContext::new(
-                self.index.clone(),
+                references,
                 self.blobs.clone(),
-                self.uploads.clone(),
-                self.shares.clone(),
                 self.clock.clone(),
+                self.positions.clone(),
             )
             .with_ledger(self.ledger.clone(), keys.clone())
-            .with_held_blobs(self.held.clone())
+            .with_receipts(self.receipts.clone(), purge_signer)
             // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
             .with_quotas(self.quotas.clone()),
             rebuild: RebuildContext::new(
@@ -756,12 +769,9 @@ impl Stores {
                 self.quotas.clone(),
                 keys,
                 self.clock.clone(),
-            ),
-            quota: QuotaContext::new(
-                self.quotas.clone(),
-                self.clock.clone(),
-                QuotaLimits::unlimited(),
-            ),
+            )
+            .with_receipts(self.receipts.clone()),
+            quota: QuotaContext::new(self.quotas.clone(), self.clock.clone(), self.quota_limits),
             peers: PeerAdministration::new(
                 self.peers.clone(),
                 self.capabilities.clone(),
@@ -798,12 +808,11 @@ fn ledger_keys(config: &Config) -> LedgerKeys {
 /// The attestation context an applied retention purge signs its owner-ledger entries with
 /// (#767), when the host was given `ATTESTATION_KEY_SEED`.
 ///
-/// The one place the maintenance assembly keeps a signing half, and only to append purge
-/// entries to the same ledgers under the blob root the server appends to. A host given no seed
+/// The one place the maintenance assembly keeps a signing half, and only to append to the same
+/// ledgers under the blob root the server appends to: a purge's entries, and the receipts a scrub
+/// finds missing from them (#1602). A host given no seed
 /// gets `None`, and its `purge --apply` refuses rather than purging what no ledger records;
-/// `gc`, `scrub`, `rebuild` and a dry-run purge sign nothing.
-///
-/// The receipt log is a log of its own, as the in-memory arm's is: a purge issues no receipt.
+/// `gc`, `rebuild` and a dry-run purge sign nothing.
 fn purge_attestation(config: &Config, stores: &Stores) -> Option<AttestationContext> {
     let seed = config.attestation_key_seed?;
     let key = LocalAttestationKey::new(
@@ -812,7 +821,7 @@ fn purge_attestation(config: &Config, stores: &Stores) -> Option<AttestationCont
     );
     Some(
         AttestationContext::new(
-            Arc::new(InMemoryReceipts::new()),
+            stores.receipts.clone(),
             Arc::new(key),
             Timestamp::UNIX_EPOCH,
         )
@@ -833,6 +842,8 @@ struct Base {
     clock: Arc<dyn Clock>,
     blobs: Arc<FilesystemBlobStore>,
     ledger: Arc<FilesystemLedger>,
+    /// What an account may hold when no operator set limits of its own.
+    quota_limits: QuotaLimits,
     /// What one source peer's pulled albums may hold for one local account.
     pulled_budget: PeerCachingBudget,
     /// How much the rejected-hash table holds, and for how long.
@@ -851,15 +862,18 @@ impl Base {
             InMemoryPulledAlbums::new().with_budget(subscriptions.clone(), self.pulled_budget),
         );
         Stores {
+            receipts: receipts.clone(),
             index: Arc::new(
                 InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts.clone())),
             ),
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
+            positions: Arc::new(InMemoryScrubPositions::default()),
             // Over the same pulled albums the pull worker writes, so `quota_used` counts what a
             // pull holds for an account as the durable ledger's usage statement does.
             quotas: Arc::new(InMemoryQuota::new().with_pulled(pulled.clone())),
             shares: Arc::new(InMemoryShares::new()),
+            drops: Arc::new(InMemoryDrops::new()),
             capabilities: Arc::new(InMemoryCapabilities::new(self.clock.clone())),
             peers: Arc::new(InMemoryPeers::new()),
             pulled: pulled.clone(),
@@ -874,6 +888,7 @@ impl Base {
             clock: self.clock,
             blobs: self.blobs,
             ledger: self.ledger,
+            quota_limits: self.quota_limits,
         }
     }
 
@@ -884,11 +899,14 @@ impl Base {
                 .with_charge(Arc::new(PeerBudgetCharge::new(self.pulled_budget))),
         );
         Stores {
+            receipts: Arc::new(PostgresReceipts::new(connection.clone())),
             index: Arc::new(PostgresAssetIndex::new(connection.clone())),
             uploads: state.uploads(),
             marks: Arc::new(PostgresCollection::new(connection.clone())),
+            positions: Arc::new(PostgresScrubPositions::new(connection.clone())),
             quotas: Arc::new(PostgresQuota::new(connection.clone())),
             shares: Arc::new(PostgresShares::new(connection.clone())),
+            drops: Arc::new(PostgresDrops::new(connection.clone())),
             capabilities: Arc::new(PostgresCapabilities::new(
                 connection.clone(),
                 self.clock.clone(),
@@ -912,6 +930,7 @@ impl Base {
             clock: self.clock,
             blobs: self.blobs,
             ledger: self.ledger,
+            quota_limits: self.quota_limits,
         }
     }
 }
@@ -927,34 +946,34 @@ async fn base(config: &Config, clock: Arc<dyn Clock>) -> Result<Base, BootError>
         .blob_root
         .clone()
         .ok_or(BootError::Missing { key: "BLOB_ROOT" })?;
-    let blobs =
-        Arc::new(
-            FilesystemBlobStore::open(&root)
-                .await
-                .map_err(|error| BootError::BlobRoot {
-                    root: root.display().to_string(),
-                    detail: error.to_string(),
-                })?,
-        );
+    let blobs = Arc::new(
+        FilesystemBlobStore::open(&root)
+            .await
+            .map_err(|error| BootError::BlobRoot {
+                root: root.display().to_string(),
+                detail: error.to_string(),
+            })?
+            .keeping_free(config.blob_reserve),
+    );
+    if let Err(error) = crate::blob::BlobStore::admits_writes(blobs.as_ref()).await {
+        tracing::warn!(%error, root = %root.display(), "the blob root takes no new uploads");
+    }
+    let faults = blobs.faults();
     // The owner ledger lives under the blob root, beside the blobs it accounts for, on both
     // backends: it is what makes the index rebuildable, so a deployment without it would be one
     // whose backup of `BLOB_ROOT` is not enough. Refused like the blob root itself.
-    let ledger =
-        Arc::new(
-            FilesystemLedger::open(&root)
-                .await
-                .map_err(|error| BootError::BlobRoot {
-                    root: root.display().to_string(),
-                    detail: error.to_string(),
-                })?,
-        );
-    // Every deployment runs `QuotaLimits::unlimited()` until limits are configurable, as the
-    // quota contexts below do, so the budget is the configured share of that same hard limit:
-    // a figure nothing reaches today, on the same predicate a limited deployment runs.
-    let pulled_budget = PeerCachingBudget::of_hard_limit(
-        QuotaLimits::unlimited().hard_limit,
-        config.peer_budget_percent,
+    let ledger = Arc::new(
+        FilesystemLedger::open(&root)
+            .await
+            .map_err(|error| BootError::BlobRoot {
+                root: root.display().to_string(),
+                detail: error.to_string(),
+            })?
+            .sharing(faults),
     );
+    let quota_limits = config.quota_limits;
+    let pulled_budget =
+        PeerCachingBudget::of_hard_limit(quota_limits.hard_limit, config.peer_budget_percent);
     tracing::debug!(
         percent = config.peer_budget_percent,
         bytes = pulled_budget.limit(),
@@ -971,6 +990,7 @@ async fn base(config: &Config, clock: Arc<dyn Clock>) -> Result<Base, BootError>
         clock,
         blobs,
         ledger,
+        quota_limits,
         pulled_budget,
         rejected_bounds,
     })
@@ -1060,7 +1080,6 @@ struct Ports {
     escrow: Arc<dyn EscrowStore>,
     enrollments: Arc<dyn EnrollmentStore>,
     channels: Arc<dyn ChannelStore>,
-    drops: Arc<dyn DropStore>,
     counters: Arc<dyn CounterStore>,
     /// The egress pull worker's schedule, leases and circuits: expiring state on the durable
     /// pool (#964). Built on both arms whether or not the deployment federates, and read only
@@ -1125,7 +1144,6 @@ fn memory_ports(
         escrow: Arc::new(InMemoryEscrow::new()),
         enrollments: Arc::new(InMemoryEnrollments::with_default_ttl(clock.clone())),
         channels: Arc::new(InMemoryChannels::with_default_ttl(clock.clone())),
-        drops: Arc::new(InMemoryDrops::new()),
         counters: Arc::new(InMemoryCounters::new()),
         pull_jobs: Arc::new(InMemoryPullJobs::new()),
         oidc_authorizations: Arc::new(InMemoryOidcAuthorizations::with_default_ttl(clock.clone())),
@@ -1163,7 +1181,6 @@ fn durable_ports(
         escrow: Arc::new(PostgresEscrow::new(db())),
         enrollments: state.enrollments(),
         channels: state.channels(),
-        drops: Arc::new(PostgresDrops::new(db())),
         counters: Arc::new(SplitCounters::new(
             Arc::new(InMemoryCounters::new()),
             Arc::new(PostgresCounters::new(db())),
@@ -1204,16 +1221,19 @@ fn compose(
     let root = stores.root.clone();
     let ledger = stores.ledger.clone();
     let clock = stores.clock.clone();
-    let blobs = stores.blobs.clone();
+    // A write of the application takes an address from the collector before it names it (#1367).
+    let blobs: Arc<dyn crate::blob::BlobStore> = Arc::new(ClaimedBlobs::new(
+        stores.blobs.clone(),
+        stores.marks.clone(),
+    ));
     let index = stores.index.clone();
     let uploads = stores.uploads.clone();
     let marks = stores.marks.clone();
     let quotas = stores.quotas.clone();
-    // Unlimited, which is what a self-hosted deployment runs. A configurable ceiling is a
-    // quota policy this change does not own; `QuotaLimits` already takes one. One context, so
-    // the upload module restores a reservation under the same limits the quota module charges.
-    let quota = QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited());
+    // One context, so the upload module restores a reservation under the same limits the quota module charges.
+    let quota = QuotaContext::new(quotas.clone(), clock.clone(), stores.quota_limits);
     let shares = stores.shares.clone();
+    let drops = stores.drops.clone();
     let issued = stores.capabilities.clone();
     let peers = stores.peers.clone();
     let subscriptions = stores.subscriptions.clone();
@@ -1245,7 +1265,6 @@ fn compose(
         escrow,
         enrollments,
         channels,
-        drops,
         counters,
         pull_jobs,
         oidc_authorizations,

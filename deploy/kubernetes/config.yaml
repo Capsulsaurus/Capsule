@@ -7,5 +7,7 @@ data:
   BLOB_ROOT: /var/lib/capsule/blobs
   SERVER_DOMAIN: capsule.example
   API_BASE_URL: https://capsule.example/v1
+  # What one account may store. Required while anyone can register; `unlimited` is an answer.
+  QUOTA_HARD_LIMIT: 100GiB
   # The network your ingress controller's pods are on. Unset, every client shares its budget.
   # TRUSTED_PROXIES: 10.42.0.0/16

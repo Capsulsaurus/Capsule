@@ -43,14 +43,14 @@ fn attestation_over(ledger: Arc<dyn OwnerLedger>) -> AttestationContext {
 
 /// A test clock that starts at the epoch and moves when told.
 #[derive(Debug, Default)]
-struct StepClock(std::sync::Mutex<Timestamp>);
+pub(super) struct StepClock(std::sync::Mutex<Timestamp>);
 
 impl StepClock {
     fn new() -> Arc<Self> {
         Arc::new(Self(std::sync::Mutex::new(Timestamp::UNIX_EPOCH)))
     }
 
-    fn advance(&self, by: SignedDuration) {
+    pub(super) fn advance(&self, by: SignedDuration) {
         let mut now = self
             .0
             .lock()
@@ -69,14 +69,16 @@ impl crate::store::Clock for StepClock {
 }
 
 /// The four collaborators plus the clock, assembled.
-struct Harness {
-    context: CollectionContext,
-    index: Arc<InMemoryAssetIndex>,
-    blobs: Arc<InMemoryBlobStore>,
+pub(super) struct Harness {
+    pub(super) context: CollectionContext,
+    pub(super) index: Arc<InMemoryAssetIndex>,
+    pub(super) blobs: Arc<InMemoryBlobStore>,
     marks: Arc<InMemoryCollection>,
     quotas: Arc<crate::quota::InMemoryQuota>,
     shares: Arc<crate::share::InMemoryShares>,
-    clock: Arc<StepClock>,
+    uploads: Arc<crate::store::memory::InMemoryUploadSessions>,
+    drops: Arc<crate::drop::InMemoryDrops>,
+    pub(super) clock: Arc<StepClock>,
     /// The owner ledgers the purge appends to.
     ledger: Arc<InMemoryLedger>,
     /// Signs into [`Self::ledger`].
@@ -84,21 +86,28 @@ struct Harness {
 }
 
 impl Harness {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let index = Arc::new(InMemoryAssetIndex::new());
         let blobs = Arc::new(InMemoryBlobStore::new());
         let marks = Arc::new(InMemoryCollection::new());
         let quotas = Arc::new(crate::quota::InMemoryQuota::new());
         let shares = Arc::new(crate::share::InMemoryShares::new());
         let clock = StepClock::new();
+        let uploads =
+            Arc::new(crate::store::memory::InMemoryUploadSessions::with_default_ttl(clock.clone()));
+        let drops = Arc::new(crate::drop::InMemoryDrops::new());
         let ledger = Arc::new(InMemoryLedger::new());
         let attestation = attestation_over(ledger.clone());
         let context = CollectionContext::new(
-            index.clone(),
+            References::new(
+                index.clone(),
+                uploads.clone(),
+                drops.clone(),
+                shares.clone(),
+            ),
             blobs.clone(),
             marks.clone(),
             quotas.clone(),
-            shares.clone(),
             clock.clone(),
             DEFAULT_GRACE_WINDOW,
         )
@@ -110,6 +119,8 @@ impl Harness {
             marks,
             quotas,
             shares,
+            uploads,
+            drops,
             clock,
             ledger,
             attestation,
@@ -123,11 +134,15 @@ impl Harness {
         attestation: Option<AttestationContext>,
     ) -> CollectionContext {
         let context = CollectionContext::new(
-            index,
+            References::new(
+                index,
+                self.uploads.clone(),
+                self.drops.clone(),
+                self.shares.clone(),
+            ),
             self.blobs.clone(),
             self.marks.clone(),
             self.quotas.clone(),
-            self.shares.clone(),
             self.clock.clone(),
             DEFAULT_GRACE_WINDOW,
         );
@@ -135,6 +150,13 @@ impl Harness {
             Some(attestation) => context.with_attestation(attestation),
             None => context,
         }
+    }
+
+    /// The collector, also counting `held`'s claims.
+    fn counting(&self, held: Arc<dyn HeldBlobs>) -> CollectionContext {
+        let mut context = self.context.clone();
+        context.references = context.references.with_held_blobs(held);
+        context
     }
 
     /// The owner ledger of the harness's one owner, as appended so far.
@@ -189,7 +211,7 @@ impl Harness {
     }
 
     /// Publish `asset` holding `bytes` as a derivative, and return the address.
-    async fn publish(&self, asset: &str, bytes: &[u8]) -> ContentAddress {
+    pub(super) async fn publish(&self, asset: &str, bytes: &[u8]) -> ContentAddress {
         let id = AssetId::new(asset);
         let reserved = self
             .index
@@ -910,7 +932,7 @@ impl AssetIndex for RacesTheListing {
     ) -> crate::index::IndexFuture<
         'a,
         Result<
-            capsule_core::crypto::receipts::CustodyReceipt,
+            Option<capsule_core::crypto::receipts::CustodyReceipt>,
             crate::index::authority::AuthorityFault,
         >,
     > {
@@ -953,6 +975,33 @@ impl AssetIndex for RacesTheListing {
         size: u64,
     ) -> crate::index::IndexFuture<'a, crate::index::SizeRepair> {
         self.inner.repair_blob_size(asset, role, address, size)
+    }
+
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a crate::blob::ContentAddress,
+        at: Timestamp,
+    ) -> crate::index::IndexFuture<'a, crate::index::LossRecord> {
+        self.inner.record_loss(address, at)
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a crate::blob::ContentAddress,
+        at: Timestamp,
+    ) -> crate::index::IndexFuture<'a, bool> {
+        self.inner.record_repair(address, at)
+    }
+
+    fn forget_loss<'a>(
+        &'a self,
+        address: &'a crate::blob::ContentAddress,
+    ) -> crate::index::IndexFuture<'a, bool> {
+        self.inner.forget_loss(address)
+    }
+
+    fn losses(&self) -> crate::index::IndexFuture<'_, Vec<crate::index::Loss>> {
+        self.inner.losses()
     }
 
     fn reference_count<'a>(
@@ -1068,8 +1117,21 @@ impl AssetIndex for RacesTheListing {
         &'a self,
         owner: &'a OwnerId,
         head: crate::ledger::LedgerHead,
+        recorded_at: Timestamp,
     ) -> crate::index::IndexFuture<'a, ()> {
-        self.inner.record_ledger_head(owner, head)
+        self.inner.record_ledger_head(owner, head, recorded_at)
+    }
+
+    fn newest_recorded(&self) -> crate::index::IndexFuture<'_, Option<Timestamp>> {
+        self.inner.newest_recorded()
+    }
+
+    fn acknowledge_recorded(
+        &self,
+        recorded: Timestamp,
+        now: Timestamp,
+    ) -> crate::index::IndexFuture<'_, ()> {
+        self.inner.acknowledge_recorded(recorded, now)
     }
 
     fn reset_ledger_head<'a>(
@@ -1392,6 +1454,27 @@ impl OwnerLedger for RefusingLedger {
                 operation: "append",
             })
         })
+    }
+
+    fn checkpoint<'a>(
+        &'a self,
+        _owner: &'a OwnerId,
+        _recorded_at: Timestamp,
+        _signer: &'a dyn crate::attestation::ReceiptSigner,
+    ) -> crate::ledger::LedgerFuture<'a, Option<crate::ledger::LedgerEntry>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn entry<'a>(
+        &'a self,
+        _owner: &'a OwnerId,
+        _seq: u64,
+    ) -> crate::ledger::LedgerFuture<'a, Option<crate::ledger::LedgerEntry>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn unsigned(&self) -> Vec<crate::ledger::Unsigned> {
+        Vec::new()
     }
 
     fn scan<'a>(
@@ -1820,7 +1903,7 @@ async fn pull_metadata_blob(
 async fn a_blob_a_pulled_album_holds_outlives_the_grace_window() {
     let h = Harness::new();
     let pulled = Arc::new(crate::federation::pull::InMemoryPulledAlbums::new());
-    let context = h.context.clone().with_held_blobs(pulled.clone());
+    let context = h.counting(pulled.clone());
     let held = pull_metadata_blob(&h, &pulled, "held", b"a pulled album's metadata blob").await;
     let orphan = h.store(b"an orphan beside it").await;
 
@@ -1855,7 +1938,7 @@ async fn a_collector_not_given_the_claims_sweeps_a_pulled_blob() {
 async fn a_marked_blob_a_pulled_album_comes_to_hold_is_unmarked() {
     let h = Harness::new();
     let pulled = Arc::new(crate::federation::pull::InMemoryPulledAlbums::new());
-    let context = h.context.clone().with_held_blobs(pulled.clone());
+    let context = h.counting(pulled.clone());
     let bytes = b"bytes marked before a page held them";
     let address = h.store(bytes).await;
     let report = collect(&context, Mode::Apply).await.expect("a pass");
@@ -1938,7 +2021,7 @@ async fn a_claim_seen_only_at_the_sweep_keeps_the_blob_and_cancels_the_mark() {
     use std::sync::atomic::Ordering;
     let h = Harness::new();
     let claims = Arc::new(SwitchedClaims::default());
-    let context = h.context.clone().with_held_blobs(claims.clone());
+    let context = h.counting(claims.clone());
     let address = h
         .store(b"an orphan a pulled commit is about to claim")
         .await;
@@ -1969,7 +2052,7 @@ async fn a_claim_that_cannot_be_read_fails_the_pass_closed() {
     let h = Harness::new();
     let claims = Arc::new(SwitchedClaims::default());
     claims.fails.store(true, Ordering::SeqCst);
-    let context = h.context.clone().with_held_blobs(claims.clone());
+    let context = h.counting(claims.clone());
     let address = h.store(b"a blob whose claims are unreadable").await;
 
     let error = collect(&context, Mode::Apply)
@@ -2011,7 +2094,7 @@ async fn claims_are_asked_last_and_a_released_claim_is_collectable() {
     let h = Harness::new();
     let claims = Arc::new(SwitchedClaims::default());
     claims.holds.store(true, Ordering::SeqCst);
-    let context = h.context.clone().with_held_blobs(claims.clone());
+    let context = h.counting(claims.clone());
     h.publish("referenced", b"bytes an asset references").await;
     let record = h.store(b"a record a live link serves").await;
     h.share(9, &[&record], None).await;
@@ -2034,4 +2117,227 @@ async fn claims_are_asked_last_and_a_released_claim_is_collectable() {
     h.clock.advance(days(3));
     let report = collect(&context, Mode::Apply).await.expect("a pass");
     assert_eq!(report.swept, vec![released]);
+}
+
+/// The outcome a blob needs to be kept for the last time it could be: marked, past the window.
+async fn marked_past_the_window(harness: &Harness, bytes: &[u8]) -> ContentAddress {
+    let address = harness.store(bytes).await;
+    collect(&harness.context, Mode::Apply)
+        .await
+        .expect("a pass");
+    let since = harness.marks.marked_since(&address).await.expect("read");
+    assert!(since.is_some());
+    harness.clock.advance(SignedDuration::from_hours(72));
+    address
+}
+
+/// #1366: a guest's drop waits for a person, which can take longer than any grace window.
+#[tokio::test]
+async fn a_drop_waiting_for_review_is_a_reference() {
+    use crate::drop::DropStore as _;
+
+    let harness = Harness::new();
+    let address = marked_past_the_window(&harness, b"a guest's photo").await;
+    let owner = crate::store::UserId::new("gc-owner");
+    harness
+        .drops
+        .deposit(crate::drop::InboxEntry {
+            drop_id: "drop".to_owned(),
+            owner_id: owner.clone(),
+            opaque_id: "link".to_owned(),
+            address: address.clone(),
+            size: 15,
+            content_type: "image/jpeg".to_owned(),
+            kem_ct: vec![1],
+            suggested_filename: None,
+            received_at: Timestamp::UNIX_EPOCH,
+            adopting: false,
+        })
+        .await
+        .expect("filed");
+    let report = collect(&harness.context, Mode::Apply)
+        .await
+        .expect("a pass");
+    assert_eq!(report.unmarked, std::slice::from_ref(&address));
+    harness.clock.advance(SignedDuration::from_hours(72));
+    let report = collect(&harness.context, Mode::Apply)
+        .await
+        .expect("a pass");
+    assert!(report.marked.is_empty() && report.swept.is_empty());
+
+    assert!(
+        harness
+            .drops
+            .discard(&owner, "drop")
+            .await
+            .expect("discarded")
+    );
+    let report = collect(&harness.context, Mode::Apply)
+        .await
+        .expect("a pass");
+    assert_eq!(report.marked, [address], "a discarded drop holds nothing");
+}
+
+/// #1367: a write that names a marked address takes the mark away, so a collection that was
+/// about to sweep it starts the window again.
+#[tokio::test]
+async fn a_write_claims_a_marked_address_from_the_collector() {
+    for put in [true, false] {
+        let harness = Harness::new();
+        let bytes = b"deduplicated bytes";
+        let address = marked_past_the_window(&harness, bytes).await;
+        let claimed = ClaimedBlobs::new(harness.blobs.clone(), harness.marks.clone());
+        if put {
+            let placed = claimed.put(&address, bytes).await.expect("placed");
+            assert_eq!(placed, crate::blob::Placement::AlreadyPresent);
+        } else {
+            let stat = claimed.claim(&address).await.expect("claimed");
+            assert_eq!(stat.expect("still there").size, bytes.len() as u64);
+        }
+        let report = collect(&harness.context, Mode::Apply)
+            .await
+            .expect("a pass");
+        assert!(report.swept.is_empty(), "{report:?}");
+        assert!(harness.blobs.stat(&address).await.expect("stat").is_some());
+    }
+}
+
+/// A reference that moves from an open session to the index while the collector looks is seen at
+/// one end or the other (#1366).
+#[tokio::test]
+async fn a_reference_moving_to_the_index_is_not_missed() {
+    #[derive(Debug)]
+    struct Finalizing {
+        inner: crate::drop::InMemoryDrops,
+        index: Arc<InMemoryAssetIndex>,
+        blob: std::sync::Mutex<Option<BlobRecord>>,
+    }
+    // The inbox is asked after the sessions. The blob is indexed at that moment, so its session,
+    // asked already, was just over and the first look at the index was too early.
+    impl crate::drop::DropStore for Finalizing {
+        fn holds<'a>(&'a self, address: &'a ContentAddress) -> StoreFuture<'a, bool> {
+            Box::pin(async move {
+                let blob = self.blob.lock().expect("not poisoned").take();
+                if let Some(blob) = blob {
+                    self.index
+                        .record_blob(&AssetId::new("moving"), blob)
+                        .await
+                        .expect("indexed");
+                }
+                self.inner.holds(address).await
+            })
+        }
+        fn provision(
+            &self,
+            record: crate::drop::UploadLinkRecord,
+        ) -> StoreFuture<'_, crate::drop::LinkProvisionOutcome> {
+            self.inner.provision(record)
+        }
+        fn resolve<'a>(
+            &'a self,
+            id: &'a str,
+        ) -> StoreFuture<'a, Option<crate::drop::UploadLinkRecord>> {
+            self.inner.resolve(id)
+        }
+        fn revoke<'a>(
+            &'a self,
+            owner: &'a crate::store::UserId,
+            id: &'a str,
+            at: Timestamp,
+        ) -> StoreFuture<'a, bool> {
+            self.inner.revoke(owner, id, at)
+        }
+        fn charge<'a>(
+            &'a self,
+            id: &'a str,
+            size: u64,
+            at: Timestamp,
+        ) -> StoreFuture<'a, crate::drop::Admission> {
+            self.inner.charge(id, size, at)
+        }
+        fn reserve(
+            &self,
+            pending: crate::drop::PendingDeposit,
+            upload: &crate::store::UploadId,
+        ) -> StoreFuture<'_, ()> {
+            self.inner.reserve(pending, upload)
+        }
+        fn take_reservation<'a>(
+            &'a self,
+            upload: &'a crate::store::UploadId,
+        ) -> StoreFuture<'a, Option<crate::drop::PendingDeposit>> {
+            self.inner.take_reservation(upload)
+        }
+        fn refund<'a>(&'a self, id: &'a str, size: u64) -> StoreFuture<'a, ()> {
+            self.inner.refund(id, size)
+        }
+        fn deposit(&self, entry: crate::drop::InboxEntry) -> StoreFuture<'_, ()> {
+            self.inner.deposit(entry)
+        }
+        fn file<'a>(
+            &'a self,
+            upload: &'a crate::store::UploadId,
+            address: &'a ContentAddress,
+            at: Timestamp,
+        ) -> StoreFuture<'a, Option<crate::drop::InboxEntry>> {
+            self.inner.file(upload, address, at)
+        }
+        fn inbox<'a>(
+            &'a self,
+            owner: &'a crate::store::UserId,
+        ) -> StoreFuture<'a, Vec<crate::drop::InboxEntry>> {
+            self.inner.inbox(owner)
+        }
+        fn claim<'a>(
+            &'a self,
+            owner: &'a crate::store::UserId,
+            drop_id: &'a str,
+        ) -> StoreFuture<'a, Option<crate::drop::InboxEntry>> {
+            self.inner.claim(owner, drop_id)
+        }
+        fn settle<'a>(&'a self, drop_id: &'a str) -> StoreFuture<'a, ()> {
+            self.inner.settle(drop_id)
+        }
+        fn release<'a>(&'a self, drop_id: &'a str) -> StoreFuture<'a, ()> {
+            self.inner.release(drop_id)
+        }
+        fn discard<'a>(
+            &'a self,
+            owner: &'a crate::store::UserId,
+            drop_id: &'a str,
+        ) -> StoreFuture<'a, bool> {
+            self.inner.discard(owner, drop_id)
+        }
+    }
+
+    let harness = Harness::new();
+    let address = harness.store(b"on its way to the index").await;
+    harness
+        .publish("moving", b"what the asset has already")
+        .await;
+    let references = References::new(
+        harness.index.clone(),
+        harness.uploads.clone(),
+        Arc::new(Finalizing {
+            inner: crate::drop::InMemoryDrops::new(),
+            index: harness.index.clone(),
+            blob: std::sync::Mutex::new(Some(BlobRecord {
+                role: BlobRole::Derivative,
+                address: address.clone(),
+                size: 23,
+                manifest_sha256: None,
+                named: None,
+                amk_version: None,
+                finalized_at: Timestamp::UNIX_EPOCH,
+            })),
+        }),
+        harness.shares.clone(),
+    );
+    assert_eq!(
+        references
+            .keeping(&address, Timestamp::UNIX_EPOCH)
+            .await
+            .expect("answered"),
+        Some(Reference::Asset)
+    );
 }

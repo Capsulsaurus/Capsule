@@ -22,15 +22,17 @@
 //! [Peering § Sync]: https://docs/design/peering/#sync
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_library::lifecycle::Workspace;
-use capsule_sdk::fetch::FetchScope;
+use capsule_sdk::fetch::{FetchScope, partial_path};
 use capsule_sdk::peering::delta::cut_to_missing;
 use capsule_sdk::peering::{
     DelegationError, DeltaExport, DirectoryVersions, HandshakeLimiter, LocalLibrary, LocalPeer,
     Offer, Offering, PeerClient, PeerRestore, PeeringError, PinnedTrust, TrustSource,
-    build_delta_artifact, ingest, pull_over_channel, serve,
+    build_delta_artifact, ingest, pull_over_channel_to, serve,
 };
 use serde::Serialize;
 use tokio::net::TcpStream;
@@ -389,11 +391,43 @@ fn library_offer(workspace: &Workspace, cursor: u64) -> Offer {
     Offer::new(workspace.local_heads().into_values().collect(), cursor)
 }
 
+/// An artifact pulled into the library's staging directory. Dropped, it removes the file and
+/// whatever a failed pull left of it: the next session seals another artifact, so neither can be
+/// resumed. A crash leaves them to the scrub every open of the library runs.
+struct StagedArtifact(PathBuf);
+
+impl StagedArtifact {
+    /// A name nothing in `staging` has, creating the directory if this library has none yet.
+    fn new(staging: &Path) -> std::io::Result<Self> {
+        fs::create_dir_all(staging)?;
+        Ok(Self(
+            staging.join(format!("{}.artifact", Uuid::now_v7().simple())),
+        ))
+    }
+}
+
+impl Drop for StagedArtifact {
+    fn drop(&mut self) {
+        for path in [&self.0, &partial_path(&self.0)] {
+            if let Err(error) = fs::remove_file(path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(path = %path.display(), %error, "peer pull: a staged artifact was not removed");
+            }
+        }
+    }
+}
+
+/// A local file that could not take, or give back, a pulled artifact.
+fn staging_failure(error: &std::io::Error) -> PeeringError {
+    PeeringError::Transfer(format!("staging the artifact: {error}"))
+}
+
 /// What one verified session yielded: the peer, and each artifact it listed, pulled or not.
 struct Pulled {
     peer: Uuid,
     secret: capsule_sdk::peering::ArtifactSecret,
-    artifacts: Vec<(String, Result<Vec<u8>, PeeringError>)>,
+    artifacts: Vec<(String, Result<StagedArtifact, PeeringError>)>,
 }
 
 /// `peer pull`'s session and ingest: admit one verified session on `listener` (connections from
@@ -415,6 +449,7 @@ pub(crate) async fn receive(
     tombstones.extend(workspace.tombstones());
     let tombstones = &tombstones;
     let offer = library_offer(workspace, cursor);
+    let staging = workspace.root().join(".library").join("staging");
     let pulled = {
         let local = LocalPeer {
             device_id: workspace.device_id(),
@@ -422,7 +457,7 @@ pub(crate) async fn receive(
             trust,
             versions,
         };
-        session(listener, local, &offer, &mut summary).await
+        session(listener, local, &offer, &staging, &mut summary).await
     };
     let Some(pulled) = pulled else {
         return summary;
@@ -443,9 +478,9 @@ pub(crate) async fn receive(
         return summary;
     };
 
-    for (address, bytes) in pulled.artifacts {
-        let bytes = match bytes {
-            Ok(bytes) => bytes,
+    for (address, staged) in pulled.artifacts {
+        let staged = match staged {
+            Ok(staged) => staged,
             Err(error) => {
                 tracing::warn!(%address, %error, "peer pull: an artifact was not pulled");
                 summary
@@ -461,8 +496,11 @@ pub(crate) async fn receive(
             heads: &heads,
             tombstones,
         };
-        let outcome = match ingest(&bytes, &pulled.secret, &exporter, local) {
-            Ok(outcome) => outcome,
+        let ingested = File::open(&staged.0)
+            .map_err(|error| staging_failure(&error))
+            .and_then(|file| ingest(file, &pulled.secret, &exporter, local));
+        let (outcome, mut artifact) = match ingested {
+            Ok(ingested) => ingested,
             Err(error) => {
                 tracing::warn!(%address, %error, "peer pull: the artifact did not open");
                 summary
@@ -474,7 +512,7 @@ pub(crate) async fn receive(
         summary.artifacts.push(address);
         summary.absorb(&outcome);
         for asset in &outcome.applied {
-            match workspace.apply_peer_restored(asset, &trust.directory) {
+            match workspace.apply_peer_restored(asset, &mut artifact, &trust.directory) {
                 Ok(()) => summary.applied.push(asset.asset_id),
                 Err(error) => {
                     tracing::warn!(asset_id = %asset.asset_id, %error, "peer pull: an applied asset was not written");
@@ -535,7 +573,7 @@ fn admitted_client<T>(
 }
 
 /// Admit one verified session on `listener`, open it with `offer`, and pull every artifact its
-/// peer lists, then end it. `None` when no session was verified before the listener's timeout,
+/// peer lists into a file in `staging`, then end it. `None` when no session was verified before the listener's timeout,
 /// or the verified session did not open (recorded in `summary`). A session is not resumed by a
 /// later one: each session seals its artifact under its own secret, so a new session offers a
 /// new artifact.
@@ -549,6 +587,7 @@ async fn session(
     listener: &PeerListener,
     local: LocalPeer<'_>,
     offer: &Offer,
+    staging: &Path,
     summary: &mut PullSummary,
 ) -> Option<Pulled> {
     let subject = listener
@@ -591,9 +630,13 @@ async fn session(
 
     let mut artifacts = Vec::new();
     for offered in client.listing().to_vec() {
-        let mut held = Vec::new();
-        let bytes = pull_over_channel(&client, &offered.address, offered.len, &mut held).await;
-        artifacts.push((offered.address, bytes));
+        let pulled = match StagedArtifact::new(staging) {
+            Ok(staged) => pull_over_channel_to(&client, &offered.address, offered.len, &staged.0)
+                .await
+                .map(|()| staged),
+            Err(error) => Err(staging_failure(&error)),
+        };
+        artifacts.push((offered.address, pulled));
     }
     if let Err(error) = client.finish().await {
         tracing::debug!(%error, "peer pull: the peer was not told the session is over");

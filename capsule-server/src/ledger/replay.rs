@@ -6,15 +6,17 @@
 //! scrub's ledger check both need the pairing, so it is made here once: two readers pairing
 //! entries two ways would disagree about which writes a rebuild replays.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::receipts::CustodyReceipt;
 
 use super::rebuild::{PURGE, PURGED};
 use super::{
     ChainReport, LedgerEntry, LedgerEvent, LedgerHead, LedgerScan, verify_chain, verify_links,
 };
 use crate::attestation::PublishedKey;
+use crate::index::OpAction;
 use crate::store::OwnerId;
 
 /// How a custody entry was resolved.
@@ -61,12 +63,94 @@ pub struct Custody {
     pub resolution: Resolution,
 }
 
+/// What makes a purge entry one a rebuild may act on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PurgeProof {
+    /// Its own signature, which the walk verified.
+    Signature,
+    /// Its position, at or before the entry the database's anchor confirmed. All a host that holds
+    /// no key can go by.
+    AnchoredThrough(u64),
+}
+
+/// An entry that a rebuild reports because no signature vouches for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unvouched {
+    /// Its position.
+    pub ledger_seq: u64,
+    /// [`LedgerEvent::kind`], or a lifecycle entry's action.
+    pub what: String,
+    /// Whether it was replayed all the same.
+    pub applied: bool,
+}
+
+/// Split the verified `entries` into those to replay and those to report, given that a signature
+/// covers the first `signed` of them.
+///
+/// An unsigned entry can restore and never remove, so what is ignored is closed: a purge without
+/// its proof wherever it stands, and after the last signature a `refused`, whose write is then
+/// decided again; a `delete`; and a later lifecycle entry of an asset whose `delete` was ignored,
+/// because it follows a state that was not replayed.
+pub fn admit(
+    entries: &[LedgerEntry],
+    signed: usize,
+    purges: PurgeProof,
+) -> (Vec<&LedgerEntry>, Vec<Unvouched>) {
+    let mut admitted = Vec::with_capacity(entries.len());
+    let mut unvouched = Vec::new();
+    let mut undeleted: BTreeSet<&str> = BTreeSet::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let unsigned = index >= signed;
+        let event = &entry.core.event;
+        let applied = match event {
+            _ if event.is_purge() => match purges {
+                PurgeProof::Signature => entry.server_sig.is_some(),
+                PurgeProof::AnchoredThrough(seq) => entry.core.seq <= seq,
+            },
+            LedgerEvent::Refused { .. } => !unsigned,
+            LedgerEvent::Lifecycle {
+                asset_id, action, ..
+            } => {
+                if unsigned && action == OpAction::Delete.as_str() {
+                    undeleted.insert(asset_id);
+                }
+                !undeleted.contains(asset_id.as_str())
+            }
+            LedgerEvent::Custody { .. }
+            | LedgerEvent::Indexed { .. }
+            | LedgerEvent::Directory { .. }
+            | LedgerEvent::Receipt { .. }
+            | LedgerEvent::Checkpoint => true,
+        };
+        if applied {
+            admitted.push(entry);
+        }
+        if unsigned || !applied {
+            tracing::warn!(
+                ledger_seq = entry.core.seq,
+                kind = event.kind(),
+                applied,
+                "no signature vouches for an owner-ledger entry"
+            );
+            unvouched.push(Unvouched {
+                ledger_seq: entry.core.seq,
+                what: match event {
+                    LedgerEvent::Lifecycle { action, .. } => action.clone(),
+                    _ => event.kind().to_owned(),
+                },
+                applied,
+            });
+        }
+    }
+    (admitted, unvouched)
+}
+
 /// Every custody entry in `entries`, in ledger order, paired with its resolution.
 ///
 /// A resolving entry names the upload; the first one after the custody entry for the same
 /// upload resolves it. A retried finalization of the same upload writes a second custody entry,
 /// and each is resolved by the first resolving entry that follows it.
-pub fn custody(entries: &[LedgerEntry]) -> Vec<Custody> {
+pub fn custody<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Custody> {
     let mut out: Vec<Custody> = Vec::new();
     // The open custody entries, by upload, as indexes into `out`.
     let mut open: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
@@ -114,7 +198,10 @@ pub fn custody(entries: &[LedgerEntry]) -> Vec<Custody> {
             LedgerEvent::Refused { upload_id, .. } => {
                 resolve(&mut out, &mut open, upload_id, Resolution::Refused);
             }
-            LedgerEvent::Directory { .. } | LedgerEvent::Lifecycle { .. } => {}
+            LedgerEvent::Directory { .. }
+            | LedgerEvent::Lifecycle { .. }
+            | LedgerEvent::Receipt { .. }
+            | LedgerEvent::Checkpoint => {}
         }
     }
     out
@@ -154,7 +241,7 @@ pub struct Lifecycle {
 /// one entry per op) stands on its own. A [`PURGED`] entry is never an op of its own: it
 /// confirms the [`PURGE`] of the same asset at the ledger position its `sync_seq` names, and
 /// one that names no such purge (or names none) confirms nothing.
-pub fn lifecycle(entries: &[LedgerEntry]) -> Vec<Lifecycle> {
+pub fn lifecycle<'a>(entries: impl IntoIterator<Item = &'a LedgerEntry>) -> Vec<Lifecycle> {
     let mut out: Vec<Lifecycle> = Vec::new();
     for entry in entries {
         let LedgerEvent::Lifecycle {
@@ -269,6 +356,13 @@ impl LedgerKeys {
     /// Whether signatures are checked.
     pub fn checks_signatures(&self) -> bool {
         !self.0.is_empty()
+    }
+
+    /// Whether one of these keys signed `receipt`.
+    pub fn signed(&self, receipt: &CustodyReceipt) -> bool {
+        self.0.iter().any(|key| {
+            key.key_id == receipt.core.server_key_id && receipt.verify_under(&key.public)
+        })
     }
 
     /// Verify `owner`'s scanned ledger as far as these keys allow, against `anchor`.

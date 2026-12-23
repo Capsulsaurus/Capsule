@@ -187,7 +187,7 @@ impl AssetIndex for CrashBeforeCommit {
     ) -> capsule_server::index::IndexFuture<
         'a,
         Result<
-            capsule_core::crypto::receipts::CustodyReceipt,
+            Option<capsule_core::crypto::receipts::CustodyReceipt>,
             capsule_server::index::authority::AuthorityFault,
         >,
     > {
@@ -222,6 +222,33 @@ impl AssetIndex for CrashBeforeCommit {
         size: u64,
     ) -> IndexFuture<'a, capsule_server::index::SizeRepair> {
         self.inner.repair_blob_size(asset, role, address, size)
+    }
+
+    fn record_loss<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+        at: Timestamp,
+    ) -> capsule_server::index::IndexFuture<'a, capsule_server::index::LossRecord> {
+        self.inner.record_loss(address, at)
+    }
+
+    fn record_repair<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+        at: Timestamp,
+    ) -> capsule_server::index::IndexFuture<'a, bool> {
+        self.inner.record_repair(address, at)
+    }
+
+    fn forget_loss<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+    ) -> capsule_server::index::IndexFuture<'a, bool> {
+        self.inner.forget_loss(address)
+    }
+
+    fn losses(&self) -> capsule_server::index::IndexFuture<'_, Vec<capsule_server::index::Loss>> {
+        self.inner.losses()
     }
 
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64> {
@@ -295,8 +322,17 @@ impl AssetIndex for CrashBeforeCommit {
         &'a self,
         owner: &'a OwnerId,
         head: LedgerHead,
+        recorded_at: Timestamp,
     ) -> IndexFuture<'a, ()> {
-        self.inner.record_ledger_head(owner, head)
+        self.inner.record_ledger_head(owner, head, recorded_at)
+    }
+
+    fn newest_recorded(&self) -> IndexFuture<'_, Option<Timestamp>> {
+        self.inner.newest_recorded()
+    }
+
+    fn acknowledge_recorded(&self, recorded: Timestamp, now: Timestamp) -> IndexFuture<'_, ()> {
+        self.inner.acknowledge_recorded(recorded, now)
     }
 
     fn reset_ledger_head<'a>(

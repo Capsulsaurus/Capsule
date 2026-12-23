@@ -599,7 +599,7 @@ async fn verification_requires_a_credential() {
 async fn a_deep_scan_catches_corruption_a_structural_check_calls_stored() {
     // The contract's own deep-scan bullet, and the whole reason the option exists: `stored` is a
     // question about the filesystem, and a blob whose bytes have rotted underneath it is still
-    // stored. Only re-hashing tells the two apart.
+    // stored until somebody re-hashes it. The answer that finds it out already says so (#1370).
     let fixture = Fixture::working();
     let bearer = bearer(&fixture).await;
     let (asset, provenance, metadata) = publish(&fixture, "deep").await;
@@ -643,11 +643,9 @@ async fn a_deep_scan_catches_corruption_a_structural_check_calls_stored() {
     )
     .await;
     let blobs = body["verdicts"][0]["blobs"].as_array().expect("blobs");
-    assert_eq!(
-        blobs[0]["stored"], true,
-        "the structural check still says stored, which is the point"
-    );
     assert_eq!(blobs[0]["deep"], "corrupt");
+    assert_eq!(blobs[0]["stored"], false, "quarantined before the answer");
+    assert_eq!(body["verdicts"][0]["durable"], false);
 }
 
 #[tokio::test]

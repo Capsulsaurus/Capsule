@@ -81,7 +81,7 @@ pub use self::envelope::{DeclaredBlob, GateContext, GateReject, ManifestEnvelope
 pub use self::policy::{ChunkPace, ChunkReadPace, UploadPolicy};
 use crate::blob::BlobStore;
 use crate::index::AssetIndex;
-use crate::quota::{QuotaContext, QuotaLimits, QuotaStore};
+use crate::quota::{QuotaContext, QuotaStore};
 use crate::store::{Clock, UploadSessionStore};
 
 /// Everything the upload operations reach for, as one injectable value.
@@ -157,13 +157,6 @@ impl UploadContext {
     /// suspension checks session creation applies ([`crate::quota::charge_upload`]).
     pub fn quota(&self) -> &QuotaContext {
         &self.quota
-    }
-
-    /// The deployment's quota thresholds, which a reservation restored on a session's behalf
-    /// is charged under. The same [`QuotaContext`] the quota module is built from, so the two
-    /// never disagree about a limit.
-    pub fn quota_limits(&self) -> QuotaLimits {
-        self.quota.limits()
     }
 
     /// The clock every record, deadline and drift bound is stamped from.

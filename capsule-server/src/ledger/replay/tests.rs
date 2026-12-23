@@ -224,27 +224,32 @@ async fn a_purged_entry_confirms_exactly_the_purge_it_names() {
 async fn keys_check_signatures_and_no_keys_check_links_only() {
     let key = signer(1);
     let owner = OwnerId::new("owner-1");
-    let scan = ledger_of(vec![custody_event("a"), indexed("a", Some(1))], &key).await;
+    let events = vec![
+        custody_event("a"),
+        indexed("a", Some(1)),
+        LedgerEvent::Checkpoint,
+    ];
+    let scan = ledger_of(events, &key).await;
 
     let with = LedgerKeys::new(vec![published(&key)]);
     assert!(with.checks_signatures());
     let report = with.verify(&owner, &scan, None);
-    assert_eq!((report.verified, report.fault), (2, None));
+    assert_eq!((report.verified, report.fault), (3, None));
 
     // A key this server never published: the signatures cannot be trusted.
     let wrong = LedgerKeys::new(vec![published(&signer(2))]);
     let report = wrong.verify(&owner, &scan, None);
-    assert_eq!(report.verified, 0);
+    assert_eq!((report.signed, report.verified), (0, 2));
     assert!(matches!(
         report.fault,
-        Some(ChainFault::UnknownKey { seq: 1 })
+        Some(ChainFault::UnknownKey { seq: 3 })
     ));
 
     // No key at all: the links hold, so the chain verifies as far as links can say.
     let none = LedgerKeys::default();
     assert!(!none.checks_signatures());
     let report = none.verify(&owner, &scan, None);
-    assert_eq!((report.verified, report.fault), (2, None));
+    assert_eq!((report.verified, report.fault), (3, None));
 }
 
 #[tokio::test]
@@ -345,4 +350,67 @@ async fn an_anchor_exposes_a_rewritten_position_with_or_without_keys() {
         assert_eq!(report.verified, 1);
         assert_eq!(report.fault, Some(ChainFault::AnchorMismatch { seq: 2 }));
     }
+}
+
+/// #1695: after the last signature an entry may restore and never remove, and a purge counts only
+/// with its own proof, wherever it stands.
+#[tokio::test]
+async fn an_unvouched_entry_restores_and_never_removes() {
+    let key = signer(1);
+    let lifecycle = |asset: &str, action: &str| LedgerEvent::Lifecycle {
+        asset_id: asset.to_owned(),
+        action: action.to_owned(),
+        manifest_hash: Some(hash_bytes(action.as_bytes())),
+        sync_seq: None,
+        album_seq: None,
+    };
+    let refused = LedgerEvent::Refused {
+        upload_id: "a".to_owned(),
+        asset_id: "asset-a".to_owned(),
+        reason: "conflict".to_owned(),
+    };
+    let mut entries = ledger_of(
+        vec![
+            lifecycle("asset-z", "delete"),
+            lifecycle("asset-z", "purge"),
+            custody_event("a"),
+            indexed("a", Some(1)),
+            refused,
+            lifecycle("asset-a", "metadata-update"),
+            lifecycle("asset-a", "delete"),
+            lifecycle("asset-a", "trash-restore"),
+            lifecycle("asset-b", "trash-restore"),
+        ],
+        &key,
+    )
+    .await
+    .entries;
+    let ignored = |entries: &[LedgerEntry], purges| -> Vec<u64> {
+        let (admitted, unvouched) = admit(entries, 2, purges);
+        let ignored = unvouched.iter().filter(|entry| !entry.applied).count();
+        assert_eq!(
+            admitted.len() + ignored,
+            entries.len(),
+            "each entry has one fate"
+        );
+        unvouched
+            .iter()
+            .filter(|entry| !entry.applied)
+            .map(|entry| entry.ledger_seq)
+            .collect()
+    };
+
+    assert_eq!(ignored(&entries, PurgeProof::Signature), [5, 7, 8]);
+    assert_eq!(
+        ignored(&entries, PurgeProof::AnchoredThrough(1)),
+        [2, 5, 7, 8],
+        "past the anchor, and no key to check the signature with"
+    );
+    assert_eq!(ignored(&entries, PurgeProof::AnchoredThrough(2)), [5, 7, 8]);
+    entries[1].server_sig = None;
+    assert_eq!(
+        ignored(&entries, PurgeProof::Signature),
+        [2, 5, 7, 8],
+        "a later signature does not vouch for a purge"
+    );
 }

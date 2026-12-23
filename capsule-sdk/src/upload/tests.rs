@@ -2191,6 +2191,75 @@ async fn a_refused_hash_of_an_unchanged_source_recreates_the_session_once() {
     );
 }
 
+/// **`storage_failed`.** The server's disk failed a flush, so the session is gone with its
+/// bytes: the client waits, opens a new one and sends the blob again from the start.
+#[tokio::test]
+async fn a_session_lost_to_a_storage_failure_is_recreated_and_sent_again() {
+    let creates = Arc::new(AtomicUsize::new(0));
+    let patches = Arc::new(AtomicUsize::new(0));
+    let (c, p) = (creates.clone(), patches.clone());
+    let (inner, _heads) = finalizing_server(vec![
+        // Read once to re-plan after the refused chunk, and once for the outcome.
+        (
+            "failed_processing",
+            Some(error_codes::UPLOAD_STORAGE_FAILED),
+        ),
+        (
+            "failed_processing",
+            Some(error_codes::UPLOAD_STORAGE_FAILED),
+        ),
+        ("completed", None),
+    ]);
+    let server = MockServer::start(move |req: &MockRequest| {
+        match req.method.as_str() {
+            "POST" => {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+            // The first session's chunk meets the failed flush itself.
+            "PATCH" if p.fetch_add(1, Ordering::SeqCst) == 0 => {
+                return MockResponse::api_error(
+                    500,
+                    "Internal Server Error",
+                    error_codes::UPLOAD_STORAGE_FAILED,
+                    "the flush failed",
+                );
+            }
+            _ => {}
+        }
+        inner(req)
+    })
+    .await;
+
+    let data = vec![2u8; 8192];
+    let outcome = server
+        .client(PROTOCOL)
+        .upload(&request(8192), &data)
+        .await
+        .expect("the second session lands");
+
+    assert!(matches!(outcome, UploadOutcome::Completed { .. }));
+    assert_eq!(creates.load(Ordering::SeqCst), 2, "re-created once");
+    assert_eq!(patches.load(Ordering::SeqCst), 2, "the blob was sent again");
+}
+
+/// A server that never recovers ends the transfer with its own code, inside the budget.
+#[tokio::test]
+async fn a_server_that_keeps_failing_to_store_ends_the_transfer() {
+    let (handler, _heads) = finalizing_server(vec![(
+        "failed_processing",
+        Some(error_codes::UPLOAD_STORAGE_FAILED),
+    )]);
+    let server = MockServer::start(handler).await;
+
+    let error = server
+        .client(PROTOCOL)
+        .upload(&request(8192), &vec![2u8; 8192])
+        .await
+        .expect_err("the budget runs out");
+
+    assert_eq!(error.error_code(), Some(error_codes::UPLOAD_STORAGE_FAILED));
+}
+
 /// **`content_hash_mismatch`, source changed.** The source no longer matches its bundle, so the
 /// transfer ends with the typed source-changed error and its client-side code, and nothing is
 /// re-created.

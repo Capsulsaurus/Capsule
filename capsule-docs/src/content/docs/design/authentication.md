@@ -57,7 +57,7 @@ C1. A password has at least 12 characters and no composition rule.
 
 C2. A taken address is refused with a distinct code. That makes registration an account oracle by decision, bounded by a budget per source address (:rule[design/rate-limits#R5]). Every attempt whose body parses is charged, refused ones included.
 
-C3 (planned #1466). The server refuses to start with password registration enabled and no default quota limit, unless the operator sets the default to `unlimited`.
+C3. The server refuses to start with password registration enabled and no default quota limit, unless the operator sets the default to `unlimited`.
 
 C4. An account with no published directory cannot write, so the client publishes its first directory immediately after registering ([](/design/device-enrollment/#first-device-enrollment)).
 

@@ -241,6 +241,16 @@ impl crate::quota::QuotaStore for RacingQuota {
         self.inner.unsuspend(user)
     }
 
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> crate::store::StoreFuture<'a, ()> {
+        self.inner.set_limits(user, own, defaults, at)
+    }
+
     fn pulled_drift(&self) -> crate::store::StoreFuture<'_, Vec<crate::quota::PulledDrift>> {
         self.inner.pulled_drift()
     }

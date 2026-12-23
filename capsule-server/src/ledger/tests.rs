@@ -219,6 +219,67 @@ async fn a_reopened_ledger_continues_the_chain_it_finds_on_disk() {
     );
 }
 
+/// A flush that fails seals the owner's ledger and degrades the root. Another owner's still
+/// appends, and a restart reads the tail back and goes on from it (transfer/index.md, F3).
+#[tokio::test]
+async fn a_failed_flush_seals_the_owners_ledger_until_a_restart() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let signer = key();
+    let owner = OwnerId::new("sealed");
+    let faults = crate::blob::RootFaults::default();
+    let ledger = FilesystemLedger::open(root.path())
+        .await
+        .expect("open")
+        .sharing(faults.clone());
+    append_one(&ledger, &signer, owner.clone(), 1)
+        .await
+        .expect("append");
+
+    ledger
+        .fail_flush
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = append_one(&ledger, &signer, owner.clone(), 2).await;
+    assert!(
+        matches!(failed, Err(LedgerError::FlushFailed { .. })),
+        "{failed:?}"
+    );
+    assert!(faults.degraded(), "the blob store stops writing too");
+    let before = std::fs::read(root.path().join("ledger/sealed/1.log")).expect("read");
+    let refused = append_one(&ledger, &signer, owner.clone(), 3).await;
+    assert!(
+        matches!(refused, Err(LedgerError::Sealed { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("ledger/sealed/1.log")).expect("read"),
+        before,
+        "nothing is written or cut after the failure"
+    );
+    append_one(&ledger, &signer, OwnerId::new("other"), 1)
+        .await
+        .expect("another owner's ledger is not sealed");
+    drop(ledger);
+
+    let restarted = FilesystemLedger::open(root.path()).await.expect("reopen");
+    append_one(&restarted, &signer, owner.clone(), 4)
+        .await
+        .expect("append after a restart");
+    let entries = restarted.scan(&owner).await.expect("scan").entries.len();
+    assert_one_chain(&restarted, &owner, &signer, entries).await;
+}
+
+/// Append one event to `owner`'s ledger.
+async fn append_one(
+    ledger: &FilesystemLedger,
+    signer: &LocalAttestationKey,
+    owner: OwnerId,
+    tag: u64,
+) -> Result<LedgerEntry, LedgerError> {
+    ledger
+        .append(&owner, event(tag), Timestamp::UNIX_EPOCH, signer)
+        .await
+}
+
 /// Two adapters on one blob root, as the server and a `purge --apply` run from cron are (#767):
 /// each holds its own in-process lock and cached tail, so only the cross-process lock and the
 /// on-disk re-check keep them on one chain.
@@ -555,9 +616,10 @@ async fn a_torn_frame_in_an_earlier_segment_is_a_hole_not_a_tail() {
 #[test]
 fn an_oversized_or_non_canonical_frame_is_not_an_entry() {
     let signer = key();
-    let valid = encode_frame(&sign_entry(
+    let valid = encode_frame(&next_entry(
         &OwnerId::new("frame"),
         None,
+        0,
         event(1),
         Timestamp::UNIX_EPOCH,
         &signer,
@@ -654,9 +716,10 @@ fn unknown_kind_frame(owner: &OwnerId, signer: &LocalAttestationKey) -> Vec<u8> 
 fn an_intact_frame_this_server_cannot_read_is_unrecognised_not_torn() {
     let signer = key();
     let owner = OwnerId::new("frame");
-    let valid = encode_frame(&sign_entry(
+    let valid = encode_frame(&next_entry(
         &owner,
         None,
+        0,
         event(1),
         Timestamp::UNIX_EPOCH,
         &signer,
@@ -751,7 +814,7 @@ async fn an_unrecognised_frame_in_an_earlier_segment_keeps_its_fault() {
 fn an_entry_round_trips_through_its_frame() {
     let signer = key();
     let owner = OwnerId::new("frame");
-    let entry = sign_entry(&owner, None, event(1), Timestamp::UNIX_EPOCH, &signer);
+    let entry = next_entry(&owner, None, 0, event(1), Timestamp::UNIX_EPOCH, &signer);
     let decoded = decode_frames(&encode_frame(&entry));
     assert_eq!(decoded.entries, [entry]);
     assert_eq!(decoded.damage, None);

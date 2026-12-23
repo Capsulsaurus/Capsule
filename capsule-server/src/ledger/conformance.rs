@@ -5,6 +5,7 @@
 //! - **Each owner's chain opens at 1 and is linked.** Every entry sits one position after its
 //!   predecessor and names it by hash; the first names none; owners do not share a chain.
 //! - **What is read back is what was signed**, and it verifies under the signer.
+//! - **One signature in [`CHECKPOINT_ENTRIES`] entries**, and a purge is always signed itself.
 //! - **Concurrent appends never fork a chain.**
 //! - **Tampering is detected**: an edited entry, a removed one, a dropped head, a torn tail, and —
 //!   against an anchor — a tail cut at an entry boundary.
@@ -26,8 +27,8 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use super::{
-    ChainFault, LedgerEntryCore, LedgerError, LedgerEvent, LedgerFuture, LedgerHead, OwnerLedger,
-    encode_frame, sign_entry, verify_chain,
+    CHECKPOINT_ENTRIES, ChainFault, LedgerEntryCore, LedgerError, LedgerEvent, LedgerFuture,
+    LedgerHead, OwnerLedger, encode_frame, next_entry, verify_chain,
 };
 use crate::attestation::{LocalAttestationKey, ReceiptSigner as _};
 use crate::store::OwnerId;
@@ -155,7 +156,7 @@ pub async fn the_first_entry_opens_the_chain(harness: &dyn Harness) {
     assert_eq!(first.core.prior_entry_hash, None);
     assert_eq!(first.core.owner_id, owner.as_str());
     assert_eq!(first.core.server_key_id, signer.key_id());
-    assert!(first.verify_under(&signer.verifying_key()));
+    assert_eq!(first.server_sig, None, "a later signature covers it");
 }
 
 /// Every kind of entry reads back as it was signed, linked in order, and verifies to the end.
@@ -266,7 +267,7 @@ pub async fn concurrent_appends_never_fork_the_chain(harness: &dyn Harness) {
     assert_eq!(report.verified, 4);
 }
 
-/// An entry edited after it was written fails its signature, and replay stops before it.
+/// An entry edited after it was written breaks its successor's link, and replay stops before it.
 pub async fn an_edited_entry_is_detected(harness: &dyn Harness) {
     let signer = key();
     let owner = owner("edited", "a");
@@ -281,8 +282,119 @@ pub async fn an_edited_entry_is_detected(harness: &dyn Harness) {
     ok(harness.replace_raw(&owner, forged).await, "tamper");
 
     let report = verify(harness, &owner, &signer, None).await;
-    assert_eq!(report.fault, Some(ChainFault::BadSignature { seq: 2 }));
+    assert_eq!(report.fault, Some(ChainFault::BrokenLink { seq: 3 }));
     assert_eq!(report.verified, 1);
+}
+
+/// One entry in [`CHECKPOINT_ENTRIES`] is signed, a purge always is, and a checkpoint covers what
+/// is left; each signature covers everything before it.
+pub async fn a_signature_covers_the_entries_before_it(harness: &dyn Harness) {
+    let signer = key();
+    let owner = owner("checkpoint", "a");
+    let ledger = harness.ledger();
+    let bound = u8::try_from(CHECKPOINT_ENTRIES).expect("a small bound");
+    let entries = fill(harness, &owner, &signer, bound + 2).await;
+    let signed: Vec<u64> = entries
+        .iter()
+        .filter(|entry| entry.server_sig.is_some())
+        .map(|entry| entry.core.seq)
+        .collect();
+    assert_eq!(signed, [CHECKPOINT_ENTRIES]);
+    assert!(entries[usize::from(bound) - 1].verify_under(&signer.verifying_key()));
+    let waiting = ledger.unsigned();
+    let waiting = waiting.iter().find(|waiting| waiting.owner == owner);
+    assert_eq!(waiting.map(|waiting| waiting.entries), Some(2));
+    let report = verify(harness, &owner, &signer, None).await;
+    assert_eq!((report.signed, report.verified), (64, 66));
+
+    let write = || ledger.checkpoint(&owner, Timestamp::UNIX_EPOCH, &signer);
+    let checkpoint = ok(write().await, "checkpoint").expect("two entries wait");
+    assert_eq!(checkpoint.core.event, LedgerEvent::Checkpoint);
+    assert_eq!(ok(write().await, "checkpoint again"), None);
+    let report = verify(harness, &owner, &signer, None).await;
+    assert_eq!((report.signed, report.verified), (67, 67));
+    assert!(
+        ledger
+            .unsigned()
+            .iter()
+            .all(|waiting| waiting.owner != owner)
+    );
+
+    let purge = LedgerEvent::Lifecycle {
+        asset_id: "asset-1".to_owned(),
+        action: "purge".to_owned(),
+        manifest_hash: None,
+        sync_seq: None,
+        album_seq: None,
+    };
+    let purge = ok(
+        ledger
+            .append(&owner, purge, Timestamp::UNIX_EPOCH, &signer)
+            .await,
+        "append",
+    );
+    assert!(purge.server_sig.is_some());
+}
+
+/// A checkpoint with no signature of its own, and a version 1 entry without one, are faults: a
+/// frame nobody signed cannot claim to cover others.
+pub async fn an_entry_that_must_be_signed_and_is_not_is_a_fault(harness: &dyn Harness) {
+    let signer = key();
+    for (name, forge) in [
+        (
+            "checkpoint",
+            (|entry| entry.core.event = LedgerEvent::Checkpoint) as fn(&mut super::LedgerEntry),
+        ),
+        ("v1", |entry| {
+            super::LEDGER_VERSION_V1.clone_into(&mut entry.core.version);
+        }),
+    ] {
+        let owner = owner("must-sign", name);
+        let mut entries = fill(harness, &owner, &signer, 2).await;
+        forge(&mut entries[1]);
+        let forged: Vec<u8> = entries.iter().flat_map(encode_frame).collect();
+        ok(harness.replace_raw(&owner, forged).await, "tamper");
+        let report = verify(harness, &owner, &signer, None).await;
+        assert_eq!(report.fault, Some(ChainFault::BadSignature { seq: 2 }));
+    }
+}
+
+/// A ledger whose entries were each signed, as version 1 wrote them, still verifies, and goes on.
+pub async fn a_version_one_ledger_still_verifies(harness: &dyn Harness) {
+    let signer = key();
+    let owner = owner("v1", "a");
+    let mut head = None;
+    let mut raw = Vec::new();
+    for tag in 0..3 {
+        let mut entry = next_entry(
+            &owner,
+            head,
+            0,
+            custody(tag),
+            Timestamp::UNIX_EPOCH,
+            &signer,
+        );
+        super::LEDGER_VERSION_V1.clone_into(&mut entry.core.version);
+        entry.server_sig = Some(signer.sign(&entry.core.signing_bytes()));
+        head = Some(LedgerHead {
+            seq: entry.core.seq,
+            hash: entry.chain_hash(),
+        });
+        raw.extend_from_slice(&encode_frame(&entry));
+    }
+    // The owner's directory, which a filesystem ledger makes at its first write.
+    ok(
+        harness
+            .ledger()
+            .attach(&owner, Hash32::from_bytes([1; 32]), b"one".to_vec())
+            .await,
+        "attach",
+    );
+    ok(harness.replace_raw(&owner, raw).await, "an upgrade");
+    fill(harness, &owner, &signer, 1).await;
+    let report = verify(harness, &owner, &signer, None).await;
+    assert_eq!(report.fault, None);
+    assert_eq!((report.signed, report.verified), (3, 4));
 }
 
 /// An entry removed from the middle leaves a gap.
@@ -401,9 +513,10 @@ pub async fn an_entry_from_a_newer_server_is_refused_not_cut(harness: &dyn Harne
         seq: 2,
         hash: entries[1].chain_hash(),
     };
-    let next = sign_entry(
+    let next = next_entry(
         &owner,
         Some(head),
+        0,
         custody(9),
         Timestamp::UNIX_EPOCH,
         &signer,
@@ -481,9 +594,16 @@ pub async fn an_unpublished_key_is_detected(harness: &dyn Harness) {
     let stranger = key();
     let owner = owner("unpublished", "a");
     fill(harness, &owner, &signer, 1).await;
+    ok(
+        harness
+            .ledger()
+            .checkpoint(&owner, Timestamp::UNIX_EPOCH, &signer)
+            .await,
+        "checkpoint",
+    );
     let report = verify(harness, &owner, &stranger, None).await;
-    assert_eq!(report.fault, Some(ChainFault::UnknownKey { seq: 1 }));
-    assert_eq!(report.verified, 0);
+    assert_eq!(report.fault, Some(ChainFault::UnknownKey { seq: 2 }));
+    assert_eq!((report.signed, report.verified), (0, 1));
 }
 
 /// A ledger damaged anywhere but its tail takes no appends.
@@ -617,6 +737,9 @@ pub async fn run_all(harness: &dyn Harness) {
     owners_have_separate_chains(harness).await;
     concurrent_appends_never_fork_the_chain(harness).await;
     an_edited_entry_is_detected(harness).await;
+    a_signature_covers_the_entries_before_it(harness).await;
+    an_entry_that_must_be_signed_and_is_not_is_a_fault(harness).await;
+    a_version_one_ledger_still_verifies(harness).await;
     a_removed_entry_is_detected(harness).await;
     a_dropped_head_is_detected(harness).await;
     a_torn_tail_is_reported_and_cut_by_the_next_append(harness).await;

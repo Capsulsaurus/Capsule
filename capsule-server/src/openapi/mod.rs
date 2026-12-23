@@ -283,6 +283,12 @@ const EXTRAS: &[Extra] = &[
         members: RETRY_AFTER,
     },
     Extra {
+        component: "DropStorageFullProblem",
+        operation: "create_drop",
+        status: 507,
+        members: DROP_CREATE_RETRY_AFTER,
+    },
+    Extra {
         component: "EnrollmentRateLimitedProblem",
         operation: "redeem_enrollment_code",
         status: 429,
@@ -383,6 +389,16 @@ const EXTRAS: &[Extra] = &[
         members: DROP_CHUNK_RETRY_AFTER,
     },
 ];
+
+/// The retry hint a refused guest drop carries when the server's disk is full.
+const DROP_CREATE_RETRY_AFTER: &[Member] = &[Member {
+    name: "retry_after",
+    json_type: "integer",
+    format: Some("uint64"),
+    description: "When the guest may retry, as Unix seconds; the `Retry-After` header carries \
+                  the same instant as a delay. The guest waits, then opens the drop again.",
+    nullable: false,
+}];
 
 /// The retry hint the guest drop chunk's waits carry.
 ///

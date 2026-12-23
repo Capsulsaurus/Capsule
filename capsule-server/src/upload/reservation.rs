@@ -287,6 +287,7 @@ async fn charge_finalizing(
     holder: &UploadSessionRecord,
     refusal: &str,
 ) -> Result<bool, StoreError> {
+    let limits = context.quota().limits_of(&holder.upload_user_id).await?;
     let outcome = context
         .quotas()
         .charge(
@@ -294,7 +295,7 @@ async fn charge_finalizing(
             address,
             holder.total_size,
             context.clock().now(),
-            context.quota_limits(),
+            limits,
         )
         .await?;
     tracing::warn!(
@@ -419,6 +420,7 @@ pub async fn settle(
             return Ok(());
         }
     }
+    let limits = context.quota().limits_of(&record.upload_user_id).await?;
     let outcome = context
         .quotas()
         .charge(
@@ -426,7 +428,7 @@ pub async fn settle(
             &address,
             record.total_size,
             context.clock().now(),
-            context.quota_limits(),
+            limits,
         )
         .await?;
     tracing::warn!(
@@ -654,6 +656,12 @@ impl ReservationSweep {
                 Swept::Raced
             });
         }
+        // Read before the release, so a ledger that cannot answer leaves the reservation alone.
+        let limits = self
+            .quotas
+            .usage(&reservation.user)
+            .await?
+            .limits(self.limits);
         if !self
             .quotas
             .release_expired(&reservation.user, address, now)
@@ -665,13 +673,7 @@ impl ReservationSweep {
         // against the reservation just released, so it goes back on the same account.
         if self.blobs.stat(address).await?.is_some() {
             self.quotas
-                .charge(
-                    &reservation.user,
-                    address,
-                    reservation.size,
-                    now,
-                    self.limits,
-                )
+                .charge(&reservation.user, address, reservation.size, now, limits)
                 .await?;
             tracing::info!(user = %reservation.user, %address, "a blob landed as its reservation was swept; charged it back");
             return Ok(Swept::Restored);
@@ -684,7 +686,7 @@ impl ReservationSweep {
                     reservation.size,
                     now,
                     reservation_deadline(now),
-                    self.limits,
+                    limits,
                 )
                 .await?;
             tracing::info!(user = %reservation.user, %address, "a session opened as its reservation was swept; reserved it back");

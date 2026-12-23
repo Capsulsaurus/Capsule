@@ -495,14 +495,15 @@ fn an_older_backup_or_peer_copy_never_resurrects_a_purged_asset() {
     assert!(ws.asset(&ids[0]).is_none());
 
     let bytes = fs::read(&archive).unwrap();
-    let restored =
+    let mut artifact =
         capsule_core::backup::BackupArtifact::open(&bytes, b"pw", &ws.exporter_verifying_key())
-            .unwrap()
-            .restore(capsule_core::backup::RestoreMode::Commit, &BTreeMap::new())
-            .unwrap()
-            .applied;
+            .unwrap();
+    let restored = artifact
+        .restore(capsule_core::backup::RestoreMode::Commit, &BTreeMap::new())
+        .unwrap()
+        .applied;
     let refused = ws
-        .apply_peer_restored(&restored[0], &ws.directory.clone())
+        .apply_peer_restored(&restored[0], &mut artifact, &ws.directory.clone())
         .unwrap_err();
     assert!(matches!(refused, LifecycleError::Purged(id) if id == ids[0]));
     assert!(ws.asset(&ids[0]).is_none());

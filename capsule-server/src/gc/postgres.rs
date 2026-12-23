@@ -7,11 +7,16 @@
 //! collector run from cron — one process per pass — can only ever mark and never sweep. One
 //! table, one row per marked address, is the whole of what fixes that.
 //!
-//! # Every operation is one statement
+//! # Every operation but the sweep is one statement
 //!
-//! Each method is a single statement whose row count or `RETURNING` value decides the answer,
+//! Every other method is a single statement whose row count or `RETURNING` value decides the answer,
 //! so none of them has a read-then-write window: `mark` is an upsert, `unmark` a `DELETE`, and
-//! the two reads are plain `SELECT`s. Nothing here needs a transaction.
+//! the two reads are plain `SELECT`s.
+//!
+//! [`CollectionStore::sweep`] is a transaction that locks the address's row for as long as the
+//! removal takes. `unmark` deletes that row, so it waits for the sweep and a write that unmarks
+//! first cannot run inside one. Only a sweep's own connection is held meanwhile, and the collector
+//! sweeps one blob at a time.
 //!
 //! # Re-marking re-stamps, as the in-memory store does
 //!
@@ -29,9 +34,11 @@
 //! every collation in practice; pinning it is what makes that a guarantee rather than a hope.
 
 use jiff::Timestamp;
-use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, Statement, Value};
+use sea_orm::{
+    ConnectionTrait as _, DatabaseConnection, DbBackend, Statement, TransactionTrait as _, Value,
+};
 
-use super::CollectionStore;
+use super::{CollectionStore, Swept};
 use crate::blob::ContentAddress;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
@@ -56,12 +63,6 @@ impl PostgresCollection {
     }
 }
 
-/// A stored content address, read back.
-fn address_from(text: &str) -> Result<ContentAddress, StoreError> {
-    ContentAddress::parse(text)
-        .map_err(|error| PORT.undecodable(format!("a marked address is malformed ({error})")))
-}
-
 /// A stored mark instant, read back.
 fn instant_from(micros: i64) -> Result<Timestamp, StoreError> {
     from_micros(micros)
@@ -81,10 +82,7 @@ impl CollectionStore for PostgresCollection {
                     "INSERT INTO collection_marks (address, marked_at) VALUES ($1, $2) \
                      ON CONFLICT (address) DO UPDATE SET marked_at = EXCLUDED.marked_at \
                      RETURNING (xmax = 0) AS inserted",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(at)),
-                    ],
+                    [Value::from(&address), Value::from(to_micros(at))],
                 ))
                 .await
                 .map_err(PORT.failing("marking a blob"))?
@@ -108,7 +106,7 @@ impl CollectionStore for PostgresCollection {
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "DELETE FROM collection_marks WHERE address = $1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("unmarking a blob"))?;
@@ -117,6 +115,49 @@ impl CollectionStore for PostgresCollection {
                 tracing::info!(%address, "a blob's collection mark was removed");
             }
             Ok(removed)
+        })
+    }
+
+    fn sweep<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        marked_by: Timestamp,
+        keep: StoreFuture<'a, bool>,
+        removal: StoreFuture<'a, ()>,
+    ) -> StoreFuture<'a, Swept> {
+        Box::pin(async move {
+            let failed = PORT.failing("sweeping a blob");
+            let transaction = self.connection.begin().await.map_err(&failed)?;
+            let marked = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 AS marked FROM collection_marks \
+                     WHERE address = $1 AND marked_at <= $2 FOR UPDATE",
+                    [Value::from(address), Value::from(to_micros(marked_by))],
+                ))
+                .await
+                .map_err(&failed)?
+                .is_some();
+            if !marked {
+                return Ok(Swept::Unmarked);
+            }
+            // An error from here on rolls back, which gives the mark up as it was.
+            let swept = if keep.await? {
+                Swept::Kept
+            } else {
+                removal.await?;
+                Swept::Removed
+            };
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "DELETE FROM collection_marks WHERE address = $1",
+                    [Value::from(address)],
+                ))
+                .await
+                .map_err(&failed)?;
+            transaction.commit().await.map_err(&failed)?;
+            Ok(swept)
         })
     }
 
@@ -130,7 +171,7 @@ impl CollectionStore for PostgresCollection {
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "SELECT marked_at FROM collection_marks WHERE address = $1",
-                    [Value::from(address.as_str().to_owned())],
+                    [Value::from(address)],
                 ))
                 .await
                 .map_err(PORT.failing("reading a blob's mark"))?
@@ -151,16 +192,16 @@ impl CollectionStore for PostgresCollection {
                 .query_all_raw(Statement::from_string(
                     DbBackend::Postgres,
                     "SELECT address, marked_at FROM collection_marks \
-                     ORDER BY address COLLATE \"C\"",
+                     ORDER BY address",
                 ))
                 .await
                 .map_err(PORT.failing("listing the collection marks"))?;
             let failed = PORT.failing("listing the collection marks");
             let mut marks = Vec::with_capacity(rows.len());
             for row in &rows {
-                let address: String = row.try_get("", "address").map_err(&failed)?;
+                let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
                 let micros: i64 = row.try_get("", "marked_at").map_err(&failed)?;
-                marks.push((address_from(&address)?, instant_from(micros)?));
+                marks.push((address, instant_from(micros)?));
             }
             Ok(marks)
         })

@@ -117,11 +117,11 @@ A blob is fetched in bounded `Range` windows. Its address is its content, so two
 
 :::rules[Fetching a blob]{complete}
 
-V1 (planned #1378). Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on an adverse link. No path asks for an open-ended range into memory. Today `open_representation` and the CLI restore's metadata fetch read whole into memory.
+V1. Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on an adverse link. No path asks for an open-ended range into memory.
 
 V2. Each response body goes into its destination as it arrives, so no window is held whole and a dropped connection costs only what had not been received.
 
-V3 (planned #1378). Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob.
+V3. Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob. A preview is decrypted as it arrives, and a peer's artifact is pulled into a file. A delegated hand-off is the exception (:rule[design/peering-delegation#B4]).
 
 V4. A file download is written to a partial beside its destination, flushed per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. A full disk keeps what was flushed; a refused flush starts the download over (:rule[design/transfer#F5]).
 
@@ -170,10 +170,10 @@ Order, deduplication and cancellation across every transfer are [](/design/trans
 - Access: `capsule-server/tests/blob.rs::a_never_member_is_indistinguishable_from_an_unknown_address_body_and_headers`, `capsule-server/tests/blob.rs::a_former_member_is_told_access_was_revoked`, `capsule-server/tests/blob.rs::only_the_owner_fetches_a_backup`.
 - Trash: `capsule-server/tests/blob.rs::a_trashed_asset_is_read_by_its_readers_until_its_window_closes`, `capsule-server/tests/blob.rs::a_held_asset_in_trash_is_gone_inside_its_window`.
 - Awaiting original: `capsule-server/tests/blob.rs::an_original_still_uploading_is_transient_rather_than_unknown`, `capsule-server/tests/blob.rs::another_accounts_upload_is_not_this_accounts_pending_answer`.
-- Verification: `capsule-sdk/src/fetch/tests.rs::ciphertext_hash_mismatch_is_discarded`, `capsule-sdk/src/fetch/tests.rs::a_corrupt_partial_is_discarded_and_never_renamed`, `capsule-sdk/src/fetch/tests.rs::a_file_download_resumes_from_the_partial_after_a_restart`, `capsule-sdk/src/fetch/tests.rs::a_full_disk_keeps_the_flushed_part_of_the_partial`, `capsule-sdk/src/fetch/tests.rs::a_second_failed_flush_is_a_local_storage_fault`, `capsule-sdk/src/ffi/tests.rs::ffi_fetch_blob_to_path_keeps_what_a_dropped_window_delivered`, `capsule-cli/src/restore/tests.rs::an_interrupted_restore_resumes_without_refetching_held_bytes`, `capsule-sdk/src/fetch/tests.rs::fetch_into_restores_an_original_in_bounded_windows`.
+- Verification: `capsule-sdk/src/fetch/tests.rs::ciphertext_hash_mismatch_is_discarded`, `capsule-sdk/src/fetch/tests.rs::a_corrupt_partial_is_discarded_and_never_renamed`, `capsule-sdk/src/fetch/tests.rs::a_file_download_resumes_from_the_partial_after_a_restart`, `capsule-sdk/src/fetch/tests.rs::a_full_disk_keeps_the_flushed_part_of_the_partial`, `capsule-sdk/src/fetch/tests.rs::a_second_failed_flush_is_a_local_storage_fault`, `capsule-sdk/src/ffi/tests.rs::ffi_fetch_blob_to_path_keeps_what_a_dropped_window_delivered`, `capsule-cli/src/restore/tests.rs::an_interrupted_restore_resumes_without_refetching_held_bytes`, `capsule-sdk/src/fetch/tests.rs::fetch_into_restores_an_original_in_bounded_windows`, `capsule-sdk/src/fetch/tests.rs::a_whole_fetch_asks_for_bounded_windows_only`.
 - Degrading: `capsule-sdk/src/fetch/tests.rs::permanent_unavailability_degrades_then_refetches`.
 - Not tested: a disk that really fills or refuses a flush, and the memory a real HTTP response takes.
 
 ## Gaps
 
-Whole-blob callers [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), plaintext release [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508), classification [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), plaintext release [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508), classification [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

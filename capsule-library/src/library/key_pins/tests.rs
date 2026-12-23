@@ -163,6 +163,7 @@ fn a_receipt_persisted_before_a_rotation_still_verifies() {
     let ct = Hash32([0xAB; 32]);
     let core = CustodyReceiptCore {
         version: "custody-receipt/v1".into(),
+        owner_id: None,
         crypto_suite_id: 1,
         protocol_version: "2026-07-10".into(),
         server_id: "capsule.example".into(),

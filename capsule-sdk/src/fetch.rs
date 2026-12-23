@@ -52,7 +52,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::cbor;
 use capsule_core::crypto::authority::AlbumAuthority;
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, decrypt_asset_vec};
+use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, StreamDecryptor};
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
@@ -676,9 +676,10 @@ fn classify_status(status: u16, code: Option<String>) -> FetchError {
 /// `bulk-transfer` retry class the download-resume ladder instantiates.
 ///
 /// Behavior per the networking doc's adverse-network posture:
-/// - **Bounded windows.** Under [`ConnectionClass::Adverse`] each request asks for
-///   a bounded [`Range`](crate::net::ADVERSE_RANGE_WINDOW) window so it usually
-///   completes between mid-transfer resets; other classes fetch the remainder.
+/// - **Bounded windows.** Every request asks for a bounded `Range`: at most [`SINK_WINDOW`],
+///   and under [`ConnectionClass::Adverse`] the smaller
+///   [`ADVERSE_RANGE_WINDOW`](crate::net::ADVERSE_RANGE_WINDOW), so it usually completes
+///   between mid-transfer resets. No fetch asks for an open-ended remainder.
 /// - **Stall detection over total timeouts.** A [`StallDetector`] cuts on
 ///   *no-bytes-for-T* (never a total-duration timeout); the cut abandons the
 ///   in-flight request and resumes from the persisted offset — re-fetching **zero**
@@ -702,8 +703,8 @@ pub struct RangedFetcher<S = TokioSleeper, C = SystemClock> {
 
 impl RangedFetcher {
     /// A production fetcher for the given connection class (real clock + real
-    /// tokio sleeper). The window is derived from the class:
-    /// [`ConnectionClass::Adverse`] bounds it, others fetch the remainder.
+    /// tokio sleeper). The window is derived from the class: [`ConnectionClass::Adverse`]
+    /// asks for less than the [`SINK_WINDOW`] every other class does.
     #[must_use]
     pub fn new(class: ConnectionClass) -> Self {
         Self {
@@ -746,15 +747,18 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         self
     }
 
-    /// The bounded `Range` window this fetch uses, or `None` for the open-ended
-    /// remainder. An explicit override wins; otherwise the connection class decides.
+    /// The `Range` window the link asks for, or `None` when only [`SINK_WINDOW`] bounds it. An
+    /// explicit override wins; otherwise the connection class decides.
     #[must_use]
     fn window(&self) -> Option<u64> {
         self.window_override.or_else(|| self.class.range_window())
     }
 
-    /// Fetch a whole blob, resumable and stall-cut, verifying the reassembled
-    /// ciphertext against its content address.
+    /// Fetch a whole blob into memory, resumable and stall-cut, verifying the reassembled
+    /// ciphertext against its content address. The requests are as bounded as
+    /// [`fetch_into`](Self::fetch_into)'s, but the result is the whole blob: for the small ones.
+    /// An original takes [`fetch_into`](Self::fetch_into) or
+    /// [`fetch_to_file`](Self::fetch_to_file).
     pub async fn fetch<B: BlobSource>(
         &self,
         source: &B,
@@ -783,7 +787,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     /// address is computed incrementally and checked once the last byte has landed: until this
     /// returns `Ok`, what `sink` holds is **unverified** and a caller writing to a file must
     /// discard it on any error. Composing the sink with a
-    /// [`StreamDecryptor`](capsule_core::crypto::encryption::StreamDecryptor) restores an
+    /// [`StreamDecryptor`] restores an
     /// original to plaintext in the same bounded memory, each STREAM chunk authenticated
     /// before it is written.
     pub async fn fetch_into<B: BlobSource, W: std::io::Write + Send>(
@@ -925,9 +929,11 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         hash: &str,
         expected_len: u64,
     ) -> Result<(Vec<u8>, Vec<TransferSignal>), FetchError> {
-        let mut buffer: Vec<u8> = Vec::with_capacity(usize::try_from(expected_len).unwrap_or(0));
+        // The length is the server's claim, so no more than one window is reserved on its word.
+        let mut buffer: Vec<u8> =
+            Vec::with_capacity(usize::try_from(expected_len.min(SINK_WINDOW)).unwrap_or(0));
         let signals = self
-            .run_into(source, hash, expected_len, self.window(), &mut buffer)
+            .run_into(source, hash, expected_len, self.sink_window(), &mut buffer)
             .await?;
         Ok((buffer, signals))
     }
@@ -1178,15 +1184,16 @@ pub async fn fetch_blob_into<S: BlobSource, W: std::io::Write + Send>(
         .map(drop)
 }
 
-/// Fetch a whole blob with resumable `Range` windows, verifying the reassembled
-/// ciphertext against its content address.
+/// Fetch a whole blob into memory with resumable, bounded `Range` windows, verifying the
+/// reassembled ciphertext against its content address. A caller that can stream takes
+/// [`fetch_blob_into`].
 ///
 /// The unmetered convenience over [`RangedFetcher`]: each request resumes from the
 /// current buffer length, so an interruption re-fetches **zero** bytes already
 /// held, and on completion the SHA-256 of the assembled ciphertext must equal
 /// `hash` or the blob is discarded ([`FetchError::IntegrityFailed`]). A caller on a
 /// detected [`ConnectionClass::Adverse`] link builds `RangedFetcher::new(Adverse)`
-/// instead to get bounded transfer windows.
+/// instead to get its smaller transfer windows.
 pub async fn fetch_blob<S: BlobSource>(
     source: &S,
     hash: &str,
@@ -1236,6 +1243,9 @@ pub enum FetchResolution {
     },
     /// The original was fetched. Its bytes stay **ciphertext**: the original opens through its
     /// signed `AssetManifest` (which may carry a wrapped file key), not through this module.
+    ///
+    /// They are held whole, so this is for a small original. A client that keeps or restores
+    /// originals streams them ([`RangedFetcher::fetch_into`], [`RangedFetcher::fetch_to_file`]).
     Fetched {
         /// Which representation landed (always [`Representation::Original`]).
         representation: Representation,
@@ -1468,8 +1478,12 @@ fn degrade(
 /// how. A representation the asset does not carry is treated as permanently gone (degrade
 /// upstream).
 ///
+/// A derivative is decrypted as its windows arrive, so its ciphertext is never held whole. The
+/// plaintext leaves here only once the whole ciphertext matched its address and every chunk
+/// authenticated.
+///
 /// An opened blob that fails authentication is discarded as [`FetchError::Corrupt`] and is
-/// **not** re-fetched: [`fetch_blob`] has already verified the bytes against their content
+/// **not** re-fetched: [`fetch_blob_into`] has already verified the bytes against their content
 /// address, so a second fetch can only return the same bytes and fail the same way. The
 /// recovery is the thumbnails doc's — regenerate from the original — and it is the caller's,
 /// signalled by [`DegradeReason::Corrupt`].
@@ -1480,16 +1494,44 @@ async fn fetch_representation<S: BlobSource>(
     opening: Option<&Opening>,
 ) -> Result<Vec<u8>, FetchError> {
     let blob = asset.blob_for(representation).ok_or(FetchError::Gone)?;
-    let ciphertext = fetch_blob(source, &blob.hash, blob.size).await?;
     let Some(opening) = opening else {
-        return Ok(ciphertext);
+        return fetch_blob(source, &blob.hash, blob.size).await;
     };
-    decrypt_asset_vec(&opening.file_key, &opening.nonce_prefix, &ciphertext).map_err(|error| {
-        tracing::warn!(hash = %blob.hash, %error, "derivative failed authentication; discarding");
-        FetchError::Corrupt {
-            hash: blob.hash.clone(),
+    let mut sink = OpeningSink(Some(StreamDecryptor::new(
+        &opening.file_key,
+        &opening.nonce_prefix,
+        Vec::new(),
+    )));
+    fetch_blob_into(source, &blob.hash, blob.size, &mut sink).await?;
+    sink.0
+        .and_then(|decryptor| decryptor.finish().ok())
+        .ok_or_else(|| {
+            tracing::warn!(hash = %blob.hash, "derivative failed authentication; discarding");
+            FetchError::Corrupt {
+                hash: blob.hash.clone(),
+            }
+        })
+}
+
+/// Decrypts a derivative as it arrives. A chunk that does not authenticate empties it and the
+/// fetch goes on: only the content address, checked at the end, tells bytes damaged on the way
+/// ([`FetchError::IntegrityFailed`], worth another fetch) from a blob that will never open
+/// ([`FetchError::Corrupt`]).
+struct OpeningSink(Option<StreamDecryptor<Vec<u8>>>);
+
+impl std::io::Write for OpeningSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if let Some(decryptor) = &mut self.0
+            && decryptor.update(buf).is_err()
+        {
+            self.0 = None;
         }
-    })
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 // ─── Production HTTP source ──────────────────────────────────────────────────

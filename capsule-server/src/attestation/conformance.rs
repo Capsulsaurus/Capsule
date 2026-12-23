@@ -20,17 +20,17 @@
 //! # Reusing a harness
 //!
 //! Every case scopes its own uploads and assets, so cases may share one log and [`run_all`]
-//! does. Positions are therefore asserted relative to each other, except in
-//! [`the_first_receipt_opens_the_chain`], which [`run_all`] runs first.
+//! does.
 
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::receipts::CustodyReceipt;
 
 use super::{
-    LocalAttestationKey, RECEIPT_VERSION, ReceiptDraft, ReceiptLog, ReceiptSigner as _, chain_hash,
+    FiledReceipt, LocalAttestationKey, RECEIPT_VERSION, ReceiptDraft, ReceiptLog, ReceiptPlace,
+    ReceiptSigner as _, chain_hash, sign_receipt,
 };
-use crate::store::{AssetId, StoreError, UploadId};
+use crate::store::{AssetId, OwnerId, StoreError, UploadId};
 
 /// The log under test.
 pub trait Harness: Send + Sync {
@@ -52,6 +52,44 @@ fn key() -> LocalAttestationKey {
     LocalAttestationKey::new("capsule.test", HybridSigningKey::generate())
 }
 
+/// `case`'s owner.
+fn owner(case: &str) -> OwnerId {
+    OwnerId::new(format!("{case}-owner"))
+}
+
+/// The bytes of `filed`, which the log still holds.
+#[track_caller]
+fn held(filed: FiledReceipt) -> CustodyReceipt {
+    match filed.place {
+        ReceiptPlace::Held(receipt) => {
+            assert_eq!(chain_hash(&receipt), filed.hash);
+            assert_eq!(receipt.core.receipt_seq, filed.seq);
+            *receipt
+        }
+        ReceiptPlace::Ledger(at) => panic!("the receipt left the log for ledger entry {at}"),
+    }
+}
+
+/// The receipts the log holds for `asset`.
+async fn for_asset(h: &dyn Harness, asset: &AssetId) -> Vec<CustodyReceipt> {
+    ok(
+        h.receipts().filed_for_asset(asset).await,
+        "read an asset's receipts",
+    )
+    .into_iter()
+    .map(held)
+    .collect()
+}
+
+/// The receipt the log holds for `upload`.
+async fn for_upload(h: &dyn Harness, upload: &UploadId) -> Option<CustodyReceipt> {
+    ok(
+        h.receipts().filed_for_upload(upload).await,
+        "read an upload's receipt",
+    )
+    .map(held)
+}
+
 /// `case`'s asset `name`.
 fn asset(case: &str, name: &str) -> AssetId {
     AssetId::new(format!("{case}-{name}"))
@@ -63,8 +101,9 @@ fn upload(case: &str, name: &str) -> UploadId {
 }
 
 /// A draft for `case`'s upload `name` into asset `asset_name`, over `bytes`.
-fn draft(case: &str, name: &str, asset_name: &str, bytes: &[u8]) -> ReceiptDraft {
+pub(crate) fn draft(case: &str, name: &str, asset_name: &str, bytes: &[u8]) -> ReceiptDraft {
     ReceiptDraft {
+        owner_id: owner(case),
         crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
         protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
         upload_id: upload(case, name),
@@ -145,10 +184,7 @@ pub async fn concurrent_issues_do_not_fork_the_chain(h: &dyn Harness) {
         follows(&pair[1], &pair[0]);
     }
     // And the log holds exactly those four, in that order.
-    let held = ok(
-        h.receipts().for_asset(&asset(case, "asset")).await,
-        "read the asset's receipts",
-    );
+    let held = for_asset(h, &asset(case, "asset")).await;
     assert_eq!(held, issued);
 }
 
@@ -167,10 +203,7 @@ pub async fn a_reissued_upload_returns_the_same_receipt(h: &dyn Harness) {
         first, again,
         "a retried finalization must not mint a second receipt for one custody event"
     );
-    let held = ok(
-        h.receipts().for_asset(&asset(case, "asset")).await,
-        "read the asset's receipts",
-    );
+    let held = for_asset(h, &asset(case, "asset")).await;
     assert_eq!(held, vec![first.clone()], "the retry wrote nothing");
     let next = issue(h, draft(case, "2", "asset", b"two"), &signer).await;
     follows(&next, &first);
@@ -213,17 +246,12 @@ pub async fn a_receipt_reads_back_byte_for_byte(h: &dyn Harness) {
     let case = "readback";
     let signer = key();
     let issued = issue(h, draft(case, "1", "asset", b"one"), &signer).await;
-    let by_upload = ok(
-        h.receipts().for_upload(&upload(case, "1")).await,
-        "read an upload's receipt",
-    )
-    .expect("the receipt is held");
+    let by_upload = for_upload(h, &upload(case, "1"))
+        .await
+        .expect("the receipt is held");
     assert_eq!(by_upload.to_canonical_cbor(), issued.to_canonical_cbor());
     assert!(by_upload.verify_under(&signer.verifying_key()));
-    let by_asset = ok(
-        h.receipts().for_asset(&asset(case, "asset")).await,
-        "read an asset's receipts",
-    );
+    let by_asset = for_asset(h, &asset(case, "asset")).await;
     assert_eq!(by_asset.len(), 1);
     assert_eq!(by_asset[0].to_canonical_cbor(), issued.to_canonical_cbor());
 }
@@ -236,39 +264,134 @@ pub async fn receipts_are_found_by_upload_and_by_asset(h: &dyn Harness) {
     let b1 = issue(h, draft(case, "2", "b", b"two"), &signer).await;
     let a2 = issue(h, draft(case, "3", "a", b"three"), &signer).await;
     assert_eq!(
-        ok(h.receipts().for_asset(&asset(case, "a")).await, "read a"),
+        for_asset(h, &asset(case, "a")).await,
         vec![a1, a2],
         "an asset's receipts, in chain order, and only its own"
     );
-    assert_eq!(
-        ok(h.receipts().for_asset(&asset(case, "b")).await, "read b"),
-        vec![b1.clone()]
-    );
-    assert_eq!(
-        ok(
-            h.receipts().for_upload(&upload(case, "2")).await,
-            "read an upload's receipt"
-        ),
-        Some(b1)
-    );
+    assert_eq!(for_asset(h, &asset(case, "b")).await, vec![b1.clone()]);
+    assert_eq!(for_upload(h, &upload(case, "2")).await, Some(b1));
 }
 
 /// An upload or asset nothing was issued for has no receipt.
 pub async fn an_unknown_upload_or_asset_has_no_receipt(h: &dyn Harness) {
     let case = "unknown";
-    assert_eq!(
+    assert_eq!(for_upload(h, &upload(case, "never")).await, None);
+    assert!(for_asset(h, &asset(case, "never")).await.is_empty());
+}
+
+// ===========================================================================================
+// Per owner, and one copy
+// ===========================================================================================
+
+/// Each owner's chain counts from 1 and names only its own predecessors (#1242).
+pub async fn each_owner_has_a_chain_of_its_own(h: &dyn Harness) {
+    let signer = key();
+    let a1 = issue(h, draft("own-a", "1", "asset", b"one"), &signer).await;
+    let b1 = issue(h, draft("own-b", "1", "asset", b"one"), &signer).await;
+    let a2 = issue(h, draft("own-a", "2", "asset", b"two"), &signer).await;
+    for (receipt, case) in [(&a1, "own-a"), (&b1, "own-b")] {
+        assert_eq!(receipt.core.receipt_seq, 1);
+        assert_eq!(receipt.core.prior_receipt_hash, None);
+        assert_eq!(receipt.core.owner_id.as_deref(), Some(owner(case).as_str()));
+    }
+    follows(&a2, &a1);
+}
+
+/// A receipt's bytes leave the log once the ledger holds them; what the log keeps still finds it,
+/// still answers a retry, and still links the next one (#1602).
+pub async fn a_ledgered_receipt_leaves_the_log(h: &dyn Harness) {
+    let case = "ledgered";
+    let signer = key();
+    let owner = owner(case);
+    let first = issue(h, draft(case, "1", "asset", b"one"), &signer).await;
+    let second = issue(h, draft(case, "2", "asset", b"two"), &signer).await;
+    assert!(ok(h.receipts().owners(true).await, "list").contains(&owner));
+    for (receipt, at) in [(&first, 4), (&second, 7), (&first, 9)] {
         ok(
-            h.receipts().for_upload(&upload(case, "never")).await,
-            "read an unknown upload"
-        ),
-        None
+            h.receipts().ledgered(&chain_hash(receipt), at).await,
+            "note a ledgered receipt",
+        );
+    }
+    assert!(!ok(h.receipts().owners(true).await, "list").contains(&owner));
+    assert!(ok(h.receipts().owners(false).await, "list").contains(&owner));
+
+    let filed = ok(
+        h.receipts().filed_for_asset(&asset(case, "asset")).await,
+        "read",
+    );
+    let kept: Vec<_> = filed
+        .iter()
+        .map(|filed| (filed.version, filed.seq, filed.hash, filed.place.clone()))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            (2, 1, chain_hash(&first), ReceiptPlace::Ledger(4)),
+            (2, 2, chain_hash(&second), ReceiptPlace::Ledger(7)),
+        ],
+        "the first position noted stands"
     );
     assert!(
-        ok(
-            h.receipts().for_asset(&asset(case, "never")).await,
-            "read an unknown asset"
-        )
-        .is_empty()
+        h.receipts()
+            .issue(draft(case, "1", "asset", b"one"), &signer)
+            .await
+            .is_err(),
+        "a retry is not answered with a second receipt"
+    );
+    let third = issue(h, draft(case, "3", "asset", b"three"), &signer).await;
+    follows(&third, &second);
+
+    let page = ok(h.receipts().page(&owner, None, 2).await, "page");
+    assert_eq!(page, filed);
+    let rest = ok(h.receipts().page(&owner, Some((2, 2)), 2).await, "page");
+    assert_eq!(rest.len(), 1);
+    assert_eq!(held(rest[0].clone()), third);
+}
+
+/// A rebuild files what the ledger holds, once, and the owner's chain goes on from there. A
+/// version 1 receipt is filed beside it and moves no head.
+pub async fn a_refiled_chain_continues(h: &dyn Harness) {
+    let case = "refiled";
+    let signer = key();
+    let owner = owner(case);
+    let mut old = sign_receipt(draft(case, "0", "asset", b"zero"), &signer, 900, None);
+    "custody-receipt/v1".clone_into(&mut old.core.version);
+    old.core.owner_id = None;
+    old.server_sig = signer.sign(&old.core.signing_bytes());
+    let first = sign_receipt(draft(case, "1", "asset", b"one"), &signer, 1, None);
+    let second = sign_receipt(
+        draft(case, "2", "asset", b"two"),
+        &signer,
+        2,
+        Some(chain_hash(&first)),
+    );
+    for (at, receipt) in [(2, &old), (4, &first), (6, &second)] {
+        assert!(ok(
+            h.receipts().refile(&owner, receipt, at).await,
+            "file a receipt again"
+        ));
+        assert!(!ok(
+            h.receipts().refile(&owner, receipt, at).await,
+            "file it twice"
+        ));
+    }
+    let filed = ok(
+        h.receipts().filed_for_asset(&asset(case, "asset")).await,
+        "read",
+    );
+    let order: Vec<_> = filed
+        .iter()
+        .map(|filed| (filed.version, filed.seq))
+        .collect();
+    assert_eq!(order, [(1, 900), (2, 1), (2, 2)]);
+    let third = issue(h, draft(case, "3", "asset", b"three"), &signer).await;
+    follows(&third, &second);
+    assert!(
+        h.receipts()
+            .refile(&OwnerId::new("someone-else"), &third, 8)
+            .await
+            .is_err(),
+        "a receipt is filed under the owner it names"
     );
 }
 
@@ -286,6 +409,9 @@ pub async fn run_all(h: &dyn Harness) {
     a_receipt_reads_back_byte_for_byte(h).await;
     receipts_are_found_by_upload_and_by_asset(h).await;
     an_unknown_upload_or_asset_has_no_receipt(h).await;
+    each_owner_has_a_chain_of_its_own(h).await;
+    a_ledgered_receipt_leaves_the_log(h).await;
+    a_refiled_chain_continues(h).await;
 }
 
 #[cfg(test)]

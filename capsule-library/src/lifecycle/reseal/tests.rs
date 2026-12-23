@@ -294,6 +294,7 @@ fn an_asset_with_a_custody_receipt_is_refused() {
     let key = HybridSigningKey::from_seed64(&[0x42; 64]);
     let core = CustodyReceiptCore {
         version: "custody-receipt/v1".into(),
+        owner_id: None,
         crypto_suite_id: bundle.crypto_suite_id,
         protocol_version: bundle.protocol_version.clone(),
         server_id: "capsule.example".into(),

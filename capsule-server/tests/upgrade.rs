@@ -293,6 +293,29 @@ async fn an_intent_no_admin_device_signed_is_refused() {
 }
 
 #[tokio::test]
+async fn a_deadline_past_the_bound_is_refused_and_the_album_stays_writable() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let ik = identity_key();
+    let dsk = identity_key();
+    anchor(&fixture, &bearer, &ik, &dsk).await;
+    provision(&fixture, &bearer).await;
+
+    let week = 7 * 24 * 60 * 60;
+    for deadline_secs in [week + 1, u64::MAX] {
+        let refused = propose(&fixture, &bearer, &dsk, intent_id(), deadline_secs).await;
+        refused.assert_status(StatusCode::BAD_REQUEST);
+        let problem: Value = refused.json();
+        assert_eq!(problem["code"], "error.album.upgrade_malformed");
+        assert!(phase(&fixture, &bearer).await.get("intent_id").is_none());
+    }
+
+    propose(&fixture, &bearer, &dsk, intent_id(), week)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
 async fn an_intent_signed_for_another_album_is_refused() {
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;

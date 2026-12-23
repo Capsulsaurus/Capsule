@@ -316,6 +316,11 @@ pub trait DropStore: std::fmt::Debug + Send + Sync {
     /// Everything waiting for `owner`, oldest first.
     fn inbox<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<InboxEntry>>;
 
+    /// Whether any inbox entry, claimed for adoption or not, holds `address` (#1366).
+    ///
+    /// The collector's question. Unscoped, so it must never back an answer to a caller.
+    fn holds<'a>(&'a self, address: &'a ContentAddress) -> StoreFuture<'a, bool>;
+
     /// Hold `drop_id` for an adoption, if it is `owner`'s and not already held.
     ///
     /// Phase one of two. See this module's documentation for why adoption is claimed rather
@@ -543,6 +548,15 @@ impl DropStore for InMemoryDrops {
                 "a drop landed in an inbox"
             );
             Ok(Some(entry))
+        })
+    }
+
+    fn holds<'a>(&'a self, address: &'a ContentAddress) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(lock(&self.inner)
+                .inbox
+                .values()
+                .any(|entry| entry.address == *address))
         })
     }
 

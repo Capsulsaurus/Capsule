@@ -70,7 +70,8 @@ pub enum BlobRole {
 /// [Versioning — invariant 2]: https://docs/design/versioning/#system-invariants
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CustodyReceiptCore {
-    /// Schema version (`custody-receipt/v1`).
+    /// Schema version (`custody-receipt/v2`, or `custody-receipt/v1` for a receipt of the
+    /// server-wide chain).
     pub version: String,
     /// Primitive bundle id.
     pub crypto_suite_id: u16,
@@ -80,9 +81,13 @@ pub struct CustodyReceiptCore {
     pub server_id: String,
     /// Fingerprint of the attestation key that signed; survives rotation.
     pub server_key_id: Hash32,
-    /// Strictly monotonic per server.
+    /// The owner whose chain this receipt extends. Absent from version 1, whose one chain spanned
+    /// the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_id: Option<String>,
+    /// Counts from 1 in the owner's chain, or in the server's for version 1.
     pub receipt_seq: u64,
-    /// SHA-256 over the previous receipt in the server's log; absent only for the first receipt.
+    /// SHA-256 over the previous receipt in the same chain; absent only for its first receipt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_receipt_hash: Option<Hash32>,
     /// The upload session that produced custody.
@@ -143,6 +148,7 @@ impl<'de> Deserialize<'de> for CustodyReceiptCore {
             protocol_version: m.take("protocol_version")?,
             server_id: m.take("server_id")?,
             server_key_id: m.take("server_key_id")?,
+            owner_id: m.take_opt("owner_id")?,
             receipt_seq: m.take("receipt_seq")?,
             prior_receipt_hash: m.take_opt("prior_receipt_hash")?,
             upload_id: m.take("upload_id")?,

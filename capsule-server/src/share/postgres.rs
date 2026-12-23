@@ -33,6 +33,7 @@ use uuid::Uuid;
 
 use super::{IssueOutcome, ShareRecord, ShareStore};
 use crate::blob::ContentAddress;
+use crate::postgres::address;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::{StoreError, StoreFuture, UserId};
@@ -91,12 +92,6 @@ fn optional_instant(micros: Option<i64>) -> Result<Option<jiff::Timestamp>, Stor
         .transpose()
 }
 
-/// A content address as a column holds it.
-fn address_from(raw: &str) -> Result<ContentAddress, StoreError> {
-    ContentAddress::parse(raw)
-        .map_err(|_| PORT.undecodable(format!("`{raw}` is not a content address")))
-}
-
 /// Begin a transaction, or say why not.
 async fn begin(connection: &DatabaseConnection) -> Result<DatabaseTransaction, StoreError> {
     connection
@@ -123,7 +118,7 @@ impl ShareStore for PostgresShares {
                         Value::from(record.owner_id.as_str().to_owned()),
                         Value::from(scope_kind.to_owned()),
                         Value::from(scope_id),
-                        Value::from(record.metadata.as_str().to_owned()),
+                        Value::from(&record.metadata),
                         Value::Bytes(record.wrapped_secret.clone()),
                         optional_micros(record.expires_at),
                         optional_micros(record.revoked_at),
@@ -141,17 +136,15 @@ impl ShareStore for PostgresShares {
                 return Ok(IssueOutcome::Conflict);
             }
             // The row is new, so the serve set is too: written inside the same transaction.
-            let serves: Vec<String> = record
-                .serves
-                .iter()
-                .map(|address| address.as_str().to_owned())
-                .collect();
             transaction
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     "INSERT INTO share_serves (opaque_id, address) \
-                     SELECT $1, address FROM unnest($2::text[]) AS address",
-                    [Value::from(record.opaque_id.clone()), Value::from(serves)],
+                     SELECT $1, address FROM unnest($2::bytea[]) AS address",
+                    [
+                        Value::from(record.opaque_id.clone()),
+                        address::array(&record.serves),
+                    ],
                 ))
                 .await
                 .map_err(PORT.failing("recording a share link's serve set"))?;
@@ -183,7 +176,7 @@ impl ShareStore for PostgresShares {
                      FROM shares s \
                      LEFT JOIN share_serves v ON v.opaque_id = s.opaque_id \
                      WHERE s.opaque_id = $1 \
-                     ORDER BY v.address COLLATE \"C\"",
+                     ORDER BY v.address",
                     [Value::from(opaque_id.to_owned())],
                 ))
                 .await
@@ -195,7 +188,7 @@ impl ShareStore for PostgresShares {
             let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
             let scope_kind: String = row.try_get("", "scope_kind").map_err(&failed)?;
             let scope_id: String = row.try_get("", "scope_id").map_err(&failed)?;
-            let metadata: String = row.try_get("", "metadata").map_err(&failed)?;
+            let metadata: ContentAddress = row.try_get("", "metadata").map_err(&failed)?;
             let wrapped_secret: Option<Vec<u8>> =
                 row.try_get("", "wrapped_secret").map_err(&failed)?;
             let expires_at: Option<i64> = row.try_get("", "expires_at").map_err(&failed)?;
@@ -203,9 +196,10 @@ impl ShareStore for PostgresShares {
 
             let mut serves = BTreeSet::new();
             for row in &rows {
-                let address: Option<String> = row.try_get("", "address").map_err(&failed)?;
+                let address: Option<ContentAddress> =
+                    row.try_get("", "address").map_err(&failed)?;
                 if let Some(address) = address {
-                    serves.insert(address_from(&address)?);
+                    serves.insert(address);
                 }
             }
 
@@ -214,7 +208,7 @@ impl ShareStore for PostgresShares {
                 owner_id: UserId::new(owner_id),
                 scope: scope_from(&scope_kind, &scope_id)?,
                 serves,
-                metadata: address_from(&metadata)?,
+                metadata,
                 wrapped_secret,
                 expires_at: optional_instant(expires_at)?,
                 revoked_at: optional_instant(revoked_at)?,
@@ -270,10 +264,7 @@ impl ShareStore for PostgresShares {
                          AND s.revoked_at IS NULL \
                          AND (s.expires_at IS NULL OR s.expires_at > $2) \
                      ) AS named",
-                    [
-                        Value::from(address.as_str().to_owned()),
-                        Value::from(to_micros(now)),
-                    ],
+                    [Value::from(address), Value::from(to_micros(now))],
                 ))
                 .await
                 .map_err(PORT.failing("asking whether a live link names an address"))?

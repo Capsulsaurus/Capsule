@@ -96,9 +96,9 @@
 //!
 //! - **It does not hash.** The caller supplies a verified [`ContentAddress`]; the store places
 //!   bytes at it. Re-hashing on every commit would be a second full read of every upload on the
-//!   hot path, and the upload protocol already hashes each chunk on arrival. The store's own
-//!   invariant is *immutability* — a committed address is never overwritten — which is what
-//!   makes a wrong address a caller bug rather than silent corruption of a good blob.
+//!   hot path, and the upload protocol already hashes each chunk on arrival. A write onto an
+//!   occupied address replaces the file with the caller's verified bytes, so handing the store
+//!   an address the bytes do not hash to is a caller bug that would damage a good blob.
 //! - **It does not own `.server/`.** The schema version and the operator's configuration are
 //!   plaintext server metadata, not blobs; nothing in this change reads them.
 //! - **It does not count references.** Reference counting is a query over committed Postgres
@@ -107,8 +107,11 @@
 
 pub mod address;
 pub mod conformance;
+pub mod faults;
 pub mod fs;
 pub mod memory;
+pub mod reserve;
+pub mod root;
 
 use std::fmt;
 use std::future::Future;
@@ -117,8 +120,11 @@ use std::pin::Pin;
 use jiff::Timestamp;
 
 pub use self::address::{ContentAddress, MalformedAddress};
+pub use self::faults::RootFaults;
 pub use self::fs::FilesystemBlobStore;
 pub use self::memory::InMemoryBlobStore;
+pub use self::reserve::FreeSpaceReserve;
+pub use self::root::{RootError, RootLock};
 use crate::store::UploadId;
 
 /// The future every blob-store operation returns.
@@ -168,6 +174,21 @@ pub enum BlobError {
         operation: &'static str,
     },
 
+    /// An `fsync` failed. The bytes are not durable, and flushing again could succeed over data
+    /// that is gone, so the write is abandoned and the root is degraded.
+    #[error("the blob store could not {operation}, so the write is not durable: {detail}")]
+    FlushFailed {
+        /// What was being flushed, for the log line.
+        operation: &'static str,
+        /// The backend's own description of the failure.
+        detail: String,
+    },
+
+    /// An earlier flush failed in this process, so the root takes no writes until a restart
+    /// ([`RootFaults`]). Reads still answer.
+    #[error("the blob store takes no writes: a flush failed since the process started")]
+    Degraded,
+
     /// An upload identifier that cannot name a file.
     ///
     /// Every adapter refuses one, not only the filesystem: an identifier that is a path segment
@@ -184,12 +205,13 @@ pub enum BlobError {
 ///
 /// Deduplication is the point (design/filesystem/server.md, "Content-Addressing and
 /// Deduplication"): a blob already present is never stored twice, and a finalized blob is
-/// immutable — so an occupied address is a success that wrote nothing, never an overwrite.
+/// immutable. An occupied address is a success whose file was replaced by the caller's verified
+/// bytes, which are the same bytes unless what stood there was damaged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
     /// The bytes were written and the address is now occupied.
     Stored,
-    /// The address was already occupied; the existing bytes are untouched.
+    /// The address was already occupied, and now holds the bytes just written.
     AlreadyPresent,
 }
 
@@ -251,6 +273,47 @@ pub struct QuarantinedBlob {
     pub address: ContentAddress,
     /// Why it was pulled.
     pub reason: QuarantineReason,
+    /// Its length in bytes.
+    pub size: u64,
+}
+
+/// The reason code of a blob [`BlobStore::recheck`] quarantined because its bytes are not its
+/// address's.
+pub const CORRUPT: &str = "blob.corrupt";
+/// The reason code of a blob [`BlobStore::recheck`] quarantined because it does not read.
+pub const UNREADABLE: &str = "blob.unreadable";
+
+/// What [`BlobStore::recheck`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recheck {
+    /// The bytes hash to the address.
+    Intact {
+        /// How many there are.
+        size: u64,
+    },
+    /// They hash to something else, and are in quarantine.
+    Corrupt {
+        /// What they hash to.
+        found: String,
+        /// How many there are.
+        size: u64,
+    },
+    /// The device could not read them, and they are in quarantine.
+    Unreadable {
+        /// What it said.
+        detail: String,
+    },
+    /// Nothing is stored there.
+    Absent,
+}
+
+/// The reason a recheck quarantines a blob whose bytes hash to `found`.
+fn corrupt(found: &str, at: Timestamp) -> QuarantineReason {
+    QuarantineReason {
+        code: CORRUPT.to_owned(),
+        detail: format!("the bytes hash to {found}"),
+        at,
+    }
 }
 
 /// Ciphertext storage: staging, content-addressed commit, lookup, enumeration, removal, hold.
@@ -258,6 +321,13 @@ pub struct QuarantinedBlob {
 /// Every method is total over its inputs — absence is `None` or `false`, never an error — so the
 /// recovery paths that walk a damaged store keep walking.
 pub trait BlobStore: fmt::Debug + Send + Sync {
+    /// Whether the store takes new bytes now: `Ok`, [`BlobError::Degraded`], or
+    /// [`BlobError::StorageFull`] below the free-space reserve ([`reserve`]).
+    ///
+    /// Asked before a session is opened, so a client is told to wait rather than handed a session
+    /// whose first write fails.
+    fn admits_writes(&self) -> BlobFuture<'_, ()>;
+
     // ── Staging ───────────────────────────────────────────────────────────────────────────
 
     /// Open an empty staging file for `upload`, replacing any bytes already staged under that
@@ -349,6 +419,15 @@ pub trait BlobStore: fmt::Debug + Send + Sync {
     /// "Storage Verification"), and the lookup the shard costs nothing extra for.
     fn stat<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>>;
 
+    /// [`Self::stat`] for a caller about to record a reference to a blob it did not just write: it
+    /// makes the directory entries that reach the blob durable, as [`Self::commit`] does, because
+    /// whoever placed it may have stopped between its rename and that flush. In the application's
+    /// store, [`crate::gc::ClaimedBlobs`], it also keeps the collector from removing the blob
+    /// before the reference commits (#1367).
+    ///
+    /// A failed flush is [`BlobError::FlushFailed`] and nothing may be recorded.
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>>;
+
     /// Read up to `len` bytes of `address` starting at `offset`.
     ///
     /// Clamped, not refused: a window past the end yields what exists, which is what a `Range`
@@ -398,6 +477,17 @@ pub trait BlobStore: fmt::Debug + Send + Sync {
         address: &'a ContentAddress,
         reason: QuarantineReason,
     ) -> BlobFuture<'a, bool>;
+
+    /// Read `address` whole from its device, not from memory, and hash it. Bytes that are not the
+    /// address's, or that the device fails to read, are quarantined at `at`.
+    ///
+    /// Only the very bytes that were read are moved: a commit that replaced them meanwhile keeps
+    /// its own, and the answer is then about those.
+    fn recheck<'a>(&'a self, address: &'a ContentAddress, at: Timestamp)
+    -> BlobFuture<'a, Recheck>;
+
+    /// Delete `address` from the hold, and its reason. `true` if it was held.
+    fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool>;
 
     /// Everything currently held, in ascending content-address order.
     ///
