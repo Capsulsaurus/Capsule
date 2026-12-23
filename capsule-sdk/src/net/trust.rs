@@ -130,6 +130,15 @@ pub(crate) fn shared_client(server_url: &str) -> reqwest::Result<reqwest::Client
     Ok(held.get_or_init(|| client).clone())
 }
 
+/// Whether two addresses name one server: the same scheme, host and port. An address that is not
+/// a URL names none.
+pub(crate) fn same_origin(one: &str, other: &str) -> bool {
+    match (reqwest::Url::parse(one), reqwest::Url::parse(other)) {
+        (Ok(one), Ok(other)) => one.origin() == other.origin(),
+        _ => false,
+    }
+}
+
 /// Follow a redirect only within the origin that was asked, at most ten times; hand any other
 /// back as the `3xx` it is, which no operation declares, so it is never a success.
 ///

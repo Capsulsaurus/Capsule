@@ -368,7 +368,9 @@ impl Caller {
         Fut: Future<Output = Result<T, rest::Error<E>>>,
     {
         let http = match &self.credential {
-            Credential::Session(session) => session.http_client(),
+            Credential::Session(session) => {
+                session.http_for(&self.root).map_err(Failed::Transport)?
+            }
             Credential::Static { http, .. } => http.clone(),
         };
         let wire = Wire::open(http, &self.root, Screening::Writes, pace)?;
@@ -395,7 +397,7 @@ impl Caller {
     pub(crate) fn client(&self) -> Result<rest::Client, String> {
         let (http, bearer) = match &self.credential {
             Credential::Session(session) => {
-                let http = session.http_client();
+                let http = session.http_for(&self.root)?;
                 let session = session.clone();
                 let provider: rest::TokenProvider = Arc::new(move || {
                     let session = session.clone();

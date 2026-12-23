@@ -154,3 +154,40 @@ fn only_the_transport_names_the_http_library() {
         found.join("\n")
     );
 }
+
+/// A session signed in at `signed_in`, holding a live access token.
+fn session_at(signed_in: &str) -> Session {
+    crate::auth::AuthClient::new(signed_in)
+        .unwrap()
+        .resume(crate::auth::PersistedSession {
+            access_token: "access-1".into(),
+            refresh_token: "refresh-1".into(),
+            access_expires_at_unix: jiff::Timestamp::now().as_second() + 3600,
+        })
+        .unwrap()
+}
+
+/// A session's call is sent on a client for the server it names: one behind a CA of its own
+/// answers although the session signed in at another server, whose client does not trust it.
+#[tokio::test]
+async fn a_sessions_call_is_sent_on_its_servers_own_client() {
+    let sign_in = MockServer::start(|_| MockResponse::new(404, "Not Found")).await;
+    let server =
+        MockServer::start(|_| MockResponse::new(200, "OK").json_body(r#"{"state":"ok","used":0}"#))
+            .await;
+    let front = crate::testmock::TlsFront::start(&server, || true).await;
+    let session = session_at(&sign_in.base_url());
+
+    quota(&Caller::with_session(session.clone(), &front.origin), None)
+        .await
+        .unwrap();
+
+    // Moved for its own server, the session still reaches the other on that one's client.
+    let moved = session.with_http_client(
+        &sign_in.base_url(),
+        crate::net::trust::http_client_for(&sign_in.base_url()).unwrap(),
+    );
+    quota(&Caller::with_session(moved, &front.origin), None)
+        .await
+        .unwrap();
+}

@@ -1549,7 +1549,7 @@ impl FfiSession {
         #[cfg(feature = "http3")]
         crate::net::h3::route::observe_generation(generation);
         match self.pool.client(generation) {
-            Ok(http) => self.session.with_http_client(http),
+            Ok(http) => self.session.with_http_client(&self.upload_base_url, http),
             Err(error) => {
                 // Building a client fails only where the platform lacks something the builder
                 // needs; the session's own client still sends, on the pool it already has.

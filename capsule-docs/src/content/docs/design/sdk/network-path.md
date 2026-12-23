@@ -49,6 +49,8 @@ S4. A write whose own answer first reveals that this build is too old has alread
 
 S5. Every call to a declared operation leaves through the generated client.
 
+S6. A certificate authority a user adds is trusted for its own server and no other. A session's request to a server other than the one it signed in at leaves on that server's own client.
+
 :::
 
 :::rules[Transfers]{complete}

@@ -1247,6 +1247,7 @@ impl AuthClient {
     fn session_with_tokens(&self, tokens: TokenSet, device_token: Option<SecretString>) -> Session {
         Session {
             http: self.http.clone(),
+            moved: None,
             root: self.root.clone(),
             clock: self.clock.clone(),
             refresh_skew_secs: self.refresh_skew_secs,
@@ -1301,18 +1302,22 @@ pub struct Session {
 }
 
 impl Session {
-    /// This session — the same token store and refresh gate — sending through `http` instead.
+    /// This session — the same token store and refresh gate — sending what goes to the server at
+    /// `server_url` through `http`. A client trusts one server's private CA
+    /// ([`crate::net::trust`]), so any other server is still reached on a client of its own.
     ///
     /// How a transfer leaves a path behind: a new path generation builds a new client
     /// ([`GenerationPool`](crate::net::path::GenerationPool)), and requests sent through it never
     /// ride a connection pooled on the old path. `http` **must** come from
     /// [`crate::net::http_builder`] or [`crate::net::http_client`], so it carries the handshake.
     #[must_use]
-    pub fn with_http_client(&self, http: crate::net::HttpClient) -> Self {
+    pub fn with_http_client(&self, server_url: &str, http: crate::net::HttpClient) -> Self {
         Self {
-            http,
+            moved: Some((Arc::from(server_url), http)),
             ..self.clone()
         }
+    /// A server's address and the client to reach it on instead ([`Self::with_http_client`]).
+    moved: Option<(Arc<str>, crate::net::HttpClient)>,
     }
 
     /// Whether the session currently holds tokens.
@@ -1331,15 +1336,29 @@ impl Session {
         })
     }
 
-    /// The HTTP client this session's requests leave on.
-    pub(crate) fn http_client(&self) -> crate::net::HttpClient {
-        self.http.clone()
+    /// The HTTP client a request to the server at `url` leaves on: the one it was moved to, this
+    /// session's own for its own server, and the process's shared one for any other.
+    pub(crate) fn http_for(&self, url: &str) -> Result<crate::net::HttpClient, String> {
+        use crate::net::trust::{same_origin, shared_client};
+        match &self.moved {
+            Some((server, http)) if same_origin(server, url) => Ok(http.clone()),
+            _ if same_origin(&self.root, url) => Ok(self.http.clone()),
+            _ => shared_client(url).map_err(|error| error.to_string()),
+        }
     }
 
-    /// The generated client for the API at `root`, sending on this session's connections. It
-    /// carries no credential: [`call`](Self::call) gives it one per call.
+    /// The HTTP client `endpoint`, one of this session's own server's, is called on.
+    fn own_http(&self, endpoint: Endpoint) -> Result<crate::net::HttpClient, AuthError> {
+        self.http_for(&self.root)
+            .map_err(|detail| AuthError::Network {
+                endpoint: endpoint.name(),
+                detail,
+            })
+    }
+
+    /// The generated client for the API at `root`, sending on [`Self::http_for`] it. It carries no credential: [`call`](Self::call) gives it one per call.
     pub(crate) fn api_client(&self, root: &str) -> Result<rest::Client, String> {
-        crate::client::negotiated_client(self.http.clone(), root)
+        crate::client::negotiated_client(self.http_for(root)?, root)
     }
 
     /// Run one generated operation with this session's bearer, refreshing once and calling
@@ -1483,7 +1502,11 @@ impl Session {
             }
             Err(other) => return Err(other),
         };
-        let wire = upkeep(&self.http, &self.root, Endpoint::Logout)?;
+        let wire = upkeep(
+            &self.own_http(Endpoint::Logout)?,
+            &self.root,
+            Endpoint::Logout,
+        )?;
         let answer = wire.client().clone().with_bearer(token).logout().await;
         let answer = wire.read(answer);
         // Any answer clears the local store, a `426` included: an out-of-window client can
@@ -1564,7 +1587,11 @@ impl Session {
 
     #[instrument(skip_all)]
     async fn do_refresh(&self, refresh_token: &SecretString) -> Result<TokenSet, AuthError> {
-        let wire = upkeep(&self.http, &self.root, Endpoint::Refresh)?;
+        let wire = upkeep(
+            &self.own_http(Endpoint::Refresh)?,
+            &self.root,
+            Endpoint::Refresh,
+        )?;
         let answer = wire
             .client()
             .refresh_token(rest::types::RefreshRequestRequired {

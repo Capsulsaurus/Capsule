@@ -824,7 +824,7 @@ async fn a_session_on_another_client_shares_its_tokens() {
             access_expires_at_unix: far_future(),
         })
         .unwrap();
-    let moved = session.with_http_client(crate::net::http_client().unwrap());
+    let moved = session.with_http_client(&server.base_url, crate::net::http_client().unwrap());
     assert_eq!(stored_access(&moved).await, "a");
 
     *session.inner.tokens.write().await = None;
