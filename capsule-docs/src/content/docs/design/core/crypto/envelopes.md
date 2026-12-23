@@ -20,8 +20,6 @@ An envelope seals a key, or a record of keys, inside another record. Photos are 
 
 A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. One question none of them answers today: no envelope says that it is the newest, so an older escrow of the same album opens ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 
-- no envelope says that it is the newest: an older escrow of the same album opens ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
-
 ## Inventory
 
 Every nonce is 12 random bytes drawn for that seal, and the list is closed: a new envelope adds a row.
