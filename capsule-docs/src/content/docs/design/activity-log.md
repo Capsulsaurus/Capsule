@@ -71,6 +71,8 @@ E3 (planned #1438). A lineage revoked for reuse records one event per closed ses
 
 E4 (planned #1440). An operator's revocation of every session is recorded.
 
+E5. A provider identity that the operator linked to the account is recorded, once per link or move.
+
 :::
 
 ## Retention

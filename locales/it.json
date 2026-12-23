@@ -9755,9 +9755,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Esiste già un account con questo indirizzo e-mail. Accedi invece con la sua password.",
+    "message": "Esiste già un account con questo indirizzo e-mail e non è collegato a questo accesso. Accedi con la sua password se questo server lo consente, oppure chiedi a chi gestisce il server di collegare l’account.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Ci sono già troppi accessi in corso. Riprova tra un momento.",

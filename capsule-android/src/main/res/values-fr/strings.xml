@@ -1933,7 +1933,7 @@
     <string name="error_auth_credential_stale">Confirmez votre identité en vous reconnectant, puis réessayez.</string>
     <string name="error_auth_current_password_invalid">Ce n\'est pas votre mot de passe actuel.</string>
     <string name="error_auth_invalid_credentials">E-mail ou mot de passe incorrect.</string>
-    <string name="error_auth_oidc_address_taken">Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe.</string>
+    <string name="error_auth_oidc_address_taken">Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte.</string>
     <string name="error_auth_oidc_at_capacity">Trop de connexions sont déjà en cours. Veuillez réessayer dans un instant.</string>
     <string name="error_auth_oidc_device_denied">La connexion a été refusée auprès de votre fournisseur d\'identité.</string>
     <string name="error_auth_oidc_device_expired">Ce code de connexion a expiré ou a déjà été utilisé. Recommencez.</string>

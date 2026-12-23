@@ -9755,9 +9755,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe.",
+    "message": "Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Trop de connexions sont déjà en cours. Veuillez réessayer dans un instant.",

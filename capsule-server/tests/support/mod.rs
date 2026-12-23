@@ -40,6 +40,9 @@ use capsule_server::album::{
 };
 use capsule_server::app::Modules;
 use capsule_server::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey};
+use capsule_server::auth::administration::{
+    AccountEntry, AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity,
+};
 use capsule_server::auth::oidc::{
     AuthorizationRequest, DeviceAuthorization, DevicePoll, FederatedAccounts, FederatedLink,
     IdentityProvider, OidcCollaborators, OidcContext, ProviderError, ProviderFuture, Redemption,
@@ -921,6 +924,76 @@ impl FederatedAccounts for InMemoryAccounts {
                 .get(&(identity.issuer.clone(), identity.subject.clone()))
                 .cloned())
         })
+    }
+}
+
+/// Enough of the operator's port to link one account; the shipped adapters prove the contract in
+/// `capsule_server::auth::conformance`.
+impl AccountLinks for InMemoryAccounts {
+    fn find<'a>(
+        &'a self,
+        selector: &'a AccountSelector,
+    ) -> DirectoryFuture<'a, Option<AccountEntry>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .iter()
+                .find(|(email, held)| match selector {
+                    AccountSelector::User(user) => held.user_id == *user,
+                    AccountSelector::Email(wanted) => *email == wanted,
+                })
+                .map(|(_, held)| AccountEntry {
+                    user_id: held.user_id.clone(),
+                    identity: None,
+                }))
+        })
+    }
+
+    fn holder<'a>(&'a self, identity: &'a ProviderIdentity) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            let key = (identity.issuer.clone(), identity.subject.clone());
+            Ok(self
+                .federated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&key)
+                .cloned())
+        })
+    }
+
+    fn link<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity: &'a ProviderIdentity,
+        _at: Timestamp,
+    ) -> DirectoryFuture<'a, bool> {
+        Box::pin(async move {
+            self.federated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    (identity.issuer.clone(), identity.subject.clone()),
+                    user.clone(),
+                );
+            Ok(true)
+        })
+    }
+
+    fn plan_rewrite<'a>(
+        &'a self,
+        _from: &'a str,
+        _to: &'a str,
+    ) -> DirectoryFuture<'a, IssuerRewrite> {
+        Box::pin(async { Ok(IssuerRewrite::default()) })
+    }
+
+    fn rewrite_issuer<'a>(
+        &'a self,
+        _from: &'a str,
+        _to: &'a str,
+        _at: Timestamp,
+    ) -> DirectoryFuture<'a, IssuerRewrite> {
+        Box::pin(async { Ok(IssuerRewrite::default()) })
     }
 }
 

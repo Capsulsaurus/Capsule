@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "Confirmez votre identité en vous reconnectant, puis réessayez.",
   "error.auth.current_password_invalid": "Ce n'est pas votre mot de passe actuel.",
   "error.auth.invalid_credentials": "E-mail ou mot de passe incorrect.",
-  "error.auth.oidc_address_taken": "Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe.",
+  "error.auth.oidc_address_taken": "Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte.",
   "error.auth.oidc_at_capacity": "Trop de connexions sont déjà en cours. Veuillez réessayer dans un instant.",
   "error.auth.oidc_device_denied": "La connexion a été refusée auprès de votre fournisseur d'identité.",
   "error.auth.oidc_device_expired": "Ce code de connexion a expiré ou a déjà été utilisé. Recommencez.",

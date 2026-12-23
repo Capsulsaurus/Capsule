@@ -210,9 +210,12 @@ pub enum AuthError {
         code: Option<String>,
     },
     /// The identity provider asserted an address that already has a local account
-    /// (`error.auth.oidc_address_taken`). Never linked: the person signs in with that account's
-    /// password instead.
-    #[error("an account with that address already exists; sign in with its password")]
+    /// (`error.auth.oidc_address_taken`). Never linked by address: the person signs in with that
+    /// account's password, or the server's operator links the two.
+    #[error(
+        "an account with that address already exists and is not linked to this sign-in; use its \
+         password, or ask the server's operator to link it"
+    )]
     OidcAddressTaken,
     /// A re-authentication came back without proving a fresh credential for this session's own
     /// account (`error.auth.oidc_not_reauthenticated`). The session is unchanged; try again and

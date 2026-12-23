@@ -67,6 +67,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use jiff::{SignedDuration, Timestamp};
 
+use super::administration::{
+    AccountEntry, AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity,
+};
 use super::credential::{CredentialError, Credentials};
 use super::directory::{AccountDirectory, Authentication, DirectoryError, DirectoryFuture};
 use super::oidc::{FederatedAccounts, FederatedLink, VerifiedIdentity, reserved_address};
@@ -512,6 +515,120 @@ impl FederatedAccounts for InMemoryAccounts {
         Box::pin(async move {
             let link = (identity.issuer.clone(), identity.subject.clone());
             Ok(self.held().links.get(&link).cloned())
+        })
+    }
+}
+
+impl Held {
+    /// The identity that signs in to `user`, if one does.
+    fn identity_of(&self, user: &UserId) -> Option<ProviderIdentity> {
+        self.links
+            .iter()
+            .find(|(_, held)| *held == user)
+            .map(|((issuer, subject), _)| ProviderIdentity {
+                issuer: issuer.clone(),
+                subject: subject.clone(),
+            })
+    }
+
+    /// What moving every link at `from` to `to` would do.
+    fn plan_rewrite(&self, from: &str, to: &str) -> IssuerRewrite {
+        let mut plan = IssuerRewrite::default();
+        for ((issuer, subject), user) in &self.links {
+            if issuer != from {
+                continue;
+            }
+            if self
+                .links
+                .get(&(to.to_owned(), subject.clone()))
+                .is_some_and(|holder| holder != user)
+            {
+                plan.collisions.push(user.clone());
+            }
+            plan.accounts.push(user.clone());
+        }
+        plan.accounts.sort();
+        plan.collisions.sort();
+        plan
+    }
+}
+
+impl AccountLinks for InMemoryAccounts {
+    fn find<'a>(
+        &'a self,
+        selector: &'a AccountSelector,
+    ) -> DirectoryFuture<'a, Option<AccountEntry>> {
+        Box::pin(async move {
+            let held = self.held();
+            let user = match selector {
+                AccountSelector::User(user) => held.accounts.contains_key(user).then_some(user),
+                AccountSelector::Email(email) => held.addresses.get(email),
+            };
+            Ok(user.map(|user| AccountEntry {
+                user_id: user.clone(),
+                identity: held.identity_of(user),
+            }))
+        })
+    }
+
+    fn holder<'a>(&'a self, identity: &'a ProviderIdentity) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            let key = (identity.issuer.clone(), identity.subject.clone());
+            Ok(self.held().links.get(&key).cloned())
+        })
+    }
+
+    fn link<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity: &'a ProviderIdentity,
+        _at: Timestamp,
+    ) -> DirectoryFuture<'a, bool> {
+        Box::pin(async move {
+            let mut held = self.held();
+            let key = (identity.issuer.clone(), identity.subject.clone());
+            if !held.accounts.contains_key(user)
+                || held.links.get(&key).is_some_and(|holder| holder != user)
+            {
+                return Ok(false);
+            }
+            held.links.retain(|_, linked| linked != user);
+            held.links.insert(key, user.clone());
+            Ok(true)
+        })
+    }
+
+    fn plan_rewrite<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+    ) -> DirectoryFuture<'a, IssuerRewrite> {
+        Box::pin(async move { Ok(self.held().plan_rewrite(from, to)) })
+    }
+
+    fn rewrite_issuer<'a>(
+        &'a self,
+        from: &'a str,
+        to: &'a str,
+        _at: Timestamp,
+    ) -> DirectoryFuture<'a, IssuerRewrite> {
+        Box::pin(async move {
+            let mut held = self.held();
+            let plan = held.plan_rewrite(from, to);
+            if plan.collisions.is_empty() {
+                held.links = std::mem::take(&mut held.links)
+                    .into_iter()
+                    .map(|((issuer, subject), user)| {
+                        let issuer = if issuer == from {
+                            to.to_owned()
+                        } else {
+                            issuer
+                        };
+                        ((issuer, subject), user)
+                    })
+                    .collect();
+            }
+            Ok(plan)
         })
     }
 }

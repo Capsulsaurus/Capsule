@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "もう一度サインインして本人確認を行ってから、再試行してください。",
   "error.auth.current_password_invalid": "現在のパスワードが正しくありません。",
   "error.auth.invalid_credentials": "メールアドレスまたはパスワードが正しくありません。",
-  "error.auth.oidc_address_taken": "そのメールアドレスのアカウントはすでに存在します。代わりにそのアカウントのパスワードでサインインしてください。",
+  "error.auth.oidc_address_taken": "そのメールアドレスのアカウントはすでに存在し、このサインイン方法にはリンクされていません。このサーバーで許可されている場合はそのアカウントのパスワードでサインインするか、サーバーの管理者にアカウントのリンクを依頼してください。",
   "error.auth.oidc_at_capacity": "進行中のサインインが多すぎます。しばらくしてからもう一度お試しください。",
   "error.auth.oidc_device_denied": "ID プロバイダでサインインが拒否されました。",
   "error.auth.oidc_device_expired": "そのサインインコードは有効期限が切れているか、すでに使用されています。もう一度やり直してください。",

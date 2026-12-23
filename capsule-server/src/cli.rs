@@ -22,6 +22,7 @@
 //! parsing a log line. `capsule-cli/tests/cull_round_trip.rs` has to set `RUST_LOG=off` to keep
 //! stdout parseable, which is the failure mode being avoided here.
 
+mod account;
 mod probe;
 mod stop;
 
@@ -36,6 +37,7 @@ use kynos::server::{BoundServer, Server};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt as log_fmt};
 
+pub use self::account::AccountAction;
 use crate::boot::{self, Assembled, Maintenance};
 use crate::config::{Config, Demands, Environment, LogFormat, Overrides, ProcessEnvironment};
 use crate::federation::{
@@ -259,6 +261,16 @@ pub enum Command {
         action: PeerAction,
     },
 
+    /// Correct who signs in to an account.
+    ///
+    /// Dry run by default. No act here touches a key, a device or any data, and each applied one
+    /// is recorded in the account's activity log, where its owner sees it.
+    Account {
+        /// Which act.
+        #[command(subcommand)]
+        action: AccountAction,
+    },
+
     /// Read the moderation queue.
     Moderation {
         /// Which read.
@@ -442,6 +454,7 @@ impl Command {
             | Self::RepairSizes { .. }
             | Self::Quota { .. }
             | Self::Peer { .. }
+            | Self::Account { .. }
             | Self::Moderation { .. } => Demands::Maintenance,
             Self::Healthcheck | Self::GenOpenapi { .. } => Demands::Nothing,
         }
@@ -481,6 +494,11 @@ impl Command {
                 overrides.memory = backend.memory;
             }
             Self::Peer { action } => {
+                let backend = action.backend();
+                overrides.blob_root.clone_from(&backend.blob_root);
+                overrides.memory = backend.memory;
+            }
+            Self::Account { action } => {
                 let backend = action.backend();
                 overrides.blob_root.clone_from(&backend.blob_root);
                 overrides.memory = backend.memory;
@@ -542,6 +560,7 @@ pub async fn run() -> Result<ExitCode> {
         Command::RepairSizes { apply, .. } => repair_sizes(&config, mode(apply)).await,
         Command::Quota { action } => quota(&config, &action).await,
         Command::Peer { action } => peer(&config, &action).await,
+        Command::Account { action } => account(&config, &action).await,
         Command::Moderation { action } => moderation(&config, &action).await,
         Command::Healthcheck => {
             probe::live(probe::target(config.listen)).await?;
@@ -980,6 +999,21 @@ async fn quota(config: &Config, action: &QuotaAction) -> Result<ExitCode> {
     };
     println!("{report}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Act on an account (#1714, #1440, #1715).
+///
+/// Exits non-zero when the act was refused with nothing written: a script that links accounts
+/// must not read a collision as success.
+async fn account(config: &Config, action: &AccountAction) -> Result<ExitCode> {
+    let maintenance = maintenance(config).await?;
+    let outcome = account::perform(&maintenance.accounts, action).await?;
+    print!("{}", outcome.report);
+    Ok(if outcome.refused {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// Pin, block, unblock or show a federated peer (#476).

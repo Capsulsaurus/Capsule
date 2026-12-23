@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "Conferma la tua identità accedendo di nuovo, poi riprova.",
   "error.auth.current_password_invalid": "Questa non è la tua password attuale.",
   "error.auth.invalid_credentials": "E-mail o password non validi.",
-  "error.auth.oidc_address_taken": "Esiste già un account con questo indirizzo e-mail. Accedi invece con la sua password.",
+  "error.auth.oidc_address_taken": "Esiste già un account con questo indirizzo e-mail e non è collegato a questo accesso. Accedi con la sua password se questo server lo consente, oppure chiedi a chi gestisce il server di collegare l’account.",
   "error.auth.oidc_at_capacity": "Ci sono già troppi accessi in corso. Riprova tra un momento.",
   "error.auth.oidc_device_denied": "L'accesso è stato rifiutato dal tuo provider di identità.",
   "error.auth.oidc_device_expired": "Il codice di accesso è scaduto o è già stato usato. Ricomincia.",

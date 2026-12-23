@@ -1933,7 +1933,7 @@
     <string name="error_auth_credential_stale">다시 로그인하여 본인임을 확인한 후 다시 시도해 주세요.</string>
     <string name="error_auth_current_password_invalid">현재 비밀번호가 올바르지 않습니다.</string>
     <string name="error_auth_invalid_credentials">이메일 또는 비밀번호가 올바르지 않습니다.</string>
-    <string name="error_auth_oidc_address_taken">이 이메일 주소로 등록된 계정이 이미 있습니다. 해당 계정의 비밀번호로 로그인해 주세요.</string>
+    <string name="error_auth_oidc_address_taken">이 이메일 주소로 등록된 계정이 이미 있으며 이 로그인 방식과 연결되어 있지 않습니다. 이 서버에서 허용하는 경우 해당 계정의 비밀번호로 로그인하거나, 서버 운영자에게 계정 연결을 요청하세요.</string>
     <string name="error_auth_oidc_at_capacity">이미 진행 중인 로그인이 너무 많습니다. 잠시 후 다시 시도해 주세요.</string>
     <string name="error_auth_oidc_device_denied">ID 제공업체에서 로그인이 거부되었습니다.</string>
     <string name="error_auth_oidc_device_expired">해당 로그인 코드가 만료되었거나 이미 사용되었습니다. 다시 시작해 주세요.</string>

@@ -9755,9 +9755,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "此处已存在使用该邮箱地址的账户。请改用其密码登录。",
+    "message": "此处已存在使用该邮箱地址的账户，且未与此登录方式关联。如果此服务器允许，请使用其密码登录，或请服务器的管理者关联该账户。",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "正在进行的登录过多，请稍后再试。",

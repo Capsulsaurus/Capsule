@@ -9755,9 +9755,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Ya existe aquí una cuenta con esa dirección de correo electrónico. Inicia sesión con su contraseña.",
+    "message": "Ya existe aquí una cuenta con esa dirección de correo electrónico y no está vinculada a este inicio de sesión. Inicia sesión con su contraseña si este servidor lo permite, o pide a quien administra el servidor que vincule la cuenta.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Ya hay demasiados inicios de sesión en curso. Inténtalo de nuevo en un momento.",

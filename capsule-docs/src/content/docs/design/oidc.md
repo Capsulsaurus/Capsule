@@ -87,6 +87,8 @@ O14. The session records the token's `auth_time` as its credential instant, capp
 
 O15. An authenticated client begins a re-authentication on a route of its own, which sends `max_age=0` and records the session's lineage from the credential. The callback must carry an `auth_time` inside the freshness window and name an identity linked to the session's own account. It then refreshes that session, which may have rotated its tokens meanwhile, and answers `204` instead of opening another. Anything else is refused and changes nothing.
 
+O16. Only the operator links an existing account to a provider identity, from the server's own command line and never over the network. The account keeps its password, sessions and data, and an identity it had before stops signing in to it. An identity that signs in to another account is refused, so no link locks somebody else out. A bulk form moves every link from one issuer to another, all of them or none. Both are dry runs by default, and an applied one is recorded in each account's activity log.
+
 :::
 
 ## Signing In Without a Browser
@@ -145,11 +147,12 @@ D5. The server's discovery document says whether passwords are accepted and wher
 
 :::
 
-:::caution[Choose the provider before people have accounts]
-Accounts are keyed on issuer and subject (:rule[O11]) and nothing links an existing account to a provider yet ([#1714](https://github.com/Capsulsaurus/Capsule/issues/1714)). Two ordinary changes therefore lock people out:
+:::caution[Changing how people sign in locks them out until you link them]
+Accounts are keyed on issuer and subject (:rule[O11]). After either change below, every person is unknown until the operator links their account (:rule[O16]). A refused sign-in logs the issuer and subject to link.
 
-- **From passwords to provider-only.** Every password account stops working, and its owner's provider sign-in is refused because the address is taken.
-- **To another provider, or a new issuer address.** Everyone is unknown again. They are refused, or get a new empty account if the provider does not mark the address verified.
+- **From passwords to provider-only.** Every password account stops working, and its owner's provider sign-in is refused because the address is taken. Link each account.
+- **To another provider.** Everyone is refused, or gets a new empty account if the provider does not mark the address verified. Link each account before its owner signs in, because an identity that already has an account cannot be linked to another.
+- **A new issuer address of the same provider.** The subjects stay the same, so move them all at once.
 
 :::
 
@@ -175,7 +178,7 @@ The remaining work, most valuable first ([#1708](https://github.com/Capsulsaurus
 
 ## Validation
 
-An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
+An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked`, `oidc.rs::an_operators_link_lets_a_password_account_sign_in_through_the_provider` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
 
 Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Fresh credentials: `oidc.rs::a_provider_sign_in_is_fresh_only_when_the_token_proves_it`, `oidc.rs::a_second_factor_does_not_make_an_old_provider_sign_in_fresh`, `oidc.rs::reauthenticating_refreshes_the_session_that_asked_and_opens_nothing` and `oidc.rs::a_reauthentication_that_proves_nothing_changes_nothing`.
 

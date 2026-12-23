@@ -1933,7 +1933,7 @@
     <string name="error_auth_credential_stale">Подтвердите, что это вы, войдя снова, и повторите попытку.</string>
     <string name="error_auth_current_password_invalid">Это не ваш текущий пароль.</string>
     <string name="error_auth_invalid_credentials">Неверный адрес электронной почты или пароль.</string>
-    <string name="error_auth_oidc_address_taken">Учётная запись с этим адресом электронной почты здесь уже существует. Войдите с помощью её пароля.</string>
+    <string name="error_auth_oidc_address_taken">Учётная запись с этим адресом электронной почты здесь уже существует и не связана с этим способом входа. Войдите с помощью её пароля, если сервер это разрешает, или попросите того, кто управляет сервером, связать учётную запись.</string>
     <string name="error_auth_oidc_at_capacity">Уже выполняется слишком много входов. Повторите попытку через минуту.</string>
     <string name="error_auth_oidc_device_denied">Вход отклонён в вашем поставщике удостоверений.</string>
     <string name="error_auth_oidc_device_expired">Срок действия этого кода входа истёк, или он уже использован. Начните заново.</string>

@@ -1165,6 +1165,79 @@ async fn a_refused_token_is_one_code_on_the_wire() {
     fixture.client.assert_conformance();
 }
 
+/// #1714: a password account is not lost when the server moves to provider-only sign-in.
+#[tokio::test]
+async fn an_operators_link_lets_a_password_account_sign_in_through_the_provider() {
+    use capsule_server::activity::{ActivityContext, ActivityKind, ActivityStore};
+    use capsule_server::auth::administration::{
+        AccountAdministration, AccountSelector, LinkReport, ProviderIdentity,
+    };
+    use capsule_server::gc::Mode;
+
+    let fixture = Fixture::working();
+    fixture.passwords.set_disabled(true);
+    fixture.idp.set_identity(VerifiedIdentity {
+        issuer: "https://idp.test".to_owned(),
+        subject: "the-same-person".to_owned(),
+        email: Some(support::EMAIL.to_owned()),
+        email_verified: true,
+        auth_time: None,
+    });
+    let begun = authorize(&fixture, REDIRECT).await;
+    callback(
+        &fixture,
+        json!({ "state": begun["state"], "code": GOOD_CODE }),
+    )
+    .await
+    .assert_status(StatusCode::CONFLICT);
+
+    let operator = AccountAdministration::new(
+        fixture.accounts.clone(),
+        ActivityContext::new(fixture.activity.clone(), fixture.clock.clone()),
+        fixture.clock.clone(),
+    );
+    let identity = ProviderIdentity {
+        issuer: "https://idp.test".to_owned(),
+        subject: "the-same-person".to_owned(),
+    };
+    let account = AccountSelector::Email(support::EMAIL.to_owned());
+    assert_eq!(
+        operator
+            .link(&account, &identity, Mode::Apply)
+            .await
+            .expect("the store answers"),
+        LinkReport::Linked {
+            user: support::user(),
+            replaced: None
+        }
+    );
+
+    let begun = authorize(&fixture, REDIRECT).await;
+    callback(
+        &fixture,
+        json!({ "state": begun["state"], "code": GOOD_CODE }),
+    )
+    .await
+    .assert_status(StatusCode::OK);
+    let sessions = fixture
+        .sessions
+        .sessions_for_user(&support::user())
+        .await
+        .expect("store answers");
+    assert_eq!(sessions.len(), 1, "it signed in to the original account");
+    let log = fixture
+        .activity
+        .recent(&support::user(), jiff::Timestamp::UNIX_EPOCH, 10)
+        .await
+        .expect("the log answers");
+    assert!(
+        log.iter()
+            .any(|event| event.kind == ActivityKind::IdentityLinked),
+        "the owner sees the link: {log:?}"
+    );
+    fixture.client.assert_conformance();
+}
+
 #[tokio::test]
 async fn an_address_another_account_holds_is_refused_never_linked() {
     let fixture = Fixture::working();

@@ -1,0 +1,261 @@
+//! `capsule-server account …`: the operator's acts on one account, or on all of them.
+//!
+//! Every act is a dry run without `--apply`, and what it would do is what the applied run does.
+
+use std::fmt::Write as _;
+
+use clap::{Args, Subcommand};
+use color_eyre::eyre::{Result, eyre};
+
+use super::BackendArgs;
+use crate::auth::administration::{
+    AccountAdministration, AccountSelector, IssuerRewrite, LinkReport, ProviderIdentity,
+};
+use crate::gc::Mode;
+use crate::store::UserId;
+
+/// The acts an operator performs on accounts.
+#[derive(Debug, Subcommand)]
+pub enum AccountAction {
+    /// Make an identity-provider identity the one that signs in to an account.
+    ///
+    /// For an account that existed before single sign-on, or a person whose new provider names
+    /// them differently. The account keeps its password, sessions and data. An identity it had
+    /// before stops signing in to it. Refused when the identity already signs in to another
+    /// account.
+    Link {
+        /// Which account.
+        #[command(flatten)]
+        account: OneAccount,
+
+        /// The provider's issuer, exactly as `OIDC_ISSUER` holds it.
+        #[arg(long, value_name = "URL")]
+        issuer: String,
+
+        /// The provider's stable id for the person, the `sub` of its ID tokens. A refused
+        /// sign-in logs it.
+        #[arg(long, value_name = "SUB")]
+        subject: String,
+
+        /// How it runs.
+        #[command(flatten)]
+        run: RunArgs,
+    },
+
+    /// Move every account linked at one issuer to another, keeping each subject.
+    ///
+    /// For a provider whose address changed. A different provider has different subjects, so use
+    /// `link` for each account instead. Moves all of them, or none if one would collide.
+    RewriteIssuer {
+        /// The issuer the accounts are linked at now.
+        #[arg(long, value_name = "URL")]
+        from: String,
+
+        /// The issuer to link them at.
+        #[arg(long, value_name = "URL")]
+        to: String,
+
+        /// How it runs.
+        #[command(flatten)]
+        run: RunArgs,
+    },
+}
+
+/// One account, by its id or its address.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct OneAccount {
+    /// The account, by its user id.
+    #[arg(long, value_name = "USER_ID")]
+    user: Option<String>,
+
+    /// The account, by the email address it holds.
+    #[arg(long, value_name = "ADDRESS")]
+    email: Option<String>,
+}
+
+impl OneAccount {
+    /// The selector clap's group guarantees one of.
+    fn selector(&self) -> Result<AccountSelector> {
+        match (&self.user, &self.email) {
+            (Some(user), _) => Ok(AccountSelector::User(UserId::new(user.as_str()))),
+            (None, Some(email)) => Ok(AccountSelector::Email(email.clone())),
+            (None, None) => Err(eyre!("name the account with --user or --email")),
+        }
+    }
+}
+
+/// How an account act runs, and over what.
+#[derive(Debug, Args)]
+pub struct RunArgs {
+    /// Carry it out. Without this nothing is written.
+    #[arg(long)]
+    apply: bool,
+
+    /// Where state lives.
+    #[command(flatten)]
+    backend: BackendArgs,
+}
+
+impl AccountAction {
+    fn run_args(&self) -> &RunArgs {
+        match self {
+            Self::Link { run, .. } | Self::RewriteIssuer { run, .. } => run,
+        }
+    }
+
+    /// Where state lives, whichever act.
+    pub(super) fn backend(&self) -> &BackendArgs {
+        &self.run_args().backend
+    }
+
+    /// Whether this run writes.
+    fn mode(&self) -> Mode {
+        super::mode(self.run_args().apply)
+    }
+}
+
+/// What an act came to: the text for stdout, and whether it was refused.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Outcome {
+    /// The report.
+    pub(super) report: String,
+    /// Whether the act was refused with nothing written.
+    pub(super) refused: bool,
+}
+
+impl Outcome {
+    fn done(report: String) -> Self {
+        Self {
+            report,
+            refused: false,
+        }
+    }
+
+    fn refused(report: String) -> Self {
+        Self {
+            report,
+            refused: true,
+        }
+    }
+}
+
+/// The last line of a dry run that found something to do.
+const DRY_RUN: &str = "dry run: nothing was written. Run it again with --apply to carry it out.\n";
+
+/// Perform `action`.
+pub(super) async fn perform(
+    accounts: &AccountAdministration,
+    action: &AccountAction,
+) -> Result<Outcome> {
+    let mode = action.mode();
+    match action {
+        AccountAction::Link {
+            account,
+            issuer,
+            subject,
+            ..
+        } => {
+            let selector = account.selector()?;
+            let identity = ProviderIdentity {
+                issuer: issuer.clone(),
+                subject: subject.clone(),
+            };
+            let report = accounts
+                .link(&selector, &identity, mode)
+                .await
+                .map_err(|error| eyre!("the account could not be linked: {error}"))?;
+            Ok(render_link(&selector, &identity, &report, mode))
+        }
+        AccountAction::RewriteIssuer { from, to, .. } => {
+            if from == to {
+                return Err(eyre!("--from and --to name the same issuer"));
+            }
+            let report = accounts
+                .rewrite_issuer(from, to, mode)
+                .await
+                .map_err(|error| eyre!("the issuer could not be rewritten: {error}"))?;
+            Ok(render_rewrite(from, to, &report, mode))
+        }
+    }
+}
+
+/// `done` once applied, and what it would be before.
+fn verb(mode: Mode, done: &'static str, would: &'static str) -> &'static str {
+    match mode {
+        Mode::Apply => done,
+        Mode::DryRun => would,
+    }
+}
+
+/// Append the dry-run line, when this was one.
+fn closed(mut report: String, mode: Mode) -> Outcome {
+    if mode == Mode::DryRun {
+        report.push_str(DRY_RUN);
+    }
+    Outcome::done(report)
+}
+
+fn no_such_account(selector: &AccountSelector) -> Outcome {
+    Outcome::refused(format!("no account: {selector}\n"))
+}
+
+fn render_link(
+    selector: &AccountSelector,
+    identity: &ProviderIdentity,
+    report: &LinkReport,
+    mode: Mode,
+) -> Outcome {
+    let ProviderIdentity { issuer, subject } = identity;
+    match report {
+        LinkReport::NoSuchAccount => no_such_account(selector),
+        LinkReport::AlreadyLinked(user) => Outcome::done(format!(
+            "already linked: {subject} at {issuer} signs in to {user}\n"
+        )),
+        LinkReport::Collision { user, holder } => Outcome::refused(format!(
+            "refused: {subject} at {issuer} already signs in to {holder}, so it cannot be linked \
+             to {user}. Nothing was written.\n"
+        )),
+        LinkReport::Linked { user, replaced } => {
+            let mut text = format!(
+                "{}: {subject} at {issuer} signs in to {user}\n",
+                verb(mode, "linked", "would link")
+            );
+            if let Some(ProviderIdentity { issuer, subject }) = replaced {
+                let _ = writeln!(
+                    text,
+                    "{}: {subject} at {issuer} no longer signs in to it",
+                    verb(mode, "replaced", "would replace")
+                );
+            }
+            closed(text, mode)
+        }
+    }
+}
+
+fn render_rewrite(from: &str, to: &str, report: &IssuerRewrite, mode: Mode) -> Outcome {
+    if !report.collisions.is_empty() {
+        let mut text = format!(
+            "refused: {} of {} accounts linked at {from} have a subject that already signs in to \
+             another account at {to}. Nothing was written.\n",
+            report.collisions.len(),
+            report.accounts.len()
+        );
+        for user in &report.collisions {
+            let _ = writeln!(text, "  {user}");
+        }
+        return Outcome::refused(text);
+    }
+    if report.accounts.is_empty() {
+        return Outcome::done(format!("no account is linked at {from}\n"));
+    }
+    let mut text = format!(
+        "{}: {} accounts from {from} to {to}\n",
+        verb(mode, "moved", "would move"),
+        report.accounts.len()
+    );
+    for user in &report.accounts {
+        let _ = writeln!(text, "  {user}");
+    }
+    closed(text, mode)
+}

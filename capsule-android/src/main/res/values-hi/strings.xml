@@ -1933,7 +1933,7 @@
     <string name="error_auth_credential_stale">फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।</string>
     <string name="error_auth_current_password_invalid">यह आपका वर्तमान पासवर्ड नहीं है।</string>
     <string name="error_auth_invalid_credentials">ईमेल या पासवर्ड ग़लत है।</string>
-    <string name="error_auth_oidc_address_taken">उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है। इसके बजाय उसके पासवर्ड से साइन इन करें।</string>
+    <string name="error_auth_oidc_address_taken">उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है और इस साइन-इन से जुड़ा नहीं है। अगर यह सर्वर अनुमति देता है तो उसके पासवर्ड से साइन इन करें, या सर्वर चलाने वाले व्यक्ति से खाता जोड़ने के लिए कहें।</string>
     <string name="error_auth_oidc_at_capacity">पहले से बहुत अधिक साइन इन प्रगति में हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।</string>
     <string name="error_auth_oidc_device_denied">आपके पहचान प्रदाता पर साइन इन अस्वीकार कर दिया गया।</string>
     <string name="error_auth_oidc_device_expired">वह साइन इन कोड समाप्त हो गया है या पहले ही उपयोग किया जा चुका है। फिर से शुरू करें।</string>

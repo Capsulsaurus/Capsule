@@ -7824,8 +7824,8 @@
     "context": "High-level error for HTTP 401 on login. Server sends code `error.auth.invalid_credentials`."
   },
   "error.auth.oidc_address_taken": {
-    "message": "An account with that email address already exists here. Sign in with its password instead.",
-    "context": "HTTP 409 on POST /v1/auth/oidc/callback: the identity provider asserted an email address that already belongs to a local account, and this identity is not linked to it. Capsule never links accounts by an address the provider controls; the person signs in with the existing account's password."
+    "message": "An account with that email address already exists here and isn't linked to this sign-in. Sign in with its password if this server allows it, or ask whoever runs the server to link the account.",
+    "context": "HTTP 409 on POST /v1/auth/oidc/callback: the identity provider asserted an email address that already belongs to a local account, and this identity is not linked to it. Capsule never links accounts by an address the provider controls. Where the server takes passwords, the person signs in with the existing account's password; where it does not, whoever runs the server links the two with `capsule-server account link`."
   },
   "error.auth.oidc_at_capacity": {
     "message": "Too many sign-ins are already in progress. Please try again in a moment.",

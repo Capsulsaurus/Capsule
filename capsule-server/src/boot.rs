@@ -67,9 +67,10 @@ use crate::auth::oidc::{
 };
 use crate::auth::totp::postgres::PostgresTotp;
 use crate::auth::{
-    AccountDirectory, AccountKey, AccountProfiles, AccountRegistry, AuthCollaborators, AuthContext,
-    Credentials, InMemoryAccounts, InMemoryTotp, PasswordChange, PostgresAccounts, SessionTokens,
-    TotpCodes, TotpContext, TotpStore,
+    AccountAdministration, AccountDirectory, AccountKey, AccountLinks, AccountProfiles,
+    AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccounts, InMemoryTotp,
+    PasswordChange, PostgresAccountLinks, PostgresAccounts, SessionTokens, TotpCodes, TotpContext,
+    TotpStore,
 };
 use crate::blob::FilesystemBlobStore;
 use crate::config::{Backends, Config};
@@ -250,6 +251,8 @@ pub struct Maintenance {
     pub peers: PeerAdministration,
     /// The moderation store, for the operator's report queue (`moderation reports`, #476).
     pub moderation: Arc<dyn ModerationStore>,
+    /// The operator's acts on accounts (`account …`), over the accounts the server signs in.
+    pub accounts: AccountAdministration,
 }
 
 /// A server, ready to serve.
@@ -537,12 +540,16 @@ async fn open_durable_database(config: &Config) -> Result<sea_orm::DatabaseConne
 /// used, and one it lacks only leaves `purge --apply` refusing.
 pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootError> {
     let base = base(config, Arc::new(SystemClock)).await?;
-    let (stores, adapters) = match config.backends {
+    let (stores, account_stores, adapters) = match config.backends {
         Backends::Memory => {
             warn_in_memory();
+            let account_stores = AccountStores {
+                links: in_memory_accounts(config, &base.clock)?,
+            };
             // A log of its own: the maintenance workers neither finalize nor serve receipts.
             (
                 base.in_memory(Arc::new(InMemoryReceipts::new()), InMemoryFacts::default()),
+                account_stores,
                 "the in-memory adapters",
             )
         }
@@ -555,12 +562,21 @@ pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootEr
         Backends::Durable => {
             let connection = open_durable_database(config).await?;
             let state = state_stores(config, &connection, &base.clock);
-            (base.durable(&connection, &state), "the Postgres adapters")
+            (
+                base.durable(&connection, &state),
+                AccountStores::durable(&connection),
+                "the Postgres adapters",
+            )
         }
     };
     let purge_signer = purge_attestation(config, &stores);
     let ledgers_purges = purge_signer.is_some();
-    let maintenance = stores.maintenance(config.grace_window, ledger_keys(config), purge_signer);
+    let maintenance = stores.maintenance(
+        config.grace_window,
+        ledger_keys(config),
+        purge_signer,
+        account_stores,
+    );
     tracing::info!(
         blob_root = %stores.root.display(),
         grace_window = %config.grace_window,
@@ -672,6 +688,7 @@ impl Stores {
         grace_window: jiff::SignedDuration,
         keys: LedgerKeys,
         purge_signer: Option<AttestationContext>,
+        accounts: AccountStores,
     ) -> Maintenance {
         let mut collection = CollectionContext::new(
             self.index.clone(),
@@ -709,6 +726,11 @@ impl Stores {
             collection = collection.with_attestation(attestation);
         }
         Maintenance {
+            accounts: AccountAdministration::new(
+                accounts.links,
+                ActivityContext::new(self.activity.clone(), self.clock.clone()),
+                self.clock.clone(),
+            ),
             collection,
             // The same share store as the collector's, so a record the collector keeps for a
             // live link is not one the scrub reports as an orphan (#653).
@@ -987,6 +1009,22 @@ impl AccountPorts {
     }
 }
 
+/// The stores the operator's account acts write, beyond [`Stores`].
+#[derive(Debug)]
+struct AccountStores {
+    links: Arc<dyn AccountLinks>,
+}
+
+impl AccountStores {
+    /// Over the pool alone: a maintenance host holds neither a password verifier nor the
+    /// account key.
+    fn durable(connection: &DatabaseConnection) -> Self {
+        Self {
+            links: Arc::new(PostgresAccountLinks::new(connection.clone())),
+        }
+    }
+}
+
 /// Every application port beyond [`Stores`], chosen by one backend arm.
 ///
 /// The two arms differ **only** in what they put here; [`compose`] builds the seventeen module
@@ -995,6 +1033,7 @@ impl AccountPorts {
 #[derive(Debug)]
 struct Ports {
     accounts: AccountPorts,
+    account_stores: AccountStores,
     sessions: Arc<dyn AuthStateStore>,
     challenges: Arc<dyn ChallengeStore>,
     cohorts: Arc<dyn CohortStore>,
@@ -1031,6 +1070,19 @@ fn credentials() -> Result<Credentials, BootError> {
     })
 }
 
+/// The development profile's accounts.
+fn in_memory_accounts(
+    config: &Config,
+    clock: &Arc<dyn Clock>,
+) -> Result<Arc<InMemoryAccounts>, BootError> {
+    Ok(Arc::new(InMemoryAccounts::new(
+        credentials()?,
+        clock.clone(),
+        config.lockout_attempts,
+        config.lockout_window,
+    )))
+}
+
 /// The development profile's ports: every deterministic in-crate adapter.
 ///
 /// `receipts` is the log the in-memory index appends to, so the receipt route reads what
@@ -1042,13 +1094,10 @@ fn memory_ports(
     receipts: Arc<InMemoryReceipts>,
     facts: InMemoryFacts,
 ) -> Result<Ports, BootError> {
+    let accounts = in_memory_accounts(config, clock)?;
     Ok(Ports {
-        accounts: AccountPorts::of(Arc::new(InMemoryAccounts::new(
-            credentials()?,
-            clock.clone(),
-            config.lockout_attempts,
-            config.lockout_window,
-        ))),
+        accounts: AccountPorts::of(accounts.clone()),
+        account_stores: AccountStores { links: accounts },
         sessions: Arc::new(
             InMemoryAuthState::new(clock.clone(), config.session_ttl)
                 .with_hard_cap(config.session_hard_cap),
@@ -1092,6 +1141,7 @@ fn durable_ports(
             config.lockout_attempts,
             config.lockout_window,
         ))),
+        account_stores: AccountStores::durable(connection),
         sessions: state.auth(),
         challenges: state.challenges(),
         cohorts: Arc::new(PostgresCohorts::new(db())),
@@ -1191,6 +1241,7 @@ fn compose(
         oidc_authorizations,
         oidc_devices,
         mut readiness,
+        account_stores,
     } = ports;
     readiness.push(Arc::new(BlobRootReady::new(root.clone())));
     // One context for the request budgets and the pull worker's per-peer budgets: one store.
@@ -1438,6 +1489,7 @@ fn compose(
             config.grace_window,
             ledger_keys(config),
             Some(attestation),
+            account_stores,
         ),
     })
 }

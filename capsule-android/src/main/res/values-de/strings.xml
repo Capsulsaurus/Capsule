@@ -1933,7 +1933,7 @@
     <string name="error_auth_credential_stale">Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.</string>
     <string name="error_auth_current_password_invalid">Das ist nicht dein aktuelles Passwort.</string>
     <string name="error_auth_invalid_credentials">Ungültige E-Mail-Adresse oder ungültiges Passwort.</string>
-    <string name="error_auth_oidc_address_taken">Hier existiert bereits ein Konto mit dieser E-Mail-Adresse. Melde dich stattdessen mit dessen Passwort an.</string>
+    <string name="error_auth_oidc_address_taken">Hier existiert bereits ein Konto mit dieser E-Mail-Adresse, das nicht mit dieser Anmeldung verknüpft ist. Melde dich mit dessen Passwort an, falls dieser Server das zulässt, oder bitte die Person, die den Server betreibt, das Konto zu verknüpfen.</string>
     <string name="error_auth_oidc_at_capacity">Es laufen bereits zu viele Anmeldungen. Bitte versuche es gleich noch einmal.</string>
     <string name="error_auth_oidc_device_denied">Die Anmeldung wurde bei deinem Identitätsanbieter abgelehnt.</string>
     <string name="error_auth_oidc_device_expired">Dieser Anmeldecode ist abgelaufen oder wurde bereits verwendet. Beginne erneut.</string>

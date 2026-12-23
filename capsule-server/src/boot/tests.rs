@@ -794,6 +794,7 @@ async fn a_pulled_blob_outlives_the_assembled_collector(
         DEFAULT_GRACE_WINDOW,
         crate::ledger::replay::LedgerKeys::default(),
         None,
+        empty_account_stores(),
     );
     let report = collect(&maintenance.collection, Mode::Apply)
         .await
@@ -994,6 +995,7 @@ async fn the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits() 
         crate::gc::DEFAULT_GRACE_WINDOW,
         crate::ledger::replay::LedgerKeys::default(),
         None,
+        empty_account_stores(),
     );
     let scrubbed = crate::scrub::scrub(&maintenance.scrub, crate::scrub::Depth::Structural)
         .await
@@ -1629,4 +1631,18 @@ async fn the_configured_session_window_and_hard_cap_reach_the_session_store() {
         Err(kynos::http::StatusCode::UNAUTHORIZED),
         "the configured sliding window ends an idle session"
     );
+}
+
+/// Empty account stores, for a [`Stores::maintenance`] built by hand.
+fn empty_account_stores() -> super::AccountStores {
+    let clock: std::sync::Arc<dyn crate::store::Clock> =
+        std::sync::Arc::new(crate::store::SystemClock);
+    super::AccountStores {
+        links: std::sync::Arc::new(crate::auth::InMemoryAccounts::new(
+            super::credentials().expect("the platform hashes"),
+            clock,
+            crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS,
+            jiff::SignedDuration::from_mins(15),
+        )),
+    }
 }

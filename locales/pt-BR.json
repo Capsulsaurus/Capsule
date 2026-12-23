@@ -9755,9 +9755,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Já existe uma conta com esse endereço de e-mail aqui. Entre com a senha dela.",
+    "message": "Já existe uma conta com esse endereço de e-mail aqui, e ela não está vinculada a este login. Entre com a senha dela, se este servidor permitir, ou peça a quem administra o servidor para vincular a conta.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Há muitos logins em andamento no momento. Tente novamente em instantes.",

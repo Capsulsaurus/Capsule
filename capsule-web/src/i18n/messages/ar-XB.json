@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "\u200f\u202eConfirm it's you by signing in again, then retry.\u202c\u200f",
   "error.auth.current_password_invalid": "\u200f\u202eThat is not your current password.\u202c\u200f",
   "error.auth.invalid_credentials": "\u200f\u202eInvalid email or password.\u202c\u200f",
-  "error.auth.oidc_address_taken": "\u200f\u202eAn account with that email address already exists here. Sign in with its password instead.\u202c\u200f",
+  "error.auth.oidc_address_taken": "\u200f\u202eAn account with that email address already exists here and isn't linked to this sign-in. Sign in with its password if this server allows it, or ask whoever runs the server to link the account.\u202c\u200f",
   "error.auth.oidc_at_capacity": "\u200f\u202eToo many sign-ins are already in progress. Please try again in a moment.\u202c\u200f",
   "error.auth.oidc_device_denied": "\u200f\u202eThe sign-in was declined at your identity provider.\u202c\u200f",
   "error.auth.oidc_device_expired": "\u200f\u202eThat sign-in code has expired or was already used. Start again.\u202c\u200f",

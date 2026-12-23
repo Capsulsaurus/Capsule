@@ -755,6 +755,43 @@ fn a_malformed_peer_or_key_is_refused_before_anything_is_written() {
 }
 
 #[test]
+fn an_operators_account_act_names_one_account_and_fails_when_refused() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let identity = ["--issuer", "https://idp.test", "--subject", "sub-1"];
+
+    let mut args = vec!["account", "link", "--email", "nobody@example.test"];
+    args.extend(identity);
+    let (code, stdout, stderr) = run(&mut operator_act(&args, root.path()));
+    assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(stdout.trim(), "no account: nobody@example.test");
+    assert!(
+        !stderr.contains("ACCOUNT_SECRET_KEY") && !stderr.contains("JWT_ED25519_DER"),
+        "an operator's account act needs no key material: {stderr}"
+    );
+
+    for selectors in [vec![], vec!["--user", "u", "--email", "e@example.test"]] {
+        let mut args = vec!["account", "link"];
+        args.extend(selectors);
+        args.extend(identity);
+        let (code, stdout, _) = run(&mut operator_act(&args, root.path()));
+        assert_eq!(code, Some(2), "{args:?}");
+        assert!(stdout.is_empty(), "{args:?}: {stdout}");
+    }
+
+    let args = [
+        "account",
+        "rewrite-issuer",
+        "--from",
+        "https://a.test",
+        "--to",
+        "https://b.test",
+    ];
+    let (code, stdout, stderr) = run(&mut operator_act(&args, root.path()));
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    assert_eq!(stdout.trim(), "no account is linked at https://a.test");
+}
+
+#[test]
 fn an_operator_reads_the_moderation_queue() {
     let root = tempfile::tempdir().expect("a scratch directory");
     let (code, stdout, stderr) = run(&mut operator_act(&["moderation", "reports"], root.path()));

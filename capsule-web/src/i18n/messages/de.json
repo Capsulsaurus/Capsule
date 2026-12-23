@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.",
   "error.auth.current_password_invalid": "Das ist nicht dein aktuelles Passwort.",
   "error.auth.invalid_credentials": "Ungültige E-Mail-Adresse oder ungültiges Passwort.",
-  "error.auth.oidc_address_taken": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse. Melde dich stattdessen mit dessen Passwort an.",
+  "error.auth.oidc_address_taken": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse, das nicht mit dieser Anmeldung verknüpft ist. Melde dich mit dessen Passwort an, falls dieser Server das zulässt, oder bitte die Person, die den Server betreibt, das Konto zu verknüpfen.",
   "error.auth.oidc_at_capacity": "Es laufen bereits zu viele Anmeldungen. Bitte versuche es gleich noch einmal.",
   "error.auth.oidc_device_denied": "Die Anmeldung wurde bei deinem Identitätsanbieter abgelehnt.",
   "error.auth.oidc_device_expired": "Dieser Anmeldecode ist abgelaufen oder wurde bereits verwendet. Beginne erneut.",

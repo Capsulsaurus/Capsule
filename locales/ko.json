@@ -9755,9 +9755,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "이 이메일 주소로 등록된 계정이 이미 있습니다. 해당 계정의 비밀번호로 로그인해 주세요.",
+    "message": "이 이메일 주소로 등록된 계정이 이미 있으며 이 로그인 방식과 연결되어 있지 않습니다. 이 서버에서 허용하는 경우 해당 계정의 비밀번호로 로그인하거나, 서버 운영자에게 계정 연결을 요청하세요.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "이미 진행 중인 로그인이 너무 많습니다. 잠시 후 다시 시도해 주세요.",

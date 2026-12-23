@@ -17,6 +17,7 @@
 //! | Token minting and reading | [`SessionTokens`] | a pure function of a key and a clock, so a concrete type rather than a port |
 //! | What protects account secrets at rest | [`account_key`] | one server key, a derived key per use |
 //! | Whether a credential was proved recently | [`freshness`] | one window for every operation gated on it |
+//! | What an operator may do to an account | [`administration`] | reached from the command line only, never from a route |
 //! | Presenting a credential | [`AccessToken`] | a Kynos `SecurityScheme`, which is the only way to guard an operation *and* describe it |
 //!
 //! # The one bundle a handler injects
@@ -60,6 +61,7 @@
 pub mod account_key;
 pub mod accounts_memory;
 pub mod accounts_postgres;
+pub mod administration;
 pub mod conformance;
 pub mod credential;
 pub mod directory;
@@ -76,6 +78,7 @@ use std::sync::Arc;
 pub use self::account_key::AccountKey;
 pub use self::accounts_memory::InMemoryAccounts;
 pub use self::accounts_postgres::PostgresAccounts;
+pub use self::administration::{AccountAdministration, AccountLinks, PostgresAccountLinks};
 pub use self::credential::{CredentialError, Credentials};
 pub use self::directory::{AccountDirectory, Authentication, DirectoryError, DirectoryFuture};
 pub use self::profile::{

@@ -163280,79 +163280,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا. سجّل الدخول بكلمة مروره بدلًا من ذلك."
+            "value": "يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا وهو غير مرتبط بطريقة تسجيل الدخول هذه. سجّل الدخول بكلمة مروره إن كان هذا الخادم يسمح بذلك، أو اطلب ممن يدير الخادم ربط الحساب."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse. Melde dich stattdessen mit dessen Passwort an."
+            "value": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse, das nicht mit dieser Anmeldung verknüpft ist. Melde dich mit dessen Passwort an, falls dieser Server das zulässt, oder bitte die Person, die den Server betreibt, das Konto zu verknüpfen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "An account with that email address already exists here. Sign in with its password instead."
+            "value": "An account with that email address already exists here and isn't linked to this sign-in. Sign in with its password if this server allows it, or ask whoever runs the server to link the account."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ya existe aquí una cuenta con esa dirección de correo electrónico. Inicia sesión con su contraseña."
+            "value": "Ya existe aquí una cuenta con esa dirección de correo electrónico y no está vinculada a este inicio de sesión. Inicia sesión con su contraseña si este servidor lo permite, o pide a quien administra el servidor que vincule la cuenta."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe."
+            "value": "Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है। इसके बजाय उसके पासवर्ड से साइन इन करें।"
+            "value": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है और इस साइन-इन से जुड़ा नहीं है। अगर यह सर्वर अनुमति देता है तो उसके पासवर्ड से साइन इन करें, या सर्वर चलाने वाले व्यक्ति से खाता जोड़ने के लिए कहें।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esiste già un account con questo indirizzo e-mail. Accedi invece con la sua password."
+            "value": "Esiste già un account con questo indirizzo e-mail e non è collegato a questo accesso. Accedi con la sua password se questo server lo consente, oppure chiedi a chi gestisce il server di collegare l’account."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのメールアドレスのアカウントはすでに存在します。代わりにそのアカウントのパスワードでサインインしてください。"
+            "value": "そのメールアドレスのアカウントはすでに存在し、このサインイン方法にはリンクされていません。このサーバーで許可されている場合はそのアカウントのパスワードでサインインするか、サーバーの管理者にアカウントのリンクを依頼してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 이메일 주소로 등록된 계정이 이미 있습니다. 해당 계정의 비밀번호로 로그인해 주세요."
+            "value": "이 이메일 주소로 등록된 계정이 이미 있으며 이 로그인 방식과 연결되어 있지 않습니다. 이 서버에서 허용하는 경우 해당 계정의 비밀번호로 로그인하거나, 서버 운영자에게 계정 연결을 요청하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Já existe uma conta com esse endereço de e-mail aqui. Entre com a senha dela."
+            "value": "Já existe uma conta com esse endereço de e-mail aqui, e ela não está vinculada a este login. Entre com a senha dela, se este servidor permitir, ou peça a quem administra o servidor para vincular a conta."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Учётная запись с этим адресом электронной почты здесь уже существует. Войдите с помощью её пароля."
+            "value": "Учётная запись с этим адресом электронной почты здесь уже существует и не связана с этим способом входа. Войдите с помощью её пароля, если сервер это разрешает, или попросите того, кто управляет сервером, связать учётную запись."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此处已存在使用该邮箱地址的账户。请改用其密码登录。"
+            "value": "此处已存在使用该邮箱地址的账户，且未与此登录方式关联。如果此服务器允许，请使用其密码登录，或请服务器的管理者关联该账户。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此處已有使用該電子郵件地址的帳號。請改用該帳號的密碼登入。"
+            "value": "此處已有使用該電子郵件地址的帳號，且未與此登入方式連結。如果此伺服器允許，請使用該帳號的密碼登入，或請伺服器的管理者連結該帳號。"
           }
         }
       }

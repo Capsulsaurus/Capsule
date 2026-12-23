@@ -358,8 +358,18 @@ either is zero or negative, or if the cap is shorter than the window. See
 
 ### Single sign-on
 
-If you run an identity provider, make it the only way to sign in. Do it before anyone has an account:
-moving existing accounts is not possible yet ([](/design/oidc/#provider-only-deployments)).
+If you run an identity provider, make it the only way to sign in. Do it before anyone has an account if
+you can. Accounts that already exist must each be linked to their owner's provider identity, or their
+owners are locked out ([](/design/oidc/#provider-only-deployments)):
+
+```sh
+capsule-server account link --email ada@example.org --issuer https://idp.example.org --subject 7f3a…
+```
+
+`--subject` is the provider's stable id for the person. A sign-in that was refused because the address is
+taken logs it. If the provider moved to a new address and kept its users, move every link at once with
+`capsule-server account rewrite-issuer --from <old> --to <new>`. Both commands need `DATABASE_URL` and
+`--blob-root`, print what they would do, and write only with `--apply`.
 
 | Variable                       | Set it to                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------ |

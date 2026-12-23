@@ -279,7 +279,7 @@ pub enum OidcCallbackRejection {
     ///
     /// The disclosure this makes is the one `error.auth.user_already_exists` already makes at
     /// registration, so it adds no new oracle; see `auth::oidc::accounts`.
-    #[error("an account with that address already exists here; sign in with its password")]
+    #[error("an account with that address already exists here and is not linked to this identity")]
     #[problem(status = 409, title = "Address already registered")]
     AddressTaken {
         /// The stable catalog code.
@@ -856,7 +856,14 @@ async fn settle_federated(
             user
         }
         FederatedLink::AddressTaken => {
-            tracing::info!(issuer = %identity.issuer, "a federated sign-in asserted an address another account holds");
+            // The subject is logged because it is what `account link` needs, and the refused
+            // person has no way to read it.
+            tracing::warn!(
+                issuer = %identity.issuer,
+                subject = %identity.subject,
+                "a provider sign-in was refused: another account holds its address. If it is the \
+                 same person, link them with `capsule-server account link`"
+            );
             return Err(Unsettled::AddressTaken);
         }
     };
@@ -1151,7 +1158,7 @@ pub enum OidcDevicePollRejection {
     },
 
     /// The asserted address already belongs to an account here, and this identity is not it.
-    #[error("an account with that address already exists here; sign in with its password")]
+    #[error("an account with that address already exists here and is not linked to this identity")]
     #[problem(status = 409, title = "Address already registered")]
     AddressTaken {
         /// The stable catalog code.

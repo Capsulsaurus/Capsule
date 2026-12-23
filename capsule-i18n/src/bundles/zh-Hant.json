@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "請重新登入以確認是您本人，然後再試一次。",
   "error.auth.current_password_invalid": "這不是您目前的密碼。",
   "error.auth.invalid_credentials": "電子郵件或密碼無效。",
-  "error.auth.oidc_address_taken": "此處已有使用該電子郵件地址的帳號。請改用該帳號的密碼登入。",
+  "error.auth.oidc_address_taken": "此處已有使用該電子郵件地址的帳號，且未與此登入方式連結。如果此伺服器允許，請使用該帳號的密碼登入，或請伺服器的管理者連結該帳號。",
   "error.auth.oidc_at_capacity": "目前正在進行的登入過多，請稍後再試。",
   "error.auth.oidc_device_denied": "您的身分提供者已拒絕此次登入。",
   "error.auth.oidc_device_expired": "該登入代碼已過期或已使用過，請重新開始。",

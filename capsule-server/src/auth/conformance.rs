@@ -50,6 +50,7 @@ use std::task::Poll;
 
 use jiff::{SignedDuration, Timestamp};
 
+use super::administration::{AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity};
 use super::credential::VerificationHold;
 use super::directory::{AccountDirectory, Authentication, DirectoryError, DirectoryFuture};
 use super::oidc::{FederatedAccounts, FederatedLink, VerifiedIdentity};
@@ -77,6 +78,8 @@ pub trait Harness: Send + Sync {
     /// Which account a verified OpenID Connect identity is (#460) — over the same rows
     /// as the other four, which is what the federated cases below assert.
     fn federated(&self) -> &dyn FederatedAccounts;
+    /// The same links as an operator reads and corrects them (#1714).
+    fn links(&self) -> &dyn AccountLinks;
 
     /// How many consecutive failures this harness locks an account out after.
     fn lockout_attempts(&self) -> u32;
@@ -1089,6 +1092,178 @@ pub async fn a_federated_account_has_a_profile_with_or_without_an_address(h: &dy
     }
 }
 
+/// The identity `subject` at `issuer`, asserting no address.
+fn bare(issuer: &str, subject: &str) -> (VerifiedIdentity, ProviderIdentity) {
+    (
+        VerifiedIdentity {
+            issuer: issuer.to_owned(),
+            subject: subject.to_owned(),
+            email: None,
+            email_verified: false,
+            auth_time: None,
+        },
+        ProviderIdentity {
+            issuer: issuer.to_owned(),
+            subject: subject.to_owned(),
+        },
+    )
+}
+
+/// An operator's link makes an identity sign in to an existing password account, a second one
+/// replaces it, and an identity another account holds is never moved.
+pub async fn an_operator_links_an_account_and_never_takes_anothers_identity(h: &dyn Harness) {
+    const ISSUER: &str = "https://link.example.test";
+    let (address, id) = seed(h, "operator-link").await;
+    let at = Timestamp::UNIX_EPOCH;
+    let (first, first_link) = bare(ISSUER, "operator-link-1");
+    let (second, second_link) = bare(ISSUER, "operator-link-2");
+
+    for selector in [
+        AccountSelector::User(id.clone()),
+        AccountSelector::Email(address.clone()),
+    ] {
+        let found = present(
+            ok(h.links().find(&selector).await, "find an account"),
+            "the seeded account",
+        );
+        assert_eq!((found.user_id, found.identity), (id.clone(), None));
+    }
+    assert_eq!(
+        ok(
+            h.links()
+                .find(&AccountSelector::Email(email("operator-link-absent")))
+                .await,
+            "find an absent account",
+        ),
+        None
+    );
+
+    for (identity, link) in [(&first, &first_link), (&second, &second_link)] {
+        assert!(ok(h.links().link(&id, link, at).await, "link an account"));
+        assert_eq!(
+            ok(h.federated().account_of(identity).await, "resolve a link"),
+            Some(id.clone())
+        );
+    }
+    assert_eq!(
+        ok(h.links().holder(&first_link).await, "read a replaced link"),
+        None,
+        "the replaced identity signs in to nothing"
+    );
+    assert_eq!(
+        ok(
+            h.directory().authenticate(&address, PASSWORD).await,
+            "sign in with the password",
+        ),
+        Authentication::Granted(id.clone()),
+        "linking keeps the password"
+    );
+
+    let other = user("operator-link", 1);
+    assert_eq!(
+        ok(
+            h.registry()
+                .create(&email("operator-link-other"), PASSWORD, &other, at)
+                .await,
+            "create an account",
+        ),
+        Registration::Created(other.clone())
+    );
+    assert!(!ok(
+        h.links().link(&other, &second_link, at).await,
+        "refuse a held identity",
+    ));
+    assert_eq!(
+        ok(h.links().holder(&second_link).await, "read a kept link"),
+        Some(id)
+    );
+    assert!(!ok(
+        h.links()
+            .link(&user("operator-link", 2), &first_link, at)
+            .await,
+        "refuse an absent account",
+    ));
+}
+
+/// An issuer rewrite moves every link of the old issuer, or none when one would collide.
+pub async fn an_issuer_rewrite_moves_every_link_or_none(h: &dyn Harness) {
+    const OLD: &str = "https://old.example.test";
+    const NEW: &str = "https://new.example.test";
+    let at = Timestamp::UNIX_EPOCH;
+    let mut old = Vec::new();
+    for (n, subject) in [(0, "rewrite-a"), (1, "rewrite-b")] {
+        let (identity, _) = bare(OLD, subject);
+        let id = user("rewrite", n);
+        ok(
+            h.federated().resolve_or_create(&identity, &id, at).await,
+            "create a federated account",
+        );
+        old.push(id);
+    }
+    let (squatter, squatted) = bare(NEW, "rewrite-b");
+    let holder = user("rewrite", 2);
+    ok(
+        h.federated()
+            .resolve_or_create(&squatter, &holder, at)
+            .await,
+        "create a federated account",
+    );
+    old.sort();
+
+    let collided = IssuerRewrite {
+        accounts: old.clone(),
+        collisions: vec![user("rewrite", 1)],
+    };
+    assert_eq!(
+        ok(h.links().plan_rewrite(OLD, NEW).await, "plan a rewrite"),
+        collided
+    );
+    assert_eq!(
+        ok(
+            h.links().rewrite_issuer(OLD, NEW, at).await,
+            "refuse a rewrite",
+        ),
+        collided
+    );
+    let (unmoved, _) = bare(OLD, "rewrite-a");
+    assert_eq!(
+        ok(h.federated().account_of(&unmoved).await, "read a link"),
+        Some(user("rewrite", 0)),
+        "a refused rewrite moves nothing, the free subject included"
+    );
+
+    let (_, aside) = bare(NEW, "rewrite-aside");
+    assert!(ok(
+        h.links().link(&holder, &aside, at).await,
+        "clear the way"
+    ));
+    assert_eq!(ok(h.links().holder(&squatted).await, "read a link"), None);
+    let moved = IssuerRewrite {
+        accounts: old,
+        collisions: Vec::new(),
+    };
+    assert_eq!(
+        ok(h.links().rewrite_issuer(OLD, NEW, at).await, "rewrite"),
+        moved
+    );
+    for (n, subject) in [(0, "rewrite-a"), (1, "rewrite-b")] {
+        assert_eq!(
+            ok(
+                h.federated().account_of(&bare(NEW, subject).0).await,
+                "read a moved link",
+            ),
+            Some(user("rewrite", n))
+        );
+        assert_eq!(
+            ok(
+                h.federated().account_of(&bare(OLD, subject).0).await,
+                "read an old link",
+            ),
+            None
+        );
+    }
+}
+
 /// Unwrap the harness's own seam, which speaks `StoreError` rather than `DirectoryError`.
 #[track_caller]
 fn ok_store(result: Result<(), crate::store::StoreError>) {
@@ -1134,6 +1309,9 @@ pub async fn run_all(h: &dyn Harness) {
     addressless_identities_are_accounts_too(h).await;
     a_null_credential_never_authenticates(h).await;
     a_federated_account_has_a_profile_with_or_without_an_address(h).await;
+
+    an_operator_links_an_account_and_never_takes_anothers_identity(h).await;
+    an_issuer_rewrite_moves_every_link_or_none(h).await;
 }
 
 #[cfg(test)]

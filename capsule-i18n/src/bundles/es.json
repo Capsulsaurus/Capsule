@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "Confirma que eres tú iniciando sesión de nuevo y vuelve a intentarlo.",
   "error.auth.current_password_invalid": "Esa no es tu contraseña actual.",
   "error.auth.invalid_credentials": "Correo electrónico o contraseña no válidos.",
-  "error.auth.oidc_address_taken": "Ya existe aquí una cuenta con esa dirección de correo electrónico. Inicia sesión con su contraseña.",
+  "error.auth.oidc_address_taken": "Ya existe aquí una cuenta con esa dirección de correo electrónico y no está vinculada a este inicio de sesión. Inicia sesión con su contraseña si este servidor lo permite, o pide a quien administra el servidor que vincule la cuenta.",
   "error.auth.oidc_at_capacity": "Ya hay demasiados inicios de sesión en curso. Inténtalo de nuevo en un momento.",
   "error.auth.oidc_device_denied": "El inicio de sesión se rechazó en tu proveedor de identidad.",
   "error.auth.oidc_device_expired": "Ese código de inicio de sesión ha caducado o ya se usó. Empieza de nuevo.",

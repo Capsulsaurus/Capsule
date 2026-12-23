@@ -25,8 +25,8 @@
 //! — never a link. The address is a claim the provider controls; honouring it as a link key would
 //! hand the matching local account to anyone who can set an email at the provider. The disclosure
 //! the `409` makes is the one `error.auth.user_already_exists` already makes at registration, so
-//! it adds no new oracle. Deliberately linking an existing account to a provider identity is a
-//! separate, authenticated ceremony, and is out of scope.
+//! it adds no new oracle. Deliberately linking an existing account to a provider identity is the
+//! operator's act ([`crate::auth::administration`]).
 //!
 //! # Only a verified address is reserved, or compared
 //!

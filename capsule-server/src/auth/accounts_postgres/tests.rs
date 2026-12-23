@@ -7,6 +7,7 @@ mod postgres_conformance {
 
     use super::super::{PORT, PostgresAccounts};
     use crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS;
+    use crate::auth::administration::{AccountLinks, PostgresAccountLinks};
     use crate::auth::conformance::{self, Harness};
     use crate::auth::credential::{Credentials, VerificationHold};
     use crate::auth::directory::AccountDirectory;
@@ -28,6 +29,7 @@ mod postgres_conformance {
     #[derive(Debug)]
     struct PostgresHarness {
         accounts: PostgresAccounts,
+        links: PostgresAccountLinks,
         clock: Arc<ManualClock>,
     }
 
@@ -50,6 +52,10 @@ mod postgres_conformance {
 
         fn federated(&self) -> &dyn FederatedAccounts {
             &self.accounts
+        }
+
+        fn links(&self) -> &dyn AccountLinks {
+            &self.links
         }
 
         fn lockout_attempts(&self) -> u32 {
@@ -110,6 +116,7 @@ mod postgres_conformance {
                 MAX_FAILED_ATTEMPTS,
                 WINDOW,
             ),
+            links: PostgresAccountLinks::new(database.connection().clone()),
             clock,
         };
         conformance::run_all(&harness).await;

@@ -187,11 +187,13 @@ pub enum ActivityKind {
     EscrowFetched,
     /// The sealed identity was served to a session of the account.
     SealedIdentityFetched,
+    /// An operator made a provider identity the one that signs in to the account.
+    IdentityLinked,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 24] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -215,6 +217,7 @@ impl ActivityKind {
         Self::PeerServed,
         Self::EscrowFetched,
         Self::SealedIdentityFetched,
+        Self::IdentityLinked,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -243,6 +246,7 @@ impl ActivityKind {
             Self::PeerServed => "peer.served",
             Self::EscrowFetched => "escrow.fetched",
             Self::SealedIdentityFetched => "escrow.identity_fetched",
+            Self::IdentityLinked => "account.identity_linked",
         }
     }
 

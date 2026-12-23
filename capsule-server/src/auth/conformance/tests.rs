@@ -4,6 +4,7 @@ use jiff::SignedDuration;
 
 use super::{Harness, run_all};
 use crate::auth::accounts_memory::{InMemoryAccounts, MAX_FAILED_ATTEMPTS};
+use crate::auth::administration::AccountLinks;
 use crate::auth::credential::{Credentials, VerificationHold};
 use crate::auth::directory::AccountDirectory;
 use crate::auth::oidc::FederatedAccounts;
@@ -40,6 +41,10 @@ impl Harness for MemoryHarness {
     }
 
     fn federated(&self) -> &dyn FederatedAccounts {
+        &self.accounts
+    }
+
+    fn links(&self) -> &dyn AccountLinks {
         &self.accounts
     }
 

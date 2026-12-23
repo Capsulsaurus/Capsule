@@ -1950,7 +1950,7 @@
   "error.auth.credential_stale": "Confirm it's you by signing in again, then retry.",
   "error.auth.current_password_invalid": "That is not your current password.",
   "error.auth.invalid_credentials": "Invalid email or password.",
-  "error.auth.oidc_address_taken": "An account with that email address already exists here. Sign in with its password instead.",
+  "error.auth.oidc_address_taken": "An account with that email address already exists here and isn't linked to this sign-in. Sign in with its password if this server allows it, or ask whoever runs the server to link the account.",
   "error.auth.oidc_at_capacity": "Too many sign-ins are already in progress. Please try again in a moment.",
   "error.auth.oidc_device_denied": "The sign-in was declined at your identity provider.",
   "error.auth.oidc_device_expired": "That sign-in code has expired or was already used. Start again.",
