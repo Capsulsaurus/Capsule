@@ -21,7 +21,7 @@ A photo library lives for decades on disks that fail, under apps that are killed
 
 A crash between two files of one photo. A row for a file that is gone, or a file with no row. A sidecar nobody can parse. An original whose bytes silently changed.
 
-Most of the last two is not built. A client does not re-hash its originals (:rule[C1]), so nothing finds bit rot in a local original, and it does not set damaged files aside (:rule[R5]): they are reported and left where they are. An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
+Nothing looks for the last two by itself yet: a user has to ask for the check (:rule[C2]). An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
 
 ## Atomic Writes and Crash Recovery
 
