@@ -36,8 +36,16 @@ fn sign_produces_two_verifiable_signatures() {
     let m = core(Action::Create, None).sign(&device, &write).unwrap();
 
     let bytes = m.signing_bytes();
-    assert!(device.verifying_key().verify(&bytes, &m.device_sig));
-    assert!(write.verifying_key().verify(&bytes, &m.write_sig));
+    assert!(
+        device
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, &bytes, &m.device_sig)
+    );
+    assert!(
+        write
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, &bytes, &m.write_sig)
+    );
 }
 
 #[test]
@@ -185,11 +193,11 @@ fn derivative_chain_is_independent() {
     }
     .sign(&device, &write)
     .unwrap();
-    assert!(
-        write
-            .verifying_key()
-            .verify(&dm.core.signing_bytes(), &dm.write_sig)
-    );
+    assert!(write.verifying_key().verify(
+        SignedKind::DerivativeManifest,
+        &dm.core.signing_bytes(),
+        &dm.write_sig
+    ));
 }
 
 fn dev() -> HybridSigningKey {

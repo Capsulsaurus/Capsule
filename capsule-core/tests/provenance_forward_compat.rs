@@ -12,6 +12,7 @@ use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, AssetManifest, KeyMode, ManifestCore,
     PROVENANCE_RECORD_VERSION, ProvenanceRecord,
 };
+use capsule_core::crypto::signed_kind::SignedKind;
 use ciborium::value::Value;
 use proptest::prelude::*;
 use uuid::Uuid;
@@ -58,10 +59,12 @@ fn verifies(manifest: &AssetManifest) -> bool {
     let bytes = manifest.signing_bytes();
     device()
         .verifying_key()
-        .verify(&bytes, &manifest.device_sig)
-        && write_tier()
-            .verifying_key()
-            .verify(&bytes, &manifest.write_sig)
+        .verify(SignedKind::AssetManifest, &bytes, &manifest.device_sig)
+        && write_tier().verifying_key().verify(
+            SignedKind::AssetManifest,
+            &bytes,
+            &manifest.write_sig,
+        )
 }
 
 fn to_value<T: serde::Serialize>(v: &T) -> Value {
@@ -166,8 +169,8 @@ fn a_record_from_a_future_writer_verifies_and_round_trips_byte_identically() {
     core_entries.push((Value::Text("z".into()), Value::Bytes(vec![0xFF; 4])));
     let core_value = Value::Map(core_entries);
     let signed_bytes = cbor::value_to_canonical_vec(&core_value);
-    let device_sig = device().sign(&signed_bytes);
-    let write_sig = write_tier().sign(&signed_bytes);
+    let device_sig = device().sign(SignedKind::AssetManifest, &signed_bytes);
+    let write_sig = write_tier().sign(SignedKind::AssetManifest, &signed_bytes);
     let manifest_value = Value::Map(vec![
         (Value::Text("core".into()), core_value),
         (Value::Text("device_sig".into()), to_value(&device_sig)),

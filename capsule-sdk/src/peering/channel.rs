@@ -76,6 +76,8 @@ use bytes::Bytes;
 use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, HybridSignature, HybridVerifyingKey, Signer,
 };
+use capsule_core::crypto::label::Label;
+use capsule_core::crypto::signed_kind::SignedKind;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
@@ -101,6 +103,9 @@ use crate::net::negotiation::is_protocol_date;
 /// [`VersionWindow`]. Date-based (`YYYY-MM-DD`), it shares the date grammar with the
 /// client-server protocol but is its **own version space**: peering values compare only against
 /// peering values, and the transport revs independently of the server protocol.
+///
+/// Any change to the bytes a build sends moves it, and the fixtures in `channel/golden` hold the
+/// bytes of each version in the window.
 pub const PEERING_PROTOCOL: &str = OFFER_EXCHANGE_PROTOCOL;
 
 /// The oldest peering transport protocol version this build still speaks — the bottom of its
@@ -167,11 +172,11 @@ const EXPORTER_LEN: usize = 32;
 
 /// The RFC 5705 exporter label. Distinct from any other exporter use so the derived material is
 /// domain-separated to peering's hybrid check.
-const EXPORTER_LABEL: &[u8] = b"EXPORTER-capsule-peering-hybrid-v1";
+const EXPORTER_LABEL: Label = Label::PeeringBinding;
 
 /// The RFC 5705 exporter label the [`ArtifactSecret`] is derived under — distinct from
 /// [`EXPORTER_LABEL`], so the value that seals an artifact is never the value either side signed.
-const ARTIFACT_EXPORTER_LABEL: &[u8] = b"EXPORTER-capsule-peering-artifact-v1";
+const ARTIFACT_EXPORTER_LABEL: Label = Label::PeeringArtifact;
 
 /// The DNS name the client presents. The server verifier accepts any name — trust is the
 /// app-layer hybrid check — so this is only a syntactically-valid placeholder.
@@ -420,20 +425,11 @@ impl HandshakeRole {
     }
 }
 
-/// The domain prefix of the message a hello's proof signs.
-const HELLO_PROOF_CONTEXT: &[u8] = b"capsule-peering-hello-v1/";
-
-/// The exact bytes a hello sent by `role` signs: a domain prefix, the sender's role, a
-/// separator, and the channel-binding `exporter`. Binding the role means the two hellos of one
-/// session sign different messages even though both ends derive the same exporter.
+/// The exact bytes a hello sent by `role` signs, under [`SignedKind::PeeringHello`]: the sender's
+/// role, a separator, and the channel-binding `exporter`. Binding the role means the two hellos of
+/// one session sign different messages even though both ends derive the same exporter.
 pub(crate) fn hello_proof_message(role: HandshakeRole, exporter: &[u8; EXPORTER_LEN]) -> Vec<u8> {
-    let tag = role.tag();
-    let mut message = Vec::with_capacity(HELLO_PROOF_CONTEXT.len() + tag.len() + 1 + EXPORTER_LEN);
-    message.extend_from_slice(HELLO_PROOF_CONTEXT);
-    message.extend_from_slice(tag);
-    message.push(0);
-    message.extend_from_slice(exporter);
-    message
+    [role.tag(), &[0], exporter.as_slice()].concat()
 }
 
 /// Build this device's hello as `role`: sign the role-bound channel-binding `exporter` with the
@@ -443,7 +439,10 @@ fn build_hello(
     role: HandshakeRole,
     exporter: &[u8; EXPORTER_LEN],
 ) -> Result<PeerHello, PeeringError> {
-    let proof = local.signer.sign(&hello_proof_message(role, exporter))?;
+    let proof = local.signer.sign(
+        SignedKind::PeeringHello,
+        &hello_proof_message(role, exporter),
+    )?;
     Ok(PeerHello {
         device_id: local.device_id,
         peering_protocol: PEERING_PROTOCOL.to_string(),
@@ -502,10 +501,11 @@ pub fn verify_hello(
         return Err(PeeringError::SelfPeer(local_device));
     }
     let entry = admit_device(trust, hello.device_id)?;
-    if !entry
-        .dsk_public
-        .verify(&hello_proof_message(from, exporter), &hello.proof)
-    {
+    if !entry.dsk_public.verify(
+        SignedKind::PeeringHello,
+        &hello_proof_message(from, exporter),
+        &hello.proof,
+    ) {
         return Err(PeeringError::HybridCheckFailed);
     }
     tracing::debug!(
@@ -713,6 +713,42 @@ where
     Ok(buf)
 }
 
+/// Write one frame of the exchange after the hello: the tag, the length, the payload.
+async fn write_tagged_frame<W>(w: &mut W, tag: u8, payload: &[u8]) -> Result<(), PeeringError>
+where
+    W: AsyncWriteExt + Unpin,
+{
+    let len = u32::try_from(payload.len())
+        .map_err(|_| PeeringError::Codec("frame exceeds u32".into()))?;
+    w.write_u8(tag).await.map_err(io_err)?;
+    w.write_u32(len).await.map_err(io_err)?;
+    w.write_all(payload).await.map_err(io_err)?;
+    w.flush().await.map_err(io_err)
+}
+
+/// Read one frame, which must carry `tag` and at most `max` bytes. The length is checked before
+/// any of the payload is read or allocated.
+async fn read_tagged_frame<R>(r: &mut R, tag: u8, max: usize) -> Result<Vec<u8>, PeeringError>
+where
+    R: AsyncReadExt + Unpin,
+{
+    let found = r.read_u8().await.map_err(io_err)?;
+    if found != tag {
+        return Err(PeeringError::Codec(format!(
+            "expected a frame tagged {tag}, the peer sent {found}"
+        )));
+    }
+    let len = r.read_u32().await.map_err(io_err)? as usize;
+    if len > max {
+        return Err(PeeringError::Codec(format!(
+            "a {len}-byte frame exceeds the {max}-byte ceiling"
+        )));
+    }
+    let mut payload = vec![0u8; len];
+    r.read_exact(&mut payload).await.map_err(io_err)?;
+    Ok(payload)
+}
+
 fn encode(hello: &PeerHello) -> Result<Vec<u8>, PeeringError> {
     serde_json::to_vec(hello).map_err(|e| PeeringError::Codec(e.to_string()))
 }
@@ -724,7 +760,7 @@ fn decode(bytes: &[u8]) -> Result<PeerHello, PeeringError> {
 /// Derive both exporter values from an established TLS session: the channel-binding material the
 /// hybrid proof signs, and the [`ArtifactSecret`] under its own label.
 fn derive_exporters(
-    export: impl Fn(&[u8]) -> Result<[u8; EXPORTER_LEN], rustls::Error>,
+    export: impl Fn(Label) -> Result<[u8; EXPORTER_LEN], rustls::Error>,
 ) -> Result<([u8; EXPORTER_LEN], ArtifactSecret), PeeringError> {
     let tls = |e: rustls::Error| PeeringError::Tls(e.to_string());
     let binding = export(EXPORTER_LABEL).map_err(tls)?;
@@ -793,7 +829,9 @@ pub async fn accept(
 
         let (exporter, secret) = {
             let (_io, conn) = tls.get_ref();
-            derive_exporters(|label| conn.export_keying_material([0u8; EXPORTER_LEN], label, None))?
+            derive_exporters(|label| {
+                conn.export_keying_material([0u8; EXPORTER_LEN], label.as_bytes(), None)
+            })?
         };
 
         let peer_bytes = read_frame(&mut tls).await?;
@@ -828,7 +866,9 @@ pub async fn connect(tcp: TcpStream, local: LocalPeer<'_>) -> Result<PeerChannel
 
         let (exporter, secret) = {
             let (_io, conn) = tls.get_ref();
-            derive_exporters(|label| conn.export_keying_material([0u8; EXPORTER_LEN], label, None))?
+            derive_exporters(|label| {
+                conn.export_keying_material([0u8; EXPORTER_LEN], label.as_bytes(), None)
+            })?
         };
 
         let our_hello = build_hello(&local, HandshakeRole::Dialer, &exporter)?;
@@ -1003,8 +1043,7 @@ impl PeerChannel {
 
     /// Send one control message.
     pub(crate) async fn send(&mut self, message: &Message) -> Result<(), PeeringError> {
-        let payload =
-            serde_json::to_vec(message).map_err(|e| PeeringError::Codec(e.to_string()))?;
+        let payload = message.encode()?;
         if payload.len() > MAX_FRAME {
             return Err(PeeringError::Codec(
                 "control frame exceeds its ceiling".into(),
@@ -1023,8 +1062,7 @@ impl PeerChannel {
     /// channel's I/O timeout.
     pub(crate) async fn recv_within(&mut self, limit: Duration) -> Result<Message, PeeringError> {
         let payload = self.read_tagged(TAG_CONTROL, MAX_FRAME, limit).await?;
-        let message: Message =
-            serde_json::from_slice(&payload).map_err(|e| PeeringError::Codec(e.to_string()))?;
+        let message = Message::decode(&payload)?;
         tracing::trace!(peer = %self.peer.device_id, kind = message.name(), "peering: received");
         Ok(message)
     }
@@ -1051,45 +1089,19 @@ impl PeerChannel {
     }
 
     async fn write_tagged(&mut self, tag: u8, payload: &[u8]) -> Result<(), PeeringError> {
-        let len = u32::try_from(payload.len())
-            .map_err(|_| PeeringError::Codec("frame exceeds u32".into()))?;
-        let stream = &mut self.stream;
-        within(self.io_timeout, "writing a frame", async {
-            stream.write_u8(tag).await.map_err(io_err)?;
-            stream.write_u32(len).await.map_err(io_err)?;
-            stream.write_all(payload).await.map_err(io_err)?;
-            stream.flush().await.map_err(io_err)
-        })
-        .await
+        let write = write_tagged_frame(&mut self.stream, tag, payload);
+        within(self.io_timeout, "writing a frame", write).await
     }
 
-    /// Read one frame within `limit`, which must carry `tag` and at most `max` bytes. The length
-    /// is checked before any of the payload is read or allocated.
+    /// Read one frame within `limit`, as [`read_tagged_frame`].
     async fn read_tagged(
         &mut self,
         tag: u8,
         max: usize,
         limit: Duration,
     ) -> Result<Vec<u8>, PeeringError> {
-        let stream = &mut self.stream;
-        within(limit, "reading a frame", async {
-            let found = stream.read_u8().await.map_err(io_err)?;
-            if found != tag {
-                return Err(PeeringError::Codec(format!(
-                    "expected a frame tagged {tag}, the peer sent {found}"
-                )));
-            }
-            let len = stream.read_u32().await.map_err(io_err)? as usize;
-            if len > max {
-                return Err(PeeringError::Codec(format!(
-                    "a {len}-byte frame exceeds the {max}-byte ceiling"
-                )));
-            }
-            let mut payload = vec![0u8; len];
-            stream.read_exact(&mut payload).await.map_err(io_err)?;
-            Ok(payload)
-        })
-        .await
+        let read = read_tagged_frame(&mut self.stream, tag, max);
+        within(limit, "reading a frame", read).await
     }
 }
 
@@ -1156,6 +1168,15 @@ pub enum Message {
 }
 
 impl Message {
+    /// The payload of the control frame that carries this message.
+    fn encode(&self) -> Result<Vec<u8>, PeeringError> {
+        serde_json::to_vec(self).map_err(|e| PeeringError::Codec(e.to_string()))
+    }
+
+    fn decode(payload: &[u8]) -> Result<Self, PeeringError> {
+        serde_json::from_slice(payload).map_err(|e| PeeringError::Codec(e.to_string()))
+    }
+
     /// The message's type, for logs.
     fn name(&self) -> &'static str {
         match self {
@@ -1735,3 +1756,6 @@ impl PeerClient {
         self.settle(sent)
     }
 }
+
+#[cfg(test)]
+mod tests;

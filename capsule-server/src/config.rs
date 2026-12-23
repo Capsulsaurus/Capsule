@@ -21,10 +21,11 @@
 //!
 //! `gc`, `purge` and `scrub` need a blob root and **no key material** — demanding a signing key
 //! to sweep a directory would be a reason to keep a production key on a maintenance host. So
-//! the requirement set is a parameter ([`Demands`]) rather than a property of the type. The one
-//! exception is enforced where the key is used rather than here: `purge --apply` signs each
-//! purge into the owner ledger, so it uses `ATTESTATION_KEY_SEED` when set and refuses to apply
-//! without it, while its dry run, like `gc` and `scrub`, needs nothing.
+//! the requirement set is a parameter ([`Demands`]) rather than a property of the type. The two
+//! exceptions are enforced where the key is used rather than here, because both use
+//! `ATTESTATION_KEY_SEED` only when it is set. `purge --apply` signs each purge into the owner
+//! ledger and refuses to apply without it. `gc` verifies the owner ledgers with it, and collects
+//! no blob while it cannot. A dry-run purge and `scrub` need nothing.
 //!
 //! # Secrets
 //!
@@ -40,6 +41,7 @@ use std::path::PathBuf;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, STANDARD_NO_PAD as BASE64_NO_PAD};
+use capsule_core::crypto::label::Label;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::auth::account_key::ACCOUNT_KEY_LEN;
@@ -81,13 +83,13 @@ const DEFAULT_HEADER_READ_TIMEOUT: u64 = 30;
 const ATTESTATION_SEED_LEN: usize = 64;
 
 /// HKDF `info` for the sync-cursor MAC key derived from the token-signing key.
-const CURSOR_KEY_INFO: &[u8] = b"capsule/sync-cursor-mac/v1";
+const CURSOR_KEY_INFO: Label = Label::ServerSyncCursorMac;
 
 /// HKDF `info` for the attestation seed derived from the token-signing key.
-const ATTESTATION_SEED_INFO: &[u8] = b"capsule/attestation-seed/v1";
+const ATTESTATION_SEED_INFO: Label = Label::ServerAttestationSeed;
 
 /// HKDF `info` for the account secret key derived from the token-signing key.
-const ACCOUNT_KEY_INFO: &[u8] = b"capsule/account-secret-key/v1";
+const ACCOUNT_KEY_INFO: Label = Label::ServerAccountKey;
 
 /// Where a setting is read from.
 ///
@@ -1607,7 +1609,7 @@ fn decode_seed(
 ///
 /// `ring` rather than a second HKDF implementation: it is already this crate's HMAC for the sync
 /// cursor, so the derived key and the key it authenticates come from one primitive.
-fn derive<const N: usize>(secret: &[u8], info: &[u8]) -> Option<[u8; N]> {
+fn derive<const N: usize>(secret: &[u8], info: Label) -> Option<[u8; N]> {
     /// The output length, as `ring`'s key-type trait wants it.
     #[derive(Debug, Clone, Copy)]
     struct Len(usize);
@@ -1623,7 +1625,10 @@ fn derive<const N: usize>(secret: &[u8], info: &[u8]) -> Option<[u8; N]> {
     // operator can get wrong for no gain, because the input is already a private key.
     let prk = ring::hkdf::Salt::new(ring::hkdf::HKDF_SHA256, &[]).extract(secret);
     let mut out = [0u8; N];
-    prk.expand(&[info], Len(N)).ok()?.fill(&mut out).ok()?;
+    prk.expand(&[info.as_bytes()], Len(N))
+        .ok()?
+        .fill(&mut out)
+        .ok()?;
     Some(out)
 }
 

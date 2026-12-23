@@ -4,8 +4,8 @@
 //!
 //! **Both halves must verify** for a signature to be accepted. Neither algorithm being
 //! broken alone compromises authentication, and because both halves cover the same bytes
-//! (including `crypto_suite_id`), the construction is downgrade-resistant even if one
-//! algorithm is later broken.
+//! (the [kind](SignedKind) of object and `crypto_suite_id` included), the construction is
+//! downgrade-resistant even if one algorithm is later broken.
 //!
 //! The classical half is **algorithm-tagged** over [`ClassicalAlgorithm`]: software keys use
 //! **Ed25519** (the end-to-end default), while the hardware-backed device key pairs the
@@ -32,6 +32,7 @@ use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use serde::{Deserialize, Serialize};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use crate::crypto::signed_kind::SignedKind;
 use crate::crypto::{CryptoError, rng};
 
 /// Ed25519 secret/seed length and ML-DSA `ξ` seed length (both 32 bytes).
@@ -184,10 +185,12 @@ impl HybridSigningKey {
         }
     }
 
-    /// Sign `msg`, producing both halves. ML-DSA uses the deterministic variant.
-    pub fn sign(&self, msg: &[u8]) -> HybridSignature {
-        let ed = self.ed.sign(msg).to_bytes();
-        let ml = self.ml.sign(msg).encode().to_vec();
+    /// Sign `signed` as an object of `kind`: both halves cover [`SignedKind::message`]. ML-DSA uses
+    /// the deterministic variant.
+    pub fn sign(&self, kind: SignedKind, signed: &[u8]) -> HybridSignature {
+        let msg = kind.message(signed);
+        let ed = self.ed.sign(&msg).to_bytes();
+        let ml = self.ml.sign(&msg).encode().to_vec();
         HybridSignature {
             classical: ClassicalSignature::Ed25519(ed),
             ml,
@@ -214,17 +217,19 @@ impl HybridVerifyingKey {
         }
     }
 
-    /// Verify `sig` over `msg`. Returns `true` only if **both** halves verify. The classical
+    /// Verify `sig` as one over `signed`, an object of `kind`. Returns `true` only if **both**
+    /// halves verify, and never for a signature made for another kind. The classical
     /// half dispatches on this key's declared algorithm: a signature whose classical half is a
     /// *different* algorithm than the key (an Ed25519 sig against a P-256 key, or vice versa)
     /// never verifies.
-    pub fn verify(&self, msg: &[u8], sig: &HybridSignature) -> bool {
+    pub fn verify(&self, kind: SignedKind, signed: &[u8], sig: &HybridSignature) -> bool {
+        let msg = kind.message(signed);
         let classical_ok = match (&self.classical, &sig.classical) {
             (ClassicalVerifyingKey::Ed25519(vk), ClassicalSignature::Ed25519(s)) => {
-                vk.verify(msg, &EdSignature::from_bytes(s)).is_ok()
+                vk.verify(&msg, &EdSignature::from_bytes(s)).is_ok()
             }
             (ClassicalVerifyingKey::EcdsaP256(vk), ClassicalSignature::EcdsaP256(der)) => {
-                p256_verify(vk, msg, der)
+                p256_verify(vk, &msg, der)
             }
             // Algorithm mismatch between key and signature — never accept.
             _ => false,
@@ -232,7 +237,7 @@ impl HybridVerifyingKey {
         // Short-circuit only matters for cost; correctness requires both.
         let ml_ok = match EncodedSignature::<MlDsa65>::try_from(sig.ml.as_slice()) {
             Ok(enc) => match MlSignature::<MlDsa65>::decode(&enc) {
-                Some(s) => self.ml.verify(msg, &s).is_ok(),
+                Some(s) => self.ml.verify(&msg, &s).is_ok(),
                 None => false,
             },
             Err(_) => false,
@@ -319,7 +324,8 @@ impl std::fmt::Debug for HybridVerifyingKey {
 
 // ── serde: signatures and verifying keys serialize as CBOR byte strings ─────────
 
-/// A hybrid signature over the canonical map without its `signature` key.
+/// A hybrid signature over the canonical map without its `signature` key, under the context of the
+/// kind of record.
 #[derive(Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "HybridSignature"))]

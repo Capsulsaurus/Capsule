@@ -17,6 +17,7 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use capsule_core::crypto::label::Label;
 use jiff::{SignedDuration, Timestamp};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -31,15 +32,6 @@ pub const ACCOUNT_KEY_LEN: usize = 32;
 /// A colon is in neither base32 nor base64url, so an unsealed secret written before sealing
 /// existed can never be mistaken for a sealed one.
 const SEAL_V1: &str = "v1:";
-
-/// HKDF `info` for the key TOTP secrets are sealed under.
-const TOTP_SEAL_INFO: &[u8] = b"capsule/account/totp-seal/v1";
-
-/// HKDF `info` for the key presented sign-in addresses are hashed under.
-const ADDRESS_HASH_INFO: &[u8] = b"capsule/account/address-hash/v1";
-
-/// HKDF `info` for the key sign-in device tokens are authenticated under.
-const DEVICE_TOKEN_INFO: &[u8] = b"capsule/account/device-token/v1";
 
 /// How long a sign-in device token is honoured.
 pub const DEVICE_TOKEN_TTL: SignedDuration = SignedDuration::from_hours(365 * 24);
@@ -98,20 +90,20 @@ impl AccountKey {
         let master = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(master);
         let totp = UnboundKey::from(
             master
-                .expand(&[TOTP_SEAL_INFO], &AES_256_GCM)
+                .expand(&[Label::ServerTotpSeal.as_bytes()], &AES_256_GCM)
                 .expect("HKDF-SHA256 yields an AES-256 key"),
         );
-        let authenticator = |info: &[u8]| {
+        let authenticator = |label: Label| {
             hmac::Key::from(
                 master
-                    .expand(&[info], hmac::HMAC_SHA256)
+                    .expand(&[label.as_bytes()], hmac::HMAC_SHA256)
                     .expect("HKDF-SHA256 yields an HMAC-SHA256 key"),
             )
         };
         Self {
             totp: LessSafeKey::new(totp),
-            addresses: authenticator(ADDRESS_HASH_INFO),
-            device_tokens: authenticator(DEVICE_TOKEN_INFO),
+            addresses: authenticator(Label::ServerAddressHash),
+            device_tokens: authenticator(Label::ServerDeviceToken),
             random: SystemRandom::new(),
         }
     }

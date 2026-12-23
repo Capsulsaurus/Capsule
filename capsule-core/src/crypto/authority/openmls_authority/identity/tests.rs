@@ -20,7 +20,7 @@ proptest! {
         let signed_bytes = from_newer_writer(&core, &unknown, &[]);
         let mut binding = LeafBinding {
             core: crate::cbor::from_slice(&signed_bytes).unwrap(),
-            identity_sig: device.dsk.sign(&signed_bytes),
+            identity_sig: device.dsk.sign(SignedKind::LeafBinding, &signed_bytes),
         };
         let verify = |binding: &LeafBinding| {
             let credential = BasicCredential::new(binding.to_credential_bytes().unwrap());

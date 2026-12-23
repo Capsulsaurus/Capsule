@@ -23,7 +23,7 @@
 //! - **shared secret** `SHA3-256(ss_M ‖ ss_P ‖ ct_P ‖ pk_P ‖ label)`, where `ss_M` is the ML-KEM
 //!   shared secret and `ss_P` is the raw 32-byte P-256 ECDH secret (the point's x-coordinate).
 //!
-//! A distinct domain-separation `label` ([`P256_HYBRID_LABEL`]) is bound in place of X-Wing's, so
+//! A distinct domain-separation `label` ([`Label::P256HybridKem`]) is bound in place of X-Wing's, so
 //! a P-256-variant ciphertext and an X-Wing ciphertext can never derive the same secret. The
 //! algorithm is **tagged by length**: the P-256 public/ciphertext are 65-byte-classical-half
 //! longer than X-Wing's 32-byte-classical-half forms, so the two never alias and the existing
@@ -45,6 +45,7 @@ use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::hardware::{HardwareKeyAgreement, HardwareSignerError};
+use crate::crypto::label::Label;
 use crate::crypto::{CryptoError, rng};
 
 /// ML-KEM-768 encapsulation-key length (the `ek_M` prefix).
@@ -60,10 +61,6 @@ const P256_SS_LEN: usize = 32;
 pub const DEK_P256_PUBLIC_LEN: usize = MLKEM_PK_LEN + P256_POINT_LEN;
 /// P-256-hybrid DEK ciphertext length: `ct_M (1088) ‖ ct_P (65)`.
 pub const DEK_P256_CIPHERTEXT_LEN: usize = MLKEM_CT_LEN + P256_POINT_LEN;
-
-/// Domain-separation label for the P-256 hybrid KEM combiner. Distinct from X-Wing's 6-byte label
-/// so a P-256-variant ciphertext and an X-Wing ciphertext can never combine to the same secret.
-const P256_HYBRID_LABEL: &[u8] = b"Capsule-P256-hybrid-KEM-v1";
 
 fn to_32(bytes: &[u8]) -> [u8; 32] {
     let mut out = [0u8; 32];
@@ -91,7 +88,7 @@ fn combiner(ss_m: &[u8], ss_p: &[u8; P256_SS_LEN], ct_p: &[u8], pk_p: &[u8]) -> 
     Digest::update(&mut h, ss_p);
     Digest::update(&mut h, ct_p);
     Digest::update(&mut h, pk_p);
-    Digest::update(&mut h, P256_HYBRID_LABEL);
+    Digest::update(&mut h, Label::P256HybridKem.as_bytes());
     to_32(&h.finalize())
 }
 

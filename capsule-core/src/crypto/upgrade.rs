@@ -43,6 +43,7 @@ use uuid::Uuid;
 use crate::cbor::OpenMap;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{DeviceDirectory, HybridSignature};
+use crate::crypto::signed_kind::SignedKind;
 
 /// What went wrong reading or verifying an upgrade intent.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -195,10 +196,11 @@ impl SignedUpgradeIntent {
         if entry.revoked_at.is_some() {
             return Err(UpgradeError::Proposer("the proposing device is revoked"));
         }
-        if !entry
-            .dsk_public
-            .verify(&self.intent.signing_bytes()?, &self.proposer_sig)
-        {
+        if !entry.dsk_public.verify(
+            SignedKind::UpgradeIntent,
+            &self.intent.signing_bytes()?,
+            &self.proposer_sig,
+        ) {
             return Err(UpgradeError::Proposer(
                 "the proposer's DSK signature does not verify",
             ));

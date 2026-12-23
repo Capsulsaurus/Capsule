@@ -25,6 +25,7 @@ use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use x25519_dalek::{X25519_BASEPOINT_BYTES, x25519};
 use zeroize::{ZeroizeOnDrop, Zeroizing};
 
+use crate::crypto::label::Label;
 use crate::crypto::{CryptoError, rng};
 
 /// Length of the X-Wing secret-key seed. SHAKE256-expanded to 96 bytes: the ML-KEM-768 seed
@@ -40,9 +41,6 @@ pub const ESEED_LEN: usize = 64;
 const MLKEM_CT_LEN: usize = 1088;
 /// ML-KEM-768 encapsulation-key length (the `pk_M` prefix of an X-Wing public key).
 const MLKEM_PK_LEN: usize = 1184;
-
-/// The X-Wing combiner label: the 6-byte ASCII art `\.//^\` (`5c2e2f2f5e5c`).
-const XWING_LABEL: [u8; 6] = [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
 
 /// A device encryption keypair (X-Wing = X25519 + ML-KEM-768). Holds both private halves; the
 /// public encapsulation key is derived on demand.
@@ -71,7 +69,7 @@ fn combiner(ss_m: &[u8], ss_x: &[u8; 32], ct_x: &[u8; 32], pk_x: &[u8; 32]) -> [
     Digest::update(&mut h, ss_x);
     Digest::update(&mut h, ct_x);
     Digest::update(&mut h, pk_x);
-    Digest::update(&mut h, XWING_LABEL);
+    Digest::update(&mut h, Label::XWing.as_bytes());
     shared_to_32(&h.finalize())
 }
 

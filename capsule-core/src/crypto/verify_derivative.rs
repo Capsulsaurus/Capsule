@@ -28,6 +28,7 @@ use crate::crypto::hash::Hash32;
 use crate::crypto::keys::DeviceDirectory;
 use crate::crypto::primitives::SuiteId;
 use crate::crypto::provenance::{DERIVATIVE_MANIFEST_VERSION, DerivativeManifest};
+use crate::crypto::signed_kind::SignedKind;
 use crate::crypto::verify_asset::{
     PendingReason, RejectReason, VerifyOutcome, authorize_write, rfc3339_le,
 };
@@ -133,16 +134,22 @@ fn verify_steps(
     // 6. Provenance: the device signature, under the entry's declared classical algorithm.
     let signing_bytes = manifest.signing_bytes();
     if manifest.device_sig.classical_algorithm() != entry.dsk_public.classical_algorithm()
-        || !entry
-            .dsk_public
-            .verify(&signing_bytes, &manifest.device_sig)
+        || !entry.dsk_public.verify(
+            SignedKind::DerivativeManifest,
+            &signing_bytes,
+            &manifest.device_sig,
+        )
     {
         return Reject(BadDeviceSig);
     }
     // 7. Authorization: the epoch write-tier signature, by the rule assets are held to.
-    if let Some(reason) =
-        authorize_write(amk_version, &signing_bytes, &manifest.write_sig, authority)
-    {
+    if let Some(reason) = authorize_write(
+        SignedKind::DerivativeManifest,
+        amk_version,
+        &signing_bytes,
+        &manifest.write_sig,
+        authority,
+    ) {
         return Reject(reason);
     }
     // 8. Chain placement per (asset, role): the derivative-poisoning defense.

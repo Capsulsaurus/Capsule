@@ -22,6 +22,7 @@ use super::AlbumAuthority;
 use crate::cbor;
 use crate::cbor::OpenMap;
 use crate::crypto::keys::{AmkVersion, HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::signed_kind::SignedKind;
 
 /// The canonical bytes an admin signs to attest one epoch.
 #[derive(Serialize)]
@@ -139,12 +140,10 @@ impl ReferenceAuthority {
             "attesting admin key must match the authority's admin public key"
         );
         let unknown = BTreeMap::new();
-        let admin_sig = admin.sign(&attestation_bytes(
-            self.album_id,
-            epoch,
-            write_tier_pub,
-            &unknown,
-        ));
+        let admin_sig = admin.sign(
+            SignedKind::EpochAttestation,
+            &attestation_bytes(self.album_id, epoch, write_tier_pub, &unknown),
+        );
         self.entries.insert(
             epoch.0,
             Entry {
@@ -260,7 +259,8 @@ impl AlbumAuthority for ReferenceAuthority {
                 &e.write_tier_pub,
                 &e.unknown,
             );
-            self.admin_pub.verify(&bytes, &e.admin_sig)
+            self.admin_pub
+                .verify(SignedKind::EpochAttestation, &bytes, &e.admin_sig)
         })
     }
 }

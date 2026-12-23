@@ -1,4 +1,5 @@
 use capsule_core::cbor;
+use capsule_core::crypto::signed_kind::SignedKind;
 use tempfile::TempDir;
 
 use super::*;
@@ -377,7 +378,7 @@ fn a_legacy_inherited_device_chain_stalls_with_a_distinct_signal() {
     let mut forged = legacy.clone();
     forged.manifest.device_sig =
         capsule_core::crypto::keys::HybridSigningKey::from_seed_bytes(&[66; 32], &[67; 32])
-            .sign(&forged.manifest.signing_bytes());
+            .sign(SignedKind::AssetManifest, &forged.manifest.signing_bytes());
     let forged_wire = Wire {
         manifest_cbor: cbor::to_canonical_vec(&forged).unwrap(),
         metadata_blob: Vec::new(),

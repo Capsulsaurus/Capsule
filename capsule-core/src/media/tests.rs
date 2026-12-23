@@ -57,6 +57,7 @@ use crate::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::{
     DERIVATIVE_MANIFEST_VERSION, DerivativeCore, DerivativeManifest, DerivativeRole,
 };
+use crate::crypto::signed_kind::SignedKind;
 use crate::derivative_format::{DerivativeFormat, verify_still_format};
 use crate::lqip::{Gamut, Lqip, RgbaImage};
 
@@ -3545,16 +3546,16 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
     // Both signatures verify over the canonical core.
     let (device, write_tier) = signers();
     let bytes = thumb.manifest.core.signing_bytes();
-    assert!(
-        device
-            .verifying_key()
-            .verify(&bytes, &thumb.manifest.device_sig)
-    );
-    assert!(
-        write_tier
-            .verifying_key()
-            .verify(&bytes, &thumb.manifest.write_sig)
-    );
+    assert!(device.verifying_key().verify(
+        SignedKind::DerivativeManifest,
+        &bytes,
+        &thumb.manifest.device_sig
+    ));
+    assert!(write_tier.verifying_key().verify(
+        SignedKind::DerivativeManifest,
+        &bytes,
+        &thumb.manifest.write_sig
+    ));
 }
 
 /// The tier's `q=50` reaches the pure-Rust AVIF encoder in every build: the AVIF thumbnail is

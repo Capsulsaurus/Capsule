@@ -8,12 +8,18 @@ fn hardware_backed_signer_round_trips_and_asserts_non_exportable() {
     let signer = HardwareBackedSigner::enroll(hw.clone(), "device-dsk".into(), &[3; 32]).unwrap();
 
     let msg = b"asset manifest bytes";
-    let sig = signer.sign(msg).unwrap();
+    let sig = signer.sign(SignedKind::AssetManifest, msg).unwrap();
     assert!(
-        signer.verifying_key().verify(msg, &sig),
+        signer
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, msg, &sig),
         "the hardware-composed hybrid signature must verify against the published key"
     );
-    assert!(!signer.verifying_key().verify(b"tampered", &sig));
+    assert!(
+        !signer
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, b"tampered", &sig)
+    );
     assert!(hw.assert_non_exportable("device-dsk".into()).is_ok());
 
     // A non-conforming (exportable) element is detected.
@@ -38,7 +44,13 @@ fn the_hardware_ed25519_half_is_load_bearing() {
         &[9; 32],
     )
     .unwrap();
-    let sig = a.sign(b"m").unwrap();
-    assert!(a.verifying_key().verify(b"m", &sig));
-    assert!(!b.verifying_key().verify(b"m", &sig));
+    let sig = a.sign(SignedKind::AssetManifest, b"m").unwrap();
+    assert!(
+        a.verifying_key()
+            .verify(SignedKind::AssetManifest, b"m", &sig)
+    );
+    assert!(
+        !b.verifying_key()
+            .verify(SignedKind::AssetManifest, b"m", &sig)
+    );
 }

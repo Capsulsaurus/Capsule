@@ -53,6 +53,11 @@ spec:
                     secretKeyRef:
                       name: capsule-server
                       key: DATABASE_URL
+                - name: ATTESTATION_KEY_SEED
+                  valueFrom:
+                    secretKeyRef:
+                      name: capsule-server
+                      key: ATTESTATION_KEY_SEED
               volumeMounts:
                 - name: blobs
                   mountPath: /var/lib/capsule/blobs

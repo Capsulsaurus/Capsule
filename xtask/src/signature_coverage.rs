@@ -1,0 +1,525 @@
+//! The registry of signed objects: who signs each, what is signed, who checks it.
+//!
+//! [Signature coverage] is the page. Its tables are written from [`CLIENT`] and [`SERVER`]
+//! through [`doc_tables`](crate::doc_tables). An object under a hybrid key names its
+//! [`SignedKind`], and the page shows the context that kind has in the code.
+//!
+//! The kinds come from the code twice. Every kind of the closed enum has one row, and every kind
+//! that production code signs is one of them: a kind nothing signs is a fault, because its row
+//! would describe a signature that does not exist.
+//!
+//! What this cannot see is an object with no kind: the Ed25519 signatures of servers, MLS and
+//! what is planned. Those rows are kept by hand, and so are the words in every row.
+//!
+//! [Signature coverage]: https://docs/design/core/crypto/signature-coverage/
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use capsule_core::crypto::signed_kind::SignedKind;
+use eyre::{Context, Result, bail};
+use regex::Regex;
+use tracing::debug;
+
+use crate::doc_tables::{Table, markdown};
+use crate::rust_sources::production_sources;
+
+/// Repo-relative path of the page.
+pub(crate) const PAGE: &str =
+    "capsule-docs/src/content/docs/design/core/crypto/signature-coverage.md";
+
+/// One signed object, whose table has `N` columns after the object and its context.
+struct Row<const N: usize> {
+    object: &'static str,
+    /// The kinds it is signed as. Empty for one that no hybrid key signs yet.
+    kinds: &'static [SignedKind],
+    cells: &'static [&'static str; N],
+}
+
+const CLIENT_COLUMNS: [&str; 5] = [
+    "Signer",
+    "Signed bytes",
+    "Client checks",
+    "Server checks",
+    "Status",
+];
+
+/// `Client-Signed Objects` on the page.
+const CLIENT: &[Row<5>] = &[
+    Row {
+        object: "Asset manifest",
+        kinds: &[SignedKind::AssetManifest],
+        cells: &[
+            "Sealing device **and** epoch write key",
+            "Core",
+            "Both",
+            "Device, at finalize, canonical bytes",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Provenance record",
+        kinds: &[],
+        cells: &[
+            "Its manifest",
+            "The link, mirrored in the manifest",
+            "Mirror and chain",
+            "Mirror and advance",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Derivative manifest",
+        kinds: &[SignedKind::DerivativeManifest],
+        cells: &[
+            "Generating device **and** epoch write key",
+            "Core",
+            "Both",
+            "None (:rule[C8])",
+            "Built on clients",
+        ],
+    },
+    Row {
+        object: "Sidecar",
+        kinds: &[SignedKind::Sidecar],
+        cells: &[
+            "User IK, to become the writing device (#1591)",
+            "Map without `signature`",
+            "IK, then the manifest's hash",
+            "Sealed",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Album and stack documents",
+        kinds: &[SignedKind::AlbumDoc, SignedKind::StackDoc],
+        cells: &[
+            "User IK, to become the writing device (#1591)",
+            "Map without `signature`",
+            "Own IK",
+            "Sealed",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Album-group assertion",
+        kinds: &[SignedKind::GroupAssertion],
+        cells: &[
+            "User IK, to become the writing device (#1591)",
+            "Map without `signature`, with the carrying album's id",
+            "IK the caller supplies, at the open and at the merge",
+            "Sealed",
+            "Nothing resolves the author ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516))",
+        ],
+    },
+    Row {
+        object: "Device directory",
+        kinds: &[SignedKind::DeviceDirectory],
+        cells: &[
+            "User IK",
+            "Core",
+            "IK. Version floor in peering only",
+            "IK anchor, version advance",
+            "Built in part",
+        ],
+    },
+    Row {
+        object: "Revoke-all proof",
+        kinds: &[SignedKind::RevokeAll],
+        cells: &["User IK", "The challenge", "", "IK anchor", "Built"],
+    },
+    Row {
+        object: "Album roster",
+        kinds: &[SignedKind::AlbumRoster],
+        cells: &[
+            "An owner's device",
+            "`AlbumRoster`",
+            "None",
+            "Device, unrevoked, version step",
+            "Built on the server",
+        ],
+    },
+    Row {
+        object: "Upgrade intent",
+        kinds: &[SignedKind::UpgradeIntent],
+        cells: &[
+            "Proposing device",
+            "`UpgradeIntent`, `album_id` included",
+            "Device, unrevoked, this album, the proposer's own leaf",
+            "Device, unrevoked, this album",
+            "Built in core",
+        ],
+    },
+    Row {
+        object: "MLS leaf binding",
+        kinds: &[SignedKind::LeafBinding],
+        cells: &[
+            "Device",
+            "User, device and leaf key",
+            "By the adding device only",
+            "",
+            "Missing for others",
+        ],
+    },
+    Row {
+        object: "MLS commits, messages, GroupInfo",
+        kinds: &[],
+        cells: &[
+            "Leaf key, Ed25519",
+            "As MLS defines",
+            "OpenMLS",
+            "",
+            "Built in core",
+        ],
+    },
+    Row {
+        object: "Epoch attestation",
+        kinds: &[SignedKind::EpochAttestation],
+        cells: &[
+            "Album admin key",
+            "Album, epoch and write-tier public key",
+            "Whole ledger, on load and on each verification",
+            "",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Backup manifest",
+        kinds: &[SignedKind::BackupManifest],
+        cells: &[
+            "Exporting device",
+            "Core, also under an HMAC ([](/design/backup-recovery/#container-format))",
+            "On restore, with a key the caller supplies",
+            "",
+            "[#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)",
+        ],
+    },
+    Row {
+        object: "Peering hello",
+        kinds: &[SignedKind::PeeringHello],
+        cells: &["Device", "Role and TLS exporter", "Both peers", "", "Built"],
+    },
+    Row {
+        object: "Delegation hand-off",
+        kinds: &[],
+        cells: &[
+            "None of its own",
+            "The sealed bundle's manifests",
+            "Every member against the signed manifest",
+            "As the manifest",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Registration proof",
+        kinds: &[],
+        cells: &[
+            "User IK",
+            "",
+            "",
+            "Proof of possession",
+            "Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)",
+        ],
+    },
+    Row {
+        object: "Identity rotation, recovery-key change",
+        kinds: &[],
+        cells: &[
+            "Recovery key, or IK with a lock",
+            "[](/design/cryptography/keys/#identity-rotation)",
+            "Pinned recovery key",
+            "Pinned recovery key",
+            "Planned [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)",
+        ],
+    },
+    Row {
+        object: "Account revocation certificate",
+        kinds: &[],
+        cells: &[
+            "User IK",
+            "",
+            "",
+            "",
+            "Planned [#1584](https://github.com/Capsulsaurus/Capsule/issues/1584)",
+        ],
+    },
+    Row {
+        object: "Moderation appeal",
+        kinds: &[],
+        cells: &[
+            "User IK",
+            "",
+            "",
+            "",
+            "Planned [#1612](https://github.com/Capsulsaurus/Capsule/issues/1612)",
+        ],
+    },
+    Row {
+        object: "Sponsorship grant and release",
+        kinds: &[],
+        cells: &[
+            "Sponsor IK",
+            ":rule[design/protocol/identity/sponsored-accounts#I2]",
+            "",
+            "",
+            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
+        ],
+    },
+    Row {
+        object: "Sponsorship record",
+        kinds: &[],
+        cells: &[
+            "Sponsor IK",
+            ":rule[design/protocol/identity/sponsored-accounts#F8]",
+            "",
+            "",
+            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
+        ],
+    },
+    Row {
+        object: "Graduation request",
+        kinds: &[],
+        cells: &[
+            "New IK and device key",
+            ":rule[design/protocol/identity/sponsored-accounts#F4]",
+            "",
+            "",
+            "Planned [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)",
+        ],
+    },
+    Row {
+        object: "Escrow write",
+        kinds: &[],
+        cells: &[
+            "Account",
+            "With a generation",
+            "",
+            "Generation and time lock",
+            "Planned [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)",
+        ],
+    },
+    Row {
+        object: "Admission of a late create",
+        kinds: &[],
+        cells: &[
+            "Current writer",
+            "Asset id and create hash",
+            "Current epoch's write key",
+            "",
+            "Planned [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505)",
+        ],
+    },
+    Row {
+        object: "Share record and scope",
+        kinds: &[],
+        cells: &[
+            "Issuing device",
+            "Inside the sealed record",
+            "Not in the browser's power to resolve yet",
+            "Sealed",
+            "Planned [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)",
+        ],
+    },
+    Row {
+        object: "Album activity",
+        kinds: &[],
+        cells: &[
+            "Leaf key",
+            "The MLS message",
+            "The group",
+            "",
+            "Planned [#1295](https://github.com/Capsulsaurus/Capsule/issues/1295)",
+        ],
+    },
+    Row {
+        object: "Library-settings operation",
+        kinds: &[],
+        cells: &[
+            "Device",
+            "[](/design/metadata/#the-library-settings-document)",
+            "",
+            "Sealed",
+            "Planned [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)",
+        ],
+    },
+];
+
+const SERVER_COLUMNS: [&str; 4] = ["Signer", "Signed bytes", "Verifier", "Status"];
+
+/// `Server-Signed Objects` on the page.
+const SERVER: &[Row<4>] = &[
+    Row {
+        object: "Custody receipt",
+        kinds: &[SignedKind::CustodyReceipt],
+        cells: &[
+            "Attestation key, hybrid",
+            "Core",
+            "Client, pinned key",
+            "Built; `custody-receipt/v2` since version 1's server-wide chain",
+        ],
+    },
+    Row {
+        object: "Storage attestation",
+        kinds: &[SignedKind::StorageAttestation],
+        cells: &[
+            "Attestation key, hybrid",
+            "Core, with the client's nonce",
+            "Client, pinned key",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Owner-ledger entry",
+        kinds: &[SignedKind::LedgerEntry],
+        cells: &[
+            "Attestation key, hybrid",
+            "Core, and through the chain every entry before it",
+            "Server",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Attestation-key succession",
+        kinds: &[],
+        cells: &[
+            "Attestation key",
+            "",
+            "Client",
+            "Planned [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)",
+        ],
+    },
+    Row {
+        object: "Federation requests, hints and reports",
+        kinds: &[],
+        cells: &[
+            "Operational key, Ed25519",
+            "Context and claims",
+            "Peer server",
+            "Built, off by default",
+        ],
+    },
+    Row {
+        object: "Federation capability",
+        kinds: &[],
+        cells: &[
+            "Operational key, Ed25519",
+            "Claims",
+            "Server",
+            "Built, off by default",
+        ],
+    },
+    Row {
+        object: "Access token",
+        kinds: &[],
+        cells: &[
+            "Token key, Ed25519",
+            "Claims. Its `device_id` is advisory",
+            "Server",
+            "Built",
+        ],
+    },
+    Row {
+        object: "Moderation record",
+        kinds: &[],
+        cells: &[
+            "Server",
+            "",
+            "",
+            "Planned [#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)",
+        ],
+    },
+    Row {
+        object: "Relay wake (`capsule/relay-wake/v1`)",
+        kinds: &[],
+        cells: &[
+            "Server",
+            "Relay origin, handle and time",
+            "Push relay",
+            "Planned [#1618](https://github.com/Capsulsaurus/Capsule/issues/1618)",
+        ],
+    },
+];
+
+/// The tables of the page, after proving them complete against the sources under `root`.
+pub(crate) fn tables(root: &Path) -> Result<Vec<Table>> {
+    let rows: Vec<SignedKind> = CLIENT
+        .iter()
+        .flat_map(|row| row.kinds)
+        .chain(SERVER.iter().flat_map(|row| row.kinds))
+        .copied()
+        .collect();
+    let mut signed = BTreeSet::new();
+    for (file, source) in production_sources(root)? {
+        for kind in kinds_signed(&source)? {
+            debug!(kind, file, "found a signing call");
+            signed.insert(kind);
+        }
+    }
+    let faults = faults(&rows, &signed);
+    if !faults.is_empty() {
+        bail!(
+            "the registry of signed objects (xtask/src/signature_coverage.rs) does not match the \
+             code:\n  {}",
+            faults.join("\n  ")
+        );
+    }
+    Ok(vec![
+        Table {
+            name: "client-signed",
+            markdown: render(CLIENT_COLUMNS, CLIENT),
+        },
+        Table {
+            name: "server-signed",
+            markdown: render(SERVER_COLUMNS, SERVER),
+        },
+    ])
+}
+
+fn render<const N: usize>(columns: [&str; N], rows: &[Row<N>]) -> String {
+    let header: Vec<&str> = ["Object", "Context"].into_iter().chain(columns).collect();
+    let cells: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| {
+            let contexts: Vec<String> = row
+                .kinds
+                .iter()
+                .map(|kind| format!("`{}`", kind.context()))
+                .collect();
+            [row.object.to_string(), contexts.join("<br/>")]
+                .into_iter()
+                .chain(row.cells.iter().map(ToString::to_string))
+                .collect()
+        })
+        .collect();
+    markdown(&header, &cells)
+}
+
+/// Everything wrong between the kinds that have a row, the closed enum, and the kinds the code
+/// signs.
+fn faults(rows: &[SignedKind], signed: &BTreeSet<String>) -> Vec<String> {
+    let mut faults = Vec::new();
+    for kind in SignedKind::ALL {
+        match rows.iter().filter(|row| *row == kind).count() {
+            0 => faults.push(format!("{kind:?} has no row")),
+            1 => {}
+            _ => faults.push(format!("{kind:?} has more than one row")),
+        }
+        if !signed.contains(&format!("{kind:?}")) {
+            faults.push(format!("no production code signs {kind:?}"));
+        }
+    }
+    faults
+}
+
+/// The names of the kinds `source` passes to a `sign` call.
+fn kinds_signed(source: &str) -> Result<Vec<String>> {
+    let call =
+        Regex::new(r"\bsign\(\s*(?:\w+::)*SignedKind::(\w+)").context("the pattern compiles")?;
+    Ok(call
+        .captures_iter(source)
+        .map(|found| found[1].to_string())
+        .collect())
+}
+
+#[cfg(test)]
+mod tests;

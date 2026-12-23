@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::crypto::keys::{HardwareBackedSigner, Signer as _};
+use crate::crypto::signed_kind::SignedKind;
 
 #[test]
 fn software_signer_smoke() {
@@ -12,12 +13,18 @@ fn software_signer_smoke() {
     let signer = HardwareBackedSigner::enroll(hw.clone(), "device-dsk".into(), &[6u8; 32]).unwrap();
 
     let msg = b"asset manifest bytes";
-    let sig = signer.sign(msg).unwrap();
+    let sig = signer.sign(SignedKind::AssetManifest, msg).unwrap();
     assert!(
-        signer.verifying_key().verify(msg, &sig),
+        signer
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, msg, &sig),
         "the software-composed hybrid signature must verify against the published key"
     );
-    assert!(!signer.verifying_key().verify(b"tampered", &sig));
+    assert!(
+        !signer
+            .verifying_key()
+            .verify(SignedKind::AssetManifest, b"tampered", &sig)
+    );
 
     // Determinism: the same sealed seed reproduces the same device key across restarts.
     let again = HardwareBackedSigner::enroll(

@@ -354,6 +354,13 @@ impl Workspace {
         // to attest the new epoch, so half-mutating the AMK map first would leave the workspace
         // holding a content key no authority covers.
         self.album(&album_id)?.admin_signer()?;
+        // The same for an album whose authority did not restore: the next write of the keystore
+        // would otherwise replace its write-tier key with one nothing attests.
+        if self.authority(&album_id)?.as_reference().is_none() {
+            return Err(LifecycleError::NotFound(format!(
+                "reference authority {album_id}"
+            )));
+        }
         let next = {
             let album = self
                 .albums
@@ -404,7 +411,8 @@ impl Workspace {
                 .authorities
                 .get(album_id)
                 .map(PersistedAuthority::capture)
-                .transpose()?;
+                .transpose()?
+                .or_else(|| self.refused_authorities.get(album_id).cloned());
             store.upsert(PersistedAlbum {
                 album_id: *album_id,
                 name: keys.name.clone(),
@@ -442,10 +450,12 @@ impl Workspace {
     /// authority ledger no longer verifies (or whose MLS state this build cannot decode) must not
     /// make the whole library unopenable. The album's **content keys are restored regardless** —
     /// an unusable authority costs verification and new writes, never read access — so a warn here
-    /// is a degraded album, not a lost one.
+    /// is a degraded album, not a lost one. The authority itself is kept as it was read, and every
+    /// later [`album_store_snapshot`](Self::album_store_snapshot) carries it.
     pub(super) fn apply_album_store(&mut self, store: &AlbumStore) {
         let mut albums = HashMap::new();
         let mut authorities = HashMap::new();
+        let mut refused_authorities = HashMap::new();
         for persisted in store.albums() {
             let album_id = persisted.album_id;
             let (write_tier, admin) = match (persisted.write_tier_key(), persisted.admin_key()) {
@@ -464,12 +474,15 @@ impl Workspace {
                     Ok(authority) => {
                         authorities.insert(album_id, authority);
                     }
-                    Err(e) => tracing::warn!(
-                        album_id = %album_id,
-                        error = %e,
-                        "album store: authority could not be restored; album is readable but \
-                         cannot verify or author writes until its authority is re-established"
-                    ),
+                    Err(e) => {
+                        tracing::warn!(
+                            album_id = %album_id,
+                            error = %e,
+                            "album store: authority could not be restored; it is kept as it is, and \
+                             the album is readable but cannot verify or author writes"
+                        );
+                        refused_authorities.insert(album_id, persisted_authority.clone());
+                    }
                 }
             }
             albums.insert(
@@ -495,6 +508,7 @@ impl Workspace {
         );
         self.albums = albums;
         self.authorities = authorities;
+        self.refused_authorities = refused_authorities;
     }
 
     pub(super) fn album(&self, album_id: &Uuid) -> Result<&AlbumKeys> {

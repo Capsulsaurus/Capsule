@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-use crate::crypto::primitives::info;
+use crate::crypto::label::Label;
 use crate::crypto::{kdf, rng};
 
 /// The monotonic epoch identifier for an AMK (`amk_version`).
@@ -44,11 +44,11 @@ pub enum DocKind {
 
 impl DocKind {
     /// The kind's versioned HKDF label.
-    fn label(self) -> &'static [u8] {
+    fn label(self) -> Label {
         match self {
-            Self::Album => info::ALBUM_DOC_V1,
-            Self::Stack => info::STACK_DOC_V1,
-            Self::GroupAssertion => info::GROUP_ASSERTION_V1,
+            Self::Album => Label::AlbumDoc,
+            Self::Stack => Label::StackDoc,
+            Self::GroupAssertion => Label::GroupAssertion,
         }
     }
 }
@@ -89,7 +89,7 @@ impl Amk {
     /// [`replace`]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
     /// [Encryption § Asset Key Derivation]: https://docs/design/cryptography/encryption/#asset-key-derivation
     pub fn derive_file_key(&self, file_id: &Uuid, nonce_prefix: &[u8]) -> [u8; 32] {
-        derive_scoped(&self.0, file_id, nonce_prefix, info::ASSET_FILE_V1)
+        derive_scoped(&self.0, file_id, nonce_prefix, Label::AssetFile)
     }
 
     /// Derive the per-metadata-blob AES-256 key:
@@ -98,7 +98,7 @@ impl Amk {
     /// The blob's fresh 12-byte `nonce` is folded into the salt, so the key is re-derived
     /// per write even though `blob_id` (the asset id) is constant across a `metadata-update`.
     pub fn derive_blob_key(&self, blob_id: &Uuid, nonce: &[u8]) -> [u8; 32] {
-        derive_scoped(&self.0, blob_id, nonce, info::METADATA_BLOB_V1)
+        derive_scoped(&self.0, blob_id, nonce, Label::MetadataBlob)
     }
 
     /// Derive the per-write AES-256 key of a signed document of `kind`:
@@ -119,14 +119,14 @@ impl Amk {
     /// `file_id`. Used only by the keywrap seal/unseal path
     /// ([`crate::crypto::encryption::seal_file_key`]).
     pub fn derive_wrap_key(&self, file_id: &Uuid, wrap_nonce: &[u8]) -> [u8; 32] {
-        derive_scoped(&self.0, file_id, wrap_nonce, info::ASSET_KEYWRAP_V1)
+        derive_scoped(&self.0, file_id, wrap_nonce, Label::AssetKeywrap)
     }
 }
 
 /// Derive a 32-byte key salted on `id || fold`, the shared shape of every per-scope key
 /// (file, blob, wrap): the scope UUID gives domain separation and the folded fresh nonce
 /// makes the salt unique per write, so no `(key, nonce)` pair repeats.
-fn derive_scoped(ikm: &[u8; 32], id: &Uuid, fold: &[u8], info: &[u8]) -> [u8; 32] {
+fn derive_scoped(ikm: &[u8; 32], id: &Uuid, fold: &[u8], info: Label) -> [u8; 32] {
     let mut salt = Vec::with_capacity(id.as_bytes().len() + fold.len());
     salt.extend_from_slice(id.as_bytes());
     salt.extend_from_slice(fold);

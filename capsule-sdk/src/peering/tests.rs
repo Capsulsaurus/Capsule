@@ -24,6 +24,7 @@ use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceRecord,
 };
+use capsule_core::crypto::signed_kind::SignedKind;
 use jiff::Timestamp;
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
@@ -767,7 +768,7 @@ fn a_hello_with_a_swapped_role_is_refused() {
     ));
     // The bare exporter, the pre-binding message, no longer verifies under either role.
     let mut unbound = as_dialer.clone();
-    unbound.proof = fx.dev_b.sign(&exporter);
+    unbound.proof = fx.dev_b.sign(SignedKind::PeeringHello, &exporter);
     assert!(matches!(
         verify(&unbound, HandshakeRole::Dialer),
         Err(PeeringError::HybridCheckFailed)
@@ -878,7 +879,10 @@ fn build_hello_as(
         peering_protocol: PEERING_PROTOCOL.to_string(),
         peering_protocol_min: Some(PEERING_PROTOCOL_MIN.to_string()),
         directory_version,
-        proof: signer.sign(&hello_proof_message(role, exporter)),
+        proof: signer.sign(
+            SignedKind::PeeringHello,
+            &hello_proof_message(role, exporter),
+        ),
     }
 }
 

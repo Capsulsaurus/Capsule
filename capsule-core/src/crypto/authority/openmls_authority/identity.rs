@@ -31,6 +31,7 @@ use super::{OpenMlsAuthorityError, PINNED_CIPHERSUITE, pinned_capabilities};
 use crate::cbor::OpenMap;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::{DeviceDirectory, HybridSignature, HybridSigningKey};
+use crate::crypto::signed_kind::SignedKind;
 
 /// The signed core of a [`LeafBinding`] — the bytes the device DSK's hybrid signature covers.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -97,7 +98,7 @@ impl LeafBinding {
             mls_signature_key,
             unknown: Default::default(),
         };
-        let identity_sig = dsk.sign(&core.signing_bytes()?);
+        let identity_sig = dsk.sign(SignedKind::LeafBinding, &core.signing_bytes()?);
         Ok(Self { core, identity_sig })
     }
 
@@ -155,10 +156,11 @@ pub(crate) fn verify_leaf_binding(
     };
     // The load-bearing check: the device DSK's hybrid signature (both Ed25519 and ML-DSA halves,
     // enforced inside `HybridVerifyingKey::verify`) must cover the MLS leaf key.
-    if !entry
-        .dsk_public
-        .verify(&binding.core.signing_bytes()?, &binding.identity_sig)
-    {
+    if !entry.dsk_public.verify(
+        SignedKind::LeafBinding,
+        &binding.core.signing_bytes()?,
+        &binding.identity_sig,
+    ) {
         return Err(OpenMlsAuthorityError::Binding(
             "device DSK hybrid signature over the MLS leaf key did not verify".into(),
         ));

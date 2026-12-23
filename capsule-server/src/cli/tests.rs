@@ -348,6 +348,24 @@ fn a_collection_pass_names_the_blobs_rather_than_counting_them() {
 }
 
 #[test]
+fn a_withheld_collection_names_the_ledgers_that_withheld_it() {
+    let report = CollectionReport {
+        withheld: vec![crate::gc::Withheld {
+            owner: crate::store::OwnerId::new("an-owner"),
+            reason: crate::gc::WithheldReason::Unchecked,
+        }],
+        ..CollectionReport::default()
+    };
+    let rendered = render_collection(&report, Mode::Apply).to_string();
+    assert!(
+        rendered.contains("no blob was marked or swept"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("an-owner: it is signed"), "{rendered}");
+    assert!(!rendered.contains("nothing to do"), "{rendered}");
+}
+
+#[test]
 fn a_collection_pass_reports_the_expired_activity_it_deleted_or_would_delete() {
     let report = CollectionReport {
         expired_activity: 42,

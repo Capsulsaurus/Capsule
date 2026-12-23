@@ -11,7 +11,7 @@ mod support;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::HybridSigningKey;
-use capsule_core::crypto::revoke::revoke_all_signing_bytes;
+use capsule_core::crypto::revoke::sign_revoke_all_proof;
 use capsule_server::counter::budgets;
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
@@ -50,7 +50,7 @@ async fn challenge(fixture: &Fixture, bearer: &str) -> String {
 
 /// The base64 hybrid signature `ik` makes over `challenge`.
 fn proof(ik: &HybridSigningKey, challenge: &str) -> String {
-    let signature = ik.sign(&revoke_all_signing_bytes(challenge));
+    let signature = sign_revoke_all_proof(ik, challenge);
     BASE64.encode(capsule_core::cbor::to_canonical_vec(&signature).expect("a signature encodes"))
 }
 

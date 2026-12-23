@@ -20,6 +20,7 @@ use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::{DeviceDirectory, HybridSigningKey};
 use crate::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::{ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore};
+use crate::crypto::signed_kind::SignedKind;
 use crate::crypto::verify_asset::{VerifyOutcome, verify_asset};
 
 const CIPHERTEXT: &[u8] = b"the asset ciphertext bytes";
@@ -902,8 +903,15 @@ fn export_import_state_round_trips_and_can_continue() {
         );
     }
     // A signature from a restored write-tier key verifies under the original's attested pubkey.
-    let sig = restored.write_tier_signing_key(ceiling).unwrap().sign(b"x");
-    assert!(admin.write_tier_pubkey(ceiling).unwrap().verify(b"x", &sig));
+    let sig = restored
+        .write_tier_signing_key(ceiling)
+        .unwrap()
+        .sign(SignedKind::AssetManifest, b"x");
+    assert!(admin.write_tier_pubkey(ceiling).unwrap().verify(
+        SignedKind::AssetManifest,
+        b"x",
+        &sig
+    ));
     assert!(restored.admin_chain_verifies());
     // The reloaded group + signer can still drive a ceremony (proves the MLS state, not just the
     // ledger, round-tripped).
@@ -1267,7 +1275,9 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
         deadline_secs: 3600,
         unknown: Default::default(),
     };
-    let sig2 = admin_dev.dsk.sign(&intent2.signing_bytes().unwrap());
+    let sig2 = admin_dev
+        .dsk
+        .sign(SignedKind::UpgradeIntent, &intent2.signing_bytes().unwrap());
     let signed2 = SignedUpgradeIntent {
         intent: intent2,
         proposer_sig: sig2,

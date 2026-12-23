@@ -164,15 +164,17 @@ R4 (planned #1409). The server refuses a manifest that repeats a prior one's `(a
 
 **High.** A different hash, label, salt layout or output length. Blobs one implementation sealed are _wrong key_ on another, and a divergence may start a needless re-keying.
 
-**Why the checks miss it.** Only Rust derives today, so no second derivation exists to disagree, until one does. **What would show it:** persistent _wrong key_ for blobs from one platform.
+**Why the checks miss it.** Almost every derivation is in Rust alone. The native software signers repeat one of them, and nothing compares the results. **What would show it:** persistent _wrong key_ for blobs from one platform.
 
 :::rules[Mitigation]{complete}
 
-R5 (planned #1535). :rule[T1] covers every label, a CI check proves that the labels in code equal the documented set, and no platform derives outside the core.
+R5. Every label is in one closed registry in the core, which the documentation shows as it is in the code, and a check fails on a label written anywhere else, in Rust, Swift or Kotlin (:rule[design/cryptography/primitives#D4]).
+
+R5.1 (planned #1484). :rule[T1] covers every label with its salt layout.
 
 :::
 
-**Status.** Open: labels are tested for being distinct only. **Owner:** [](/design/cryptography/primitives/#key-derivation).
+**Status.** In part: labels cannot drift, and nothing yet compares the derivations themselves. **Owner:** [](/design/cryptography/primitives/#key-derivation).
 
 ### Two plaintext dedup hashes
 
@@ -196,11 +198,11 @@ R6 (planned #1746). Swift takes the dedup digest from the core. Until it does, :
 
 :::rules[Mitigation]{complete}
 
-R7 (planned #1544, #1371). :rule[T1] covers every signed record type, the peering channel has golden fixtures, and a contract test sends the wasm-produced drop request to the real server route.
+R7 (planned #1371). :rule[T1] covers every signed record type, the peering channel has golden fixtures (:rule[design/peering#W8]), and a contract test sends the wasm-produced drop request to the real server route.
 
 :::
 
-**Status.** Open: no peering fixtures, and the drop passphrase proof is broken ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). **Owner:** [](/design/metadata/#canonical-cbor-encoding).
+**Status.** Open: the peering channel has its fixtures, and the drop passphrase proof is broken ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). **Owner:** [](/design/metadata/#canonical-cbor-encoding).
 
 ### The protocol date is restated
 
@@ -428,17 +430,17 @@ R23 (planned #1490). Every primitive, its crate, whether it has been audited, it
 
 ### Signatures without a context
 
-**High.** A device key signs several kinds of object, and not every signature says which kind it is over. If the bytes of one kind can be read as another, a signature given for one purpose authorizes another. ML-DSA is used without its context parameter.
+**High.** A device key signs several kinds of object. If the bytes of one kind can be read as another, a signature given for one purpose authorizes another.
 
 **Why the checks miss it.** Each kind is tested against its own verifier, and the decoders differ enough that no known pair collides. **What would show it:** nothing at run time.
 
 :::rules[Mitigation]{complete}
 
-R24 (planned #1507). Every signed object kind has its own signature context, in both halves of the hybrid, and a test proves that no signature verifies under another kind's context.
+R24. Every kind of object a hybrid key signs has its own signature context, in both halves, and a test proves that no signature verifies under another kind's context (:rule[design/core/crypto/signature-coverage#N7]).
 
 :::
 
-**Status.** Open. Some kinds carry a domain string today (revocation proofs, federation requests); manifests do not. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
+**Status.** Built for hybrid signatures. The Ed25519 ones between servers carry a `context` claim. **Owner:** [](/design/cryptography/primitives/#signature-scheme).
 
 ## Validation
 

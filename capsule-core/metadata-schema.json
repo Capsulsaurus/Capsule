@@ -3,7 +3,7 @@
   "schemars": "1.2.3",
   "sources": {
     "capsule-core/src/content_type.rs": "e095199a232d68dd868b6fa0b6b411a9a266c604a15f350972eb5e74ca01f07a",
-    "capsule-core/src/crypto/keys/hybrid_sig.rs": "f5132b82c3728e8c0e9b628325a3842683245a41e2b14ee6ced6f3ed4acf401d",
+    "capsule-core/src/crypto/keys/hybrid_sig.rs": "445bd4b28c62e92a87e24a284dd1f523f0c9d9b9a2a903debd8d92e79a733349",
     "capsule-core/src/domain/gps_datum.rs": "a616340cdd2a6e435180bcbbccb20c1549b564db15ad7952fcf950beefd2e0ff",
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
     "capsule-core/src/metadata/crdt/lww.rs": "519b577e2b068afbd38578220847c0c77522c21d6d1c60ba40138a4b78c11903",
@@ -12,7 +12,7 @@
     "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
     "capsule-core/src/sidecar/region.rs": "22214684cddc3faf925dc47112e287c06ff54e72f86366afee08f4620aab066c",
     "capsule-core/src/sidecar/schema.rs": "0f198bdf40fec7dbd3b24d1c921fe2358f2ff407eeb88095b1ac307052e17586",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "46e77e9a8c6f147c04c2db6794fca2df2d77a6d36494c58301805d7990dfe36e",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "36f7220bd60aab750d0a21838265cde01fa3a28cde8b8bb63c419c97ee4934fd",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -780,7 +780,7 @@
     },
     {
       "name": "HybridSignature",
-      "doc": "A hybrid signature over the canonical map without its `signature` key.",
+      "doc": "A hybrid signature over the canonical map without its `signature` key, under the context of the kind of record.",
       "status": "live",
       "kind": "record",
       "fields": [

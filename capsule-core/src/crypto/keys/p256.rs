@@ -30,6 +30,7 @@ use super::hardware::{HardwareSigner, HardwareSignerError};
 use super::hybrid_sig::{HybridSignature, HybridVerifyingKey};
 use super::signer::Signer;
 use crate::crypto::CryptoError;
+use crate::crypto::signed_kind::SignedKind;
 
 /// Parse a hardware element's P-256 public key into a verifying key. Shipping elements emit the
 /// point in one of three shapes: compressed SEC1 (33 bytes), uncompressed SEC1 (65 bytes,
@@ -91,14 +92,15 @@ impl P256HybridSigningKey {
 }
 
 impl Signer for P256HybridSigningKey {
-    fn sign(&self, msg: &[u8]) -> Result<HybridSignature, CryptoError> {
+    fn sign(&self, kind: SignedKind, signed: &[u8]) -> Result<HybridSignature, CryptoError> {
+        let msg = kind.message(signed);
         // The element signs SHA-256(msg) and returns a DER-encoded ECDSA signature; the ML-DSA-65
         // half is produced in software from the sealed ξ seed.
         let der = self
             .hardware
-            .sign_classical(self.key_alias.clone(), msg.to_vec())
+            .sign_classical(self.key_alias.clone(), msg.clone())
             .map_err(|_| CryptoError::Auth("hardware P-256 signature failed"))?;
-        let ml = self.ml.sign(msg).encode().to_vec();
+        let ml = self.ml.sign(&msg).encode().to_vec();
         Ok(HybridSignature::from_p256_halves(der, ml))
     }
 

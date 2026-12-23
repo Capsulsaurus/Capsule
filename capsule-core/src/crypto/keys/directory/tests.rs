@@ -247,7 +247,7 @@ fn a_directory_signed_before_dek_public_existed_still_verifies() {
         }],
     };
     let legacy_bytes = crate::cbor::to_canonical_vec(&legacy).unwrap();
-    let legacy_signature = ik.sign(&legacy_bytes);
+    let legacy_signature = ik.sign(SignedKind::DeviceDirectory, &legacy_bytes);
 
     // Decode the pre-change bytes with today's type…
     let decoded: DirectoryCore = crate::cbor::from_slice(&legacy_bytes).unwrap();
@@ -384,7 +384,10 @@ fn a_directory_from_a_newer_writer_keeps_its_unknown_keys_under_the_signature() 
         (
             ciborium::Value::Text("signature".into()),
             crate::cbor::from_slice(
-                &crate::cbor::to_canonical_vec(&ik.sign(&signed_bytes)).unwrap(),
+                &crate::cbor::to_canonical_vec(
+                    &ik.sign(SignedKind::DeviceDirectory, &signed_bytes),
+                )
+                .unwrap(),
             )
             .unwrap(),
         ),

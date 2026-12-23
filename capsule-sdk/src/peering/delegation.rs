@@ -1017,9 +1017,11 @@ pub fn verify_hand_off(
         let signed_by_origin = derivative.core.generated_by_device == header.origin_device
             && derivative.device_sig.classical_algorithm()
                 == origin.dsk_public.classical_algorithm()
-            && origin
-                .dsk_public
-                .verify(&derivative.signing_bytes(), &derivative.device_sig);
+            && origin.dsk_public.verify(
+                capsule_core::crypto::signed_kind::SignedKind::DerivativeManifest,
+                &derivative.signing_bytes(),
+                &derivative.device_sig,
+            );
         if derivative.core.source_asset_id != header.asset_id || !signed_by_origin {
             return Err(tampered(
                 "a derivative manifest is not the origin's for this asset".into(),
