@@ -6,7 +6,7 @@
 //! [`Tbsip_Submit_Command`] takes a marshalled TPM 2.0 command byte-stream and returns the raw
 //! response, with no ESAPI in between. This adapter therefore marshals the same key lifecycle the
 //! reference performs — `CreatePrimary` → `Create` → `Load` → `EvictControl`, then `ReadPublic` /
-//! `Hash` + `Sign` — directly to the wire and submits each through TBS.
+//! `Sign` — directly to the wire and submits each through TBS.
 //!
 //! # P-256, composed
 //!
@@ -16,7 +16,8 @@
 //! [`enroll`](capsule_core::crypto::keys::HardwareSigner::enroll) returns the bare `x‖y` public point (64 bytes — the
 //! form `p256::parse_p256_public` normalizes), and [`sign_classical`] returns a **DER-encoded**
 //! ECDSA signature (the composition's contract; the TPM emits raw `r‖s`, which this adapter
-//! re-encodes). The ML-DSA-65 half stays software-sealed.
+//! re-encodes). The ML-DSA-65 half stays software-sealed. The message is hashed here and the TPM
+//! signs the digest, so a message has no size limit; the reference says why that is allowed.
 //!
 //! # Non-exportability
 //!
@@ -46,15 +47,14 @@ pub use backend::TbsTpmSigner;
 #[cfg(any(windows, test))]
 mod wire {
     use capsule_core::crypto::keys::HardwareSignerError;
-    use p256::ecdsa::Signature;
     use sha2::{Digest as _, Sha256};
+
+    use crate::signers::p256_wire;
 
     // ── TPM 2.0 structure tags (`TPM_ST`) ──────────────────────────────────────────────────────
     const TPM_ST_NO_SESSIONS: u16 = 0x8001;
     const TPM_ST_SESSIONS: u16 = 0x8002;
-    /// Ticket-structure tag — the backend reads the `TPMT_TK_HASHCHECK` verbatim from the `Hash`
-    /// response and never constructs one, so only the synthetic-response tests reference this.
-    #[cfg(test)]
+    /// The tag of a `TPMT_TK_HASHCHECK`.
     const TPM_ST_HASHCHECK: u16 = 0x8024;
 
     // ── Command codes (`TPM_CC`) ───────────────────────────────────────────────────────────────
@@ -65,10 +65,10 @@ mod wire {
     const TPM_CC_SIGN: u32 = 0x0000_015D;
     const TPM_CC_FLUSH_CONTEXT: u32 = 0x0000_0165;
     const TPM_CC_READ_PUBLIC: u32 = 0x0000_0173;
-    const TPM_CC_HASH: u32 = 0x0000_017D;
 
     // ── Permanent handles ──────────────────────────────────────────────────────────────────────
     const TPM_RH_OWNER: u32 = 0x4000_0001;
+    const TPM_RH_NULL: u32 = 0x4000_0007;
     const TPM_RS_PW: u32 = 0x4000_0009;
 
     // ── Algorithm identifiers (`TPM_ALG`) + curve ──────────────────────────────────────────────
@@ -268,24 +268,17 @@ mod wire {
         frame(TPM_CC_READ_PUBLIC, &[object], None, &[])
     }
 
-    /// Hash `data` inside the TPM under the owner hierarchy so `Sign` gets its validation ticket.
-    /// `MaxBuffer` caps a single hash at 1024 bytes; longer inputs need a hash sequence — the same
-    /// caveat the reference documents.
-    pub(super) fn build_hash(data: &[u8]) -> Vec<u8> {
+    /// Sign the SHA-256 of `msg` with the key at `key_handle`, using the key's own ECDSA scheme
+    /// (`inScheme` NULL). The ticket is the null one: the digest was not made by the TPM, which
+    /// only a restricted key asks for.
+    pub(super) fn build_sign(key_handle: u32, msg: &[u8]) -> Vec<u8> {
         let mut params = Vec::new();
-        push_tpm2b(&mut params, data); // TPM2B_MAX_BUFFER
-        push_u16(&mut params, TPM_ALG_SHA256);
-        push_u32(&mut params, TPM_RH_OWNER); // hierarchy
-        frame(TPM_CC_HASH, &[], None, &params)
-    }
-
-    /// Sign `digest` with the key at `key_handle`, using the key's own ECDSA scheme (`inScheme`
-    /// NULL). `ticket` is the `TPMT_TK_HASHCHECK` from the `Hash` response.
-    pub(super) fn build_sign(key_handle: u32, digest: &[u8], ticket: &[u8]) -> Vec<u8> {
-        let mut params = Vec::new();
-        push_tpm2b(&mut params, digest); // TPM2B_DIGEST
+        push_tpm2b(&mut params, &Sha256::digest(msg)); // TPM2B_DIGEST
         push_u16(&mut params, TPM_ALG_NULL); // inScheme TPMT_SIG_SCHEME = NULL
-        params.extend_from_slice(ticket); // validation TPMT_TK_HASHCHECK
+        // validation TPMT_TK_HASHCHECK: tag, hierarchy, digest.
+        push_u16(&mut params, TPM_ST_HASHCHECK);
+        push_u32(&mut params, TPM_RH_NULL);
+        push_tpm2b(&mut params, &[]);
         frame(
             TPM_CC_SIGN,
             &[key_handle],
@@ -408,22 +401,6 @@ mod wire {
         Ok((out_private, out_public))
     }
 
-    /// `(digest, ticket)` from a `Hash` response — the ticket is the raw `TPMT_TK_HASHCHECK`
-    /// (`tag ‖ hierarchy ‖ digest`) fed straight back into `Sign`.
-    pub(super) fn parse_hash_response(
-        resp: &[u8],
-    ) -> Result<(Vec<u8>, Vec<u8>), HardwareSignerError> {
-        let params = response_params(resp, 0)?;
-        let mut r = Reader::new(params);
-        let digest = r.tpm2b()?.to_vec();
-        let start = r.pos;
-        r.u16()?; // TPMT_TK_HASHCHECK.tag
-        r.u32()?; // .hierarchy
-        r.tpm2b()?; // .digest
-        let ticket = params[start..r.pos].to_vec();
-        Ok((digest, ticket))
-    }
-
     /// A parsed ECC public area.
     pub(super) struct EccPublic {
         /// `TPMA_OBJECT` — checked for `fixedTPM`/`fixedParent` by the non-exportability assertion.
@@ -459,10 +436,10 @@ mod wire {
         }
         let x = r.tpm2b()?;
         let y = r.tpm2b()?;
-        let mut point = [0u8; 64];
-        point[..32].copy_from_slice(&left_pad_32(x)?);
-        point[32..].copy_from_slice(&left_pad_32(y)?);
-        Ok(EccPublic { attributes, point })
+        Ok(EccPublic {
+            attributes,
+            point: p256_wire::point(x, y)?,
+        })
     }
 
     /// Parse the ECC public area from a `ReadPublic` response.
@@ -478,15 +455,6 @@ mod wire {
         attributes & TPMA_FIXED_TPM != 0 && attributes & TPMA_FIXED_PARENT != 0
     }
 
-    fn left_pad_32(bytes: &[u8]) -> Result<[u8; 32], HardwareSignerError> {
-        if bytes.len() > 32 {
-            return Err(err("P-256 scalar longer than 32 bytes"));
-        }
-        let mut out = [0u8; 32];
-        out[32 - bytes.len()..].copy_from_slice(bytes);
-        Ok(out)
-    }
-
     /// Re-encode the TPM's raw `TPMS_SIGNATURE_ECDSA` (`r‖s`) as DER — the form
     /// [`P256HybridSigningKey`](capsule_core::crypto::keys::P256HybridSigningKey) consumes.
     fn ecdsa_der_from_signature(sig_area: &[u8]) -> Result<Vec<u8>, HardwareSignerError> {
@@ -495,13 +463,9 @@ mod wire {
             return Err(err("unexpected TPM signature algorithm"));
         }
         let _hash = r.u16()?;
-        let sig_r = left_pad_32(r.tpm2b()?)?;
-        let sig_s = left_pad_32(r.tpm2b()?)?;
-        let mut rs = [0u8; 64];
-        rs[..32].copy_from_slice(&sig_r);
-        rs[32..].copy_from_slice(&sig_s);
-        let sig = Signature::from_slice(&rs).map_err(|_| err("invalid ECDSA signature"))?;
-        Ok(sig.to_der().as_bytes().to_vec())
+        let sig_r = r.tpm2b()?;
+        let sig_s = r.tpm2b()?;
+        p256_wire::ecdsa_der(sig_r, sig_s)
     }
 
     /// The DER-encoded ECDSA signature from a `Sign` response.
@@ -672,10 +636,7 @@ mod backend {
             msg: Vec<u8>,
         ) -> Result<Vec<u8>, HardwareSignerError> {
             let handle = self.ensure_key(&key_alias)?;
-            // Hash inside the TPM to obtain the validation ticket Sign requires.
-            let hash_resp = self.submit(&wire::build_hash(&msg))?;
-            let (digest, ticket) = wire::parse_hash_response(&hash_resp)?;
-            let sign_resp = self.submit(&wire::build_sign(handle, &digest, &ticket))?;
+            let sign_resp = self.submit(&wire::build_sign(handle, &msg))?;
             // The P-256 composition expects DER-encoded ECDSA; the TPM returns raw r‖s.
             wire::ecdsa_der_from_sign_response(&sign_resp)
         }

@@ -70,7 +70,7 @@ O1. A client accepts an operation only if `verify_asset` accepts it: signed with
 
 O2. An asset's operations are totally ordered by their position on its chain. A writer can extend the chain only at its head, and the server enforces that inside the write's critical section (invariant 17 of [](/design/threat-model/validation/)).
 
-O3 (planned #1534). Every merge that needs an order reads chain position and no self-asserted time. Metadata registers merge by time and author today. Writes are to be ordered by their position in signed history ([](/design/metadata/merge/#register-order)).
+O3. Every merge that needs an order reads chain position and no self-asserted time. Metadata registers order writes by their position in signed history ([](/design/metadata/merge/#register-order)).
 
 O4. An edit made offline against an old head is refused as a fork and signed again on the new head. A writer whose clock says 2099 gains no position it did not append.
 

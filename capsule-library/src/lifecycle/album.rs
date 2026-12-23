@@ -6,19 +6,85 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use capsule_core::cbor;
 use capsule_core::crypto::authority::{Authority, ReferenceAuthority};
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{
     AlbumStore, AlbumStoreError, EscrowCoverage, PersistedAlbum, PersistedAuthority,
 };
 use capsule_core::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
-use capsule_core::metadata::crdt::{AddId, OrSet};
-use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, normalize_label};
+use capsule_core::metadata::crdt::{AddId, OrSet, Stamp};
+use capsule_core::sidecar::{
+    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, SeenVersions, normalize_label,
+};
 use serde_bytes::ByteBuf;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
-use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
+use super::{AlbumKeys, LifecycleError, Result, Workspace};
 use crate::album_store::AlbumStoreFile;
 use crate::utils::paths::write_durable;
+
+/// What one album's keystore entry holds that this build could not use, exactly as it was read.
+///
+/// None of it signs or verifies anything here. It is kept so that the next write of the keystore
+/// carries it on instead of erasing what another build can still read.
+#[derive(Debug, Default)]
+pub(super) struct RefusedCapabilities {
+    /// An authority that did not restore.
+    authority: Option<PersistedAuthority>,
+    /// A write-tier signing seed that did not decode.
+    write_tier_seed: Option<Zeroizing<Vec<u8>>>,
+    /// An admin signing seed that did not decode.
+    admin_seed: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl RefusedCapabilities {
+    fn holds_a_seed(&self) -> bool {
+        self.write_tier_seed.is_some() || self.admin_seed.is_some()
+    }
+
+    fn any(&self) -> bool {
+        self.authority.is_some() || self.holds_a_seed()
+    }
+
+    /// Remove from `album` everything refused, leaving what this build can use.
+    fn strip_from(&self, album: &mut PersistedAlbum) {
+        if self.authority.is_some() {
+            album.authority = None;
+        }
+        if self.write_tier_seed.is_some() {
+            album.write_tier_seed64 = None;
+        }
+        if self.admin_seed.is_some() {
+            album.admin_seed64 = None;
+        }
+    }
+}
+
+/// The signing key a persisted seed decodes to, or `None` with the seed's bytes put in `refused`.
+fn usable_seed(
+    album_id: Uuid,
+    which: &'static str,
+    key: std::result::Result<Option<HybridSigningKey>, AlbumStoreError>,
+    seed: Option<&ByteBuf>,
+    refused: &mut Option<Zeroizing<Vec<u8>>>,
+) -> Option<HybridSigningKey> {
+    match key {
+        Ok(key) => key,
+        Err(error) => {
+            tracing::warn!(
+                %album_id,
+                which,
+                %error,
+                "album store: undecodable signing seed; it is kept as it is, and the album cannot \
+                 use it"
+            );
+            *refused = seed.map(|bytes| Zeroizing::new(bytes.to_vec()));
+            None
+        }
+    }
+}
 
 /// What [`Workspace::plan_album_key_escrows`] decided, per album, in album id order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,11 +170,8 @@ impl Workspace {
         // The album's label record, carrying the name so a restored or newly joined device sees
         // it rather than `Recovered album`.
         let mut doc = AlbumDocV1::new(album_id);
-        doc.name.set(
-            name.to_string(),
-            now_rfc3339(),
-            self.account.device.device_id,
-        );
+        doc.name
+            .set(name.to_string(), self.document_stamp(doc.version));
         self.store_album_doc(doc)?;
         tracing::info!("album created: AMK_v1 minted, authority attested, keystore persisted");
         Ok(album_id)
@@ -195,7 +258,9 @@ impl Workspace {
     /// with this device ([`EscrowCoverage::Divergent`]) or does not open under this master key
     /// ([`EscrowCoverage::Unreadable`]) is left alone too, and the album is reported
     /// [`uncovered`](AlbumKeyEscrowPlan::uncovered): replacing it could lose epochs a recovery
-    /// needs, so the caller holds the album's assets back instead.
+    /// needs, so the caller holds the album's assets back instead. A seed or authority this build
+    /// could not read counts as lacking, so it never replaces one the server holds. It is still
+    /// escrowed for an album the server holds nothing for, beside the content keys.
     ///
     /// Network-free. A client fetches what the server holds, asks this, and stores
     /// [`album_key_escrow`](Self::album_key_escrow) for each album in
@@ -217,7 +282,13 @@ impl Workspace {
                 plan.to_store.push(album.album_id);
                 continue;
             };
-            match album.escrow_coverage(blob, &self.account.master) {
+            // What this build refused does not count as held: another device's escrow may carry a
+            // capability that works, and unequal bytes here must not replace it.
+            let mut usable = album.clone();
+            if let Some(refused) = self.refused_capabilities.get(&album.album_id) {
+                refused.strip_from(&mut usable);
+            }
+            match usable.escrow_coverage(blob, &self.account.master) {
                 EscrowCoverage::Current => plan.current += 1,
                 EscrowCoverage::Behind => {
                     tracing::info!(
@@ -256,12 +327,16 @@ impl Workspace {
     /// escrowed it held it, so `ensure_album` resolves the derived default album rather than
     /// minting a fresh AMK under an id the account's other devices already wrote under.
     ///
-    /// Every escrow is opened and every carried authority re-verified before the keystore is
-    /// written, and an escrow that opens but is inconsistent refuses the whole adoption with
+    /// Every escrow is opened before the keystore is written, and an escrow that opens but is inconsistent refuses the whole adoption with
     /// nothing persisted — a library that silently lacked one album would mint over it at the
     /// next `ensure_album`. An album this workspace already holds keeps its own keys and is
     /// counted in [`AdoptedAlbumKeys::already_held`]: a held content key is never swapped
     /// underneath the authority that attests it.
+    ///
+    /// An authority or signing seed this build cannot use is no inconsistency. The album is adopted
+    /// with its content keys and is read-only, and the refused bytes are kept, as when a library is
+    /// opened (`apply_album_store`). Refusing it would make one such album cost the account every
+    /// other one.
     ///
     /// An escrow that does **not open** under this master key is skipped and counted in
     /// [`AdoptedAlbumKeys::unopenable`]. It is sealed under another master key — the escrow was
@@ -273,8 +348,7 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::AlbumStore`] when an escrow opens but holds
-    /// another album than the id it was served under, or carries an authority that does not
-    /// re-verify, or when the keystore cannot be written.
+    /// another album than the id it was served under, or when the keystore cannot be written.
     #[tracing::instrument(skip_all, fields(escrowed = escrowed.len()))]
     pub fn adopt_album_key_escrows(
         &mut self,
@@ -306,13 +380,10 @@ impl Workspace {
                 already_held += 1;
                 continue;
             }
-            if let Some(authority) = &album.authority {
-                authority.restore(*album_id, &album.held_epochs())?;
-            }
             tracing::debug!(
                 album_id = %album_id,
                 epochs = album.amks.len(),
-                writable = album.write_tier_seed64.is_some(),
+                has_write_tier = album.write_tier_seed64.is_some(),
                 "album key escrow opened"
             );
             adopted.push(album);
@@ -361,6 +432,15 @@ impl Workspace {
                 "reference authority {album_id}"
             )));
         }
+        // And for one whose signing seed did not decode: the new write-tier key would take the
+        // place of bytes that a build which can read them still needs.
+        if self
+            .refused_capabilities
+            .get(&album_id)
+            .is_some_and(RefusedCapabilities::holds_a_seed)
+        {
+            return Err(AlbumStoreError::MalformedSeed(album_id).into());
+        }
         let next = {
             let album = self
                 .albums
@@ -407,12 +487,17 @@ impl Workspace {
     pub(super) fn album_store_snapshot(&self) -> Result<AlbumStore> {
         let mut store = AlbumStore::new();
         for (album_id, keys) in &self.albums {
+            let refused = self.refused_capabilities.get(album_id);
             let authority = self
                 .authorities
                 .get(album_id)
                 .map(PersistedAuthority::capture)
                 .transpose()?
-                .or_else(|| self.refused_authorities.get(album_id).cloned());
+                .or_else(|| refused.and_then(|refused| refused.authority.clone()));
+            let seed = |key: Option<&HybridSigningKey>, refused: Option<&Zeroizing<Vec<u8>>>| {
+                key.map(|key| ByteBuf::from(key.to_seed_bytes().to_vec()))
+                    .or_else(|| refused.map(|bytes| ByteBuf::from(bytes.to_vec())))
+            };
             store.upsert(PersistedAlbum {
                 album_id: *album_id,
                 name: keys.name.clone(),
@@ -422,14 +507,14 @@ impl Workspace {
                     .map(|(epoch, amk)| (*album_id, *epoch, *amk))
                     .collect(),
                 current_epoch: keys.current_epoch,
-                write_tier_seed64: keys
-                    .write_tier
-                    .as_ref()
-                    .map(|k| ByteBuf::from(k.to_seed_bytes().to_vec())),
-                admin_seed64: keys
-                    .admin
-                    .as_ref()
-                    .map(|k| ByteBuf::from(k.to_seed_bytes().to_vec())),
+                write_tier_seed64: seed(
+                    keys.write_tier.as_ref(),
+                    refused.and_then(|refused| refused.write_tier_seed.as_ref()),
+                ),
+                admin_seed64: seed(
+                    keys.admin.as_ref(),
+                    refused.and_then(|refused| refused.admin_seed.as_ref()),
+                ),
                 authority,
             });
         }
@@ -451,24 +536,29 @@ impl Workspace {
     /// make the whole library unopenable. The album's **content keys are restored regardless** —
     /// an unusable authority costs verification and new writes, never read access — so a warn here
     /// is a degraded album, not a lost one. The authority itself is kept as it was read, and every
-    /// later [`album_store_snapshot`](Self::album_store_snapshot) carries it.
+    /// later [`album_store_snapshot`](Self::album_store_snapshot) carries it. A signing seed that
+    /// does not decode is kept the same way, and the other seed stays in use.
     pub(super) fn apply_album_store(&mut self, store: &AlbumStore) {
         let mut albums = HashMap::new();
         let mut authorities = HashMap::new();
-        let mut refused_authorities = HashMap::new();
+        let mut refused_capabilities = HashMap::new();
         for persisted in store.albums() {
             let album_id = persisted.album_id;
-            let (write_tier, admin) = match (persisted.write_tier_key(), persisted.admin_key()) {
-                (Ok(w), Ok(a)) => (w, a),
-                (Err(e), _) | (_, Err(e)) => {
-                    tracing::warn!(
-                        album_id = %album_id,
-                        error = %e,
-                        "album store: undecodable signing seed; album restored read-only"
-                    );
-                    (None, None)
-                }
-            };
+            let mut refused = RefusedCapabilities::default();
+            let write_tier = usable_seed(
+                album_id,
+                "write-tier",
+                persisted.write_tier_key(),
+                persisted.write_tier_seed64.as_ref(),
+                &mut refused.write_tier_seed,
+            );
+            let admin = usable_seed(
+                album_id,
+                "admin",
+                persisted.admin_key(),
+                persisted.admin_seed64.as_ref(),
+                &mut refused.admin_seed,
+            );
             if let Some(persisted_authority) = &persisted.authority {
                 match persisted_authority.restore(album_id, &persisted.held_epochs()) {
                     Ok(authority) => {
@@ -481,9 +571,12 @@ impl Workspace {
                             "album store: authority could not be restored; it is kept as it is, and \
                              the album is readable but cannot verify or author writes"
                         );
-                        refused_authorities.insert(album_id, persisted_authority.clone());
+                        refused.authority = Some(persisted_authority.clone());
                     }
                 }
+            }
+            if refused.any() {
+                refused_capabilities.insert(album_id, refused);
             }
             albums.insert(
                 album_id,
@@ -508,7 +601,7 @@ impl Workspace {
         );
         self.albums = albums;
         self.authorities = authorities;
-        self.refused_authorities = refused_authorities;
+        self.refused_capabilities = refused_capabilities;
     }
 
     pub(super) fn album(&self, album_id: &Uuid) -> Result<&AlbumKeys> {
@@ -566,8 +659,8 @@ impl Workspace {
 //
 // The record is persisted beside the album keystore as signed canonical CBOR — local plaintext,
 // like every sidecar — and sealed under the album's current AMK whenever it leaves the device.
-// An album that predates the record reads as one whose name was written at the Unix epoch by
-// this device, so any real rename on any device wins the LWW merge over it.
+// An album that predates the record reads as one whose name no device wrote (the nil id, in the
+// record's first version), so a name any device did write wins over it.
 
 /// The stamp of a name an album held before it had an [`AlbumDocV1`].
 const LEGACY_NAME_TS: &str = "1970-01-01T00:00:00Z";
@@ -601,6 +694,50 @@ pub(super) fn read_doc_file(path: &Path) -> Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(LifecycleError::Io(e.to_string())),
     }
+}
+
+/// Where the versions of the record at `path` that this device has verified are remembered.
+fn seen_path(path: &Path) -> PathBuf {
+    path.with_extension("versions")
+}
+
+/// The versions of the record at `path` verified before. None while the record itself is absent:
+/// a record that was lost is restored from any version, however old.
+pub(super) fn seen_versions(path: &Path) -> Result<SeenVersions> {
+    if !path.exists() {
+        return Ok(SeenVersions::default());
+    }
+    let Some(bytes) = read_doc_file(&seen_path(path))? else {
+        return Ok(SeenVersions::default());
+    };
+    Ok(cbor::from_slice(&bytes).unwrap_or_else(|error| {
+        // It only tells a replay from an edit made apart, so without it the replay is merged.
+        tracing::warn!(%error, path = %path.display(), "the list of verified versions does not decode; starting it again");
+        SeenVersions::default()
+    }))
+}
+
+/// Write a label record and remember its version. A list left by a record that was lost goes first:
+/// it names versions newer than the one now restored, and those have to be taken again.
+pub(super) fn write_record(path: &Path, bytes: &[u8], version: Hash32) -> Result<()> {
+    let seen = seen_path(path);
+    if !path.exists() && seen.exists() {
+        tracing::info!(path = %path.display(), "a lost record is written again; its list of verified versions starts over");
+        fs::remove_file(seen).map_err(|e| LifecycleError::Io(e.to_string()))?;
+    }
+    write_doc_file(path, bytes)?;
+    remember_version(path, version)
+}
+
+/// Remember `version` of the record at `path` as verified. After the record is written, never
+/// before: an interruption between the two merges the version once more, which changes nothing.
+pub(super) fn remember_version(path: &Path, version: Hash32) -> Result<()> {
+    let mut seen = seen_versions(path)?;
+    if !seen.insert(version) {
+        return Ok(());
+    }
+    let bytes = cbor::to_canonical_vec(&seen).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+    write_doc_file(&seen_path(path), &bytes)
 }
 
 /// Remove every live add of `label` from `labels` (observed-remove), returning how many.
@@ -644,31 +781,38 @@ impl Workspace {
     pub fn album_doc(&self, album_id: &Uuid) -> Result<AlbumDocV1> {
         let album = self.album(album_id)?;
         if let Some(bytes) = read_doc_file(&album_doc_path(&self.root, album_id))? {
-            let doc = AlbumDocV1::from_canonical_slice(&bytes, ALBUM_DOC_SCHEMA_V1)?;
-            if doc.album_id != *album_id || !doc.verify(&self.account.user_ik.verifying_key()) {
+            let mut doc = AlbumDocV1::from_canonical_slice(&bytes, ALBUM_DOC_SCHEMA_V1)?;
+            if doc.album_id != *album_id {
                 return Err(LifecycleError::UnverifiedDocument(*album_id));
+            }
+            if !doc.verify(&self.directory) {
+                let author = doc.signed_by;
+                if !self.is_former_self(author.as_ref())
+                    || !doc.verify(&self.former_directory(author.as_ref()))
+                {
+                    return Err(LifecycleError::UnverifiedDocument(*album_id));
+                }
+                tracing::debug!(%album_id, "album label record predates the account id; signed again");
+                doc.sign(self.author(), self.device_signer.as_ref())?;
             }
             return Ok(doc);
         }
         let mut doc = AlbumDocV1::new(*album_id);
         doc.name.set(
             album.name.clone(),
-            LEGACY_NAME_TS,
-            self.account.device.device_id,
+            Stamp::new(doc.version, LEGACY_NAME_TS, Uuid::nil()),
         );
-        doc.sign(&self.account.user_ik);
+        doc.sign(self.author(), self.device_signer.as_ref())?;
         Ok(doc)
     }
 
     /// Sign and persist `doc`, and make the keystore's name follow the record's.
     fn store_album_doc(&mut self, mut doc: AlbumDocV1) -> Result<()> {
-        if !doc.verify(&self.account.user_ik.verifying_key()) {
-            doc.sign(&self.account.user_ik);
+        if !doc.verify(&self.directory) {
+            doc.sign(self.author(), self.device_signer.as_ref())?;
         }
-        write_doc_file(
-            &album_doc_path(&self.root, &doc.album_id),
-            &doc.to_canonical_vec(),
-        )?;
+        let path = album_doc_path(&self.root, &doc.album_id);
+        write_record(&path, &doc.to_canonical_vec(), doc.version_hash())?;
         if let Some(name) = doc.current_name() {
             let album = self
                 .albums
@@ -688,14 +832,14 @@ impl Workspace {
     }
 
     /// Rename an album: a stamped write to its record's name register, so concurrent renames
-    /// on two devices converge on the later one. The name follows the label rule.
+    /// on two devices converge by the register order. The name follows the label rule.
     #[tracing::instrument(skip(self, name), fields(album_id = %album_id))]
     pub fn rename_album(&mut self, album_id: Uuid, name: &str) -> Result<()> {
         let name = normalize_label(name)?;
         let mut doc = self.album_doc(&album_id)?;
-        doc.name
-            .set(name, now_rfc3339(), self.account.device.device_id);
-        doc.signature = None;
+        doc.revise()?;
+        doc.name.set(name, self.document_stamp(doc.version));
+        doc.unsign();
         self.store_album_doc(doc)?;
         tracing::info!("album renamed");
         Ok(())
@@ -706,9 +850,9 @@ impl Workspace {
     pub fn add_album_label(&mut self, album_id: Uuid, label: &str) -> Result<()> {
         let label = normalize_label(label)?;
         let mut doc = self.album_doc(&album_id)?;
+        doc.revise()?;
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
-        doc.signature = None;
         self.store_album_doc(doc)
     }
 
@@ -718,9 +862,9 @@ impl Workspace {
     pub fn remove_album_label(&mut self, album_id: Uuid, label: &str) -> Result<usize> {
         let label = normalize_label(label)?;
         let mut doc = self.album_doc(&album_id)?;
+        doc.revise()?;
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
-            doc.signature = None;
             self.store_album_doc(doc)?;
         }
         Ok(removed)
@@ -740,15 +884,16 @@ impl Workspace {
     }
 
     /// Open a sealed record another device of this account sent for `album_id`, verify it under
-    /// this account's identity key, and merge it into the local one. Every epoch this workspace
-    /// holds is tried, newest first, since the sender may be an epoch ahead or behind.
+    /// the device it names in this account's directory, and merge it into the local one. Every epoch this workspace
+    /// holds is tried, newest first, since the sender may be an epoch ahead or behind. A version
+    /// this device verified before, and has since replaced, is refused as [`Merged::Stale`].
     ///
     /// # Errors
     ///
     /// [`LifecycleError::Document`] when no held AMK opens it or it does not decode;
     /// [`LifecycleError::UnverifiedDocument`] when it does not verify. Nothing is merged.
     #[tracing::instrument(skip(self, wire), fields(album_id = %album_id))]
-    pub fn apply_remote_album_doc(&mut self, album_id: Uuid, wire: &[u8]) -> Result<()> {
+    pub fn apply_remote_album_doc(&mut self, album_id: Uuid, wire: &[u8]) -> Result<Merged> {
         let album = self.album(&album_id)?;
         let mut last_err = None;
         let mut opened = None;
@@ -771,7 +916,7 @@ impl Workspace {
             (None, Some(e)) => return Err(e.into()),
             (None, None) => return Err(LifecycleError::NotFound(format!("album {album_id} keys"))),
         };
-        if !remote.verify(&self.account.user_ik.verifying_key()) {
+        if !remote.verify(&self.directory) {
             tracing::warn!("remote album label record does not verify; refused");
             return Err(LifecycleError::UnverifiedDocument(album_id));
         }
@@ -779,12 +924,21 @@ impl Workspace {
     }
 
     /// Merge an already-trusted record into the local one and persist the result.
-    pub(super) fn merge_album_doc(&mut self, remote: &AlbumDocV1) -> Result<()> {
+    pub(super) fn merge_album_doc(&mut self, remote: &AlbumDocV1) -> Result<Merged> {
+        let path = album_doc_path(&self.root, &remote.album_id);
         let mut doc = self.album_doc(&remote.album_id)?;
-        doc.merge(remote)?;
-        self.store_album_doc(doc)?;
-        tracing::info!(album_id = %remote.album_id, "album label record merged");
-        Ok(())
+        let merged = doc.merge(remote, &seen_versions(&path)?)?;
+        if matches!(merged, Merged::Adopted | Merged::Combined) {
+            self.store_album_doc(doc)?;
+        }
+        remember_version(&path, remote.version_hash())?;
+        tracing::info!(
+            album_id = %remote.album_id,
+            version = remote.version,
+            ?merged,
+            "album label record merged"
+        );
+        Ok(merged)
     }
 }
 

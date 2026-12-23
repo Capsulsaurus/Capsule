@@ -4,16 +4,17 @@
 //! [`tss-esapi`] and is **never** compiled in CI. Exercising it needs a real TPM or a software
 //! TPM (`swtpm`); see `capsule-library/README-tpm.md` for the `swtpm` round-trip.
 //!
-//! # Algorithm caveat (the same one Secure Enclave has)
+//! # Algorithm (the same one Secure Enclave has)
 //!
-//! The [`HardwareSigner`] contract is phrased in Ed25519 (a 32-byte public key, a 64-byte
-//! signature) because that is the classical half of Capsule's hybrid DSK. Shipping TPMs expose
-//! **ECDSA over NIST P-256**, not Ed25519, so this reference returns P-256 material: the `x‖y`
-//! public point (64 bytes) and an ECDSA `r‖s` signature over `SHA-256(msg)` (64 bytes). It
-//! therefore demonstrates the TPM key lifecycle and the non-exportability contract, but does
-//! **not** yet plug into [`HardwareBackedSigner`](capsule_core::crypto::keys::HardwareBackedSigner), which composes an
-//! Ed25519 half. Wiring a TPM device in needs the P-256 hybrid-DSK variant tracked in
-//! `SLICES.md` — exactly the follow-up the Secure Enclave note calls out.
+//! Shipping TPMs expose **ECDSA over NIST P-256**, not Ed25519, so this signer returns the `x‖y`
+//! public point (64 bytes) and a DER-encoded ECDSA signature over `SHA-256(msg)`, as the Windows
+//! signer ([`tbs`](super::tbs)) does. That is what
+//! [`P256HybridSigningKey`](capsule_core::crypto::keys::P256HybridSigningKey) composes with the
+//! software ML-DSA-65 half, and it converts the signature to its low-S form.
+//!
+//! The message is hashed here and the TPM signs the digest. A TPM hashes at most 1024 bytes in one
+//! command, and a device signs sidecars longer than that. Only a restricted key needs the ticket
+//! that proves the TPM made the digest itself, and this one is unrestricted.
 //!
 //! # Non-exportability
 //!
@@ -31,16 +32,21 @@ use capsule_core::crypto::keys::{HardwareSigner, HardwareSignerError};
 use sha2::{Digest as _, Sha256};
 use tss_esapi::attributes::ObjectAttributesBuilder;
 use tss_esapi::constants::SessionType;
+use tss_esapi::constants::tss::{TPM2_RH_NULL, TPM2_ST_HASHCHECK};
 use tss_esapi::handles::{KeyHandle, PersistentTpmHandle, TpmHandle};
 use tss_esapi::interface_types::algorithm::{HashingAlgorithm, PublicAlgorithm};
 use tss_esapi::interface_types::dynamic_handles::Persistent;
 use tss_esapi::interface_types::ecc::EccCurve;
 use tss_esapi::interface_types::resource_handles::{Hierarchy, Provision};
 use tss_esapi::structures::{
-    EccPoint, EccScheme, HashScheme, MaxBuffer, Public, PublicBuilder, PublicEccParametersBuilder,
-    Signature, SignatureScheme, SymmetricDefinition, SymmetricDefinitionObject,
+    Digest, EccPoint, EccScheme, HashScheme, HashcheckTicket, KeyDerivationFunctionScheme, Public,
+    PublicBuilder, PublicEccParametersBuilder, Signature, SignatureScheme, SymmetricDefinition,
+    SymmetricDefinitionObject,
 };
+use tss_esapi::tss2_esys::TPMT_TK_HASHCHECK;
 use tss_esapi::{Context, TctiNameConf};
+
+use super::p256_wire;
 
 /// Base of the owner persistent-handle range (`0x8100_0000`..`0x817F_FFFF`).
 const PERSISTENT_BASE: u32 = 0x8100_0000;
@@ -109,6 +115,7 @@ impl TpmSigner {
                 PublicEccParametersBuilder::new()
                     .with_ecc_scheme(EccScheme::EcDsa(HashScheme::new(HashingAlgorithm::Sha256)))
                     .with_curve(EccCurve::NistP256)
+                    .with_key_derivation_function_scheme(KeyDerivationFunctionScheme::Null)
                     .with_is_signing_key(true)
                     .with_is_decryption_key(false)
                     .with_restricted(false)
@@ -141,6 +148,7 @@ impl TpmSigner {
                 PublicEccParametersBuilder::new()
                     .with_ecc_scheme(EccScheme::Null)
                     .with_curve(EccCurve::NistP256)
+                    .with_key_derivation_function_scheme(KeyDerivationFunctionScheme::Null)
                     .with_is_decryption_key(true)
                     .with_is_signing_key(false)
                     .with_restricted(true)
@@ -162,7 +170,9 @@ impl TpmSigner {
         let persistent = Self::persistent_handle(key_alias)?;
 
         // If the persistent key already exists, adopt its handle (idempotent across runs).
-        if let Ok(handle) = ctx.tr_from_tpm_public(TpmHandle::Persistent(persistent)) {
+        if let Ok(handle) = ctx.execute_without_session(|ctx| {
+            ctx.tr_from_tpm_public(TpmHandle::Persistent(persistent))
+        }) {
             let key: KeyHandle = handle.into();
             self.loaded
                 .lock()
@@ -213,15 +223,21 @@ impl TpmSigner {
         Ok(key)
     }
 
+    /// The public area of a loaded key. Reading one takes no authorization, and a TPM refuses a
+    /// session that is there for nothing.
+    fn read_public(ctx: &mut Context, key: KeyHandle) -> Result<Public, HardwareSignerError> {
+        let (public, _, _) = ctx
+            .execute_without_session(|ctx| ctx.read_public(key))
+            .map_err(backend)?;
+        Ok(public)
+    }
+
     /// The uncompressed `x‖y` P-256 public point for an already-loaded key.
     fn public_point(ctx: &mut Context, key: KeyHandle) -> Result<Vec<u8>, HardwareSignerError> {
-        let (public, _, _) = ctx.read_public(key).map_err(backend)?;
+        let public = Self::read_public(ctx, key)?;
         match public {
             Public::Ecc { unique, .. } => {
-                let mut out = Vec::with_capacity(64);
-                out.extend_from_slice(unique.x().value());
-                out.extend_from_slice(unique.y().value());
-                Ok(out)
+                Ok(p256_wire::point(unique.x().value(), unique.y().value())?.to_vec())
             }
             _ => Err(HardwareSignerError::Backend("not an ECC key".into())),
         }
@@ -247,23 +263,21 @@ impl HardwareSigner for TpmSigner {
         msg: Vec<u8>,
     ) -> Result<Vec<u8>, HardwareSignerError> {
         let key = self.ensure_loaded(&key_alias)?;
+        let digest = Digest::try_from(Sha256::digest(&msg).to_vec()).map_err(backend)?;
+        // The null ticket: the digest was not made by the TPM.
+        let ticket = HashcheckTicket::try_from(TPMT_TK_HASHCHECK {
+            tag: TPM2_ST_HASHCHECK,
+            hierarchy: TPM2_RH_NULL,
+            digest: Default::default(),
+        })
+        .map_err(backend)?;
         let mut ctx = self.context.lock().expect("ctx lock");
-        // Hash inside the TPM so it returns the validation ticket Sign needs. MaxBuffer caps a
-        // single hash at 1024 bytes; a production adapter feeds longer inputs through a hash
-        // sequence (TPM2_HashSequenceStart/Update/Complete).
-        let data = MaxBuffer::try_from(msg).map_err(backend)?;
-        let (digest, ticket) = ctx
-            .hash(data, HashingAlgorithm::Sha256, Hierarchy::Owner)
-            .map_err(backend)?;
         let sig = ctx
             .sign(key, digest, SignatureScheme::Null, ticket)
             .map_err(backend)?;
         match sig {
             Signature::EcDsa(ecdsa) => {
-                let mut out = Vec::with_capacity(64);
-                out.extend_from_slice(ecdsa.signature_r().value());
-                out.extend_from_slice(ecdsa.signature_s().value());
-                Ok(out)
+                p256_wire::ecdsa_der(ecdsa.signature_r().value(), ecdsa.signature_s().value())
             }
             _ => Err(HardwareSignerError::Backend(
                 "unexpected signature scheme".into(),
@@ -274,7 +288,7 @@ impl HardwareSigner for TpmSigner {
     fn assert_non_exportable(&self, key_alias: String) -> Result<(), HardwareSignerError> {
         let key = self.ensure_loaded(&key_alias)?;
         let mut ctx = self.context.lock().expect("ctx lock");
-        let (public, _, _) = ctx.read_public(key).map_err(backend)?;
+        let public = Self::read_public(&mut ctx, key)?;
         let attrs = match public {
             Public::Ecc {
                 object_attributes, ..
@@ -293,3 +307,6 @@ impl HardwareSigner for TpmSigner {
 fn backend<E: std::fmt::Display>(e: E) -> HardwareSignerError {
     HardwareSignerError::Backend(e.to_string())
 }
+
+#[cfg(test)]
+mod smoke;

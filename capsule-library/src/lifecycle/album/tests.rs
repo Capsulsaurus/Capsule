@@ -45,7 +45,7 @@ fn album_name_and_labels_live_in_the_signed_record() {
     let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     assert_eq!(ws.albums(), vec![(album, "Lisbon 2026".to_string())]);
     let doc = ws.album_doc(&album).unwrap();
-    assert!(doc.verify(&ws.user_ik_public()));
+    assert!(doc.verify(ws.device_directory()));
     assert_eq!(doc.labels.value(), BTreeSet::from(["family".to_string()]));
 }
 
@@ -103,27 +103,85 @@ fn concurrent_album_edits_converge_through_sealed_records() {
     let mut a = fast_workspace(lib_a.path());
     let album = a.create_album("Trip").unwrap();
     let mut b = second_device(&a, lib_b.path());
+    let listing_both = b
+        .extend_account_directory(a.device_directory())
+        .unwrap()
+        .expect("b is new to the directory");
+    // Until a has the directory that lists b, it cannot say whose record this is.
+    let too_early = b.seal_album_doc(&album).unwrap();
+    assert!(matches!(
+        a.apply_remote_album_doc(album, &too_early),
+        Err(LifecycleError::UnverifiedDocument(id)) if id == album
+    ));
+    a.adopt_directory(listing_both).unwrap();
 
     a.add_album_label(album, "beach").unwrap();
     b.add_album_label(album, "family").unwrap();
     a.rename_album(album, "From A").unwrap();
-    b.rename_album(album, "From B").unwrap(); // stamped later
+    b.rename_album(album, "From B").unwrap();
 
     let from_a = a.seal_album_doc(&album).unwrap();
     let from_b = b.seal_album_doc(&album).unwrap();
     a.apply_remote_album_doc(album, &from_b).unwrap();
     b.apply_remote_album_doc(album, &from_a).unwrap();
 
+    // Both renamed their second version, so the device id decides.
+    let device = |ws: &Workspace| ws.account.device.device_id;
+    let name = if device(&a) > device(&b) {
+        "From A"
+    } else {
+        "From B"
+    };
     for ws in [&a, &b] {
-        assert_eq!(ws.albums(), vec![(album, "From B".to_string())]);
+        assert_eq!(ws.albums(), vec![(album, name.to_string())]);
         assert_eq!(
             ws.album_labels(&album).unwrap(),
             BTreeSet::from(["beach".to_string(), "family".to_string()])
         );
     }
     // Replaying a stale record changes nothing.
-    a.apply_remote_album_doc(album, &from_a).unwrap();
-    assert_eq!(a.albums(), vec![(album, "From B".to_string())]);
+    let version = a.album_doc(&album).unwrap().version;
+    assert_eq!(
+        a.apply_remote_album_doc(album, &from_a).unwrap(),
+        Merged::Stale
+    );
+    assert_eq!(a.albums(), vec![(album, name.to_string())]);
+    assert_eq!(a.album_doc(&album).unwrap().version, version);
+}
+
+/// A device remembers across a reopen which versions it verified, so an old one is refused
+/// however long ago it was taken. A record that was lost is restored from any version.
+#[test]
+fn an_old_album_record_is_refused_after_a_reopen() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let oldest = ws.seal_album_doc(&album).unwrap();
+    for name in ["Lisbon", "Porto", "Faro"] {
+        ws.rename_album(album, name).unwrap();
+    }
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", crate::lifecycle::FAST_PARAMS).unwrap();
+    let newest = ws.album_doc(&album).unwrap();
+    assert_eq!(newest.version, 4);
+    let newest_sealed = ws.seal_album_doc(&album).unwrap();
+    assert_eq!(
+        ws.apply_remote_album_doc(album, &oldest).unwrap(),
+        Merged::Stale
+    );
+    assert_eq!(ws.album_doc(&album).unwrap(), newest);
+
+    fs::remove_file(album_doc_path(lib.path(), &album)).unwrap();
+    assert_ne!(
+        ws.apply_remote_album_doc(album, &oldest).unwrap(),
+        Merged::Stale
+    );
+    assert_ne!(
+        ws.apply_remote_album_doc(album, &newest_sealed).unwrap(),
+        Merged::Stale,
+        "a version verified before the loss is taken again"
+    );
+    assert_eq!(ws.album_doc(&album).unwrap().current_name(), Some("Faro"));
 }
 
 /// A record signed by another account is refused, and a record sealed for another album
@@ -161,11 +219,7 @@ fn a_tampered_persisted_album_record_is_refused() {
     let path = album_doc_path(lib.path(), &album);
 
     let mut doc = ws.album_doc(&album).unwrap();
-    doc.name.set(
-        "Hijacked".into(),
-        now_rfc3339(),
-        ws.account.device.device_id,
-    );
+    doc.name.set("Hijacked".into(), ws.document_stamp(1));
     fs::write(&path, doc.to_canonical_vec()).unwrap();
     assert!(matches!(
         ws.album_doc(&album),
@@ -590,4 +644,128 @@ fn a_refused_authority_survives_every_write_of_the_keystore() {
     let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
     ws.create_album("A third").unwrap();
     assert_eq!(authority(&on_disk(&ws)), authority(&before));
+}
+
+/// #1763: one album whose authority this build refuses costs a recovery nothing but that album's
+/// writes. Its content keys, every other album and the refused bytes arrive.
+#[test]
+fn a_recovery_keeps_a_refused_authority_beside_the_healthy_albums() {
+    let src = TempDir::new().unwrap();
+    let mut a = fast_workspace(src.path());
+    let refused = a.create_album("Refused").unwrap();
+    let healthy = a.create_album("Healthy").unwrap();
+    let healthy_escrows = escrows_of(&a);
+    let older = encoded(&sign_as_an_earlier_build(&a, refused));
+    drop(a);
+    let a = Workspace::open(src.path(), b"passphrase", FAST_PARAMS).unwrap();
+
+    // The refused copy never takes the place of an escrow that works, and is stored where the
+    // server holds none: the content keys are in it.
+    let plan = a.plan_album_key_escrows(&healthy_escrows).unwrap();
+    assert_eq!((plan.to_store, plan.uncovered), (vec![], vec![]));
+    assert_eq!(plan.current, 2);
+    let mut both = vec![refused, healthy];
+    both.sort();
+    assert_eq!(
+        a.plan_album_key_escrows(&BTreeMap::new()).unwrap().to_store,
+        both
+    );
+
+    let dst = TempDir::new().unwrap();
+    let mut b = recovered_from(&a, dst.path());
+    let escrowed: Vec<_> = escrows_of(&a).into_iter().collect();
+    assert_eq!(b.adopt_album_key_escrows(&escrowed).unwrap().adopted, 2);
+    assert!(b.authority(&healthy).is_ok());
+    assert!(b.authority(&refused).is_err());
+    assert_eq!(b.albums[&refused].amks, a.albums[&refused].amks);
+    drop(b);
+    let mut b = Workspace::open(dst.path(), b"device b", FAST_PARAMS).unwrap();
+    b.create_album("Another").unwrap();
+    let store = AlbumStore::load(&b.root, &b.account).unwrap().unwrap();
+    assert_eq!(encoded(store.get(&refused).unwrap()), older);
+}
+
+/// #1764: a signing seed this build cannot decode is kept through every write of the keystore,
+/// and takes neither the healthy seed beside it nor the server's escrow with it.
+#[test]
+fn an_undecodable_seed_survives_every_write_of_the_keystore() {
+    type Seed = fn(&mut PersistedAlbum) -> &mut Option<ByteBuf>;
+    let seeds: [Seed; 2] = [
+        |album| &mut album.write_tier_seed64,
+        |album| &mut album.admin_seed64,
+    ];
+    for bad in seeds {
+        let lib = TempDir::new().unwrap();
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Trip").unwrap();
+        let healthy_escrows = escrows_of(&ws);
+        let mut store = ws.album_store_snapshot().unwrap();
+        let mut persisted = store.get(&album).unwrap().clone();
+        *bad(&mut persisted) = Some(ByteBuf::from(vec![7; 96]));
+        let older = encoded(&persisted);
+        store.upsert(persisted.clone());
+        store.save(&ws.root, &ws.account).unwrap();
+        drop(ws);
+
+        let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+        let keys = &ws.albums[&album];
+        assert_eq!(
+            (keys.write_tier.is_some(), keys.admin.is_some()),
+            (
+                persisted.write_tier_key().is_ok(),
+                persisted.admin_key().is_ok()
+            ),
+            "the healthy seed stays in use"
+        );
+        assert!(ws.rotate_epoch(album).is_err());
+        ws.create_album("Another").unwrap();
+        let store = AlbumStore::load(&ws.root, &ws.account).unwrap().unwrap();
+        assert_eq!(encoded(store.get(&album).unwrap()), older);
+        let plan = ws.plan_album_key_escrows(&healthy_escrows).unwrap();
+        assert!(!plan.to_store.contains(&album));
+    }
+}
+
+/// Records written before the server's account id was bound name the library's own first id. This
+/// device still reads and edits them, and what it sends names the bound account.
+#[test]
+fn a_record_signed_before_the_account_id_was_bound_is_signed_again() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    ws.create_album_group(album, "Group", "a.tld").unwrap();
+    let before = ws.author();
+    assert_eq!(ws.album_doc(&album).unwrap().signed_by, Some(before));
+
+    ws.bind_account_id(Uuid::now_v7()).unwrap();
+    assert_ne!(ws.author(), before);
+    let doc = ws.album_doc(&album).unwrap();
+    assert_eq!(doc.signed_by, Some(ws.author()));
+    assert!(doc.verify(ws.device_directory()));
+    ws.rename_album(album, "Lisbon").unwrap();
+    assert_eq!(ws.album_doc(&album).unwrap().current_name(), Some("Lisbon"));
+
+    let wire = ws.seal_album_group_op(&album).unwrap();
+    let opened = ws
+        .open_album_group_op(&album, &wire, &ws.user_id())
+        .unwrap();
+    assert_eq!(opened.author(), Some(ws.author()));
+
+    // The exception is this device's own key, not any key under any account.
+    let mut forged = doc;
+    forged
+        .sign(
+            before,
+            &capsule_core::crypto::keys::HybridSigningKey::generate(),
+        )
+        .unwrap();
+    fs::write(
+        album_doc_path(lib.path(), &album),
+        forged.to_canonical_vec(),
+    )
+    .unwrap();
+    assert!(matches!(
+        ws.album_doc(&album),
+        Err(LifecycleError::UnverifiedDocument(id)) if id == album
+    ));
 }

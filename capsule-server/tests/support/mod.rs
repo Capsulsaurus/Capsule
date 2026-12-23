@@ -97,8 +97,8 @@ use capsule_server::ledger::{
     OwnerLedger,
 };
 use capsule_server::membership::{
-    InMemoryMembership, MemberRole, Membership, MembershipContext, MembershipStore, RosterOutcome,
-    RosterRecord,
+    InMemoryMembership, Listing, MemberRole, Membership, MembershipContext, MembershipStore,
+    RosterOutcome, RosterRecord,
 };
 use capsule_server::moderation::{
     FederatedReport, InMemoryModeration, ModerationContext, ModerationEvent, ModerationStore,
@@ -4072,6 +4072,13 @@ impl MembershipStore for SwitchableMembership {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.current_roster(album)
+    }
+
+    fn listings<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<Listing>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.listings(user)
     }
 }
 

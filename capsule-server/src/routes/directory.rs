@@ -1,9 +1,9 @@
 //! Device-directory publish and fetch.
 //!
-//! A user publishes their master-signed [`DeviceDirectory`] as opaque canonical CBOR; any
-//! authenticated caller fetches a user's directory to pin it and to verify the manifests that
-//! directory's devices signed. Nothing downstream works without this: a sync consumer that
-//! cannot resolve a device key cannot verify anything it receives.
+//! A user publishes their master-signed [`DeviceDirectory`] as opaque canonical CBOR; the
+//! account itself, and an account that shares an album with it, fetches the directory to pin it
+//! and to verify the manifests that directory's devices signed. Nothing downstream works without
+//! this: a sync consumer that cannot resolve a device key cannot verify anything it receives.
 //!
 //! [`crate::directory`] owns the port, the invariant-23 guard and the reason the guard lives in
 //! the store rather than here. This module is the wire shape and its refusals.
@@ -14,12 +14,22 @@
 //! inside the signed core rather than by a path parameter or the token alone. A document signed
 //! for one account cannot be published under another's name even by the account that holds it.
 //!
-//! # Fetching is not scoped, and that is the design
+//! # Fetching is scoped to the accounts that need the keys
 //!
-//! Any authenticated caller may fetch any user's directory, because that is what a directory is
-//! *for*: Alice's device fetches Bob's to learn which keys to trust before adding him to an
-//! album. The document is public by construction — it carries device public keys and a
-//! signature, and nothing else.
+//! A directory holds no secret, and it does list every device an account has and when each came
+//! and went. So it is served to the account itself and to an account on an album the target is on
+//! or once was, either of them possibly as its owner
+//! ([`MembershipContext::shares_an_album`]). Those are the readers of something the target
+//! signed. An owner lists an account on the album's roster before fetching its directory.
+//!
+//! Everyone else is answered as for an account that never published: the same status, code and
+//! text, decided before the directory is read, so the answer does not say whether the account
+//! exists. The time it takes can: the check reads one album record for each album either account
+//! is listed on, so refusing a caller takes longer for an account on many rosters than for one on
+//! none.
+//!
+//! The roster is the owner's word alone, and an account listed on one has not agreed to it
+//! (#1769).
 //!
 //! # Every accepted version is in the owner ledger
 //!
@@ -46,8 +56,8 @@
 //! | publish `415 error.directory.unsupported_media_type` | **new, and it replaces a phantom.** Kynos's own `Binary` rejection declares `400`, `415` *and* a `422` a raw-bytes body cannot produce, and carries no `error.*` code; [`DirectoryBody`] delegates the enforcement and replaces only the rejection — see [`crate::body`] |
 //! | publish `409 error.directory.version_conflict` | kept — invariant 23's first clause, and the one status the whole surface exists for |
 //! | publish `403 error.directory.identity_mismatch` | **enforced here** — invariant 23's *second* clause, which nothing enforced on either side |
-//! | fetch `200` (`application/cbor`, verbatim) | kept |
-//! | fetch `404` | kept, and now carries `error.directory.not_published`; the Salvo body had no code |
+//! | fetch `200` (`application/cbor`, verbatim) | kept, and now names the identity key in `X-Capsule-Identity-Key` |
+//! | fetch `404` | kept, and now carries `error.directory.not_published`; also the answer to a caller who shares no album with the account |
 //! | `401` | kept, and now the framework's |
 //! | `503` | kept, with `error.directory.unavailable` |
 //!
@@ -65,8 +75,10 @@ use capsule_i18n::error_codes;
 use kynos::extract::body::binary::Binary;
 use kynos::http::media::MediaType;
 use kynos::prelude::*;
+use kynos::response::headers::WithHeaders;
 use serde::{Deserialize, Serialize};
 
+use crate::album::AlbumContext;
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
 use crate::body::{CodedMedia, OpaqueBody};
@@ -75,8 +87,9 @@ use crate::directory::{
 };
 use crate::ledger::LedgerEvent;
 use crate::ledger::directory::DirectoryCopy;
+use crate::membership::MembershipContext;
 use crate::routes::devices::SessionsTag;
-use crate::store::{OwnerId, UserId};
+use crate::store::{OwnerId, StoreError, UserId};
 
 /// `application/cbor` — the encoding the directory is *signed* in.
 ///
@@ -117,6 +130,19 @@ pub struct IdentityHeader {
     /// layout. Required: invariant 23's second clause is undefined without it.
     #[header(rename = "X-Capsule-Identity-Key")]
     identity_key: Option<String>,
+}
+
+/// The key a fetched directory verifies under.
+///
+/// The document names no key, so a reader that has never seen the account needs it beside the
+/// bytes. A reader that has pinned one refuses any other: this server is not a witness to whose
+/// key it is.
+#[derive(HeaderParams)]
+pub struct FetchedIdentityHeader {
+    /// The account's identity public key, standard base64 over the hybrid `classical ‖ ml`
+    /// layout: the one its first publish pinned.
+    #[header(rename = "X-Capsule-Identity-Key")]
+    identity_key: String,
 }
 
 /// The account whose directory is being fetched.
@@ -192,7 +218,8 @@ pub enum PublishRejection {
 /// Why a directory was not returned.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum FetchRejection {
-    /// This account has never published a directory.
+    /// This account has never published a directory, or the caller shares no album with it. The
+    /// two are one answer.
     #[error("no device directory has been published for this account")]
     #[problem(status = 404, title = "Not found")]
     NotPublished {
@@ -342,8 +369,12 @@ pub async fn publish_device_directory(
 
 /// Fetch a user's signed device directory, verbatim.
 ///
+/// Served to the account itself and to an account that shares an album with it. Any other caller
+/// is told that no directory is published.
+///
 /// The response body is the exact bytes the owner signed. Re-encoding them would detach the
-/// document from its signature, and the failure would look like the *publisher's* bug.
+/// document from its signature, and the failure would look like the *publisher's* bug. The
+/// identity key the account's first publish pinned travels beside it.
 #[kynos::get(
     "/v1/auth/devices/directory/{user_id}",
     operation_id = "fetch_device_directory",
@@ -352,33 +383,52 @@ pub async fn publish_device_directory(
 pub async fn fetch_device_directory(
     Auth(credential): Auth<AccessToken>,
     Inject(directories): Inject<DeviceDirectoryContext>,
+    Inject(membership): Inject<MembershipContext>,
+    Inject(albums): Inject<AlbumContext>,
     Path(path): Path<DirectoryPath>,
-) -> Result<Binary<Cbor>, FetchRejection> {
+) -> Result<WithHeaders<Binary<Cbor>, FetchedIdentityHeader>, FetchRejection> {
+    let caller = UserId::new(credential.user.as_str());
     let target = UserId::new(&path.user_id);
+    let unavailable = |error: StoreError| {
+        tracing::error!(%error, user = %target, "a device directory could not be looked up");
+        FetchRejection::Unavailable {
+            code: error_codes::DIRECTORY_UNAVAILABLE.into(),
+        }
+    };
+    let not_published = || FetchRejection::NotPublished {
+        code: error_codes::DIRECTORY_NOT_PUBLISHED.into(),
+    };
+    let may_read = caller == target
+        || membership
+            .shares_an_album(albums.albums(), &caller, &target)
+            .await
+            .map_err(unavailable)?;
+    if !may_read {
+        tracing::info!(%caller, user = %target, "a device directory was asked for by a stranger");
+        return Err(not_published());
+    }
     let published = directories
         .store()
         .fetch(&target)
         .await
-        .map_err(|error| {
-            tracing::error!(%error, user = %target, "the device directory store could not answer");
-            FetchRejection::Unavailable {
-                code: error_codes::DIRECTORY_UNAVAILABLE.into(),
-            }
-        })?
+        .map_err(unavailable)?
         .ok_or_else(|| {
             tracing::debug!(user = %target, "no device directory has been published");
-            FetchRejection::NotPublished {
-                code: error_codes::DIRECTORY_NOT_PUBLISHED.into(),
-            }
+            not_published()
         })?;
 
     tracing::debug!(
-        caller = %credential.user,
+        %caller,
         user = %target,
         version = published.directory_version,
         "serving a device directory"
     );
-    Ok(Binary::new(published.document))
+    Ok(WithHeaders::new(
+        Binary::new(published.document),
+        FetchedIdentityHeader {
+            identity_key: BASE64.encode(&published.identity_key),
+        },
+    ))
 }
 
 impl PublishRejection {

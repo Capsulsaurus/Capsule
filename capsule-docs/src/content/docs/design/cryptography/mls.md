@@ -75,6 +75,7 @@ sequenceDiagram
     participant S as Server
     participant M as Other members
     participant B as Bob's device
+    O->>S: list Bob on the album's roster
     O->>S: fetch Bob's KeyPackages and directory
     O->>O: verify Bob's leaf bindings
     O->>S: Add + Commit, all of his devices, attesting the new write key

@@ -15,5 +15,5 @@ mod lww;
 mod or_set;
 
 pub use counter::Counter;
-pub use lww::{Lww, SUPERSEDED_CAP, Stamped};
+pub use lww::{Lww, SUPERSEDED_CAP, Stamp, Stamped};
 pub use or_set::{AddId, OrSet, UnobservedRemove};

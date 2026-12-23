@@ -30352,7 +30352,7 @@
           "devices"
         ],
         "summary": "Fetch a user's signed device directory, verbatim.",
-        "description": "The response body is the exact bytes the owner signed. Re-encoding them would detach the\ndocument from its signature, and the failure would look like the *publisher's* bug.",
+        "description": "Served to the account itself and to an account that shares an album with it. Any other caller\nis told that no directory is published.\n\nThe response body is the exact bytes the owner signed. Re-encoding them would detach the\ndocument from its signature, and the failure would look like the *publisher's* bug. The\nidentity key the account's first publish pinned travels beside it.",
         "operationId": "fetch_device_directory",
         "parameters": [
           {
@@ -30581,6 +30581,13 @@
           "200": {
             "description": "OK",
             "headers": {
+              "X-Capsule-Identity-Key": {
+                "description": "The account's identity public key, standard base64 over the hybrid `classical ‖ ml`\nlayout: the one its first publish pinned.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Request-Id": {
                 "description": "The UUIDv7 this server minted for the request. Quote it when reporting a failure: it names the request's log lines. Never taken from the client.",
                 "required": true,

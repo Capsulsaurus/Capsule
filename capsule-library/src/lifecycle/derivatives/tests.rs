@@ -200,7 +200,7 @@ fn a_decodable_still_imports_with_pixel_dimensions_and_an_lqip() {
     );
 
     assert!(
-        sidecar.verify(&ws.user_ik_public()),
+        sidecar.verify(ws.device_directory()),
         "the sidecar signature covers the placeholder it now carries"
     );
 }
@@ -232,7 +232,7 @@ fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
     let receipt = import(&mut ws, album, src.path(), "photo.avif", &avif);
     let sidecar = sidecar_of(lib.path(), receipt.asset_id);
     assert_eq!(sidecar.content_type, "image/avif");
-    assert!(sidecar.verify(&ws.user_ik_public()));
+    assert!(sidecar.verify(ws.device_directory()));
     if receipt.derivatives != DerivativeStatus::Decoded {
         assert_eq!(receipt.derivatives, DerivativeStatus::DeferredNoCodec);
         return;
@@ -243,7 +243,7 @@ fn an_avif_original_imports_with_dimensions_an_lqip_and_derivatives() {
         sidecar.lqip.is_some(),
         "the placeholder came from the AVIF's pixels"
     );
-    assert!(sidecar.verify(&ws.user_ik_public()));
+    assert!(sidecar.verify(ws.device_directory()));
 
     let stem = receipt.asset_id.simple().to_string();
     let thumb = derivatives_dir(lib.path(), receipt.asset_id).join(format!("{stem}.thumbnail.jxl"));
@@ -599,7 +599,7 @@ fn a_decodable_drop_adopts_with_dimensions_an_lqip_and_derivatives() {
     assert_eq!(sidecar.content_type, "image/jpeg", "header-derived");
     let lqip = sidecar.lqip.as_ref().expect("the LQIP producer ran");
     assert_eq!(lqip.chromahash.len(), 32);
-    assert!(sidecar.verify(&ws.user_ik_public()));
+    assert!(sidecar.verify(ws.device_directory()));
 
     // At least one signed derivative manifest, sealed under a prefix other than the
     // guest's, beside thumbnail bytes on disk.

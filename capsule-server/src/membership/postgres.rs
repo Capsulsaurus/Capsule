@@ -38,8 +38,8 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{
-    MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord, grants,
-    precheck, role_from_token, role_token,
+    Listing, MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord,
+    grants, precheck, role_from_token, role_token,
 };
 use crate::moderation::Standing;
 use crate::postgres::error::Port;
@@ -408,6 +408,33 @@ impl MembershipStore for PostgresMembership {
 
     fn current_roster<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<RosterRecord>> {
         Box::pin(async move { roster_of(&self.connection, album).await })
+    }
+
+    fn listings<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<Listing>> {
+        Box::pin(async move {
+            let doing = "reading an account's albums";
+            let rows = self
+                .connection
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT album_id, revoked_at_version IS NULL AS live \
+                     FROM album_members WHERE user_id = $1 ORDER BY album_id",
+                    [Value::from(user.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing(doing))?;
+            let failed = PORT.failing(doing);
+            rows.iter()
+                .map(|row| {
+                    Ok(Listing {
+                        album: AlbumId::new(
+                            row.try_get::<String>("", "album_id").map_err(&failed)?,
+                        ),
+                        live: row.try_get("", "live").map_err(&failed)?,
+                    })
+                })
+                .collect()
+        })
     }
 }
 

@@ -30,6 +30,7 @@ use uuid::Uuid;
 
 use super::album::{read_doc_file, stack_doc_path};
 use super::import::{StagedOriginal, hash_file};
+use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
 
@@ -440,7 +441,7 @@ impl Workspace {
     ///
     /// The records are trusted on the artifact's own authentication — the manifest HMAC and the
     /// exporter's signature cover each entry — and are re-signed here under this account's
-    /// identity key as they are merged. A record that does not open is skipped with a warning:
+    /// device key as they are merged. A record that does not open is skipped with a warning:
     /// the assets and keys it travelled with are already restored, and its absence costs a
     /// name, never data.
     #[tracing::instrument(skip_all)]
@@ -467,7 +468,7 @@ impl Workspace {
                 }
             };
             match outcome {
-                Ok(()) => merged += 1,
+                Ok(_) => merged += 1,
                 Err(e) => tracing::warn!(
                     kind = ?doc.kind,
                     doc_id = %doc.doc_id,
@@ -725,7 +726,7 @@ impl Workspace {
         // says whether any of it is the account's, and the transfer does not check it.
         self.restored_stands(restored, directory)?;
         let forward = self.assets.contains_key(&restored.asset_id);
-        self.write_restored(restored, artifact, SidecarSource::Sealed)?;
+        self.write_restored(restored, artifact, SidecarSource::Sealed(directory))?;
         tracing::info!(forward, "peer: restored asset written");
         Ok(())
     }
@@ -739,7 +740,7 @@ impl Workspace {
         &mut self,
         restored: &backup::RestoredAsset,
         artifact: &mut BackupArtifact<S>,
-        source: SidecarSource,
+        source: SidecarSource<'_>,
     ) -> Result<()> {
         let head = &restored
             .provenance
@@ -754,10 +755,10 @@ impl Workspace {
                 .map_err(|e| LifecycleError::Cbor(format!("restore chain: {e}")))?;
         }
         let sidecar = match source {
-            SidecarSource::Sealed => {
-                self.open_restored_sidecar(restored, head, held.map(|h| &h.sidecar))?
+            SidecarSource::Sealed(directory) => {
+                self.open_restored_sidecar(restored, head, held.map(|h| &h.sidecar), directory)?
             }
-            SidecarSource::StandIn => self.stand_in_sidecar(restored, head),
+            SidecarSource::StandIn => self.stand_in_sidecar(restored, head)?,
         };
         // Keep `capture_utc` and the sidecar's `capture_timestamp` in agreement: a reopened
         // workspace derives an asset's media directory from that field. A new asset is filed
@@ -968,7 +969,7 @@ impl Workspace {
 
     /// The signed sidecar a restored asset's sealed `metadata_blob` carries: bound to the
     /// latest manifest of its chain that commits to a metadata blob, opened under the album key
-    /// of that manifest's epoch, decoded, and verified under the account's user IK, as
+    /// of that manifest's epoch, decoded, and verified under the manifest's device, as
     /// `apply_remote_entry` admits a server entry. The sidecar is adopted byte for byte, so the
     /// blob kept beside it still round-trips to the committed hash.
     ///
@@ -984,6 +985,7 @@ impl Workspace {
         restored: &backup::RestoredAsset,
         head: &AssetManifest,
         held: Option<&SidecarV1>,
+        directory: &DeviceDirectory,
     ) -> Result<SidecarV1> {
         let refuse = |why: &str| {
             tracing::warn!(
@@ -1000,15 +1002,16 @@ impl Workspace {
             );
             return Ok(match held {
                 Some(held) => held.clone(),
-                None => self.stand_in_sidecar(restored, head),
+                None => self.stand_in_sidecar(restored, head)?,
             });
         }
-        let Some(binding) = restored
+        let Some((position, binding)) = restored
             .provenance
             .iter()
+            .enumerate()
             .rev()
-            .map(|rec| &rec.manifest.core)
-            .find(|core| core.action.binds_metadata_blob())
+            .map(|(position, rec)| (position, &rec.manifest.core))
+            .find(|(_, core)| core.action.binds_metadata_blob())
         else {
             return Err(refuse(
                 "no manifest in its chain commits to a metadata blob",
@@ -1033,8 +1036,13 @@ impl Workspace {
             .map_err(|_| refuse("the metadata blob does not open under its album key"))?;
         let sidecar = SidecarV1::from_canonical_slice(&plaintext, SIDECAR_SCHEMA_V1)
             .map_err(|_| refuse("the sealed sidecar does not decode"))?;
-        if !sidecar.verify(&self.user_ik_public()) {
+        if !signed_with_its_record(&sidecar, binding, directory) {
             return Err(refuse("the sealed sidecar's signature does not verify"));
+        }
+        if sidecar.deepest_write() > position as u64 + 1 {
+            return Err(refuse(
+                "the sealed sidecar holds a write deeper than its record",
+            ));
         }
         if sidecar.uuid != restored.asset_id || sidecar.hash != restored.plaintext_hash {
             return Err(refuse("the sealed sidecar describes another original"));
@@ -1049,7 +1057,7 @@ impl Workspace {
         &self,
         restored: &backup::RestoredAsset,
         head: &AssetManifest,
-    ) -> SidecarV1 {
+    ) -> Result<SidecarV1> {
         let mut sidecar = SidecarV1 {
             sidecar_schema: SIDECAR_SCHEMA_V1,
             crypto_suite_id: CRYPTO_SUITE_ID,
@@ -1077,20 +1085,23 @@ impl Workspace {
             gps_user: Lww::new(),
             // Mirror the head manifest's prior (the sealing invariant for its action).
             provenance_chain_hash: head.core.prior_provenance_hash,
+            signed_by_user: None,
+            signed_by_device: None,
             unknown: BTreeMap::new(),
             signature: None,
         };
-        sidecar.sign(&self.account.user_ik);
-        sidecar
+        sidecar.sign(self.author(), self.device_signer.as_ref())?;
+        Ok(sidecar)
     }
 }
 
 /// Where [`Workspace::write_restored`] takes a restored asset's sidecar from.
 #[derive(Debug, Clone, Copy)]
-enum SidecarSource {
-    /// The sealed metadata blob, opened and verified under this account's user IK: a peer of
-    /// the same account sealed it, so its metadata is facts this library adopts.
-    Sealed,
+enum SidecarSource<'a> {
+    /// The sealed metadata blob, opened and verified under the device that signed its record, in
+    /// this directory of the account's: a peer of the same account sealed it, so its metadata is
+    /// facts this library adopts.
+    Sealed(&'a DeviceDirectory),
     /// A stand-in from the head manifest, re-signed by this library: a backup may come from
     /// another account, whose sidecar signature this account cannot vouch for.
     StandIn,

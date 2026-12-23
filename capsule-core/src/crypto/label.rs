@@ -116,8 +116,8 @@ labels! {
         // KEM combiners.
         /// The X-Wing combiner. The draft fixes these six characters, which carry no version.
         XWing = r"\.//^\",
-        /// The combiner of the P-256 variant.
-        P256HybridKem = "Capsule-P256-hybrid-KEM-v1",
+        /// The MLKEM768-P256 combiner. The draft fixes this text, which carries no version.
+        Mlkem768P256 = "MLKEM768-P256",
 
         // Exporters.
         /// The TLS exporter value a peering hello proves possession of.

@@ -13,7 +13,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
 /// A per-device, per-(asset, OR-set) monotonic add identifier.
@@ -31,8 +32,8 @@ pub struct AddId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnobservedRemove;
 
-/// An observed-remove set of `T`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// An observed-remove set of `T`. One whose removes name an add it does not hold does not decode.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "OrSet_{T}", extend("x-crdt" = "or_set")))]
 pub struct OrSet<T: Ord + Clone> {
@@ -41,6 +42,27 @@ pub struct OrSet<T: Ord + Clone> {
     adds: BTreeMap<AddId, T>,
     /// Tombstoned add ids.
     removes: BTreeSet<AddId>,
+}
+
+impl<'de, T: Ord + Clone + Deserialize<'de>> Deserialize<'de> for OrSet<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename = "OrSet")]
+        struct Encoded<T: Ord> {
+            adds: BTreeMap<AddId, T>,
+            removes: BTreeSet<AddId>,
+        }
+        let Encoded { adds, removes } = Encoded::deserialize(deserializer)?;
+        // A set never drops an add, so whoever removed one holds it still. A remove without its
+        // add would silence an add this device has yet to see.
+        if let Some(unobserved) = removes.iter().find(|id| !adds.contains_key(id)) {
+            return Err(D::Error::custom(format!(
+                "a remove names an add the set never held: {}/{}",
+                unobserved.device, unobserved.counter
+            )));
+        }
+        Ok(Self { adds, removes })
+    }
 }
 
 // Manual `Default` so it does not require `T: Default` (the maps are empty regardless).

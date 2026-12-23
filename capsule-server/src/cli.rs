@@ -45,7 +45,7 @@ use crate::federation::{
     parse_signing_key,
 };
 use crate::gc::quarantine::PruneReport;
-use crate::gc::{CollectionReport, Mode, PurgeReport};
+use crate::gc::{AcceptedBreak, CollectionReport, Mode, PurgeReport};
 use crate::ledger::ChainFault;
 use crate::ledger::rebuild::RebuildReport;
 use crate::ledger::rebuild::sizes::{Resized, SizeRepairReport, ZeroSized};
@@ -143,7 +143,9 @@ pub enum Command {
     ///
     /// No blob is marked or swept while an owner ledger does not verify, because a rebuild may
     /// have left healthy blobs without a row. Checking a signed ledger takes
-    /// `ATTESTATION_KEY_SEED`. The report names the ledgers, and the pass exits non-zero.
+    /// `ATTESTATION_KEY_SEED`. The report names the ledgers, and the pass exits non-zero. A break
+    /// that no backup and no other build repairs is accepted, for that ledger alone, with
+    /// `--accept-ledger-break`.
     Gc {
         /// Carry it out. Without this nothing is marked, unmarked, swept or deleted.
         ///
@@ -156,6 +158,16 @@ pub enum Command {
         /// (`GC_GRACE_WINDOW_HOURS`, default 24).
         #[arg(long, value_name = "HOURS")]
         grace_window_hours: Option<u64>,
+
+        /// Collect although this owner's ledger verifies only through its first N entries.
+        ///
+        /// The report prints the value to pass. What the ledger recorded after entry N and the
+        /// index does not hold is given up: no rebuild restores those photos, and their blobs are
+        /// deleted. Restore the ledger from a backup if there is one. Repeat the flag for each
+        /// ledger, and on each run: nothing stores it, and a ledger that breaks elsewhere withholds
+        /// the collection again.
+        #[arg(long, value_name = "OWNER@N")]
+        accept_ledger_break: Vec<AcceptedBreak>,
 
         /// Where state lives.
         #[command(flatten)]
@@ -608,7 +620,11 @@ pub async fn run() -> Result<ExitCode> {
 
     match cli.command {
         Command::Serve { .. } => serve(&config).await,
-        Command::Gc { apply, .. } => collect(&config, mode(apply)).await,
+        Command::Gc {
+            apply,
+            accept_ledger_break,
+            ..
+        } => collect(&config, mode(apply), accept_ledger_break).await,
         Command::Purge { apply, limit, .. } => purge(&config, mode(apply), limit).await,
         Command::Quarantine {
             apply,
@@ -980,9 +996,10 @@ fn mode(apply: bool) -> Mode {
 /// unreferenced twice — so re-running the pass is the correct response to one that stopped.
 ///
 /// Exits [`EXIT_FINDINGS`] when an owner ledger that does not verify withheld the collection.
-async fn collect(config: &Config, mode: Mode) -> Result<ExitCode> {
+async fn collect(config: &Config, mode: Mode, accepted: Vec<AcceptedBreak>) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
-    let report = crate::gc::collect(&maintenance.collection, mode)
+    let collection = maintenance.collection.accepting(accepted);
+    let report = crate::gc::collect(&collection, mode)
         .await
         .map_err(|error| eyre!("the collection pass could not finish: {error}"))?;
     print!("{}", render_collection(&report, mode));
@@ -1441,6 +1458,19 @@ impl std::fmt::Display for Rendered<'_, CollectionReport> {
                 report.withheld.len()
             )?;
             for held in &report.withheld {
+                writeln!(f, "    {}: {}", held.owner, held.reason)?;
+                if let Some(accept) = held.acceptance() {
+                    writeln!(
+                        f,
+                        "      if no backup of it verifies: --accept-ledger-break {accept}"
+                    )?;
+                }
+            }
+        }
+        if !report.accepted.is_empty() {
+            quiet = false;
+            writeln!(f, "  accepted ledger breaks ({})", report.accepted.len())?;
+            for held in &report.accepted {
                 writeln!(f, "    {}: {}", held.owner, held.reason)?;
             }
         }

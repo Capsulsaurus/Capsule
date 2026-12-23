@@ -83,9 +83,9 @@ const CLIENT: &[Row<5>] = &[
         object: "Sidecar",
         kinds: &[SignedKind::Sidecar],
         cells: &[
-            "User IK, to become the writing device (#1591)",
+            "The writing device, which it names",
             "Map without `signature`",
-            "IK, then the manifest's hash",
+            "The named device in the account's directory, the manifest's creator and hash",
             "Sealed",
             "Built",
         ],
@@ -94,9 +94,9 @@ const CLIENT: &[Row<5>] = &[
         object: "Album and stack documents",
         kinds: &[SignedKind::AlbumDoc, SignedKind::StackDoc],
         cells: &[
-            "User IK, to become the writing device (#1591)",
+            "The writing device, which it names",
             "Map without `signature`",
-            "Own IK",
+            "The named device in the account's directory",
             "Sealed",
             "Built",
         ],
@@ -105,11 +105,11 @@ const CLIENT: &[Row<5>] = &[
         object: "Album-group assertion",
         kinds: &[SignedKind::GroupAssertion],
         cells: &[
-            "User IK, to become the writing device (#1591)",
+            "The writing device, which it names",
             "Map without `signature`, with the carrying album's id",
-            "IK the caller supplies, at the open and at the merge",
+            "The named device in the directory held of the album's owner, at the open and at the merge",
             "Sealed",
-            "Nothing resolves the author ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516))",
+            "Built in the library",
         ],
     },
     Row {

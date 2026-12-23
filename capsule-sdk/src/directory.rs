@@ -16,6 +16,8 @@
 //! - **A fetched directory is not trusted until it verifies.** [`DirectoryClient::fetch`]
 //!   requires the pinned user identity key and refuses a document that does not verify under
 //!   it, so a server cannot hand a client a directory listing devices the user never enrolled.
+//!   For an account no key is pinned for yet, [`DirectoryClient::fetch_author`] also returns the
+//!   key the server names, for the workspace to pin.
 //!   The signature check itself is `capsule-core`'s ([`DeviceDirectory::verify`]); nothing
 //!   cryptographic is re-implemented here.
 //!
@@ -84,6 +86,9 @@ pub enum DirectoryError {
     /// forged document. Fail-closed: it is never returned to the caller.
     #[error("the fetched device directory does not verify under the pinned user identity key")]
     UntrustedSignature,
+    /// The server served a directory without the identity key it verifies under.
+    #[error("the server did not name the account's identity key")]
+    NoIdentityKey,
     /// The server returned an unmodeled status.
     #[error("unexpected {status} response from the device-directory endpoint")]
     Unexpected {
@@ -189,6 +194,43 @@ impl DirectoryClient {
         user_id: Uuid,
         pinned_user_ik: &HybridVerifyingKey,
     ) -> Result<DeviceDirectory, DirectoryError> {
+        let (directory, _) = self.get(user_id).await?;
+        require_signed(&directory, pinned_user_ik)?;
+        Ok(directory)
+    }
+
+    /// Fetch another account's signed device directory and the identity key it verifies under,
+    /// as the server names it.
+    ///
+    /// The directory is verified under that key and names `user_id`. The key itself is only the
+    /// server's word: hand both to
+    /// [`Workspace::trust_author`](capsule_library::lifecycle::Workspace::trust_author), which
+    /// pins it at first contact and refuses another one afterwards.
+    #[instrument(skip_all, fields(user_id = %user_id))]
+    pub async fn fetch_author(
+        &self,
+        user_id: Uuid,
+    ) -> Result<(HybridVerifyingKey, DeviceDirectory), DirectoryError> {
+        let (directory, identity) = self.get(user_id).await?;
+        let identity = identity.ok_or(DirectoryError::NoIdentityKey)?;
+        let identity = BASE64
+            .decode(identity.trim())
+            .map_err(|e| DirectoryError::Codec(e.to_string()))?;
+        let identity = HybridVerifyingKey::from_bytes(&identity)
+            .map_err(|e| DirectoryError::Codec(e.to_string()))?;
+        require_signed(&directory, &identity)?;
+        if directory.core.user_id != user_id {
+            tracing::warn!("fetched device directory names another account");
+            return Err(DirectoryError::UntrustedSignature);
+        }
+        Ok((identity, directory))
+    }
+
+    /// `user_id`'s directory as served, unverified, and the identity key named beside it.
+    async fn get(
+        &self,
+        user_id: Uuid,
+    ) -> Result<(DeviceDirectory, Option<String>), DirectoryError> {
         let url = format!("{}/{}", self.base_url, user_id.hyphenated());
         let response = self
             .session
@@ -205,23 +247,35 @@ impl DirectoryClient {
                 });
             }
         }
+        let identity = response
+            .headers()
+            .get(IDENTITY_KEY_HEADER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
         let bytes = response.bytes().await.map_err(DirectoryError::Body)?;
         let directory: DeviceDirectory = capsule_core::cbor::from_slice(&bytes)
             .map_err(|e| DirectoryError::Codec(e.to_string()))?;
-
-        // Fail closed: an unverified directory is worse than none, because it would let a
-        // server introduce a device key of its choosing into the trusted set.
-        if !directory.verify(pinned_user_ik) {
-            tracing::warn!("fetched device directory failed its user-IK signature check");
-            return Err(DirectoryError::UntrustedSignature);
-        }
-        tracing::info!(
-            directory_version = directory.core.directory_version,
-            devices = directory.core.devices.len(),
-            "device directory fetched and verified"
-        );
-        Ok(directory)
+        Ok((directory, identity))
     }
+}
+
+/// Refuse a fetched directory `identity` did not sign. Fail closed: an unverified directory is
+/// worse than none, because it would let a server introduce a device key of its choosing into the
+/// trusted set.
+fn require_signed(
+    directory: &DeviceDirectory,
+    identity: &HybridVerifyingKey,
+) -> Result<(), DirectoryError> {
+    if !directory.verify(identity) {
+        tracing::warn!("fetched device directory failed its user-IK signature check");
+        return Err(DirectoryError::UntrustedSignature);
+    }
+    tracing::info!(
+        directory_version = directory.core.directory_version,
+        devices = directory.core.devices.len(),
+        "device directory fetched and verified"
+    );
+    Ok(())
 }
 
 /// Map a publish refusal onto its typed variant. Kept separate so the status table is one

@@ -13,8 +13,10 @@ use std::collections::BTreeMap;
 use ciborium::value::Value;
 use uuid::Uuid;
 
-use super::signed_doc::{self, DocError};
-use crate::crypto::keys::{Amk, DocKind, HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use super::signed_doc::{self, DocError, Merged, SeenVersions, Versioned};
+use crate::crypto::CryptoError;
+use crate::crypto::hash::{Hash32, hash_bytes};
+use crate::crypto::keys::{Amk, Author, DeviceDirectory, DocKind, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::{Lww, OrSet};
 
@@ -32,9 +34,15 @@ pub struct AlbumDocV1 {
     pub labels: OrSet<String>,
     /// The album's display name.
     pub name: Lww<String>,
+    /// The version of the record, counted from 1.
+    pub version: u64,
+    /// The hash of the version this one replaces, `None` on the first.
+    pub replaces: Option<Hash32>,
     /// Unknown CBOR keys preserved verbatim (covered by the signature).
     pub unknown: BTreeMap<String, Value>,
-    /// Hybrid signature over every other field.
+    /// Who signed the record. Covered by the signature, and `None` exactly while there is none.
+    pub signed_by: Option<Author>,
+    /// Hybrid signature over every other field, by the device `signed_by` names.
     pub signature: Option<HybridSignature>,
 }
 
@@ -46,7 +54,10 @@ impl AlbumDocV1 {
             album_id,
             labels: OrSet::new(),
             name: Lww::new(),
+            version: 1,
+            replaces: None,
             unknown: BTreeMap::new(),
+            signed_by: None,
             signature: None,
         }
     }
@@ -64,6 +75,8 @@ impl AlbumDocV1 {
         for (k, v) in &self.unknown {
             m.push((Value::Text(k.clone()), v.clone()));
         }
+        signed_doc::push_history(&mut m, self.version, self.replaces.as_ref());
+        signed_doc::push_author(&mut m, self.signed_by.as_ref());
         if include_signature && let Some(sig) = &self.signature {
             m.push(("signature".into(), signed_doc::to_value(sig)));
         }
@@ -80,35 +93,86 @@ impl AlbumDocV1 {
         signed_doc::encode(self.to_entries(true))
     }
 
-    /// Sign with the user identity key.
-    pub fn sign(&mut self, ik: &HybridSigningKey) {
-        self.signature = Some(ik.sign(SignedKind::AlbumDoc, &self.signing_bytes()));
-    }
-
-    /// Verify against the user identity key. An unsigned record never verifies.
-    pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
-        self.signature
-            .as_ref()
-            .is_some_and(|sig| ik_public.verify(SignedKind::AlbumDoc, &self.signing_bytes(), sig))
-    }
-
-    /// Decode from canonical CBOR, refusing a schema newer than `max_known`.
+    /// Sign as `by`, whose device key `key` is.
     ///
     /// # Errors
     ///
-    /// [`DocError::SchemaTooNew`] or [`DocError::Decode`].
+    /// [`CryptoError`] when a hardware key refuses. The record is then unsigned.
+    pub fn sign(&mut self, by: Author, key: &dyn Signer) -> Result<(), CryptoError> {
+        self.signed_by = Some(by);
+        self.signature = None;
+        match key.sign(SignedKind::AlbumDoc, &self.signing_bytes()) {
+            Ok(signature) => self.signature = Some(signature),
+            Err(e) => {
+                self.unsign();
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+
+    /// The hash that names this version, over its whole encoding.
+    #[must_use]
+    pub fn version_hash(&self) -> Hash32 {
+        hash_bytes(&self.to_canonical_vec())
+    }
+
+    /// Begin a change: the record becomes the next version, on the signed one it was. A record
+    /// that was never signed is still its first version.
+    ///
+    /// # Errors
+    ///
+    /// [`DocError::History`] when no version can follow this one; nothing is changed.
+    pub fn revise(&mut self) -> Result<(), DocError> {
+        if self.signature.is_some() {
+            let next = signed_doc::next_version(self.version)?;
+            self.place(next, self.hash());
+        }
+        Ok(())
+    }
+
+    /// Drop the signature and the author it names, as every change to the record must.
+    pub fn unsign(&mut self) {
+        self.signed_by = None;
+        self.signature = None;
+    }
+
+    /// Verify under the device `directory` lists for the author the record names. An unsigned
+    /// record never verifies.
+    #[must_use]
+    pub fn verify(&self, directory: &DeviceDirectory) -> bool {
+        directory.verify_authored(
+            self.signed_by.as_ref(),
+            SignedKind::AlbumDoc,
+            &self.signing_bytes(),
+            self.signature.as_ref(),
+        )
+    }
+
+    /// Decode from canonical CBOR, refusing a schema newer than `max_known` and a history that
+    /// cannot be.
+    ///
+    /// # Errors
+    ///
+    /// [`DocError::SchemaTooNew`], [`DocError::Decode`] or [`DocError::History`].
     pub fn from_canonical_slice(bytes: &[u8], max_known: u16) -> Result<Self, DocError> {
         let (album_doc_schema, mut fields) = signed_doc::split_fields(bytes, max_known)?;
         let album_id = signed_doc::take(&mut fields, "album_id")?;
         let labels = signed_doc::take(&mut fields, "labels")?;
-        let name = signed_doc::take(&mut fields, "name")?;
+        let name: Lww<String> = signed_doc::take(&mut fields, "name")?;
+        let (version, replaces) = signed_doc::take_history(&mut fields)?;
+        signed_doc::check_history(version, replaces.as_ref(), name.deepest())?;
+        let signed_by = signed_doc::take_author(&mut fields)?;
         let signature = signed_doc::take_opt(&mut fields, "signature")?;
         Ok(Self {
             album_doc_schema,
             album_id,
             labels,
             name,
+            version,
+            replaces,
             unknown: fields,
+            signed_by,
             signature,
         })
     }
@@ -119,27 +183,28 @@ impl AlbumDocV1 {
     }
 
     /// Merge another replica of the same album's record: labels by OR-set union, the name by
-    /// LWW, unknown keys by a deterministic fold. The signature is dropped when the merge changed
-    /// anything, so the caller re-signs what it now holds.
+    /// its register, unknown keys by a deterministic fold. What the two make of each other is
+    /// [`Merged`]: `seen` is the versions verified before,
+    /// and a combined record is a new, unsigned version.
     ///
     /// # Errors
     ///
-    /// [`DocError::IdMismatch`] when `other` speaks for another album; nothing is merged.
-    pub fn merge(&mut self, other: &Self) -> Result<(), DocError> {
+    /// [`DocError::IdMismatch`] when `other` speaks for another album, and [`DocError::History`]
+    /// when the combined record would need a version past the last; nothing is merged.
+    pub fn merge(&mut self, other: &Self, seen: &SeenVersions) -> Result<Merged, DocError> {
         if other.album_id != self.album_id {
             return Err(DocError::IdMismatch {
                 expected: self.album_id,
                 found: other.album_id,
             });
         }
-        let before = self.signing_bytes();
-        self.labels.merge(&other.labels);
-        self.name.merge(&other.name);
-        signed_doc::merge_unknown(&mut self.unknown, &other.unknown);
-        if self.signing_bytes() != before {
-            self.signature = None;
-        }
-        Ok(())
+        let mut joined = self.clone();
+        joined.labels.merge(&other.labels);
+        joined.name.merge(&other.name);
+        signed_doc::merge_unknown(&mut joined.unknown, &other.unknown);
+        let (settled, merged) = signed_doc::settle(self, other, joined, seen)?;
+        *self = settled;
+        Ok(merged)
     }
 
     /// Seal the full record under `amk` (the album's current epoch) with a fresh nonce.
@@ -179,6 +244,30 @@ impl AlbumDocV1 {
             });
         }
         Ok(doc)
+    }
+}
+
+impl Versioned for AlbumDocV1 {
+    fn version(&self) -> u64 {
+        self.version
+    }
+
+    fn replaces(&self) -> Option<Hash32> {
+        self.replaces
+    }
+
+    fn hash(&self) -> Hash32 {
+        self.version_hash()
+    }
+
+    fn place(&mut self, version: u64, replaces: Hash32) {
+        self.unsign();
+        self.version = version;
+        self.replaces = Some(replaces);
+    }
+
+    fn same_content(&self, other: &Self) -> bool {
+        self.labels == other.labels && self.name == other.name && self.unknown == other.unknown
     }
 }
 

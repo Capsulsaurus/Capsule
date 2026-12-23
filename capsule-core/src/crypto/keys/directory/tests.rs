@@ -548,3 +548,50 @@ fn a_malformed_dek_of_the_right_length_fails_in_the_kem() {
             .is_err()
     );
 }
+
+// ── Authored objects ────────────────────────────────────────────────────────
+
+/// An everyday write verifies under the device it names, in the directory of the account it
+/// names, and under nothing else (`keys` I5). Revoking the device later does not undo it.
+#[test]
+fn an_authored_object_verifies_only_under_the_device_it_names() {
+    let author = Author {
+        user_id: Uuid::from_u128(1),
+        device_id: Uuid::from_u128(0xD1),
+    };
+    let directory = dir(1, &ik(), &dev());
+    let signature = dev().sign(SignedKind::Sidecar, b"object");
+    let verifies = |directory: &DeviceDirectory, author: Option<&Author>, signature| {
+        directory.verify_authored(author, SignedKind::Sidecar, b"object", signature)
+    };
+    assert!(verifies(&directory, Some(&author), Some(&signature)));
+
+    assert!(!verifies(&directory, None, Some(&signature)), "no author");
+    assert!(!verifies(&directory, Some(&author), None), "unsigned");
+    let elsewhere = Author {
+        user_id: Uuid::from_u128(2),
+        ..author
+    };
+    assert!(
+        !verifies(&directory, Some(&elsewhere), Some(&signature)),
+        "another account's device is not looked up in this directory"
+    );
+    let unlisted = Author {
+        device_id: Uuid::from_u128(0xD2),
+        ..author
+    };
+    assert!(!verifies(&directory, Some(&unlisted), Some(&signature)));
+    let by_identity = ik().sign(SignedKind::Sidecar, b"object");
+    assert!(
+        !verifies(&directory, Some(&author), Some(&by_identity)),
+        "the identity key signs no everyday write"
+    );
+
+    let mut revoked = core(2, &dev());
+    revoked.devices[0].revoked_at = Some("2026-06-02T00:00:00Z".into());
+    assert!(verifies(
+        &revoked.sign(&ik()),
+        Some(&author),
+        Some(&signature)
+    ));
+}

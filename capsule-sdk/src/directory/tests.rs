@@ -269,3 +269,46 @@ async fn a_missing_directory_is_not_published() {
         .unwrap_err();
     assert!(matches!(err, DirectoryError::NotPublished));
 }
+
+/// A server that serves `directory`, naming `identity` beside it.
+async fn naming(directory: &DeviceDirectory, identity: Option<&HybridSigningKey>) -> MockServer {
+    let body = capsule_core::cbor::to_canonical_vec(directory).unwrap();
+    let header = identity.map(|key| BASE64.encode(key.verifying_key().to_bytes()));
+    let (server, _) = recording(move |_| {
+        let mut resp = MockResponse::new(200, "OK");
+        if let Some(header) = &header {
+            resp = resp.header("X-Capsule-Identity-Key", header);
+        }
+        resp.body = body.clone();
+        resp
+    })
+    .await;
+    server
+}
+
+/// An account no key is pinned for is fetched with the key its directory verifies under, and
+/// nothing is returned that does not verify under the key named or names another account.
+#[tokio::test]
+async fn an_author_is_fetched_with_the_key_their_directory_verifies_under() {
+    let fixture = Fixture::new();
+    let directory = fixture.directory(2);
+    let author = Uuid::from_u128(USER);
+
+    let server = naming(&directory, Some(&fixture.ik)).await;
+    let (identity, fetched) = client_for(&server).fetch_author(author).await.unwrap();
+    assert_eq!(identity, fixture.ik.verifying_key());
+    assert_eq!(fetched, directory);
+    let err = client_for(&server)
+        .fetch_author(Uuid::now_v7())
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DirectoryError::UntrustedSignature), "{err:?}");
+
+    let server = naming(&directory, Some(&HybridSigningKey::generate())).await;
+    let err = client_for(&server).fetch_author(author).await.unwrap_err();
+    assert!(matches!(err, DirectoryError::UntrustedSignature), "{err:?}");
+
+    let server = naming(&directory, None).await;
+    let err = client_for(&server).fetch_author(author).await.unwrap_err();
+    assert!(matches!(err, DirectoryError::NoIdentityKey), "{err:?}");
+}

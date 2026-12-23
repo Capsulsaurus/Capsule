@@ -27,7 +27,7 @@ use p256::ecdsa::VerifyingKey as P256VerifyingKey;
 use zeroize::Zeroizing;
 
 use super::hardware::{HardwareSigner, HardwareSignerError};
-use super::hybrid_sig::{HybridSignature, HybridVerifyingKey};
+use super::hybrid_sig::{HybridSignature, HybridVerifyingKey, low_s_der};
 use super::signer::Signer;
 use crate::crypto::CryptoError;
 use crate::crypto::signed_kind::SignedKind;
@@ -94,12 +94,16 @@ impl P256HybridSigningKey {
 impl Signer for P256HybridSigningKey {
     fn sign(&self, kind: SignedKind, signed: &[u8]) -> Result<HybridSignature, CryptoError> {
         let msg = kind.message(signed);
-        // The element signs SHA-256(msg) and returns a DER-encoded ECDSA signature; the ML-DSA-65
-        // half is produced in software from the sealed ξ seed.
+        // The element signs SHA-256(msg) and returns a DER-encoded ECDSA signature, in the high-S
+        // form about half the time, which no verifier accepts. The ML-DSA-65 half is produced in
+        // software from the sealed ξ seed.
         let der = self
             .hardware
             .sign_classical(self.key_alias.clone(), msg.clone())
             .map_err(|_| CryptoError::Auth("hardware P-256 signature failed"))?;
+        let der = low_s_der(&der).ok_or(CryptoError::Malformed(
+            "hardware P-256 signature is not DER-encoded ECDSA",
+        ))?;
         let ml = self.ml.sign(&msg).encode().to_vec();
         Ok(HybridSignature::from_p256_halves(der, ml))
     }

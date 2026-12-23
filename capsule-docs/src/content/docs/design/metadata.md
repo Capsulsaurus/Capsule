@@ -26,9 +26,8 @@ encode the same values differently, and signatures break on one of them. Two peo
 And a share carries more than its sender meant, such as the coordinates of a home. The rules below answer the first two
 here; [](/design/metadata/merge/) answers the third and [](/design/metadata/privacy/) the fourth.
 
-Three limits are open today. Unknown keys nested inside a known value do not survive a re-sign
-([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). Registers order writes by device clocks
-(:rule[design/threat-model/risks#R12]). And no reader compares a sidecar's chain link with the manifest that seals it
+Two limits are open today. Unknown keys nested inside a known value do not survive a re-sign
+([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). No reader compares a sidecar's chain link with the manifest that seals it
 (:rule[P3]).
 
 The code is the source of truth for every shape. The sidecar's fields are Rust types, and
@@ -325,12 +324,15 @@ P2. A sidecar's `provenance_chain_hash` equals the sealing manifest's `prior_pro
 P3 (planned #1607). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
 sets the field is not enough. No reader does this yet (:rule[design/threat-model/risks#R13]).
 
+P4. The sidecar names the account and the device that signed it, and they are the ones its manifest names as creator. A
+reader quarantines a sidecar that names another, or that the named device did not sign: one write makes both.
+
 :::
 
 The sealing order:
 
 1. Fix the prior head `H` (none on `create`).
-2. Author and sign the sidecar with `provenance_chain_hash = H`.
+2. Author the sidecar and sign it with the device key, with `provenance_chain_hash = H`.
 3. Seal it into the metadata blob ([](/design/cryptography/encryption/#metadata-blob-wire-format)) and compute its content hash.
 4. Build and sign the manifest with `prior_provenance_hash = H` and that `metadata_blob_hash`, and append it as the new head.
 
@@ -347,12 +349,14 @@ key's salt are one UUIDv7, minted once at import and never re-minted. Validators
 
 :::
 
-| Identifier              | Form                                                         | Meaning                                                    |
-| ----------------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
-| `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                |
-| `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                          |
-| `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/)) |
-| `stack_id`, `import_id` | UUIDv7                                                       |                                                            |
+| Identifier              | Form                                                         | Meaning                                                        |
+| ----------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
+| `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                    |
+| `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                              |
+| `signed_by_user`        | UUIDv7                                                       | Account of the device that last signed the sidecar (:rule[P4]) |
+| `signed_by_device`      | UUIDv4                                                       | The device that last signed the sidecar (:rule[P4])            |
+| `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/))     |
+| `stack_id`, `import_id` | UUIDv7                                                       |                                                                |
 
 ## Privacy on Export
 
@@ -383,15 +387,15 @@ makes the argument and says where it does not hold yet.
 
 L1. Tags are OR-sets, and each add has an id of its own ([](/design/metadata/merge/#add-ids)).
 
-L2 (planned #1534). Every field typed `Lww` ([](/reference/metadata/#lww)) is a last-writer-wins register, and the last write is the one
-furthest along the asset's signed history ([](/design/metadata/merge/#register-order)). Today it is the one with the
-later `ts`, and the larger device id on a tie.
+L2. Every field typed `Lww` ([](/reference/metadata/#lww)) is a last-writer-wins register, and the last write is the one
+furthest along the asset's signed history ([](/design/metadata/merge/#register-order)).
 
-L3 (planned #1534). A writer extends an asset's chain only at its head, and a write made against an old head is merged and
-re-signed on the new one before it is accepted. The server refuses the stale write; no client re-signs it yet.
+L3. A writer extends an asset's chain only at its head, and a write made against an old head is merged and
+re-signed on the new one before it is accepted. The server refuses the stale write, and the
+device that made it signs it again.
 
-L4 (planned #1534). A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
-compares them. Today the merge does.
+L4. A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
+compares them for order. `by` only breaks a tie of depth.
 
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
 
@@ -402,7 +406,7 @@ L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving a
 :::rules[Displaced captions]{complete}
 
 L6. The losing value of a concurrent caption edit is kept in the `superseded` log of the `caption` register with its
-author and time (16 at most, the earliest to arrive evicted), so a client can offer it back. A client never strips that log
+author and time (the 16 highest by the register order), so a client can offer it back. A client never strips that log
 (:rule[design/threat-model/schema-rules#F5]).
 
 :::
@@ -422,8 +426,8 @@ which is not built. Its envelope, key and merge are [](/design/metadata/settings
 
 :::rules[Grouping]{complete}
 
-F1 (planned #1534). Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
-a semilattice: a delete is final, and live writes keep the later shape and the union of labels. The other structures,
+F1. Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
+a semilattice: a delete is final, and live writes keep the higher shape and the union of labels. The other structures,
 and which of them hold today, are in [](/design/metadata/merge/#grouping).
 
 :::
@@ -484,6 +488,7 @@ as-imported fix only, never a pin the user set.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`.
+- The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_its_records_device_did_not_sign_is_quarantined`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
 `an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and

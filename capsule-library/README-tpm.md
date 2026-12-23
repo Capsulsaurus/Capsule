@@ -12,9 +12,9 @@ sudo apt-get install -y libtss2-dev pkg-config clang
 cargo build -p capsule-library --features tpm
 ```
 
-On macOS there is no TPM; the reference is verified to compile + link on Linux. (See the algorithm
-caveat in `src/signers/tpm.rs`: shipping TPMs do ECDSA-P256, not Ed25519, so this backend
-awaits the P-256 hybrid-DSK variant before it composes into the device key.)
+On macOS there is no TPM; the reference is verified to compile + link on Linux. It returns the forms
+`P256HybridSigningKey` composes into the device key: the `x‖y` public point and a DER-encoded
+ECDSA-P256 signature.
 
 ## Smoke test with a software TPM (`swtpm`)
 
@@ -26,11 +26,9 @@ mkdir -p /tmp/capsule-swtpm
 swtpm socket --tpm2 --tpmstate dir=/tmp/capsule-swtpm \
   --ctrl type=tcp,port=2322 --server type=tcp,port=2321 --flags not-need-init &
 
-# Point tss-esapi at it, then run an enroll → sign → verify round trip.
+# Point tss-esapi at it, then run the enroll → sign → verify round trip.
 export TPM2TOOLS_TCTI="swtpm:host=127.0.0.1,port=2321"
-# In Rust: TpmSigner::from_environment()? -> enroll("device-dsk") -> sign_classical(..) ->
-#          assert_non_exportable("device-dsk") (Ok: fixedTPM|fixedParent are set).
+cargo test -p capsule-library --features tpm signers::tpm
 ```
 
-A `#[cfg(feature = "tpm")]` integration test driving exactly that round trip against `swtpm` is the
-remaining follow-up; today the reference is gated at compile+link on Linux.
+The test does nothing where `TPM2TOOLS_TCTI` is unset. CI does not run it.

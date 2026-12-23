@@ -12,8 +12,9 @@
 //!
 //! - the **original** is re-encrypted under a fresh `nonce_prefix` (the same `file_id`), so its
 //!   ciphertext, content address and folded file key all change;
-//! - the **metadata blob** — the same signed sidecar, whose plaintext does not name an epoch —
-//!   is sealed again under a fresh nonce;
+//! - the **metadata blob** is the same sidecar, which names no epoch, signed by this device and
+//!   sealed again under a fresh nonce. The new record names this device as its signer even where
+//!   another one made the create, and a reader refuses a sidecar signed by anyone else;
 //! - the **derivatives** are regenerated, because each embeds the original's content address in
 //!   its signed `original` reference and each is encrypted under the old epoch's key. They start
 //!   fresh chains: the old ones were never published and must not be linked to.
@@ -118,8 +119,8 @@ impl Workspace {
     ///
     /// An epoch rotation is a confidentiality boundary, so everything sealed under the old epoch
     /// is sealed again under the current one: the original under a fresh `nonce_prefix`, the
-    /// unchanged signed sidecar under a fresh metadata-blob nonce, and the derivatives
-    /// regenerated as fresh chains. No prefix or nonce the asset has spent is drawn again, and
+    /// sidecar, unchanged but for this device's signature, under a fresh metadata-blob nonce, and
+    /// the derivatives regenerated as fresh chains. No prefix or nonce the asset has spent is drawn again, and
     /// the old derivative bundle is removed before the new one is written.
     ///
     /// The caller is a push that the server refused with an epoch regression; this re-checks
@@ -249,9 +250,12 @@ impl Workspace {
             "reseal: original re-encrypted under a fresh nonce prefix"
         );
 
-        // (4) Seal the same signed sidecar again under the current epoch, refusing the old
-        // blob's nonce for the new draw.
-        let sidecar_bytes = asset.sidecar.to_canonical_vec();
+        // (4) Sign the same sidecar as this device, which the new genesis names whoever made the
+        // create, and seal it under the current epoch, refusing the old blob's nonce for the new
+        // draw.
+        let mut sidecar = asset.sidecar.clone();
+        sidecar.sign(self.author(), self.device_signer.as_ref())?;
+        let sidecar_bytes = sidecar.to_canonical_vec();
         let (metadata_blob, blob_key) = seal_metadata_blob(
             &amk,
             asset_id,
@@ -325,7 +329,7 @@ impl Workspace {
             ext: asset.ext.clone(),
             capture_utc: asset.capture_utc,
             chain,
-            sidecar: asset.sidecar.clone(),
+            sidecar,
             metadata_blob,
             stack: asset.stack.clone(),
         };

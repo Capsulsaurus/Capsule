@@ -330,7 +330,91 @@ impl DirectoryCore {
     }
 }
 
+/// Who signed an everyday write: the device whose DSK signed it, and the user whose directory
+/// lists that device ([Cryptography — Keys, I5]).
+///
+/// The signed object carries both under its signature. They are a claim until
+/// [`DeviceDirectory::verify_authored`] has resolved them.
+///
+/// [Cryptography — Keys, I5]: https://docs/design/cryptography/keys/#user-identity-keys-user-iks
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Author {
+    /// The account the device belongs to.
+    pub user_id: Uuid,
+    /// The device that signed.
+    pub device_id: Uuid,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Author {
+    /// The author tests sign as.
+    pub const TEST: Self = Self {
+        user_id: Uuid::from_u128(0xA17),
+        device_id: Uuid::from_u128(0xDE1),
+    };
+}
+
 impl DeviceDirectory {
+    /// Verify `signature` over `signed`, an object of `kind` that names `author`, under the key
+    /// this directory lists for that device. `false` when the object is unsigned, names no author,
+    /// names another account than this directory's, or names a device it does not list.
+    ///
+    /// The directory itself must already be trusted: this does not check its own signature. A
+    /// revoked device's entry still verifies what the device signed, as it does for a manifest.
+    #[must_use]
+    pub fn verify_authored(
+        &self,
+        author: Option<&Author>,
+        kind: SignedKind,
+        signed: &[u8],
+        signature: Option<&HybridSignature>,
+    ) -> bool {
+        let (Some(author), Some(signature)) = (author, signature) else {
+            tracing::debug!(?kind, "authorship: unsigned, or it names no author");
+            return false;
+        };
+        if author.user_id != self.core.user_id {
+            tracing::debug!(
+                ?kind,
+                named = %author.user_id,
+                directory = %self.core.user_id,
+                "authorship: the object names another account than the directory's"
+            );
+            return false;
+        }
+        let Some(entry) = self.device(&author.device_id) else {
+            tracing::debug!(
+                ?kind,
+                device_id = %author.device_id,
+                "authorship: the directory does not list the named device"
+            );
+            return false;
+        };
+        entry.dsk_public.verify(kind, signed, signature)
+    }
+
+    /// A directory listing `author`'s device under `key`'s public half and nothing else, signed
+    /// by a throwaway identity key: what a test verifies an authored object against.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn listing(author: Author, key: &dyn super::Signer) -> Self {
+        DirectoryCore {
+            user_id: author.user_id,
+            directory_version: 1,
+            updated_at: "2026-01-01T00:00:00Z".into(),
+            devices: vec![DeviceEntry {
+                device_id: author.device_id,
+                dsk_public: key.verifying_key(),
+                dek_public: None,
+                added_at: "2026-01-01T00:00:00Z".into(),
+                revoked_at: None,
+                unknown: BTreeMap::new(),
+            }],
+            unknown: BTreeMap::new(),
+        }
+        .sign(&HybridSigningKey::from_seed_bytes(&[0xD1; 32], &[0xD2; 32]))
+    }
+
     /// Verify the directory's signature against the user IK public key.
     pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
         ik_public.verify(
