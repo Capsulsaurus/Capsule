@@ -851,7 +851,7 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
 
     // Rotations after the setup: each push escrows the new epoch before its asset leaves. Each
     // epoch is pushed before the album rotates past it, because invariant 18 refuses a create
-    // below the album's highest accepted epoch and no client path re-seals one yet (#822).
+    // below the album's highest accepted epoch, and this is about the escrow.
     let pushed = remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
         .await
         .expect("the push runs");
@@ -993,9 +993,17 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         }
     }
 
-    // B falls behind: A rotates `Trip` once more and pushes. B's next push must not replace
-    // A's escrow with its shorter one — that would cost a later recovery the newest epoch.
+    // B falls behind: A rotates `Trip` once more and pushes a photo of the new epoch, while B
+    // imports one under the old epoch. B's next push must not replace A's escrow with its shorter
+    // one, which would cost a later recovery the newest epoch. It takes the new epoch from it, and
+    // the photo the server refuses under the old epoch is sealed again and sent (#1491).
+    let staged = home_b.path().join("stranded.jpg");
+    std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
+    let stranded = b.import_asset(trip, &staged).expect("B imports");
     a.workspace.rotate_epoch(trip).expect("the album rotates");
+    let staged = home_b.path().join("ahead.jpg");
+    std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");
+    a.workspace.import_asset(trip, &staged).expect("A imports");
     remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
         .await
         .expect("A pushes the new epoch's escrow");
@@ -1006,9 +1014,20 @@ async fn e2e_case_6_a_recovered_device_restores_every_album_byte_for_byte() {
         behind.album_keys_escrowed, 0,
         "a device behind stores nothing"
     );
+    let sent = behind
+        .outcomes
+        .iter()
+        .find(|o| o.asset_id == stranded.to_string())
+        .expect("B's asset is reported");
+    assert_eq!(sent.status, AssetPushStatus::Verified, "{sent:#?}");
+    assert!(sent.resealed, "{sent:#?}");
 
-    // B then rotates on its own: its epoch 5 is not A's. The escrow is left as A wrote it, and
+    // Both then rotate on their own: B's epoch 5 is not A's. The escrow is left as A wrote it, and
     // B's asset in that album is held back rather than sent under a key no recovery could find.
+    a.workspace.rotate_epoch(trip).expect("A rotates");
+    remote::push(&remote, &store_a, &mut a.workspace, PushOptions::default())
+        .await
+        .expect("A escrows its epoch");
     b.rotate_epoch(trip).expect("B rotates on its own");
     let staged = home_b.path().join("diverged.jpg");
     std::fs::write(&staged, synthetic_jpeg()).expect("the fixture writes");

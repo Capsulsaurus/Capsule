@@ -46,12 +46,14 @@ mod integrity;
 mod locate;
 mod metadata;
 mod mls_group;
+mod newer_epochs;
 mod open;
 mod organize;
 mod places;
 mod provenance;
 mod rebase;
 mod reseal;
+mod rotation;
 mod sharing;
 mod superseded;
 mod sync_apply;
@@ -101,6 +103,7 @@ pub use self::open::HardwareDekBinding;
 pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
+pub use self::rotation::ROTATION_INTERVAL;
 pub use self::sync_apply::{
     Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, VerifiedHead, hash_ciphertext_from,
@@ -334,6 +337,8 @@ pub struct AlbumKeys {
     /// The album's MLS group as this device last left it, or `None` where the album runs on the
     /// admin-signed ledger alone. Opened only to move it on.
     pub(super) group: Option<Zeroizing<Vec<u8>>>,
+    /// When this device opened the current epoch, in unix seconds, or began to count.
+    pub(super) epoch_opened_at: Option<i64>,
 }
 
 /// The AMKs are zeroed here; the signing keys zero themselves.

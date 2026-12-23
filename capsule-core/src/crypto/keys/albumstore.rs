@@ -243,6 +243,10 @@ pub struct PersistedAlbum {
     /// escrow and no backup carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<ByteBuf>,
+    /// When this device opened the current epoch, in unix seconds, which its rotation schedule
+    /// counts from. No escrow and no backup carries it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_opened_at: Option<i64>,
 }
 
 impl Drop for PersistedAlbum {
@@ -283,6 +287,7 @@ impl PersistedAlbum {
             admin_seed64: None,
             authority,
             group: None,
+            epoch_opened_at: None,
         };
         album.normalize();
         album
@@ -372,6 +377,7 @@ impl PersistedAlbum {
             });
         }
         album.group = None;
+        album.epoch_opened_at = None;
         album.normalize();
         Ok(album)
     }
@@ -452,6 +458,7 @@ impl PersistedAlbum {
     fn escrow_plaintext(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut album = self.clone();
         album.group = None;
+        album.epoch_opened_at = None;
         album.normalize();
         if let Some(PersistedAuthority::Reference(ledger)) = &mut album.authority {
             ledger.trim_creates(ESCROWED_CREATES_LEN);

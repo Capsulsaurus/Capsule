@@ -1392,6 +1392,44 @@ async fn push_three_on_the_lane(run: LaneRun) -> (PushSummary, Vec<Uuid>, LaneMo
     (summary, assets, mock, scratch)
 }
 
+/// The album is due to rotate when the run ends. It rotates if the server has all of it, and not
+/// while an asset or a record of it is still to be sent.
+#[test]
+fn an_album_rotates_after_a_push_that_left_nothing_to_send() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    let due = jiff::Timestamp::now() + capsule_library::lifecycle::ROTATION_INTERVAL;
+    let sent = AssetPushOutcome::new(asset, AssetPushStatus::Verified);
+    let mut deferred = sent.clone();
+    deferred.deferred = 1;
+    let failed = AssetPushOutcome::new(asset, AssetPushStatus::Failed);
+    for left in [deferred, failed] {
+        let mut summary = PushSummary {
+            outcomes: vec![left],
+            ..Default::default()
+        };
+        summary.rotate_due_albums(&mut ws, due).unwrap();
+        assert_eq!(summary.rotated_albums, 0);
+    }
+    let failure = TrashFailure {
+        kind: "unavailable",
+        code: None,
+        message: String::new(),
+        permanent: false,
+        retention_until: None,
+    };
+    let mut summary = PushSummary {
+        outcomes: vec![sent],
+        live_records: vec![failed_trash(asset, failure)],
+        ..Default::default()
+    };
+    summary.rotate_due_albums(&mut ws, due).unwrap();
+    assert_eq!(summary.rotated_albums, 0);
+    summary.live_records.clear();
+    summary.rotate_due_albums(&mut ws, due).unwrap();
+    assert_eq!(summary.rotated_albums, 1);
+}
+
 /// **A refused create is re-sealed and sent through the lane once more.** With a newer epoch to
 /// re-seal at, each asset whose create the server refused is re-sealed and pushed again, and a
 /// second refusal fails it as `create_refused`; with none, it fails as the `upload` refusal it

@@ -657,6 +657,7 @@ fn a_recovery_keeps_a_refused_authority_beside_the_healthy_albums() {
     let mut older = sign_as_an_earlier_build(&a, refused);
     // Its MLS group is the first device's own and stays there.
     older.group = None;
+    older.epoch_opened_at = None;
     drop(a);
     let a = Workspace::open(src.path(), b"passphrase", FAST_PARAMS).unwrap();
 

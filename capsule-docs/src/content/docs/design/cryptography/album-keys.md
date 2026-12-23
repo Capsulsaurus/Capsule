@@ -16,6 +16,8 @@ governs:
   - capsule-core/src/crypto/authority/openmls_authority/history.rs
   - capsule-library/src/lifecycle/album.rs
   - capsule-library/src/lifecycle/mls_group.rs
+  - capsule-library/src/lifecycle/newer_epochs.rs
+  - capsule-library/src/lifecycle/rotation.rs
 ---
 
 An album is shared by people who join and leave. Each must open the photos they are entitled to, and only some may add photos. A server that carries every message must not be able to read, or to hand a member a key of its choosing.
@@ -165,11 +167,19 @@ R2. An AMK already held is never overwritten by a later merge of key material.
 
 R3 (planned #1787). Adding or removing a member, changing a role, and adding or removing a device each open a new epoch.
 
-R4 (planned #1585). An album also rotates on a schedule, 30 days by default.
+R4. An album also rotates on a schedule, once its epoch is 30 days old. A push over the whole library does it at its end, and only for an album the server then has all of, because the server refuses what an epoch before the newest signed.
+
+R5. The schedule stands still while the account has another device that is not revoked. Two devices that each opened an epoch hold different keys for it, and neither can take the other's.
+
+R6. A device that is behind takes the later epochs from the album's escrow. It does so only if the escrow holds every key the device holds, unchanged, and the ledger in it has the root the device already trusts.
 
 :::
 
 Only a device that holds the admin key rotates an album, because the ledger has to attest the new epoch. The commit of a group with one member is delivered to nobody.
+
+An epoch another device opened reaches this one with the escrow: the device that rotates stores it before it sends anything sealed under the new keys ([](/design/backup-recovery/)). A push and a sync read it first. A sync that cannot read it goes on, and what waits for a key is held.
+
+The interval is counted from when this device opened the epoch. The time stays on the device. One that is unknown, as after a recovery, or in the future starts the interval again.
 
 A library founds its first album before the server has given the account an id. The next epoch's commit carries the new id into the leaf and the album's owner.
 
@@ -186,6 +196,8 @@ A library founds its first album before the server has given the account an id. 
 ## Validation
 
 - Founding: `capsule-library/src/lifecycle/mls_group/tests.rs::an_album_takes_the_keys_of_every_epoch_from_its_group`, `the_group_follows_the_account_to_the_id_the_server_gave`, `an_escrow_carries_the_keys_and_the_ledger_and_no_group`, `a_group_left_behind_is_let_go`, `a_group_this_build_cannot_open_is_kept_and_not_rotated_past`.
+- Schedule: `capsule-library/src/lifecycle/rotation/tests.rs::an_album_rotates_thirty_days_after_its_epoch_opened`, `an_album_with_something_to_send_waits_and_holds_up_no_other`, `nothing_rotates_while_the_account_has_another_device`, `an_epoch_opened_at_an_unknown_time_or_in_the_future_starts_its_interval_now`; `capsule-cli/src/remote/tests.rs::an_album_rotates_after_a_push_that_left_nothing_to_send`.
+- Later epochs: `capsule-library/src/lifecycle/newer_epochs/tests.rs::a_device_behind_takes_the_new_epoch_and_seals_its_photo_again`, `an_escrow_that_may_not_be_followed_changes_nothing`.
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `openmls_authority/delivery/tests.rs::a_reader_is_never_handed_a_write_key_it_can_open`, `a_sealed_write_key_opens_for_its_epoch_alone`, `a_write_key_is_taken_only_from_the_leaf_that_opened_the_epoch`.
 - Other deliveries: the same file's `history_is_taken_only_from_the_inviter_at_the_epoch_of_joining`, `a_history_the_album_does_not_commit_to_is_refused_whole`, `history_the_policy_withholds_is_refused` and `a_receipt_that_disagrees_with_the_receivers_own_export_is_refused`.
@@ -194,4 +206,5 @@ A library founds its first album before the server has given the account an id. 
 
 ## Gaps
 
+- [#1789](https://github.com/Capsulsaurus/Capsule/issues/1789): the schedule in the apps.
 - [#1786](https://github.com/Capsulsaurus/Capsule/issues/1786), [#1787](https://github.com/Capsulsaurus/Capsule/issues/1787): delivery, and albums with more than one device.

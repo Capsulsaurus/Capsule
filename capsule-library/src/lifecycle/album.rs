@@ -17,6 +17,7 @@ use capsule_core::metadata::crdt::{AddId, OrSet, Stamp};
 use capsule_core::sidecar::{
     ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, SeenVersions, normalize_label,
 };
+use jiff::Timestamp;
 use serde_bytes::ByteBuf;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -166,6 +167,7 @@ impl Workspace {
                 admin: Some(admin),
                 current_epoch: 1,
                 group,
+                epoch_opened_at: Some(Timestamp::now().as_second()),
             },
         );
         self.persist_albums()?;
@@ -465,6 +467,7 @@ impl Workspace {
         album.write_tier = Some(write_tier);
         album.group = group;
         album.current_epoch = next;
+        album.epoch_opened_at = Some(Timestamp::now().as_second());
         // Disjoint fields: read the album's keys while mutably attesting in its authority.
         let album = self.albums.get(&album_id).expect("album just mutated");
         let admin = album.admin_signer()?.clone();
@@ -517,6 +520,7 @@ impl Workspace {
                     .map(|(epoch, amk)| (*album_id, *epoch, *amk))
                     .collect(),
                 current_epoch: keys.current_epoch,
+                epoch_opened_at: keys.epoch_opened_at,
                 write_tier_seed64: seed(
                     keys.write_tier.as_ref(),
                     refused.and_then(|refused| refused.write_tier_seed.as_ref()),
@@ -609,6 +613,7 @@ impl Workspace {
                     write_tier,
                     admin,
                     current_epoch: persisted.current_epoch,
+                    epoch_opened_at: persisted.epoch_opened_at,
                     group: persisted
                         .group
                         .as_ref()

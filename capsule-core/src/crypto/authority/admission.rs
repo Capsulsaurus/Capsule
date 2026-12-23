@@ -191,11 +191,12 @@ impl Admissions {
         &self.open
     }
 
-    /// Take creates as admitted under the open epoch.
+    /// Take creates as admitted under the open epoch. One takes the place of a late create of the
+    /// same asset, which was sealed again since.
     pub(super) fn record(&mut self, creates: impl IntoIterator<Item = (Uuid, Hash32)>) {
         for (asset_id, create_hash) in creates {
             if !self.is_admitted(&asset_id, &create_hash) {
-                self.open.insert(asset_id, create_hash);
+                self.open.0.insert(asset_id, create_hash);
             }
         }
     }
