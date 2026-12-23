@@ -319,7 +319,7 @@ Q2. A writer refuses to seal under a key and nonce of any version its id has had
 
 Q3. The history is the signed one: the key commitments in the asset's provenance chain and derivative manifests, each a function of key and nonce. Nothing is uploaded before its manifest is stored, so whatever left the device is in it, and a write that crashed before that has emitted nothing. Album and stack documents keep no history and rely on the draw.
 
-Q4 (planned #1409). The server refuses at finalize a manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and tells the writer. An identical hash passes. This detects reuse across devices and cannot contain it: the bytes have arrived.
+Q4. The server refuses at finalize an asset manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and answers `error.upload.nonce_reused`. The writer seals again under a fresh prefix. An identical hash passes. What was used is read from the asset's own chain of signed manifests, so there is no second record to keep or to rebuild. This detects reuse across devices and cannot contain it: the bytes have arrived. A derivative is not checked, because the server stores its manifest unread.
 
 :::
 
@@ -352,5 +352,4 @@ Not tested: a manifest and its blob that finalize at the same instant.
 ## Gaps
 
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): production fetches do not use ranged decryption.
-- [#1409](https://github.com/Capsulsaurus/Capsule/issues/1409): the server's repeated-prefix check.
 - [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410): unauthenticated suite prefix on two wraps.

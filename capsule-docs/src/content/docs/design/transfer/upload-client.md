@@ -55,6 +55,7 @@ The client re-plans from the committed set it reads, never from its own record o
 | `error.upload.duplicate_blob`                                            | Resolve as a merge                                                                                                        |
 | `error.upload.replace_incomplete`                                        | Upload the rest of the bundle, retry the manifest                                                                         |
 | `error.upload.stale_revival`                                             | Re-read the asset and rebase                                                                                              |
+| `error.upload.nonce_reused`                                              | Fail the blob; seal the original again under a fresh prefix                                                               |
 | `error.protocol.version_unsupported`                                     | Stop; prompt to update                                                                                                    |
 | `error.quota.exceeded`, `error.quota.suspended`                          | Pause; show the remediable state                                                                                          |
 | `error.upload.rate_limited`, `unavailable`, `storage_full`               | Back off, then resume from `HEAD`                                                                                         |

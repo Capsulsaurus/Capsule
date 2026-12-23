@@ -3629,7 +3629,23 @@ pub(crate) fn sign_provenance_body(request: &mut serde_json::Value) -> Vec<u8> {
 /// `tail` behind the header the manifests [`signed_provenance`] and [`signed_create`] sign
 /// describe at `epoch`: a blob finalization accepts beside them. The commitment is all zeros, as
 /// it is in those manifests, so nothing ever opens it.
+///
+/// A `create`'s blob. A `replace` draws a nonce prefix of its own: [`described_replacement`].
 pub(crate) fn described(role: &str, epoch: u32, tail: &[u8]) -> Vec<u8> {
+    described_with(role, epoch, prefix_of(false), tail)
+}
+
+/// [`described`] beside a `replace` manifest.
+pub(crate) fn described_replacement(role: &str, epoch: u32, tail: &[u8]) -> Vec<u8> {
+    described_with(role, epoch, prefix_of(true), tail)
+}
+
+/// The nonce prefix a signed fixture manifest names: one for a `create`, another for a `replace`.
+fn prefix_of(replace: bool) -> [u8; 7] {
+    [u8::from(replace); 7]
+}
+
+fn described_with(role: &str, epoch: u32, prefix: [u8; 7], tail: &[u8]) -> Vec<u8> {
     use capsule_core::crypto::encryption::{BlobHeader, BlobKind};
     use capsule_core::crypto::hash::Hash32;
 
@@ -3638,7 +3654,11 @@ pub(crate) fn described(role: &str, epoch: u32, tail: &[u8]) -> Vec<u8> {
     } else {
         BlobKind::Stream
     };
-    let mut header = BlobHeader::new(kind, &[0; 32], epoch, [0; 12]);
+    let mut nonce = [0; 12];
+    if kind == BlobKind::Stream {
+        nonce[..7].copy_from_slice(&prefix);
+    }
+    let mut header = BlobHeader::new(kind, &[0; 32], epoch, nonce);
     header.commitment = Hash32([0; 32]);
     let mut blob = header.to_bytes().to_vec();
     blob.extend_from_slice(tail);
@@ -3701,7 +3721,7 @@ pub(crate) fn signed_provenance_by(
         plaintext_size: envelope["plaintext_size"].as_u64().expect("a size"),
         chunk_size: u32::try_from(envelope["chunk_size"].as_u64().expect("a chunk size"))
             .expect("a chunk size fits"),
-        nonce_prefix: [0u8; 7],
+        nonce_prefix: prefix_of(action == Action::Replace),
         key_commitment: Hash32([0; 32]),
         chunk_root: Hash32([0; 32]),
         key_mode,

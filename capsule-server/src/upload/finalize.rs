@@ -230,6 +230,11 @@ pub enum FinalizeFailure {
         reason: &'static str,
     },
 
+    /// The manifest names a second file under an epoch and nonce prefix its asset has already used
+    /// ([`super::nonce`]). The client's action is its own: seal again under a fresh prefix.
+    #[error("the asset has already used this key epoch and nonce prefix for another file")]
+    NonceReused,
+
     /// The bytes could not be made durable: a flush failed, now or earlier in this process.
     #[error("the upload could not be stored durably: {0}")]
     StorageFailed(String),
@@ -256,6 +261,7 @@ impl FinalizeFailure {
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
             Self::ReplaceIncomplete { .. } => error_codes::UPLOAD_REPLACE_INCOMPLETE,
             Self::ReplaceRefused { .. } => error_codes::UPLOAD_STALE_REVIVAL,
+            Self::NonceReused => error_codes::UPLOAD_NONCE_REUSED,
             Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
             Self::StorageFull => error_codes::UPLOAD_STORAGE_FULL,
             Self::Unavailable(_) => error_codes::UPLOAD_UNAVAILABLE,
@@ -1331,7 +1337,8 @@ fn keeps_manifest_bytes(record: &UploadSessionRecord) -> bool {
 ///
 /// Every provenance blob, delegated or not: the server cannot tell an upload by the signing
 /// device from one by another device of the account, so it never takes the uploader's word for
-/// who signed. Answers with the blobs the manifest names.
+/// who signed. A verified manifest is then compared with the headers of the blobs it names and with
+/// the nonces its asset has used. Answers with the blobs the manifest names.
 async fn verify_signer(
     context: &UploadContext,
     record: &UploadSessionRecord,
@@ -1383,6 +1390,7 @@ async fn verify_signer(
                         .map_err(FinalizeFailure::EnvelopeRejected)?;
                 }
             }
+            super::nonce::check(context, &record.asset_id, &manifest.core).await?;
             Ok(named)
         }
         Err(reject) => {

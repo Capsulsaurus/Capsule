@@ -246,6 +246,8 @@ F4. A provenance blob is admitted only as the canonical encoding of a manifest t
 
 F5. The header of an original and of a metadata blob is compared with the manifest that names it, when the later of the two finalizes ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
 
+F5.1. A manifest that names a second file under a key epoch and nonce prefix its asset has used is refused with `error.upload.nonce_reused` (:rule[design/cryptography/encryption#Q4]).
+
 F6. The stage is renamed onto its content address and the directory synced before anything names it.
 
 F7. When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. The hold is :rule[design/filesystem/server#GC5].

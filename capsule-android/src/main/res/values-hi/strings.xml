@@ -2094,6 +2094,7 @@
     <string name="error_upload_malformed_request">अपलोड अनुरोध ग़लत रूप में है।</string>
     <string name="error_upload_missing_checksum">अपलोड अनुरोध में इसकी अखंडता चेकसम नहीं थी।</string>
     <string name="error_upload_missing_offset">अपलोड अनुरोध में इसका स्थिति चिह्न नहीं था।</string>
+    <string name="error_upload_nonce_reused">इस आइटम के लिए यह एन्क्रिप्शन मान पहले ही इस्तेमाल हो चुका है, इसलिए फ़ाइल स्वीकार नहीं की गई। इसे फिर से एन्क्रिप्ट करना होगा।</string>
     <string name="error_upload_offset_mismatch">अपलोड सिंक से बाहर हो गया और फिर से संरेखित हो रहा है।</string>
     <string name="error_upload_owner_not_permitted">आप इस उपयोगकर्ता की ओर से अपलोड नहीं कर सकते।</string>
     <string name="error_upload_range_conflict">इस अपलोड का एक हिस्सा पहले से भेजा जा रहा है। फिर से शुरू हो रहा है…</string>

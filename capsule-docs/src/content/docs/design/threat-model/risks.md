@@ -153,11 +153,11 @@ R3 (planned #1388). :rule[T1] covers ranged offsets and boundary plaintexts, :ru
 
 :::rules[Mitigation]{complete}
 
-R4 (planned #1409). The server refuses a manifest that repeats a prior one's `(asset_id, amk_version, nonce_prefix)` with a different ciphertext hash, and logs it at `ERROR`. An identical hash is a deterministic re-seal and passes. Prefixes come only from the OS generator, and a test pins the source.
+R4. The server refuses a manifest that repeats a prior one's `(asset_id, amk_version, nonce_prefix)` with a different ciphertext hash, and logs it at `ERROR`. An identical hash is a deterministic re-seal and passes. Prefixes come only from the OS generator, and a test pins the source.
 
 :::
 
-**Status.** Open: no keyless repeat check. **Owner:** [](/design/cryptography/encryption/#asset-key-derivation).
+**Status.** Closed for originals: `capsule-server/tests/replace.rs::a_replace_that_reuses_a_nonce_prefix_is_refused`. The writer's own refusal is :rule[design/cryptography/encryption#W1], for derivatives too. **Owner:** [](/design/cryptography/encryption/#asset-key-derivation).
 
 ### Key derivation that differs between implementations
 

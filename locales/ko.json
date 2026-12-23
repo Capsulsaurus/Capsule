@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "이 항목에 이미 사용된 암호화 값이어서 파일을 받지 않았습니다. 다시 암호화해야 합니다.",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "업로드 동기화가 어긋나 다시 정렬하는 중입니다.",
     "origin": "machine",
@@ -10619,15 +10624,15 @@
     "origin": "machine",
     "source": "622f26ba4a168488"
   },
-  "error.upload.storage_full": {
-    "message": "서버의 저장 공간이 부족합니다. 공간이 확보되면 업로드가 재개됩니다.",
-    "origin": "machine",
-    "source": "3f5a359148a3bb0e"
-  },
   "error.upload.storage_failed": {
     "message": "서버에 저장소 문제가 발생했습니다. 다시 시도해 주세요.",
     "origin": "machine",
     "source": "db76c20e9c6fa1bf"
+  },
+  "error.upload.storage_full": {
+    "message": "서버의 저장 공간이 부족합니다. 공간이 확보되면 업로드가 재개됩니다.",
+    "origin": "machine",
+    "source": "3f5a359148a3bb0e"
   },
   "error.upload.storage_inconsistent": {
     "message": "서버에 저장소 문제가 발생했습니다. 다시 시도해 주세요.",

@@ -20,8 +20,8 @@ use capsule_server::index::{AssetIndex, AssetState};
 use capsule_server::store::{AssetId, BlobRole};
 use kynos::http::StatusCode;
 use support::{
-    Fixture, PROTOCOL_VERSION, checksum, create_request, described, payload, replace_request,
-    sign_provenance_body,
+    Fixture, PROTOCOL_VERSION, checksum, create_request, described, described_replacement, payload,
+    replace_request, sign_provenance_body,
 };
 
 /// The asset every case in this file works on — the id `create_request` fixes.
@@ -126,7 +126,7 @@ async fn a_replace_bundle_supersedes_the_original_and_reaches_the_feed() {
     // A device that has already seen the asset, so the replace is an update *to it*.
     let cursor = caught_up(&fixture, &bearer).await;
 
-    let original = described("original", 1, &payload(b'O', 8192));
+    let original = described_replacement("original", 1, &payload(b'O', 8192));
     let metadata = described("metadata", 1, &payload(b'M', 4096));
     assert_ne!(original, first_original);
 
@@ -281,7 +281,7 @@ async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
     let bearer = fixture.bearer().await;
     let (_, head) = publish(&fixture, &bearer).await;
 
-    let original = described("original", 1, &payload(b'O', 8192));
+    let original = described_replacement("original", 1, &payload(b'O', 8192));
     let metadata = described("metadata", 1, &payload(b'M', 4096));
     let original_hex = checksum(&original);
 
@@ -370,7 +370,7 @@ async fn a_replace_that_does_not_chain_onto_the_head_is_refused() {
     let bearer = fixture.bearer().await;
     let (_, head) = publish(&fixture, &bearer).await;
 
-    let original = described("original", 1, &payload(b'O', 8192));
+    let original = described_replacement("original", 1, &payload(b'O', 8192));
     let metadata = described("metadata", 1, &payload(b'M', 4096));
     for (bytes, role) in [(&original, "original"), (&metadata, "metadata")] {
         let body = replace_request(&fixture.clock, bytes, role, &head, None);
@@ -391,4 +391,48 @@ async fn a_replace_that_does_not_chain_onto_the_head_is_refused() {
     );
 
     let _ = head;
+}
+
+/// Q4: a second file under an epoch and nonce prefix the asset has used is refused with its own
+/// code and changes nothing, and the same bytes again are a repeat and pass. The history is the
+/// whole chain, not the head.
+#[tokio::test]
+async fn a_replace_that_reuses_a_nonce_prefix_is_refused() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, created) = publish(&fixture, &bearer).await;
+
+    // Every `replace` the fixture signs names one prefix, so a second one repeats the first's.
+    let mut head = created;
+    let bundle = |tail: u8| {
+        (
+            described_replacement("original", 1, &payload(tail, 8192)),
+            described("metadata", 1, &payload(tail, 4096)),
+        )
+    };
+    for (tail, blobs_held, passes) in [
+        (b'O', false, true),
+        (b'P', false, false),
+        (b'O', true, true),
+    ] {
+        let (original, metadata) = bundle(tail);
+        if !blobs_held {
+            for (bytes, role) in [(&original, "original"), (&metadata, "metadata")] {
+                let body = replace_request(&fixture.clock, bytes, role, &head, None);
+                upload(&fixture, &body, bytes, &bearer).await;
+            }
+        }
+        let (body, manifest) = replace_manifest(&fixture, &head, &original, &metadata);
+        if passes {
+            upload(&fixture, &body, &manifest, &bearer).await;
+            head = checksum(&manifest);
+        } else {
+            let id = fixture.open_session_with(&body, &bearer).await;
+            assert_eq!(
+                refused_at_finalization(&fixture, &bearer, &id, &manifest).await,
+                "error.upload.nonce_reused"
+            );
+        }
+        assert_eq!(held(&fixture, BlobRole::Provenance).await, head);
+    }
 }
