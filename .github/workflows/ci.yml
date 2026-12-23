@@ -52,7 +52,7 @@ jobs:
               - 'Cross.toml'
               - 'mise.toml'
               - 'mise-tasks/**'
-              - 'scripts/cross/**'
+              - 'scripts/**'
               - '.config/nextest.toml'
               - 'hk.pkl'
               - '.cargo/**'
@@ -92,8 +92,6 @@ jobs:
               - 'capsule-web/src/i18n/messages/**'
               - 'capsule-swift/Generated/**'
               - 'capsule-android/src/main/res/values*/strings.xml'
-              # The `prev-release-compat` job's flow.
-              - 'scripts/prev-release-compat.sh'
               # `i18n-guard` scans these client sources for hard-coded literals and
               # physical-direction layout, and the `rust` job is the only CI route to
               # it, so a client-only change must pay the Rust gate. Same surfaces as
@@ -196,6 +194,10 @@ jobs:
               - '.github/dependabot.yml'
               - '.github/actionlint.yaml'
               - 'mise.toml'
+              # What scripts/locked-cargo-check.sh reads besides.
+              - 'hk.pkl'
+              - '**/*Containerfile'
+              - '**/*.gradle.kts'
             # What the server image is built from and proven by.
             image:
               - '.containerignore'
@@ -340,6 +342,29 @@ jobs:
           install: false
       - name: Check advisories, bans and sources
         run: mise run deny-check
+
+  # The same question for the dependencies cargo-deny does not read, and unfiltered for the same
+  # reason: an advisory is published against a lockfile nobody edited.
+  dependency-advisories:
+    name: Web, docs, Gradle and Swift (dependency advisories)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.3" # as in `web` and `docs`
+      # Built from the commit mise.toml pins; the action caches the binary.
+      - name: Set up mise (task runner + dependable)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: "cargo:https://github.com/getkono/dependable"
+      - name: Check advisories
+        run: mise run audit-deps
 
   rust-test:
     name: Rust (tests)
@@ -510,7 +535,7 @@ jobs:
           set -euo pipefail
           log=target/nextest/kill-anywhere.log
           mkdir -p "$(dirname "$log")"
-          cargo nextest run -p capsule-e2e --test kill_anywhere --retries 0 \
+          cargo nextest run --locked -p capsule-e2e --test kill_anywhere --retries 0 \
             --no-tests=fail --success-output final 2>&1 | tee "$log"
           if grep -n 'skipping kill-anywhere' "$log" >&2; then
             echo "kill-anywhere skipped instead of running; check the container runtime." >&2
@@ -551,8 +576,8 @@ jobs:
         run: docker compose -f capsule-server/compose.yaml --profile oidc up -d --wait --wait-timeout 120 dex
       - name: Build the server and the round trip
         run: |
-          cargo build -p capsule-server
-          cargo nextest run -p capsule-cli --test oidc_dex --no-run
+          cargo build --locked -p capsule-server
+          cargo nextest run --locked -p capsule-cli --test oidc_dex --no-run
       # The same arguments as `mise run serve-memory`, run from the binary just built so the
       # readiness probe below waits on boot rather than on a compile.
       - name: Start the OIDC-configured server
@@ -575,7 +600,7 @@ jobs:
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/oidc_dex.log"
-          cargo nextest run -p capsule-cli --test oidc_dex --no-tests=fail --success-output final 2>&1 | tee "$log"
+          cargo nextest run --locked -p capsule-cli --test oidc_dex --no-tests=fail --success-output final 2>&1 | tee "$log"
           if grep -nE 'skipped: ' "$log" >&2; then
             echo "rust-oidc: the round trip skipped instead of running against dex." >&2
             exit 1
@@ -644,7 +669,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build the binaries under test
-        run: cargo build -p capsule-cli -p capsule-server --bins
+        run: cargo build --locked -p capsule-cli -p capsule-server --bins
       - name: Previous release against this build, both directions
         if: ${{ needs.prev-release.outputs.tag != '' }}
         env:
@@ -1039,7 +1064,7 @@ jobs:
     if: always()
     # TODO(track:deferred): re-add `kotlin` and `swift` here when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
-    needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
+    needs: [changes, commit-lint, rust, rust-advisories, dependency-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded

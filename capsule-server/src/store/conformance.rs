@@ -41,13 +41,13 @@ use uuid::Uuid;
 use super::auth::{AuthStateStore, CohortStore, SessionRecord};
 use super::ceremony::{
     ChallengeStore, ChannelStore, DEVICE_SLOW_DOWN_STEP, DevicePollSlot, Direction, DrainOutcome,
-    EnrollmentStore, OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization,
-    PendingDeviceAuthorization, PendingEnrollment, RelayChannel, RelayOutcome, RelayPayload,
-    RevokeAllChallenge,
+    EnrollmentStore, MAILBOX_CAPACITY, OidcAuthorizationStore, OidcDeviceStore,
+    PendingAuthorization, PendingDeviceAuthorization, PendingEnrollment, RelayChannel,
+    RelayOutcome, RelayPayload, RevokeAllChallenge,
 };
 use super::ids::{
-    AssetId, ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, OidcDeviceHandle, OidcNonce,
-    OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
+    AssetId, ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle,
+    OidcNonce, OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
 };
 use super::upload::{
     BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,
@@ -142,6 +142,8 @@ fn session(case: &str, tag: &str, user: &str, offset: i64) -> SessionRecord {
     SessionRecord {
         session_id: SessionId::new(format!("{case}-sid-{tag}")),
         user_id: UserId::new(format!("{case}-{user}")),
+        lineage: LineageId::new(format!("{case}-lineage-{tag}")),
+        rotated_from: Some(SessionId::new(format!("{case}-sid-before-{tag}"))),
         created_at,
         authenticated_at: created_at,
         signed_in_at: created_at,
@@ -186,6 +188,7 @@ fn pending(case: &str, offset: i64) -> PendingAuthorization {
         verifier: PkceVerifier::new(format!("{case}-verifier")),
         redirect_uri: format!("http://127.0.0.1:4242/{case}"),
         binding_challenge: format!("{case}-binding"),
+        reauthenticates: Some(LineageId::new(format!("{case}-lineage"))),
         issued_at: deadline(base(), SignedDuration::from_secs(offset)),
     }
 }
@@ -326,6 +329,14 @@ pub async fn revoke_all_reports_only_sessions_actually_removed(h: &dyn Harness) 
     for record in [&first, &second, &refreshed_away, &untouched] {
         ok(store.open_session(record.clone()).await, "open_session");
     }
+    let signed_in = ok(store.users_with_sessions().await, "users_with_sessions");
+    for user in [&first.user_id, &untouched.user_id] {
+        assert_eq!(
+            signed_in.iter().filter(|held| *held == user).count(),
+            1,
+            "an account with a live session is listed once"
+        );
+    }
     // The refresh path: one session closed individually before the revoke-all runs.
     ok(
         store.close_session(&refreshed_away.session_id).await,
@@ -358,6 +369,9 @@ pub async fn revoke_all_reports_only_sessions_actually_removed(h: &dyn Harness) 
         .is_empty(),
         "a second revoke-all removes nothing and reports nothing"
     );
+    let signed_in = ok(store.users_with_sessions().await, "users_with_sessions");
+    assert!(!signed_in.contains(&first.user_id));
+    assert!(signed_in.contains(&untouched.user_id));
     assert_eq!(
         ok(
             store.sessions_for_user(&untouched.user_id).await,
@@ -529,6 +543,140 @@ pub async fn a_past_cap_lineage_does_not_hide_a_live_one(h: &dyn Harness) {
         ),
         vec![live],
         "and a revoke-all still reaches it"
+    );
+}
+
+/// `successor` takes `record`'s place in its lineage.
+fn successor_of(record: &SessionRecord, tag: &str) -> SessionRecord {
+    SessionRecord {
+        session_id: SessionId::new(format!("{}-{tag}", record.session_id)),
+        rotated_from: Some(record.session_id.clone()),
+        ..record.clone()
+    }
+}
+
+/// A rotation swaps one session for its successor, once: a second one on the same session opens
+/// nothing.
+pub async fn a_session_rotates_once(h: &dyn Harness) {
+    let store = h.auth();
+    let first = session("rotate", "a", "user", 0);
+    ok(store.open_session(first.clone()).await, "open it");
+    let (one, two) = tokio::join!(
+        store.rotate_session(&first.session_id, successor_of(&first, "one")),
+        store.rotate_session(&first.session_id, successor_of(&first, "two")),
+    );
+    let (one, two) = (ok(one, "rotate it"), ok(two, "rotate it again"));
+    assert!(one ^ two, "exactly one of two racing rotations lands");
+    let winner = successor_of(&first, if one { "one" } else { "two" });
+    assert_eq!(
+        ok(store.sessions_for_user(&first.user_id).await, "list them"),
+        vec![winner.clone()],
+        "the presented session is gone and one successor stands"
+    );
+    assert_eq!(
+        ok(store.read_session(&winner.session_id).await, "read it"),
+        Some(winner)
+    );
+}
+
+/// A re-authentication that lands after a refresh read the session, and before it rotates it,
+/// survives the rotation.
+pub async fn a_rotation_keeps_a_re_authentication_it_did_not_read(h: &dyn Harness) {
+    let store = h.auth();
+    let read = session("rotate-fresh", "a", "user", 0);
+    ok(store.open_session(read.clone()).await, "open it");
+    let proved = read.authenticated_at + SignedDuration::from_secs(90);
+    present(
+        ok(
+            store.mark_authenticated(&read.session_id, proved).await,
+            "re-authenticate",
+        ),
+        "the live session it marks",
+    );
+
+    let successor = successor_of(&read, "next");
+    assert!(ok(
+        store
+            .rotate_session(&read.session_id, successor.clone())
+            .await,
+        "rotate it"
+    ));
+    assert_eq!(
+        ok(store.read_session(&successor.session_id).await, "read it"),
+        Some(SessionRecord {
+            authenticated_at: proved,
+            ..successor
+        })
+    );
+}
+
+/// Closing a lineage ends every session of it and no other sign-in's, and a rotation that lost
+/// to it opens nothing.
+pub async fn closing_a_lineage_ends_its_sessions_and_no_others(h: &dyn Harness) {
+    let store = h.auth();
+    let first = session("close-lineage", "a", "user", 0);
+    let other = session("close-lineage", "b", "user", 1);
+    ok(store.open_session(first.clone()).await, "open it");
+    ok(store.open_session(other.clone()).await, "open another");
+
+    let successor = successor_of(&first, "next");
+    let (closed, rotated) = tokio::join!(
+        store.close_lineage(&first.lineage),
+        store.rotate_session(&first.session_id, successor.clone()),
+    );
+    let (closed, rotated) = (ok(closed, "close the lineage"), ok(rotated, "rotate it"));
+    let expected = if rotated { successor } else { first.clone() };
+    assert_eq!(closed, vec![expected], "whichever came first, it is ended");
+    assert_eq!(
+        ok(store.sessions_for_user(&first.user_id).await, "list them"),
+        vec![other]
+    );
+    assert_eq!(
+        ok(store.close_lineage(&first.lineage).await, "close it again"),
+        vec![]
+    );
+}
+
+/// A lineage is found by its id through a rotation, and by nothing once it has ended.
+pub async fn a_lineage_is_read_through_its_live_session(h: &dyn Harness) {
+    let store = h.auth();
+    let first = session("lineage", "a", "user", 0);
+    let stranger = session("lineage", "b", "user", 0);
+    ok(store.open_session(first.clone()).await, "open the first");
+    ok(store.open_session(stranger).await, "open another sign-in");
+    assert_eq!(
+        ok(
+            store.session_of_lineage(&first.lineage).await,
+            "read the lineage"
+        ),
+        Some(first.clone())
+    );
+
+    ok(store.close_session(&first.session_id).await, "close it");
+    let successor = SessionRecord {
+        session_id: SessionId::new("lineage-sid-successor"),
+        ..first.clone()
+    };
+    ok(
+        store.open_session(successor.clone()).await,
+        "open its successor",
+    );
+    assert_eq!(
+        ok(
+            store.session_of_lineage(&first.lineage).await,
+            "read the rotated lineage"
+        ),
+        Some(successor.clone())
+    );
+
+    ok(store.close_session(&successor.session_id).await, "end it");
+    assert_eq!(
+        ok(
+            store.session_of_lineage(&first.lineage).await,
+            "read the ended lineage"
+        ),
+        None,
+        "another sign-in of the same account is not this lineage"
     );
 }
 
@@ -2043,6 +2191,33 @@ pub async fn relayed_payloads_drain_in_order_and_by_direction(h: &dyn Harness) {
         DrainOutcome::Drained(vec![RelayPayload::new("toward-a")]),
         "and draining one direction leaves the other intact"
     );
+
+    // The bound holds against posts at once, and a drain makes room again.
+    let post = || store.enqueue(&channel, Direction::ToEnrollee, RelayPayload::new("flood"));
+    for _ in 1..MAILBOX_CAPACITY {
+        ok(post().await, "enqueue");
+    }
+    let (first, second, third) = tokio::join!(post(), post(), post());
+    let refused = [first, second, third]
+        .into_iter()
+        .filter(|outcome| matches!(outcome, Ok(RelayOutcome::Full)))
+        .count();
+    assert_eq!(refused, 2, "one of three racing posts takes the last place");
+    let DrainOutcome::Drained(held) =
+        ok(store.drain(&channel, Direction::ToEnrollee).await, "drain")
+    else {
+        panic!("the channel is live");
+    };
+    assert_eq!(held.len(), MAILBOX_CAPACITY);
+    assert_eq!(
+        ok(
+            store
+                .enqueue(&channel, Direction::ToEnrollee, RelayPayload::new("after"))
+                .await,
+            "enqueue"
+        ),
+        RelayOutcome::Enqueued { depth: 1 }
+    );
 }
 
 /// Closing a channel takes both mailboxes with it.
@@ -2227,6 +2402,10 @@ pub async fn run_all(h: &dyn Harness) {
     an_expired_session_leaves_no_listing_entry_behind(h).await;
     a_past_cap_lineage_does_not_hide_a_live_one(h).await;
     restoring_a_session_keeps_its_original_deadline(h).await;
+    a_lineage_is_read_through_its_live_session(h).await;
+    a_session_rotates_once(h).await;
+    a_rotation_keeps_a_re_authentication_it_did_not_read(h).await;
+    closing_a_lineage_ends_its_sessions_and_no_others(h).await;
 
     upload_session_round_trips_every_field(h).await;
     uploader_listing_is_ordered_and_scoped(h).await;

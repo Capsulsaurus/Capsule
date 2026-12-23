@@ -159,7 +159,7 @@ pub enum UpgradeRejection {
 
     /// A collaborator could not answer.
     #[error("the upgrade could not be recorded")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -210,7 +210,7 @@ pub enum PhaseRejection {
 
     /// A collaborator could not answer.
     #[error("the album's upgrade phase could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -274,7 +274,7 @@ pub enum AbortRejection {
 
     /// A collaborator could not answer.
     #[error("the upgrade could not be ended")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

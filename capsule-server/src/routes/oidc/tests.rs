@@ -86,8 +86,10 @@ fn every_rejection_publishes_its_catalog_code() {
         OidcAuthorizeRejection::Unavailable { code } if code == error_codes::AUTH_UNAVAILABLE
     ));
     assert!(matches!(
-        OidcAuthorizeRejection::rate_limited(),
-        OidcAuthorizeRejection::RateLimited { code } if code == error_codes::AUTH_RATE_LIMITED
+        OidcAuthorizeRejection::from(Refusal::Limited {
+            retry_after: jiff::Timestamp::UNIX_EPOCH,
+        }),
+        OidcAuthorizeRejection::RateLimited { code, .. } if code == error_codes::AUTH_RATE_LIMITED
     ));
     assert!(matches!(
         OidcAuthorizeRejection::at_capacity(),

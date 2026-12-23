@@ -14,6 +14,7 @@ governs:
   - capsule-sdk/src/ffi.rs
   - capsule-sdk/src/ffi
   - capsule-sdk/src/net.rs
+  - capsule-sdk/src/albums.rs
 ---
 
 Every client, the command line and the native apps alike, reaches a server through `capsule-sdk`. It is the one place where a property of the network path can be promised once and hold for all of them. This page states those promises. The protocols it speaks are on their own pages.
@@ -22,17 +23,17 @@ Every client, the command line and the native apps alike, reaches a server throu
 
 Without one path, each client would hold tokens, refresh them, negotiate versions, retry and report progress in its own way. The bugs would differ per platform, and a token would cross into code that logs it.
 
-Not every request goes through one seam yet. Upload, ranged reads, album provisioning, storage verification and the four signed CBOR operations are hand-written beside the generated client ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)). They use the same HTTP client, handshake and session.
+Not every request goes through one seam yet. Hand-written beside the generated client are the requests that open, refresh and end a session, upload, ranged reads, album provisioning, storage verification and the four signed CBOR operations ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)). Their HTTP clients come from the same builder, so the TLS stack, the trusted roots and the handshake are the same, and they use the same session.
 
 ## Design
 
-A generated client covers plain requests. Around it the SDK adds a session, version negotiation, retry, path planning and an event stream. What is hand-written is orchestration: the upload state machine, the sync cursor, ranged fetches.
+A generated client covers plain requests. Around it the SDK adds a session, version negotiation, retry, path planning and an event stream. What is meant to stay hand-written is orchestration: the upload state machine, the sync cursor, the fetch loop.
 
 ```mermaid title="Layers"
 flowchart TB
     A[CLI and native apps] --> F[Workflows: sign-in, push, fetch, sync]
     F --> G[Generated client]
-    F --> H[Hand-written upload and ranged reads]
+    F --> H[Hand-written requests]
     G --> S[Session, handshake, refresh]
     H --> S
     S --> T[HTTP client, rustls]
@@ -42,11 +43,11 @@ flowchart TB
 
 :::rules[Session and negotiation]{complete}
 
-S1. The SDK owns the tokens. No token crosses the interface to a native app.
+S1. The SDK owns the session's tokens. No access or refresh token crosses the interface to a native app. The token that joins a password to its second factor does, because the app holds it while the person finds the code. It works once and opens nothing without the code.
 
-S2. A token is refreshed before it expires, and once more when the server says it was refused. Concurrent refreshes become one. A call is replayed at most once, and only if its body can be sent again whole.
+S2. A token is refreshed before it expires, and once more when the server refuses it. Concurrent refreshes become one. A call is replayed at most once, and only if its body can be sent again whole. The generated client replays only when the error code says the token was refused, since a wrong password also answers `401` and a replay would count it twice. A hand-written request replays on any `401`, so none may carry a password or a code.
 
-S3. Every request to a Capsule server carries this build's protocol handshake. A request to a place-name mirror carries none, and no session (:rule[design/places#N8]). A server that advertises a window or a client floor that excludes this build is remembered per origin, and later writes to it are refused before they leave. Reads are never refused locally, and neither is session upkeep.
+S3. Every request to a Capsule server carries this build's protocol handshake. A request to a place-name mirror carries none, and no session (:rule[design/places#N8]). A server that advertises a window or a client floor that excludes this build is remembered per origin, and later writes to it are refused before they leave. Reads are never refused locally, and neither is session upkeep. A read is a `GET`, `HEAD` or `OPTIONS`: a question asked by `POST`, storage verification among them, is refused like a write.
 
 S4. A write whose own answer first reveals that this build is too old has already landed and is reported as the server answered it. Reporting a landed write as failed would invite a duplicate.
 
@@ -58,7 +59,7 @@ S5 (planned #1459). Every call to a declared operation leaves through the genera
 
 T1. Retry, stall and marking follow [](/design/networking-adverse/), and the plan for a path follows [](/design/networking-admission/). Both take injected clocks and randomness, so their rules are deterministic tests.
 
-T2. A connection dialled on one path carries no new upload of a session on another. A new path generation builds a new client.
+T2. In a native app, no upload or download starts on a connection that was dialled on an earlier path: the app reports each path change, and a new path generation builds a new client. Those in flight keep theirs until they end. The command line reports no path and keeps one client.
 
 T3 (planned #1461). Response bodies are bounded after decoding.
 
@@ -68,9 +69,9 @@ T3 (planned #1461). Response bodies are bounded after decoding.
 
 E1. Transfer progress is a typed event stream. A transfer never waits on its observer: one that falls behind is told how many events it missed and the transfer goes on. Progress is advisory, and the result is what the call returns.
 
-E2. One transfer's events arrive in the order its state machine took the steps, name the blob, and serialize and parse back to the same value.
+E2. One transfer's events arrive in the order its state machine took the steps. Each names its blob, except the server's verdict on storage, which names the asset. Each serializes and parses back to the same value.
 
-E3. An event holds offsets, sizes, content addresses and session ids, and neither plaintext nor key material.
+E3. An event holds offsets, sizes, counts, waits, content addresses, and asset and session ids, and neither plaintext nor key material.
 
 :::
 

@@ -14,6 +14,13 @@
 //! - **The listing is in address order.** `marks` walks addresses by their bytes, which is the
 //!   order the blob store enumerates in and the order a collection report reads in.
 //!
+//! # Faults and interleavings
+//!
+//! [`run_collector`] drives a whole collection pass over the mark store under test, with the
+//! clock stepped back, with the disk failing the removal, and with a claim committing between
+//! the collector's last question and the removal. An **asset row** committing at that last point
+//! is not a case yet: nothing excludes it today, and the lock that will is #1367's.
+//!
 //! # Reusing a harness
 //!
 //! Every case scopes its own addresses, so cases may share one store and [`run_all`] does. The
@@ -528,6 +535,182 @@ pub async fn a_shared_blob_survives_purging_one_holder(
 }
 
 // ===========================================================================================
+// Faults and interleavings
+// ===========================================================================================
+
+/// A pulled-album claim that commits at the one point only a forced interleaving reaches: after
+/// the collector has asked whether anything holds the blob, and before it removes it.
+#[derive(Debug, Default)]
+struct ClaimAtTheSweep(std::sync::atomic::AtomicBool);
+
+impl super::HeldBlobs for ClaimAtTheSweep {
+    fn holds<'a>(&'a self, _address: &'a ContentAddress) -> crate::store::StoreFuture<'a, bool> {
+        Box::pin(async { Ok(false) })
+    }
+
+    fn sweep_unless_held<'a>(
+        &'a self,
+        _address: &'a ContentAddress,
+        sweep: crate::store::StoreFuture<'a, ()>,
+    ) -> crate::store::StoreFuture<'a, bool> {
+        Box::pin(async move {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                return Ok(true);
+            }
+            sweep.await?;
+            Ok(false)
+        })
+    }
+}
+
+/// One orphan blob, already marked, and the collector over it.
+struct MarkedOrphan {
+    context: super::CollectionContext,
+    blobs: std::sync::Arc<crate::blob::InMemoryBlobStore>,
+    clock: std::sync::Arc<SteppedClock>,
+    claims: std::sync::Arc<ClaimAtTheSweep>,
+    address: ContentAddress,
+    marked_at: Timestamp,
+}
+
+impl MarkedOrphan {
+    /// A fresh collector over `marks`, after the pass that marks `case`'s one orphan.
+    async fn new(marks: std::sync::Arc<dyn CollectionStore>, case: &str) -> Self {
+        use std::sync::Arc;
+
+        use crate::blob::BlobStore;
+
+        let marked_at = at(1_000_000);
+        let blobs = Arc::new(crate::blob::InMemoryBlobStore::new());
+        let clock = Arc::new(SteppedClock(std::sync::Mutex::new(marked_at)));
+        let claims = Arc::new(ClaimAtTheSweep::default());
+        let address = address(case, "orphan");
+        ok(marks.unmark(&address).await, "clear an earlier run's mark");
+        blobs
+            .put(&address, b"an orphan")
+            .await
+            .expect("the blob store stores");
+        let context = super::CollectionContext::new(
+            super::References::new(
+                Arc::new(crate::index::memory::InMemoryAssetIndex::new()),
+                Arc::new(
+                    crate::store::memory::InMemoryUploadSessions::with_default_ttl(clock.clone()),
+                ),
+                Arc::new(crate::drop::InMemoryDrops::new()),
+                Arc::new(crate::share::InMemoryShares::new()),
+            )
+            .with_held_blobs(claims.clone()),
+            blobs.clone(),
+            marks,
+            Arc::new(crate::quota::InMemoryQuota::new()),
+            clock.clone(),
+            super::DEFAULT_GRACE_WINDOW,
+        );
+        let report = ok(
+            super::collect(&context, super::Mode::Apply).await,
+            "the marking pass",
+        );
+        assert_eq!(report.marked, vec![address.clone()]);
+        Self {
+            context,
+            blobs,
+            clock,
+            claims,
+            address,
+            marked_at,
+        }
+    }
+
+    /// One applied pass.
+    async fn collect(&self) -> Result<super::CollectionReport, StoreError> {
+        super::collect(&self.context, super::Mode::Apply).await
+    }
+
+    /// Whether the store still holds the blob.
+    async fn is_stored(&self) -> bool {
+        use crate::blob::BlobStore;
+
+        self.blobs
+            .stat(&self.address)
+            .await
+            .expect("the blob store answers")
+            .is_some()
+    }
+
+    /// The mark's instant, if the blob is marked.
+    async fn marked_since(&self) -> Option<Timestamp> {
+        ok(
+            self.context.marks().marked_since(&self.address).await,
+            "marked_since",
+        )
+    }
+}
+
+/// A clock stepped back past the mark sweeps nothing and moves no mark, and the window still
+/// ends where it was to end.
+pub async fn a_clock_stepped_back_sweeps_nothing_early(marks: std::sync::Arc<dyn CollectionStore>) {
+    let orphan = MarkedOrphan::new(marks, "stepped-back").await;
+    for step in [
+        SignedDuration::from_hours(-48),
+        SignedDuration::from_hours(48) + super::DEFAULT_GRACE_WINDOW,
+    ] {
+        orphan.clock.advance(step);
+        let report = ok(orphan.collect().await, "a pass inside the window");
+        assert_eq!(report, super::CollectionReport::default());
+        assert!(orphan.is_stored().await);
+        assert_eq!(orphan.marked_since().await, Some(orphan.marked_at));
+    }
+
+    orphan.clock.advance(SignedDuration::from_secs(1));
+    let report = ok(orphan.collect().await, "a pass past the window");
+    assert_eq!(report.swept, vec![orphan.address.clone()]);
+}
+
+/// A removal the disk refuses fails the pass with the mark kept, so the next pass sweeps the
+/// blob instead of forgetting it or starting its window again.
+pub async fn a_removal_that_fails_keeps_the_mark(marks: std::sync::Arc<dyn CollectionStore>) {
+    use crate::blob::conformance::Harness as _;
+
+    let orphan = MarkedOrphan::new(marks, "failed-removal").await;
+    orphan
+        .clock
+        .advance(super::DEFAULT_GRACE_WINDOW + SignedDuration::from_secs(1));
+
+    orphan.blobs.faults().arm(0);
+    let outcome = orphan.collect().await;
+    assert!(orphan.blobs.faults().disarm(), "the removal met the fault");
+    assert!(outcome.is_err(), "a pass reports what the disk did");
+    assert!(orphan.is_stored().await);
+    assert_eq!(orphan.marked_since().await, Some(orphan.marked_at));
+
+    let report = ok(orphan.collect().await, "the pass after the fault");
+    assert_eq!(report.swept, vec![orphan.address.clone()]);
+    assert!(!orphan.is_stored().await);
+    assert_eq!(orphan.marked_since().await, None);
+}
+
+/// A claim that commits after the collector's last question and before its removal keeps the
+/// bytes and cancels the mark, so a later release starts a whole new window.
+pub async fn a_claim_landing_at_the_sweep_keeps_the_blob(
+    marks: std::sync::Arc<dyn CollectionStore>,
+) {
+    let orphan = MarkedOrphan::new(marks, "claimed-at-sweep").await;
+    orphan
+        .clock
+        .advance(super::DEFAULT_GRACE_WINDOW + SignedDuration::from_secs(1));
+
+    orphan
+        .claims
+        .0
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let report = ok(orphan.collect().await, "the contested pass");
+    assert_eq!(report.unmarked, vec![orphan.address.clone()]);
+    assert!(report.swept.is_empty(), "{report:?}");
+    assert!(orphan.is_stored().await);
+    assert_eq!(orphan.marked_since().await, None);
+}
+
+// ===========================================================================================
 // The whole suite
 // ===========================================================================================
 
@@ -544,6 +727,13 @@ pub async fn run_all(h: &dyn Harness) {
     the_listing_is_in_address_order(h).await;
     a_sweep_needs_the_mark_and_no_reference(h).await;
     an_unmark_waits_for_the_sweep(h).await;
+}
+
+/// Run every fault and interleaving case against one mark store, in order.
+pub async fn run_collector(marks: std::sync::Arc<dyn CollectionStore>) {
+    a_clock_stepped_back_sweeps_nothing_early(marks.clone()).await;
+    a_removal_that_fails_keeps_the_mark(marks.clone()).await;
+    a_claim_landing_at_the_sweep_keeps_the_blob(marks).await;
 }
 
 #[cfg(test)]

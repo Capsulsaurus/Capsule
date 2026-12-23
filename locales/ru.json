@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "Эта учётная запись заблокирована после слишком большого числа неудачных попыток входа.",
+  "error.auth.at_capacity": {
+    "message": "Сейчас этим пользуется слишком много людей. Повторите попытку немного позже.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "Подтвердите, что это вы, войдя снова, и повторите попытку.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "Это не ваш текущий пароль.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Учётная запись с этим адресом электронной почты здесь уже существует. Войдите с помощью её пароля.",
+    "message": "Учётная запись с этим адресом электронной почты здесь уже существует и не связана с этим способом входа. Войдите с помощью её пароля, если сервер это разрешает, или попросите того, кто управляет сервером, связать учётную запись.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Уже выполняется слишком много входов. Повторите попытку через минуту.",
@@ -9788,6 +9793,11 @@
     "message": "Единый вход на этом сервере не настроен.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Поставщик удостоверений не подтвердил новый вход в эту учётную запись. Повторите попытку и войдите как тот же пользователь.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "Этот вход не может вернуться в приложение.",
@@ -10323,6 +10333,11 @@
     "message": "Войдите снова.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule не удалось проверить ваш вход прямо сейчас. Повторите попытку.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "Часть этого запроса некорректна.",
@@ -10893,6 +10908,11 @@
     "message": "Общий доступ",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "Исходный код",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "Использовано 15 ГБ из 2 ТБ",

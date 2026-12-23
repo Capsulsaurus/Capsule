@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "Dieses Konto ist nach zu vielen fehlgeschlagenen Anmeldeversuchen gesperrt.",
+  "error.auth.at_capacity": {
+    "message": "Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "Das ist nicht dein aktuelles Passwort.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse. Melde dich stattdessen mit dessen Passwort an.",
+    "message": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse, das nicht mit dieser Anmeldung verknüpft ist. Melde dich mit dessen Passwort an, falls dieser Server das zulässt, oder bitte die Person, die den Server betreibt, das Konto zu verknüpfen.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Es laufen bereits zu viele Anmeldungen. Bitte versuche es gleich noch einmal.",
@@ -9788,6 +9793,11 @@
     "message": "Single Sign-On ist auf diesem Server nicht eingerichtet.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Dein Identitätsanbieter hat keine neue Anmeldung bei diesem Konto bestätigt. Versuche es erneut und melde dich als dieselbe Person an.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "Diese Anmeldung kann nicht zu dieser App zurückkehren.",
@@ -10323,6 +10333,11 @@
     "message": "Bitte melde dich erneut an.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule konnte deine Anmeldung gerade nicht prüfen. Bitte versuche es erneut.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "Ein Teil dieser Anfrage ergab keinen Sinn.",
@@ -10893,6 +10908,11 @@
     "message": "Teilen",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "Quellcode",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "15 GB von 2 TB belegt",

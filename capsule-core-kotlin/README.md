@@ -1,10 +1,11 @@
 # capsule-core-kotlin
 
-A standalone Android-library harness that links the compiled `capsule-sdk` over its `capsule_sdk`
+An Android-library harness that links the compiled `capsule-sdk` over its `capsule_sdk`
 uniffi bindings (the app-facing namespace, which reaches `capsule-core` for every cryptographic
 step) and proves it works from Kotlin **before** any Android app integration. It ships the
-per-platform `FfiHardwareSigner` references and a smoke test. (It is also the module the root
-`settings.gradle.kts` wires as `:core`; here it builds on its own so it can be tested in isolation.)
+per-platform `FfiHardwareSigner` references and a smoke test. The root build includes it as `:core`,
+and its tests run without the app. It is not a build of its own: one build root is what lets Gradle
+verify every artifact against `gradle/verification-metadata.xml`.
 
 | File | What it is |
 | --- | --- |
@@ -20,12 +21,11 @@ The generated `capsule_sdk.kt` is **not** committed; `stage-bindings.sh` emits i
 ## Test it (the documented dev machine)
 
 ```sh
-cd capsule-core-kotlin
-./stage-bindings.sh        # builds libcapsule_sdk + stages the generated Kotlin bindings
-./gradlew test             # JVM software smoke (JNA loads the host libcapsule_sdk)
+capsule-core-kotlin/stage-bindings.sh   # builds libcapsule_sdk + stages the generated Kotlin bindings
+./gradlew :core:test                    # JVM software smoke (JNA loads the host libcapsule_sdk)
 ```
 
-Or let Gradle stage the bindings for you: `./gradlew test -Pcapsule.wireFfi` runs
+Or let Gradle stage the bindings for you: `./gradlew :core:test -Pcapsule.wireFfi` runs
 the `stageUniffiBindings` task (equivalent to `./stage-bindings.sh`) automatically. The flag
 is off by default so the lint-only lane (ktlint/detekt) needs no Rust toolchain; the repo's
 `mise run test-kotlin` / `build-kotlin` pass it for you.
@@ -34,7 +34,7 @@ On-device StrongBox (a physical device with a secure element; an emulator only h
 
 ```sh
 # -Pcapsule.wireFfi also runs `buildAndroidJniLibs` (cargo-ndk → src/main/jniLibs/<abi>/):
-./gradlew connectedAndroidTest -Pcapsule.wireFfi
+./gradlew :core:connectedAndroidTest -Pcapsule.wireFfi
 ```
 
 ## ⚠️ Toolchain prerequisites / known caveats

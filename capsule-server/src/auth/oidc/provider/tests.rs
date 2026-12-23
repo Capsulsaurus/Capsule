@@ -187,6 +187,7 @@ async fn the_disabled_provider_answers_not_configured() {
         state: &state,
         nonce: &nonce,
         code_challenge: "x",
+        reauthenticate: false,
     };
     assert_eq!(
         Disabled.authorization_url(&request).await,

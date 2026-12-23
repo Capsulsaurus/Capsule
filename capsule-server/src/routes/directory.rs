@@ -30,7 +30,7 @@
 //! [`DirectoryCopy`] — the document and the identity key presented with it — beside the ledger
 //! under the document's hash, because the store keeps only the version in force and a rebuild
 //! reads every version from the blob root ([`crate::ledger::directory`]). A ledger that cannot
-//! attach or append refuses the publish with the surface's `500` and nothing is stored. A publish the store then refuses (a stale version, a
+//! attach or append refuses the publish with the surface's `503` and nothing is stored. A publish the store then refuses (a stale version, a
 //! foreign identity key) leaves its entry behind, unresolved, exactly as a refused lifecycle op
 //! does: the ledger records what was offered and in what order, and whatever replays it has to
 //! re-run the store's checks (strictly advancing version, the account's identity anchor) to
@@ -49,7 +49,7 @@
 //! | fetch `200` (`application/cbor`, verbatim) | kept |
 //! | fetch `404` | kept, and now carries `error.directory.not_published`; the Salvo body had no code |
 //! | `401` | kept, and now the framework's |
-//! | `500` | kept, with `error.directory.unavailable` |
+//! | `503` | kept, with `error.directory.unavailable` |
 //!
 //! The retired `GET .../directory/{user_id}` was one of the four Salvo operations spargen 0.4
 //! refuses outright: it carried a path template variable and declared **no path parameters**, so
@@ -181,7 +181,7 @@ pub enum PublishRejection {
 
     /// The store could not answer.
     #[error("the device directory could not be published")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -203,7 +203,7 @@ pub enum FetchRejection {
 
     /// The store could not answer.
     #[error("the device directory could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "로그인 시도 실패 횟수가 너무 많아 이 계정이 잠겼습니다.",
+  "error.auth.at_capacity": {
+    "message": "지금 이용자가 너무 많습니다. 잠시 후 다시 시도해 주세요.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "다시 로그인하여 본인임을 확인한 후 다시 시도해 주세요.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "현재 비밀번호가 올바르지 않습니다.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "이 이메일 주소로 등록된 계정이 이미 있습니다. 해당 계정의 비밀번호로 로그인해 주세요.",
+    "message": "이 이메일 주소로 등록된 계정이 이미 있으며 이 로그인 방식과 연결되어 있지 않습니다. 이 서버에서 허용하는 경우 해당 계정의 비밀번호로 로그인하거나, 서버 운영자에게 계정 연결을 요청하세요.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "이미 진행 중인 로그인이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
@@ -9788,6 +9793,11 @@
     "message": "이 서버에는 통합 인증(SSO)이 설정되어 있지 않습니다.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "ID 제공업체가 이 계정에 대한 새로운 로그인을 확인하지 않았습니다. 같은 사용자로 다시 로그인해 주세요.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "해당 로그인은 이 앱으로 돌아올 수 없습니다.",
@@ -10323,6 +10333,11 @@
     "message": "다시 로그인해 주세요.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule이 지금 로그인 상태를 확인하지 못했습니다. 다시 시도해 주세요.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "요청의 일부를 이해할 수 없습니다.",
@@ -10893,6 +10908,11 @@
     "message": "공유",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "소스 코드",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "2TB 중 15GB 사용",

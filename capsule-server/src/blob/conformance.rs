@@ -27,12 +27,21 @@
 //! [`a_partially_populated_shard_tree_enumerates_completely`]. Those three are why the shard is
 //! affordable, and they are the cases a new adapter is most likely to fail.
 //!
+//! # Faults
+//!
+//! Every durable step of an adapter - an `fsync`, a rename - can be made to fail once, through
+//! [`Harness::faults`]. The fault cases walk the steps of an operation one at a time and stop at
+//! the first run no fault reached, so an adapter that gains a step gains its case. What they
+//! assert is what holds whichever step failed: an operation that could not make bytes durable
+//! never reports success, and the bytes are still whole somewhere the store can name.
+//!
 //! # Reusing a harness
 //!
 //! Every case scopes its addresses and upload identifiers to itself, so cases may share one
 //! harness and [`run_all`] does.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, PoisonError};
 
 use jiff::Timestamp;
 
@@ -43,8 +52,60 @@ use super::{
 };
 use crate::store::UploadId;
 
-/// The store under test, plus the one thing a suite cannot do through the port: plant something
-/// that is not a blob.
+/// Fails one chosen durable step - an `fsync` or a rename - as a disk that answers `EIO` does.
+///
+/// An adapter calls [`Self::step`] where it is about to make something durable; unarmed, that
+/// answers `Ok` and changes nothing.
+#[derive(Debug, Default)]
+pub struct DurabilityFaults {
+    /// How many steps may still pass before one fails, while armed.
+    countdown: Mutex<Option<usize>>,
+}
+
+impl DurabilityFaults {
+    /// Fail the step after the next `passing` ones, once.
+    pub fn arm(&self, passing: usize) {
+        *self
+            .countdown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(passing);
+    }
+
+    /// Stop injecting, and say whether the fault was met.
+    pub fn disarm(&self) -> bool {
+        self.countdown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+            .is_none()
+    }
+
+    /// One durable step.
+    ///
+    /// # Errors
+    ///
+    /// An I/O error where this is the step [`Self::arm`] chose.
+    pub fn step(&self) -> std::io::Result<()> {
+        let mut countdown = self
+            .countdown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match *countdown {
+            None => Ok(()),
+            Some(0) => {
+                *countdown = None;
+                Err(std::io::Error::other("injected: input/output error"))
+            }
+            Some(left) => {
+                *countdown = Some(left - 1);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The store under test, plus the two things a suite cannot do through the port: plant something
+/// that is not a blob, and make the disk under it fail.
 ///
 /// `plant_debris` is the seam that keeps the suite backend-agnostic, exactly as `advance` is for
 /// the state-store suite. A filesystem harness writes a file into the shard tree; the in-memory
@@ -56,6 +117,15 @@ pub trait Harness: Send + Sync {
 
     /// Plant an entry that is not a blob, named relative to the finalized store's root.
     fn plant_debris(&self, relative: &str) -> BlobFuture<'_, ()>;
+
+    /// The faults the store under test consults at each durable step.
+    fn faults(&self) -> &DurabilityFaults;
+
+    /// Put the store in the state a restarted process opens it in.
+    ///
+    /// An adapter may refuse every write once a flush has failed, until its process restarts, so
+    /// the fault cases restart it before they try again.
+    fn restart(&self) {}
 }
 
 /// Unwrap a store result, failing with the operation that was expected to work.
@@ -947,6 +1017,190 @@ pub async fn quarantining_an_absent_address_holds_nothing(h: &dyn Harness) {
 }
 
 // ===========================================================================================
+// Faults
+// ===========================================================================================
+
+/// More durable steps than any one operation takes; past it, the fault is not being consulted.
+const MOST_STEPS: u16 = 32;
+
+/// The address a fault case uses for step `nth`, in directories no other step has made.
+///
+/// Making a shard is itself a durable step, so attempts that shared one would each take fewer
+/// steps than the last and the walk would end before it reached the final ones.
+fn fault_address(first_shard: u16, case: &str, nth: u16) -> ContentAddress {
+    shard_address(&format!("{:02x}{nth:02x}", first_shard + nth), case, nth)
+}
+
+/// The whole of `address`, if the store holds it.
+async fn stored(h: &dyn Harness, address: &ContentAddress) -> Option<Vec<u8>> {
+    ok(h.store().read_at(address, 0, 1024).await, "read_at")
+}
+
+/// Whether the operation a fault was armed for got past every step it takes. Restarts the store
+/// when it did not, so that the case can go on writing to it.
+///
+/// `nth` is the step that was to fail. At least one step must have been reachable, or the
+/// adapter never consults the faults and the case would prove nothing.
+fn past_the_last_step(h: &dyn Harness, nth: u16) -> bool {
+    if h.faults().disarm() {
+        assert!(
+            nth < MOST_STEPS,
+            "an operation cannot take this many durable steps"
+        );
+        h.restart();
+        return false;
+    }
+    assert!(nth > 0, "the operation consulted no durable step at all");
+    true
+}
+
+/// A staged range whose flush fails is not reported written, and the retry of the same range
+/// leaves the bytes the caller sent.
+pub async fn a_staged_write_that_cannot_be_flushed_fails_and_can_be_retried(h: &dyn Harness) {
+    let store = h.store();
+    for nth in 0.. {
+        let upload = upload("fault-write", &nth.to_string());
+        ok(store.begin(&upload).await, "begin");
+        ok(store.write_staged(&upload, 0, b"0123").await, "write");
+
+        h.faults().arm(nth.into());
+        let outcome = store.write_staged(&upload, 4, b"456789").await;
+        let done = past_the_last_step(h, nth);
+        assert_eq!(
+            outcome.is_ok(),
+            done,
+            "a write reports what the disk did: {outcome:?}"
+        );
+
+        ok(store.write_staged(&upload, 4, b"456789").await, "the retry");
+        assert_eq!(
+            ok(store.read_staged_at(&upload, 0, 64).await, "read"),
+            Some(b"0123456789".to_vec())
+        );
+        if done {
+            break;
+        }
+    }
+}
+
+/// A commit that could not be made durable is never reported placed, and wherever it stopped the
+/// bytes are whole: still staged, or at their address.
+pub async fn a_commit_that_cannot_be_made_durable_fails_and_loses_nothing(h: &dyn Harness) {
+    let store = h.store();
+    let bytes = b"bytes a failing disk must not lose".to_vec();
+    for nth in 0.. {
+        let upload = upload("fault-commit", &nth.to_string());
+        let address = fault_address(0x40, "fault-commit", nth);
+        ok(store.begin(&upload).await, "begin");
+        ok(store.write_staged(&upload, 0, &bytes).await, "write");
+
+        h.faults().arm(nth.into());
+        let outcome = store.commit(&upload, &address).await;
+        let done = past_the_last_step(h, nth);
+        assert_eq!(
+            outcome.is_ok(),
+            done,
+            "a commit reports what the disk did: {outcome:?}"
+        );
+
+        let staged = ok(store.read_staged_at(&upload, 0, 1024).await, "read");
+        let placed = stored(h, &address).await;
+        assert!(
+            staged.is_some() != placed.is_some(),
+            "the bytes are in exactly one place after a failure at step {nth}"
+        );
+        assert_eq!(staged.or(placed), Some(bytes.clone()));
+        if done {
+            break;
+        }
+    }
+}
+
+/// A direct write that could not be made durable is never reported stored, never shows part of a
+/// blob, and succeeds when it is sent again.
+pub async fn a_put_that_cannot_be_made_durable_fails_and_can_be_retried(h: &dyn Harness) {
+    let store = h.store();
+    let bytes = b"a manifest envelope".to_vec();
+    for nth in 0.. {
+        let address = fault_address(0x80, "fault-put", nth);
+        h.faults().arm(nth.into());
+        let outcome = store.put(&address, &bytes).await;
+        let done = past_the_last_step(h, nth);
+        assert_eq!(
+            outcome.is_ok(),
+            done,
+            "a put reports what the disk did: {outcome:?}"
+        );
+        if let Some(found) = stored(h, &address).await {
+            assert_eq!(found, bytes, "an address never answers with part of a blob");
+        }
+
+        ok(store.put(&address, &bytes).await, "the retry");
+        assert_eq!(stored(h, &address).await, Some(bytes.clone()));
+        if done {
+            break;
+        }
+    }
+}
+
+/// A quarantine interrupted by a failing disk leaves the blob either in the store or held with
+/// its reason, and the hold stays readable.
+pub async fn a_quarantine_that_fails_keeps_the_blob_or_its_reason(h: &dyn Harness) {
+    let store = h.store();
+    let bytes = b"an envelope that failed validation".to_vec();
+    for nth in 0.. {
+        let address = fault_address(0xc0, "fault-quarantine", nth);
+        ok(store.put(&address, &bytes).await, "put");
+
+        h.faults().arm(nth.into());
+        // The outcome is not asserted: tidying an emptied shard may fail without harm.
+        let _ = store.quarantine(&address, reason("a failing disk")).await;
+        let done = past_the_last_step(h, nth);
+
+        let held = ok(store.quarantined().await, "quarantined")
+            .into_iter()
+            .find(|blob| blob.address == address);
+        match stored(h, &address).await {
+            Some(found) => {
+                assert_eq!(found, bytes);
+                assert_eq!(held, None, "a blob is not both served and held");
+            }
+            None => assert_eq!(
+                held.map(|blob| blob.reason),
+                Some(reason("a failing disk")),
+                "a blob out of the store is held with the reason"
+            ),
+        }
+        if done {
+            break;
+        }
+    }
+}
+
+/// A removal interrupted by a failing disk can be repeated until the blob is gone, and never
+/// disturbs a neighbour in the same shard.
+pub async fn a_removal_that_fails_can_be_repeated(h: &dyn Harness) {
+    let store = h.store();
+    let neighbour = shard_address("fa17", "fault-remove-neighbour", 0);
+    ok(store.put(&neighbour, b"kept").await, "put");
+    for nth in 0.. {
+        let address = shard_address("fa17", "fault-remove", nth);
+        ok(store.put(&address, b"removed").await, "put");
+
+        h.faults().arm(nth.into());
+        let _ = store.remove(&address).await;
+        let done = past_the_last_step(h, nth);
+
+        ok(store.remove(&address).await, "the repeat");
+        assert_eq!(stored(h, &address).await, None);
+        assert_eq!(stored(h, &neighbour).await, Some(b"kept".to_vec()));
+        if done {
+            break;
+        }
+    }
+}
+
+// ===========================================================================================
 // The whole suite
 // ===========================================================================================
 
@@ -1025,4 +1279,10 @@ pub async fn run_all(h: &dyn Harness) {
     quarantining_pulls_a_blob_out_of_the_store_and_records_why(h).await;
     quarantining_an_absent_address_holds_nothing(h).await;
     a_recheck_holds_only_bytes_that_are_not_their_addresses(h).await;
+
+    a_staged_write_that_cannot_be_flushed_fails_and_can_be_retried(h).await;
+    a_commit_that_cannot_be_made_durable_fails_and_loses_nothing(h).await;
+    a_put_that_cannot_be_made_durable_fails_and_can_be_retried(h).await;
+    a_quarantine_that_fails_keeps_the_blob_or_its_reason(h).await;
+    a_removal_that_fails_can_be_repeated(h).await;
 }

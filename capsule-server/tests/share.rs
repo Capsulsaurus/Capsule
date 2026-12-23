@@ -18,6 +18,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::client_addr::ProxyTrust;
+use capsule_server::counter::{CounterKey, budgets};
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
@@ -648,7 +649,7 @@ async fn an_unreachable_store_refuses_rather_than_answering_not_found() {
     let problem: Value = fetch(
         &fixture,
         &format!("/s/{id}"),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();
@@ -958,26 +959,14 @@ async fn a_collaborator_that_cannot_answer_issues_nothing() {
 
     // The quota state read.
     fixture.quotas.set_unavailable(true);
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &body(1),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    let problem = issue(&fixture, &bearer, &body(1), StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(problem["code"], "error.share.unavailable", "{problem}");
     assert!(fixture.blobs.stat(&metadata).await.expect("stat").is_none());
     fixture.quotas.set_unavailable(false);
 
     // The blob store's put.
     fixture.blobs.set_puts_unavailable(true);
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &body(2),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    let problem = issue(&fixture, &bearer, &body(2), StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(problem["code"], "error.share.unavailable", "{problem}");
     assert_eq!(
         fixture.quotas.usage(&owner).await.expect("usage").used,
@@ -988,13 +977,7 @@ async fn a_collaborator_that_cannot_answer_issues_nothing() {
 
     // The ledger's charge, after the read answered and before the record is stored (#662).
     fixture.quotas.set_charges_unavailable(true);
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &body(3),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    let problem = issue(&fixture, &bearer, &body(3), StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(problem["code"], "error.share.unavailable", "{problem}");
     fixture.quotas.set_charges_unavailable(false);
     assert_eq!(fixture.quotas.usage(&owner).await.expect("usage").used, 0);
@@ -1075,7 +1058,7 @@ async fn a_failed_store_keeps_an_earlier_links_charge() {
             "serves": [metadata.as_str()],
             "metadata_blob": BASE64.encode(payload(b'm', 64)),
         }),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     fixture.blobs.set_puts_unavailable(false);
@@ -1118,7 +1101,7 @@ async fn a_cancelled_issue_still_releases_the_charge_a_failed_store_owes() {
 
     let hold = fixture.blobs.hold_puts();
     tokio::select! {
-        _ = issue(&fixture, &bearer, &body, StatusCode::INTERNAL_SERVER_ERROR) => {
+        _ = issue(&fixture, &bearer, &body, StatusCode::SERVICE_UNAVAILABLE) => {
             panic!("the parked `put` cannot answer before it is released");
         }
         () = hold.entered.notified() => {}
@@ -1370,6 +1353,64 @@ async fn the_public_path_is_rate_limited_per_source_independently_of_the_link() 
     probe_from(&fixture.client, &format!("/s/{id}"), "198.51.100.7", None)
         .await
         .assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn served_bytes_are_limited_per_source_and_then_per_link() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (id, _, original) = live_link(&fixture, &bearer, 1).await;
+    let path = format!("/s/{id}/blob/{original}");
+    let (greedy, other) = ("203.0.113.9", "198.51.100.7");
+    let ranged = || {
+        fixture
+            .client
+            .get(&path)
+            .header("range", "bytes=0-9")
+            .peer(socket(greedy))
+            .send()
+    };
+
+    // Two kibibytes left for one viewer: a range costs its own length, rounded up, and the
+    // spent budget answers in place of the body.
+    let per_source = budgets::SHARE_SOURCE_KIBIBYTES;
+    let source = CounterKey::ShareSourceBytes(greedy.to_owned());
+    fixture
+        .spend_units(&source, per_source.limit - 2, per_source)
+        .await;
+    for _ in 0..2 {
+        ranged().await.assert_status(StatusCode::PARTIAL_CONTENT);
+    }
+    let problem: Value = probe_from(&fixture.client, &path, greedy, None)
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS)
+        .json();
+    assert_eq!(problem["code"], "error.share.rate_limited");
+    assert!(problem["retry_after"].as_u64().is_some_and(|s| s > 0));
+
+    // Asking about the bytes sends none, so it is not refused for them.
+    fixture
+        .client
+        .head(&path)
+        .peer(socket(greedy))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    // The link still opens for them, and serves everybody else until its own budget is spent.
+    probe_from(&fixture.client, &format!("/s/{id}"), greedy, None)
+        .await
+        .assert_status(StatusCode::OK);
+    probe_from(&fixture.client, &path, other, None)
+        .await
+        .assert_status(StatusCode::OK);
+    let per_link = budgets::SHARE_LINK_KIBIBYTES;
+    let link = CounterKey::ShareLinkBytes(id.clone());
+    fixture.refill(&link).await;
+    fixture.spend_units(&link, per_link.limit, per_link).await;
+    probe_from(&fixture.client, &path, other, None)
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

@@ -6,6 +6,8 @@
 
 mod support;
 
+use capsule_server::counter::budgets;
+use capsule_server::store::MAILBOX_CAPACITY;
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
 use serde_json::{Value, json};
@@ -29,8 +31,18 @@ async fn issue(fixture: &Fixture, bearer: &str, expect: StatusCode) -> kynos::te
     response
 }
 
-/// Redeem a code, asserting the status.
+/// Redeem a code from an address that has redeemed none, asserting the status.
 async fn redeem(fixture: &Fixture, code: &str, expect: StatusCode) -> kynos::test::TestResponse {
+    fixture.refill_sources().await;
+    redeem_again(fixture, code, expect).await
+}
+
+/// Redeem a code from the address every call here shares, asserting the status.
+async fn redeem_again(
+    fixture: &Fixture,
+    code: &str,
+    expect: StatusCode,
+) -> kynos::test::TestResponse {
     let response = fixture
         .client
         .post("/v1/auth/devices/enroll/redeem")
@@ -562,4 +574,106 @@ async fn a_saturated_limiter_partition_is_a_429_and_not_an_outage() {
         .json();
     assert_eq!(problem["code"], "error.enrollment.rate_limited");
     assert!(problem["retry_after"].as_u64().is_some_and(|s| s > 0));
+}
+
+#[tokio::test]
+async fn a_device_add_is_budgeted_at_every_step() {
+    let fixture = Fixture::working();
+    let bearer = fresh(&fixture).await;
+    let channel = open_channel(&fixture, &bearer).await;
+    let other_channel = open_channel(&fixture, &bearer).await;
+
+    // Issuing, per account.
+    for _ in 2..budgets::ENROLLMENT_ISSUE.limit {
+        issue(&fixture, &bearer, StatusCode::OK).await;
+    }
+    let refused: Value = issue(&fixture, &bearer, StatusCode::TOO_MANY_REQUESTS)
+        .await
+        .json();
+    assert_eq!(refused["code"], "error.enrollment.rate_limited");
+    let other = fixture.other_bearer("somebody-else").await;
+    let code: Value = issue(&fixture, &other, StatusCode::OK).await.json();
+
+    // Redeeming, per source, before the bucket everybody shares.
+    fixture.refill_sources().await;
+    for guess in 0..budgets::ENROLLMENT_REDEEM_SOURCE.limit {
+        redeem_again(&fixture, &format!("{guess:08}"), StatusCode::NOT_FOUND).await;
+    }
+    let code = code["code"].as_str().expect("a code");
+    redeem_again(&fixture, code, StatusCode::TOO_MANY_REQUESTS).await;
+    fixture
+        .client
+        .post("/v1/auth/devices/enroll/redeem")
+        .peer("198.51.100.7:4242".parse().expect("an address"))
+        .json(&json!({ "code": code }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    // Relaying, per channel. A handle that names nothing is refused as such and mints no key.
+    let keys = fixture.counters.len();
+    drain(
+        &fixture,
+        "no-such-channel",
+        "to_enrollee",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    assert_eq!(fixture.counters.len(), keys);
+    for _ in 0..budgets::ENROLLMENT_RELAY.limit {
+        drain(&fixture, &channel, "to_enrollee", StatusCode::OK).await;
+    }
+    drain(
+        &fixture,
+        &channel,
+        "to_enrollee",
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await;
+    relay(
+        &fixture,
+        &channel,
+        "to_enrollee",
+        "x",
+        StatusCode::TOO_MANY_REQUESTS,
+    )
+    .await;
+
+    // A mailbox is full at its bound, in one direction, until it is drained.
+    for _ in 0..MAILBOX_CAPACITY {
+        relay(
+            &fixture,
+            &other_channel,
+            "to_enrollee",
+            "x",
+            StatusCode::NO_CONTENT,
+        )
+        .await;
+    }
+    let full: Value = fixture
+        .client
+        .post(&format!("/v1/auth/devices/enroll/channel/{other_channel}"))
+        .json(&json!({ "direction": "to_enrollee", "payload": "x" }))
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS)
+        .json();
+    assert_eq!(full["code"], "error.enrollment.at_capacity");
+    relay(
+        &fixture,
+        &other_channel,
+        "to_initiator",
+        "x",
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    drain(&fixture, &other_channel, "to_enrollee", StatusCode::OK).await;
+    relay(
+        &fixture,
+        &other_channel,
+        "to_enrollee",
+        "x",
+        StatusCode::NO_CONTENT,
+    )
+    .await;
 }

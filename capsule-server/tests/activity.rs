@@ -229,17 +229,24 @@ async fn an_unknown_address_records_nothing() {
 }
 
 #[tokio::test]
-async fn a_sign_in_to_a_locked_account_is_recorded_against_it() {
+async fn a_throttled_sign_in_is_recorded_against_the_account_at_the_address() {
     let fixture = Fixture::working();
-    fixture.accounts.lock(EMAIL);
-    let request_id = refused_login(&fixture, EMAIL, PASSWORD, StatusCode::LOCKED).await;
+    fixture.slow_address(EMAIL).await;
+    fixture.activity_settled().await;
+    let request_id = refused_login(&fixture, EMAIL, PASSWORD, StatusCode::TOO_MANY_REQUESTS).await;
 
     let events = held(&fixture, &user()).await;
-    assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!(events[0].kind, ActivityKind::SignInLocked);
-    assert_eq!(events[0].kind.as_str(), "sign_in.locked");
-    assert_eq!(events[0].request_id.as_deref(), Some(request_id.as_str()));
-    assert_eq!(events[0].subject, None);
+    let throttled: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind == ActivityKind::SignInThrottled)
+        .collect();
+    assert_eq!(throttled.len(), 1, "{events:?}");
+    assert_eq!(throttled[0].kind.as_str(), "sign_in.throttled");
+    assert_eq!(
+        throttled[0].request_id.as_deref(),
+        Some(request_id.as_str())
+    );
+    assert_eq!(throttled[0].subject, None);
 }
 
 #[tokio::test]
@@ -280,11 +287,16 @@ async fn a_refused_sign_in_is_answered_without_waiting_for_its_write() {
         .expect("a wrong password is answered while its write is pending")
         .assert_status(StatusCode::UNAUTHORIZED);
 
-    fixture.accounts.lock(EMAIL);
+    for _ in 0..capsule_server::counter::budgets::SIGN_IN_ADDRESS.free {
+        login("not the password")
+            .await
+            .expect("answered")
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
     login(PASSWORD)
         .await
-        .expect("a locked account is answered while its write is pending")
-        .assert_status(StatusCode::LOCKED);
+        .expect("a throttled sign-in is answered while its write is pending")
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

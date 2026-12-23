@@ -71,8 +71,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 const refreshed = await apiRefresh();
                 if (refreshed) {
                     scheduleRefresh();
-                } else {
-                    clearTokens();
+                } else if (!hasTokens()) {
+                    // Put off rather than refused, the session stays: the next
+                    // authenticated call refreshes it.
                     queryClient.setQueryData(['auth', 'profile'], null);
                 }
             }, delayMs);

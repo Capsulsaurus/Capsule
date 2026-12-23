@@ -6,6 +6,7 @@ fn identity(subject: &str, email: Option<&str>) -> VerifiedIdentity {
         subject: subject.to_owned(),
         email: email.map(str::to_owned),
         email_verified: true,
+        auth_time: None,
     }
 }
 

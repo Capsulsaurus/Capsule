@@ -15,6 +15,7 @@ use capsule_core::crypto::storage_attestation::{
     AttestationRejection, DeclaredAsset, StorageAttestation, verify_storage_attestation,
 };
 use capsule_server::blob::{BlobStore, ContentAddress};
+use capsule_server::counter::{CounterKey, budgets};
 use capsule_server::gc::CollectionStore;
 use capsule_server::index::{AssetIndex, BlobRecord, PendingAsset, ServingHold};
 use capsule_server::store::{AssetId, BlobRole, OwnerId};
@@ -87,6 +88,18 @@ async fn record(fixture: &Fixture, asset: &AssetId, role: BlobRole, address: &Co
 /// The bearer for the fixture's seeded account.
 async fn bearer(fixture: &Fixture) -> String {
     format!("Bearer {}", fixture.login().await.access_token)
+}
+
+/// Spend the seeded account's deep-verify budget until `left` kibibytes of it remain.
+async fn leave_deep_budget(fixture: &Fixture, left: u32) {
+    let budget = budgets::DEEP_VERIFY_KIBIBYTES;
+    fixture
+        .spend_units(
+            &CounterKey::DeepVerify(support::user()),
+            budget.limit - left,
+            budget,
+        )
+        .await;
 }
 
 /// Ask for a verdict, asserting the status.
@@ -506,7 +519,7 @@ async fn an_unreachable_index_is_a_failure_not_a_verdict() {
         &fixture,
         &bearer,
         &json!({ "assets": [declare(&asset, &[&provenance, &metadata])] }),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(
@@ -592,14 +605,20 @@ async fn the_deep_budget_throttles_the_deep_half_and_keeps_the_structural_one() 
     let (asset, provenance, metadata) = publish(&fixture, "budget").await;
     let request = json!({ "assets": [declare(&asset, &[&provenance, &metadata])], "deep": true });
 
-    for _ in 0..4 {
+    // The budget counts bytes and not requests: small blobs are re-read as often as asked.
+    for _ in 0..8 {
         let body = verify(&fixture, &bearer, &request, StatusCode::OK).await;
         assert_eq!(body["verdicts"][0]["blobs"][0]["deep"], "intact");
     }
 
+    // A kibibyte left buys the first small blob and not the second.
+    fixture.clock.advance(budgets::DEEP_VERIFY_KIBIBYTES.window);
+    let bearer = self::bearer(&fixture).await;
+    leave_deep_budget(&fixture, 1).await;
     let body = verify(&fixture, &bearer, &request, StatusCode::OK).await;
+    assert_eq!(body["verdicts"][0]["blobs"][0]["deep"], "intact");
     assert_eq!(
-        body["verdicts"][0]["blobs"][0]["deep"], "rate_limited",
+        body["verdicts"][0]["blobs"][1]["deep"], "rate_limited",
         "the client is told the bytes were not read, rather than left to infer it from an \
          absent field that also means `you did not ask`"
     );
@@ -815,20 +834,9 @@ async fn signing_spends_the_deep_budget_and_a_throttled_signed_request_is_a_429(
         })
     };
 
-    // One budget: two signed requests and two deep ones spend it.
-    for seed in 0..2 {
-        verify(&fixture, &bearer, &signed(seed), StatusCode::OK).await;
-    }
-    for _ in 0..2 {
-        let body = verify(
-            &fixture,
-            &bearer,
-            &json!({ "assets": [declare(&asset, &[&provenance])], "deep": true }),
-            StatusCode::OK,
-        )
-        .await;
-        assert_eq!(body["verdicts"][0]["blobs"][0]["deep"], "intact");
-    }
+    // Room for one signature and nothing after it.
+    leave_deep_budget(&fixture, budgets::SIGNED_VERDICT_KIBIBYTES).await;
+    verify(&fixture, &bearer, &signed(0), StatusCode::OK).await;
 
     // A signed request past it is refused whole, with a wait.
     let refused = fixture
@@ -872,28 +880,32 @@ async fn signing_spends_the_deep_budget_and_a_throttled_signed_request_is_a_429(
 }
 
 #[tokio::test]
-async fn a_signed_deep_request_is_charged_once() {
-    // Four signed deep requests fit the four-an-hour budget: one request, one charge.
+async fn a_signed_deep_request_is_charged_for_the_signature_and_the_bytes() {
     let fixture = Fixture::working();
     let bearer = bearer(&fixture).await;
-    let (asset, provenance, _) = publish(&fixture, "signed-deep").await;
-    for seed in 0..4 {
-        let body = verify(
-            &fixture,
-            &bearer,
-            &json!({
-                "assets": [declare(&asset, &[&provenance])],
-                "deep": true,
-                "attestation_nonce": Hash32(nonce(seed)).to_hex(),
-            }),
-            StatusCode::OK,
-        )
-        .await;
-        let attestation = attestation_of(&body);
-        assert_eq!(
-            attestation.core.verdicts[0].blobs[0].deep.as_deref(),
-            Some("intact"),
-            "the deep finding is inside the signature"
-        );
-    }
+    let (asset, provenance, metadata) = publish(&fixture, "signed-deep").await;
+    // Room for the signature and one small blob.
+    leave_deep_budget(&fixture, budgets::SIGNED_VERDICT_KIBIBYTES + 1).await;
+    let body = verify(
+        &fixture,
+        &bearer,
+        &json!({
+            "assets": [declare(&asset, &[&provenance, &metadata])],
+            "deep": true,
+            "attestation_nonce": Hash32(nonce(0)).to_hex(),
+        }),
+        StatusCode::OK,
+    )
+    .await;
+    let attestation = attestation_of(&body);
+    let deep: Vec<_> = attestation.core.verdicts[0]
+        .blobs
+        .iter()
+        .map(|blob| blob.deep.as_deref())
+        .collect();
+    assert_eq!(
+        deep,
+        [Some("intact"), Some("rate_limited")],
+        "the deep findings are inside the signature"
+    );
 }

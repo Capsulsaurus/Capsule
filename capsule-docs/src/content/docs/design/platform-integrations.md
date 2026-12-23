@@ -17,10 +17,8 @@ governs:
 
 The library is end-to-end encrypted between devices, and on a device it is open to be used. Everything the operating system offers there, from search and widgets to assistants and backup, asks for a copy of that open content. This page says what may cross, and starts with what can cross today by mistake.
 
-**System backup is not excluded.**
-
-- **Apple** ([#1380](https://github.com/Capsulsaurus/Capsule/issues/1380)): nothing marks the library root as excluded, and it lies in Application Support, which an iCloud device backup includes. Plaintext originals and the index would reach Apple's servers.
-- **Android** ([#1541](https://github.com/Capsulsaurus/Capsule/issues/1541)): the manifest allows backup and declares no rules. The library and its sealed unlock secret are kept in the app's no-backup directory, and that choice of path is the only thing that holds them back. A file placed anywhere else is backed up, as the app's preferences already are, the server's address among them. No test covers either platform.
+**System backup is not excluded on Apple platforms** ([#1380](https://github.com/Capsulsaurus/Capsule/issues/1380)). Nothing marks the library root as excluded, and it lies in Application Support, which an iCloud device backup includes. Plaintext originals and the index would reach Apple's servers.
+On Android nothing the app stores is backed up or carried to a new device: the manifest excludes every place a file can be, and the library and its sealed unlock secret are also in the app's no-backup directory, which the platform leaves out by itself.
 
 ## Threat
 
@@ -52,7 +50,7 @@ B4 (planned #1617). Receiving files from another app needs no opt-in, as long as
 
 B5 (planned #1380). On Apple platforms the library root is excluded from device backup.
 
-B6 (planned #1541). On Android the manifest declares both rule files, `fullBackupContent` for API 26 to 30 and `dataExtractionRules` for 31 and later, for cloud backup and device transfer alike, each excluding every domain. `allowBackup="false"` alone is not enough: from API 31 it does not stop a transfer between devices.
+B6. On Android the manifest declares both rule files, `fullBackupContent` for API 26 to 30 and `dataExtractionRules` for 31 and later, the latter for cloud backup, device transfer and the transfer to an iPhone alike, each excluding every domain. `allowBackup="false"` alone is not enough: from API 31 it does not stop a transfer between devices.
 
 B7. Recovery is Capsule's own ([](/design/backup-recovery/)) and never relies on a system backup.
 
@@ -171,8 +169,9 @@ M2. Capsule is not an Android cloud media provider. The system would hold the li
 - Routing: `capsule-swift/App/Tests/RouteDestinationTests.swift` (every reachable route presents a screen) and `capsule-swift/Modules/CapsuleNavigation/Tests/DeepLinkTests.swift`.
 - Section table: `capsule-swift/Modules/CapsuleNavigation/Tests/SidebarCatalogTests.swift`.
 - The Apple tests run by hand: the app jobs are disabled in CI.
-- Not tested: exclusion from system backup on either platform, and everything unbuilt above.
+- Android backup rules: `BackupRulesTest` reads the manifest, both rule files and the library's directory from the sources. That the platform obeys them is its documented behaviour and was not tried on a device.
+- Not tested: exclusion from system backup on Apple platforms, and everything unbuilt above.
 
 ## Gaps
 
-Apple backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), Android backup rules [#1541](https://github.com/Capsulsaurus/Capsule/issues/1541), export and its strip [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), Apple app on real data [#1391](https://github.com/Capsulsaurus/Capsule/issues/1391), Android layout [#1330](https://github.com/Capsulsaurus/Capsule/issues/1330) and [#1341](https://github.com/Capsulsaurus/Capsule/issues/1341), capture [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298).
+Apple backup exclusion [#1380](https://github.com/Capsulsaurus/Capsule/issues/1380), export and its strip [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), Apple app on real data [#1391](https://github.com/Capsulsaurus/Capsule/issues/1391), Android layout [#1330](https://github.com/Capsulsaurus/Capsule/issues/1330) and [#1341](https://github.com/Capsulsaurus/Capsule/issues/1341), capture [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298).

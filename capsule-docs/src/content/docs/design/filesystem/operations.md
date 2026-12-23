@@ -33,7 +33,7 @@ S2. Each state port has exactly two adapters, PostgreSQL and in-memory, held to 
 
 S3. Each expiring port keeps its own typed table, and a read treats a row at or past its expiry as absent, so deleting expired rows is housekeeping and never correctness. No generic expiry or compare-and-set layer is introduced.
 
-S4 (planned #1439, #1699). There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. Today the upload routes do; most others answer `500` without it.
+S4. There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. A session whose acknowledged bytes are gone stays a `500`, because no wait repairs it.
 
 :::
 
@@ -139,8 +139,9 @@ By estimate, not measurement: a finalized blob costs about 5 KB in its owner's l
 - Old replays: `capsule-server/src/index/postgres/tests.rs::a_replay_older_than_its_row_is_answered_from_the_chain`.
 - Receipts: `capsule-server/src/scrub/tests/ledger_check.rs::a_receipt_the_ledger_lacks_is_appended_or_reported`.
 - Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`, `capsule-server/src/attestation/postgres/tests.rs::the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it`.
+- Outage: `capsule-server/tests/conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route`.
 - Not tested: a disk that returns different bytes from its cache.
 
 ## Gaps
 
-Deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

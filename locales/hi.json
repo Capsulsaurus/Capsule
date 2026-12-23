@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "साइन इन के बहुत अधिक विफल प्रयासों के बाद यह खाता लॉक हो गया है।",
+  "error.auth.at_capacity": {
+    "message": "अभी बहुत से लोग इसका उपयोग कर रहे हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "यह आपका वर्तमान पासवर्ड नहीं है।",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है। इसके बजाय उसके पासवर्ड से साइन इन करें।",
+    "message": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है और इस साइन-इन से जुड़ा नहीं है। अगर यह सर्वर अनुमति देता है तो उसके पासवर्ड से साइन इन करें, या सर्वर चलाने वाले व्यक्ति से खाता जोड़ने के लिए कहें।",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "पहले से बहुत अधिक साइन इन प्रगति में हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।",
@@ -9788,6 +9793,11 @@
     "message": "इस सर्वर पर सिंगल साइन-ऑन सेट नहीं है।",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "आपके पहचान प्रदाता ने इस खाते में नए साइन-इन की पुष्टि नहीं की। फिर से कोशिश करें और उसी व्यक्ति के रूप में साइन इन करें।",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "वह साइन इन इस ऐप पर वापस नहीं आ सकता।",
@@ -10323,6 +10333,11 @@
     "message": "कृपया फिर से साइन इन करें।",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule अभी आपके साइन-इन की जाँच नहीं कर सका। कृपया फिर से प्रयास करें।",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "उस अनुरोध का कुछ हिस्सा समझ में नहीं आया।",
@@ -10893,6 +10908,11 @@
     "message": "साझाकरण",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "सोर्स कोड",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "2 TB में से 15 GB उपयोग किया गया",

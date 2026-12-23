@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">Capsule не удалось прочитать этот запрос на обновление альбома.</string>
     <string name="error_album_upgrade_not_found">Этот альбом не ваш или не существует.</string>
     <string name="error_album_upgrade_proposer">Обновить альбом может только устройство администратора этой учётной записи.</string>
-    <string name="error_auth_account_locked">Эта учётная запись заблокирована после слишком большого числа неудачных попыток входа.</string>
+    <string name="error_auth_at_capacity">Сейчас этим пользуется слишком много людей. Повторите попытку немного позже.</string>
+    <string name="error_auth_credential_stale">Подтвердите, что это вы, войдя снова, и повторите попытку.</string>
     <string name="error_auth_current_password_invalid">Это не ваш текущий пароль.</string>
     <string name="error_auth_invalid_credentials">Неверный адрес электронной почты или пароль.</string>
-    <string name="error_auth_oidc_address_taken">Учётная запись с этим адресом электронной почты здесь уже существует. Войдите с помощью её пароля.</string>
+    <string name="error_auth_oidc_address_taken">Учётная запись с этим адресом электронной почты здесь уже существует и не связана с этим способом входа. Войдите с помощью её пароля, если сервер это разрешает, или попросите того, кто управляет сервером, связать учётную запись.</string>
     <string name="error_auth_oidc_at_capacity">Уже выполняется слишком много входов. Повторите попытку через минуту.</string>
     <string name="error_auth_oidc_device_denied">Вход отклонён в вашем поставщике удостоверений.</string>
     <string name="error_auth_oidc_device_expired">Срок действия этого кода входа истёк, или он уже использован. Начните заново.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">Поставщик удостоверений этого сервера не поддерживает вход без браузера.</string>
     <string name="error_auth_oidc_exchange_failed">Ваш поставщик удостоверений не принял этот вход. Повторите попытку.</string>
     <string name="error_auth_oidc_not_configured">Единый вход на этом сервере не настроен.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Поставщик удостоверений не подтвердил новый вход в эту учётную запись. Повторите попытку и войдите как тот же пользователь.</string>
     <string name="error_auth_oidc_redirect_invalid">Этот вход не может вернуться в приложение.</string>
     <string name="error_auth_oidc_state_invalid">Срок этого входа истёк. Начните заново.</string>
     <string name="error_auth_oidc_token_invalid">Не удалось проверить ответ вашего поставщика удостоверений.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">Этот запрос отправлен слишком рано. Повторите попытку.</string>
     <string name="error_request_too_large">Этот запрос слишком велик.</string>
     <string name="error_request_unauthenticated">Войдите снова.</string>
+    <string name="error_request_unavailable">Capsule не удалось проверить ваш вход прямо сейчас. Повторите попытку.</string>
     <string name="error_request_unprocessable">Часть этого запроса некорректна.</string>
     <string name="error_request_unsupported_media_type">Capsule не удалось прочитать этот тип содержимого.</string>
     <string name="error_share_at_capacity">Сейчас этот сервер обрабатывает слишком много общих ссылок. Повторите попытку чуть позже.</string>
@@ -2161,6 +2164,7 @@
     <string name="nav_search_placeholder">Поиск по фото...</string>
     <string name="nav_security">Безопасность</string>
     <string name="nav_sharing">Общий доступ</string>
+    <string name="nav_source_code">Исходный код</string>
     <string name="nav_storage_usage">Использовано 15 ГБ из 2 ТБ</string>
     <string name="nav_trash">Корзина</string>
     <string name="no_data_available">Нет доступных данных</string>

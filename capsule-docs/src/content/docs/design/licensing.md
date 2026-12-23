@@ -8,6 +8,9 @@ governs:
   - LICENSE
   - CLA.md
   - CCLA.md
+  - .github/cla/signatures.md
+  - .github/workflows/cla.yml
+  - scripts/cla-check.sh
 ---
 
 Capsule is AGPL software that its owner also wants to ship through app stores. Apple's terms add restrictions that the
@@ -100,6 +103,18 @@ O3. Every contribution arrives under [`CLA.md`](https://github.com/Capsulsaurus/
 [`CCLA.md`](https://github.com/Capsulsaurus/Capsule/blob/master/CCLA.md), whose relicensing clause keeps the
 app-store grant possible.
 
+O4. The `CLA` check passes a pull request once `master` holds its author's signature: one dated line in the signature
+file, added by a commit of the author's own that GitHub shows as verified and whose message agrees on the same date.
+GitHub verifies whose key signed, never who is named as author, so the key must be the signer's own. GitHub's own key
+counts only where the signer opened a pull request in this repository with that commit alone: GitHub signs what the web
+editor commits, but also a squash that names the pull request's opener, whoever merged it and wrote the message.
+Three records of one act are harder to dispute than one. The pull request that adds the signature, and nothing else, is
+the only one that passes without it. The owner and the repository's own bots are exempt. Pull requests
+land as merge commits, because a squash would replace the signer's commit.
+
+O5. Every page of the web client links to its source, the guest pages included, because section 13 of the AGPL offers it
+to every remote user. An operator who changes the client builds it with `PUBLIC_SOURCE_URL` naming their own tree.
+
 :::
 
 ## Inbound
@@ -130,11 +145,11 @@ refused with them to be safe, since :rule[L2] could admit it on some targets.
 
 The exceptions are these, and no others:
 
-| Component               | Licence                        | Why it is bounded                                                                                                                |
-| ----------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `tzf-dist`              | `ODbL-1.0`                     | Share-alike binds the database only; embedded unmodified, no derivative database.                                                |
-| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0` | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                     |
-| Geist, Geist Mono       | `OFL-1.1`                      | Fonts the docs site vendors unmodified. The licence binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
+| Component               | Licence                        | Why it is bounded                                                                                                                                            |
+| ----------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `tzf-dist`              | `ODbL-1.0`                     | Share-alike binds the database only; embedded unmodified, no derivative database.                                                                            |
+| `placewise-world-admin` | `CC-BY-4.0`, `OGDL-Taiwan-1.0` | Data that asks only for attribution, given in `NOTICE`; embedded unmodified.                                                                                 |
+| Geist, Geist Mono       | `OFL-1.1`                      | Fonts the docs site and the web client serve unmodified, with their licence. It binds the fonts, not the pages. Not a crate, so `deny.toml` does not see it. |
 
 ## Linkage
 
@@ -227,16 +242,18 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 
 ## Validation
 
-`mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI. `mise run
-deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by
-review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
-[#1452](https://github.com/Capsulsaurus/Capsule/issues/1452).
+`mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI.
+`mise run deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. The `CLA` workflow
+runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
+short. `capsule-web/src/components/source-link.test.tsx` holds :rule[O5]. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `scripts/release-assets.sh` refuses
+a release archive without `LICENSE` and `NOTICE`.
 
 ## Gaps
 
 - `CLA.md` names Google Play beside Apple as a store whose terms conflict with the AGPL. This page finds no such conflict.
-- No CLA signature is recorded beyond the pull-request checkbox; a bot comes before outside contributions ([#1450](https://github.com/Capsulsaurus/Capsule/issues/1450)).
-- `capsule-web` has no AGPL section 13 source link, so self-hosters carry that duty ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
-- No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
+- The `CLA` check runs but is not yet a required check of `master`: that is a repository setting.
+- A contributor under the Corporate CLA fails the `CLA` check, and the owner clears the pull request by hand.
+- The server's own API offers no source link, so an operator who changes the server alone carries that duty.
+- The third-party part of `NOTICE` is kept by hand.
 - No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).
 - The OpenAPI document states no licence.

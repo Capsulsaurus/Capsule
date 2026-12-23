@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">Capsule konnte diese Anfrage zur Album-Aktualisierung nicht lesen.</string>
     <string name="error_album_upgrade_not_found">Dieses Album gehört nicht dir oder existiert nicht.</string>
     <string name="error_album_upgrade_proposer">Nur ein Administratorgerät in diesem Konto kann ein Album aktualisieren.</string>
-    <string name="error_auth_account_locked">Dieses Konto ist nach zu vielen fehlgeschlagenen Anmeldeversuchen gesperrt.</string>
+    <string name="error_auth_at_capacity">Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut.</string>
+    <string name="error_auth_credential_stale">Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal.</string>
     <string name="error_auth_current_password_invalid">Das ist nicht dein aktuelles Passwort.</string>
     <string name="error_auth_invalid_credentials">Ungültige E-Mail-Adresse oder ungültiges Passwort.</string>
-    <string name="error_auth_oidc_address_taken">Hier existiert bereits ein Konto mit dieser E-Mail-Adresse. Melde dich stattdessen mit dessen Passwort an.</string>
+    <string name="error_auth_oidc_address_taken">Hier existiert bereits ein Konto mit dieser E-Mail-Adresse, das nicht mit dieser Anmeldung verknüpft ist. Melde dich mit dessen Passwort an, falls dieser Server das zulässt, oder bitte die Person, die den Server betreibt, das Konto zu verknüpfen.</string>
     <string name="error_auth_oidc_at_capacity">Es laufen bereits zu viele Anmeldungen. Bitte versuche es gleich noch einmal.</string>
     <string name="error_auth_oidc_device_denied">Die Anmeldung wurde bei deinem Identitätsanbieter abgelehnt.</string>
     <string name="error_auth_oidc_device_expired">Dieser Anmeldecode ist abgelaufen oder wurde bereits verwendet. Beginne erneut.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">Die Anmeldung ohne Browser ist mit dem Identitätsanbieter dieses Servers nicht verfügbar.</string>
     <string name="error_auth_oidc_exchange_failed">Dein Identitätsanbieter hat diese Anmeldung nicht akzeptiert. Versuche es erneut.</string>
     <string name="error_auth_oidc_not_configured">Single Sign-On ist auf diesem Server nicht eingerichtet.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Dein Identitätsanbieter hat keine neue Anmeldung bei diesem Konto bestätigt. Versuche es erneut und melde dich als dieselbe Person an.</string>
     <string name="error_auth_oidc_redirect_invalid">Diese Anmeldung kann nicht zu dieser App zurückkehren.</string>
     <string name="error_auth_oidc_state_invalid">Diese Anmeldung ist abgelaufen. Beginne erneut.</string>
     <string name="error_auth_oidc_token_invalid">Die Antwort deines Identitätsanbieters konnte nicht überprüft werden.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">Diese Anfrage wurde zu früh gesendet. Bitte versuche es erneut.</string>
     <string name="error_request_too_large">Diese Anfrage war zu groß, um angenommen zu werden.</string>
     <string name="error_request_unauthenticated">Bitte melde dich erneut an.</string>
+    <string name="error_request_unavailable">Capsule konnte deine Anmeldung gerade nicht prüfen. Bitte versuche es erneut.</string>
     <string name="error_request_unprocessable">Ein Teil dieser Anfrage ergab keinen Sinn.</string>
     <string name="error_request_unsupported_media_type">Capsule konnte diesen Inhaltstyp nicht lesen.</string>
     <string name="error_share_at_capacity">Dieser Server verarbeitet gerade zu viele Freigabelinks. Bitte versuche es in Kürze erneut.</string>
@@ -2161,6 +2164,7 @@
     <string name="nav_search_placeholder">Deine Fotos durchsuchen …</string>
     <string name="nav_security">Sicherheit</string>
     <string name="nav_sharing">Teilen</string>
+    <string name="nav_source_code">Quellcode</string>
     <string name="nav_storage_usage">15 GB von 2 TB belegt</string>
     <string name="nav_trash">Papierkorb</string>
     <string name="no_data_available">Keine Daten verfügbar</string>

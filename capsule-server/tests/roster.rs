@@ -602,7 +602,7 @@ async fn a_store_that_cannot_answer_is_an_outage_never_a_refusal() {
         down();
         let problem: Value = publish(&fixture, &bearer, &album(), &roster)
             .await
-            .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE)
             .json();
         assert_eq!(problem["code"], "error.album.unavailable");
         up();

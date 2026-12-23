@@ -143,6 +143,7 @@ async fn ffi_login_upload_status_round_trip() {
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
+        None,
     )
     .unwrap();
 
@@ -238,6 +239,7 @@ async fn ffi_upload_surfaces_duplicate_blob_merge() {
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
+        None,
     )
     .unwrap();
     let session = finished(
@@ -288,6 +290,7 @@ async fn ffi_login_invalid_credentials_carries_catalog_code() {
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
+        None,
     )
     .unwrap();
 
@@ -311,6 +314,7 @@ fn ffi_client_rejects_invalid_base_url() {
         "not a url".into(),
         "also bad".into(),
         PROTOCOL.to_string(),
+        None,
         None,
     ) {
         Err(FfiError::InvalidArgument { .. }) => {}
@@ -551,6 +555,7 @@ async fn ffi_enroll_album_seal_upload_sync_apply_round_trip() {
         format!("{}/auth", server.base_url()),
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
+        None,
         None,
     )
     .unwrap()
@@ -830,6 +835,7 @@ async fn login(server: &MockServer) -> Arc<FfiSession> {
         format!("{}/auth", server.base_url()),
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
+        None,
         None,
     )
     .unwrap()
@@ -2081,6 +2087,7 @@ async fn ffi_escrow_and_device_directory_round_trip() {
         format!("{}/auth", server.base_url()),
         format!("{}/upload", server.base_url()),
         PROTOCOL.to_string(),
+        None,
         None,
     )
     .unwrap()

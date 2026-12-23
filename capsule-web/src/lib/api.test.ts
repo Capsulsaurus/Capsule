@@ -26,11 +26,13 @@ import {
     register,
     verifyTotpLogin,
 } from './api';
+import { clearTokens, getDeviceToken, saveTokens } from './auth';
 
 /** One request the mock saw. */
 interface Call {
     url: string;
     protocol: string | null;
+    body: string | null;
 }
 
 /** A minimal `localStorage`, for a runtime without one. Only the four methods `auth.ts` uses. */
@@ -67,7 +69,11 @@ function recordingFetch(): typeof fetch {
             init?.headers ??
                 (input instanceof Request ? input.headers : undefined),
         );
-        calls.push({ url, protocol: headers.get('X-Capsule-Protocol') });
+        calls.push({
+            url,
+            protocol: headers.get('X-Capsule-Protocol'),
+            body: typeof init?.body === 'string' ? init.body : null,
+        });
         return new Response(
             JSON.stringify({
                 access_token: 'access',
@@ -104,6 +110,69 @@ function theRequest(): Call {
     expect(calls).toHaveLength(1);
     return calls[0];
 }
+
+describe('the device token', () => {
+    const credentials = {
+        email: 'a@example.test',
+        password: 'correct horse battery staple',
+    };
+
+    test('is presented by the next sign-in, a sign-out later', async () => {
+        await login(credentials);
+        expect(JSON.parse(calls[0].body ?? '')).toEqual(credentials);
+
+        saveTokens({
+            access_token: 'a',
+            refresh_token: 'r',
+            token_type: 'Bearer',
+            expires_by: 0,
+            device_token: 'device-1',
+        });
+        clearTokens();
+        await login(credentials);
+        expect(JSON.parse(calls[1].body ?? '')).toEqual({
+            ...credentials,
+            device_token: 'device-1',
+        });
+    });
+
+    test('is not replaced by an answer that carries none', () => {
+        const pair = {
+            access_token: 'a',
+            refresh_token: 'r',
+            token_type: 'Bearer',
+            expires_by: 0,
+        };
+        saveTokens({ ...pair, device_token: 'device-1' });
+        saveTokens(pair);
+        expect(getDeviceToken()).toBe('device-1');
+    });
+});
+
+describe('a refresh the server puts off', () => {
+    const answering = (status: number) =>
+        (async () => new Response('{}', { status })) as unknown as typeof fetch;
+
+    test('keeps the session', async () => {
+        for (const status of [429, 503]) {
+            globalThis.fetch = answering(status);
+            expect(await refreshAccessToken()).toBe(false);
+            expect(localStorage.getItem('capsule_refresh_token')).toBe(
+                'refresh',
+            );
+            localStorage.setItem('capsule_token_expiry', '0');
+            await expect(authFetch('/sessions')).rejects.toMatchObject({
+                status: 503,
+            });
+        }
+    });
+
+    test('and a refused one ends it', async () => {
+        globalThis.fetch = answering(401);
+        expect(await refreshAccessToken()).toBe(false);
+        expect(localStorage.getItem('capsule_refresh_token')).toBeNull();
+    });
+});
 
 describe('the protocol handshake', () => {
     test('is the version capsule-core speaks', () => {

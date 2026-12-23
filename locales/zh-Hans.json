@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "由于登录失败次数过多，此账户已被锁定。",
+  "error.auth.at_capacity": {
+    "message": "目前使用的人太多，请稍后重试。",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "请重新登录以确认是你本人，然后重试。",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "这不是您的当前密码。",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "此处已存在使用该邮箱地址的账户。请改用其密码登录。",
+    "message": "此处已存在使用该邮箱地址的账户，且未与此登录方式关联。如果此服务器允许，请使用其密码登录，或请服务器的管理者关联该账户。",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "正在进行的登录过多，请稍后再试。",
@@ -9788,6 +9793,11 @@
     "message": "此服务器未设置单点登录。",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "你的身份提供商未确认对此账户的重新登录。请重试，并以同一身份登录。",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "该登录无法返回此应用。",
@@ -10323,6 +10333,11 @@
     "message": "请重新登录。",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule 暂时无法核实你的登录状态，请重试。",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "该请求的部分内容无法识别。",
@@ -10893,6 +10908,11 @@
     "message": "共享",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "源代码",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "已使用 15 GB，共 2 TB",

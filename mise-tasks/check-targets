@@ -120,7 +120,7 @@ for row in "${selected[@]}"; do
         # shellcheck disable=SC2086
         if ! env "CC_$var=$shim/zig-cc" "AR_$var=$shim/zig-ar" \
             CAPSULE_ZIG_TARGET="$ztarget" "${sdkroot_env[@]+"${sdkroot_env[@]}"}" \
-            cargo check --target "$triple" $inv; then
+            cargo check --locked --target "$triple" $inv; then
             ok=0
         fi
     done

@@ -160,9 +160,6 @@ pub enum AuthError {
     /// Login was rejected: the credentials were wrong.
     #[error("invalid credentials")]
     InvalidCredentials,
-    /// Login was rejected: the account is temporarily locked.
-    #[error("account locked after repeated failed logins")]
-    AccountLocked,
     /// The server asked the client to back off.
     ///
     /// One variant for every `429`, because the client's response is the same: wait
@@ -210,10 +207,18 @@ pub enum AuthError {
         code: Option<String>,
     },
     /// The identity provider asserted an address that already has a local account
-    /// (`error.auth.oidc_address_taken`). Never linked: the person signs in with that account's
-    /// password instead.
-    #[error("an account with that address already exists; sign in with its password")]
+    /// (`error.auth.oidc_address_taken`). Never linked by address: the person signs in with that
+    /// account's password, or the server's operator links the two.
+    #[error(
+        "an account with that address already exists and is not linked to this sign-in; use its \
+         password, or ask the server's operator to link it"
+    )]
     OidcAddressTaken,
+    /// A re-authentication came back without proving a fresh credential for this session's own
+    /// account (`error.auth.oidc_not_reauthenticated`). The session is unchanged; try again and
+    /// sign in at the provider as the same person.
+    #[error("the identity provider did not confirm a fresh sign-in to this account")]
+    OidcNotReauthenticated,
     /// The server's identity provider does not offer the device authorization grant
     /// (`error.auth.oidc_device_unsupported`): sign in with the browser flow instead.
     #[error("the identity provider does not offer signing in without a browser")]
@@ -281,6 +286,7 @@ impl AuthError {
             Self::OidcNotConfigured => Some(error_codes::AUTH_OIDC_NOT_CONFIGURED),
             Self::OidcRedirectInvalid => Some(error_codes::AUTH_OIDC_REDIRECT_INVALID),
             Self::OidcAddressTaken => Some(error_codes::AUTH_OIDC_ADDRESS_TAKEN),
+            Self::OidcNotReauthenticated => Some(error_codes::AUTH_OIDC_NOT_REAUTHENTICATED),
             Self::OidcDeviceUnsupported => Some(error_codes::AUTH_OIDC_DEVICE_UNSUPPORTED),
             Self::OidcDeviceDenied => Some(error_codes::AUTH_OIDC_DEVICE_DENIED),
             Self::OidcDeviceExpired => Some(error_codes::AUTH_OIDC_DEVICE_EXPIRED),
@@ -299,7 +305,9 @@ enum Endpoint {
     VerifyTotp,
     Refresh,
     Logout,
+    Reauthenticate,
     OidcAuthorize,
+    OidcReauthenticate,
     OidcCallback,
     OidcDevice,
     OidcDevicePoll,
@@ -314,7 +322,9 @@ impl Endpoint {
             Self::VerifyTotp => "login/verify-totp",
             Self::Refresh => "refresh",
             Self::Logout => "logout",
+            Self::Reauthenticate => "reauthenticate",
             Self::OidcAuthorize => "oidc/authorize",
+            Self::OidcReauthenticate => "oidc/reauthenticate",
             Self::OidcCallback => "oidc/callback",
             Self::OidcDevice => "oidc/device",
             Self::OidcDevicePoll => "oidc/device/poll",
@@ -333,7 +343,17 @@ impl Endpoint {
             // challenge expired or the code did not verify, and both send the caller back to
             // the password — which is what `SessionExpired` says. Neither is a *credential*
             // rejection, because the password already verified to get this far.
-            Self::VerifyTotp | Self::Refresh | Self::Logout => AuthError::SessionExpired,
+            Self::VerifyTotp | Self::Refresh | Self::Logout | Self::OidcReauthenticate => {
+                AuthError::SessionExpired
+            }
+            // Two `401`s: the password was wrong, or the session it was presented on is gone.
+            Self::Reauthenticate => {
+                if code.as_deref() == Some(error_codes::REQUEST_UNAUTHENTICATED) {
+                    AuthError::SessionExpired
+                } else {
+                    AuthError::InvalidCredentials
+                }
+            }
             // The callback's three `401`s — a spent state, a refused exchange, a refused token —
             // all mean "start again"; the code is kept for the log. The authorize declares no
             // `401`, so one from it is a server this client does not model.
@@ -355,12 +375,17 @@ impl Endpoint {
     fn oidc_refusal(self, status: u16, code: Option<&str>) -> Option<AuthError> {
         match (self, status, code) {
             (
-                Self::OidcAuthorize | Self::OidcDevice,
+                Self::OidcAuthorize | Self::OidcReauthenticate | Self::OidcDevice,
                 404,
                 Some(error_codes::AUTH_OIDC_NOT_CONFIGURED),
             ) => Some(AuthError::OidcNotConfigured),
-            (Self::OidcAuthorize, 400, Some(error_codes::AUTH_OIDC_REDIRECT_INVALID)) => {
-                Some(AuthError::OidcRedirectInvalid)
+            (
+                Self::OidcAuthorize | Self::OidcReauthenticate,
+                400,
+                Some(error_codes::AUTH_OIDC_REDIRECT_INVALID),
+            ) => Some(AuthError::OidcRedirectInvalid),
+            (Self::OidcCallback, 403, Some(error_codes::AUTH_OIDC_NOT_REAUTHENTICATED)) => {
+                Some(AuthError::OidcNotReauthenticated)
             }
             (
                 Self::OidcCallback | Self::OidcDevicePoll,
@@ -392,6 +417,9 @@ struct LoginRequestBody<'a> {
     /// the wire (no `null` field). Never read by any authorization decision.
     #[serde(skip_serializing_if = "Option::is_none")]
     cohort_hash: Option<&'a str>,
+    /// What an earlier sign-in at this server returned; see [`AuthClient::with_device_token`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_token: Option<&'a str>,
 }
 
 /// The registration body: an address and a password, and nothing else.
@@ -438,6 +466,9 @@ struct TokenResponseBody {
     access_token: String,
     refresh_token: String,
     expires_by: u64,
+    /// Only a password sign-in or a registration returns one.
+    #[serde(default)]
+    device_token: Option<String>,
 }
 
 /// The server's `ApiError` shape.
@@ -705,6 +736,8 @@ pub struct AuthClient {
     /// primary identifier via [`crate::cohort`] and set with
     /// [`with_cohort_hash`](AuthClient::with_cohort_hash).
     cohort_hash: Option<Arc<str>>,
+    /// What an earlier sign-in at this server returned, presented with a password sign-in.
+    device_token: Option<SecretString>,
 }
 
 impl AuthClient {
@@ -753,7 +786,20 @@ impl AuthClient {
             clock,
             refresh_skew_secs,
             cohort_hash: None,
+            device_token: None,
         })
+    }
+
+    /// Present `token`, which [`Session::device_token`] returned from an earlier sign-in at this
+    /// server, with every password sign-in from this client.
+    ///
+    /// It keeps a device that has signed in before from waiting while strangers guess at its
+    /// address. It proves nothing else: the password is still checked, and the server ignores a
+    /// token it did not issue for the address being signed in to.
+    #[must_use]
+    pub fn with_device_token(mut self, token: SecretString) -> Self {
+        self.device_token = Some(token);
+        self
     }
 
     /// Attach the advisory device-cohort hash that rides every subsequent
@@ -793,6 +839,7 @@ impl AuthClient {
                 email,
                 password,
                 cohort_hash: self.cohort(),
+                device_token: self.device_token.as_ref().map(ExposeSecret::expose_secret),
             })
             .send_screened()
             .await?;
@@ -880,7 +927,6 @@ impl AuthClient {
                     | rest::BeginOidcLoginError::Status425(problem)
                     | rest::BeginOidcLoginError::Status426(problem)
                     | rest::BeginOidcLoginError::Status429(problem)
-                    | rest::BeginOidcLoginError::Status500(problem)
                     | rest::BeginOidcLoginError::Status503(problem)
                     | rest::BeginOidcLoginError::Status413(problem) => Some(*problem),
                 })
@@ -923,6 +969,135 @@ impl AuthClient {
             cohort_emitted = self.cohort().is_some(),
             "completing a sign-in through the identity provider"
         );
+        // The status is the discriminator, as on the password login; the generated enum is
+        // exactly that status made a type.
+        match self.oidc_callback(pending, redirect_state, code).await? {
+            rest::CompleteOidcLoginResponse::Status202(challenge) => {
+                tracing::info!("the identity provider sign-in needs a second factor");
+                Ok(LoginOutcome::SecondFactorRequired {
+                    mfa_token: SecretString::from(challenge.mfa_token),
+                    expires_by: challenge.expires_by,
+                })
+            }
+            rest::CompleteOidcLoginResponse::Status200(pair) => {
+                let session = self.signed_in(
+                    Endpoint::OidcCallback,
+                    TokenResponseBody {
+                        access_token: pair.access_token,
+                        refresh_token: pair.refresh_token,
+                        expires_by: pair.expires_by,
+                        device_token: None,
+                    },
+                )?;
+                tracing::info!("the identity provider sign-in succeeded; session established");
+                Ok(LoginOutcome::Session(session))
+            }
+            rest::CompleteOidcLoginResponse::Status204 => Err(AuthError::MalformedResponse {
+                endpoint: Endpoint::OidcCallback.name(),
+                reason: "a sign-in was answered as a re-authentication".to_owned(),
+            }),
+        }
+    }
+
+    /// Begin proving a credential again on `session`, through the server's identity provider.
+    ///
+    /// For an account with no password: some operations (adding a device, replacing the recovery
+    /// backup) are refused once a session's credential is more than a few minutes old. The
+    /// provider is told to ask the person again whatever cookie it holds. Finish with
+    /// [`complete_oidc_reauthentication`](AuthClient::complete_oidc_reauthentication); the
+    /// session keeps its tokens throughout.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`begin_oidc_login`](AuthClient::begin_oidc_login), and
+    /// [`AuthError::SessionExpired`] when `session` is over.
+    #[instrument(skip_all)]
+    pub async fn begin_oidc_reauthentication(
+        &self,
+        session: &Session,
+        redirect_uri: &str,
+    ) -> Result<OidcAuthorization, AuthError> {
+        tracing::info!("beginning a re-authentication through the identity provider");
+        let binding = fresh_oidc_binding();
+        let body = session
+            .typed_client()?
+            .begin_oidc_reauthentication(
+                rest::BeginOidcReauthenticationParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                rest::types::OidcAuthorizeRequest {
+                    redirect_uri: redirect_uri.to_owned(),
+                    binding_challenge: oidc_binding_challenge(&binding),
+                },
+            )
+            .await
+            .map_err(|error| {
+                map_rest_error(
+                    Endpoint::OidcReauthenticate,
+                    error,
+                    |refused| match refused {
+                        rest::BeginOidcReauthenticationError::Status400(problem)
+                        | rest::BeginOidcReauthenticationError::Status401(problem)
+                        | rest::BeginOidcReauthenticationError::Status403(problem)
+                        | rest::BeginOidcReauthenticationError::Status404(problem)
+                        | rest::BeginOidcReauthenticationError::Status408(problem)
+                        | rest::BeginOidcReauthenticationError::Status413(problem)
+                        | rest::BeginOidcReauthenticationError::Status415(problem)
+                        | rest::BeginOidcReauthenticationError::Status422(problem)
+                        | rest::BeginOidcReauthenticationError::Status425(problem)
+                        | rest::BeginOidcReauthenticationError::Status426(problem)
+                        | rest::BeginOidcReauthenticationError::Status429(problem)
+                        | rest::BeginOidcReauthenticationError::Status503(problem) => {
+                            Some(*problem)
+                        }
+                    },
+                )
+            })?
+            .into_inner();
+        Ok(OidcAuthorization {
+            authorization_url: body.authorization_url,
+            state: SecretString::from(body.state),
+            binding,
+            expires_by: body.expires_by,
+        })
+    }
+
+    /// Finish a re-authentication with what the provider's redirect carried.
+    ///
+    /// On success the session that began it is fresh again. It holds the tokens it held.
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::OidcNotReauthenticated`] when the provider did not say the person had just
+    /// presented a credential, or they signed in there as somebody else;
+    /// [`AuthError::OidcRejected`] for a ceremony that expired, or whose session ended meanwhile.
+    #[instrument(skip_all)]
+    pub async fn complete_oidc_reauthentication(
+        &self,
+        pending: &OidcAuthorization,
+        redirect_state: &str,
+        code: &str,
+    ) -> Result<(), AuthError> {
+        match self.oidc_callback(pending, redirect_state, code).await? {
+            rest::CompleteOidcLoginResponse::Status204 => {
+                tracing::info!("the session re-authenticated through the identity provider");
+                Ok(())
+            }
+            rest::CompleteOidcLoginResponse::Status200(_)
+            | rest::CompleteOidcLoginResponse::Status202(_) => Err(AuthError::MalformedResponse {
+                endpoint: Endpoint::OidcCallback.name(),
+                reason: "a re-authentication was answered as a sign-in".to_owned(),
+            }),
+        }
+    }
+
+    /// The callback both ceremonies end in: refuse another client's redirect, then redeem.
+    async fn oidc_callback(
+        &self,
+        pending: &OidcAuthorization,
+        redirect_state: &str,
+        code: &str,
+    ) -> Result<rest::CompleteOidcLoginResponse, AuthError> {
         if redirect_state != pending.state.expose_secret() {
             // The code the server gives a `state` it does not hold for this client: the remedy
             // is the same, and a client localizes one code rather than two.
@@ -933,7 +1108,7 @@ impl AuthClient {
                 code: Some(error_codes::AUTH_OIDC_STATE_INVALID.to_owned()),
             });
         }
-        let answer = self
+        Ok(self
             .rest
             .complete_oidc_login(
                 rest::CompleteOidcLoginParamsRequired {
@@ -952,41 +1127,19 @@ impl AuthClient {
                 map_rest_error(Endpoint::OidcCallback, error, |refused| match refused {
                     rest::CompleteOidcLoginError::Status400(problem)
                     | rest::CompleteOidcLoginError::Status401(problem)
+                    | rest::CompleteOidcLoginError::Status403(problem)
                     | rest::CompleteOidcLoginError::Status408(problem)
                     | rest::CompleteOidcLoginError::Status409(problem)
                     | rest::CompleteOidcLoginError::Status415(problem)
                     | rest::CompleteOidcLoginError::Status422(problem)
                     | rest::CompleteOidcLoginError::Status425(problem)
                     | rest::CompleteOidcLoginError::Status426(problem)
-                    | rest::CompleteOidcLoginError::Status500(problem)
+                    | rest::CompleteOidcLoginError::Status429(problem)
+                    | rest::CompleteOidcLoginError::Status503(problem)
                     | rest::CompleteOidcLoginError::Status413(problem) => Some(*problem),
                 })
             })?
-            .into_inner();
-        // The status is the discriminator, as on the password login; the generated enum is
-        // exactly that status made a type.
-        let outcome = match answer {
-            rest::CompleteOidcLoginResponse::Status202(challenge) => {
-                tracing::info!("the identity provider sign-in needs a second factor");
-                LoginOutcome::SecondFactorRequired {
-                    mfa_token: SecretString::from(challenge.mfa_token),
-                    expires_by: challenge.expires_by,
-                }
-            }
-            rest::CompleteOidcLoginResponse::Status200(pair) => {
-                let tokens = TokenSet::from_wire(
-                    Endpoint::OidcCallback,
-                    TokenResponseBody {
-                        access_token: pair.access_token,
-                        refresh_token: pair.refresh_token,
-                        expires_by: pair.expires_by,
-                    },
-                )?;
-                tracing::info!("the identity provider sign-in succeeded; session established");
-                LoginOutcome::Session(self.session_with_tokens(tokens))
-            }
-        };
-        Ok(outcome)
+            .into_inner())
     }
 
     /// Begin a sign-in through the server's identity provider for a client with no browser of
@@ -1025,7 +1178,6 @@ impl AuthClient {
                     | rest::BeginOidcDeviceLoginError::Status425(problem)
                     | rest::BeginOidcDeviceLoginError::Status426(problem)
                     | rest::BeginOidcDeviceLoginError::Status429(problem)
-                    | rest::BeginOidcDeviceLoginError::Status500(problem)
                     | rest::BeginOidcDeviceLoginError::Status503(problem)
                     | rest::BeginOidcDeviceLoginError::Status413(problem) => Some(*problem),
                 })
@@ -1101,7 +1253,7 @@ impl AuthClient {
                             | rest::PollOidcDeviceLoginError::Status425(problem)
                             | rest::PollOidcDeviceLoginError::Status426(problem)
                             | rest::PollOidcDeviceLoginError::Status429(problem)
-                            | rest::PollOidcDeviceLoginError::Status500(problem)
+                            | rest::PollOidcDeviceLoginError::Status503(problem)
                             | rest::PollOidcDeviceLoginError::Status413(problem) => Some(*problem),
                         }
                     }));
@@ -1116,16 +1268,17 @@ impl AuthClient {
                 }
             }
             rest::PollOidcDeviceLoginResponse::Status200(pair) => {
-                let tokens = TokenSet::from_wire(
+                let session = self.signed_in(
                     Endpoint::OidcDevicePoll,
                     TokenResponseBody {
                         access_token: pair.access_token,
                         refresh_token: pair.refresh_token,
                         expires_by: pair.expires_by,
+                        device_token: None,
                     },
                 )?;
                 tracing::info!("the device sign-in succeeded; session established");
-                LoginOutcome::Session(self.session_with_tokens(tokens))
+                LoginOutcome::Session(session)
             }
         };
         Ok(OidcDevicePoll::Complete(outcome))
@@ -1157,9 +1310,9 @@ impl AuthClient {
                 expires_by: challenge.expires_by,
             });
         }
-        let tokens = read_tokens(endpoint, response).await?;
+        let session = self.signed_in(endpoint, read_tokens(endpoint, response).await?)?;
         tracing::info!("the sign-in succeeded; session established");
-        Ok(LoginOutcome::Session(self.session_with_tokens(tokens)))
+        Ok(LoginOutcome::Session(session))
     }
 
     /// Complete a sign-in with the code an authenticator app is showing.
@@ -1183,9 +1336,10 @@ impl AuthClient {
             })
             .send_screened()
             .await?;
-        let tokens = read_tokens(Endpoint::VerifyTotp, response).await?;
+        let body = read_tokens(Endpoint::VerifyTotp, response).await?;
+        let session = self.signed_in(Endpoint::VerifyTotp, body)?;
         tracing::info!("second factor accepted; session established");
-        Ok(self.session_with_tokens(tokens))
+        Ok(session)
     }
 
     /// Create a new account and return an authenticated [`Session`] (the server
@@ -1203,9 +1357,10 @@ impl AuthClient {
             .json(&RegisterRequestBody { email, password })
             .send_screened()
             .await?;
-        let tokens = read_tokens(Endpoint::Register, response).await?;
+        let body = read_tokens(Endpoint::Register, response).await?;
+        let session = self.signed_in(Endpoint::Register, body)?;
         tracing::info!("registration succeeded; session established");
-        Ok(self.session_with_tokens(tokens))
+        Ok(session)
     }
 
     /// Rebuild a [`Session`] from a persisted token set (e.g. loaded from the
@@ -1219,14 +1374,28 @@ impl AuthClient {
                     reason: e.to_string(),
                 }
             })?;
-        Ok(self.session_with_tokens(TokenSet {
-            access_token: persisted.access_token,
-            refresh_token: persisted.refresh_token,
-            access_expires_at,
-        }))
+        Ok(self.session_with_tokens(
+            TokenSet {
+                access_token: persisted.access_token,
+                refresh_token: persisted.refresh_token,
+                access_expires_at,
+            },
+            None,
+        ))
     }
 
-    fn session_with_tokens(&self, tokens: TokenSet) -> Session {
+    /// The session a sign-in opened, with the device token it came with.
+    fn signed_in(
+        &self,
+        endpoint: Endpoint,
+        mut body: TokenResponseBody,
+    ) -> Result<Session, AuthError> {
+        let device_token = body.device_token.take().map(SecretString::from);
+        let tokens = TokenSet::from_wire(endpoint, body)?;
+        Ok(self.session_with_tokens(tokens, device_token))
+    }
+
+    fn session_with_tokens(&self, tokens: TokenSet, device_token: Option<SecretString>) -> Session {
         Session {
             http: self.http.clone(),
             base: self.base.clone(),
@@ -1235,6 +1404,7 @@ impl AuthClient {
             inner: Arc::new(SessionInner {
                 tokens: RwLock::new(Some(tokens)),
                 refresh_gate: Mutex::new(()),
+                device_token,
             }),
         }
     }
@@ -1247,6 +1417,8 @@ impl AuthClient {
 struct SessionInner {
     tokens: RwLock<Option<TokenSet>>,
     refresh_gate: Mutex<()>,
+    /// What the sign-in that opened this session returned for the next one.
+    device_token: Option<SecretString>,
 }
 
 /// What prompted a refresh, and therefore how to decide (under the single-flight
@@ -1378,6 +1550,68 @@ impl Session {
             .await
     }
 
+    /// Prove the account's password again on this session, without opening another.
+    ///
+    /// Some operations (adding a device, replacing the recovery backup) are refused once a
+    /// session's credential is more than a few minutes old. This makes it current again; the
+    /// session keeps its tokens. An account that signs in through an identity provider uses
+    /// [`AuthClient::begin_oidc_reauthentication`].
+    ///
+    /// # Errors
+    ///
+    /// [`AuthError::InvalidCredentials`] for a wrong password, [`AuthError::SessionExpired`] when
+    /// the session is over.
+    #[instrument(skip_all)]
+    pub async fn reauthenticate(&self, password: &str) -> Result<(), AuthError> {
+        self.typed_client()?
+            .reauthenticate(
+                rest::ReauthenticateParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                rest::types::ReauthenticateRequest {
+                    password: password.to_owned(),
+                },
+            )
+            .await
+            .map_err(|error| {
+                map_rest_error(Endpoint::Reauthenticate, error, |refused| match refused {
+                    rest::ReauthenticateError::Status400(problem)
+                    | rest::ReauthenticateError::Status401(problem)
+                    | rest::ReauthenticateError::Status403(problem)
+                    | rest::ReauthenticateError::Status408(problem)
+                    | rest::ReauthenticateError::Status413(problem)
+                    | rest::ReauthenticateError::Status415(problem)
+                    | rest::ReauthenticateError::Status422(problem)
+                    | rest::ReauthenticateError::Status425(problem)
+                    | rest::ReauthenticateError::Status426(problem)
+                    | rest::ReauthenticateError::Status429(problem)
+                    | rest::ReauthenticateError::Status503(problem) => Some(*problem),
+                })
+            })?;
+        tracing::info!("the session re-authenticated with its password");
+        Ok(())
+    }
+
+    /// The generated client under this session's bearer, for the typed operations that belong to
+    /// the session itself.
+    fn typed_client(&self) -> Result<crate::client::AuthenticatedClient, AuthError> {
+        crate::client::AuthenticatedClient::new(&self.base.server_root, self.clone()).map_err(
+            |error| AuthError::InvalidBaseUrl {
+                url: self.base.server_root.clone(),
+                reason: error.to_string(),
+            },
+        )
+    }
+
+    /// The device token the sign-in that opened this session returned, to keep across sign-outs
+    /// and hand to [`AuthClient::with_device_token`] at the next one.
+    ///
+    /// `None` for a resumed session, and for a sign-in through the identity provider.
+    #[must_use]
+    pub fn device_token(&self) -> Option<&SecretString> {
+        self.inner.device_token.as_ref()
+    }
+
     /// Revoke the session server-side and clear the local store. Idempotent: a
     /// server that no longer honors the token (or an already-empty store) still
     /// resolves to a cleared, logged-out session.
@@ -1483,7 +1717,10 @@ impl Session {
             })
             .send_screened()
             .await?;
-        read_tokens(Endpoint::Refresh, response).await
+        TokenSet::from_wire(
+            Endpoint::Refresh,
+            read_tokens(Endpoint::Refresh, response).await?,
+        )
     }
 }
 
@@ -1493,19 +1730,17 @@ impl Session {
 async fn read_tokens(
     endpoint: Endpoint,
     response: reqwest::Response,
-) -> Result<TokenSet, AuthError> {
+) -> Result<TokenResponseBody, AuthError> {
     if !response.status().is_success() {
         return Err(error_from_response(endpoint, response).await);
     }
-    let body: TokenResponseBody =
-        response
-            .json()
-            .await
-            .map_err(|e| AuthError::MalformedResponse {
-                endpoint: endpoint.name(),
-                reason: e.to_string(),
-            })?;
-    TokenSet::from_wire(endpoint, body)
+    response
+        .json()
+        .await
+        .map_err(|e| AuthError::MalformedResponse {
+            endpoint: endpoint.name(),
+            reason: e.to_string(),
+        })
 }
 
 /// Map a non-success response to a typed [`AuthError`], capturing the server's
@@ -1540,7 +1775,6 @@ fn error_for(
     }
     match status {
         401 => endpoint.unauthorized_error(code),
-        423 => AuthError::AccountLocked,
         429 => AuthError::RateLimited {
             retry_after_secs: retry_after.unwrap_or(0),
             code,

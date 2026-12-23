@@ -47,8 +47,10 @@
 //!   manifest names.
 //! - `000034` (#1498): `album_sequences`, `assets.album_seq` and `assets.album_first_seq`, the
 //!   position an album page carries.
+//! - `000035` (#1540): `auth_sessions.lineage`, the sign-in a session descends from, and
+//!   `oidc_authorizations.reauthenticates`, the lineage a provider ceremony proves again.
 //! - `000036` (#1466): `quota_usage.soft_limit`, `hard_limit` and `grace_micros`, the limits an
-//!   operator set for one account. The ordinals between are not used.
+//!   operator set for one account.
 //! - `000037` (#1480): `owner_ledger_heads.recorded_at` and `clock_acknowledgements`, what the
 //!   server's clock is judged against at boot.
 //! - `000038` (#1242, #1602): `custody_receipts` gains its owner, version, hash and ledger position,
@@ -195,6 +197,7 @@ migrations![
     m20260902_000032_quota_pulled_total_in_writers,
     m20260902_000033_asset_named_blobs,
     m20260902_000034_album_sequences,
+    m20260902_000035_sign_in_state,
     m20260902_000036_quota_overrides,
     m20260902_000037_recorded_instants,
     m20260902_000038_receipt_chains,

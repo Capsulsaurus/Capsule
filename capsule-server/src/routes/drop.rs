@@ -28,7 +28,7 @@
 //! | chunk `204` | staged, with the authoritative offset and `X-Capsule-Upload-Status`. The completing chunk is answered `waiting_for_processing` as soon as its deposit is started, never once the deposit ends (#1040) |
 //! | status `200` | the session's state, its offset and declared size, and for `failed_processing` the deposit's `error.*` code: the one place a guest learns whether a detached deposit filed or refused the drop |
 //! | adopt `200` | the asset exists and the inbox row is gone |
-//! | status `500 error.drop.unavailable` | a store could not answer the probe; the guest polls again |
+//! | status `503 error.drop.unavailable` | a store could not answer the probe; the guest polls again |
 //! | create/chunk/status `404` | **one answer** for a malformed id, an unknown link, an expired one, a revoked one, a spent single-use one, and an unknown session — the guest path carries no credential |
 //! | create `409 error.drop.cap_exhausted` | invariant 26: a cumulative cap on an otherwise-live link, which is *not* the indistinguishable `404` because the guest was handed a real link and needs to ask for a new one |
 //! | create `413 error.drop.file_too_large` | invariant 28 |
@@ -41,7 +41,7 @@
 //! | chunk `507 error.drop.storage_full` | the server's disk is full; nothing of the chunk was kept, so the same chunk at the same offset lands later. Carries a `retry_after`, and so `Retry-After` |
 //! | chunk `503 error.drop.chunk_unavailable` | a collaborator could not answer before the chunk was recorded. Carries a `retry_after`; the guest resends the same chunk at the same offset |
 //! | chunk `500` | the stage is shorter than the session's counter, which a retry does not repair. A deposit's failure is not a chunk's answer: no chunk waits for the deposit |
-//! | `500` | elsewhere, a store could not answer, the limiter's included |
+//! | `503` | elsewhere, a store could not answer, the limiter's included |
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -63,7 +63,8 @@ use crate::drop::{
     is_opaque_id,
 };
 use crate::moderation::{self, ModerationContext, NotActive};
-use crate::routes::upload::{STORAGE_FULL_RETRY, UNAVAILABLE_RETRY, retry_at};
+use crate::problem::UNAVAILABLE_RETRY;
+use crate::routes::upload::{STORAGE_FULL_RETRY, retry_at};
 use crate::store::{
     BlobRole, Clock, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId,
 };
@@ -324,7 +325,7 @@ pub enum LinkRejection {
 
     /// A store could not answer.
     #[error("the upload link could not be provisioned")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -572,7 +573,7 @@ pub enum DropRejection {
 
     /// A store could not answer.
     #[error("the drop could not be accepted")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -590,7 +591,7 @@ pub enum DropRejection {
 pub enum InboxReadRejection {
     /// The store could not answer.
     #[error("the inbox could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -612,7 +613,7 @@ pub enum DiscardRejection {
 
     /// The store could not answer.
     #[error("the drop could not be discarded")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -657,7 +658,7 @@ pub enum AdoptRejection {
 
     /// A store could not answer.
     #[error("the inbox could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -1295,7 +1296,7 @@ pub enum DropStatusRejection {
 
     /// A store could not answer. The guest asks again later.
     #[error("the drop's status could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

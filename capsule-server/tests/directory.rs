@@ -503,7 +503,7 @@ async fn an_attached_copy_whose_entry_cannot_append_still_refuses_the_publish() 
         &bearer,
         &ik,
         document.clone(),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();
@@ -543,7 +543,7 @@ async fn a_ledger_that_cannot_append_refuses_the_publish() {
         &bearer,
         &ik,
         signed_by(&ik, account(), 1),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();

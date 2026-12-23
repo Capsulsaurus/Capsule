@@ -162865,84 +162865,166 @@
         }
       }
     },
-    "error.auth.account_locked": {
+    "error.auth.at_capacity": {
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "هذا الحساب مقفل بعد محاولات تسجيل دخول فاشلة كثيرة جدًا."
+            "value": "يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dieses Konto ist nach zu vielen fehlgeschlagenen Anmeldeversuchen gesperrt."
+            "value": "Das nutzen gerade zu viele Personen. Bitte versuche es in Kürze erneut."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This account is locked after too many failed sign-in attempts."
+            "value": "Too many people are using this right now. Please try again in a little while."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta cuenta está bloqueada tras demasiados intentos fallidos de inicio de sesión."
+            "value": "Demasiadas personas están usando esto ahora mismo. Inténtalo de nuevo dentro de un momento."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ce compte est verrouillé après un trop grand nombre de tentatives de connexion infructueuses."
+            "value": "Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "साइन इन के बहुत अधिक विफल प्रयासों के बाद यह खाता लॉक हो गया है।"
+            "value": "अभी बहुत से लोग इसका उपयोग कर रहे हैं। कृपया थोड़ी देर बाद फिर से प्रयास करें।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questo account è bloccato dopo troppi tentativi di accesso non riusciti."
+            "value": "Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "サインインの失敗が多すぎるため、このアカウントはロックされています。"
+            "value": "現在、利用者が多すぎます。しばらくしてからもう一度お試しください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "로그인 시도 실패 횟수가 너무 많아 이 계정이 잠겼습니다."
+            "value": "지금 이용자가 너무 많습니다. 잠시 후 다시 시도해 주세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta conta está bloqueada após muitas tentativas de login sem sucesso."
+            "value": "Muitas pessoas estão usando isso agora. Tente novamente em instantes."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Эта учётная запись заблокирована после слишком большого числа неудачных попыток входа."
+            "value": "Сейчас этим пользуется слишком много людей. Повторите попытку немного позже."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "由于登录失败次数过多，此账户已被锁定。"
+            "value": "目前使用的人太多，请稍后重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "由於登入失敗次數過多，此帳號已被鎖定。"
+            "value": "目前使用的人太多，請稍後再試。"
+          }
+        }
+      }
+    },
+    "error.auth.credential_stale": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bestätige durch erneutes Anmelden, dass du es bist, und versuche es dann noch einmal."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm it's you by signing in again, then retry."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirma que eres tú iniciando sesión de nuevo y vuelve a intentarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirmez votre identité en vous reconnectant, puis réessayez."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conferma la tua identità accedendo di nuovo, poi riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度サインインして本人確認を行ってから、再試行してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다시 로그인하여 본인임을 확인한 후 다시 시도해 주세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirme que é você entrando novamente e tente outra vez."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подтвердите, что это вы, войдя снова, и повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请重新登录以确认是你本人，然后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請重新登入以確認是您本人，然後再試一次。"
           }
         }
       }
@@ -163116,79 +163198,79 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا. سجّل الدخول بكلمة مروره بدلًا من ذلك."
+            "value": "يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا وهو غير مرتبط بطريقة تسجيل الدخول هذه. سجّل الدخول بكلمة مروره إن كان هذا الخادم يسمح بذلك، أو اطلب ممن يدير الخادم ربط الحساب."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse. Melde dich stattdessen mit dessen Passwort an."
+            "value": "Hier existiert bereits ein Konto mit dieser E-Mail-Adresse, das nicht mit dieser Anmeldung verknüpft ist. Melde dich mit dessen Passwort an, falls dieser Server das zulässt, oder bitte die Person, die den Server betreibt, das Konto zu verknüpfen."
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "An account with that email address already exists here. Sign in with its password instead."
+            "value": "An account with that email address already exists here and isn't linked to this sign-in. Sign in with its password if this server allows it, or ask whoever runs the server to link the account."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ya existe aquí una cuenta con esa dirección de correo electrónico. Inicia sesión con su contraseña."
+            "value": "Ya existe aquí una cuenta con esa dirección de correo electrónico y no está vinculada a este inicio de sesión. Inicia sesión con su contraseña si este servidor lo permite, o pide a quien administra el servidor que vincule la cuenta."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe."
+            "value": "Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है। इसके बजाय उसके पासवर्ड से साइन इन करें।"
+            "value": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है और इस साइन-इन से जुड़ा नहीं है। अगर यह सर्वर अनुमति देता है तो उसके पासवर्ड से साइन इन करें, या सर्वर चलाने वाले व्यक्ति से खाता जोड़ने के लिए कहें।"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esiste già un account con questo indirizzo e-mail. Accedi invece con la sua password."
+            "value": "Esiste già un account con questo indirizzo e-mail e non è collegato a questo accesso. Accedi con la sua password se questo server lo consente, oppure chiedi a chi gestisce il server di collegare l’account."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "そのメールアドレスのアカウントはすでに存在します。代わりにそのアカウントのパスワードでサインインしてください。"
+            "value": "そのメールアドレスのアカウントはすでに存在し、このサインイン方法にはリンクされていません。このサーバーで許可されている場合はそのアカウントのパスワードでサインインするか、サーバーの管理者にアカウントのリンクを依頼してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 이메일 주소로 등록된 계정이 이미 있습니다. 해당 계정의 비밀번호로 로그인해 주세요."
+            "value": "이 이메일 주소로 등록된 계정이 이미 있으며 이 로그인 방식과 연결되어 있지 않습니다. 이 서버에서 허용하는 경우 해당 계정의 비밀번호로 로그인하거나, 서버 운영자에게 계정 연결을 요청하세요."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Já existe uma conta com esse endereço de e-mail aqui. Entre com a senha dela."
+            "value": "Já existe uma conta com esse endereço de e-mail aqui, e ela não está vinculada a este login. Entre com a senha dela, se este servidor permitir, ou peça a quem administra o servidor para vincular a conta."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Учётная запись с этим адресом электронной почты здесь уже существует. Войдите с помощью её пароля."
+            "value": "Учётная запись с этим адресом электронной почты здесь уже существует и не связана с этим способом входа. Войдите с помощью её пароля, если сервер это разрешает, или попросите того, кто управляет сервером, связать учётную запись."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此处已存在使用该邮箱地址的账户。请改用其密码登录。"
+            "value": "此处已存在使用该邮箱地址的账户，且未与此登录方式关联。如果此服务器允许，请使用其密码登录，或请服务器的管理者关联该账户。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此處已有使用該電子郵件地址的帳號。請改用該帳號的密碼登入。"
+            "value": "此處已有使用該電子郵件地址的帳號，且未與此登入方式連結。如果此伺服器允許，請使用該帳號的密碼登入，或請伺服器的管理者連結該帳號。"
           }
         }
       }
@@ -163845,6 +163927,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "此伺服器尚未設定單一登入。"
+          }
+        }
+      }
+    },
+    "error.auth.oidc_not_reauthenticated": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يؤكّد موفّر الهوية تسجيل دخول جديدًا إلى هذا الحساب. حاول مرة أخرى وسجّل الدخول بالهوية نفسها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Identitätsanbieter hat keine neue Anmeldung bei diesem Konto bestätigt. Versuche es erneut und melde dich als dieselbe Person an."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your identity provider did not confirm a fresh sign-in to this account. Try again and sign in as the same person."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu proveedor de identidad no confirmó un inicio de sesión reciente en esta cuenta. Inténtalo de nuevo e inicia sesión como la misma persona."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre fournisseur d’identité n’a pas confirmé une nouvelle connexion à ce compte. Réessayez en vous connectant avec la même identité."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपके पहचान प्रदाता ने इस खाते में नए साइन-इन की पुष्टि नहीं की। फिर से कोशिश करें और उसी व्यक्ति के रूप में साइन इन करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il provider di identità non ha confermato un nuovo accesso a questo account. Riprova e accedi come la stessa persona."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID プロバイダーがこのアカウントへの新たなサインインを確認しませんでした。もう一度、同じユーザーとしてサインインしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID 제공업체가 이 계정에 대한 새로운 로그인을 확인하지 않았습니다. 같은 사용자로 다시 로그인해 주세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поставщик удостоверений не подтвердил новый вход в эту учётную запись. Повторите попытку и войдите как тот же пользователь."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的身份提供商未确认对此账户的重新登录。请重试，并以同一身份登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "您的身分提供者未確認對此帳號的重新登入。請再試一次，並以同一身分登入。"
           }
         }
       }
@@ -172619,6 +172783,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "請重新登入。"
+          }
+        }
+      }
+    },
+    "error.request.unavailable": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر على Capsule التحقق من تسجيل دخولك الآن. يُرجى المحاولة مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule konnte deine Anmeldung gerade nicht prüfen. Bitte versuche es erneut."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule couldn't check your sign-in just now. Please try again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule no pudo comprobar tu inicio de sesión en este momento. Inténtalo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule n'a pas pu vérifier votre connexion pour le moment. Veuillez réessayer."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule अभी आपके साइन-इन की जाँच नहीं कर सका। कृपया फिर से प्रयास करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule non è riuscito a verificare il tuo accesso in questo momento. Riprova."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule は現在サインイン状態を確認できませんでした。もう一度お試しください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule이 지금 로그인 상태를 확인하지 못했습니다. 다시 시도해 주세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Capsule não conseguiu verificar seu login agora. Tente novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule не удалось проверить ваш вход прямо сейчас. Повторите попытку."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule 暂时无法核实你的登录状态，请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capsule 暫時無法核實你的登入狀態，請重試。"
           }
         }
       }
@@ -181967,6 +182213,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "分享"
+          }
+        }
+      }
+    },
+    "nav.source_code": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشيفرة المصدرية"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quellcode"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source code"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Código fuente"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Code source"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "सोर्स कोड"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codice sorgente"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ソースコード"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "소스 코드"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Código-fonte"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Исходный код"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源代码"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原始碼"
           }
         }
       }

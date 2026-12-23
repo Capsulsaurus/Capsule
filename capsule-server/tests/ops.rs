@@ -654,7 +654,7 @@ async fn an_unreachable_index_is_a_coded_failure() {
         &fixture,
         &bearer,
         &bundle(&fixture, "delete", "d1", Some(&created_head()), None),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(problem["code"], "error.upload.unavailable");
@@ -1006,7 +1006,7 @@ async fn a_ledger_that_cannot_append_refuses_the_op_and_applies_nothing() {
         &fixture,
         &bearer,
         &bundle(&fixture, "delete", "d1", Some(&created_head()), None),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(problem["code"], "error.upload.unavailable");

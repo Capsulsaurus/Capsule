@@ -73,6 +73,7 @@ use jiff::Timestamp;
 
 pub use self::postgres::PostgresShares;
 use crate::blob::ContentAddress;
+use crate::counter::{Budget, budgets};
 use crate::store::{StoreFuture, UserId};
 
 /// The opaque id as it travels in a URL: lowercase hex over 128 bits.
@@ -295,6 +296,25 @@ pub struct ShareContext {
     shares: Arc<dyn ShareStore>,
     blobs: Arc<dyn crate::blob::BlobStore>,
     clock: Arc<dyn crate::store::Clock>,
+    served: ServedBudgets,
+}
+
+/// How many bytes the public share path serves, in kibibytes an hour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServedBudgets {
+    /// To one source address, across every link.
+    pub per_source: Budget,
+    /// Through one link, to every source.
+    pub per_link: Budget,
+}
+
+impl Default for ServedBudgets {
+    fn default() -> Self {
+        Self {
+            per_source: budgets::SHARE_SOURCE_KIBIBYTES,
+            per_link: budgets::SHARE_LINK_KIBIBYTES,
+        }
+    }
 }
 
 impl ShareContext {
@@ -308,7 +328,20 @@ impl ShareContext {
             shares,
             blobs,
             clock,
+            served: ServedBudgets::default(),
         }
+    }
+
+    /// The same module serving as many bytes as `served` allows.
+    #[must_use]
+    pub fn with_served_budgets(mut self, served: ServedBudgets) -> Self {
+        self.served = served;
+        self
+    }
+
+    /// How many bytes the public path may serve.
+    pub fn served_budgets(&self) -> ServedBudgets {
+        self.served
     }
 
     /// Where links live.

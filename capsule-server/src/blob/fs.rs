@@ -205,6 +205,9 @@ pub struct FilesystemBlobStore {
     flushed_shards: tokio::sync::Mutex<FlushedShards>,
     /// The free space new uploads may not use.
     reserve: FreeSpaceReserve,
+    /// Test-only: fails one chosen `fsync` or rename, so the suite can reach every one of them.
+    #[cfg(test)]
+    steps: super::conformance::DurabilityFaults,
 }
 
 impl FilesystemBlobStore {
@@ -239,6 +242,8 @@ impl FilesystemBlobStore {
             faults: RootFaults::default(),
             flushed_shards: tokio::sync::Mutex::default(),
             reserve: FreeSpaceReserve::Bytes(0),
+            #[cfg(test)]
+            steps: super::conformance::DurabilityFaults::default(),
         };
         store.sync_dir(&store.root).await?;
 
@@ -368,7 +373,7 @@ impl FilesystemBlobStore {
         self.sync_file(&file, "sync a quarantine record").await?;
         drop(file);
         self.sync_dir(&held).await?;
-        match tokio::fs::rename(&source, &destination).await {
+        match self.rename(&source, &destination).await {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(backend("move a blob into quarantine", &error)),
@@ -416,14 +421,27 @@ impl FilesystemBlobStore {
     }
 
     /// Fsync `file` once. A failure degrades the root: it is never retried.
+    ///
+    /// Every `fsync` this store makes, of a file or a directory, goes through here.
     async fn sync_file(
         &self,
         file: &tokio::fs::File,
         operation: &'static str,
     ) -> Result<(), BlobError> {
+        #[cfg(test)]
+        self.steps
+            .step()
+            .map_err(|error| self.flush_failed(operation, &error))?;
         file.sync_all()
             .await
             .map_err(|error| self.flush_failed(operation, &error))
+    }
+
+    /// Rename within the store. Every rename goes through here.
+    async fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        #[cfg(test)]
+        self.steps.step()?;
+        tokio::fs::rename(from, to).await
     }
 
     /// Mark the root and name the failure.
@@ -849,7 +867,7 @@ impl BlobStore for FilesystemBlobStore {
             // whose directory flush failed, and these bytes were hashed a moment ago. A
             // concurrent commit of the same address is harmless for the same reason: whichever
             // entry survives holds the same bytes.
-            tokio::fs::rename(&staged, &target).await.map_err(|error| {
+            self.rename(&staged, &target).await.map_err(|error| {
                 backend("rename a staged upload onto its content address", &error)
             })?;
             self.sync_shard(&shard).await?;
@@ -893,7 +911,7 @@ impl BlobStore for FilesystemBlobStore {
             self.sync_file(&file, "sync a blob").await?;
             drop(file);
 
-            tokio::fs::rename(&temp, &target)
+            self.rename(&temp, &target)
                 .await
                 .map_err(|error| backend("rename a blob onto its content address", &error))?;
             self.sync_shard(&shard).await?;

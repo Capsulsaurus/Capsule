@@ -33,29 +33,26 @@ kotlin {
 dependencies {
     // uniffi Kotlin bindings need JNA at runtime. The plain jar carries the host jnidispatch the
     // JVM unit test needs; on-device instrumented tests use the @aar (per-ABI Android natives).
-    implementation("net.java.dev.jna:jna:5.19.1")
+    implementation(libs.jna)
     // The `capsule_sdk` namespace exports `async fn` flows (FfiSession, FfiCapsuleClient), which
     // uniffi lowers to Kotlin `suspend fun`s over kotlinx.coroutines — the generated source does
     // not compile without it, even though the harness itself calls only synchronous verbs.
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
-    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.bouncycastle.bcprov)
 
-    testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
+    testImplementation(libs.junit.jupiter)
     // Gradle 9 no longer puts a JUnit Platform launcher on the test runtime classpath itself.
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:6.1.3")
+    testRuntimeOnly(libs.junit.platform.launcher)
 
-    androidTestImplementation("net.java.dev.jna:jna:5.19.1@aar")
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation(variantOf(libs.jna) { artifactType("aar") })
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
 
-// JVM unit tests load the host libcapsule_sdk dylib/so through JNA. The repo root is
-// this module's parent whether it builds standalone (module == Gradle root) or as the
-// app build's `:core` (root == repo) — `rootDir` differs between the two, projectDir
-// does not, so resolve target/ off projectDir.
+// JVM unit tests load the host libcapsule_sdk dylib/so through JNA.
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    systemProperty("jna.library.path", "${projectDir.parentFile}/target/debug")
+    systemProperty("jna.library.path", "$rootDir/target/debug")
 }
 
 // ── FFI wiring ────────────────────────────────────────────────────────
@@ -69,11 +66,6 @@ tasks.withType<Test>().configureEach {
 // configures :core with no Rust toolchain present and must stay that way. Opt in with
 // `-Pcapsule.wireFfi` (the `build-kotlin` / `test-kotlin` mise tasks and the Android
 // app-build CI lane pass it; the lint-only lane does not).
-//
-// projectDir is always this module's dir in both the standalone build (this module is
-// the Gradle root) and the app build (included as `:core`), so the repo root is its
-// parent in either case — unlike `rootDir`, which differs between the two.
-val repoRoot = projectDir.parentFile
 
 val stageUniffiBindings =
     tasks.register<Exec>("stageUniffiBindings") {
@@ -92,12 +84,12 @@ val buildAndroidJniLibs =
     tasks.register<Exec>("buildAndroidJniLibs") {
         description = "Build per-ABI libcapsule_sdk.so via cargo-ndk into src/main/jniLibs"
         group = "ffi"
-        workingDir = repoRoot
+        workingDir = rootDir
         val jniLibsDir = file("src/main/jniLibs")
         val abiArgs = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86").flatMap { listOf("-t", it) }
         commandLine(
             listOf("cargo", "ndk", "-o", jniLibsDir.absolutePath) + abiArgs +
-                listOf("--platform", "26", "build", "-p", "capsule-sdk", "--features", "ffi"),
+                listOf("--platform", "26", "build", "--locked", "-p", "capsule-sdk", "--features", "ffi"),
         )
         outputs.dir(jniLibsDir)
     }

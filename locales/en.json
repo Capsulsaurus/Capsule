@@ -7785,7 +7785,7 @@
   },
   "error.album.unavailable": {
     "message": "Capsule couldn't set up that album. Please try again.",
-    "context": "HTTP 500 on POST /v1/albums: the album store could not answer, so nothing was provisioned. Retryable, and it says nothing about whether the id is available."
+    "context": "HTTP 503 on POST /v1/albums: the album store could not answer, so nothing was provisioned. Retryable, and it says nothing about whether the id is available."
   },
   "error.album.upgrade_in_flight": {
     "message": "This album is already being upgraded.",
@@ -7803,9 +7803,13 @@
     "message": "Only an admin device on this account can upgrade an album.",
     "context": "HTTP 403 on POST /v1/albums/{id}/upgrade: the intent's proposer signature does not verify against the account's published device directory, or no directory is published. Without this check anyone holding a token could freeze an album by posting a struct."
   },
-  "error.auth.account_locked": {
-    "message": "This account is locked after too many failed sign-in attempts.",
-    "context": "HTTP 423 on POST /v1/auth/login: the account is refusing attempts after too many failures, so a correct password is refused too. Distinct from `error.auth.invalid_credentials` precisely because retrying the password cannot help — the user needs to know the account, not the password, is the problem."
+  "error.auth.at_capacity": {
+    "message": "Too many people are using this right now. Please try again in a little while.",
+    "context": "HTTP 429 on the account routes (two-factor codes, sign-in, token refresh, recovery fetches): the limiter that protects the route is counting as many callers as it can hold, so a new one is refused until the time in Retry-After. Not the caller's fault and not an outage."
+  },
+  "error.auth.credential_stale": {
+    "message": "Confirm it's you by signing in again, then retry.",
+    "context": "HTTP 403 on POST /v1/auth/totp/enroll, PUT /v1/auth/escrow and PUT /v1/auth/escrow/identity: the session is valid, but nobody has presented a credential on it in the last few minutes, and turning on two-factor authentication or replacing the recovery backup asks for one. The client asks for the password (or the identity provider sign-in) again and retries."
   },
   "error.auth.current_password_invalid": {
     "message": "That is not your current password.",
@@ -7816,8 +7820,8 @@
     "context": "High-level error for HTTP 401 on login. Server sends code `error.auth.invalid_credentials`."
   },
   "error.auth.oidc_address_taken": {
-    "message": "An account with that email address already exists here. Sign in with its password instead.",
-    "context": "HTTP 409 on POST /v1/auth/oidc/callback: the identity provider asserted an email address that already belongs to a local account, and this identity is not linked to it. Capsule never links accounts by an address the provider controls; the person signs in with the existing account's password."
+    "message": "An account with that email address already exists here and isn't linked to this sign-in. Sign in with its password if this server allows it, or ask whoever runs the server to link the account.",
+    "context": "HTTP 409 on POST /v1/auth/oidc/callback: the identity provider asserted an email address that already belongs to a local account, and this identity is not linked to it. Capsule never links accounts by an address the provider controls. Where the server takes passwords, the person signs in with the existing account's password; where it does not, whoever runs the server links the two with `capsule-server account link`."
   },
   "error.auth.oidc_at_capacity": {
     "message": "Too many sign-ins are already in progress. Please try again in a moment.",
@@ -7850,6 +7854,10 @@
   "error.auth.oidc_not_configured": {
     "message": "Single sign-on isn't set up on this server.",
     "context": "HTTP 404 on POST /v1/auth/oidc/authorize: this deployment has no OIDC identity provider configured, so there is nowhere to send the person. The server-info record publishes auth.oidc as null in this case; a client that shows the option anyway sees this."
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Your identity provider did not confirm a fresh sign-in to this account. Try again and sign in as the same person.",
+    "context": "HTTP 403 on POST /v1/auth/oidc/callback, when the ceremony was begun to re-authenticate a session: the identity provider did not say the person had just presented a credential, or the person signed in there as somebody else. The session that began it is unchanged and still valid; the person tries again and signs in at the provider as the same account."
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "That sign-in can't return to this app.",
@@ -7933,7 +7941,7 @@
   },
   "error.auth.unavailable": {
     "message": "Capsule couldn't reach your account just now. Please try again.",
-    "context": "HTTP 500 on the /v1/auth surface: the account directory or the session store could not answer, so the request neither succeeded nor was refused. Retryable, unlike every other failure on these routes."
+    "context": "HTTP 503 on the /v1/auth surface: the account directory or the session store could not answer, so the request neither succeeded nor was refused. Retryable, unlike every other failure on these routes."
   },
   "error.auth.user_already_exists": {
     "message": "An account with these details already exists.",
@@ -7957,7 +7965,7 @@
   },
   "error.blob.unavailable": {
     "message": "Capsule couldn't reach that photo file. Please try again.",
-    "context": "HTTP 500 on GET /v1/blob/{hash}: the asset index or the blob store could not answer, so the server decided nothing. Retryable; it says nothing about whether the blob exists."
+    "context": "HTTP 503 on GET /v1/blob/{hash}: the asset index or the blob store could not answer, so the server decided nothing. Retryable; it says nothing about whether the blob exists."
   },
   "error.client.unclassified": {
     "message": "Something went wrong.",
@@ -7981,7 +7989,7 @@
   },
   "error.directory.unavailable": {
     "message": "Capsule couldn't reach the device list. Please try again.",
-    "context": "HTTP 500 on the device-directory surface: the store could not answer, so nothing was published or read. Retryable, and it says nothing about whether a directory exists."
+    "context": "HTTP 503 on the device-directory surface: the store could not answer, so nothing was published or read. Retryable, and it says nothing about whether a directory exists."
   },
   "error.directory.unsupported_media_type": {
     "message": "That device list couldn't be read.",
@@ -8053,7 +8061,7 @@
   },
   "error.drop.unavailable": {
     "message": "Capsule couldn't reach the upload service. Please try again.",
-    "context": "HTTP 500 on the drop surface: a store could not answer. Retryable; a drop session that failed to open has its link reservation refunded so an outage does not burn a guest's link down. On PATCH /d/{opaque-id}/{upload-id} it is only the failures a resent chunk cannot repair (a stage shorter than the session, or filing the finished drop failing); an outage there is error.drop.chunk_unavailable and a full disk error.drop.storage_full."
+    "context": "HTTP 503 on the drop surface: a store could not answer. Retryable; a drop session that failed to open has its link reservation refunded so an outage does not burn a guest's link down. On PATCH /d/{opaque-id}/{upload-id} it is only the failures a resent chunk cannot repair (a stage shorter than the session, or filing the finished drop failing); an outage there is error.drop.chunk_unavailable and a full disk error.drop.storage_full."
   },
   "error.enrollment.channel_not_found": {
     "message": "This device-add session has ended. Start again.",
@@ -8069,11 +8077,11 @@
   },
   "error.enrollment.at_capacity": {
     "message": "This server is handling too many enrollment attempts right now. Please try again shortly.",
-    "context": "HTTP 429 on POST /v1/auth/devices/enroll/redeem: the redemption rate-limit store is holding as many distinct codes as it will hold, so this code could not be given a window of its own. Saturated by design rather than broken - distinct from error.auth.unavailable, which is a 500 meaning a store could not answer at all. The `retry_after` member is an upper bound: it is the limiter window, after which a lapsed window frees room."
+    "context": "HTTP 429 on the device-add routes under /v1/auth/devices/enroll: the limiter that protects the route is counting as many callers as it can hold, or the other device has not collected what was already sent to it. Not an outage, and it clears by the time in Retry-After."
   },
   "error.enrollment.rate_limited": {
     "message": "Too many device-add attempts. Please wait and try again.",
-    "context": "HTTP 429 on POST /devices/enroll: the caller exceeded the per-user enrollment-code issuance budget for the current window."
+    "context": "HTTP 429 on the device-add routes under /v1/auth/devices/enroll: too many codes were asked for or typed, or too much was sent through one device add, in the current window."
   },
   "error.enrollment.relay_malformed": {
     "message": "The device-add request could not be read.",
@@ -8097,7 +8105,7 @@
   },
   "error.escrow.unavailable": {
     "message": "Capsule couldn't reach the recovery backup. Please try again.",
-    "context": "HTTP 500 on the master-key escrow surface: the store could not answer, so nothing was written or read. Retryable, and it says nothing about whether an escrow exists."
+    "context": "HTTP 503 on the master-key escrow surface: the store could not answer, so nothing was written or read. Retryable, and it says nothing about whether an escrow exists."
   },
   "error.federation.album_not_found": {
     "message": "That album couldn't be found.",
@@ -8177,7 +8185,7 @@
   },
   "error.federation.unavailable": {
     "message": "Capsule couldn't reach the federation records. Please try again.",
-    "context": "HTTP 500 on the federation surface: the capability store, the peer store or the per-peer counter could not answer, so nothing was decided — never a refusal and never an admission. A limiter that cannot be reached is an outage, not a limit."
+    "context": "HTTP 503 on the federation surface: the capability store, the peer store or the per-peer counter could not answer, so nothing was decided — never a refusal and never an admission. A limiter that cannot be reached is an outage, not a limit."
   },
   "error.moderation.account_suspended": {
     "message": "Your account is suspended. You can't upload or share until it's reinstated.",
@@ -8205,7 +8213,7 @@
   },
   "error.moderation.unavailable": {
     "message": "Capsule couldn't reach your account record. Please try again.",
-    "context": "HTTP 500 on GET /v1/moderation/record: the moderation store could not answer, so neither the account's standing nor its history could be read. Retryable, and it says nothing about whether anything is on record."
+    "context": "HTTP 503 on GET /v1/moderation/record: the moderation store could not answer, so neither the account's standing nor its history could be read. Retryable, and it says nothing about whether anything is on record."
   },
   "error.protocol.version_unsupported": {
     "message": "This version of Capsule is no longer supported. Please update the app.",
@@ -8229,7 +8237,7 @@
   },
   "error.quota.unavailable": {
     "message": "Capsule couldn't check your storage use. Please try again.",
-    "context": "HTTP 500 on GET /v1/quota: the quota ledger could not answer, so no snapshot was produced. Read-only and retryable; it says nothing about how full the account is."
+    "context": "HTTP 503 on GET /v1/quota: the quota ledger could not answer, so no snapshot was produced. Read-only and retryable; it says nothing about how full the account is."
   },
   "error.request.failed": {
     "message": "Something went wrong with that request.",
@@ -8279,6 +8287,10 @@
     "message": "Please sign in again.",
     "context": "HTTP 401: no credential was presented, the credential did not verify, or the session it named is no longer open. One code for all three on purpose — which check failed is exactly what an attacker probing a token would like to be told."
   },
+  "error.request.unavailable": {
+    "message": "Capsule couldn't check your sign-in just now. Please try again.",
+    "context": "HTTP 503 on any authenticated request: the server could not read the session ledger (or, for a peer server, the capability store), so it could not tell whether the credential is good. The session is not over; the response carries Retry-After and the client tries again after it."
+  },
   "error.request.unprocessable": {
     "message": "Some of that request didn't make sense.",
     "context": "HTTP 422: the body parsed as its media type but did not match the shape the operation declares — a field of the wrong type, or a required one missing."
@@ -8301,7 +8313,7 @@
   },
   "error.share.unavailable": {
     "message": "Capsule couldn't reach that share. Please try again.",
-    "context": "HTTP 500 on the share surface: a store could not answer. Deliberately distinct from the public path's 404 — fail-closed means a serving process that cannot confirm a link is live refuses, and answering 404 would tell a client the link was revoked when it is perfectly good."
+    "context": "HTTP 503 on the share surface: a store could not answer. Deliberately distinct from the public path's 404 — fail-closed means a serving process that cannot confirm a link is live refuses, and answering 404 would tell a client the link was revoked when it is perfectly good."
   },
   "error.storage.asset_not_found": {
     "message": "That item was not found.",
@@ -8317,7 +8329,7 @@
   },
   "error.storage.unavailable": {
     "message": "Capsule couldn't check whether your photos are safely stored. Please try again.",
-    "context": "HTTP 500 on POST /v1/storage/verify: the asset index or the blob store could not answer, so no durability verdict was reached. Deliberately not a durable=false verdict — a client told \"not durable\" keeps its local copy and is safe, so conflating an outage with a real finding would train users to ignore the state that matters. Retryable."
+    "context": "HTTP 503 on POST /v1/storage/verify: the asset index or the blob store could not answer, so no durability verdict was reached. Deliberately not a durable=false verdict — a client told \"not durable\" keeps its local copy and is safe, so conflating an outage with a real finding would train users to ignore the state that matters. Retryable."
   },
   "error.sync.album_access_denied": {
     "message": "You don't have access to that album.",
@@ -8353,7 +8365,7 @@
   },
   "error.sync.unavailable": {
     "message": "Capsule could not reach the server to sync. It will try again.",
-    "context": "HTTP 500 on GET /v1/sync: the asset index or the blob store could not answer, so the page was neither served nor refused on its merits. Transient by nature — the client retries with backoff and keeps its cursor, which is still valid."
+    "context": "HTTP 503 on GET /v1/sync: the asset index or the blob store could not answer, so the page was neither served nor refused on its merits. Transient by nature — the client retries with backoff and keeps its cursor, which is still valid."
   },
   "error.unexpected": {
     "message": "Something went wrong during this transfer.",
@@ -8734,6 +8746,10 @@
   "nav.sharing": {
     "message": "Sharing",
     "context": "Sidebar link and heading for the Sharing section."
+  },
+  "nav.source_code": {
+    "message": "Source code",
+    "context": "Footer link on every web page to the source code of the running version."
   },
   "nav.storage_usage": {
     "message": "15 GB used of 2 TB",

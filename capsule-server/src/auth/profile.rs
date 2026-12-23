@@ -189,19 +189,14 @@ pub enum PasswordChanged {
 ///
 /// One method, and it does **not** verify the old password. Verification is
 /// [`AccountDirectory::authenticate_user`](super::AccountDirectory::authenticate_user) — the
-/// same code path a sign-in takes, with the same constant-time comparison and the same
-/// failed-attempt bookkeeping — and reimplementing it here would be a second answer to the one
-/// question the directory exists to answer. What that costs is a two-step route, and what it
-/// buys is that a lockout applies to password changes exactly as it applies to sign-ins.
+/// same code path a sign-in takes, with the same constant-time comparison — and reimplementing it
+/// here would be a second answer to the one question the directory exists to answer. What that
+/// costs is a two-step route.
 pub trait PasswordChange: fmt::Debug + Send + Sync {
     /// Replace `user`'s password with `password`.
     ///
     /// `password` is borrowed and must not be retained, logged, or included in any error. The
     /// adapter owns hashing end to end, for the reason the directory owns verification.
-    ///
-    /// The adapter must also **clear any lockout state** it holds for the account: a password
-    /// change is a successful credential presentation, and leaving the failure count behind
-    /// would lock a person out of an account they just proved they own.
     fn set_password<'a>(
         &'a self,
         user: &'a UserId,

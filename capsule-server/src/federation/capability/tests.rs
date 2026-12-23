@@ -286,6 +286,7 @@ fn a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa() {
         .issue(
             &crate::store::UserId::new("user"),
             &crate::store::SessionId::new("session"),
+            &crate::store::LineageId::new("lineage"),
             SignedDuration::from_hours(1),
         )
         .expect("it issues");

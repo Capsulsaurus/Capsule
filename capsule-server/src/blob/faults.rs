@@ -28,6 +28,12 @@ impl RootFaults {
         );
     }
 
+    /// Forget the failure, as the next process does.
+    #[cfg(test)]
+    pub(super) fn clear(&self) {
+        self.degraded.store(false, Ordering::SeqCst);
+    }
+
     /// Whether a flush has failed since this process opened the root.
     #[must_use]
     pub fn degraded(&self) -> bool {

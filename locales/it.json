@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "Questo account è bloccato dopo troppi tentativi di accesso non riusciti.",
+  "error.auth.at_capacity": {
+    "message": "Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "Conferma la tua identità accedendo di nuovo, poi riprova.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "Questa non è la tua password attuale.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Esiste già un account con questo indirizzo e-mail. Accedi invece con la sua password.",
+    "message": "Esiste già un account con questo indirizzo e-mail e non è collegato a questo accesso. Accedi con la sua password se questo server lo consente, oppure chiedi a chi gestisce il server di collegare l’account.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Ci sono già troppi accessi in corso. Riprova tra un momento.",
@@ -9788,6 +9793,11 @@
     "message": "Il Single Sign-On non è configurato su questo server.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Il provider di identità non ha confermato un nuovo accesso a questo account. Riprova e accedi come la stessa persona.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "Questo accesso non può tornare a questa app.",
@@ -10323,6 +10333,11 @@
     "message": "Accedi di nuovo.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule non è riuscito a verificare il tuo accesso in questo momento. Riprova.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "Una parte della richiesta non era valida.",
@@ -10893,6 +10908,11 @@
     "message": "Condivisione",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "Codice sorgente",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "15 GB utilizzati su 2 TB",

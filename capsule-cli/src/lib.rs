@@ -121,10 +121,17 @@ fn session_store() -> Result<session::SessionStore> {
     Ok(session::SessionStore::new(path))
 }
 
+/// What the CLI says when the server wants a recent credential.
+const CREDENTIAL_STALE: &str = "The server wants to confirm it is you. Run 'capsule auth reauth' \
+                                (with --oidc if you sign in through an identity provider), then \
+                                run this command again.";
+
 /// A human-readable reason for a networked-command failure: the English catalog message for
 /// the stable `error.*` code when the error carries one, else the English detail.
 fn describe_remote_error(error: &remote::RemoteError) -> String {
     match error.error_code() {
+        // The one refusal whose remedy is another command.
+        Some(capsule_i18n::error_codes::AUTH_CREDENTIAL_STALE) => CREDENTIAL_STALE.to_owned(),
         Some(code) => error_message(code),
         None => error.to_string(),
     }
@@ -279,6 +286,21 @@ async fn dispatch(command: Commands) -> Result<()> {
                 recovery_secret_stdin,
                 passphrase_stdin,
             } => auth_recover(&library, recovery_secret_stdin, passphrase_stdin).await?,
+            AuthCommands::Reauth {
+                password_stdin,
+                oidc,
+                no_browser,
+                json,
+            } => {
+                let proof = if oidc {
+                    ReauthProof::Provider { no_browser }
+                } else {
+                    ReauthProof::Password {
+                        stdin: password_stdin,
+                    }
+                };
+                auth_reauth(proof, json).await?;
+            }
             AuthCommands::Logout { json } => auth_logout(json).await?,
             AuthCommands::Activity { limit, json } => auth_activity(limit, json).await?,
             AuthCommands::Status { json: true } => {
@@ -1666,6 +1688,19 @@ async fn auth_login_oidc(no_browser: bool, json: bool) -> Result<()> {
         json,
         "Signing in to Capsule through your identity provider…".green(),
     );
+    let step = oidc_in_browser(&ceremony, no_browser, json)
+        .await
+        .map_err(|error| login_failed(&describe_oidc_error(&error)))?;
+
+    finish_oidc_login(&remote, &store, step, "browser", json).await
+}
+
+/// Run `ceremony` through a browser over the loopback listener, printing its address.
+async fn oidc_in_browser<C: oidc::Ceremony>(
+    ceremony: &C,
+    no_browser: bool,
+    json: bool,
+) -> Result<C::Outcome, oidc::OidcLoginError> {
     let show = |authorization_url: &str, waited: std::time::Duration| {
         progress(json, OIDC_OPEN_ADDRESS);
         progress(json, authorization_url);
@@ -1674,16 +1709,73 @@ async fn auth_login_oidc(no_browser: bool, json: bool) -> Result<()> {
         }
         progress(json, oidc_waiting_line(waited));
     };
-    let step = oidc::login(
-        &ceremony,
+    oidc::login(
+        ceremony,
         show,
         &oidc_callback_pages(),
         oidc::LISTENER_TIMEOUT,
     )
     .await
-    .map_err(|error| login_failed(&describe_oidc_error(&error)))?;
+}
 
-    finish_oidc_login(&remote, &store, step, "browser", json).await
+/// What `capsule auth reauth --json` prints.
+#[derive(Debug, serde::Serialize)]
+struct ReauthReport {
+    /// Always true: a refused credential exits non-zero and prints no document.
+    reauthenticated: bool,
+}
+
+/// What `capsule auth reauth` proves.
+#[derive(Debug, Clone, Copy)]
+enum ReauthProof {
+    /// The account's password, from stdin or a prompt.
+    Password { stdin: bool },
+    /// A sign-in through the identity provider.
+    Provider { no_browser: bool },
+}
+
+/// `capsule auth reauth`: prove a credential again on the stored session, with the account's
+/// password or through the identity provider. The session keeps its tokens.
+///
+/// With `json`, stdout carries exactly one document, [`ReauthReport`].
+async fn auth_reauth(proof: ReauthProof, json: bool) -> Result<()> {
+    let failed = |reason: String| eyre!("Could not confirm it is you: {reason}");
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    match proof {
+        ReauthProof::Provider { no_browser } => {
+            let ceremony = oidc::SdkReauthentication::new(&remote, &store)
+                .await
+                .map_err(|error| failed(describe_remote_error(&error)))?;
+            oidc_in_browser(&ceremony, no_browser, json)
+                .await
+                .map_err(|error| failed(describe_oidc_error(&error)))?;
+        }
+        ReauthProof::Password { stdin } => {
+            // Before the prompt: a password typed for a session that is not there is wasted.
+            if store.load()?.is_none() {
+                return Err(failed(describe_remote_error(
+                    &remote::RemoteError::NotAuthenticated,
+                )));
+            }
+            let password = read_password(
+                stdin.then_some("--password-stdin"),
+                PASSWORD_PROMPT.to_owned(),
+            )?;
+            remote::auth_reauth(&remote, &store, &password)
+                .await
+                .map_err(|error| failed(describe_remote_error(&error)))?;
+        }
+    }
+    if json {
+        let report = ReauthReport {
+            reauthenticated: true,
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!("{}", "Confirmed. Run the command that asked again.".green());
+    }
+    Ok(())
 }
 
 /// `capsule auth login --oidc --device`: sign in through the server's identity provider from

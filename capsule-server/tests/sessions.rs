@@ -181,7 +181,7 @@ async fn listing_answers_500_when_the_session_store_cannot() {
     let bearer = fixture.bearer().await;
     fixture.uploads.set_unavailable(true);
 
-    let body: Value = list(&fixture, &bearer, "", StatusCode::INTERNAL_SERVER_ERROR)
+    let body: Value = list(&fixture, &bearer, "", StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(body["code"], "error.upload.unavailable");

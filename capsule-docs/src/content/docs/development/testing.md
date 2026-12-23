@@ -61,8 +61,8 @@ T5. Unit tests live beside their module in its own `tests.rs`, and `<crate>/test
 
 T6. A skipped test is not a pass. Runs that need a container go through the task that fails on a skip line.
 
-T7. Whether a test constrains behaviour is shown by mutation testing, run nightly on the CRDT, transfer and provenance
-code. Coverage is not a target.
+T7. Whether a test constrains behaviour is shown by mutation testing, run nightly on the CRDT, transfer, provenance
+and acceptance code. Coverage is not a target.
 
 T8. A fixed bug leaves behind the test that would have caught it, at the lowest layer that can express it.
 

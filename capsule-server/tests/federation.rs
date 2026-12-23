@@ -718,17 +718,17 @@ async fn a_store_that_cannot_answer_a_peer_is_an_outage_never_an_admission() {
     let (fixture, _) = shared().await;
     let (bearer, _) = capability(&fixture, PEER, Scope::Read, 1).await;
 
-    // The capability store: the authenticator can render only `401`, and does, closed.
+    // The capability store, at the authenticator.
     fixture.revocations.set_unavailable(true);
     page(&fixture, &bearer, &album_query())
         .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.revocations.set_unavailable(false);
 
-    // The membership store, at the route: a coded `500`.
+    // The membership store, at the route.
     fixture.members.set_unavailable(true);
     let refused = page(&fixture, &bearer, &album_query()).await;
-    refused.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     let refused: Value = refused.json();
     assert_eq!(refused["code"], "error.sync.unavailable");
     fixture.members.set_unavailable(false);
@@ -1017,7 +1017,7 @@ async fn a_full_request_nonce_partition_refuses_closed_never_open() {
 
     page(&fixture, &bearer, &album_query())
         .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 
     // Room returns as the windows lapse, and so does the peer.
     fixture

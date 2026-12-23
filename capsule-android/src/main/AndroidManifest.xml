@@ -7,8 +7,13 @@
     <!-- AlarmManager forgets armed alerts at reboot; AlertBootReceiver re-arms them. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Nothing here goes to a system backup or another device (platform-integrations, B6). All
+         three attributes are needed: from Android 12 `allowBackup` no longer stops a transfer
+         between devices, and each rule file is read by its own range of versions. -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:localeConfig="@xml/locales_config"

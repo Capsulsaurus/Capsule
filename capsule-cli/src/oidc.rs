@@ -54,7 +54,9 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use capsule_sdk::auth::{AuthClient, OidcAuthorization, OidcDeviceAuthorization, OidcDevicePoll};
+use capsule_sdk::auth::{
+    AuthClient, OidcAuthorization, OidcDeviceAuthorization, OidcDevicePoll, Session,
+};
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use secrecy::ExposeSecret as _;
@@ -124,11 +126,14 @@ pub enum OidcLoginError {
     },
 }
 
-/// The two server legs of a sign-in through the identity provider.
+/// The two server legs of a ceremony through the identity provider.
 ///
-/// [`SdkCeremony`] is the one the CLI runs; the seam exists so [`login`]'s orchestration — the
-/// listener, the deadline, which redirect is accepted — is tested without a server.
+/// [`SdkCeremony`] signs in and [`SdkReauthentication`] proves a credential again; the seam
+/// exists so [`login`]'s orchestration — the listener, the deadline, which redirect is accepted —
+/// is tested without a server.
 pub trait Ceremony {
+    /// What finishing it comes to.
+    type Outcome;
     /// Begin a ceremony that will send the person back to `redirect_uri`.
     fn begin(
         &self,
@@ -141,12 +146,63 @@ pub trait Ceremony {
         pending: &OidcAuthorization,
         state: &str,
         code: &str,
-    ) -> impl Future<Output = Result<LoginStep, RemoteError>>;
+    ) -> impl Future<Output = Result<Self::Outcome, RemoteError>>;
+}
+
+/// The [`Ceremony`] behind `capsule auth reauth --oidc`: it proves a credential again on the
+/// stored session, and opens nothing.
+pub struct SdkReauthentication<'a> {
+    client: AuthClient,
+    session: Session,
+    store: &'a SessionStore,
+}
+
+impl<'a> SdkReauthentication<'a> {
+    /// A re-authentication of the session `store` holds.
+    ///
+    /// # Errors
+    ///
+    /// [`RemoteError::NotAuthenticated`] with no stored session, and [`RemoteError::Auth`] when
+    /// the auth endpoint is not a usable URL.
+    pub async fn new(remote: &RemoteConfig, store: &'a SessionStore) -> Result<Self, RemoteError> {
+        Ok(Self {
+            client: AuthClient::new(&remote.auth_endpoint)?,
+            session: remote::resume_session(remote, store).await?,
+            store,
+        })
+    }
+}
+
+impl Ceremony for SdkReauthentication<'_> {
+    type Outcome = ();
+
+    async fn begin(&self, redirect_uri: &str) -> Result<OidcAuthorization, RemoteError> {
+        let begun = self
+            .client
+            .begin_oidc_reauthentication(&self.session, redirect_uri)
+            .await;
+        // The begin is the one leg that can refresh the session.
+        remote::checkpoint(self.store, &self.session).await;
+        Ok(begun?)
+    }
+
+    async fn complete(
+        &self,
+        pending: &OidcAuthorization,
+        state: &str,
+        code: &str,
+    ) -> Result<(), RemoteError> {
+        Ok(self
+            .client
+            .complete_oidc_reauthentication(pending, state, code)
+            .await?)
+    }
 }
 
 /// The real [`Ceremony`]: `capsule-sdk`'s two OIDC legs, persisting into the CLI's store.
 pub struct SdkCeremony<'a> {
     client: AuthClient,
+    remote: &'a RemoteConfig,
     store: &'a SessionStore,
 }
 
@@ -156,15 +212,18 @@ impl<'a> SdkCeremony<'a> {
     /// # Errors
     ///
     /// [`RemoteError::Auth`] when the auth endpoint is not a usable URL.
-    pub fn new(remote: &RemoteConfig, store: &'a SessionStore) -> Result<Self, RemoteError> {
+    pub fn new(remote: &'a RemoteConfig, store: &'a SessionStore) -> Result<Self, RemoteError> {
         Ok(Self {
             client: AuthClient::new(&remote.auth_endpoint)?,
+            remote,
             store,
         })
     }
 }
 
 impl Ceremony for SdkCeremony<'_> {
+    type Outcome = LoginStep;
+
     async fn begin(&self, redirect_uri: &str) -> Result<OidcAuthorization, RemoteError> {
         Ok(self.client.begin_oidc_login(redirect_uri).await?)
     }
@@ -179,7 +238,7 @@ impl Ceremony for SdkCeremony<'_> {
             .client
             .complete_oidc_login(pending, state, code)
             .await?;
-        remote::settle_login(self.store, outcome).await
+        remote::settle_login(self.remote, self.store, outcome).await
     }
 }
 
@@ -231,7 +290,7 @@ impl DeviceCeremony for SdkCeremony<'_> {
             OidcDevicePoll::Pending => Ok(DeviceStep::Pending),
             OidcDevicePoll::SlowDown => Ok(DeviceStep::SlowDown),
             OidcDevicePoll::Complete(outcome) => Ok(DeviceStep::Settled(
-                remote::settle_login(self.store, outcome).await?,
+                remote::settle_login(self.remote, self.store, outcome).await?,
             )),
         }
     }
@@ -554,7 +613,7 @@ pub async fn login<C: Ceremony>(
     show: impl FnOnce(&str, Duration),
     pages: &CallbackPages,
     ceiling: Duration,
-) -> Result<LoginStep, OidcLoginError> {
+) -> Result<C::Outcome, OidcLoginError> {
     let listener = LoopbackListener::bind()
         .await
         .map_err(OidcLoginError::Listener)?;

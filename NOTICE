@@ -185,9 +185,11 @@ CDLA-Permissive-2.0, which requires that this notice accompany the data.
 Geist and Geist Mono — SIL Open Font License, Version 1.1 (OFL-1.1)
 --------------------------------------------------------------------------------
 
-The documentation site serves the Geist and Geist Mono 1.9.2 variable fonts,
-copied unmodified from the upstream `geist` npm package into
-`capsule-docs/src/assets/fonts/`. No client or server artifact contains them.
+The documentation site and the web client serve the Geist and Geist Mono 1.9.2
+variable fonts, copied unmodified from the upstream `geist` npm package into
+`capsule-docs/src/assets/fonts/` and `capsule-web/src/assets/fonts/`. The web
+bundle carries the licence as `static/font/OFL.txt`. No native client or server
+artifact contains them.
 
   Copyright (c) 2023 Vercel, in collaboration with basement.studio
   <https://github.com/vercel/geist-font>

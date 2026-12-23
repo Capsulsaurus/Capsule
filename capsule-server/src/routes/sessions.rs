@@ -22,7 +22,7 @@
 //! | `200` | the caller's live sessions, oldest first — an empty list is a normal answer |
 //! | `400 error.upload.invalid_status_filter` | `?status=` named something that is not a status |
 //! | `401` / `403` | the framework's, through `Auth` |
-//! | `500 error.upload.unavailable` | the session store could not answer |
+//! | `503 error.upload.unavailable` | the session store could not answer |
 //!
 //! No `404`: an account with nothing in flight has an empty library of sessions, not a missing
 //! one.
@@ -130,7 +130,7 @@ pub enum SessionsRejection {
 
     /// The session store could not answer.
     #[error("the upload sessions could not be listed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

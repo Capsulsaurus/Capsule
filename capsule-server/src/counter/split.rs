@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
-use super::{Budget, CounterKey, CounterStore, Verdict};
+use super::{Backoff, Budget, Charged, CounterKey, CounterStore, Verdict};
 use crate::store::StoreFuture;
 
 /// Whether `key` is counted per process rather than deployment-wide.
@@ -69,6 +69,15 @@ impl CounterStore for SplitCounters {
         self.route(key).charge(key, units, budget, at)
     }
 
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        self.route(key).back_off(key, backoff, at)
+    }
+
     fn peek<'a>(
         &'a self,
         key: &'a CounterKey,
@@ -80,6 +89,10 @@ impl CounterStore for SplitCounters {
 
     fn reset<'a>(&'a self, key: &'a CounterKey) -> StoreFuture<'a, ()> {
         self.route(key).reset(key)
+    }
+
+    fn refund<'a>(&'a self, charged: &'a Charged) -> StoreFuture<'a, bool> {
+        self.route(&charged.key).refund(charged)
     }
 }
 

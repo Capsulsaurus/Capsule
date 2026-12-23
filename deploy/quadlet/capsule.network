@@ -16,6 +16,6 @@
 #   printf %s "$value" | podman secret create capsule-postgres-password -
 #
 # and likewise capsule-database-url (postgres://capsule:<password>@capsule-postgres:5432/capsule),
-# capsule-jwt-ed25519-der and capsule-attestation-key-seed.
+# capsule-jwt-ed25519-der, capsule-attestation-key-seed and capsule-account-secret-key.
 [Network]
 NetworkName=capsule

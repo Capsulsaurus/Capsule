@@ -512,7 +512,7 @@ async fn quota_answering_401(body: String) -> (MockServer, rest::Error<rest::Get
 
 /// **Issue #511's Done-when.** A `401` an operation answers about the credential in its
 /// payload — a wrong password on `reauthenticate`, a wrong code on `totp_disable` — is not
-/// an expired token. Replaying it would charge the lockout twice and spend the refresh
+/// an expired token. Replaying it would charge the budget twice and spend the refresh
 /// token, so it reaches the caller untouched, as the operation's typed `401` carrying the
 /// server's own code, after exactly one request and no refresh. The ledger-outage code is
 /// in the set for the same reason: refreshing cannot cure an outage.

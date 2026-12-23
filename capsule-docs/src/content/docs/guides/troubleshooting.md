@@ -50,7 +50,7 @@ a private report.
 ### It refuses to start
 
 - **Exit status 2, naming variables.** A durable server needs `DATABASE_URL`, `BLOB_ROOT`,
-  `JWT_ED25519_DER`, `ATTESTATION_KEY_SEED` and `QUOTA_HARD_LIMIT`, and names every missing one at once. See
+  `JWT_ED25519_DER`, `ATTESTATION_KEY_SEED`, `ACCOUNT_SECRET_KEY` and `QUOTA_HARD_LIMIT`, and names every missing one at once. See
   [](/guides/self-hosting/#configure).
 - **The database schema is older than the binary.** `serve` never migrates. Run
   `capsule-server-migration up` on every upgrade, before `serve`
@@ -75,11 +75,15 @@ A server that is running prints `listening on <url>` to stdout.
   design.
 - **The CLI connects to `127.0.0.1`.** Set `CAPSULE_ENDPOINT` to your server's address
   ([](/guides/user-guide/#set-up)).
+- **The server asks for a recent sign-in.** Adding a device and replacing the recovery backup want a credential from the
+  last five minutes. Run `capsule auth reauth`, or `capsule auth reauth --oidc` for single sign-on, then try again.
 - **Single sign-on says the redirect is not allowed.** The server admits none until the operator sets
   `OIDC_ALLOW_LOOPBACK_REDIRECT` or `OIDC_REDIRECT_URL` ([](/guides/self-hosting/#single-sign-on)).
-- **The account is locked.** Ten wrong passwords lock it for 15 minutes, whoever typed them.
+- **Too many attempts.** After several wrong passwords for one address, a device that has not signed in to it before
+  waits before each new try, from one second up to 15 minutes, whoever typed them. A device that has signed in before
+  does not wait, and no account is ever locked.
 - Behind a reverse proxy, every client shares the proxy's limits on registration, share links and
-  guest uploads until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
+  guest uploads, and on password sign-ins, until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
   single sign-on are for the whole server, and naming the proxy does not change them ([](/guides/self-hosting/#configure)).
 
 ### Every upload fails after a disk error

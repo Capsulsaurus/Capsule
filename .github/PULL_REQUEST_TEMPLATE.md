@@ -10,7 +10,7 @@
 
 ### Contributor Checklist
 
-- [ ] I agree to the [Contributor License Agreement](../CLA.md) for this and future contributions.
+- [ ] I have [signed](cla/signatures.md) the [Contributor License Agreement](../CLA.md). The `CLA` check looks for the signature.
 - [ ] My code follows the project's style guidelines according to [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [ ] Tests pass
 - [ ] No sensitive info / secrets

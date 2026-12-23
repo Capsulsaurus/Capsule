@@ -59,6 +59,9 @@ hooks {
       ["test-layout-check"]   { glob = List("**/*.rs"); check = "mise run test-layout-check" }
       ["license-check"]       { glob = List("**/Cargo.toml", "Cargo.lock", "deny.toml"); check = "mise run license-check" }
 
+      // Network. CI runs it on every change; here only when a dependency changed.
+      ["audit-deps"]          { glob = List("**/package.json", "**/bun.lock", "gradle/libs.versions.toml", "**/*.gradle.kts", "**/Package.swift", "**/Package.resolved", "capsule-swift/Project.swift", "mise-tasks/audit-deps"); check = "mise run audit-deps" }
+
       ["format-check-web"]    { glob = "capsule-web/**/*.{ts,tsx,js,jsx,json,jsonc,css,md}"; check = "mise run format-check-web" }
       ["lint-check-web"]      { glob = "capsule-web/**/*.{ts,tsx,js,jsx,json,jsonc,css,md}"; check = "mise run lint-check-web" }
       ["test-web"]            { glob = "capsule-web/**/*.{ts,tsx,js,jsx}"; check = "mise run test-web" }
@@ -76,8 +79,8 @@ hooks {
       ["lint-check-md"]       { glob = "**/*.md"; check = "mise run lint-check-md" }
 
       // shellcheck + actionlint + zizmor. The glob is the set the task reads (mise-tasks/lint-check-shell);
-      // it mirrors the `shell` paths filter in ci.yml, which adds mise.toml for the tool pins.
-      ["lint-check-shell"]    { glob = List("mise-tasks/**", "scripts/**", "**/*.sh", ".github/workflows/**", ".github/actions/**", ".github/dependabot.yml", ".github/actionlint.yaml"); check = "mise run lint-check-shell" }
+      // it mirrors the `shell` paths filter in ci.yml.
+      ["lint-check-shell"]    { glob = List("mise-tasks/**", "scripts/**", "**/*.sh", ".github/workflows/**", ".github/actions/**", ".github/dependabot.yml", ".github/actionlint.yaml", "mise.toml", "hk.pkl", "**/*Containerfile", "**/*.gradle.kts"); check = "mise run lint-check-shell" }
 
       // Verify-only (no fixer), so pre-push rather than pre-commit. Mirrors the
       // `docs-truth` paths filter in ci.yml — astro.config.mjs is in it because

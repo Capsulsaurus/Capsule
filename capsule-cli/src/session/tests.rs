@@ -53,6 +53,41 @@ fn session_file_is_owner_only() {
     store.clear().unwrap();
 }
 
+/// A device token is kept per server and outlives a sign-out; an unreadable file is no token.
+#[test]
+fn a_device_token_is_kept_per_server_across_a_sign_out() {
+    let store = SessionStore::new(temp_path("device"));
+    let (home, work) = (
+        "https://home.example/v1/auth",
+        "https://work.example/v1/auth",
+    );
+    assert!(store.device_token(home).is_none());
+    store.save_device_token(home, &"home-1".to_owned().into());
+    store.save_device_token(work, &"work-1".to_owned().into());
+    store.save_device_token(home, &"home-2".to_owned().into());
+    store.clear().unwrap();
+    let held = |server| {
+        store
+            .device_token(server)
+            .map(|token| token.expose_secret().to_owned())
+    };
+    assert_eq!(held(home).as_deref(), Some("home-2"));
+    assert_eq!(held(work).as_deref(), Some("work-1"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(store.device_token_path())
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    std::fs::write(store.device_token_path(), b"not json").unwrap();
+    assert!(store.device_token(home).is_none());
+    std::fs::remove_file(store.device_token_path()).unwrap();
+}
+
 /// A corrupt session file surfaces a typed decode error, not a silent empty.
 #[test]
 fn malformed_file_is_a_decode_error() {

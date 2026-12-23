@@ -35,7 +35,7 @@
 //! exist. An asset id is a UUID and hard to guess, but "hard to guess" is not an access
 //! control, and a verdict about another account's asset is disclosure about another account.
 //!
-//! # What else decides
+//! # What a verdict also reports
 //!
 //! - **Moderation holds** are reported: an asset under a
 //!   [`ServingHold`](crate::index::ServingHold) reports every blob `stored` and **not**
@@ -58,8 +58,9 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use crate::blob::{BlobStore, ContentAddress, Recheck};
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::index::{AssetIndex, AssetState};
-use crate::store::{AssetId, BlobRole, Clock, OwnerId};
+use crate::store::{AssetId, BlobRole, Clock, OwnerId, UserId};
 
 /// The most assets one request may ask about.
 ///
@@ -133,25 +134,15 @@ pub struct AssetQuery {
 }
 
 /// How hard to look.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Depth {
+#[derive(Debug, Clone, Copy)]
+pub enum Depth<'a> {
     /// Ask the index and the store whether the bytes are there. Cheap, and the default.
     Structural,
-    /// Also re-read and re-hash them.
+    /// Also re-read and re-hash them, charging each blob's size to the account's budget first.
     ///
-    /// Rate-limited per account, because a deep scan reads and hashes every declared blob: an
-    /// unbounded one is an I/O-amplification attack costing the attacker one small JSON body.
-    /// The contract calls the limiter *half of the feature*, and this port agrees — the flag and
-    /// the budget landed together.
-    Deep,
-    /// A deep scan was asked for and the account's budget is spent.
-    ///
-    /// A third state rather than falling back to [`Depth::Structural`], because the *verdict*
-    /// has to say so. A client that asked to look at the bytes and silently got a structural
-    /// answer would read `deep` as absent and conclude nobody had looked — which is true, but
-    /// indistinguishable from never having asked, and it is the difference between retrying
-    /// later and giving up.
-    RateLimited,
+    /// Limited because a deep scan reads and hashes every declared blob: an unbounded one is an
+    /// I/O-amplification attack costing the attacker one small JSON body.
+    Deep(&'a CounterContext),
 }
 
 impl DeepVerdict {
@@ -195,7 +186,8 @@ pub enum DeepVerdict {
     /// same verdict reports it neither stored nor retrievable, and a client that holds the bytes
     /// uploads them again.
     Corrupt,
-    /// The deep scan did not run, because this account has spent its budget.
+    /// This blob was not re-read, because its size does not fit what is left of the account's
+    /// budget.
     ///
     /// Reported rather than refused for the whole request: a deep scan is an *addition* to a
     /// structural verdict, and throwing away a perfectly good structural answer because the
@@ -259,7 +251,7 @@ pub async fn verify(
     context: &VerifyContext,
     owner: &OwnerId,
     queries: &[AssetQuery],
-    depth: Depth,
+    depth: Depth<'_>,
 ) -> Result<Vec<AssetVerdict>, VerifyUnavailable> {
     let checked_at = context.clock().now();
     let mut verdicts = Vec::with_capacity(queries.len());
@@ -275,7 +267,7 @@ async fn verify_one(
     owner: &OwnerId,
     query: &AssetQuery,
     checked_at: Timestamp,
-    depth: Depth,
+    depth: Depth<'_>,
 ) -> Result<AssetVerdict, VerifyUnavailable> {
     let row = context
         .index()
@@ -314,15 +306,10 @@ async fn verify_one(
             continue;
         };
 
-        let stored = context
-            .blobs()
-            .stat(hash)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, %hash, "the blob store could not answer a verdict");
-                VerifyUnavailable("the blob store could not answer".to_owned())
-            })?
-            .is_some();
+        let stat = context.blobs().stat(hash).await.map_err(|error| {
+            tracing::error!(%error, %hash, "the blob store could not answer a verdict");
+            VerifyUnavailable("the blob store could not answer".to_owned())
+        })?;
 
         // The second place `retrievable` is not `stored`, and the one that matters most for a
         // client about to release its only local copy: a marked blob is on disk and on its way
@@ -340,13 +327,20 @@ async fn verify_one(
         // The deep scan, when one was asked for. Only for a blob that is actually there —
         // re-hashing an absent blob has nothing to compare, and `stored = false` already says
         // everything a client needs.
-        let deep = match (depth, stored) {
-            (Depth::Structural, _) | (Depth::Deep | Depth::RateLimited, false) => None,
-            (Depth::RateLimited, true) => Some(DeepVerdict::RateLimited),
-            (Depth::Deep, true) => rehash(context, hash).await?,
+        let (deep, stored) = match (depth, &stat) {
+            (_, None) => (None, false),
+            (Depth::Structural, Some(_)) => (None, true),
+            (Depth::Deep(counters), Some(stat)) => {
+                if admit_reread(counters, owner, stat.size).await? {
+                    // A blob that failed its re-hash, or went meanwhile, is no longer stored, and
+                    // the same answer says so.
+                    let deep = rehash(context, hash).await?;
+                    (deep, deep == Some(DeepVerdict::Intact))
+                } else {
+                    (Some(DeepVerdict::RateLimited), true)
+                }
+            }
         };
-        // A blob that failed its re-hash is no longer stored, and the same answer says so.
-        let stored = stored && (depth != Depth::Deep || deep == Some(DeepVerdict::Intact));
         if !stored {
             crate::loss::missing(context.index(), context.blobs(), hash, checked_at)
                 .await
@@ -380,6 +374,30 @@ async fn verify_one(
         blobs,
         checked_at,
     })
+}
+
+/// Charge re-reading `size` bytes to `owner`, answering whether it may go ahead.
+///
+/// Per blob rather than per request: a page of assets then gets a deep verdict for as many blobs
+/// as the budget holds, and the rest say they were not looked at.
+async fn admit_reread(
+    counters: &CounterContext,
+    owner: &OwnerId,
+    size: u64,
+) -> Result<bool, VerifyUnavailable> {
+    let key = CounterKey::DeepVerify(UserId::new(owner.as_str()));
+    match counters
+        .admit_bytes(&key, size, budgets::DEEP_VERIFY_KIBIBYTES)
+        .await
+    {
+        Ok(()) => Ok(true),
+        Err(Refusal::Limited { .. } | Refusal::AtCapacity { .. }) => Ok(false),
+        // Fail closed, like every other limiter: one that an attacker turns off by loading the
+        // counter store is not a limiter.
+        Err(Refusal::Unreachable) => Err(VerifyUnavailable(
+            "the deep-verify limiter could not be reached".to_owned(),
+        )),
+    }
 }
 
 /// Project verdicts into the shape a storage attestation signs.

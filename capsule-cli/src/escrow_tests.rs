@@ -48,6 +48,16 @@ fn each_named_refusal_has_its_own_line() {
     }
 }
 
+/// A session too old to store a backup names the command that proves a credential again.
+#[test]
+fn a_stale_credential_names_reauth() {
+    let line = describe_escrow_error(&RemoteError::Recovery(RecoveryError::Unauthorized {
+        code: Some(error_codes::AUTH_CREDENTIAL_STALE.to_owned()),
+        detail: String::new(),
+    }));
+    assert!(line.contains("capsule auth reauth"), "{line}");
+}
+
 /// Any other failure is wrapped in the generic line, carrying the English catalog
 /// message for its code when it has one.
 #[test]

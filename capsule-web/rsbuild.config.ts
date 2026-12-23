@@ -24,6 +24,10 @@ export default defineConfig({
             ],
         },
     },
+    output: {
+        // The Open Font License travels with every copy of the fonts.
+        copy: [{ from: './src/assets/fonts/OFL.txt', to: 'static/font/' }],
+    },
     server: {
         port: 5173,
     },

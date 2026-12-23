@@ -108,6 +108,16 @@ impl Fixture {
     }
 }
 
+/// The two yes-or-no readings callers branch on say yes to exactly one outcome each.
+#[test]
+fn only_accept_accepts_and_only_bound_binds() {
+    assert!(VerifyOutcome::Accept.is_accept());
+    assert!(!VerifyOutcome::TerminalReject(RejectReason::BadDeviceSig).is_accept());
+    assert!(!VerifyOutcome::Pending(PendingReason::AmkNotYetLocal).is_accept());
+    assert!(MetadataBinding::Bound.is_bound());
+    assert!(!MetadataBinding::Quarantine(BindingReject::BlobHashMismatch).is_bound());
+}
+
 #[test]
 fn accept_valid_create() {
     let f = Fixture::new();
@@ -284,6 +294,51 @@ fn reject_device_added_after_manifest() {
     );
 }
 
+/// Another account's directory never speaks for the manifest's author, even when it lists a
+/// device of the same id and key.
+#[test]
+fn reject_a_directory_of_another_user() {
+    let mut f = Fixture::new();
+    let mut core = f.directory.core.clone();
+    core.user_id = Uuid::from_u128(0xBAD);
+    f.directory = core.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
+    assert_eq!(
+        f.verify(&f.valid_create(), None),
+        VerifyOutcome::TerminalReject(RejectReason::UnknownDevice)
+    );
+}
+
+/// A device added at the instant it signs is in time: the refusal is for a later one only.
+#[test]
+fn accept_a_device_added_at_the_signing_instant() {
+    let mut f = Fixture::new();
+    let mut core = f.directory.core.clone();
+    core.devices[0].added_at = "2026-05-31T12:00:00Z".into();
+    f.directory = core.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
+    assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
+}
+
+/// An instant that does not parse proves no order, on either side of the comparison.
+#[test]
+fn reject_a_timestamp_that_does_not_parse() {
+    let mut f = Fixture::new();
+    let mut core = f.core(Action::Create, None);
+    core.timestamp = "yesterday".into();
+    let m = core.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        f.verify(&m, None),
+        VerifyOutcome::TerminalReject(RejectReason::BadTimestamp)
+    );
+
+    let mut directory = f.directory.core.clone();
+    directory.devices[0].added_at = "yesterday".into();
+    f.directory = directory.sign(&HybridSigningKey::from_seed_bytes(&[10; 32], &[11; 32]));
+    assert_eq!(
+        f.verify(&f.valid_create(), None),
+        VerifyOutcome::TerminalReject(RejectReason::BadTimestamp)
+    );
+}
+
 #[test]
 fn reject_bad_device_sig() {
     let f = Fixture::new();
@@ -393,6 +448,33 @@ fn reject_wrong_epoch_above_ceiling() {
     assert_eq!(
         f.verify(&m, None),
         VerifyOutcome::TerminalReject(RejectReason::WrongEpoch)
+    );
+}
+
+/// An epoch under the ceiling whose write key the authority does not hold authorizes nothing.
+#[test]
+fn reject_wrong_epoch_with_no_attested_write_key() {
+    let f = Fixture::new();
+    let mut core = f.core(Action::Create, None);
+    core.amk_version = AmkVersion(0);
+    let m = core.sign(&f.device, &f.write1).unwrap();
+    assert_eq!(
+        f.verify(&m, None),
+        VerifyOutcome::TerminalReject(RejectReason::WrongEpoch)
+    );
+}
+
+/// A continuation of an asset this client has never seen has nothing to chain to.
+#[test]
+fn reject_forged_chain_with_no_local_head() {
+    let f = Fixture::new();
+    let m = f
+        .core(Action::Delete, Some(hash::hash_bytes(b"a head")))
+        .sign(&f.device, &f.write1)
+        .unwrap();
+    assert_eq!(
+        f.verify(&m, None),
+        VerifyOutcome::TerminalReject(RejectReason::ForgedChain)
     );
 }
 

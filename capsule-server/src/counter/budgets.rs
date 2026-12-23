@@ -11,14 +11,19 @@
 
 use jiff::SignedDuration;
 
-use super::Budget;
+use super::{Backoff, Budget};
 
-/// Failed sign-ins per account before the account is locked out for a window.
+/// The wait a run of failed sign-ins against one presented address earns (L3).
 ///
-/// Five in fifteen minutes. Low, because the thing being guessed is a password and the cost of a
-/// legitimate user waiting is a support conversation while the cost of getting it wrong is an
-/// account.
-pub const LOGIN_ATTEMPTS: Budget = Budget::new(5, SignedDuration::from_mins(15));
+/// Five free failures cover a person mistyping. After them the wait doubles from a second to
+/// fifteen minutes, so a day of guessing from any number of sources is about a hundred guesses. A
+/// day without one forgets the run.
+pub const SIGN_IN_ADDRESS: Backoff = Backoff {
+    free: 5,
+    first: SignedDuration::from_secs(1),
+    cap: SignedDuration::from_mins(15),
+    quiet: SignedDuration::from_hours(24),
+};
 
 /// Redemption attempts presenting one spelling of a code, deployment-wide (issue #528).
 ///
@@ -69,6 +74,22 @@ pub const SHARE_LINK: Budget = Budget::new(60, SignedDuration::from_mins(1));
 /// one address legitimately opens several shares; low enough that walking the id space from one
 /// address is hopeless long before the entropy is.
 pub const SHARE_SOURCE: Budget = Budget::new(120, SignedDuration::from_mins(1));
+
+/// Ciphertext served to one source address through share links, in kibibytes.
+///
+/// Four gibibytes an hour by default, the operator's to change (`SHARE_SOURCE_GIB_PER_HOUR`): a
+/// household opening a shared album of photos and a few videos, and not a mirror of it. Charged
+/// before [`SHARE_LINK_KIBIBYTES`], so one viewer cannot spend a link for everybody else faster
+/// than its own budget lets it.
+pub const SHARE_SOURCE_KIBIBYTES: Budget =
+    Budget::new(4 * 1024 * 1024, SignedDuration::from_hours(1));
+
+/// Ciphertext served through one share link, in kibibytes, whoever asks.
+///
+/// Sixteen gibibytes an hour by default (`SHARE_LINK_GIB_PER_HOUR`). It bounds what a link
+/// posted in public costs the operator's connection.
+pub const SHARE_LINK_KIBIBYTES: Budget =
+    Budget::new(16 * 1024 * 1024, SignedDuration::from_hours(1));
 
 /// Drop-session creations against one upload link (invariant 31).
 ///
@@ -140,12 +161,22 @@ pub const OIDC_AUTHORIZE_REFUSED: Budget = Budget::new(60, SignedDuration::from_
 /// is never asked for.
 pub const OIDC_DEVICE: Budget = Budget::new(60, SignedDuration::from_mins(1));
 
-/// Deep storage verifications per account.
+/// Bytes one account may have re-read by deep storage verification, in kibibytes.
 ///
-/// Four an hour. The contract calls the limiter *half of the feature*: a deep verify reads and
-/// re-hashes every declared blob, so an unbounded one is an I/O-amplification attack costing the
-/// attacker one small JSON body.
-pub const DEEP_VERIFY: Budget = Budget::new(4, SignedDuration::from_hours(1));
+/// Sixteen gibibytes an hour. A deep verify reads and re-hashes every declared blob, so what it
+/// costs is its bytes and not the request that asked. Releasing an original needs a deep verdict
+/// each, so a count of requests would stop an honest client after a few and let another ask for
+/// a hundred of the largest blobs it holds in one. Charged per blob just before it is read
+/// ([`CounterStore::charge`](super::CounterStore::charge)); a blob bigger than the whole budget
+/// is admitted by a window nothing has been charged to, so none is ever past verifying.
+pub const DEEP_VERIFY_KIBIBYTES: Budget =
+    Budget::new(16 * 1024 * 1024, SignedDuration::from_hours(1));
+
+/// What a signed storage verdict costs of [`DEEP_VERIFY_KIBIBYTES`]: 64 MiB.
+///
+/// A signed verdict reads no blob, and costs a hybrid signature computed on demand. Two hundred
+/// and fifty-six an hour is far past a client asking per release batch.
+pub const SIGNED_VERDICT_KIBIBYTES: u32 = 64 * 1024;
 
 /// Upload sessions one account may open (transfer/upload.md, Hostile Clients).
 ///
@@ -318,3 +349,82 @@ pub const FEDERATED_HINT_NONCE: Budget =
 /// Sixty an hour. An owner sharing an album mints one grant per peer; sixty is an owner sharing
 /// with a peer a minute for an hour, and a script writing capability rows meets it at once.
 pub const CAPABILITY_MINTS: Budget = Budget::new(60, SignedDuration::from_hours(1));
+
+/// Codes checked for one account, across the sign-in, the enrolment and the removal.
+///
+/// Ten an hour. Six digits with one step of drift is three in a million per guess, so ten an hour
+/// is one success in about four years of guessing by somebody who already holds the password, and
+/// a person needs two or three.
+pub const SECOND_FACTOR_ACCOUNT: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// The one session a second-factor challenge opens. As long as the challenge lives.
+pub const SECOND_FACTOR_SPENT: Budget = Budget::new(1, SignedDuration::from_mins(5));
+
+/// Authenticator enrolments begun by one account. Each mints a secret and replaces the pending
+/// one, and a person who mis-scans needs two or three.
+pub const SECOND_FACTOR_ENROLMENT: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// Passwords presented from one source address, on every route that checks one.
+///
+/// Sixty in fifteen minutes. A household behind one address signs in a handful of times a day,
+/// and a script guessing from one address gets four guesses a minute.
+pub const SIGN_IN_SOURCE: Budget = Budget::new(60, SignedDuration::from_mins(15));
+
+/// Failed sign-ins presenting one sign-in device token.
+///
+/// Ten a day, cleared by a success. The token exempts its device from the address delay, so this
+/// is what bounds a thief who holds one.
+pub const SIGN_IN_DEVICE: Budget = Budget::new(10, SignedDuration::from_hours(24));
+
+/// Wrong passwords presented on one session.
+///
+/// Five in fifteen minutes, cleared by a success. It bounds what a stolen session can guess, and
+/// a stranger cannot spend it.
+pub const SESSION_REAUTH: Budget = Budget::new(5, SignedDuration::from_mins(15));
+
+/// Token refreshes of one lineage.
+///
+/// An access token lives a quarter of an hour, so an honest client refreshes four times an hour.
+/// Twenty leaves room for a client that restarts often, and keeps a stolen token from turning
+/// over faster.
+pub const REFRESH_LINEAGE: Budget = Budget::new(20, SignedDuration::from_hours(1));
+
+/// Global sign-out challenges for one account.
+///
+/// Each is a row the server keeps until it expires. A person signs out everywhere once.
+pub const SIGN_OUT_CHALLENGE: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// Provider sign-ins begun from one source address, charged before the shared buckets.
+///
+/// A sixth of what those hold, so it takes six addresses at full speed to deny a provider sign-in
+/// to anybody else.
+pub const OIDC_BEGIN_SOURCE: Budget = Budget::new(10, SignedDuration::from_mins(1));
+
+/// Provider callbacks from one source address.
+///
+/// Three for each sign-in one address may begin, so a retry is never refused for its own sake. A
+/// `state` has too many values to search at any rate; this bounds the store reads and the
+/// exchanges asked of the provider.
+pub const OIDC_CALLBACK_SOURCE: Budget = Budget::new(30, SignedDuration::from_mins(1));
+
+/// Enrollment codes issued to one account.
+///
+/// Every live code is one more an eight-digit guess can hit, so what an account can have pending
+/// is part of the argument [`ENROLLMENT_REDEMPTION`] makes.
+pub const ENROLLMENT_ISSUE: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// Enrollment codes presented from one source address, charged before [`ENROLLMENT_REDEMPTION`].
+///
+/// A third of the shared bucket, so one address cannot stop everybody else from adding a device.
+pub const ENROLLMENT_REDEEM_SOURCE: Budget = Budget::new(10, SignedDuration::from_mins(1));
+
+/// Relay operations on one enrollment channel, posts and drains together.
+///
+/// Two devices each asking once a second.
+pub const ENROLLMENT_RELAY: Budget = Budget::new(120, SignedDuration::from_mins(1));
+
+/// Fetches of one account's escrow and sealed identity, together.
+///
+/// A recovery reads each once, so this is five recoveries an hour. What leaves is material to
+/// guess at offline, and a client that reads it over and over is not recovering.
+pub const RECOVERY_FETCH: Budget = Budget::new(10, SignedDuration::from_hours(1));

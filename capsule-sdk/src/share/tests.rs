@@ -241,7 +241,7 @@ async fn a_malformed_refusal_carries_its_code() {
 async fn an_unavailable_store_carries_its_code() {
     let (link, publication) = published(None);
     let (_server, client, _) =
-        recording(|_| problem(500, "Internal Server Error", error_codes::SHARE_UNAVAILABLE)).await;
+        recording(|_| problem(503, "Service Unavailable", error_codes::SHARE_UNAVAILABLE)).await;
     let error = client.issue(&link, &publication).await.unwrap_err();
     assert!(matches!(error, ShareError::Unavailable { .. }), "{error:?}");
     assert_eq!(error.error_code(), Some(error_codes::SHARE_UNAVAILABLE));
@@ -301,7 +301,7 @@ async fn revoke_deletes_the_link() {
 #[tokio::test]
 async fn a_refused_revoke_carries_its_code() {
     let (_server, client, _) =
-        recording(|_| problem(500, "Internal Server Error", error_codes::SHARE_UNAVAILABLE)).await;
+        recording(|_| problem(503, "Service Unavailable", error_codes::SHARE_UNAVAILABLE)).await;
     let error = client.revoke(&"a".repeat(32)).await.unwrap_err();
     assert_eq!(error.error_code(), Some(error_codes::SHARE_UNAVAILABLE));
 }

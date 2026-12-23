@@ -3,7 +3,7 @@ use std::sync::Arc;
 use jiff::{SignedDuration, Timestamp};
 
 use super::*;
-use crate::counter::{Budget, CounterStore, InMemoryCounters, Verdict};
+use crate::counter::{Backoff, Budget, CounterStore, InMemoryCounters, Verdict};
 use crate::store::memory::ManualClock;
 use crate::store::{AlbumId, StoreError, StoreFuture, UserId};
 
@@ -81,11 +81,24 @@ impl CounterStore for DownCounters {
         down()
     }
 
+    fn back_off<'a>(
+        &'a self,
+        _: &'a CounterKey,
+        _: Backoff,
+        _: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        down()
+    }
+
     fn peek<'a>(&'a self, _: &'a CounterKey, _: Budget, _: Timestamp) -> StoreFuture<'a, Verdict> {
         down()
     }
 
     fn reset<'a>(&'a self, _: &'a CounterKey) -> StoreFuture<'a, ()> {
+        down()
+    }
+
+    fn refund<'a>(&'a self, _: &'a crate::counter::Charged) -> StoreFuture<'a, bool> {
         down()
     }
 }
@@ -286,19 +299,6 @@ async fn admission_charges_the_events_budget_of_the_tier_it_answers() {
         admit(&federation, &counters, &capability, Presentation::Read).await,
         Ok(PeerTier::Established),
         "one peer's spent budget is not another's"
-    );
-}
-
-#[test]
-fn a_delivery_is_charged_in_whole_kibibytes_rounded_up() {
-    assert_eq!(kibibytes(0), 0);
-    assert_eq!(kibibytes(1), 1);
-    assert_eq!(kibibytes(1024), 1);
-    assert_eq!(kibibytes(1025), 2);
-    assert_eq!(
-        kibibytes(u64::MAX),
-        u32::MAX,
-        "saturates rather than wrapping"
     );
 }
 

@@ -27,7 +27,7 @@ use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 
-use super::{Budget, CounterKey, CounterStore, Verdict};
+use super::{Backoff, Budget, Charged, CounterKey, CounterStore, Verdict};
 use crate::store::{StoreError, UserId, deadline};
 
 /// Unwrap a store result, failing with the operation that was expected to work.
@@ -40,7 +40,7 @@ fn ok<T>(result: Result<T, StoreError>, operation: &str) -> T {
 
 /// A key scoped to one case.
 fn key(case: &str) -> CounterKey {
-    CounterKey::LoginAttempts(UserId::new(format!("counter-conformance-{case}")))
+    CounterKey::DeepVerify(UserId::new(format!("counter-conformance-{case}")))
 }
 
 /// Three hits per ten minutes.
@@ -271,6 +271,35 @@ pub async fn a_fresh_window_admits_a_charge_larger_than_its_limit(counters: &dyn
     );
 }
 
+/// A clock stepped backwards inside a window admits nothing the window had refused, and does not
+/// move the instant it ends.
+///
+/// A deployment's clock is corrected while windows are open (threat-model/risks, "Server clock
+/// jumps"). The budget is what must survive it: an adapter that read an instant before the
+/// window's start as "no window" would hand out a fresh budget on every correction.
+pub async fn a_clock_stepped_back_admits_nothing_more(counters: &dyn CounterStore) {
+    let key = fresh(counters, "stepped-back").await;
+    let ends = at(30);
+    ok(counters.hit(&key, budget(), at(20)).await, "hit");
+    ok(counters.hit(&key, budget(), at(21)).await, "hit");
+    assert_eq!(
+        ok(counters.hit(&key, budget(), at(5)).await, "hit"),
+        Verdict::Admitted { remaining: 0 },
+        "a hit before the window's own start is charged to it"
+    );
+    for earlier in [21, 5, 0] {
+        assert_eq!(
+            ok(counters.hit(&key, budget(), at(earlier)).await, "hit"),
+            Verdict::Limited { retry_after: ends },
+            "minute {earlier}"
+        );
+    }
+    assert!(
+        ok(counters.hit(&key, budget(), ends).await, "hit").admits(),
+        "and the window still ends when it was to end"
+    );
+}
+
 /// A charge of zero units writes nothing and answers what a peek answers.
 pub async fn a_zero_charge_writes_nothing(counters: &dyn CounterStore) {
     let key = fresh(counters, "zero").await;
@@ -310,6 +339,203 @@ pub async fn concurrent_charges_admit_exactly_what_fits(counters: Arc<dyn Counte
     assert_eq!(
         admitted, 12,
         "ninety units left in sevens admit exactly twelve charges"
+    );
+}
+
+/// Two free failures, then one, two and four minutes, and at most four.
+const BACKOFF: Backoff = Backoff {
+    free: 2,
+    first: SignedDuration::from_mins(1),
+    cap: SignedDuration::from_mins(4),
+    quiet: SignedDuration::from_mins(60),
+};
+
+/// The free failures cost nothing, then the wait doubles to its cap, and an attempt made before
+/// its time is neither admitted nor counted.
+pub async fn a_run_of_failures_makes_each_next_attempt_wait_longer(counters: &dyn CounterStore) {
+    let key = fresh(counters, "run").await;
+    for remaining in [1, 0, 0] {
+        assert_eq!(
+            ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off"),
+            Verdict::Admitted { remaining }
+        );
+    }
+    let mut now = 0;
+    for wait in [1, 2, 4, 4] {
+        for early in now..now + wait {
+            assert_eq!(
+                ok(
+                    counters.back_off(&key, BACKOFF, at(early)).await,
+                    "back off"
+                ),
+                Verdict::Limited {
+                    retry_after: at(now + wait)
+                },
+                "hammering at minute {early} does not move the instant"
+            );
+        }
+        now += wait;
+        assert!(
+            ok(counters.back_off(&key, BACKOFF, at(now)).await, "back off").admits(),
+            "the attempt at minute {now} is on time"
+        );
+    }
+}
+
+/// A run nothing adds to is forgotten, and a success ends one at once.
+pub async fn a_run_is_forgotten_after_a_quiet_period_and_ended_by_a_reset(
+    counters: &dyn CounterStore,
+) {
+    let key = fresh(counters, "quiet").await;
+    for _ in 0..3 {
+        ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off");
+    }
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off"),
+        Verdict::Admitted { remaining: 1 },
+        "an hour of quiet starts a new run"
+    );
+    for _ in 0..2 {
+        ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off");
+    }
+    assert!(!ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off").admits());
+    ok(counters.reset(&key).await, "reset");
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(60)).await, "back off"),
+        Verdict::Admitted { remaining: 1 }
+    );
+}
+
+/// A charge of one unit against a [`Budget`], as a refund names it.
+fn hit_at(key: &CounterKey, at: Timestamp) -> Charged {
+    Charged {
+        key: key.clone(),
+        at,
+        backoff: None,
+    }
+}
+
+/// A refund gives back the one charge it names: what a full window then admits is one hit, and a
+/// window with nothing left in it is no window.
+pub async fn a_refund_takes_back_one_charge_and_no_other(counters: &dyn CounterStore) {
+    let key = fresh(counters, "refund").await;
+    for minute in 0..3 {
+        ok(counters.hit(&key, budget(), at(minute)).await, "hit");
+    }
+    assert!(ok(counters.refund(&hit_at(&key, at(2))).await, "refund"));
+    assert!(ok(counters.hit(&key, budget(), at(3)).await, "hit").admits());
+    assert_eq!(
+        ok(counters.hit(&key, budget(), at(3)).await, "hit"),
+        Verdict::Limited {
+            retry_after: at(10)
+        },
+        "the window still counts the others, from where it began"
+    );
+
+    let key = fresh(counters, "refund-only").await;
+    ok(counters.hit(&key, budget(), at(0)).await, "hit");
+    assert!(ok(counters.refund(&hit_at(&key, at(0))).await, "refund"));
+    assert!(!ok(counters.refund(&hit_at(&key, at(0))).await, "refund"));
+    for _ in 0..3 {
+        assert!(ok(counters.hit(&key, budget(), at(5)).await, "hit").admits());
+    }
+    assert_eq!(
+        ok(counters.hit(&key, budget(), at(5)).await, "hit"),
+        Verdict::Limited {
+            retry_after: at(15)
+        }
+    );
+}
+
+/// A refund that comes after its window ended, or after a reset, changes nothing: the charges in
+/// the window that is there now are somebody else's.
+pub async fn a_late_refund_forgives_no_later_charge(counters: &dyn CounterStore) {
+    let key = fresh(counters, "refund-late").await;
+    ok(counters.hit(&key, budget(), at(0)).await, "hit");
+    for _ in 0..3 {
+        ok(counters.hit(&key, budget(), at(10)).await, "hit");
+    }
+    assert!(!ok(counters.refund(&hit_at(&key, at(0))).await, "refund"));
+    assert!(!ok(counters.hit(&key, budget(), at(10)).await, "hit").admits());
+
+    let key = fresh(counters, "refund-reset").await;
+    ok(counters.hit(&key, budget(), at(0)).await, "hit");
+    ok(counters.reset(&key).await, "reset");
+    for _ in 0..3 {
+        ok(counters.hit(&key, budget(), at(1)).await, "hit");
+    }
+    assert!(!ok(counters.refund(&hit_at(&key, at(0))).await, "refund"));
+    assert!(!ok(counters.hit(&key, budget(), at(1)).await, "hit").admits());
+}
+
+/// Refunding an attempt of a run leaves the run as it was before it: the attempt may be made
+/// again at once, and the wait after it is neither longer nor shorter. An attempt somebody has
+/// followed stays counted.
+pub async fn a_refunded_attempt_leaves_the_run_as_it_was(counters: &dyn CounterStore) {
+    let attempt_at = |key: &CounterKey, at| Charged {
+        key: key.clone(),
+        at,
+        backoff: Some(BACKOFF),
+    };
+    let key = fresh(counters, "refund-run").await;
+    for _ in 0..3 {
+        ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off");
+    }
+    for _ in 0..5 {
+        assert!(
+            ok(counters.back_off(&key, BACKOFF, at(1)).await, "back off").admits(),
+            "the wait before the attempt is over, however often it is taken back"
+        );
+        assert!(ok(
+            counters.refund(&attempt_at(&key, at(1))).await,
+            "refund"
+        ));
+    }
+    ok(counters.back_off(&key, BACKOFF, at(1)).await, "back off");
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(1)).await, "back off"),
+        Verdict::Limited { retry_after: at(3) },
+        "the fourth failure costs what a fourth failure costs"
+    );
+
+    ok(counters.back_off(&key, BACKOFF, at(3)).await, "back off");
+    assert!(
+        !ok(counters.refund(&attempt_at(&key, at(1))).await, "refund"),
+        "a later attempt is not the one refunded"
+    );
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(3)).await, "back off"),
+        Verdict::Limited { retry_after: at(7) }
+    );
+
+    let key = fresh(counters, "refund-run-only").await;
+    ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off");
+    assert!(ok(
+        counters.refund(&attempt_at(&key, at(0))).await,
+        "refund"
+    ));
+    assert_eq!(
+        ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off"),
+        Verdict::Admitted { remaining: 1 }
+    );
+}
+
+/// Racing attempts admit exactly the free failures and the one that starts the wait.
+pub async fn racing_attempts_cannot_get_past_the_wait(counters: Arc<dyn CounterStore>) {
+    let key = fresh(&*counters, "racing-run").await;
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..24 {
+        let counters = Arc::clone(&counters);
+        let key = key.clone();
+        tasks.spawn(async move { ok(counters.back_off(&key, BACKOFF, at(0)).await, "back off") });
+    }
+    let verdicts = tasks.join_all().await;
+    assert_eq!(
+        verdicts
+            .into_iter()
+            .filter(|verdict| verdict.admits())
+            .count(),
+        3
     );
 }
 
@@ -401,7 +627,14 @@ pub async fn run_all(counters: Arc<dyn CounterStore>) {
     no_sequence_of_calls_admits_more_than_the_budget(&*counters).await;
     a_weighted_charge_is_all_or_nothing(&*counters).await;
     a_fresh_window_admits_a_charge_larger_than_its_limit(&*counters).await;
+    a_clock_stepped_back_admits_nothing_more(&*counters).await;
     a_zero_charge_writes_nothing(&*counters).await;
+    a_run_of_failures_makes_each_next_attempt_wait_longer(&*counters).await;
+    a_run_is_forgotten_after_a_quiet_period_and_ended_by_a_reset(&*counters).await;
+    a_refund_takes_back_one_charge_and_no_other(&*counters).await;
+    a_late_refund_forgives_no_later_charge(&*counters).await;
+    a_refunded_attempt_leaves_the_run_as_it_was(&*counters).await;
+    racing_attempts_cannot_get_past_the_wait(counters.clone()).await;
     concurrent_charges_admit_exactly_what_fits(counters.clone()).await;
     concurrent_hits_admit_exactly_the_budget(counters).await;
 }

@@ -6,6 +6,7 @@
 
 mod support;
 
+use capsule_server::counter::budgets;
 use kynos::http::StatusCode;
 use serde_json::Value;
 use support::Fixture;
@@ -74,6 +75,53 @@ async fn a_stored_escrow_comes_back_byte_for_byte() {
 }
 
 #[tokio::test]
+async fn a_stale_session_cannot_overwrite_the_recovery_path() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    store(&fixture, &bearer, wrapped(1, 512), StatusCode::OK).await;
+    fixture.clock.advance(jiff::SignedDuration::from_mins(6));
+
+    // Refused before the body is read, so a client can ask before it shows a person a secret.
+    for blob in [wrapped(2, 512), Vec::new()] {
+        for path in ["/v1/auth/escrow", "/v1/auth/escrow/identity"] {
+            let refused: Value = fixture
+                .client
+                .put(path)
+                .header("authorization", &bearer)
+                .body("application/octet-stream", blob.clone())
+                .send()
+                .await
+                .assert_status(StatusCode::FORBIDDEN)
+                .json();
+            assert_eq!(refused["code"], "error.auth.credential_stale");
+        }
+    }
+    let held = fetch(&fixture, &bearer, StatusCode::OK).await;
+    assert_eq!(held.bytes().as_ref(), wrapped(1, 512).as_slice());
+
+    // The album slots are written by every push and stay open.
+    fixture
+        .client
+        .put("/v1/auth/escrow/albums/0198f3c2-9c4a-7b3d-8f21-4d7c9a1b2e35")
+        .header("authorization", &bearer)
+        .body("application/octet-stream", wrapped(3, 64))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    // Proving the password again opens the gate on the same session.
+    fixture
+        .client
+        .post("/v1/auth/reauthenticate")
+        .header("authorization", &bearer)
+        .json(&serde_json::json!({ "password": support::PASSWORD }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    store(&fixture, &bearer, wrapped(2, 512), StatusCode::OK).await;
+}
+
+#[tokio::test]
 async fn a_rotation_replaces_the_escrow_and_the_old_one_is_gone() {
     // The single-active-escrow rule, which is the whole point of a guided re-wrap: the lost
     // recovery secret has to stop working.
@@ -109,6 +157,56 @@ async fn a_rotation_replaces_the_escrow_and_the_old_one_is_gone() {
 }
 
 #[tokio::test]
+async fn every_fetch_of_the_recovery_blobs_is_in_the_owners_log() {
+    use capsule_server::activity::{ActivityKind, ActivityStore as _};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    // Nothing was served, so nothing is recorded.
+    fetch(&fixture, &bearer, StatusCode::NOT_FOUND).await;
+    store(&fixture, &bearer, wrapped(1, 256), StatusCode::OK).await;
+    let identity = |method| {
+        fixture
+            .client
+            .method(method, "/v1/auth/escrow/identity")
+            .header("authorization", &bearer)
+            .body("application/octet-stream", wrapped(2, 64))
+    };
+    identity(kynos::http::Method::PUT)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    fetch(&fixture, &bearer, StatusCode::OK).await;
+    identity(kynos::http::Method::GET)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    fetch(&fixture, &bearer, StatusCode::OK).await;
+
+    let events = fixture
+        .activity
+        .recent(&support::user(), jiff::Timestamp::MIN, 10)
+        .await
+        .expect("reads");
+    let kinds: Vec<_> = events.iter().map(|event| event.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            ActivityKind::EscrowFetched,
+            ActivityKind::SealedIdentityFetched,
+            ActivityKind::EscrowFetched,
+            ActivityKind::SignInPassword,
+        ]
+    );
+    assert!(events[0].session_id.is_some(), "which session took it");
+
+    // A log that cannot record does not stand between a person and their recovery.
+    fixture.activity.set_unavailable(true);
+    fetch(&fixture, &bearer, StatusCode::OK).await;
+}
+
+#[tokio::test]
 async fn an_account_with_no_escrow_is_a_distinct_answer_from_a_failure() {
     // A client tells "you have no recovery backup" (a setup prompt) from "we could not read it"
     // (a retry) by the code, and getting that wrong sends a user to the wrong screen.
@@ -119,7 +217,7 @@ async fn an_account_with_no_escrow_is_a_distinct_answer_from_a_failure() {
     assert_eq!(problem["code"], "error.escrow.not_stored");
 
     fixture.escrows.set_unavailable(true);
-    let problem: Value = fetch(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR)
+    let problem: Value = fetch(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(problem["code"], "error.escrow.unavailable");
@@ -337,7 +435,7 @@ async fn a_missing_sealed_identity_has_its_own_code() {
     assert_eq!(problem["code"], "error.escrow.identity_not_stored");
 
     fixture.escrows.set_unavailable(true);
-    let problem: Value = fetch_identity(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR)
+    let problem: Value = fetch_identity(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(problem["code"], "error.escrow.unavailable");
@@ -525,9 +623,33 @@ async fn album_key_escrows_are_scoped_to_their_account_and_refused_with_codes() 
         &mine,
         ALBUM_A,
         wrapped(0xD4, 8),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();
     assert_eq!(problem["code"], "error.escrow.unavailable");
+}
+
+#[tokio::test]
+async fn recovery_fetches_are_budgeted_per_account() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    store(&fixture, &bearer, wrapped(1, 64), StatusCode::OK).await;
+    store_identity(&fixture, &bearer, wrapped(2, 64), StatusCode::OK).await;
+
+    // One budget for both blobs: a recovery reads one of each.
+    for _ in 0..budgets::RECOVERY_FETCH.limit / 2 {
+        fetch(&fixture, &bearer, StatusCode::OK).await;
+        fetch_identity(&fixture, &bearer, StatusCode::OK).await;
+    }
+    let refused: Value = fetch(&fixture, &bearer, StatusCode::TOO_MANY_REQUESTS)
+        .await
+        .json();
+    assert_eq!(refused["code"], "error.auth.rate_limited");
+    fetch_identity(&fixture, &bearer, StatusCode::TOO_MANY_REQUESTS).await;
+
+    // Another account is not refused, and a new recovery blob can still be stored.
+    let other = fixture.other_bearer("somebody-else").await;
+    fetch(&fixture, &other, StatusCode::NOT_FOUND).await;
+    store(&fixture, &bearer, wrapped(3, 64), StatusCode::OK).await;
 }

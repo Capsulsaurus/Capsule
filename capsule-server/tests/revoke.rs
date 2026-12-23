@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::revoke::revoke_all_signing_bytes;
+use capsule_server::counter::budgets;
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
 use serde_json::{Value, json};
@@ -332,4 +333,33 @@ async fn asking_for_a_challenge_needs_a_credential() {
         .send()
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn challenges_are_budgeted_per_account() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    for _ in 0..budgets::SIGN_OUT_CHALLENGE.limit {
+        challenge(&fixture, &bearer).await;
+    }
+    // A second sign-in of the account shares the budget.
+    let refused: Value = fixture
+        .client
+        .post("/v1/auth/logout/all/challenge")
+        .header("authorization", &fixture.bearer().await)
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS)
+        .json();
+    assert_eq!(refused["code"], "error.auth.rate_limited");
+    fixture
+        .client
+        .post("/v1/auth/logout/all/challenge")
+        .header(
+            "authorization",
+            &fixture.other_bearer("somebody-else").await,
+        )
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
 }

@@ -238,6 +238,64 @@ async fn revoking_a_session_ends_it_and_leaves_the_others() {
         .assert_status(StatusCode::UNAUTHORIZED);
 }
 
+/// #1440: one account's sessions end without the account, and `--all` reaches the rest.
+#[tokio::test]
+async fn an_operator_ends_one_accounts_sessions_or_everybodys() {
+    use capsule_server::activity::{ActivityKind, ActivityStore};
+    use capsule_server::auth::administration::{AccountSelector, Revoked};
+    use capsule_server::gc::Mode;
+    use capsule_server::store::UserId;
+
+    const OTHER: &str = "01937b7c-0000-7000-8000-0000000000ff";
+    let fixture = Fixture::working();
+    let mine = fixture.bearer().await;
+    let theirs = fixture.other_bearer(OTHER).await;
+    let operator = fixture.operator();
+    let me = AccountSelector::Email(support::EMAIL.to_owned());
+    let one = |user| Revoked { user, sessions: 1 };
+    let status = async |bearer: &str| {
+        fixture
+            .client
+            .get("/v1/auth/devices")
+            .header("authorization", bearer)
+            .send()
+            .await
+            .status()
+    };
+
+    let dry = operator.revoke_sessions(&me, Mode::DryRun).await;
+    assert_eq!(dry.expect("answers"), Some(one(support::user())));
+    assert_eq!(
+        status(&mine).await,
+        StatusCode::OK,
+        "a dry run ends nothing"
+    );
+
+    let applied = operator.revoke_sessions(&me, Mode::Apply).await;
+    assert_eq!(applied.expect("answers"), Some(one(support::user())));
+    assert_eq!(status(&mine).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(status(&theirs).await, StatusCode::OK);
+
+    let all = operator.revoke_every_session(Mode::Apply).await;
+    assert_eq!(all.expect("answers"), [one(UserId::new(OTHER))]);
+    assert_eq!(status(&theirs).await, StatusCode::UNAUTHORIZED);
+
+    for user in [support::user(), UserId::new(OTHER)] {
+        let log = fixture
+            .activity
+            .recent(&user, jiff::Timestamp::UNIX_EPOCH, 10)
+            .await
+            .expect("the log answers");
+        assert_eq!(
+            log.iter()
+                .filter(|event| event.kind == ActivityKind::SessionsRevokedByOperator)
+                .count(),
+            1,
+            "each account's log shows it once"
+        );
+    }
+}
+
 #[tokio::test]
 async fn another_accounts_session_is_refused_and_not_closed() {
     // The ownership check is against the record the store returns, so there is no window in

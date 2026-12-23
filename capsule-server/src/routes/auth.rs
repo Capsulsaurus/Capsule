@@ -16,19 +16,19 @@
 //! | Salvo | Verdict here |
 //! | --- | --- |
 //! | register `201` | **`200` here.** Kynos's `Created` requires a `Location`, and this server exposes no URL for an account — see [`register_user`] |
-//! | register `400` / `409` / `500` | kept, and now coded (`error.auth.registration_invalid`, `error.auth.user_already_exists`, `error.auth.unavailable`) |
+//! | register `400` / `409` / `503` | kept, and now coded (`error.auth.registration_invalid`, `error.auth.user_already_exists`, `error.auth.unavailable`) |
 //! | register `429` | **added** — the source address's registration budget is spent (`error.auth.rate_limited`), or its limiter partition is full (`error.auth.registration_at_capacity`); both with `Retry-After` |
 //! | login `200` | kept — [`TokenResponse`] |
 //! | login `202` | **added**. The account has a confirmed second factor, so the credentials were accepted and the sign-in is not finished. Salvo had the TOTP operations and never issued a challenge |
 //! | login `400` "Bad request" | **deleted as unreachable.** `LoginResponses::BadRequest` was never constructed; the 400 a malformed body actually produces comes from the `Json` extractor, and Kynos declares it |
 //! | login `401` | kept — [`LoginRejection::InvalidCredentials`], now carrying `error.auth.invalid_credentials` |
-//! | login `423` | **kept and now documented.** Reachable: lockout is account state the directory owns, not a counter, so it ports. Carries the new `error.auth.account_locked` |
-//! | login `429` | **deleted as unreachable.** Rate limiting is a *counter*, and counters are deliberately not a session-store port. Nothing in this crate can produce a 429, so declaring one would fail `assert_declared_responses_covered`. See "What this port does not have" |
-//! | login `500` | kept — [`LoginRejection::Unavailable`], JSON rather than the old debug-leaking `text/plain` |
-//! | refresh `200` / `401` / `500` | all kept |
+//! | login `423` | **deleted.** No account is ever locked (ADR-0024) |
+//! | login `429` | kept — the source, address, device and session limits of [`crate::auth::sign_in`] |
+//! | login `503` | kept — [`LoginRejection::Unavailable`], JSON rather than the old debug-leaking `text/plain` |
+//! | refresh `200` / `401` / `503` | all kept |
 //! | logout `200` | **changed to `204`.** The Salvo success body was `{"error":"Logout successful"}` — a success rendered in the error envelope |
 //! | logout `401` | kept, and now the framework's, with the `WWW-Authenticate` challenge the document declares |
-//! | logout `500` | kept |
+//! | logout `503` | kept |
 //! | — | **`403` added** to logout: a live refresh token presented as a bearer credential is valid but insufficient. Salvo answered 401 |
 //! | — | **`403` added** to register, login and reauthenticate: the deployment refuses passwords (`PASSWORD_AUTH_DISABLED`), `error.auth.password_disabled` |
 //!
@@ -37,13 +37,6 @@
 //! document promises and no test has made the server send.
 //!
 //! # What this port does not have
-//!
-//! **Rate limiting.** The Salvo login is limited to ten attempts per IP per minute, and the port
-//! has none, because the counter port that would back it does not exist here — the session
-//! store excludes counters on the grounds that a lost record and a lost increment are different
-//! contracts, and the counter port is where the replacement belongs. Inventing one here would
-//! be building that port behind its back. This is a real gap against Salvo parity and is
-//! reported as one, not papered over with a 429 the server cannot send.
 //!
 //! **`user_agent` and `ip_address` on the session record.** Both are always `None`, exactly as
 //! in Salvo, which never filled them either. They are read by the devices listing, which is not
@@ -61,14 +54,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::activity::{ActivityContext, ActivityKind};
+use crate::auth::account_key::AddressHash;
 use crate::auth::{
     AccessToken, AuthContext, Authentication, DirectoryError, IssuedTokens, MIN_PASSWORD_LENGTH,
-    Registration, TokenKind, VerifiedToken,
+    Registration, TokenKind, VerifiedToken, sign_in,
 };
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, Refusal, Verdict, budgets, unix_seconds};
 use crate::store::{
-    ChallengeToken, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
+    ChallengeToken, LineageId, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
 };
 
 /// The operations that establish and end a session.
@@ -178,7 +172,7 @@ pub enum RegisterRejection {
 
     /// A collaborator could not answer.
     #[error("the account could not be created")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -229,7 +223,7 @@ impl RegisterRejection {
 /// Charge [`budgets::REGISTRATION_SOURCE`] for one registration attempt from `client`, failing
 /// closed.
 ///
-/// A counter store that cannot answer refuses the registration with `500`: a limiter an attacker
+/// A counter store that cannot answer refuses the registration with `503`: a limiter an attacker
 /// turns off by loading the counter store is not a limiter. A full partition is the limiter
 /// working as designed, so it is a `429` with a retry instant rather than an outage.
 async fn charge_registration_source(
@@ -261,20 +255,18 @@ async fn charge_registration_source(
 /// `Debug` is hand-written. A derived one would print the password into any log line, panic
 /// message or `tracing` field that formatted the request — which is the single worst thing this
 /// file could do, and is one `#[derive(Debug)]` away at all times.
-/// No `#[schema(min_length = ...)]` on either credential, deliberately. Kynos 0.1.0 publishes a
-/// string constraint into the document but does not enforce it on the request path — an empty
-/// password reaches the handler — so declaring one would put a promise in the contract that the
-/// server does not keep, which is the exact class of drift this rebuild exists to remove. Length
-/// is a body-size concern and belongs to a limits middleware; it is recorded as owed rather than
-/// asserted here.
+/// Neither credential may be empty: the `Json` extractor refuses one with `422` before the
+/// handler, so it costs no password hash and counts as no attempt.
 #[derive(Schema, Deserialize)]
 pub struct LoginRequest {
     /// The account's email address.
+    #[schema(min_length = 1)]
     pub email: String,
 
     /// The account's password.
     ///
     /// Verified by the account directory and never retained, logged, or echoed.
+    #[schema(min_length = 1)]
     pub password: String,
 
     /// An advisory device-cohort hash grouping one physical device's re-enrollments.
@@ -288,6 +280,12 @@ pub struct LoginRequest {
     /// Client-asserted and unverified. Dropped, not refused, when it is not a usable UUID, for
     /// the same reason as `cohort_hash`.
     pub device_id: Option<String>,
+
+    /// The `device_token` an earlier sign-in to this address returned, if the client kept one.
+    ///
+    /// It opens nothing. It exempts this device from the wait other people's failures at the
+    /// address have earned. One that does not verify is ignored, not refused.
+    pub device_token: Option<String>,
 }
 
 impl fmt::Debug for LoginRequest {
@@ -297,6 +295,7 @@ impl fmt::Debug for LoginRequest {
             .field("password", &"<redacted>")
             .field("cohort_hash", &self.cohort_hash)
             .field("device_id", &self.device_id)
+            .field("device_token", &"<redacted>")
             .finish()
     }
 }
@@ -308,9 +307,7 @@ impl fmt::Debug for LoginRequest {
 #[derive(Schema, Deserialize)]
 pub struct RefreshRequest {
     /// The refresh token issued by a previous login or refresh.
-    ///
-    /// Unconstrained in the schema for the reason [`LoginRequest`] records: an empty one is a
-    /// token that does not verify, which is a 401 the handler already answers correctly.
+    #[schema(min_length = 1)]
     pub refresh_token: String,
 }
 
@@ -347,6 +344,25 @@ pub struct TokenResponse {
     /// Absolute rather than a duration, which is what the field has always carried despite its
     /// name; the SDK depends on it.
     pub expires_by: u64,
+
+    /// A token for this device to present at its next sign-in to this address.
+    ///
+    /// Present after a registration and a password sign-in, absent after a refresh and a provider
+    /// sign-in. It opens nothing ([`LoginRequest::device_token`]) and lasts a year; keep it when
+    /// signing out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_token: Option<String>,
+}
+
+impl TokenResponse {
+    /// The same answer, handing the device a token for `address`.
+    pub(super) fn for_device(mut self, auth: &AuthContext, address: &AddressHash) -> Self {
+        self.device_token = Some(
+            auth.account_key()
+                .mint_device_token(address, auth.clock().now()),
+        );
+        self
+    }
 }
 
 impl fmt::Debug for TokenResponse {
@@ -356,6 +372,10 @@ impl fmt::Debug for TokenResponse {
             .field("refresh_token", &"<redacted>")
             .field("token_type", &self.token_type)
             .field("expires_by", &self.expires_by)
+            .field(
+                "device_token",
+                &self.device_token.as_ref().map(|_| "<redacted>"),
+            )
             .finish()
     }
 }
@@ -369,6 +389,7 @@ impl From<IssuedTokens> for TokenResponse {
             // A pre-epoch deadline is not representable and would mean a token that expired
             // before Unix time began; reporting `0` says "already expired", which is true.
             expires_by: u64::try_from(issued.access_expires_at.as_second()).unwrap_or(0),
+            device_token: None,
         }
     }
 }
@@ -431,18 +452,21 @@ pub enum LoginRejection {
         code: crate::problem::Code,
     },
 
-    /// The account is refusing attempts after too many failures.
-    #[error("the account is locked after too many failed sign-in attempts")]
-    #[problem(status = 423, title = "Account locked")]
-    AccountLocked {
+    /// Too many password attempts from this source, at this address, by this device or on this session, or a limiter that is holding as many keys as it will hold.
+    #[error("too many password attempts; try again later")]
+    #[problem(status = 429, title = "Too many requests")]
+    RateLimited {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// A collaborator could not answer, so the request neither succeeded nor was refused.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -463,12 +487,6 @@ impl LoginRejection {
         }
     }
 
-    fn account_locked() -> Self {
-        Self::AccountLocked {
-            code: error_codes::AUTH_ACCOUNT_LOCKED.into(),
-        }
-    }
-
     fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::AUTH_UNAVAILABLE.into(),
@@ -476,9 +494,23 @@ impl LoginRejection {
     }
 }
 
+super::limited_on_accounts!(LoginRejection);
+
 /// Why a refresh was refused.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum RefreshRejection {
+    /// Too many refreshes of this sign-in. Wait until `retry_after`.
+    #[error("the session was refreshed too often; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// The presented token did not verify, had expired, was the wrong kind, or named a session
     /// the server no longer holds.
     ///
@@ -495,13 +527,15 @@ pub enum RefreshRejection {
 
     /// The session store could not answer.
     #[error("the session could not be refreshed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(RefreshRejection);
 
 impl RefreshRejection {
     fn session_expired() -> Self {
@@ -522,7 +556,7 @@ impl RefreshRejection {
 /// One variant: a logout has exactly one way to fail that is not the credential's fault, and
 /// the credential's failures belong to [`AccessToken`] rather than here.
 #[derive(Debug, thiserror::Error, ApiError)]
-#[problem(status = 500, title = "Internal server error")]
+#[problem(status = 503, title = "Service unavailable")]
 #[error("the session could not be closed")]
 pub struct LogoutRejection {
     /// The stable catalog code.
@@ -568,7 +602,7 @@ impl LogoutRejection {
 /// refuses (`400`/`415`/`422`) never reaches the handler and is not charged; it learns nothing
 /// about any account. A spent budget is `429 error.auth.rate_limited` and a full limiter
 /// partition `429 error.auth.registration_at_capacity`, both with `Retry-After`; a counter store
-/// that cannot answer is `500`, never an admission.
+/// that cannot answer is `503`, never an admission.
 ///
 /// # `200`, where Salvo answered `201`
 ///
@@ -635,9 +669,12 @@ pub async fn register_user(
     // `authenticated_at`, because registering *is* a credential presentation and a freshness
     // gate measuring from anything else would be measuring from nothing.
     let session_id = new_session_id();
+    let lineage = new_lineage();
     let record = SessionRecord {
         session_id: session_id.clone(),
         user_id: user.clone(),
+        lineage: lineage.clone(),
+        rotated_from: None,
         created_at: now,
         authenticated_at: now,
         signed_in_at: now,
@@ -660,7 +697,7 @@ pub async fn register_user(
 
     let issued = auth
         .tokens()
-        .issue(&user, &session_id, refresh_ttl)
+        .issue(&user, &session_id, &lineage, refresh_ttl)
         .map_err(|error| {
             tracing::error!(%error, "a token pair could not be signed");
             RegisterRejection::unavailable()
@@ -675,7 +712,10 @@ pub async fn register_user(
             Some(session_id.as_str()),
         )
         .await;
-    Ok(Json(TokenResponse::from(issued)))
+    let address = auth.account_key().hash_address(email);
+    Ok(Json(
+        TokenResponse::from(issued).for_device(&auth, &address),
+    ))
 }
 
 /// Exchange an email and password for a session — or for a second-factor challenge.
@@ -683,6 +723,13 @@ pub async fn register_user(
 /// The two advisory identifiers a client may send — `cohort_hash` and `device_id` — are recorded
 /// on the session for the devices listing and gate nothing; an unusable one is dropped rather
 /// than refused.
+///
+/// # No account is ever locked
+///
+/// Each attempt is charged to its source address, then to the address it presents or, for a
+/// device that has signed in there before, to that device's token ([`crate::auth::sign_in`]). A
+/// refused attempt is `429` with `Retry-After` before the password is checked, and says nothing
+/// about whether the address exists.
 ///
 /// # Two statuses, because there are two outcomes
 ///
@@ -699,37 +746,61 @@ pub async fn register_user(
 pub async fn login_user(
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<crate::auth::TotpContext>,
+    Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
+    client: ClientAddr,
     Json(request): Json<LoginRequest>,
 ) -> Result<LoginReply, LoginRejection> {
     // Before the directory is asked anything, so no password is hashed and no account's
-    // existence or lockout state is disclosed (#1004).
+    // existence is disclosed (#1004).
     if auth.passwords_disabled() {
         tracing::info!("a sign-in was refused: password sign-in is disabled");
         return Err(LoginRejection::password_disabled());
     }
 
+    sign_in::charge_source(&counters, client.source_key()).await?;
+    let address = auth.account_key().hash_address(&request.email);
+    let attempt = match sign_in::charge_address(
+        &counters,
+        auth.account_key(),
+        &address,
+        request.device_token.as_deref(),
+        auth.clock().now(),
+    )
+    .await
+    {
+        Ok(attempt) => attempt,
+        Err(refusal) => {
+            if matches!(refusal, Refusal::Limited { .. }) {
+                record_throttled(&auth, &activity, &request.email).await;
+            }
+            return Err(refusal.into());
+        }
+    };
+
     // The password crosses this line once and never comes back: `authenticate` borrows it, and
     // what returns is a decision.
-    let outcome = auth
+    let outcome = match auth
         .accounts()
         .authenticate(&request.email, &request.password)
         .await
-        .map_err(|error: DirectoryError| {
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
             tracing::error!(%error, "the account directory could not answer a sign-in");
-            LoginRejection::unavailable()
-        })?;
+            sign_in::undecided(&counters, attempt).await;
+            return Err(LoginRejection::unavailable());
+        }
+    };
 
     let user = match outcome {
-        Authentication::Granted(user) => user,
+        Authentication::Granted(user) => {
+            sign_in::succeeded(&counters, attempt).await;
+            user
+        }
         // The account a refusal names goes to that account's activity log and nowhere else: not
         // into the answer, which is the same for every address, and not onto the response path,
         // where a write made only for an address that exists would show in the response time.
-        Authentication::Locked(user) => {
-            tracing::warn!("a sign-in was refused: the account is locked");
-            activity.record_detached(&user, ActivityKind::SignInLocked);
-            return Err(LoginRejection::account_locked());
-        }
         Authentication::Refused(account) => {
             tracing::info!("a sign-in was refused: the credentials did not match");
             if let Some(user) = account {
@@ -758,7 +829,13 @@ pub async fn login_user(
         let challenge = crate::auth::ChallengeId::generate();
         let issued = auth
             .tokens()
-            .issue_second_factor(&user, &challenge, crate::auth::CHALLENGE_TTL)
+            .issue_second_factor(
+                &user,
+                &challenge,
+                auth.clock().now(),
+                Some(&address),
+                crate::auth::CHALLENGE_TTL,
+            )
             .map_err(|error| {
                 tracing::error!(%error, "a second-factor challenge could not be signed");
                 LoginRejection::unavailable()
@@ -778,6 +855,7 @@ pub async fn login_user(
         SignIn {
             activity: &activity,
             kind: ActivityKind::SignInPassword,
+            authenticated_at: now,
         },
         &user,
         request.cohort_hash.as_deref(),
@@ -790,7 +868,26 @@ pub async fn login_user(
         LoginRejection::unavailable()
     })?;
 
-    Ok(LoginReply::Signed(TokenResponse::from(issued)))
+    Ok(LoginReply::Signed(
+        TokenResponse::from(issued).for_device(&auth, &address),
+    ))
+}
+
+/// Record a sign-in refused before its password was checked, for the account at `email` if there
+/// is one.
+///
+/// The owner learns that somebody is guessing, and the caller learns nothing: the answer is the
+/// same whatever this finds, and finding it is one indexed read either way.
+async fn record_throttled(auth: &AuthContext, activity: &ActivityContext, email: &str) {
+    match auth.accounts().account_at(email).await {
+        Ok(Some(user)) => {
+            activity.record_detached(&user, ActivityKind::SignInThrottled);
+        }
+        Ok(None) => {}
+        Err(error) => {
+            tracing::warn!(%error, "a throttled sign-in could not be recorded against an account");
+        }
+    }
 }
 
 /// Open a session for `user` and mint its pair.
@@ -800,12 +897,9 @@ pub async fn login_user(
 /// path and not the other is how a TOTP sign-in ends up in the devices view as an unknown,
 /// ungrouped device.
 ///
-/// **The OIDC door does not consult the password lockout**, and that is a decision rather than
-/// an omission. The lockout counts failed *credential presentations* against the local
-/// directory, and a federated sign-in presents none: the identity provider already
-/// authenticated the person. Refusing here on a locked local account would let anyone who can
-/// guess passwords at `/v1/auth/login` lock a person out of single sign-on too — turning a
-/// throttle on one door into a denial of service on the other.
+/// **The OIDC door is not slowed by failed passwords.** They count presentations against the
+/// local directory and a federated sign-in presents none, so slowing it would let anyone who can
+/// guess passwords at `/v1/auth/login` hold a person out of single sign-on too.
 ///
 /// # Errors
 ///
@@ -824,14 +918,18 @@ pub(super) async fn open_session_for(
     let cohort_hash = normalize_cohort_hash(cohort_hash);
     let device_id = normalize_device_id(device_id);
     let session_id = new_session_id();
+    let lineage = new_lineage();
 
     let record = SessionRecord {
         session_id: session_id.clone(),
         user_id: user.clone(),
+        lineage: lineage.clone(),
+        rotated_from: None,
         created_at: now,
-        // A sign-in *is* a credential presentation, so this is the moment a freshness gate
-        // measures from. A refresh will carry it forward untouched.
-        authenticated_at: now,
+        // When the credential behind this sign-in was proved, which only the door knows: a
+        // password was typed just now, a provider may have answered from an old cookie. A
+        // refresh will carry it forward untouched.
+        authenticated_at: sign_in.authenticated_at,
         // And the moment the lineage's hard cap measures from, which nothing ever moves.
         signed_in_at: now,
         last_active_at: now,
@@ -865,7 +963,7 @@ pub(super) async fn open_session_for(
     // constant — a refresh token that outlives its session record verifies and then fails.
     let issued = auth
         .tokens()
-        .issue(user, &session_id, refresh_ttl)
+        .issue(user, &session_id, &lineage, refresh_ttl)
         .map_err(|error| StoreError::Unavailable {
             store: "session tokens",
             detail: error.to_string(),
@@ -879,7 +977,8 @@ pub(super) async fn open_session_for(
     Ok(issued)
 }
 
-/// How a session opened by [`open_session_for`] is recorded in the account's activity log.
+/// How a session opened by [`open_session_for`] came about: what it rests on, and how it is
+/// recorded in the account's activity log.
 ///
 /// The door the sign-in came through — password, second factor, identity provider — is the
 /// caller's to name, and the session it opened is the event's subject. Recorded inside the one
@@ -890,20 +989,30 @@ pub(super) struct SignIn<'a> {
     pub(super) activity: &'a ActivityContext,
     /// Which sign-in it was.
     pub(super) kind: ActivityKind,
+    /// When the credential it rests on was proved, which is what a freshness gate reads
+    /// ([`crate::auth::freshness`]).
+    pub(super) authenticated_at: jiff::Timestamp,
 }
 
-/// How long a refresh token minted for `record`, opened at `now`, may live.
+/// How long after a rotation its presented token still answers with the successor.
 ///
-/// Exactly as long as the store keeps the record: the sliding window, clipped to the lineage's
-/// hard cap. A token that outlived its record would verify and then fail, and one that died
-/// before it would sign out a device the design says is still signed in.
+/// A client whose response was lost holds only the token it already spent, and asks again within
+/// seconds. Past this it is taken for a copy.
+const REFRESH_RETRY_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
+
+/// How long from `now` a refresh token minted for `record` may live.
+///
+/// Exactly as long as the store keeps the record, which was opened at its `created_at`: the
+/// sliding window, clipped to the lineage's hard cap. A token that outlived its record would
+/// verify and then fail, and one that died before it would sign out a device the design says is
+/// still signed in.
 fn refresh_lifetime(
     auth: &AuthContext,
     record: &SessionRecord,
     now: jiff::Timestamp,
 ) -> jiff::SignedDuration {
     auth.sessions()
-        .expires_at(record, now)
+        .expires_at(record, record.created_at)
         .duration_since(now)
         .max(jiff::SignedDuration::ZERO)
 }
@@ -914,35 +1023,90 @@ fn refresh_lifetime(
 /// good exactly once. The session's advisory provenance — its cohort hash and device id — is
 /// carried across the rotation, or the devices listing would lose track of a device every time
 /// its tokens turned over.
+///
+/// # A token presented twice
+///
+/// Within a minute of the rotation, and while its successor has not itself been refreshed, the
+/// answer is a fresh pair for that successor: a client whose response was lost retries so.
+/// Otherwise two parties hold the token and the server cannot tell which is the thief, so every
+/// session the sign-in led to is closed and both must sign in again.
 #[kynos::post("/v1/auth/refresh", operation_id = "refresh_token", tag = AuthTag)]
 pub async fn refresh_token(
     Inject(auth): Inject<AuthContext>,
+    Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
     Json(request): Json<RefreshRequest>,
 ) -> Result<Json<TokenResponse>, RefreshRejection> {
     // `TokenKind::Refresh` is the argument, not a check somebody has to remember: the Salvo
     // handler never inspected the token's scopes, so an *access* token rotated a session there.
-    let VerifiedToken { user, session } = auth
+    let presented = auth
         .tokens()
         .verify(&request.refresh_token, TokenKind::Refresh)
         .map_err(|error| {
             tracing::info!(%error, "a refresh was refused: the token was not honoured");
             RefreshRejection::session_expired()
         })?;
+    // Keyed on a lineage the signature vouches for, so a caller cannot mint a key by inventing
+    // one. A token that does not verify costs a signature check and names nothing to charge.
+    // One issued before tokens carried a lineage is charged to its session, which it can refresh
+    // once.
+    let scope = presented.lineage.as_ref().map_or_else(
+        || presented.session.as_str().to_owned(),
+        |lineage| lineage.as_str().to_owned(),
+    );
+    counters
+        .admit(&CounterKey::RefreshLineage(scope), budgets::REFRESH_LINEAGE)
+        .await?;
 
-    let Some(record) = auth
+    let mut live = auth
         .sessions()
-        .read_session(&session)
+        .read_session(&presented.session)
         .await
         .map_err(|error| {
             store_unavailable(&error, "read a session for refresh");
             RefreshRejection::unavailable()
-        })?
-    else {
-        tracing::info!(session_id = %session, "a refresh was refused: no live session");
-        return Err(RefreshRejection::session_expired());
+        })?;
+    // Goes round again only when the session was closed and restored since it was last read,
+    // which takes a password change each time.
+    let current = loop {
+        if let Some(record) = live
+            && let Some(successor) = rotate(&auth, &presented, record).await?
+        {
+            break successor;
+        }
+        match answer_closed(&auth, &activity, &presented).await? {
+            Closed::Retried(successor) => break successor,
+            Closed::Restored(record) => live = Some(record),
+        }
     };
 
-    if record.user_id != user {
+    let refresh_ttl = refresh_lifetime(&auth, &current, auth.clock().now());
+    let issued = auth
+        .tokens()
+        .issue(
+            &current.user_id,
+            &current.session_id,
+            &current.lineage,
+            refresh_ttl,
+        )
+        .map_err(|error| {
+            tracing::error!(%error, "a rotated token pair could not be signed");
+            RefreshRejection::unavailable()
+        })?;
+    Ok(Json(TokenResponse::from(issued)))
+}
+
+/// Replace `record`, the live session `presented` names, with a successor.
+///
+/// `None` when something closed the session first: a concurrent sign-out, a password change, or
+/// another refresh of the same token. [`answer_closed`] tells which.
+async fn rotate(
+    auth: &AuthContext,
+    presented: &VerifiedToken,
+    record: SessionRecord,
+) -> Result<Option<SessionRecord>, RefreshRejection> {
+    let session = &presented.session;
+    if record.user_id != presented.user {
         // Unreachable while the signing key is the server's alone — both halves came out of one
         // token this server signed — and kept because "unreachable while a key is secret" is
         // exactly the assumption worth a cheap check.
@@ -953,34 +1117,21 @@ pub async fn refresh_token(
         return Err(RefreshRejection::session_expired());
     }
 
-    // Close before opening. If the process dies between the two the user re-authenticates,
-    // which is the safe direction; the other order would leave the presented refresh token
-    // still spending a live session, which is the property rotation exists to remove.
-    let closed = auth
-        .sessions()
-        .close_session(&session)
-        .await
-        .map_err(|error| {
-            store_unavailable(&error, "close a session for refresh");
-            RefreshRejection::unavailable()
-        })?;
-    if closed.is_none() {
-        // It was live a moment ago, so something else closed it — a concurrent logout, or a
-        // second refresh racing this one. Either way this token has nothing left to spend.
-        tracing::info!(session_id = %session, "a refresh lost the race to rotate its session");
-        return Err(RefreshRejection::session_expired());
-    }
-
     // The lifetimes this process was configured with, measured from the issuance that last
     // opened the record. The store already drops a record at the deadline it was opened under,
     // but a restart may have lowered `SESSION_TTL_DAYS` or `SESSION_HARD_CAP_DAYS` since: a
     // record idle past the new window, or a lineage past the new cap, is still held under the
     // old deadline and must end here rather than rotate into an already-expired successor.
-    // Past this check the successor below has life left under both, so its refresh token is
-    // minted for what remains of the window clipped to the cap.
     let now = auth.clock().now();
     let deadline = auth.sessions().expires_at(&record, record.created_at);
     if deadline <= now {
+        auth.sessions()
+            .close_session(session)
+            .await
+            .map_err(|error| {
+                store_unavailable(&error, "close a session past its lifetime");
+                RefreshRejection::unavailable()
+            })?;
         tracing::info!(
             session_id = %session,
             %deadline,
@@ -988,50 +1139,120 @@ pub async fn refresh_token(
         );
         return Err(RefreshRejection::session_expired());
     }
-    let rotated = new_session_id();
-    let successor = SessionRecord {
-        session_id: rotated.clone(),
-        user_id: record.user_id.clone(),
-        created_at: now,
-        // **Carried forward, not reset.** A refresh proves possession of a refresh token, which
-        // is not a credential presentation — resetting this would make every re-authentication
-        // gate satisfiable by waiting fifteen minutes, which is the same as not having one.
-        authenticated_at: record.authenticated_at,
-        // Carried forward for the same reason, and with higher stakes: resetting this would
-        // turn the hard cap into one more sliding window, so a stolen token refreshed daily
-        // would never die.
-        signed_in_at: record.signed_in_at,
-        last_active_at: now,
-        user_agent: record.user_agent,
-        ip_address: record.ip_address,
-        cohort_hash: record.cohort_hash,
-        device_id: record.device_id,
-    };
-    let refresh_ttl = refresh_lifetime(&auth, &successor, now);
 
-    auth.sessions()
-        .open_session(successor)
+    let successor = SessionRecord {
+        session_id: new_session_id(),
+        rotated_from: Some(session.clone()),
+        created_at: now,
+        last_active_at: now,
+        // **`authenticated_at` is carried forward, not reset.** A refresh proves possession of a
+        // refresh token, which is not a credential presentation — resetting it would make every
+        // re-authentication gate satisfiable by waiting fifteen minutes. `signed_in_at` is
+        // carried for the same reason and with higher stakes: resetting it would turn the hard
+        // cap into one more sliding window, so a stolen token refreshed daily would never die.
+        ..record
+    };
+    // One step, so no crash and no concurrent request sees the lineage without a session.
+    let rotated = auth
+        .sessions()
+        .rotate_session(session, successor.clone())
         .await
         .map_err(|error| {
-            store_unavailable(&error, "open the rotated session");
+            store_unavailable(&error, "rotate a session");
             RefreshRejection::unavailable()
         })?;
-
-    let issued = auth
-        .tokens()
-        .issue(&record.user_id, &rotated, refresh_ttl)
-        .map_err(|error| {
-            tracing::error!(%error, "a rotated token pair could not be signed");
-            RefreshRejection::unavailable()
-        })?;
-
+    if !rotated {
+        tracing::info!(session_id = %session, "a refresh lost the race to rotate its session");
+        return Ok(None);
+    }
     tracing::info!(
-        user_id = %record.user_id,
+        user_id = %successor.user_id,
         closed_session_id = %session,
-        session_id = %rotated,
+        session_id = %successor.session_id,
         "rotated a session"
     );
-    Ok(Json(TokenResponse::from(issued)))
+    Ok(Some(successor))
+}
+
+/// What became of a refresh token whose session was found closed, when it is not refused.
+#[derive(Debug)]
+enum Closed {
+    /// It was spent a moment ago, and this is the successor it bought.
+    Retried(SessionRecord),
+    /// It was never spent: a password change closes every session of the account and puts the
+    /// caller's back under its own id, and the session was read in between. Here it is, live.
+    Restored(SessionRecord),
+}
+
+/// Answer a refresh token whose session was found closed.
+///
+/// A refusal unless it is one of [`Closed`], and when the lineage is still alive every session of
+/// it is closed first: somebody else is refreshing it.
+async fn answer_closed(
+    auth: &AuthContext,
+    activity: &ActivityContext,
+    presented: &VerifiedToken,
+) -> Result<Closed, RefreshRejection> {
+    let session = &presented.session;
+    let Some(lineage) = &presented.lineage else {
+        tracing::info!(session_id = %session, "a refresh was refused: no live session");
+        return Err(RefreshRejection::session_expired());
+    };
+    let live = auth
+        .sessions()
+        .session_of_lineage(lineage)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "read the lineage of a spent refresh token");
+            RefreshRejection::unavailable()
+        })?
+        .filter(|live| live.user_id == presented.user);
+    let Some(live) = live else {
+        tracing::info!(session_id = %session, "a refresh was refused: its lineage has ended");
+        return Err(RefreshRejection::session_expired());
+    };
+
+    if live.session_id == *session {
+        tracing::info!(session_id = %session, "a refresh found its session restored: rotating it");
+        return Ok(Closed::Restored(live));
+    }
+
+    let age = auth.clock().now().duration_since(live.created_at);
+    if live.rotated_from.as_ref() == Some(session) && age <= REFRESH_RETRY_WINDOW {
+        tracing::info!(
+            closed_session_id = %session,
+            session_id = %live.session_id,
+            "a refresh was retried: answering with the successor it opened"
+        );
+        return Ok(Closed::Retried(live));
+    }
+
+    let closed = auth
+        .sessions()
+        .close_lineage(lineage)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "close a reused lineage");
+            RefreshRejection::unavailable()
+        })?;
+    tracing::warn!(
+        user_id = %presented.user,
+        session_id = %session,
+        %lineage,
+        closed = closed.len(),
+        "a spent refresh token was replayed: its lineage was revoked"
+    );
+    for record in &closed {
+        activity
+            .record(
+                &presented.user,
+                ActivityKind::LineageRevoked,
+                None,
+                Some(record.session_id.as_str()),
+            )
+            .await;
+    }
+    Err(RefreshRejection::session_expired())
 }
 
 /// End the session the presented access token was issued against.
@@ -1082,6 +1303,7 @@ pub async fn logout(
 #[serde(deny_unknown_fields)]
 pub struct ReauthenticateRequest {
     /// The account's password.
+    #[schema(min_length = 1)]
     pub password: String,
 }
 
@@ -1106,7 +1328,8 @@ pub struct ReauthenticateResponse {
 
 /// Prove a credential again on the current session, without opening a new one.
 ///
-/// **The only way to satisfy the freshness gate sensitive operations enforce**, and it exists
+/// The password's way past the freshness gate sensitive operations enforce (a session opened
+/// through a provider has [`crate::routes::oidc::begin_oidc_reauthentication`]), and it exists
 /// because without it the gate is unusable: `authenticated_at` is deliberately *not* reset by a
 /// refresh, so a user signed in an hour ago would otherwise have to sign out entirely to add a
 /// device — and the session they abandoned would linger in their own devices listing.
@@ -1117,8 +1340,8 @@ pub struct ReauthenticateResponse {
 /// # Errors
 ///
 /// The same refusals as a sign-in, for the same reasons: a wrong password is
-/// `401 error.auth.invalid_credentials`, a locked account is `403`, and the account directory
-/// failing is `500`. A caller that guessed a password here learns exactly what it would learn
+/// `401 error.auth.invalid_credentials`, too many attempts are `429`, and the account directory
+/// failing is `503`. A caller that guessed a password here learns exactly what it would learn
 /// at `/v1/auth/login`, and no more. A deployment that refuses passwords answers
 /// `403 error.auth.password_disabled` before the password is checked, as login does.
 #[kynos::post(
@@ -1129,6 +1352,8 @@ pub struct ReauthenticateResponse {
 pub async fn reauthenticate(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
+    Inject(counters): Inject<CounterContext>,
+    client: ClientAddr,
     Json(request): Json<ReauthenticateRequest>,
 ) -> Result<Json<ReauthenticateResponse>, LoginRejection> {
     let user = UserId::new(credential.user.as_str());
@@ -1139,23 +1364,28 @@ pub async fn reauthenticate(
         return Err(LoginRejection::password_disabled());
     }
 
+    // Charged to the session and never to the account, so a stranger's failures cannot stop an
+    // owner re-proving, and a stolen session's guesses are bounded.
+    sign_in::charge_source(&counters, client.source_key()).await?;
+    let attempt = sign_in::charge_session(&counters, &credential.session).await?;
+
     // The account is the credential's, never a request field: this operation must not be usable
     // to test another account's password.
-    let outcome = auth
+    let outcome = match auth
         .accounts()
         .authenticate_user(&user, &request.password)
         .await
-        .map_err(|error: DirectoryError| {
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
             tracing::error!(%error, %user, "the account directory could not answer a re-auth");
-            LoginRejection::unavailable()
-        })?;
+            sign_in::undecided(&counters, attempt).await;
+            return Err(LoginRejection::unavailable());
+        }
+    };
 
     match outcome {
-        Authentication::Granted(_) => {}
-        Authentication::Locked(_) => {
-            tracing::warn!(%user, "a re-authentication was refused: the account is locked");
-            return Err(LoginRejection::account_locked());
-        }
+        Authentication::Granted(_) => sign_in::succeeded(&counters, attempt).await,
         Authentication::Refused(_) => {
             tracing::info!(%user, "a re-authentication was refused: the password did not match");
             return Err(LoginRejection::invalid_credentials());
@@ -1218,6 +1448,33 @@ pub struct RevokeAllResponse {
     pub revoked: u64,
 }
 
+/// Why no challenge for a global sign-out was issued.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum RevokeChallengeRejection {
+    /// Too many challenges for this account. Wait until `retry_after`.
+    #[error("too many global sign-outs were started; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
+    /// A store could not answer.
+    #[error("the global sign-out could not be started")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+}
+
+super::limited_on_accounts!(RevokeChallengeRejection);
+
 /// Why a global sign-out did not happen.
 ///
 /// **Nothing partial happens on any of these.** A refused revoke closes no session, so a client
@@ -1253,7 +1510,7 @@ pub enum RevokeAllRejection {
 
     /// A store could not answer.
     #[error("the global sign-out could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -1276,8 +1533,15 @@ pub enum RevokeAllRejection {
 pub async fn revoke_all_challenge(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
-) -> Result<Json<RevokeChallengeResponse>, RevokeAllRejection> {
+    Inject(counters): Inject<CounterContext>,
+) -> Result<Json<RevokeChallengeResponse>, RevokeChallengeRejection> {
     let user = UserId::new(credential.user.as_str());
+    counters
+        .admit(
+            &CounterKey::SignOutChallenge(user.clone()),
+            budgets::SIGN_OUT_CHALLENGE,
+        )
+        .await?;
     // Full-entropy and unguessable: a challenge that could be predicted would let an attacker
     // who has separately obtained a signature pre-compute a proof.
     let token = ChallengeToken::new(Uuid::new_v4().to_string());
@@ -1294,7 +1558,7 @@ pub async fn revoke_all_challenge(
         .await
         .map_err(|error| {
             store_unavailable(&error, "issue a revoke-all challenge");
-            RevokeAllRejection::Unavailable {
+            RevokeChallengeRejection::Unavailable {
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -1447,6 +1711,11 @@ impl RevokeAllRejection {
 /// secret — the record carries `created_at` in the clear beside it.
 fn new_session_id() -> SessionId {
     SessionId::new(Uuid::now_v7().to_string())
+}
+
+/// A new lineage: what every session descending from one sign-in shares.
+fn new_lineage() -> LineageId {
+    LineageId::new(Uuid::now_v7().to_string())
 }
 
 /// One log line for every store failure, so a support report can name the operation.

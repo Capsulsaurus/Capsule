@@ -330,7 +330,7 @@ pub enum Refusal {
         /// When the window resets.
         retry_after: jiff::Timestamp,
     },
-    /// A collaborator could not answer, so nothing was decided. `500 error.federation.unavailable`.
+    /// A collaborator could not answer, so nothing was decided. `503 error.federation.unavailable`.
     ///
     /// Never an admission: a limiter that fails open is a limiter an attacker turns off by
     /// loading the counter store.
@@ -502,11 +502,6 @@ pub async fn admit(
     }
 }
 
-/// How many kibibytes a delivery of `bytes` is charged: rounded up, so no delivery is free.
-pub fn kibibytes(bytes: u64) -> u32 {
-    u32::try_from(bytes.div_ceil(1024)).unwrap_or(u32::MAX)
-}
-
 /// Charge `bytes` served to `peer` against its bytes-per-hour budget, in one weighted call.
 ///
 /// The blob route calls this once it knows what the delivery will send, and before it sends
@@ -526,7 +521,7 @@ pub async fn charge_served_bytes(
     bytes: u64,
 ) -> Result<(), Refusal> {
     let key = CounterKey::PeerBytes(peer.as_str().to_owned());
-    let units = kibibytes(bytes);
+    let units = crate::counter::kibibytes(bytes);
     match counters
         .charge(&key, units, tier.kibibytes())
         .await

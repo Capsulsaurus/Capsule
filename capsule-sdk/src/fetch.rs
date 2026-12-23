@@ -53,14 +53,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use capsule_core::cbor;
 use capsule_core::crypto::authority::AlbumAuthority;
 use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, StreamDecryptor};
-use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory};
 use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::crypto::verify_asset::{RejectReason, VerifyOutcome};
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
 use capsule_i18n::error_codes;
-use sha2::{Digest, Sha256};
 use tracing::instrument;
 
 use crate::events::{TransferEvent, TransferEvents, millis};
@@ -858,7 +857,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     ) -> Result<Vec<TransferSignal>, FetchError> {
         let resume = Resume {
             held: 0,
-            hasher: Sha256::new(),
+            hasher: Sha256Hasher::new(),
         };
         self.run_from(source, hash, expected_len, window, resume, sink, |_| Ok(()))
             .await
@@ -965,7 +964,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
 
         // The server can only attest to ciphertext; the client verifies the content
         // address itself before trusting the bytes.
-        if hex::encode(hasher.finalize()) != hash {
+        if hasher.finalize().to_hex() != hash {
             tracing::warn!(hash, "ciphertext content-hash mismatch; discarding blob");
             self.emit_verdict(hash, received, false);
             return Err(FetchError::IntegrityFailed {
@@ -1018,7 +1017,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
 /// Where a fetch starts: the bytes already held, and the content hash over exactly them.
 struct Resume {
     held: u64,
-    hasher: Sha256,
+    hasher: Sha256Hasher,
 }
 
 /// The `Range` window [`RangedFetcher::fetch_unsized`] asks for (64 KiB). A sealed sidecar is a
@@ -1500,12 +1499,10 @@ fn session_failure(error: &crate::auth::AuthError) -> RangeOutcome {
     }
 }
 
-/// SHA-256 of the ciphertext as bare lowercase hex — byte-identical to the
-/// server's content address (`capsule_core::crypto::hash::hash_bytes`).
+/// SHA-256 of the ciphertext as bare lowercase hex — computed by the
+/// function the server computes its content address with.
 fn hash_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
+    hash_bytes(bytes).to_hex()
 }
 
 #[cfg(test)]

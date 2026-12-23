@@ -39,8 +39,8 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, OidcDeviceHandle, OidcNonce, OidcState,
-    PkceVerifier, StoreFuture, UserId,
+    ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle, OidcNonce,
+    OidcState, PkceVerifier, StoreFuture, UserId,
 };
 
 // -------------------------------------------------------------------------------------------
@@ -218,6 +218,8 @@ pub enum RelayOutcome {
     },
     /// The channel is unknown, closed, or past its window. Nothing was stored.
     NoChannel,
+    /// The mailbox already holds [`MAILBOX_CAPACITY`] payloads. Nothing was stored.
+    Full,
 }
 
 /// What a drain found.
@@ -231,6 +233,12 @@ pub enum DrainOutcome {
 
 /// How long a relay channel — the ceremony window that opens on redemption — lives.
 pub const RELAY_CHANNEL_TTL: SignedDuration = SignedDuration::from_mins(10);
+
+/// How many payloads one mailbox holds.
+///
+/// The ceremony sends fewer than half of it each way. Whoever holds a channel's handle may post,
+/// so without a bound a leaked one would fill the server's storage.
+pub const MAILBOX_CAPACITY: usize = 16;
 
 /// The device-enrollment relay: a channel and its two directional mailboxes.
 pub trait ChannelStore: std::fmt::Debug + Send + Sync {
@@ -250,6 +258,7 @@ pub trait ChannelStore: std::fmt::Debug + Send + Sync {
     /// writing it back — a read-modify-write that loses a payload whenever two devices post at
     /// once — after a *separate* liveness check that could pass an instant before the channel
     /// expired. This appends and checks liveness in the same operation, so neither race exists.
+    /// The bound of [`MAILBOX_CAPACITY`] is held in it too, against two posts at once.
     fn enqueue<'a>(
         &'a self,
         channel: &'a ChannelId,
@@ -305,6 +314,12 @@ pub struct PendingAuthorization {
     /// its hash at the authorize, and the callback is refused unless it presents the secret. Not a
     /// secret itself: a hash of 256 random bits reveals nothing usable.
     pub binding_challenge: String,
+    /// The lineage this ceremony re-authenticates, or `None` for an ordinary sign-in.
+    ///
+    /// Recorded when the ceremony begins, from the session that began it, and never read from the
+    /// callback: what a callback refreshes is what was asked for, not what it claims. A lineage
+    /// and not a session id, because the session may rotate while the person is at the provider.
+    pub reauthenticates: Option<LineageId>,
     /// When the ceremony began. The route renders `issued_at + ttl()` as the published expiry.
     pub issued_at: Timestamp,
 }

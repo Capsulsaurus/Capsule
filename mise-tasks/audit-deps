@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+#MISE description="Fail on a known advisory in the web, docs, Gradle and Swift dependencies (network)"
+# Supply chain, rule N1. The Rust graph is `deny-check`'s. Two readers, because neither sees it all:
+#
+#   dependable   the dependencies each manifest declares, in every ecosystem
+#   bun audit    everything the two bun.lock files resolve, build tools included
+#
+# A question that was not answered fails like an advisory does: an unread manifest, a package no
+# registry knows, a scan that did not finish.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+# An advisory whose fix a dependent's version range excludes, so nothing here can apply it. All
+# three packages are build tools that read only this repository's own files, and none is in what a
+# user is served. #1743 removes them.
+ignored=(
+    # css-what 7, held by css-select 6 and svgo 4 (the docs build).
+    GHSA-4x64-245j-54h4 GHSA-2xp8-p559-r942 GHSA-9j36-46c5-8qff
+    # domutils 3, held by css-select 6 (the docs build) and htmlparser2 10 (Rsdoctor, web build).
+    GHSA-42h4-gpjh-8xhf GHSA-qx47-vpjg-465w GHSA-f3vc-4w2g-4762
+    GHSA-5pwf-qwq7-cwxj GHSA-pvqx-4ghw-x6gp GHSA-67qx-9g9r-35qr
+    # ws 8.21.0, pinned exactly by miniflare (the local preview of the docs site).
+    GHSA-37g9-w4hg-h9qr
+)
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+failed=0
+fail() { echo "audit-deps: $*" >&2; failed=1; }
+
+# scan ECOSYSTEM CONFIG REPORT: 0 when no advisory names a package, 1 when one does. A scan that
+# did not finish ends the audit.
+scan() {
+    local status=0
+    dependable check . --ecosystem "$1" --config "$2" --no-cache --include-ghsa \
+        --fail-on vulnerable --format json >"$3" || status=$?
+    jq -e '(.summary.manifests > 0) and (.results | length > 0)' "$3" >/dev/null 2>&1 || status=2
+    [ "$status" -le 1 ] || { echo "audit-deps: the $1 scan did not finish" >&2; exit 2; }
+    return "$status"
+}
+
+# What a report could not look up, one package a line.
+unanswered() { jq -r '.results[] | select(.status == "ERROR") | "\(.name) \(.current)"' "$1" | sort -u; }
+vulnerable() {
+    jq -r '.results[] | select(.vulnerabilities != []) | "\(.name) \(.current): \([.vulnerabilities[].id] | join(" "))"' \
+        "$1" | sort -u
+}
+
+touch "$tmp/default.toml"
+scan npm "$tmp/default.toml" "$tmp/npm.json" || fail "advisories in package.json: $(vulnerable "$tmp/npm.json")"
+missing="$(unanswered "$tmp/npm.json")"
+[ -z "$missing" ] || fail "no registry answered for: $missing"
+
+# The Android libraries come from two repositories and dependable asks one, so it runs once for
+# each. A library is answered when either knows it.
+printf '[jvm]\nregistry = "https://repo1.maven.org/maven2"\n' >"$tmp/central.toml"
+printf '[jvm]\nregistry = "https://dl.google.com/dl/android/maven2"\n' >"$tmp/google.toml"
+for repository in central google; do
+    scan jvm "$tmp/$repository.toml" "$tmp/$repository.json" ||
+        fail "advisories in the version catalog: $(vulnerable "$tmp/$repository.json")"
+    unanswered "$tmp/$repository.json" >"$tmp/$repository.missing"
+done
+missing="$(comm -12 "$tmp/central.missing" "$tmp/google.missing")"
+[ -z "$missing" ] || fail "no registry answered for: $missing"
+
+# A coordinate written in a build script is read by nobody.
+if git grep -nE '^[^/]*"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[0-9][^"]*"' -- '*.gradle.kts' >&2; then
+    fail "a Gradle build script names a version; put it in gradle/libs.versions.toml"
+fi
+
+# A Swift manifest is a program, so its packages are known from the resolution beside it. Both
+# manifests depend on nothing but this repository today, and SwiftPM then writes no resolution.
+while IFS= read -r manifest; do
+    grep -qE '\.(package|remote)\([[:space:]]*(name:|url:|id:|$)' "$manifest" || continue
+    resolved="$(git ls-files -- "$(dirname "$manifest")/Package.resolved")"
+    [ -n "$resolved" ] || fail "$manifest declares packages and no Package.resolved is committed beside it"
+done < <(git ls-files -- '*Package.swift' '*Project.swift')
+if [ -n "$(git ls-files -- '*Package.resolved')" ]; then
+    scan swift "$tmp/default.toml" "$tmp/swift.json" ||
+        fail "advisories in Package.resolved: $(vulnerable "$tmp/swift.json")"
+    missing="$(unanswered "$tmp/swift.json")"
+    [ -z "$missing" ] || fail "no registry answered for: $missing"
+fi
+
+for package in capsule-web capsule-docs; do
+    (cd "$package" && bun audit "${ignored[@]/#/--ignore=}") || fail "bun audit failed in $package"
+done
+
+[ "$failed" -eq 0 ] || exit 1
+echo "audit-deps: no known advisory in the web, docs, Gradle or Swift dependencies."

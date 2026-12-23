@@ -42,9 +42,11 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, STANDARD_NO_PAD as BASE64_NO_PAD};
 use jiff::{SignedDuration, Timestamp};
 
+use crate::auth::account_key::ACCOUNT_KEY_LEN;
 use crate::auth::oidc::{ClientSecret, RedirectPolicy};
 use crate::blob::FreeSpaceReserve;
 use crate::client_addr::{DEFAULT_TRUSTED_PROXY_HEADER, ProxyTrust};
+use crate::counter::Budget;
 use crate::quota::{DEFAULT_GRACE_WINDOW, QuotaLimits};
 use crate::sync::CURSOR_KEY_LEN;
 
@@ -75,29 +77,6 @@ const DEFAULT_MAX_CONNECTIONS: usize = 10_000;
 /// ([`crate::limits::http1`]).
 const DEFAULT_HEADER_READ_TIMEOUT: u64 = 30;
 
-/// How long an account stays locked after enough failed credential presentations.
-///
-/// Fifteen minutes. `design/authentication.md` names no figure — it says only that a locked
-/// account is locked at password change too — so this is a decision recorded here rather than a
-/// value read from somewhere: long enough that an online guessing run is throttled to
-/// uselessness, short enough that a person who mistyped their password four times gets back into
-/// their own account without an operator.
-///
-/// It has to decay at all, because there is **no unlock endpoint and no operator command that
-/// clears it**: every route that could reset the state (`login`, `reauthenticate`,
-/// `password`) refuses on `Locked` before it verifies anything, so a permanent lockout is
-/// a permanently lost account. Seconds rather than minutes as the unit so a test can pick a
-/// window it can actually wait out.
-const DEFAULT_LOCKOUT_WINDOW_SECONDS: u64 = 15 * 60;
-
-/// How many consecutive failures inside that window lock an account.
-///
-/// The companion number to the window — a lockout is not one policy but two, and a deployment
-/// that wants a tighter one needs to move both. Ten is
-/// [`MAX_FAILED_ATTEMPTS`](crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS), which is where the
-/// reasoning for the figure lives.
-const DEFAULT_LOCKOUT_ATTEMPTS: u32 = crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS;
-
 /// The seed [`HybridSigningKey`](capsule_core::crypto::keys::HybridSigningKey) is built from.
 const ATTESTATION_SEED_LEN: usize = 64;
 
@@ -106,6 +85,9 @@ const CURSOR_KEY_INFO: &[u8] = b"capsule/sync-cursor-mac/v1";
 
 /// HKDF `info` for the attestation seed derived from the token-signing key.
 const ATTESTATION_SEED_INFO: &[u8] = b"capsule/attestation-seed/v1";
+
+/// HKDF `info` for the account secret key derived from the token-signing key.
+const ACCOUNT_KEY_INFO: &[u8] = b"capsule/account-secret-key/v1";
 
 /// Where a setting is read from.
 ///
@@ -384,6 +366,8 @@ pub struct Config {
     pub sync_cursor_mac_key: Option<[u8; CURSOR_KEY_LEN]>,
     /// The seed the attestation signing key is built from.
     pub attestation_key_seed: Option<[u8; ATTESTATION_SEED_LEN]>,
+    /// The key account secrets are protected under at rest ([`crate::auth::account_key`]).
+    pub account_secret_key: Option<[u8; ACCOUNT_KEY_LEN]>,
     /// The oldest `protocol_version` accepted for writes (`YYYY-MM-DD`, validated).
     pub protocol_min: String,
     /// The newest `protocol_version` this server speaks (`YYYY-MM-DD`, validated).
@@ -396,10 +380,6 @@ pub struct Config {
     pub clock_acknowledge_recorded: Option<Timestamp>,
     /// How long a blob sits at zero references before the collector may sweep it.
     pub grace_window: SignedDuration,
-    /// How long an account stays locked after too many failed credential presentations.
-    pub lockout_window: SignedDuration,
-    /// How many consecutive failures inside that window lock it.
-    pub lockout_attempts: u32,
     /// A session's sliding inactivity window (`SESSION_TTL_DAYS`): how long it survives without
     /// an access-token issuance. Defaults to
     /// [`DEFAULT_SESSION_TTL`](crate::store::auth::DEFAULT_SESSION_TTL), 180 days.
@@ -433,6 +413,9 @@ pub struct Config {
     /// [`ChunkBody`](crate::upload::body::ChunkBody) and therefore over before finalization
     /// starts: see [`crate::upload::policy::DEFAULT_CHUNK_STALL_TIMEOUT`].
     pub chunk_pace: crate::upload::policy::ChunkPace,
+    /// How many bytes the public share path serves to one source and through one link
+    /// (`SHARE_SOURCE_GIB_PER_HOUR`, `SHARE_LINK_GIB_PER_HOUR`).
+    pub share_served: crate::share::ServedBudgets,
     /// Which reverse-proxy hops may name the client, and through which forwarding field
     /// (`TRUSTED_PROXY_HOPS`, `TRUSTED_PROXIES`, `TRUSTED_PROXY_HEADER`).
     ///
@@ -593,13 +576,12 @@ impl fmt::Debug for Config {
             signing_key_der,
             sync_cursor_mac_key,
             attestation_key_seed,
+            account_secret_key,
             protocol_min,
             protocol_max,
             min_client_build,
             clock_acknowledge_recorded,
             grace_window,
-            lockout_window,
-            lockout_attempts,
             session_ttl,
             session_hard_cap,
             oidc,
@@ -608,6 +590,7 @@ impl fmt::Debug for Config {
             max_connections,
             header_read_timeout,
             chunk_pace,
+            share_served,
             trusted_proxies,
             log_format,
             backends,
@@ -636,13 +619,15 @@ impl fmt::Debug for Config {
                 "attestation_key_seed",
                 &format_args!("{}", redacted(attestation_key_seed.as_ref())),
             )
+            .field(
+                "account_secret_key",
+                &format_args!("{}", redacted(account_secret_key.as_ref())),
+            )
             .field("protocol_min", protocol_min)
             .field("protocol_max", protocol_max)
             .field("min_client_build", min_client_build)
             .field("clock_acknowledge_recorded", clock_acknowledge_recorded)
             .field("grace_window", grace_window)
-            .field("lockout_window", lockout_window)
-            .field("lockout_attempts", lockout_attempts)
             .field("session_ttl", session_ttl)
             .field("session_hard_cap", session_hard_cap)
             .field("oidc", oidc)
@@ -651,6 +636,7 @@ impl fmt::Debug for Config {
             .field("max_connections", max_connections)
             .field("header_read_timeout", header_read_timeout)
             .field("chunk_pace", chunk_pace)
+            .field("share_served", share_served)
             .field("trusted_proxies", trusted_proxies)
             .field("log_format", log_format)
             .field("backends", backends)
@@ -859,6 +845,18 @@ impl Config {
             ),
             Backends::Durable => None,
         });
+        // Required rather than derived, for a reason of its own: the token key is rotated after a
+        // suspected leak, and a key derived from it would take every sealed secret with it.
+        let account_secret_key =
+            decode_fixed::<ACCOUNT_KEY_LEN>(env, "ACCOUNT_SECRET_KEY", &mut faults).or_else(|| {
+                match backends {
+                    Backends::Memory => derive::<ACCOUNT_KEY_LEN>(
+                        signing_key_der.as_ref()?.expose(),
+                        ACCOUNT_KEY_INFO,
+                    ),
+                    Backends::Durable => None,
+                }
+            });
 
         // ── The OIDC relying party ──────────────────────────────────────────────────────
         let oidc = read_oidc(env, &mut faults);
@@ -923,32 +921,6 @@ impl Config {
             .map_or(crate::gc::DEFAULT_GRACE_WINDOW, |hours| {
                 SignedDuration::from_hours(i64::try_from(hours).unwrap_or(i64::MAX))
             });
-        let lockout_window = SignedDuration::from_secs(
-            parse_number::<i64>(env, "LOCKOUT_WINDOW_SECONDS", &mut faults).map_or_else(
-                || {
-                    i64::try_from(DEFAULT_LOCKOUT_WINDOW_SECONDS)
-                        .expect("the built-in lockout window fits")
-                },
-                |seconds| seconds.max(0),
-            ),
-        );
-        let lockout_attempts = parse_number::<u32>(env, "LOCKOUT_MAX_ATTEMPTS", &mut faults)
-            .and_then(|attempts| {
-                if attempts == 0 {
-                    // Zero would lock every account on its first wrong keystroke and never
-                    // unlock it before the window passed, which is a denial of service dressed
-                    // as a policy. Refused rather than clamped to one: an operator who typed it
-                    // meant something, and guessing what is worse than saying it is not allowed.
-                    faults.push(ConfigFault::Invalid {
-                        key: "LOCKOUT_MAX_ATTEMPTS",
-                        detail: "zero would lock every account on its first failure".to_owned(),
-                    });
-                    None
-                } else {
-                    Some(attempts)
-                }
-            })
-            .unwrap_or(DEFAULT_LOCKOUT_ATTEMPTS);
         // The session lifetime (design/authentication.md, Session Expiry and Revocation; #1085):
         // a sliding window under a hard cap from sign-in. A cap shorter than the window is
         // refused rather than accepted: every session would then die at the cap, so the window
@@ -1024,6 +996,23 @@ impl Config {
             parse_number::<u64>(env, "CHUNK_MIN_RATE_BYTES_PER_SECOND", &mut faults)
                 .unwrap_or(crate::upload::policy::DEFAULT_CHUNK_MIN_RATE),
         );
+        let share_served = {
+            let default = crate::share::ServedBudgets::default();
+            crate::share::ServedBudgets {
+                per_source: parse_gibibytes(
+                    env,
+                    "SHARE_SOURCE_GIB_PER_HOUR",
+                    default.per_source,
+                    &mut faults,
+                ),
+                per_link: parse_gibibytes(
+                    env,
+                    "SHARE_LINK_GIB_PER_HOUR",
+                    default.per_link,
+                    &mut faults,
+                ),
+            }
+        };
         // Which proxy hops may name the client (#704). Unset trusts nobody, the one default a
         // spoofed `X-Forwarded-For` cannot move; a malformed entry is a fault rather than an entry
         // quietly dropped, because a dropped proxy is every client sharing that proxy's bucket.
@@ -1128,6 +1117,12 @@ impl Config {
                             key: "ATTESTATION_KEY_SEED",
                         });
                     }
+                    // A present-but-malformed value has already faulted above.
+                    if account_secret_key.is_none() && env.var("ACCOUNT_SECRET_KEY").is_none() {
+                        faults.push(ConfigFault::Missing {
+                            key: "ACCOUNT_SECRET_KEY",
+                        });
+                    }
                     // Open registration with no limit is a disk anyone can fill, so the
                     // operator says which they meant. A development `--memory` server is not
                     // asked, and one that refuses passwords registers nobody by itself.
@@ -1159,13 +1154,12 @@ impl Config {
                 signing_key_der,
                 sync_cursor_mac_key,
                 attestation_key_seed,
+                account_secret_key,
                 protocol_min,
                 protocol_max,
                 min_client_build,
                 clock_acknowledge_recorded,
                 grace_window,
-                lockout_window,
-                lockout_attempts,
                 session_ttl,
                 session_hard_cap,
                 oidc,
@@ -1174,6 +1168,7 @@ impl Config {
                 max_connections,
                 header_read_timeout,
                 chunk_pace,
+                share_served,
                 trusted_proxies,
                 log_format,
                 backends,
@@ -1346,6 +1341,33 @@ where
                 detail: format!("`{raw}` is not a number this setting accepts ({error})"),
             });
             None
+        }
+    }
+}
+
+/// Read `key` as whole gibibytes per window of `default`, which counts kibibytes, or `default`
+/// when unset.
+///
+/// From one to 4095, the most a counter holds in kibibytes. Zero is refused: it would serve
+/// nothing, and revoking the links says that better.
+fn parse_gibibytes(
+    env: &dyn Environment,
+    key: &'static str,
+    default: Budget,
+    faults: &mut Vec<ConfigFault>,
+) -> Budget {
+    const MOST: u32 = u32::MAX / (1024 * 1024);
+    match parse_number::<u32>(env, key, faults) {
+        None => default,
+        Some(gibibytes) if (1..=MOST).contains(&gibibytes) => {
+            Budget::new(gibibytes * 1024 * 1024, default.window)
+        }
+        Some(gibibytes) => {
+            faults.push(ConfigFault::Invalid {
+                key,
+                detail: format!("`{gibibytes}` is not between 1 and {MOST} GiB"),
+            });
+            default
         }
     }
 }

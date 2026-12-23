@@ -29,7 +29,7 @@
 //! | `410` | kept |
 //! | `409 error.blob.pending_upload` | **rendered from the caller's own in-flight upload**, not from a reference the index does not have — see [`crate::serve`] |
 //! | `401` | kept, and now the framework's, with the `WWW-Authenticate` challenge |
-//! | `500` | kept, with `error.blob.unavailable` |
+//! | `503` | kept, with `error.blob.unavailable` |
 //!
 //! # A peer fetches here too
 //!
@@ -50,6 +50,8 @@ use kynos::http::etag::ETag;
 use kynos::http::media::OctetStream;
 use kynos::prelude::*;
 use kynos::response::range::served::{Conditions, Delivery, Served};
+use kynos::response::{IntoResponse, Responses};
+use kynos::schema::registry::Registry;
 
 use crate::activity::{ActivityContext, Served as ServedTo};
 use crate::counter::CounterContext;
@@ -87,7 +89,7 @@ pub struct BlobPath {
 ///
 /// The split between these four is the whole contract, so each says what a client should do:
 /// `404` and `410` are permanent and the client degrades to a representation it already holds;
-/// `409` is **transient** and the client waits; `500` is the server's and is retried. Collapsing
+/// `409` is **transient** and the client waits; `503` is the server's and is retried. Collapsing
 /// `409` into either neighbour is what makes a client give up on bytes that are on their way, or
 /// retry forever for bytes that are not.
 #[derive(Debug, thiserror::Error, ApiError)]
@@ -188,7 +190,7 @@ pub enum BlobRejection {
 
     /// A collaborator could not answer, so nothing was decided.
     #[error("the blob could not be served")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -372,6 +374,50 @@ pub async fn get_blob(
         );
     }
     Ok(delivery)
+}
+
+/// A ranged delivery that knows how much of the blob it sends.
+///
+/// What a [`Delivery`] is once decided, keeping the response so a route can charge for its
+/// length before the first byte leaves.
+pub struct MeteredDelivery(kynos::http::Response);
+
+impl MeteredDelivery {
+    /// `delivery`, decided and not yet sent.
+    pub(crate) fn new(delivery: Delivery<OctetStream>) -> Self {
+        Self(delivery.into_response())
+    }
+
+    /// The status it will send.
+    pub(crate) fn status(&self) -> kynos::http::StatusCode {
+        self.0.status()
+    }
+
+    /// How many bytes of the blob it will send: the range asked for, or all of it, and none for
+    /// a revalidation, a refusal or a `HEAD`.
+    pub(crate) fn blob_bytes(&self) -> u64 {
+        use http_body::Body as _;
+        if !delivers_bytes(self.status()) || self.0.body().is_end_stream() {
+            return 0;
+        }
+        self.0
+            .headers()
+            .get(kynos::http::header::CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok()?.parse().ok())
+            .unwrap_or(u64::MAX)
+    }
+}
+
+impl IntoResponse for MeteredDelivery {
+    fn into_response(self) -> kynos::http::Response {
+        self.0
+    }
+}
+
+impl Responses for MeteredDelivery {
+    fn responses(registry: &mut Registry) -> kynos::openapi::Responses {
+        Delivery::<OctetStream>::responses(registry)
+    }
 }
 
 /// Whether a delivery with `status` carries any of the blob's bytes.

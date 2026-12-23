@@ -134,7 +134,7 @@ No advisory against these crates is accepted. Those accepted against other crate
 
 G1. Capsule implements no primitive. A primitive comes from a library in the table above, and a new one adds a row with its audit state.
 
-G2 (planned #1605). Every client seals, signs and verifies with the same core code, and the server's key-free checks use that code too. A second implementation of a check would be a second answer to a question that allows one. The Apple app still hashes provenance records itself.
+G2 (planned #1746). Every client seals, signs and verifies with the same core code, and the server's key-free checks use that code too. A second implementation of a check would be a second answer to a question that allows one. The Apple app still hashes provenance records itself.
 
 G3. A type that holds a long-lived secret zeroes it on drop: the master key, album keys and the album keystore, the private halves of identity, device, write-tier and Drop keys, the seeds they are restored from, a backup's keys and a minted recovery secret.
 

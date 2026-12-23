@@ -68,8 +68,11 @@ pub mod error_codes {
     /// `error.album.upgrade_proposer`
     pub const ALBUM_UPGRADE_PROPOSER: &str = "error.album.upgrade_proposer";
 
-    /// `error.auth.account_locked`
-    pub const AUTH_ACCOUNT_LOCKED: &str = "error.auth.account_locked";
+    /// `error.auth.at_capacity`
+    pub const AUTH_AT_CAPACITY: &str = "error.auth.at_capacity";
+
+    /// `error.auth.credential_stale`
+    pub const AUTH_CREDENTIAL_STALE: &str = "error.auth.credential_stale";
 
     /// `error.auth.current_password_invalid`
     pub const AUTH_CURRENT_PASSWORD_INVALID: &str = "error.auth.current_password_invalid";
@@ -103,6 +106,9 @@ pub mod error_codes {
 
     /// `error.auth.oidc_not_configured`
     pub const AUTH_OIDC_NOT_CONFIGURED: &str = "error.auth.oidc_not_configured";
+
+    /// `error.auth.oidc_not_reauthenticated`
+    pub const AUTH_OIDC_NOT_REAUTHENTICATED: &str = "error.auth.oidc_not_reauthenticated";
 
     /// `error.auth.oidc_redirect_invalid`
     pub const AUTH_OIDC_REDIRECT_INVALID: &str = "error.auth.oidc_redirect_invalid";
@@ -424,6 +430,9 @@ pub mod error_codes {
 
     /// `error.request.unauthenticated`
     pub const REQUEST_UNAUTHENTICATED: &str = "error.request.unauthenticated";
+
+    /// `error.request.unavailable`
+    pub const REQUEST_UNAVAILABLE: &str = "error.request.unavailable";
 
     /// `error.request.unprocessable`
     pub const REQUEST_UNPROCESSABLE: &str = "error.request.unprocessable";

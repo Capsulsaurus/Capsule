@@ -927,6 +927,29 @@ fn another_artifact_format_is_refused_by_name() {
     }
 }
 
+/// An artifact under another suite is refused by name: from the header before any key is
+/// derived, and from the authenticated manifest whatever the header claims.
+#[test]
+fn an_unknown_crypto_suite_is_refused_by_name() {
+    let refused = |result: Result<(), BackupError>| {
+        assert!(
+            matches!(&result, Err(BackupError::Format(message)) if message.contains("crypto suite")),
+            "{result:?}"
+        );
+    };
+    let version = String::from_utf8(version_blob(&[7; 32], FAST)).unwrap();
+    let ours = format!("crypto_suite_id={CRYPTO_SUITE_ID}\n");
+    for other in ["crypto_suite_id=9999\n", "crypto_suite_id=x\n", ""] {
+        refused(parse_version(version.replace(&ours, other).as_bytes()).map(|_| ()));
+    }
+
+    let f = Fix::new();
+    let bytes =
+        export_with_params(&f.input(vec![f.asset(1, b"x")]), b"pw", FAST, &f.device).unwrap();
+    let other = reauthenticated(&f, &bytes, |core, _| core.crypto_suite_id = 9999);
+    refused(BackupArtifact::open(&other, b"pw", &f.device.verifying_key()).map(|_| ()));
+}
+
 /// An authentic manifest declaring a newer format than this build is refused, not half-read.
 #[test]
 fn a_newer_artifact_format_is_refused() {

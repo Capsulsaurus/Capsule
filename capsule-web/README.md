@@ -48,8 +48,8 @@ Until then this path works and is tested; it is not dead code.
 `package.json` cannot hold comments, so the rationale for its pins lives here.
 
 - **Framework:** React 19 + Rsbuild. **Routing / data:** TanStack Router and TanStack Query.
-- **Styling:** Tailwind v4, class-based dark mode. **Fonts:** Geist, loaded from Google Fonts
-  (`src/index.css`) until it is self-hosted as the visual language plans; no font package.
+- **Styling:** Tailwind v4, class-based dark mode. **Fonts:** Geist, self-hosted from
+  [`src/assets/fonts/`](src/assets/fonts/README.md); no font package.
 - **Validation:** none; no schema library is in the tree.
 - **Datetime:** none; native `Intl` / `Date`. Justify one here before adding it.
 - **LQIP decode:** none in JavaScript. Decoding goes through `capsule-wasm`; no `thumbhash`
@@ -88,6 +88,10 @@ bun dev            # start the dev server (http://localhost:5173)
 bun run build      # production build
 bun run preview    # preview the production build locally
 ```
+
+A build is configured by variables set when it is made: `PUBLIC_API_URL`, `PUBLIC_SHARE_URL` and
+`PUBLIC_SOURCE_URL` (`src/env.d.ts`). If you change the client and let others use it, the AGPL has
+you offer them your source: set `PUBLIC_SOURCE_URL` to it, and the link on every page follows.
 
 Lint, format, test, and build together (matches CI):
 

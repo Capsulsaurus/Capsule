@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">Capsule no pudo leer esa solicitud de actualización del álbum.</string>
     <string name="error_album_upgrade_not_found">Ese álbum no es tuyo o no existe.</string>
     <string name="error_album_upgrade_proposer">Solo un dispositivo administrador de esta cuenta puede actualizar un álbum.</string>
-    <string name="error_auth_account_locked">Esta cuenta está bloqueada tras demasiados intentos fallidos de inicio de sesión.</string>
+    <string name="error_auth_at_capacity">Demasiadas personas están usando esto ahora mismo. Inténtalo de nuevo dentro de un momento.</string>
+    <string name="error_auth_credential_stale">Confirma que eres tú iniciando sesión de nuevo y vuelve a intentarlo.</string>
     <string name="error_auth_current_password_invalid">Esa no es tu contraseña actual.</string>
     <string name="error_auth_invalid_credentials">Correo electrónico o contraseña no válidos.</string>
-    <string name="error_auth_oidc_address_taken">Ya existe aquí una cuenta con esa dirección de correo electrónico. Inicia sesión con su contraseña.</string>
+    <string name="error_auth_oidc_address_taken">Ya existe aquí una cuenta con esa dirección de correo electrónico y no está vinculada a este inicio de sesión. Inicia sesión con su contraseña si este servidor lo permite, o pide a quien administra el servidor que vincule la cuenta.</string>
     <string name="error_auth_oidc_at_capacity">Ya hay demasiados inicios de sesión en curso. Inténtalo de nuevo en un momento.</string>
     <string name="error_auth_oidc_device_denied">El inicio de sesión se rechazó en tu proveedor de identidad.</string>
     <string name="error_auth_oidc_device_expired">Ese código de inicio de sesión ha caducado o ya se usó. Empieza de nuevo.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">Iniciar sesión sin navegador no está disponible con el proveedor de identidad de este servidor.</string>
     <string name="error_auth_oidc_exchange_failed">Tu proveedor de identidad no aceptó ese inicio de sesión. Inténtalo de nuevo.</string>
     <string name="error_auth_oidc_not_configured">El inicio de sesión único no está configurado en este servidor.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Tu proveedor de identidad no confirmó un inicio de sesión reciente en esta cuenta. Inténtalo de nuevo e inicia sesión como la misma persona.</string>
     <string name="error_auth_oidc_redirect_invalid">Ese inicio de sesión no puede volver a esta app.</string>
     <string name="error_auth_oidc_state_invalid">Ese inicio de sesión ha caducado. Empieza de nuevo.</string>
     <string name="error_auth_oidc_token_invalid">No se pudo verificar la respuesta de tu proveedor de identidad.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">Esa solicitud se envió demasiado pronto. Inténtalo de nuevo.</string>
     <string name="error_request_too_large">Esa solicitud era demasiado grande para aceptarla.</string>
     <string name="error_request_unauthenticated">Vuelve a iniciar sesión.</string>
+    <string name="error_request_unavailable">Capsule no pudo comprobar tu inicio de sesión en este momento. Inténtalo de nuevo.</string>
     <string name="error_request_unprocessable">Parte de esa solicitud no tenía sentido.</string>
     <string name="error_request_unsupported_media_type">Capsule no pudo leer ese tipo de contenido.</string>
     <string name="error_share_at_capacity">Este servidor está gestionando demasiados enlaces compartidos en este momento. Inténtalo de nuevo en breve.</string>
@@ -2161,6 +2164,7 @@
     <string name="nav_search_placeholder">Busca en tus fotos...</string>
     <string name="nav_security">Seguridad</string>
     <string name="nav_sharing">Compartido</string>
+    <string name="nav_source_code">Código fuente</string>
     <string name="nav_storage_usage">15 GB usados de 2 TB</string>
     <string name="nav_trash">Papelera</string>
     <string name="no_data_available">No hay datos disponibles</string>

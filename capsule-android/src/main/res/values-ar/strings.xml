@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">تعذّر على Capsule قراءة طلب ترقية الألبوم هذا.</string>
     <string name="error_album_upgrade_not_found">هذا الألبوم ليس لك، أو غير موجود.</string>
     <string name="error_album_upgrade_proposer">لا يمكن ترقية الألبوم إلا من جهاز مسؤول على هذا الحساب.</string>
-    <string name="error_auth_account_locked">هذا الحساب مقفل بعد محاولات تسجيل دخول فاشلة كثيرة جدًا.</string>
+    <string name="error_auth_at_capacity">يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.</string>
+    <string name="error_auth_credential_stale">أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة.</string>
     <string name="error_auth_current_password_invalid">هذه ليست كلمة المرور الحالية.</string>
     <string name="error_auth_invalid_credentials">البريد الإلكتروني أو كلمة المرور غير صحيحة.</string>
-    <string name="error_auth_oidc_address_taken">يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا. سجّل الدخول بكلمة مروره بدلًا من ذلك.</string>
+    <string name="error_auth_oidc_address_taken">يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا وهو غير مرتبط بطريقة تسجيل الدخول هذه. سجّل الدخول بكلمة مروره إن كان هذا الخادم يسمح بذلك، أو اطلب ممن يدير الخادم ربط الحساب.</string>
     <string name="error_auth_oidc_at_capacity">هناك عمليات تسجيل دخول كثيرة جدًا قيد التنفيذ. يُرجى المحاولة مرة أخرى بعد لحظة.</string>
     <string name="error_auth_oidc_device_denied">تم رفض تسجيل الدخول لدى موفّر الهوية.</string>
     <string name="error_auth_oidc_device_expired">انتهت صلاحية رمز تسجيل الدخول هذا أو سبق استخدامه. ابدأ من جديد.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">تسجيل الدخول دون متصفح غير متاح مع موفّر الهوية لهذا الخادم.</string>
     <string name="error_auth_oidc_exchange_failed">لم يقبل موفّر الهوية تسجيل الدخول هذا. حاول مرة أخرى.</string>
     <string name="error_auth_oidc_not_configured">لم يتم إعداد تسجيل الدخول الموحّد على هذا الخادم.</string>
+    <string name="error_auth_oidc_not_reauthenticated">لم يؤكّد موفّر الهوية تسجيل دخول جديدًا إلى هذا الحساب. حاول مرة أخرى وسجّل الدخول بالهوية نفسها.</string>
     <string name="error_auth_oidc_redirect_invalid">لا يمكن لتسجيل الدخول هذا العودة إلى هذا التطبيق.</string>
     <string name="error_auth_oidc_state_invalid">انتهت صلاحية تسجيل الدخول هذا. ابدأ من جديد.</string>
     <string name="error_auth_oidc_token_invalid">تعذّر التحقق من استجابة موفّر الهوية.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">أُرسل هذا الطلب مبكرًا جدًا. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_request_too_large">كان هذا الطلب أكبر من أن يُقبل.</string>
     <string name="error_request_unauthenticated">يُرجى تسجيل الدخول مرة أخرى.</string>
+    <string name="error_request_unavailable">تعذّر على Capsule التحقق من تسجيل دخولك الآن. يُرجى المحاولة مرة أخرى.</string>
     <string name="error_request_unprocessable">بعض أجزاء هذا الطلب غير مفهومة.</string>
     <string name="error_request_unsupported_media_type">تعذّر على Capsule قراءة نوع المحتوى هذا.</string>
     <string name="error_share_at_capacity">يتعامل هذا الخادم مع عدد كبير جدًا من الروابط المشتركة حاليًا. يُرجى المحاولة مرة أخرى بعد قليل.</string>
@@ -2161,6 +2164,7 @@
     <string name="nav_search_placeholder">ابحث في صورك...</string>
     <string name="nav_security">الأمان</string>
     <string name="nav_sharing">المشاركة</string>
+    <string name="nav_source_code">الشيفرة المصدرية</string>
     <string name="nav_storage_usage">مُستخدم 15 GB من 2 TB</string>
     <string name="nav_trash">سلة المهملات</string>
     <string name="no_data_available">لا تتوفر بيانات</string>

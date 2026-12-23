@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">Capsule 無法讀取該相簿升級請求。</string>
     <string name="error_album_upgrade_not_found">該相簿不屬於您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此帳號上的管理裝置才能升級相簿。</string>
-    <string name="error_auth_account_locked">由於登入失敗次數過多，此帳號已被鎖定。</string>
+    <string name="error_auth_at_capacity">目前使用的人太多，請稍後再試。</string>
+    <string name="error_auth_credential_stale">請重新登入以確認是您本人，然後再試一次。</string>
     <string name="error_auth_current_password_invalid">這不是您目前的密碼。</string>
     <string name="error_auth_invalid_credentials">電子郵件或密碼無效。</string>
-    <string name="error_auth_oidc_address_taken">此處已有使用該電子郵件地址的帳號。請改用該帳號的密碼登入。</string>
+    <string name="error_auth_oidc_address_taken">此處已有使用該電子郵件地址的帳號，且未與此登入方式連結。如果此伺服器允許，請使用該帳號的密碼登入，或請伺服器的管理者連結該帳號。</string>
     <string name="error_auth_oidc_at_capacity">目前正在進行的登入過多，請稍後再試。</string>
     <string name="error_auth_oidc_device_denied">您的身分提供者已拒絕此次登入。</string>
     <string name="error_auth_oidc_device_expired">該登入代碼已過期或已使用過，請重新開始。</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">此伺服器的身分提供者不支援在沒有瀏覽器的情況下登入。</string>
     <string name="error_auth_oidc_exchange_failed">您的身分提供者未接受此次登入，請再試一次。</string>
     <string name="error_auth_oidc_not_configured">此伺服器尚未設定單一登入。</string>
+    <string name="error_auth_oidc_not_reauthenticated">您的身分提供者未確認對此帳號的重新登入。請再試一次，並以同一身分登入。</string>
     <string name="error_auth_oidc_redirect_invalid">此次登入無法返回此 App。</string>
     <string name="error_auth_oidc_state_invalid">此次登入已過期，請重新開始。</string>
     <string name="error_auth_oidc_token_invalid">無法驗證您的身分提供者回應。</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">該請求傳送得過早，請重試。</string>
     <string name="error_request_too_large">該請求過大，無法接受。</string>
     <string name="error_request_unauthenticated">請重新登入。</string>
+    <string name="error_request_unavailable">Capsule 暫時無法核實你的登入狀態，請重試。</string>
     <string name="error_request_unprocessable">該請求中有部分內容無法解讀。</string>
     <string name="error_request_unsupported_media_type">Capsule 無法讀取該內容類型。</string>
     <string name="error_share_at_capacity">此伺服器目前處理的分享連結過多，請稍後再試。</string>
@@ -2161,6 +2164,7 @@
     <string name="nav_search_placeholder">搜尋您的照片…</string>
     <string name="nav_security">安全性</string>
     <string name="nav_sharing">分享</string>
+    <string name="nav_source_code">原始碼</string>
     <string name="nav_storage_usage">已使用 15 GB，共 2 TB</string>
     <string name="nav_trash">垃圾桶</string>
     <string name="no_data_available">沒有可用資料</string>

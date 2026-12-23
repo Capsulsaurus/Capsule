@@ -610,7 +610,7 @@ async fn the_chain_answers_500_when_the_index_cannot() {
         &fixture,
         &bearer,
         UPLOADED_ASSET,
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();

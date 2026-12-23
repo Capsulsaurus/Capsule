@@ -29,7 +29,7 @@
 //! | `a_lifecycle_op_is_posted_to_its_albums_ops_route` | the op reaches `POST /v1/albums/{album}/ops` verbatim, and the answer maps, replay included |
 //! | `a_closed_retention_window_is_its_own_permanent_kind` | `409 error.upload.retention_elapsed` is `retention_elapsed`, permanent, sent once, and carries the server's `retention_until` |
 //! | `a_stale_chain_carries_the_head_to_rebase_onto` | the other `409` is `stale_revival` and carries `chain_head`, with no `retention_until` |
-//! | `a_transient_refusal_is_not_permanent` | `500` and `403` are not judgements of the op, so they are not permanent |
+//! | `a_transient_refusal_is_not_permanent` | `503` and `403` are not judgements of the op, so they are not permanent |
 //! | `a_401_under_a_session_is_refreshed_and_the_op_replayed_once` | a mid-flight `401` is refreshed once and replayed once with the rotated bearer |
 //! | `an_op_naming_no_album_is_refused_before_the_wire` | nothing is sent for an envelope with no album |
 
@@ -752,7 +752,7 @@ async fn a_stale_chain_carries_the_head_to_rebase_onto() {
 async fn a_transient_refusal_is_not_permanent() {
     for (status, reason, code, kind) in [
         (
-            500,
+            503,
             "Internal Server Error",
             "error.internal",
             "unavailable",

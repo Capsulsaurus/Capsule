@@ -38,6 +38,7 @@
 //! | Status | Verdict |
 //! | --- | --- |
 //! | store `200` | the escrow is held; the body says whether it displaced one |
+//! | store `403 error.auth.credential_stale` | the master key's and the identity's slots alone: nobody has presented a credential on this session recently. Checked before the body, so a client can ask with an empty one. The album slots are not gated, because every push writes them |
 //! | store `400 error.escrow.malformed` | empty, or past the coarse ceiling — the only judgement the server is entitled to make |
 //! | store `415` | the body is not `application/octet-stream`; [`crate::body`] replaces the framework's uncoded rejection |
 //! | fetch `404 error.escrow.not_stored` | this account has escrowed nothing |
@@ -47,7 +48,7 @@
 //! | album keys store `409 error.escrow.album_keys_full` | the account's album key escrows are at their slot or byte bound |
 //! | album keys list `200` | every album escrowed, possibly none |
 //! | `401` / `403` | the framework's, through `Auth` |
-//! | `500 error.escrow.unavailable` | the store could not answer |
+//! | `503 error.escrow.unavailable` | the store could not answer |
 //!
 //! No `409`. Storing an escrow over an existing one is the *documented* operation, not a
 //! conflict, and answering `409` would make a client's guided re-wrap fail on the one path it
@@ -63,8 +64,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::album::is_canonical_album_id;
-use crate::auth::AccessToken;
+use crate::auth::{AccessToken, AuthenticatedSession};
 use crate::body::{CodedMedia, OpaqueBody};
+use crate::counter::{CounterContext, CounterKey, budgets};
 use crate::escrow::{
     AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, MalformedEscrow, Replaced,
     admissible, admissible_album_keys,
@@ -118,6 +120,17 @@ pub struct StoreEscrowResponse {
 /// Why an escrow was not stored.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum StoreEscrowRejection {
+    /// The session's credential was presented too long ago.
+    ///
+    /// These two slots are the account's whole recovery path, so a stolen token alone must not
+    /// overwrite them.
+    #[error("sign in again to change this account's recovery backup")]
+    #[problem(status = 403, title = "Credential too old")]
+    CredentialStale {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
     /// The body cannot be an escrow at any version.
     #[error("{detail}")]
     #[problem(status = 400, title = "Malformed escrow")]
@@ -131,7 +144,7 @@ pub enum StoreEscrowRejection {
 
     /// The store could not answer.
     #[error("the escrow could not be stored")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -142,6 +155,18 @@ pub enum StoreEscrowRejection {
 /// Why an escrow was not returned.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum FetchEscrowRejection {
+    /// Too many fetches of this account's recovery material. Wait until `retry_after`.
+    #[error("the recovery backup was fetched too often; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// This account has escrowed nothing.
     #[error("no escrow has been stored for this account")]
     #[problem(status = 404, title = "Not found")]
@@ -153,13 +178,15 @@ pub enum FetchEscrowRejection {
 
     /// The store could not answer.
     #[error("the escrow could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(FetchEscrowRejection);
 
 /// Store the caller's wrapped master key, replacing whatever they had.
 ///
@@ -173,6 +200,7 @@ pub async fn store_escrow(
     Inject(activity): Inject<ActivityContext>,
     body: EscrowBody,
 ) -> Result<Json<StoreEscrowResponse>, StoreEscrowRejection> {
+    require_fresh(&credential, &escrow)?;
     let user = UserId::new(credential.user.as_str());
     let blob = body.into_vec();
 
@@ -229,8 +257,16 @@ pub async fn store_escrow(
 pub async fn fetch_escrow(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
+    Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
 ) -> Result<Binary<OctetStream>, FetchEscrowRejection> {
     let user = UserId::new(credential.user.as_str());
+    counters
+        .admit(
+            &CounterKey::RecoveryFetch(user.clone()),
+            budgets::RECOVERY_FETCH,
+        )
+        .await?;
     let held = escrow
         .escrows()
         .fetch(&user)
@@ -248,6 +284,17 @@ pub async fn fetch_escrow(
             }
         })?;
 
+    // The blob is what an attacker holding a session takes away to guess at offline, so the
+    // owner is told it left. Recorded before it is served; a log that cannot record does not
+    // refuse a recovery.
+    activity
+        .record(
+            &user,
+            ActivityKind::EscrowFetched,
+            Some(&credential.session),
+            None,
+        )
+        .await;
     tracing::debug!(%user, bytes = held.blob.len(), "serving an escrow");
     Ok(Binary::new(held.blob))
 }
@@ -265,6 +312,18 @@ pub struct StoreSealedIdentityResponse {
 /// Why a sealed identity was not returned.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum FetchSealedIdentityRejection {
+    /// Too many fetches of this account's recovery material. Wait until `retry_after`.
+    #[error("the recovery backup was fetched too often; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// This account has stored no sealed identity.
     #[error("no sealed identity has been stored for this account")]
     #[problem(status = 404, title = "Not found")]
@@ -276,13 +335,15 @@ pub enum FetchSealedIdentityRejection {
 
     /// The store could not answer.
     #[error("the sealed identity could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(FetchSealedIdentityRejection);
 
 /// Store the caller's user identity key sealed under their master key, replacing whatever they
 /// had.
@@ -302,6 +363,7 @@ pub async fn store_sealed_identity(
     Inject(escrow): Inject<EscrowContext>,
     body: EscrowBody,
 ) -> Result<Json<StoreSealedIdentityResponse>, StoreEscrowRejection> {
+    require_fresh(&credential, &escrow)?;
     let user = UserId::new(credential.user.as_str());
     let blob = body.into_vec();
 
@@ -346,8 +408,16 @@ pub async fn store_sealed_identity(
 pub async fn fetch_sealed_identity(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
+    Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
 ) -> Result<Binary<OctetStream>, FetchSealedIdentityRejection> {
     let user = UserId::new(credential.user.as_str());
+    counters
+        .admit(
+            &CounterKey::RecoveryFetch(user.clone()),
+            budgets::RECOVERY_FETCH,
+        )
+        .await?;
     let held = escrow
         .escrows()
         .fetch_identity(&user)
@@ -365,8 +435,33 @@ pub async fn fetch_sealed_identity(
             }
         })?;
 
+    activity
+        .record(
+            &user,
+            ActivityKind::SealedIdentityFetched,
+            Some(&credential.session),
+            None,
+        )
+        .await;
     tracing::debug!(%user, bytes = held.blob.len(), "serving a sealed identity");
     Ok(Binary::new(held.blob))
+}
+
+/// Refuse a session nobody has presented a credential on recently.
+fn require_fresh(
+    credential: &AuthenticatedSession,
+    escrow: &EscrowContext,
+) -> Result<(), StoreEscrowRejection> {
+    if credential.is_fresh(escrow.clock().now()) {
+        return Ok(());
+    }
+    tracing::info!(
+        user = %credential.user,
+        "a recovery write was refused: the session's credential is stale"
+    );
+    Err(StoreEscrowRejection::CredentialStale {
+        code: error_codes::AUTH_CREDENTIAL_STALE.into(),
+    })
 }
 
 impl StoreEscrowRejection {
@@ -433,7 +528,7 @@ pub enum StoreAlbumKeysRejection {
 
     /// The store could not answer.
     #[error("the album key escrow could not be stored")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -465,7 +560,7 @@ pub struct AlbumKeysListing {
 pub enum ListAlbumKeysRejection {
     /// The store could not answer.
     #[error("the album key escrows could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

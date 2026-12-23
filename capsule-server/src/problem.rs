@@ -127,6 +127,8 @@ pub fn code_for(status: u16) -> &'static str {
         // [`TooEarly`] carries its own; named here so a `425` from anywhere else is not vague.
         425 => error_codes::REQUEST_TOO_EARLY,
         501 => error_codes::REQUEST_NOT_IMPLEMENTED,
+        // A bearer scheme whose session or capability store could not answer.
+        503 => error_codes::REQUEST_UNAVAILABLE,
         _ => UNMAPPED,
     }
 }
@@ -249,11 +251,17 @@ pub const RETRY_AFTER_MEMBER: &str = "retry_after";
 /// The response header [`RetryAfter`] attaches.
 pub const RETRY_AFTER_HEADER: &str = "Retry-After";
 
+/// How long a client is told to wait after a collaborator could not answer.
+///
+/// Short, because an outage the server noticed is usually a reconnect away from over. Every
+/// `503` leaves with it unless the refusal names an instant of its own.
+pub(crate) const UNAVAILABLE_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_secs(30);
+
 /// The `Retry-After` header, in delta-seconds (RFC 9110 §10.2.3).
 #[derive(kynos::prelude::HeaderParams)]
 pub struct RetryAfterHeader {
-    /// Seconds until the refused request may be retried. Present exactly when the problem
-    /// carries a `retry_after` member.
+    /// Seconds until the refused request may be retried. Present on every `503`, and on any other
+    /// problem that carries a `retry_after` member.
     #[header(rename = "Retry-After")]
     retry_after: Option<u64>,
 }
@@ -274,6 +282,9 @@ pub struct RetryAfterHeader {
 /// passed through without its body being touched, so a ranged ciphertext delivery is never
 /// buffered. The header is the **delta** from the server's own clock to that instant, never
 /// negative: an instant already past is `0`, "retry now".
+///
+/// A `503` that names no instant gets `UNAVAILABLE_RETRY`, so an unreachable database is
+/// answered alike on every operation (design/filesystem/operations.md, S4).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RetryAfter;
 
@@ -319,7 +330,9 @@ where
 
         let upload: crate::upload::UploadContext = context.provide();
         let now = crate::counter::unix_seconds(upload.clock().now());
-        let retry_after = instant.map(|at| at.saturating_sub(now));
+        let retry_after = instant
+            .map(|at| at.saturating_sub(now))
+            .or_else(|| (status == 503).then_some(UNAVAILABLE_RETRY.as_secs().unsigned_abs()));
         if let Some(seconds) = retry_after {
             tracing::debug!(status, seconds, "a refusal carries Retry-After");
         }

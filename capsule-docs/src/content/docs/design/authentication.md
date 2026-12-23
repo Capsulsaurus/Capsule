@@ -20,12 +20,7 @@ A server whose operator has an identity provider should turn passwords off and u
 
 The server is not trusted with content, so a password it verifies must not open anything encrypted. An attacker with a phished password, a stolen session or a copy of the database must not gain the account's write identity. A stranger who knows an address must not be able to lock its owner out.
 
-Four limits apply today, and each has an issue:
-
-- The server pins a password account's identity at its first directory publish, not at registration. Whoever holds the password before that publish can pin their own key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
-- Ten consecutive failures lock an account, so a stranger can keep an owner out ([#1374](https://github.com/Capsulsaurus/Capsule/issues/1374)).
-- TOTP secrets are stored in the clear, and adding a factor needs only a session ([#1373](https://github.com/Capsulsaurus/Capsule/issues/1373)).
-- Concurrent Argon2 work is not bounded, so sign-in attempts can exhaust memory ([#1375](https://github.com/Capsulsaurus/Capsule/issues/1375)).
+One limit applies today: the server pins a password account's identity at its first directory publish, not at registration. Whoever holds the password before that publish can pin their own key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 
 ## Design
 
@@ -102,23 +97,23 @@ T1. No session, refresh token or cohort record exists until the challenge is com
 
 T2. A login challenge lives 5 minutes, and a factor removed elsewhere invalidates it.
 
-T3 (planned #1577). A challenge is spent by the session it opens, and no later code reopens it. Today only the code is spent, and success clears the attempt budget, so the same challenge accepts a later code and opens another session.
+T3. A challenge is spent by the session it opens, and no later code reopens it.
 
 T4. Verifying a login is charged per challenge before the code is checked, whatever the outcome.
 
-T5 (planned #1577). Verifying an enrolment and disabling a factor are charged too, and all three routes are charged per account as well. The first bounds one ceremony and the second bounds minting fresh challenges. A stranger cannot spend the account budget, because each route needs the password or a session first.
+T5. Verifying an enrolment and disabling a factor are charged too, and all three routes are charged per account as well. The first bounds one ceremony and the second bounds minting fresh challenges. A stranger cannot spend the account budget, because each route needs the password or a session first.
 
 T6. Enrolment gates nothing until a code confirms it. It is refused over a confirmed factor and replaces a pending one.
 
-T7 (planned #1373). Enrolment requires a fresh credential ([](/design/authorization/#freshness-gated-operations)).
+T7. Enrolment requires a fresh credential ([](/design/authorization/#freshness-gated-operations)).
 
-T8. Disabling a factor requires a live code, not only a session. Nobody can remove it for someone who lost their authenticator, so that person is locked out of the account ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)).
+T8. Disabling a factor requires a live code, not only a session. For someone who lost their authenticator, only the operator can remove it, from the server's command line. That ends every session of the account and is recorded in its activity log. It opens no encrypted content (:rule[A1]).
 
 T9. A code is accepted at most once, by compare-and-set on the highest step used. The confirming code is spent like any other.
 
 T10. Parameters are fixed: SHA-1, 6 digits, a 30-second step and one step of drift.
 
-T11 (planned #1373). The secret is sealed at rest under a server key that is independent of the token key. A database leak then yields no factor, and rotating the token key strands none.
+T11. The secret is sealed at rest, bound to its account, under a server key that is independent of the token key. A database leak then yields no factor, and rotating the token key strands none. Losing the sealing key loses every factor.
 
 T12. A failure of the factor store fails the sign-in closed.
 
@@ -144,19 +139,23 @@ P3. A password change requires the current password, closes every other session 
 
 Locking an account after failures gives every stranger who knows an address a way to lock its owner out. The design counts and slows instead. The account is never locked. A source address has a budget. An address under guessing is slowed by a growing delay. A device that has signed in before carries a token that exempts it from the delay, so a flood slows only devices that are new to the account.
 
-:::rules[Guessing]{complete planned="#1374"}
+:::rules[Guessing]{complete}
 
 L1. An account is never locked.
 
-L2. Login, re-authentication and registration are charged to the resolved client address (an IPv4 address or an IPv6 `/64`) on every attempt whose body parses, before Argon2 runs.
+L2. Login, re-authentication, password change and registration are charged to the resolved client address (an IPv4 address or an IPv6 `/64`) on every attempt whose body parses, before Argon2 runs.
 
 L3. Failed sign-ins against one presented address are free up to a small allowance. After it, each failure sets a not-before instant that doubles up to a cap, and the run decays after a quiet period. An attempt before the instant is answered `429` with `Retry-After`, without verifying the password and without a charge. A success or a password change clears the run.
 
 L4. The delay is keyed on a keyed hash of the presented string, never on the account. The counter store holds no addresses, and an unknown address is slowed exactly like a known one. The answer depends on the presented string alone.
 
-L5. A successful sign-in also returns a device token: server-signed, bound to the keyed hash of the address and valid for 365 days. A later sign-in presenting it for the same address spends that token's own small budget instead of the address delay, which also bounds a thief who holds the token.
+L5. A successful sign-in also returns a device token: server-signed, bound to the keyed hash of the address and valid for 365 days. A later sign-in presenting it for the same address spends that token's own small budget instead of the address delay, which also bounds a thief who holds the token. The token opens nothing, and one that does not verify is ignored. A client keeps it across sign-outs. A refresh and a provider sign-in return none.
 
 L6. Re-authentication and password change are charged per session. A stranger's failures cannot block an owner's re-prove, and a stolen session's guesses are bounded by that session.
+
+L7. At most 4 password checks run at once and 16 more wait. The next is refused at once with `503` and `Retry-After`, the same for a known and an unknown address. A check costs 19 MiB, so a flood can take 76 MiB and never the server's memory or the threads the file store needs.
+
+L8. A check that ends in `503` with no decision on the password is not a failure. Its one charge to the address, the device token or the session is taken back, so an owner retrying through an outage earns no wait. Earlier failures stay counted, or whoever can fill the pool could clear them. Where the charge can no longer be told from a later one it stays, and a request dropped before its answer keeps its charge. The source budget is never given back.
 
 :::
 
@@ -216,12 +215,14 @@ A directory or session store that cannot answer is a server error, never a refus
 
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.
-- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
+- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::a_challenge_opens_one_session_and_a_later_code_reopens_nothing`, `totp.rs::confirming_and_removing_a_factor_are_charged_like_a_sign_in`, `totp.rs::fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::an_operator_removes_a_lost_second_factor_and_ends_the_sessions`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
 - Profile: `profile.rs::an_email_cannot_be_changed_through_the_profile` and `profile.rs::a_password_change_ends_every_other_session_and_keeps_this_one`.
+- Bounded password checks: `capsule-server/src/auth/credential/tests.rs::a_full_pool_refuses_a_check_and_a_miss_alike` and `capsule-server/src/auth/credential/tests.rs::no_more_than_the_pool_runs_at_once`.
+- Limits on guessing: `auth.rs::failures_make_the_next_sign_in_wait_and_never_lock_the_account`, `auth.rs::an_unknown_address_is_slowed_exactly_like_a_known_one`, `auth.rs::a_device_that_has_signed_in_before_gets_in_while_strangers_are_slowed`, `auth.rs::sign_ins_are_limited_per_source_whatever_address_they_try`, `auth.rs::a_strangers_failures_do_not_stop_an_owner_proving_a_password_again`, `auth.rs::an_outage_is_not_counted_as_a_wrong_password`, `profile.rs::a_session_guesses_the_current_password_a_bounded_number_of_times` and `profile.rs::a_password_change_ends_the_wait_at_the_address`.
 - Refusals: `auth.rs::a_wrong_password_and_an_unknown_account_are_the_same_answer`.
 
-The planned rules have no tests. `auth.rs::a_locked_account_is_refused_with_423_and_says_so` pins today's lockout, which :rule[L1] replaces.
+Nothing tests the planned rules.
 
 ## Gaps
 
-Beyond the planned rules: [#1375](https://github.com/Capsulsaurus/Capsule/issues/1375) (bound concurrent Argon2 work) and [#1274](https://github.com/Capsulsaurus/Capsule/issues/1274) (credential length constraints in the API description).
+None beyond the planned rules.

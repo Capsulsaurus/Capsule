@@ -89,6 +89,12 @@ plain_id! {
 }
 
 plain_id! {
+    /// The chain of sessions one sign-in opened: minted at the sign-in and carried across every
+    /// rotation, so it names "this sign-in" where a [`SessionId`] names one link of it.
+    LineageId
+}
+
+plain_id! {
     /// One in-flight upload session.
     UploadId
 }

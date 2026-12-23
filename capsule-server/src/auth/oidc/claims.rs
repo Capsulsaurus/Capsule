@@ -105,6 +105,12 @@ pub struct VerifiedIdentity {
     pub email: Option<String>,
     /// Whether the provider says it verified that address.
     pub email_verified: bool,
+    /// When the person last presented a credential to the provider (`auth_time`), or `None` when
+    /// the token does not say.
+    ///
+    /// `None` is not "now": a provider answering from a cookie asked the person nothing. See
+    /// [`crate::auth::freshness::provider_instant`], the one reader.
+    pub auth_time: Option<Timestamp>,
 }
 
 /// Why an ID token was refused.
@@ -205,6 +211,8 @@ struct IdTokenClaims {
     iat: Option<i64>,
     #[serde(default)]
     nbf: Option<i64>,
+    #[serde(default)]
+    auth_time: Option<i64>,
     #[serde(default)]
     nonce: Option<String>,
     #[serde(default)]
@@ -395,6 +403,7 @@ pub fn verify_id_token(
             .map(|address| address.trim().to_owned())
             .filter(|address| !address.is_empty()),
         email_verified: claims.email_verified.unwrap_or(false),
+        auth_time: claims.auth_time.map(instant).transpose()?,
     })
 }
 

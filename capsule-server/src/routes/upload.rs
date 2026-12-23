@@ -98,6 +98,7 @@ use crate::client_addr::ClientAddr;
 use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
 use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::moderation::{self, NotActive};
+use crate::problem::UNAVAILABLE_RETRY;
 use crate::store::{
     AlbumId, AssetId, BlobRole, Clock, CommittedSet, OwnerId, StoreError, UploadId,
     UploadSessionRecord, UploadSessionStatus, UserId,
@@ -922,13 +923,6 @@ impl SessionRejection {
         }
     }
 }
-
-/// How long a client is told to wait after a collaborator could not answer.
-///
-/// Short, because an outage the server noticed is usually a reconnect away from over, and the
-/// client resumes from `HEAD` rather than re-sending anything. The guest drop path tells its
-/// guests the same.
-pub(crate) const UNAVAILABLE_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_secs(30);
 
 /// How long a client is told to wait after the disk filled.
 ///

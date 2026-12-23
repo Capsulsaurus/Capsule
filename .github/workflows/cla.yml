@@ -1,0 +1,41 @@
+name: CLA
+
+# Whether the author of a pull request has signed the contributor licence agreement: licensing
+# design page, rule O4. A signature is a line in .github/cla/signatures.md and the commit that adds
+# it; scripts/cla-check.sh owns what counts.
+#
+# `pull_request_target`, so that the check is the default branch's own: under `pull_request` the
+# workflow and the script would come from the pull request, and an author could edit the answer.
+# It never checks out or runs anything of the pull request, and its token only reads.
+#
+# A signature merged later changes nothing here by itself: re-run the check then.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened, synchronize]
+
+concurrency:
+  group: cla-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  cla:
+    name: CLA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Look for the author's signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: scripts/cla-check.sh "$GITHUB_REPOSITORY" "$NUMBER"

@@ -116,14 +116,20 @@ selected — it handles build, install, and launch in one action.
 
 ### 1. Configure code signing
 
-Edit `Configuration/Config.xcconfig` and fill in your Apple Developer Team ID:
+The project names no team, so you supply your own and nothing about it is committed.
+Set your 10-character Apple Developer Team ID, from
+[developer.apple.com](https://developer.apple.com/account), in your shell:
 
-```text
-TEAM_ID=XXXXXXXXXX    # your 10-character team ID from developer.apple.com
+```sh
+export DEVELOPMENT_TEAM=XXXXXXXXXX
 ```
 
-If you want to change the bundle identifier, edit `BUNDLE_ID` in the same file
-(it must match any provisioning profile you create).
+The command below passes it to `xcodebuild`. In Xcode, choose the team instead under
+**Signing & Capabilities** of the `Capsule` target; `mise run generate-swift` writes the
+project afresh, so choose again after it.
+
+The bundle identifier is `bundlePrefix` in `Project.swift`. Change it if your team
+cannot register that one.
 
 ### 2. Trust the developer certificate on the device
 
@@ -143,6 +149,8 @@ xcodebuild -workspace Capsule.xcworkspace \
            -scheme Capsule \
            -configuration Debug \
            -destination 'platform=iOS,id=<device-udid>' \
+           -allowProvisioningUpdates \
+           DEVELOPMENT_TEAM="$DEVELOPMENT_TEAM" \
            | mise exec -- xcbeautify
 ```
 

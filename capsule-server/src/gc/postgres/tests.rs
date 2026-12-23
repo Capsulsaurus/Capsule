@@ -26,6 +26,7 @@ mod postgres_conformance {
             marks: PostgresCollection::new(database.connection().clone()),
         };
         conformance::run_all(&harness).await;
+        conformance::run_collector(std::sync::Arc::new(harness.marks)).await;
     }
 
     /// What each column that could hold a content address is to the collector: `None` when

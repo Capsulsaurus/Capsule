@@ -1223,7 +1223,7 @@ async fn a_retried_adoption_returns_the_same_receipt() {
         &drop_id,
         &bytes,
         &manifest["manifest_envelope"],
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(fixture.index_fault.fired(), 1, "the fault fired");
@@ -1271,7 +1271,7 @@ async fn a_retried_adoption_naming_another_asset_is_refused_and_indexes_nothing(
         &drop_id,
         &bytes,
         &manifest["manifest_envelope"],
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(fixture.index_fault.fired(), 1, "the fault fired");
@@ -1828,7 +1828,7 @@ async fn a_ledger_that_cannot_append_refuses_the_adoption_and_keeps_the_drop() {
         &drop_id,
         &bytes,
         &manifest["manifest_envelope"],
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(problem["code"], "error.drop.unavailable");

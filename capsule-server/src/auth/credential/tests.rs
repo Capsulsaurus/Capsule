@@ -1,7 +1,7 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::Credentials;
+use super::{CONCURRENT_HASHES, CredentialError, Credentials, WAITING_HASHES};
 
 /// One instance for the whole module: `Credentials::new` pays for an Argon2id hash, and
 /// paying for it once per test is the difference between a fast suite and a slow one.
@@ -93,7 +93,10 @@ async fn absorbing_a_miss_costs_what_a_verification_costs() {
     // failed to parse would return in microseconds and leak the account oracle the port
     // exists to close.
     let credentials = credentials();
-    credentials.absorb_miss("anything at all").await;
+    credentials
+        .absorb_miss("anything at all")
+        .await
+        .expect("the pool is idle");
     assert!(
         !credentials
             .verify("anything at all", &credentials.decoy)
@@ -206,4 +209,58 @@ fn debug_names_the_algorithm_and_prints_no_hash() {
     let rendered = format!("{credentials:?}");
     assert!(rendered.contains("argon2id"), "{rendered}");
     assert!(!rendered.contains('$'), "{rendered}");
+}
+
+#[tokio::test]
+async fn a_full_pool_refuses_a_check_and_a_miss_alike() {
+    // Alike, or the refusal would say which addresses exist.
+    let credentials = Credentials::with_reduced_cost().expect("the platform hashes");
+    let stored = credentials.hash("known").await.expect("it hashes");
+    let full = credentials.fill_pool();
+
+    assert!(matches!(
+        credentials.clone().verify("known", &stored).await,
+        Err(CredentialError::Busy)
+    ));
+    assert!(matches!(
+        credentials.absorb_miss("unknown").await,
+        Err(CredentialError::Busy)
+    ));
+
+    drop(full);
+    assert!(
+        credentials
+            .verify("known", &stored)
+            .await
+            .expect("there is a place again")
+    );
+}
+
+#[tokio::test]
+async fn no_more_than_the_pool_runs_at_once() {
+    // A burst of twice what the pool admits: the ones beyond it are refused at once, and never
+    // more than the concurrency limit are running.
+    let credentials = Credentials::with_reduced_cost().expect("the platform hashes");
+    let running = Arc::new(AtomicUsize::new(0));
+    let peak = Arc::new(AtomicUsize::new(0));
+    let places = CONCURRENT_HASHES + WAITING_HASHES;
+    let mut burst = tokio::task::JoinSet::new();
+    for _ in 0..places * 2 {
+        let (credentials, running, peak) = (credentials.clone(), running.clone(), peak.clone());
+        burst.spawn(async move {
+            credentials
+                .off_runtime("test", move || {
+                    peak.fetch_max(running.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+        });
+    }
+    let outcomes = burst.join_all().await;
+    let refused = outcomes.iter().filter(|outcome| outcome.is_err()).count();
+
+    assert_eq!(refused, places, "everyone beyond the places is refused");
+    assert!(peak.load(Ordering::SeqCst) <= CONCURRENT_HASHES);
 }

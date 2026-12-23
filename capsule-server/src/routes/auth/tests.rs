@@ -7,6 +7,7 @@ fn a_login_request_never_prints_its_credentials() {
         password: "correct horse battery staple".to_owned(),
         cohort_hash: Some("cohort-1".to_owned()),
         device_id: None,
+        device_token: Some("a-device-token".to_owned()),
     };
 
     let printed = format!("{request:?}");
@@ -18,6 +19,7 @@ fn a_login_request_never_prints_its_credentials() {
         !printed.contains("somebody@example.test"),
         "an account's email must not reach a log through Debug, got {printed}"
     );
+    assert!(!printed.contains("a-device-token"), "{printed}");
     assert!(
         printed.contains("cohort-1"),
         "the advisory fields are not secrets and stay legible, got {printed}"
@@ -39,10 +41,12 @@ fn a_token_response_never_prints_its_tokens() {
         refresh_token: "a-refresh-token".to_owned(),
         token_type: "Bearer".to_owned(),
         expires_by: 42,
+        device_token: Some("a-device-token".to_owned()),
     };
 
     let printed = format!("{response:?}");
     assert!(!printed.contains("an-access-token") && !printed.contains("a-refresh-token"));
+    assert!(!printed.contains("a-device-token"));
     assert!(printed.contains("Bearer") && printed.contains("42"));
 }
 
@@ -117,10 +121,6 @@ fn every_rejection_publishes_its_catalog_code() {
         LoginRejection::InvalidCredentials { code } if code == error_codes::AUTH_INVALID_CREDENTIALS
     ));
     assert!(matches!(
-        LoginRejection::account_locked(),
-        LoginRejection::AccountLocked { code } if code == error_codes::AUTH_ACCOUNT_LOCKED
-    ));
-    assert!(matches!(
         LoginRejection::unavailable(),
         LoginRejection::Unavailable { code } if code == error_codes::AUTH_UNAVAILABLE
     ));
@@ -166,6 +166,15 @@ impl crate::counter::CounterStore for DownCounters {
         down()
     }
 
+    fn back_off<'a>(
+        &'a self,
+        _: &'a CounterKey,
+        _: crate::counter::Backoff,
+        _: jiff::Timestamp,
+    ) -> crate::store::StoreFuture<'a, Verdict> {
+        down()
+    }
+
     fn peek<'a>(
         &'a self,
         _: &'a CounterKey,
@@ -176,6 +185,10 @@ impl crate::counter::CounterStore for DownCounters {
     }
 
     fn reset<'a>(&'a self, _: &'a CounterKey) -> crate::store::StoreFuture<'a, ()> {
+        down()
+    }
+
+    fn refund<'a>(&'a self, _: &'a crate::counter::Charged) -> crate::store::StoreFuture<'a, bool> {
         down()
     }
 }

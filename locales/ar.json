@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "هذا الحساب مقفل بعد محاولات تسجيل دخول فاشلة كثيرة جدًا.",
+  "error.auth.at_capacity": {
+    "message": "يستخدم هذا عدد كبير جدًا من الأشخاص الآن. يُرجى المحاولة مرة أخرى بعد قليل.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "هذه ليست كلمة المرور الحالية.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا. سجّل الدخول بكلمة مروره بدلًا من ذلك.",
+    "message": "يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا وهو غير مرتبط بطريقة تسجيل الدخول هذه. سجّل الدخول بكلمة مروره إن كان هذا الخادم يسمح بذلك، أو اطلب ممن يدير الخادم ربط الحساب.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "هناك عمليات تسجيل دخول كثيرة جدًا قيد التنفيذ. يُرجى المحاولة مرة أخرى بعد لحظة.",
@@ -9788,6 +9793,11 @@
     "message": "لم يتم إعداد تسجيل الدخول الموحّد على هذا الخادم.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "لم يؤكّد موفّر الهوية تسجيل دخول جديدًا إلى هذا الحساب. حاول مرة أخرى وسجّل الدخول بالهوية نفسها.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "لا يمكن لتسجيل الدخول هذا العودة إلى هذا التطبيق.",
@@ -10323,6 +10333,11 @@
     "message": "يُرجى تسجيل الدخول مرة أخرى.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "تعذّر على Capsule التحقق من تسجيل دخولك الآن. يُرجى المحاولة مرة أخرى.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "بعض أجزاء هذا الطلب غير مفهومة.",
@@ -10893,6 +10908,11 @@
     "message": "المشاركة",
     "origin": "machine",
     "source": "bbedc70e985fe0b6"
+  },
+  "nav.source_code": {
+    "message": "الشيفرة المصدرية",
+    "origin": "machine",
+    "source": "bf046c7395cb38ee"
   },
   "nav.storage_usage": {
     "message": "مُستخدم 15 GB من 2 TB",

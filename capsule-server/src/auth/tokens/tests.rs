@@ -17,6 +17,28 @@ fn ids() -> (UserId, SessionId) {
     (UserId::new("user-1"), SessionId::new("session-1"))
 }
 
+fn lineage() -> LineageId {
+    LineageId::new("lineage-1")
+}
+
+#[test]
+fn only_a_refresh_token_names_its_lineage() {
+    let clock = ManualClock::default();
+    let tokens = signer(&clock);
+    let (user, session) = ids();
+    let issued = tokens
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
+        .expect("signing succeeds");
+    let refresh = tokens
+        .verify(&issued.refresh_token, TokenKind::Refresh)
+        .expect("a refresh token verifies");
+    let access = tokens
+        .verify(&issued.access_token, TokenKind::Access)
+        .expect("an access token verifies");
+    assert_eq!(refresh.lineage, Some(lineage()));
+    assert_eq!(access.lineage, None);
+}
+
 #[test]
 fn a_minted_access_token_reads_back_as_the_session_it_names() {
     let clock = ManualClock::default();
@@ -24,7 +46,7 @@ fn a_minted_access_token_reads_back_as_the_session_it_names() {
     let (user, session) = ids();
 
     let issued = tokens
-        .issue(&user, &session, SignedDuration::from_hours(24))
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
         .expect("signing succeeds");
     let verified = tokens
         .verify(&issued.access_token, TokenKind::Access)
@@ -43,7 +65,7 @@ fn a_refresh_token_is_not_an_access_token() {
     let (user, session) = ids();
 
     let issued = tokens
-        .issue(&user, &session, SignedDuration::from_hours(24))
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
         .expect("signing succeeds");
 
     let refused = tokens.verify(&issued.access_token, TokenKind::Refresh);
@@ -78,7 +100,7 @@ fn expiry_is_read_from_the_injected_clock() {
     let (user, session) = ids();
 
     let issued = tokens
-        .issue(&user, &session, SignedDuration::from_hours(24))
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
         .expect("signing succeeds");
 
     // One second before the deadline it is still good; one second past, it is not. No
@@ -105,7 +127,7 @@ fn the_refresh_token_outlives_the_access_token_by_the_ttl_it_was_given() {
     let (user, session) = ids();
 
     let issued = tokens
-        .issue(&user, &session, SignedDuration::from_hours(24))
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
         .expect("signing succeeds");
 
     clock.advance(SignedDuration::from_hours(1));
@@ -134,7 +156,7 @@ fn a_token_signed_by_another_key_is_unreadable() {
     let (user, session) = ids();
 
     let issued = tokens
-        .issue(&user, &session, SignedDuration::from_hours(24))
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
         .expect("signing succeeds");
 
     let stranger = signer(&clock);
@@ -159,6 +181,9 @@ fn a_token_from_another_issuer_is_unreadable() {
         iss: "somebody-else".to_owned(),
         iat: clock.now().as_second(),
         exp: clock.now().as_second() + 3600,
+        auth_time: None,
+        address: None,
+        lineage: None,
     };
     let token = jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), &foreign, &tokens.signing)
         .expect("signing succeeds");
@@ -192,7 +217,7 @@ fn neither_a_token_pair_nor_the_signer_prints_its_secrets() {
     let (user, session) = ids();
 
     let issued = tokens
-        .issue(&user, &session, SignedDuration::from_hours(24))
+        .issue(&user, &session, &lineage(), SignedDuration::from_hours(24))
         .expect("signing succeeds");
 
     let printed = format!("{issued:?}");

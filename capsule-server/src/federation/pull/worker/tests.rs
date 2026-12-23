@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use jiff::SignedDuration;
 
 use super::*;
-use crate::counter::{Budget, CounterStore, InMemoryCounters, budgets};
+use crate::counter::{Backoff, Budget, CounterStore, InMemoryCounters, budgets};
 use crate::federation::pull::{BACKOFF_FLOOR, InMemoryPullJobs, PULL_INTERVAL};
 use crate::federation::{InMemoryPeers, PeerId};
 use crate::store::memory::ManualClock;
@@ -69,6 +69,15 @@ impl CounterStore for Faulty {
         self.inner.charge(key, units, budget, at)
     }
 
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        self.inner.back_off(key, backoff, at)
+    }
+
     fn peek<'a>(
         &'a self,
         key: &'a CounterKey,
@@ -86,6 +95,10 @@ impl CounterStore for Faulty {
 
     fn reset<'a>(&'a self, key: &'a CounterKey) -> StoreFuture<'a, ()> {
         self.inner.reset(key)
+    }
+
+    fn refund<'a>(&'a self, charged: &'a crate::counter::Charged) -> StoreFuture<'a, bool> {
+        self.inner.refund(charged)
     }
 }
 

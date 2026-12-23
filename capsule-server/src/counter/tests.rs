@@ -18,7 +18,7 @@ fn counters() -> Arc<dyn CounterStore> {
 // non-conformance test also depends on is a helper nobody can change for the suite's sake.
 
 fn key() -> CounterKey {
-    CounterKey::LoginAttempts(UserId::new("01937b7c-0000-7000-8000-000000000001"))
+    CounterKey::DeepVerify(UserId::new("01937b7c-0000-7000-8000-000000000001"))
 }
 
 fn budget() -> Budget {
@@ -51,7 +51,13 @@ conformance_cases! {
     no_sequence_of_calls_admits_more_than_the_budget,
     a_weighted_charge_is_all_or_nothing,
     a_fresh_window_admits_a_charge_larger_than_its_limit,
+    a_clock_stepped_back_admits_nothing_more,
     a_zero_charge_writes_nothing,
+    a_run_of_failures_makes_each_next_attempt_wait_longer,
+    a_run_is_forgotten_after_a_quiet_period_and_ended_by_a_reset,
+    a_refund_takes_back_one_charge_and_no_other,
+    a_late_refund_forgives_no_later_charge,
+    a_refunded_attempt_leaves_the_run_as_it_was,
 }
 
 /// The one case that races, on the runtime that lets it.
@@ -64,6 +70,12 @@ async fn concurrent_hits_admit_exactly_the_budget() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_charges_admit_exactly_what_fits() {
     conformance::concurrent_charges_admit_exactly_what_fits(counters()).await;
+}
+
+/// The racing run, on the same runtime.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn racing_attempts_cannot_get_past_the_wait() {
+    conformance::racing_attempts_cannot_get_past_the_wait(counters()).await;
 }
 
 /// The ceiling case, on a store whose every partition is bounded at the suite's own number.
@@ -400,7 +412,6 @@ fn every_ceiling_is_sized_from_its_own_window() {
 
     // No two variants share a partition name, or one flood would reach two ceilings.
     let names = [
-        CounterKey::LoginAttempts(UserId::new("u")),
         CounterKey::EnrollmentRedemption(EnrollmentSpelling::Full),
         CounterKey::EnrollmentRedemptionMalformed,
         CounterKey::ShareLink(String::new()),
@@ -424,11 +435,12 @@ fn every_ceiling_is_sized_from_its_own_window() {
 }
 
 #[test]
-fn every_budget_is_declared_in_one_place() {
+fn related_budgets_stand_in_order() {
     // A budget written inline at its call site is a budget nobody can review against the threat
     // model, and the two pairs the contracts call "the same two limiters" would drift the first
     // time one was tuned.
-    assert_eq!(budgets::LOGIN_ATTEMPTS.limit, 5);
+    assert_eq!(budgets::SESSION_REAUTH.limit, 5);
+    const { assert!(budgets::SIGN_IN_SOURCE.limit > budgets::SESSION_REAUTH.limit) };
     assert_eq!(budgets::ENROLLMENT_REDEMPTION.window.as_mins(), 1);
     const { assert!(budgets::SHARE_SOURCE.limit > budgets::SHARE_LINK.limit) };
     const { assert!(budgets::DROP_SOURCE.limit > budgets::DROP_LINK.limit) };
@@ -436,7 +448,23 @@ fn every_budget_is_declared_in_one_place() {
     // account first, so the address keeps room for the other accounts behind it.
     const { assert!(budgets::UPLOAD_SESSIONS_SOURCE.limit > budgets::UPLOAD_SESSIONS.limit) };
     const { assert!(budgets::UPLOAD_CHUNKS_SOURCE.limit > budgets::UPLOAD_CHUNKS.limit) };
-    assert_eq!(budgets::DEEP_VERIFY.window.as_hours(), 1);
+    assert_eq!(budgets::DEEP_VERIFY_KIBIBYTES.window.as_hours(), 1);
+    const {
+        assert!(budgets::SHARE_LINK_KIBIBYTES.limit > budgets::SHARE_SOURCE_KIBIBYTES.limit);
+    };
+}
+
+#[test]
+fn a_delivery_is_charged_in_whole_kibibytes_rounded_up() {
+    assert_eq!(kibibytes(0), 0);
+    assert_eq!(kibibytes(1), 1);
+    assert_eq!(kibibytes(1024), 1);
+    assert_eq!(kibibytes(1025), 2);
+    assert_eq!(
+        kibibytes(u64::MAX),
+        u32::MAX,
+        "saturates rather than wrapping"
+    );
 }
 
 /// An account may spend its whole upload budget on distinct source keys, one fresh `/64` a
@@ -549,7 +577,6 @@ async fn capacity_refusal_offers_a_deadline_for_the_ceiling_and_none_for_an_outa
 /// One key of every [`CounterKey`] variant, for the partition-mapping tests.
 fn one_key_per_variant() -> Vec<CounterKey> {
     vec![
-        CounterKey::LoginAttempts(UserId::new("u")),
         CounterKey::EnrollmentRedemption(EnrollmentSpelling::Full),
         CounterKey::EnrollmentRedemptionMalformed,
         CounterKey::ShareLink(String::new()),
@@ -578,7 +605,110 @@ fn one_key_per_variant() -> Vec<CounterKey> {
         CounterKey::PeerPullErrors(String::new()),
         CounterKey::PeerPullCpu(String::new()),
         CounterKey::CapabilityMints(UserId::new("u")),
+        CounterKey::SecondFactorAccount(UserId::new("u")),
+        CounterKey::SecondFactorSpent(String::new()),
+        CounterKey::SecondFactorEnrolment(UserId::new("u")),
+        CounterKey::SignInSource(String::new()),
+        CounterKey::SignInAddress(String::new()),
+        CounterKey::SignInDevice(String::new()),
+        CounterKey::SessionReauth(String::new()),
+        CounterKey::ShareSourceBytes(String::new()),
+        CounterKey::ShareLinkBytes(String::new()),
+        CounterKey::RefreshLineage(String::new()),
+        CounterKey::SignOutChallenge(UserId::new("u")),
+        CounterKey::OidcBeginSource(String::new()),
+        CounterKey::OidcCallbackSource(String::new()),
+        CounterKey::EnrollmentIssue(UserId::new("u")),
+        CounterKey::EnrollmentRedeemSource(String::new()),
+        CounterKey::EnrollmentRelay(String::new()),
+        CounterKey::RecoveryFetch(UserId::new("u")),
     ]
+}
+
+/// The constants of [`budgets`] that `key` is charged against.
+///
+/// Exhaustive on purpose: a new variant does not compile until it names its budget here, and the
+/// test below then fails until the design page names it too.
+fn budgets_of(key: &CounterKey) -> &'static [&'static str] {
+    match key {
+        CounterKey::EnrollmentRedemption(_) => &["ENROLLMENT_REDEMPTION"],
+        CounterKey::EnrollmentRedemptionMalformed => &["ENROLLMENT_REDEMPTION_MALFORMED"],
+        CounterKey::EnrollmentRedeemSource(_) => &["ENROLLMENT_REDEEM_SOURCE"],
+        CounterKey::EnrollmentIssue(_) => &["ENROLLMENT_ISSUE"],
+        CounterKey::EnrollmentRelay(_) => &["ENROLLMENT_RELAY"],
+        CounterKey::ShareLink(_) => &["SHARE_LINK"],
+        CounterKey::ShareLinkBytes(_) => &["SHARE_LINK_KIBIBYTES"],
+        CounterKey::ShareSource(_) => &["SHARE_SOURCE"],
+        CounterKey::ShareSourceBytes(_) => &["SHARE_SOURCE_KIBIBYTES"],
+        CounterKey::DropLink(_) => &["DROP_LINK"],
+        CounterKey::DropSource(_) => &["DROP_SOURCE"],
+        CounterKey::DeepVerify(_) => &["DEEP_VERIFY_KIBIBYTES"],
+        CounterKey::UploadSessions(_) => &["UPLOAD_SESSIONS"],
+        CounterKey::UploadChunks(_) => &["UPLOAD_CHUNKS"],
+        CounterKey::UploadSessionsSource(_) => &["UPLOAD_SESSIONS_SOURCE"],
+        CounterKey::UploadChunksSource(_) => &["UPLOAD_CHUNKS_SOURCE"],
+        CounterKey::SecondFactor(_) => &["SECOND_FACTOR"],
+        CounterKey::SecondFactorAccount(_) => &["SECOND_FACTOR_ACCOUNT"],
+        CounterKey::SecondFactorSpent(_) => &["SECOND_FACTOR_SPENT"],
+        CounterKey::SecondFactorEnrolment(_) => &["SECOND_FACTOR_ENROLMENT"],
+        CounterKey::RegistrationSource(_) => &["REGISTRATION_SOURCE"],
+        CounterKey::SignInSource(_) => &["SIGN_IN_SOURCE"],
+        CounterKey::SignInAddress(_) => &["SIGN_IN_ADDRESS"],
+        CounterKey::SignInDevice(_) => &["SIGN_IN_DEVICE"],
+        CounterKey::SessionReauth(_) => &["SESSION_REAUTH"],
+        CounterKey::RefreshLineage(_) => &["REFRESH_LINEAGE"],
+        CounterKey::SignOutChallenge(_) => &["SIGN_OUT_CHALLENGE"],
+        CounterKey::RecoveryFetch(_) => &["RECOVERY_FETCH"],
+        CounterKey::OidcBeginSource(_) => &["OIDC_BEGIN_SOURCE"],
+        CounterKey::OidcCallbackSource(_) => &["OIDC_CALLBACK_SOURCE"],
+        CounterKey::OidcAuthorize(_) => &["OIDC_AUTHORIZE"],
+        CounterKey::OidcAuthorizeRefused => &["OIDC_AUTHORIZE_REFUSED"],
+        CounterKey::OidcDevice => &["OIDC_DEVICE"],
+        CounterKey::PeerRequests(_) => &["PEER_REQUESTS", "PEER_REQUESTS_PROBATION"],
+        CounterKey::PeerBytes(_) => &["PEER_KIBIBYTES", "PEER_KIBIBYTES_PROBATION"],
+        CounterKey::PeerPullErrors(_) => &["PEER_PULL_ERRORS", "PEER_PULL_ERRORS_PROBATION"],
+        CounterKey::PeerPullCpu(_) => &["PEER_PULL_CPU_MILLIS", "PEER_PULL_CPU_MILLIS_PROBATION"],
+        CounterKey::FederatedReports(_) => &["FEDERATED_REPORTS"],
+        CounterKey::PeerReports(_) => &["PEER_REPORTS"],
+        CounterKey::FederatedIntake(_) => &["FEDERATED_INTAKE"],
+        CounterKey::FederatedReportNonce(_) => &["FEDERATED_REPORT_NONCE"],
+        CounterKey::FederatedRequestNonce(_) => &["FEDERATED_REQUEST_NONCE"],
+        CounterKey::FederatedHints(_) => &["FEDERATED_HINTS"],
+        CounterKey::FederatedHintNonce(_) => &["FEDERATED_HINT_NONCE"],
+        CounterKey::CapabilityMints(_) => &["CAPABILITY_MINTS"],
+    }
+}
+
+/// Every budget is declared in `budgets.rs`, charged by a key, and named in the table of
+/// design/rate-limits.md, and none is in only one or two of the three.
+#[test]
+fn every_key_has_a_documented_budget_and_every_documented_budget_a_key() {
+    use std::collections::BTreeSet;
+
+    let keyed: BTreeSet<&str> = one_key_per_variant()
+        .iter()
+        .flat_map(budgets_of)
+        .copied()
+        .collect();
+
+    let declared: BTreeSet<&str> = include_str!("budgets.rs")
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub const ")?.split_once(": "))
+        .filter(|(_, kind)| kind.starts_with("Budget ") || kind.starts_with("Backoff "))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(keyed, declared, "a budget no key is charged against");
+
+    let page = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../capsule-docs/src/content/docs/design/rate-limits.md"
+    ))
+    .expect("the design page is in the repository");
+    let documented: BTreeSet<&str> = page
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.split('`').next())
+        .collect();
+    assert_eq!(keyed, documented, "the table and the code disagree");
 }
 
 /// Drive one store future to completion on a runtime of its own, off any test runtime.
@@ -717,4 +847,16 @@ async fn the_registration_source_budget_refuses_one_source_and_not_another() {
             .expect("answers")
             .admits()
     );
+}
+
+#[test]
+fn a_wait_doubles_to_its_cap_and_never_overflows() {
+    let backoff = budgets::SIGN_IN_ADDRESS;
+    let secs = |failures| backoff.delay(failures).as_secs();
+    assert_eq!(secs(0), 0);
+    assert_eq!(secs(5), 0, "five failures are free");
+    assert_eq!([secs(6), secs(7), secs(8)], [1, 2, 4]);
+    assert_eq!(secs(15), 512);
+    assert_eq!(secs(16), 900, "capped at fifteen minutes");
+    assert_eq!(secs(u32::MAX), 900);
 }

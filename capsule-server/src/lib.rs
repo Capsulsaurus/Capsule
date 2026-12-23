@@ -215,6 +215,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::totp::totp_disable,
                     routes::totp::totp_verify_login,
                     routes::oidc::begin_oidc_login,
+                    routes::oidc::begin_oidc_reauthentication,
                     routes::oidc::complete_oidc_login,
                     routes::oidc::begin_oidc_device_login,
                     routes::oidc::poll_oidc_device_login,
