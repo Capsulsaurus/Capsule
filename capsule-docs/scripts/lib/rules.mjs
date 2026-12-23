@@ -104,8 +104,7 @@ export function ruleBlocks(source) {
 }
 
 /**
- * A digest of every rule on a page: its label, status and whole text, with the
- * line wrapping ignored.
+ * A digest of every rule on a page: its label and whole text.
  *
  * @param {string} source
  */
@@ -115,8 +114,9 @@ export function rulesDigest(source) {
 }
 
 /**
- * Each rule's whole text by label, status included and line wrapping ignored.
- * A rule runs to the next one or to the end of its block.
+ * Each rule's whole text by label. A rule runs to the next one or to the end
+ * of its block. Line wrapping does not count, and neither does the planned
+ * mark: building a rule does not change what it asks for.
  *
  * @param {string} source
  * @returns {Map<string, string>}
@@ -128,13 +128,15 @@ export function ruleTexts(source) {
         const end = lines.findIndex(
             (line, index) => index >= block.line && CLOSE.test(line),
         );
-        for (const [index, { label, line, issues }] of block.rules.entries()) {
+        for (const [index, { label, line }] of block.rules.entries()) {
             const until =
                 block.rules[index + 1]?.line ??
                 (end === -1 ? lines.length : end) + 1;
             const body = lines.slice(line - 1, until - 1).join('\n');
-            const text = body.replace(RULE, '').replace(/\s+/g, ' ').trim();
-            texts.set(label, issues ? `(planned ${issues}) ${text}` : text);
+            texts.set(
+                label,
+                body.replace(RULE, '').replace(/\s+/g, ' ').trim(),
+            );
         }
     }
     return texts;
@@ -157,31 +159,6 @@ export function ruleStatus(source) {
         built: rules.filter(({ issues }) => issues === null).length,
         total: rules.length,
     };
-}
-
-const parts = (/** @type {string} */ label) => {
-    const [, prefix, number] =
-        /^([A-Z]+)([\d.]+)$/.exec(label) ?? /** @type {any} */ ([]);
-    return { prefix, number: String(number).split('.').map(Number) };
-};
-
-/** Whether `label` may follow `previous` (same prefix, no gap). */
-function follows(previous, label) {
-    const { number } = parts(label);
-    // Transfer's invariants are numbered from 0, and code cites them.
-    if (!previous) return number.length === 1 && number[0] <= 1;
-    const before = parts(previous).number;
-    if (number.length > before.length)
-        return (
-            number.length === before.length + 1 &&
-            number.at(-1) === 1 &&
-            before.every((n, i) => n === number[i])
-        );
-    const depth = number.length - 1;
-    return (
-        number[depth] === before[depth] + 1 &&
-        number.slice(0, depth).every((n, i) => n === before[i])
-    );
 }
 
 /**
@@ -208,7 +185,6 @@ export function ruleFindings(source) {
         }
     }
     const seen = new Map();
-    const last = new Map();
     for (const block of blocks) {
         if (!block.closed) say(block.line, 'the rule block is never closed');
         if (block.title === '') say(block.line, 'the rule block has no title');
@@ -227,13 +203,6 @@ export function ruleFindings(source) {
             if (seen.has(label))
                 say(line, `${label} is also on line ${seen.get(label)}`);
             seen.set(label, line);
-            const { prefix } = parts(label);
-            if (!follows(last.get(prefix), label))
-                say(
-                    line,
-                    `${label} does not follow ${last.get(prefix) ?? 'the start'}`,
-                );
-            last.set(prefix, label);
         }
     }
     return findings;

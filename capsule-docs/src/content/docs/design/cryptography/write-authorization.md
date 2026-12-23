@@ -23,7 +23,7 @@ The server may surface a photo that a reader signed, one that a removed writer s
 - **A removed writer can still create under a closed epoch.** It keeps that epoch's write key, and nothing yet fixes what the epoch admitted ([](#closing-an-epoch)).
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 - **"The album attests" means the owner's signed ledger.** In production no MLS group stands behind it ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
-- **`capsule sync` lists what the server sent without verifying signatures** (W1).
+- **`capsule sync` lists what the server sent without verifying signatures** (:rule[W1]).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
 
 ## Design
@@ -63,7 +63,7 @@ W5. A create is refused if the asset is already known, and any other action must
 
 W6. Both signatures cover the suite, the protocol version and the previous record's hash, so none can be changed or downgraded afterwards.
 
-W7. A manifest's `timestamp` never orders and never authorizes. Time-based policy uses the server's time of receipt, except a retention deadline, which the deleting device signs and [](/design/authorization/#d4) bounds. The server's drift bound on it is a sanity check ([](/design/threat-model/schema-rules/#timestamp-grammar)).
+W7. A manifest's `timestamp` never orders and never authorizes. Time-based policy uses the server's time of receipt, except a retention deadline, which the deleting device signs and :rule[design/authorization#D4] bounds. The server's drift bound on it is a sanity check ([](/design/threat-model/schema-rules/#timestamp-grammar)).
 
 W8. How a key is delivered has no effect on authorization. A wrapped asset is authorized by its adopter's signatures, and `key_mode` and `wrapped_file_key` are signed.
 
@@ -119,13 +119,13 @@ A4 (planned #1444). A ledger that was rewound to an earlier valid state, or sign
 
 A photo stays valid when its author leaves later, so an old epoch's write key must go on verifying. That leaves a hole for creates, which have no chain head to be judged by. A removed writer can sign a new photo under the epoch they once belonged to, and it verifies.
 
-The answer, accepted in [ADR-0036](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0036-closing-an-epoch-fixes-what-it-admitted.md), is that closing an epoch fixes what it admitted. The commit that opens the next epoch carries a digest over every create accepted in the one before.
+The answer, accepted in :adr[0036], is that closing an epoch fixes what it admitted. The commit that opens the next epoch carries a digest over every create accepted in the one before.
 
 :::rules[Closed epochs]{complete planned="#1505"}
 
 C1. The opening commit, or under a ledger the epoch attestation, carries a digest and a count over the sorted pairs of asset id and create-manifest hash admitted under the epoch it closes.
 
-C2. A create at the current epoch is judged by W3. One at a closed epoch is accepted only if that epoch admitted it or a later admission names it.
+C2. A create at the current epoch is judged by :rule[W3]. One at a closed epoch is accepted only if that epoch admitted it or a later admission names it.
 
 C3. A create that arrives late is held, never refused and never deleted. A current writer who can open it, and has checked it, signs an admission under the current epoch. The blob is not sealed again.
 
@@ -153,7 +153,7 @@ The negative cases are the point of this page, and each rejection has a test.
 - Both authorities agree over one history: `authority/openmls_authority/tests.rs::parity_with_reference_authority_over_equivalent_history`.
 - The ledger: `authority/reference/tests.rs::tampered_ledger_is_rejected_on_reload`.
 
-`verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids ([](/design/cryptography/devices/#j2)) and changes with it. Closed epochs are not tested, because they are unbuilt.
+`verify_asset/tests.rs::reject_device_added_after_manifest` pins behaviour the contract forbids (:rule[design/cryptography/devices#J2]) and changes with it. Closed epochs are not tested, because they are unbuilt.
 
 ## Gaps
 

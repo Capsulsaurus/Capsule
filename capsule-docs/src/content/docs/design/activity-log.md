@@ -118,8 +118,8 @@ S4. No blob request makes a store write of its own or waits on one.
 
 `activity.rs::an_account_reads_only_its_own_log`, `activity.rs::an_unknown_address_records_nothing`, `activity.rs::a_refused_sign_in_is_answered_the_same_when_the_log_is_down`, `activity.rs::a_refused_sign_in_is_answered_without_waiting_for_its_write`, `share.rs::serving_a_links_blobs_leaves_one_event_per_window_naming_the_link_only` and `federation.rs::a_peers_fetches_land_in_the_owners_log_once_per_window_naming_the_peer_only`. Both stores pass one suite, `capsule-server/src/activity/conformance.rs`.
 
-`activity.rs::a_sign_in_to_a_locked_account_is_recorded_against_it` pins the event that E2 replaces.
+`activity.rs::a_sign_in_to_a_locked_account_is_recorded_against_it` pins the event that :rule[E2] replaces.
 
 ## Gaps
 
-E1 to E4.
+:rule[E1] to :rule[E4].

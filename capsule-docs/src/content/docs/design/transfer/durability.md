@@ -53,7 +53,7 @@ V2. A custody receipt covering every declared blob is held and verifies ([](#cus
 
 V3 (planned #1631). `/v1/storage/verify` answers `durable` for every declared blob, and each per-blob fact agrees. Today the client checks the blobs the verdict lists, not that they are the declared ones; receipts still cover every declared blob.
 
-V4 (planned #1369). The verdict of V3 also carries `deep = intact` for the original, from a check made after the receipt was issued. A missing or throttled deep result retains the original.
+V4 (planned #1369). The verdict of :rule[V3] also carries `deep = intact` for the original, from a check made after the receipt was issued. A missing or throttled deep result retains the original.
 
 V5. `verify_asset` accepts the asset ([](/design/cryptography/keys/#write-authorization)).
 

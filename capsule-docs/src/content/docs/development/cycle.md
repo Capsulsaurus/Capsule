@@ -8,7 +8,7 @@ governs: none # a process; the tooling it needs is specified in Sandbox
 One person cannot read all the code that many agents write, and a photo library gets one chance with a person's
 photos. This page is the process that answers both: every part goes round the same loop, against the real binaries and
 synthetic data, until a round finds nothing. Why implementation is left to agents, and what that does not
-establish, is in [ADR-0042](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0042-agents-implement-and-a-human-decides.md).
+establish, is in :adr[0042].
 
 ## Threat
 

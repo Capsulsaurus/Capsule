@@ -123,8 +123,8 @@ G5. A signed or stored structure is one canonical encoding. The canonical encode
 
 ## Validation
 
-- `capsule-core/src/crypto/keys/master/tests.rs::key_holding_types_zero_on_drop` checks the types of G3.
-- `capsule-core/tests/codec_properties.rs::canonical_encoding_is_a_fixed_point` and `canonical_encoding_ignores_map_entry_order` check G5.
+- `capsule-core/src/crypto/keys/master/tests.rs::key_holding_types_zero_on_drop` checks the types of :rule[G3].
+- `capsule-core/tests/codec_properties.rs::canonical_encoding_is_a_fixed_point` and `canonical_encoding_ignores_map_entry_order` check :rule[G5].
 - Known-answer vectors per primitive: [](/design/cryptography/primitives/#validation). No test compares two independent implementations of the whole path.
 
 ## Gaps

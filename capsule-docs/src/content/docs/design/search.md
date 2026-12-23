@@ -41,7 +41,7 @@ The index is derived: rebuildable from the sidecars, the album and stack records
 
 ### Full-Text: FTS5 Trigram
 
-Trigrams match any substring of three or more characters, inside words and in scripts written without spaces, with no segmenter or stemmer per language ([ADR-0020](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0020-search-is-sqlite-fts5-trigram-with-an-fst-suggester-compiling-to-smart-album-predicates.md)).
+Trigrams match any substring of three or more characters, inside words and in scripts written without spaces, with no segmenter or stemmer per language (:adr[0020]).
 
 :::rules[Full text]{complete planned="#1381"}
 
@@ -93,7 +93,7 @@ These are targets that nobody has measured ([#1465](https://github.com/Capsulsau
 
 E1. Index rows change in the same transaction as the catalog row they describe, and a catalog rebuild rebuilds them.
 
-E2. Hidden and trashed assets are outside the default search. Inside the Hidden view and Trash a search is scoped to that view, and the Hidden view's runs only behind its gate ([](/design/local-gallery/#sr1)).
+E2. Hidden and trashed assets are outside the default search. Inside the Hidden view and Trash a search is scoped to that view, and the Hidden view's runs only behind its gate (:rule[design/local-gallery#SR1]).
 
 E3. Visible and hidden carriers of a key are counted apart, and default suggestions draw only on keys with a visible one.
 

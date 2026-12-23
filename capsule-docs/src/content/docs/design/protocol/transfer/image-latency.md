@@ -23,7 +23,7 @@ Drawing early means handing bytes to an image decoder, the most attacked code in
 | The content address             | These are the signed bytes                                    | Nothing more, but it is known only at the end                                                             |
 | The signed chunk root (planned) | This chunk is the signed bytes at this index                  | Nothing more: with the signed length, every chunk verified is the whole file                              |
 
-The contract is [](/design/core/crypto/payloads/#l1): no chunk reaches a decoder on its STREAM tag alone, only once it verifies against the root the manifest signs ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). The display rule is [](/design/transfer/download/#v13).
+The contract is :rule[design/core/crypto/payloads#L1]: no chunk reaches a decoder on its STREAM tag alone, only once it verifies against the root the manifest signs ([#1693](https://github.com/Capsulsaurus/Capsule/issues/1693)). The display rule is :rule[design/transfer/download#V13].
 
 ## Budget
 
@@ -75,9 +75,9 @@ flowchart LR
 
 :::rules[Progressive display]{complete planned="#1693"}
 
-D1. A chunk of a preview reaches the decoder only after it verifies against the manifest's signed chunk root ([](/design/core/crypto/payloads/#l1)). After a chunk fails, the decoder gets nothing more and the blob is fetched again.
+D1. A chunk of a preview reaches the decoder only after it verifies against the manifest's signed chunk root (:rule[design/core/crypto/payloads#L1]). After a chunk fails, the decoder gets nothing more and the blob is fetched again.
 
-D2. An image drawn from part of a blob is provisional. It is displayed only, and never exported, shared, edited, indexed or counted as held until every chunk has verified ([](/design/core/crypto/payloads/#l6)).
+D2. An image drawn from part of a blob is provisional. It is displayed only, and never exported, shared, edited, indexed or counted as held until every chunk has verified (:rule[design/core/crypto/payloads#L6]).
 
 D3. Partial input is decoded under the decoder sandbox ([](/design/clients/#sandboxed-decoder)).
 

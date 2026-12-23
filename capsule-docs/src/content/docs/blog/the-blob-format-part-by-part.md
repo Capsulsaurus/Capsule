@@ -35,7 +35,7 @@ A blob is named by the SHA-256 of its stored bytes, header included
 before it uses a key, and so does a server that has none.
 
 This also limits what the header is for. It does not detect corruption, because the address already does.
-[ADR-0017](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0017-every-encrypted-blob-carries-a-header-with-a-key-commitment.md)
+:adr[0017]
 is explicit that self-description is not needed for that. The header exists for the blob that hashes
 correctly and still will not open, and for the holder that has the blob without its manifest: a courier
 device, a backup verifier or a share viewer.
@@ -97,7 +97,7 @@ extension.
 Fixed chunks buy three things:
 
 - **Bounded memory.** A 4 GiB original is sealed and opened a chunk at a time.
-  [ADR-0012](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0012-originals-are-encrypted-in-bounded-memory.md)
+  :adr[0012]
   records that the old whole-file buffers were an implementation choice, not a limit of the format.
 - **Addressable ranges.** With the header in place, chunk _i_ starts at `56 + i × 65,536`.
 - **Re-derivation.** A chunk's ciphertext depends only on its key, its nonce, its position and its own
@@ -138,4 +138,4 @@ Everything else is **to run**. Once the header is implemented we would measure:
 - the extra request a ranged reader makes when it has no manifest to rebuild the header from;
 - the share of stored bytes that is header, on a real library.
 
-No number will be quoted before then ([](/development/performance/#m1)).
+No number will be quoted before then (:rule[development/performance#M1]).

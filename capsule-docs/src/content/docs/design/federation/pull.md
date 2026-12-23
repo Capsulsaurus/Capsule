@@ -22,7 +22,7 @@ Three limits apply:
 
 - The server cannot verify signatures of writers on a pull (invariant 7), because a capability does not reach their directories. Each receiving client does.
 - Nothing sends hints. The receiving side is built, and without hints an album is at most one interval behind.
-- The degraded mark (F5) and the consent gate for untrusted servers (V6) do not exist.
+- The degraded mark (:rule[F5]) and the consent gate for untrusted servers (:rule[V6]) do not exist.
 
 ## Design
 

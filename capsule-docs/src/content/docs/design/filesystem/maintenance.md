@@ -17,7 +17,7 @@ A photo library lives for decades on disks that fail, under apps that are killed
 
 A crash between two files of one photo. A row for a file that is gone, or a file with no row. A sidecar nobody can parse. An original whose bytes silently changed.
 
-Most of the last two is not built. A client does not re-hash its originals ([](#c1)), so nothing finds bit rot in a local original, and it does not set damaged files aside ([](#r5)): they are reported and left where they are. An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
+Most of the last two is not built. A client does not re-hash its originals (:rule[C1]), so nothing finds bit rot in a local original, and it does not set damaged files aside (:rule[R5]): they are reported and left where they are. An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
 
 ## Atomic Writes and Crash Recovery
 
@@ -38,7 +38,7 @@ The chain anchors an asset, so it lands last. A crash before it leaves a sidecar
 
 A1. A signed artifact is staged beside its target, flushed and renamed. All of an asset's artifacts are staged before any is renamed, in the order sidecar, metadata blob, chain.
 
-A2. An imported original is copied and hashed as it is copied, and renamed only if it matches the signed digest. The copy on disk is re-read before a Move-mode source is deleted ([](/design/transfer/durability/#w1)). It is never a hard link to its source.
+A2. An imported original is copied and hashed as it is copied, and renamed only if it matches the signed digest. The copy on disk is re-read before a Move-mode source is deleted (:rule[design/transfer/durability#W1]). It is never a hard link to its source.
 
 A3 (planned #1596). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
 
@@ -94,7 +94,7 @@ The server's equivalent is [](/design/filesystem/operations/#integrity-scrub).
 
 R1. Irreplaceable data is never removed without the user's explicit confirmation.
 
-R2 (planned #1595). A cache entry of no known asset is deleted. Stale temporary files already are ([](#s1)).
+R2 (planned #1595). A cache entry of no known asset is deleted. Stale temporary files already are (:rule[S1]).
 
 R3. A bundle without a row is re-indexed from its sidecar and chain. Losing the whole index rebuilds it the same way, idempotently: rows, user tags, trash state and stacks. Index-only state is lost, so a rebuild is never a way to change schemas.
 

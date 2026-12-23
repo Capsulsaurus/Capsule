@@ -8,7 +8,7 @@ governs: none # nothing is built; the tool adds its own directory here
 The unit and end-to-end suites cannot lose power, move a clock by ninety days, tear a disk write or put a hostile server
 between two real clients. The sandbox does, on one Linux machine, with the binaries that ship. This page is the
 requirements an implementer builds against. None of it is built. Why virtual machines is in
-[ADR-0039](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0039-agents-test-the-real-system-in-a-vm-sandbox.md).
+:adr[0039].
 
 ## Threat
 

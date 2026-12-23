@@ -90,7 +90,7 @@ R6. The signed bytes are stored verbatim, so the signature can be verified again
 
 :::rules[Blocking]{complete}
 
-B1. A blocked peer is refused at mint, presentation, refresh and report intake, and blocking cuts and publishes every live grant it holds ([](/design/federation/#k2)).
+B1. A blocked peer is refused at mint, presentation, refresh and report intake, and blocking cuts and publishes every live grant it holds (:rule[design/federation#K2]).
 
 B2 (planned #1457). A user's own block takes effect at once on the user's home server. It refuses the blocked account every read of the blocker's albums, as a membership refusal, and every new share or invite between the two, and cuts a remote user's grants for those albums. This needs no key and holds while every device of the blocker is offline.
 
@@ -112,7 +112,7 @@ S1. A suspended account opens no upload session, issues no share or upload link,
 
 S2. A suspended account publishes only rosters that grant nothing. Withdrawing access is never refused for standing. The owner's standing and what the roster grants are decided inside the roster's transaction, under the lock a suspension is written under, so no granting roster commits after the suspension.
 
-S3. A suspended account still deletes, restores, edits metadata and reads, and still signs out everywhere, which is gated by an identity-key signature ([](/design/sessions/#r2)) and not by standing. Its data is untouched and the suspension can be lifted.
+S3. A suspended account still deletes, restores, edits metadata and reads, and still signs out everywhere, which is gated by an identity-key signature (:rule[design/sessions#R2]) and not by standing. Its data is untouched and the suspension can be lifted.
 
 S4 (planned #1455). The operator suspends, reinstates, holds and releases with commands that record what they did.
 
@@ -140,7 +140,7 @@ T5 (planned #1455). Placing a hold lists every other asset that references the b
 
 :::rules[Appeals]{complete planned="#1612"}
 
-A1 (planned #1612). An appeal is signed by the account's identity key, under a context of its own ([](/design/cryptography/keys/#i5)), and not authenticated by a session, since the session may be what is disputed. It lands in the operator's queue.
+A1 (planned #1612). An appeal is signed by the account's identity key, under a context of its own (:rule[design/cryptography/keys#I5]), and not authenticated by a session, since the session may be what is disputed. It lands in the operator's queue.
 
 A2. The decision is an entry in the moderation record, and a granted appeal lifts the constraint.
 

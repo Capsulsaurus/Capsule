@@ -25,13 +25,13 @@ reviewer should start, and where a claim made anywhere else has to fit.
 
 ## Security Goals
 
-| Goal                | Statement                                                                                           | Weakest point today                                                                                                                                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Confidentiality     | Originals, derivatives and metadata are readable only by devices that hold the album's keys         | A browser runs code the server serves ([](#a3)); on a device the library is plaintext by design                                                                                                                      |
-| Write authenticity  | A client accepts a record only if an enrolled device of an authorized writer signed it              | The client compares the device's enrolment time with a time the signer asserts ([](/design/threat-model/validation/#gaps)); MLS receivers do not check the hybrid leaf binding ([](/design/threat-model/risks/#r22)) |
-| History             | A device that has seen a record notices when it is withheld, reordered or replaced by an older one  | A device seeing an account for the first time cannot tell a truncated history from a short one                                                                                                                       |
-| No irreparable loss | No single faulty party destroys the last copy of an original, or an edit, without anyone being told | A value the client and server compute wrongly in the same way passes every check ([](/design/threat-model/risks/))                                                                                                   |
-| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A stolen session can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444))                                                                                                               |
+| Goal                | Statement                                                                                           | Weakest point today                                                                                                                                                                                                   |
+| ------------------- | --------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Confidentiality     | Originals, derivatives and metadata are readable only by devices that hold the album's keys         | A browser runs code the server serves (:rule[A3]); on a device the library is plaintext by design                                                                                                                     |
+| Write authenticity  | A client accepts a record only if an enrolled device of an authorized writer signed it              | The client compares the device's enrolment time with a time the signer asserts ([](/design/threat-model/validation/#gaps)); MLS receivers do not check the hybrid leaf binding (:rule[design/threat-model/risks#R22]) |
+| History             | A device that has seen a record notices when it is withheld, reordered or replaced by an older one  | A device seeing an account for the first time cannot tell a truncated history from a short one                                                                                                                        |
+| No irreparable loss | No single faulty party destroys the last copy of an original, or an edit, without anyone being told | A value the client and server compute wrongly in the same way passes every check ([](/design/threat-model/risks/))                                                                                                    |
+| Recovery            | Losing every device loses nothing that was backed up, if the recovery secret survives               | A stolen session can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444))                                                                                                                |
 
 :::rules[The containment invariant]{complete}
 
@@ -83,18 +83,18 @@ flowchart LR
 Each cell says what the attacker achieves at best, with today's code. "Detected" means a client that has seen the
 truth notices.
 
-| Adversary                         | Read content                                                                                        | Forge or alter a write                                                                                                                                                                       | Destroy data                                                                          | Roll back or withhold                                | Learn metadata                                         |
-| --------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
-| Network attacker                  | No                                                                                                  | No                                                                                                                                                                                           | No                                                                                    | Can delay and drop                                   | Sizes, timing, endpoints                               |
-| Hostile server                    | Not from native clients; from a browser, through the code it serves                                 | No                                                                                                                                                                                           | Its own copy; provable from receipts ([](/design/transfer/durability/#proof-of-loss)) | Yes, and detected, except by a device on first sight | Everything it stores in the clear, and access patterns |
-| Hostile peer server               | What was shared with its members                                                                    | No                                                                                                                                                                                           | No                                                                                    | Its own feed, and detected                           | What the grant covers                                  |
-| Stolen session token              | Escrow blobs, to attack offline                                                                     | No manifest; can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)) and enroll a second factor ([#1373](https://github.com/Capsulsaurus/Capsule/issues/1373)) | Cannot sign a delete                                                                  | No                                                   | What the session reads                                 |
-| Album member, reader              | That album                                                                                          | Not as a writer; key deliveries are applied unchecked ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360))                                                                         | No                                                                                    | No                                                   | That album                                             |
-| Compromised enrolled device       | Everything the account can                                                                          | Yes, signed and therefore attributable                                                                                                                                                       | Soft deletes, and purges once retention ends                                          | Can stop reporting                                   | Everything                                             |
-| Delegation courier                | Everything: it is a device of the account                                                           | Not the origin's signed bytes                                                                                                                                                                | No: the origin releases only on custody it fetched itself                             | Can delay a hand-off                                 | Everything                                             |
-| Guest with an upload link         | No                                                                                                  | Only drops, into the owner's inbox                                                                                                                                                           | Can fill the link's caps                                                              | No                                                   | That the link is live                                  |
-| Supply-chain attacker             | As the process that links it                                                                        | As that process                                                                                                                                                                              | As that process                                                                       | As that process                                      | As that process                                        |
-| Operating system and map services | What the user exports; the library root if the OS backs it up ([](/design/threat-model/risks/#r20)) | No                                                                                                                                                                                           | No                                                                                    | No                                                   | Viewed map regions                                     |
+| Adversary                         | Read content                                                                                         | Forge or alter a write                                                                                                                                                                       | Destroy data                                                                          | Roll back or withhold                                | Learn metadata                                         |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
+| Network attacker                  | No                                                                                                   | No                                                                                                                                                                                           | No                                                                                    | Can delay and drop                                   | Sizes, timing, endpoints                               |
+| Hostile server                    | Not from native clients; from a browser, through the code it serves                                  | No                                                                                                                                                                                           | Its own copy; provable from receipts ([](/design/transfer/durability/#proof-of-loss)) | Yes, and detected, except by a device on first sight | Everything it stores in the clear, and access patterns |
+| Hostile peer server               | What was shared with its members                                                                     | No                                                                                                                                                                                           | No                                                                                    | Its own feed, and detected                           | What the grant covers                                  |
+| Stolen session token              | Escrow blobs, to attack offline                                                                      | No manifest; can replace the escrow ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)) and enroll a second factor ([#1373](https://github.com/Capsulsaurus/Capsule/issues/1373)) | Cannot sign a delete                                                                  | No                                                   | What the session reads                                 |
+| Album member, reader              | That album                                                                                           | Not as a writer; key deliveries are applied unchecked ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360))                                                                         | No                                                                                    | No                                                   | That album                                             |
+| Compromised enrolled device       | Everything the account can                                                                           | Yes, signed and therefore attributable                                                                                                                                                       | Soft deletes, and purges once retention ends                                          | Can stop reporting                                   | Everything                                             |
+| Delegation courier                | Everything: it is a device of the account                                                            | Not the origin's signed bytes                                                                                                                                                                | No: the origin releases only on custody it fetched itself                             | Can delay a hand-off                                 | Everything                                             |
+| Guest with an upload link         | No                                                                                                   | Only drops, into the owner's inbox                                                                                                                                                           | Can fill the link's caps                                                              | No                                                   | That the link is live                                  |
+| Supply-chain attacker             | As the process that links it                                                                         | As that process                                                                                                                                                                              | As that process                                                                       | As that process                                      | As that process                                        |
+| Operating system and map services | What the user exports; the library root if the OS backs it up (:rule[design/threat-model/risks#R20]) | No                                                                                                                                                                                           | No                                                                                    | No                                                   | Viewed map regions                                     |
 
 ## Assumptions
 
@@ -132,7 +132,7 @@ check is not independent: finalization recomputes a content address with the cli
 fault passes every server check and every custody gate. [](/design/threat-model/risks/) names each such fault.
 
 A8. Dependencies and build inputs are not hostile ([](/development/supply-chain/)). _If it fails:_ a hostile dependency
-in a client is A1 on every install. In the server it is A2, and it controls the code browsers run (A3).
+in a client is :rule[A1] on every install. In the server it is :rule[A2], and it controls the code browsers run (:rule[A3]).
 
 A9. The OS and platform services see no plaintext unless the user exports it
 ([](/design/platform-integrations/#the-plaintext-boundary)). _If it fails:_ an OS cloud backup of the library root puts
@@ -140,11 +140,11 @@ the plaintext library in a provider's cloud, and a map renderer tells its tile p
 
 A10. A secure element protects only the classical half of a device key. The ML-DSA half and the MLS leaf key are
 software keys sealed under hardware-protected material. _If it fails:_ reading a device's sandbox lets an attacker sign
-MLS operations as that device until it is removed, and is in any case A1.
+MLS operations as that device until it is removed, and is in any case :rule[A1].
 
 A11. The operating system's random generator is unpredictable and does not repeat
 ([](/design/cryptography/primitives/#randomness)). _If it fails:_ a forked process or a restored VM snapshot can repeat a
-nonce prefix, which breaks the seal of both files ([](/design/threat-model/risks/#r4)), and keys become guessable.
+nonce prefix, which breaks the seal of both files (:rule[design/threat-model/risks#R4]), and keys become guessable.
 
 A12. The primitives hold, and so do their implementations. Several have never been independently audited, and the
 hybrid combiners are composed in this repository ([](/design/cryptography/)). _If it fails:_ where a construction is
@@ -157,18 +157,18 @@ A14. A sign-in identity provider is honest, where one is configured. _If it fail
 It gets no key, but it has everything the stolen-token row lists, and for an account with no identity anchor yet it
 could pin its own ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 
-A15. The channel that delivers the app is honest: the store, the package or the download. _If it fails:_ A8, on every
+A15. The channel that delivers the app is honest: the store, the package or the download. _If it fails:_ :rule[A8], on every
 install that updates. No release publishes checksums or provenance yet
 ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
 
-A16. Nobody compels or watches the person using the device. _If it fails:_ an unlocked device is A1.
+A16. Nobody compels or watches the person using the device. _If it fails:_ an unlocked device is :rule[A1].
 
 :::
 
 ## Client Class Taxonomy
 
 A class names a device's behavior and not its key material: every enrolled device of an account holds the same keys
-([](#a1)).
+(:rule[A1]).
 
 | Class         | Holds                                                                                                                                           | Stopped by                                                                                                                                                                                                                                      |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -194,12 +194,12 @@ default, and history is append-only. Confidentiality and authentication cannot s
 | ------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------- |
 | Client ↔ server                 | Ciphertext, signed records, key-free facts      | Nothing the server says about authorization; the server's clock for deadlines, sent as durations | [](/design/filesystem/server/#postgresql-what-the-server-knows) |
 | Proxy ↔ server                  | Source address, content coding                  | Only the hops the deployment names                                                               | [](/guides/self-hosting/#reverse-proxy)                         |
-| Server ↔ browser                | Code and ciphertext                             | The served code (A3)                                                                             | [](/design/clients/#web-client)                                 |
+| Server ↔ browser                | Code and ciphertext                             | The served code (:rule[A3])                                                                      | [](/design/clients/#web-client)                                 |
 | App ↔ OS                        | Exports, opt-in indexes, backups, tile requests | Nothing: crossing is an export                                                                   | [](/design/platform-integrations/#the-plaintext-boundary)       |
-| Device ↔ device of one account  | Sealed bundles, sync artifacts                  | The peer's directory entry; it holds the same keys (A1)                                          | [](/design/peering/#trust-model)                                |
+| Device ↔ device of one account  | Sealed bundles, sync artifacts                  | The peer's directory entry; it holds the same keys (:rule[A1])                                   | [](/design/peering/#trust-model)                                |
 | Server ↔ peer server            | Capabilities, pulled entries                    | Signatures and pinned keys, never peer order                                                     | [](/design/federation/)                                         |
-| Implementation ↔ implementation | Hashes, ciphertext, encodings, derived keys     | Independent known-answer vectors, never a second copy of the same code (A7)                      | [](/design/threat-model/risks/)                                 |
-| Build ↔ dependencies            | Third-party code                                | Admission, pinning and advisory gates (A8)                                                       | [](/development/supply-chain/)                                  |
+| Implementation ↔ implementation | Hashes, ciphertext, encodings, derived keys     | Independent known-answer vectors, never a second copy of the same code (:rule[A7])               | [](/design/threat-model/risks/)                                 |
+| Build ↔ dependencies            | Third-party code                                | Admission, pinning and advisory gates (:rule[A8])                                                | [](/development/supply-chain/)                                  |
 
 ## Not Defended
 
@@ -207,9 +207,9 @@ Stated so that nobody relies on them.
 
 :::rules[Not defended]{complete}
 
-N1. Reads by a compromised device, and every ciphertext it took before re-keying (A1).
+N1. Reads by a compromised device, and every ciphertext it took before re-keying (:rule[A1]).
 
-N2. A hostile server's browser code (A3). A reproducible web-bundle hash would narrow it, and no release publishes one
+N2. A hostile server's browser code (:rule[A3]). A reproducible web-bundle hash would narrow it, and no release publishes one
 ([#1470](https://github.com/Capsulsaurus/Capsule/issues/1470)).
 
 N3. Traffic analysis: sizes, timing, and which addresses a client fetches.
@@ -253,7 +253,7 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 
 ## Gaps
 
-- MLS receivers do not verify the hybrid leaf binding: [](/design/threat-model/risks/#r22).
+- MLS receivers do not verify the hybrid leaf binding: :rule[design/threat-model/risks#R22].
 - Escrow and second-factor writes need no fresh proof ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373)).
 - No response body is capped after decoding ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
 - The server's clock is checked nowhere ([#1480](https://github.com/Capsulsaurus/Capsule/issues/1480)).

@@ -23,9 +23,9 @@ A photo's authorship is a device's signature. For that to mean anything, a stran
 
 The server can serve an old directory, hide a revocation, or offer a device key of its own. An enrollment relay can swap the keys that two devices show each other. A thief can copy what a device's storage holds. Five limits:
 
-- **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (D6).
-- **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (V1).
-- **Only peering refuses a rolled-back directory.** Other client fetches check the signature and not the version (D4).
+- **First contact is trust on first use.** Nothing lets a user compare a contact's identity key by eye yet (:rule[D6]).
+- **No client can revoke a device.** The directory format, the server and peers all honour a revocation, and nothing in production writes one (:rule[V1]).
+- **Only peering refuses a rolled-back directory.** Other client fetches check the signature and not the version (:rule[D4]).
 - **No client runs the enrollment ceremony.** Its parts are built and run in tests, and it does not transfer the master key ([](/design/device-enrollment/)).
 - **Hardware binding is partial.** It covers the classical half of the device keys and nothing of MLS.
 
@@ -155,7 +155,7 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 
 | Failure                                 | Outcome                                            |
 | --------------------------------------- | -------------------------------------------------- |
-| The server serves an older directory    | Peering refuses it. Elsewhere see D4               |
+| The server serves an older directory    | Peering refuses it. Elsewhere see :rule[D4]        |
 | The directory does not verify           | Refused before the caller sees it                  |
 | A publish under another identity key    | `403`, with no detail                              |
 | The secure element refuses or is absent | An error that names it, never a software signature |

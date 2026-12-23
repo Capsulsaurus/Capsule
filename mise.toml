@@ -745,6 +745,10 @@ run = "bun capsule-docs/scripts/docs-for.mjs"
 description = "Prove every file, route, and anchor the docs name actually exists"
 run = "bun capsule-docs/scripts/docs-truth.mjs"
 
+[tasks.rules-accept]
+description = "Record what a docs rule says now: mise run rules-accept -- <page>[#LABEL]... [--retired '<where it went>']"
+run = "bun capsule-docs/scripts/rules-accept.mjs"
+
 [tasks.audit-docs]
 description = "Stamp docs pages as read at HEAD: mise run audit-docs -- [--review '<what is open>'] <page.md>..."
 run = "bun capsule-docs/scripts/audit-page.mjs"

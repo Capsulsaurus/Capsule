@@ -29,7 +29,7 @@ authorized and whether bytes open.
 
 Four limits are worth knowing before reading further. The server and the client both compare a device's enrolment time
 with a time the signer asserts and can choose ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)
-for the server; the client half is [](#c2)). The server recomputes a content address with the client's own hasher, so a fault they share passes. No v1
+for the server; the client half is :rule[C2]). The server recomputes a content address with the client's own hasher, so a fault they share passes. No v1
 client decodes in a sandbox. And no response body is capped after decoding.
 
 ```mermaid title="Where each group of checks runs on a write"
@@ -117,7 +117,7 @@ Enforced inside the critical section that mints the sequence number, for lifecyc
 
 - **16.** `action` ∈ closed enum → else `400`.
 - **17.** `prior_provenance_hash` = last accepted manifest hash for the `asset_id` → else `409` (stale revival).
-- **18.** `amk_version` never regresses per album → else `400`. The server compares it with the value it holds. It has no MLS commit chain, so that the epoch was ever minted is the client's check ([](#c1)). A `create` refused here was never published; its client re-seals it at the album's current epoch and retries once ([](/design/transfer/upload/#stale-epoch-create)). A device that does not yet hold that epoch's key cannot, and keeps the asset local until the key arrives.
+- **18.** `amk_version` never regresses per album → else `400`. The server compares it with the value it holds. It has no MLS commit chain, so that the epoch was ever minted is the client's check (:rule[C1]). A `create` refused here was never published; its client re-seals it at the album's current epoch and retries once ([](/design/transfer/upload/#stale-epoch-create)). A device that does not yet hold that epoch's key cannot, and keeps the asset local until the key arrives.
 
 ### On federation pull (server-to-server)
 
@@ -335,15 +335,15 @@ A6. A lifecycle manifest and its provenance are the same act, because the entry 
 
 The index names one test for each server check. For the rest:
 
-- C1: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. C3: `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
-- C4: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. C5: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.
-- C6: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. C7: `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.
-- C10: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`. C11: `capsule-server/tests/revoke.rs::a_proof_for_one_challenge_does_not_redeem_another`.
-- F1: `capsule-server/src/negotiation/tests.rs::a_protocol_outside_the_window_is_426_on_a_write_and_admitted_on_a_read`. H1: `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window`.
-- I1: `capsule-server/tests/ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`. A1: `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`.
-- A4: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::write_tier_distribution_must_match_the_chain_attestation`.
+- :rule[C1]: `capsule-core/src/crypto/verify_asset/tests.rs::reject_wrong_epoch_above_ceiling` and its neighbours. :rule[C3]: `capsule-sdk/src/sync/tests.rs::forward_version_entry_is_rejected_without_partial_apply`, `capsule-library/src/lifecycle/sync_apply/tests.rs::a_record_of_an_unknown_version_is_quarantined_not_applied`.
+- :rule[C4]: `capsule-core/src/sidecar/gps_capture/tests.rs::an_unknown_closed_set_value_is_refused`. :rule[C5]: `capsule-library/src/lifecycle/sync_apply/tests.rs::replayed_create_is_quarantined`.
+- :rule[C6]: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. :rule[C7]: `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.
+- :rule[C10]: `capsule-core/src/metadata/crdt/or_set/tests.rs::remove_of_unobserved_add_id_is_rejected`. :rule[C11]: `capsule-server/tests/revoke.rs::a_proof_for_one_challenge_does_not_redeem_another`.
+- :rule[F1]: `capsule-server/src/negotiation/tests.rs::a_protocol_outside_the_window_is_426_on_a_write_and_admitted_on_a_read`. :rule[H1]: `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window`.
+- :rule[I1]: `capsule-server/tests/ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`. :rule[A1]: `capsule-server/src/index/postgres/tests.rs::a_receipt_that_fails_rolls_the_index_rows_back`.
+- :rule[A4]: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::write_tier_distribution_must_match_the_chain_attestation`.
 
-B1 has no test of its own, and no test compares the idempotency table with the surfaces.
+:rule[B1] has no test of its own, and no test compares the idempotency table with the surfaces.
 
 ## Gaps
 

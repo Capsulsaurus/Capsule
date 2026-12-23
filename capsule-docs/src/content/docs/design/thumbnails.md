@@ -82,7 +82,7 @@ B4. A DNG compressed with Deflate is deferred, because the reader inflates it wi
 
 B5. An AVIF that the host has no hardware decoder for, or whose decoder refuses its profile, is deferred. Upstream decodes AV1 in hardware only and does not bound the coded frame ([rawshift#78](https://github.com/visualcommons/rawshift/issues/78), [#79](https://github.com/visualcommons/rawshift/issues/79)).
 
-B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static artifact may not link ([](/design/licensing/#l1)).
+B6. HEIC is not decoded, by decision: its decoders are LGPL-3.0, which a static artifact may not link (:rule[design/licensing#L1]).
 
 :::
 
@@ -90,13 +90,13 @@ Decoding covers JPEG, PNG, JXL, TIFF, GIF, ARW and DNG in every build, and AVIF 
 
 ### Video Previews
 
-Video support waits on `rawshift-video`, which is a placeholder upstream. A video is stored, signed and verified like any file, and reports that no codec was available (M1, M3).
+Video support waits on `rawshift-video`, which is a placeholder upstream. A video is stored, signed and verified like any file, and reports that no codec was available (:rule[M1], :rule[M3]).
 
 :::rules[Video]{planned="#907" complete}
 
 V1. Video derivatives use the stills' signed manifest path. The first frame becomes an ordinary decoded image, so its thumbnail, budget and placeholder are the stills'.
 
-V2. The preview is H.264 baseline, at most 1080p and 30 frames a second, CRF 23, with AAC audio. The codecs are those of [](/design/licensing/#t1).
+V2. The preview is H.264 baseline, at most 1080p and 30 frames a second, CRF 23, with AAC audio. The codecs are those of :rule[design/licensing#T1].
 
 :::
 
@@ -108,7 +108,7 @@ A rendition lets a player seek while fetching only what it shows. The client cut
 
 R1. The index is the entry point, named by a `preview`-role manifest. The player fetches the index and the segments around the playhead; a seek fetches the target's segment and the next, never the original.
 
-R2. The uploading device, or a later one with the album's write tier, makes it under V2: at import for recent short clips, otherwise on first play or request.
+R2. The uploading device, or a later one with the album's write tier, makes it under :rule[V2]: at import for recent short clips, otherwise on first play or request.
 
 R3. It is a derivative: counted in quota, droppable and rebuildable, and it never replaces the original.
 

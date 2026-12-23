@@ -120,9 +120,9 @@ A3. It cannot remove a record, because the successors carry its hash.
 
 :::
 
-Against a first-time reader only the first half of A2 stands ([](#threat)).
+Against a first-time reader only the first half of :rule[A2] stands ([](#threat)).
 
-One weakness is not closed until [](/design/cryptography/primitives/#g5) is built. A record's hash covers its signatures, and a signature by a P-256 device is not unique today: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
+One weakness is not closed until :rule[design/cryptography/primitives#G5] is built. A record's hash covers its signatures, and a signature by a P-256 device is not unique today: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
 
 ### Legacy Inherited-Device Records
 
@@ -194,7 +194,7 @@ Not tested: a truncated history shown to a first-time reader, which cannot be de
 
 ## Gaps
 
-- [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of A3.
+- [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of :rule[A3].
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): commitments in the manifest.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.
 - [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507): signature contexts.

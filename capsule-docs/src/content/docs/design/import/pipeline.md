@@ -69,7 +69,7 @@ P3 (planned #1624). Every member of a candidate is compared. Today a new JPEG be
 
 P4. A file that exists remotely under different ciphertext is imported and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
 
-P5. Each import has one container album, resolved as [](/design/organization/#d4) says from inputs captured at planning. A later change of the default does not retarget a confirmed plan.
+P5. Each import has one container album, resolved as :rule[design/organization#D4] says from inputs captured at planning. A later change of the default does not retarget a confirmed plan.
 
 P6. The free-space probe is outside the planner. It compares the total with the space left and recommends streaming when the import would not comfortably fit.
 
@@ -85,11 +85,11 @@ E1. A run can be cancelled between files. Planning again finds what was complete
 
 E2. Each file has its own outcome, and one failure does not stop the others.
 
-E3. The local commit never deletes a source. Move mode releases one only as [](/design/transfer/durability/#w1) allows.
+E3. The local commit never deletes a source. Move mode releases one only as :rule[design/transfer/durability#W1] allows.
 
 E4. Execution reports progress for each candidate, with its outcome.
 
-E5 (planned #1485). Each stage of a file reports its own typed event: queued, processing, encrypting, uploading, done or failed ([](/development/performance/#m7)).
+E5 (planned #1485). Each stage of a file reports its own typed event: queued, processing, encrypting, uploading, done or failed (:rule[development/performance#M7]).
 
 :::
 
@@ -152,4 +152,4 @@ O2 (planned #1625). Recently modified files start first, then those in shallower
 
 ## Gaps
 
-Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452). An exporter's sidecar that pairs with no file, or cannot be parsed, is skipped without a report, against S1 [#1694](https://github.com/Capsulsaurus/Capsule/issues/1694).
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452). An exporter's sidecar that pairs with no file, or cannot be parsed, is skipped without a report, against :rule[S1] [#1694](https://github.com/Capsulsaurus/Capsule/issues/1694).

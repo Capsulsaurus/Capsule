@@ -17,7 +17,7 @@ A user wants to show an asset or an album to someone who has no account. That pe
 
 The server serves the link to anyone who asks and must learn neither the content nor what is shared. Strangers may guess addresses, guess passphrases or use a public link to burn bandwidth. A viewer may keep what it saw.
 
-**The limit that decides whether to use this feature:** a browser viewer runs code the server serves, and that code reads the secret in the address. "The server never sees the secret" holds against a server that serves honest code. It does not hold against one that serves code to send the secret away. Subresource integrity does not close this, because the server also serves the page that names the hashes. Native clients that open links themselves and published bundle hashes narrow it, and neither exists yet (L1, L2).
+**The limit that decides whether to use this feature:** a browser viewer runs code the server serves, and that code reads the secret in the address. "The server never sees the secret" holds against a server that serves honest code. It does not hold against one that serves code to send the secret away. Subresource integrity does not close this, because the server also serves the page that names the hashes. Native clients that open links themselves and published bundle hashes narrow it, and neither exists yet (:rule[L1], :rule[L2]).
 
 More limits apply today:
 
@@ -164,13 +164,13 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 | Passphrase guessing                | Argon2id at the viewer, budgets on the wrapped scope |
 | Store cannot answer                | An error, never live and never `404`                 |
 | Limiter partition full             | `429` with a retry time                              |
-| Viewer keeps keys after revocation | Bounded to what the scope holds ([](#k3))            |
+| Viewer keeps keys after revocation | Bounded to what the scope holds (:rule[K3])          |
 
 ## Validation
 
 Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
 
-`sharing/tests.rs::share_link_album_scope_with_passphrase` pins today's album-key scope, which K3 replaces. Nothing tests S5, S8, S9, K6, L1 or L2.
+`sharing/tests.rs::share_link_album_scope_with_passphrase` pins today's album-key scope, which :rule[K3] replaces. Nothing tests :rule[S5], :rule[S8], :rule[S9], :rule[K6], :rule[L1] or :rule[L2].
 
 ## Gaps
 

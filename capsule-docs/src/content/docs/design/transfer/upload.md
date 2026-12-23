@@ -126,7 +126,7 @@ C12. A session finalizes when the committed set is exactly the declared size.
 
 :::rules[Hostile clients]{complete}
 
-H1. A session never wedges. A failed or partial write releases its claim and commits nothing, so a retry of the same range succeeds, except after a failed flush ([](/design/transfer/#f1)).
+H1. A session never wedges. A failed or partial write releases its claim and commits nothing, so a retry of the same range succeeds, except after a failed flush (:rule[design/transfer#F1]).
 
 H2. Creation and chunk writes are rate-limited per account, then per source address, and live sessions per account are capped ([](/design/rate-limits/)). A request the account budget refuses spends nothing of the address's. The source address is the one trusted proxies resolve.
 
@@ -199,7 +199,7 @@ T1. Bytes are written at their offset and fsynced, and only then recorded and ac
 
 T2. Recording may commit without flushing the database's log: a crash then forgets the last records, and `HEAD` says so. Creating, claiming, failing and discarding a session commit synchronously.
 
-T3. Every acknowledged chunk costs one flush. Moving it would weaken [](/design/transfer/#i3) and is a protocol change, to be made only if a measurement shows the flush limits real uploads ([#1244](https://github.com/Capsulsaurus/Capsule/issues/1244)).
+T3. Every acknowledged chunk costs one flush. Moving it would weaken :rule[design/transfer#I3] and is a protocol change, to be made only if a measurement shows the flush limits real uploads ([#1244](https://github.com/Capsulsaurus/Capsule/issues/1244)).
 
 T4 (planned #1377). Hashing of upload bytes runs on a blocking pool sized to the host's cores, never on the async workers.
 
@@ -335,7 +335,7 @@ X1 (planned #1635). A full disk is `507 error.upload.storage_full` and a store o
 
 X2 (planned #1467). Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
 
-X3 (planned #1368). A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` ([](/design/transfer/#f1)).
+X3 (planned #1368). A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` (:rule[design/transfer#F1]).
 
 X4. A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)).
 

@@ -90,7 +90,7 @@ O5 (planned #1291). Where the library has edits, `current` renders them and `ori
 
 O6 (planned #907). Video can be exported as a rendition. Until then it is exported as the original.
 
-O7. HEIC output is not offered, because its encoders are LGPL-3.0, which a static artifact may not link ([](/design/licensing/#l1)).
+O7. HEIC output is not offered, because its encoders are LGPL-3.0, which a static artifact may not link (:rule[design/licensing#L1]).
 
 :::
 
@@ -128,7 +128,7 @@ S3. JSON is `{name}.{ext}.json`, a documented `capsule-export-sidecar/v1` object
 
 ## Archive Format
 
-Archives are written with `zip` and read with `rc-zip` ([ADR-0018](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0018-export-archives-are-written-with-zip-and-read-with-rc-zip.md)).
+Archives are written with `zip` and read with `rc-zip` (:adr[0018]).
 
 :::rules[Archives]{complete planned="#1382"}
 
@@ -202,7 +202,7 @@ L4. The exit status is non-zero when anything was refused or failed. A resumed j
 
 :::rules[Hostile archives]{complete planned="#1449"}
 
-D1. A reader treats every archive as hostile: names follow [](#n4) and are never used as paths, declared sizes are checked against what is read, and entries are streamed and never extracted to disk by the archive library. The Takeout importer reads parts in place this way.
+D1. A reader treats every archive as hostile: names follow :rule[N4] and are never used as paths, declared sizes are checked against what is read, and entries are streamed and never extracted to disk by the archive library. The Takeout importer reads parts in place this way.
 
 :::
 

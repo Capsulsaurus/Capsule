@@ -58,7 +58,7 @@ Registration takes an address and a password and answers with a token pair. It a
 
 C1. A password has at least 12 characters and no composition rule.
 
-C2. A taken address is refused with a distinct code. That makes registration an account oracle by decision, bounded by a budget per source address ([](/design/rate-limits/#r5)). Every attempt whose body parses is charged, refused ones included.
+C2. A taken address is refused with a distinct code. That makes registration an account oracle by decision, bounded by a budget per source address (:rule[design/rate-limits#R5]). Every attempt whose body parses is charged, refused ones included.
 
 C3 (planned #1466). The server refuses to start with password registration enabled and no default quota limit, unless the operator sets the default to `unlimited`.
 
@@ -218,7 +218,7 @@ A directory or session store that cannot answer is a server error, never a refus
 - Profile: `profile.rs::an_email_cannot_be_changed_through_the_profile` and `profile.rs::a_password_change_ends_every_other_session_and_keeps_this_one`.
 - Refusals: `auth.rs::a_wrong_password_and_an_unknown_account_are_the_same_answer`.
 
-The planned rules have no tests. `auth.rs::a_locked_account_is_refused_with_423_and_says_so` pins today's lockout, which L1 replaces.
+The planned rules have no tests. `auth.rs::a_locked_account_is_refused_with_423_and_says_so` pins today's lockout, which :rule[L1] replaces.
 
 ## Gaps
 

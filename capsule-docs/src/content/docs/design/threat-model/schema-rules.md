@@ -74,7 +74,7 @@ T1 (planned #1533, #1483). A `timestamp` or `ts` field is RFC 3339, asserted by 
 authorizes nothing and orders nothing. Today the server and the client both compare one with a device's enrolment time,
 and registers order by one.
 
-T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs ([](/design/authorization/#d2)).
+T2. The server records its own `received_at` and uses that for anything time-based, except a retention deadline, which the deleting device signs (:rule[design/authorization#D2]).
 
 T3. A drift bound on writes (30 days either way by default) surfaces a broken clock. It is not a security control.
 
@@ -110,7 +110,7 @@ F9. Retries a `426` unchanged, a `409` outside the recovery its code names, or a
 ([](/design/transfer/upload/#idempotency-and-resumption)).
 
 F10 (planned #1605). Hashes, seals, derives a key or encodes a signed record with its own implementation instead of the
-shared core ([](/design/threat-model/risks/#l1)). The Swift import hashes with its own.
+shared core (:rule[design/threat-model/risks#L1]). The Swift import hashes with its own.
 
 F11 (planned #1461). Sizes an allocation from a length a server or peer states ([](/design/networking/#http-transport)).
 

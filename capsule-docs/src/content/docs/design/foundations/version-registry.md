@@ -64,7 +64,7 @@ The classes are closed. Whatever the class, an object a reader does not understa
 | ---------------------- | ---------------------------------------- | ----------------------------------------------- | ----- |
 | API path               | `/v1` in the route attributes            | A change the protocol window cannot span        | R     |
 | OpenAPI dialect        | `SPEC_VERSION`                           | Toolchain decision                              | G     |
-| OpenAPI `info.version` | the framework's default                  | [](#v1)                                         | —     |
+| OpenAPI `info.version` | the framework's default                  | :rule[V1]                                       | —     |
 | Protocol date          | `PROTOCOL_VERSION`                       | Any semantic change, or a new closed-enum value | W     |
 | Server window          | `DEFAULT_PROTOCOL_MIN` and `_MAX`        | Deprecation policy                              | W     |
 | Minimum client build   | `DEFAULT_MIN_CLIENT_BUILD`               | Deprecation policy                              | W     |
@@ -282,7 +282,7 @@ No test covers the refusal of another library layout, the library config, or the
 
 ## Gaps
 
-- Receipt versions are not compared ([#1609](https://github.com/Capsulsaurus/Capsule/issues/1609), [](#v2)).
+- Receipt versions are not compared ([#1609](https://github.com/Capsulsaurus/Capsule/issues/1609), :rule[V2]).
 - `--json` output is unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
 - No row yet for peering adverts, MLS exporter labels and benchmark results.
 - The MLS group state carries no format version at all ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).

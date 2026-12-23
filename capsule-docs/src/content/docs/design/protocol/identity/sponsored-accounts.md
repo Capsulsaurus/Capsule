@@ -11,7 +11,7 @@ A **sponsor**, a registered account, would provision an account for a **sponsore
 ## Four Flaws and Their Design
 
 An earlier design had four flaws, each needing cryptography rather than wording. The answers below were accepted in
-[ADR-0045](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0045-sponsored-accounts-hand-over-keys-only-over-an-authenticated-channel.md).
+:adr[0045].
 The page stays a draft while the default limits and the loss of a sponsor's master key are open, and nothing is built
 before the enrollment channel's key agreement and device revocation exist.
 
@@ -41,7 +41,7 @@ of those albums, which opens a new epoch the sponsor cannot read, and says plain
 F1. A claim holds no key material. Its code is single-use, expires after 7 days, and is stored on the server only as a
 hash.
 
-F2. The KEK reaches the sponsoree's first device only over the enrollment channel ([](/design/cryptography/devices/#e4)),
+F2. The KEK reaches the sponsoree's first device only over the enrollment channel (:rule[design/cryptography/devices#E4]),
 after the safety code matches on both devices, and only from a device of the sponsor.
 
 F3. Reissuing a claim revokes the old code. Because no claim carried the KEK, it does not rotate the KEK, unless the
@@ -129,7 +129,7 @@ stateDiagram-v2
 
 I1. A sponsor is a registered account with a confirmed recovery secret. A sponsoree cannot sponsor. A registered account never becomes sponsored. An account has at most one sponsor, with no transfer.
 
-I2. The server never holds the sponsoree's keys in the clear and cannot create a sponsorship. A grant and a release are signed by the sponsor's identity key. Every other change to the sponsorship is a signed record too (F8).
+I2. The server never holds the sponsoree's keys in the clear and cannot create a sponsorship. A grant and a release are signed by the sponsor's identity key. Every other change to the sponsorship is a signed record too (:rule[F8]).
 
 I3. Sponsorship is never hidden. The sponsoree always sees the sponsor and the permissions, and the directory carries the sponsorship under its signature, so an album owner sees it before inviting.
 
@@ -165,7 +165,7 @@ The sponsor proves a fresh credential ([](/design/authorization/#freshness-gated
 
 ### Hand Over
 
-A claim is a QR code or file with the server's origin, the sponsoree's id, a single-use 128-bit code and a fingerprint of the sponsor's identity key, and nothing else (F1). The KEK follows over the enrollment channel (F2).
+A claim is a QR code or file with the server's origin, the sponsoree's id, a single-use 128-bit code and a fingerprint of the sponsor's identity key, and nothing else (:rule[F1]). The KEK follows over the enrollment channel (:rule[F2]).
 
 ### First Device
 
@@ -178,14 +178,14 @@ Later devices use [](/design/device-enrollment/#cross-device-add), with the KEK 
 
 ### Graduation
 
-1. The sponsoree starts on an enrolled device, which draws a master key, a recovery secret and a new identity key, completes the type-back, and sends the signed request of F4.
-2. The sponsor answers with a signed release of that request or a signed refusal, which delays graduation and cannot end it. No answer within 30 days, or closing, is consent, where F5 allows it.
-3. The server accepts the new identity key only as F6 allows, because the sponsor held the old one, and peers show it as a first contact.
+1. The sponsoree starts on an enrolled device, which draws a master key, a recovery secret and a new identity key, completes the type-back, and sends the signed request of :rule[F4].
+2. The sponsor answers with a signed release of that request or a signed refusal, which delays graduation and cannot end it. No answer within 30 days, or closing, is consent, where :rule[F5] allows it.
+3. The server accepts the new identity key only as :rule[F6] allows, because the sponsor held the old one, and peers show it as a first contact.
 4. Every device enrolls again with new keys, and the new directory drops the sponsorship and pins the recovery key.
 5. The device re-keys every owned album and escrows under the master key.
 6. The server moves the charge to the account's own quota atomically, or refuses.
 
-Afterwards the former sponsor still reads what it already fetched, permanently, and opens old-epoch blobs it obtains later. It cannot open what is sealed after the re-key in owned albums, nor sign as the account. Joined albums are F11 and F12.
+Afterwards the former sponsor still reads what it already fetched, permanently, and opens old-epoch blobs it obtains later. It cannot open what is sealed after the re-key in owned albums, nor sign as the account. Joined albums are :rule[F11] and :rule[F12].
 
 ## Permissions
 
@@ -219,4 +219,4 @@ Nothing is tested, because nothing is built.
 
 ## Gaps
 
-[#1386](https://github.com/Capsulsaurus/Capsule/issues/1386) covers the whole page. The default sponsoree limit and quota cap are open, and so is K5's question. The design for the four flaws is accepted; its rules are planned under [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538).
+[#1386](https://github.com/Capsulsaurus/Capsule/issues/1386) covers the whole page. The default sponsoree limit and quota cap are open, and so is :rule[K5]'s question. The design for the four flaws is accepted; its rules are planned under [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538).

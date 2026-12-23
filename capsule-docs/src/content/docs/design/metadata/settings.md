@@ -89,7 +89,7 @@ M4. A sponsored account holds no settings document until sponsored accounts are 
 
 A rotation interrupted before the last re-seal keeps the old master key, so nothing becomes unreadable. A withheld
 operation breaks the chain link, so the gap shows. A server that replays an old document to a device that has seen none
-of it is not detected, as everywhere ([](/design/threat-model/#n7)).
+of it is not detected, as everywhere (:rule[design/threat-model#N7]).
 
 ## Validation
 
@@ -98,7 +98,7 @@ every live operation must open under the new key at the same `settings_doc_id`, 
 
 ## Open Decisions
 
-1. Both derivations of Y4.
+1. Both derivations of :rule[Y4].
 2. The register order, with every other register.
 3. Whether this page becomes the contract before v1.
 

@@ -12,9 +12,9 @@ A deployment may already have an identity provider and want its accounts, lifecy
 
 ## Threat
 
-The provider decides who may sign in, so it is trusted for authentication. It is not trusted with keys: a provider sign-in opens a session and nothing more ([](/design/authentication/#a1)). The rest of the network is hostile. An attacker may try to make a victim's client finish the attacker's sign-in (login CSRF), to replay a token minted for another request, to steer the server to a different issuer (mix-up), or to fill the server with unfinished ceremonies.
+The provider decides who may sign in, so it is trusted for authentication. It is not trusted with keys: a provider sign-in opens a session and nothing more (:rule[design/authentication#A1]). The rest of the network is hostile. An attacker may try to make a victim's client finish the attacker's sign-in (login CSRF), to replay a token minted for another request, to steer the server to a different issuer (mix-up), or to fill the server with unfinished ceremonies.
 
-Two limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (O14). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (O15).
+Two limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (:rule[O14]). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (:rule[O15]).
 
 ## Design
 
@@ -95,11 +95,11 @@ G2. The polling interval is enforced by the server: the provider's value, at lea
 
 G3. The binding is checked in constant time on every poll before the provider is asked. A mismatch ends the ceremony.
 
-G4. The ID token passes every check of [](#o7) except the nonce, which must be absent. A token that carries a nonce was minted for another request. The server-held device code takes the nonce's place.
+G4. The ID token passes every check of :rule[O7] except the nonce, which must be absent. A token that carries a nonce was minted for another request. The server-held device code takes the nonce's place.
 
 G5. A pending answer, a slow-down and an unreachable provider keep the ceremony. Every other answer ends it, and it is ended before the session opens, so two racing polls open one session.
 
-G6. A verification address is held to the endpoint rule of [](#o9), and a user code to 64 characters without control characters. A provider without the grant is reported as such and not as an outage.
+G6. A verification address is held to the endpoint rule of :rule[O9], and a user code to 64 characters without control characters. A provider without the grant is reported as such and not as an outage.
 
 G7 (planned #1374). Begin is charged per source address before the deployment-wide budget.
 
@@ -143,8 +143,8 @@ D5. The server's discovery document says whether passwords are accepted and wher
 
 An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
 
-Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked`. Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests O4, O14, O15 or G7, because they are not built.
+Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked`. Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4], :rule[O14], :rule[O15] or :rule[G7], because they are not built.
 
 ## Gaps
 
-The planned rules above are the whole list. O14 and O15 are the ones that matter for security.
+The planned rules above are the whole list. :rule[O14] and :rule[O15] are the ones that matter for security.

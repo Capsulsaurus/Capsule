@@ -81,7 +81,7 @@ S2. The recovery check is snoozed by its own cadence, which owns its lengths and
 
 ## Tier 1 — Wake
 
-Nothing in this section is in v1. [ADR-0033](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0033-a-contentless-public-push-relay-wakes-clients.md), which is accepted for after v1, adds an optional relay so that the published apps can be woken. Its contract is [](/design/apps/platform/push-relay/); the rules here bind any transport.
+Nothing in this section is in v1. :adr[0033], which is accepted for after v1, adds an optional relay so that the published apps can be woken. Its contract is [](/design/apps/platform/push-relay/); the rules here bind any transport.
 
 ### 1. A Wake Carries No Payload
 

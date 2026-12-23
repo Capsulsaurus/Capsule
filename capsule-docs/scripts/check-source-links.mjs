@@ -9,7 +9,8 @@
  *     `[Bounds](../../capsule-docs/src/content/docs/design/x.md#bounds)`
  *   - a bare site path in prose: `design/filesystem/server.md#sessions`
  *
- * Both must name an existing page, and an anchor must name a heading on it.
+ * Both must name an existing page, and an anchor must name a heading or a rule
+ * on it.
  *
  * An applied server migration is exempt: the server checksums its source and
  * refuses to start if it changed, so a doc rename must never edit one.
@@ -18,6 +19,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, normalize, sep } from 'node:path';
 import { headingAnchors } from './lib/markdown.mjs';
+import { ruleAnchor, rulesOf } from './lib/rules.mjs';
 import { walkFiles } from './lib/walk.mjs';
 
 const SITE_CONTENT = 'capsule-docs/src/content/docs';
@@ -34,7 +36,7 @@ const MARKDOWN_LINK = /\]\(\s*<?([^)\s>]+\.mdx?)(?:#([^)\s>]+))?>?\s*\)/g;
 
 /** A bare site path, not the tail of a longer path or a link target. */
 const BARE_PATH =
-    /(?<![\w./-])(?<!\]\()((?:design|development|guides|features)\/[\w/-]+\.mdx?)(?:#([\w-]+))?/g;
+    /(?<![\w./-])(?<!\]\()((?:design|development|guides|features)\/[\w/-]+\.mdx?)(?:#([\w-]+(?:\.\d+)*))?/g;
 
 /**
  * @param {string} root Absolute repo root.
@@ -47,10 +49,11 @@ export function checkSourceLinks(root) {
     const anchorCache = new Map();
     const anchorsOf = (relPath) => {
         if (!anchorCache.has(relPath)) {
-            anchorCache.set(
-                relPath,
-                headingAnchors(readFileSync(join(root, relPath), 'utf8')),
-            );
+            const page = readFileSync(join(root, relPath), 'utf8');
+            const anchors = headingAnchors(page);
+            for (const { label } of rulesOf(page))
+                anchors.add(ruleAnchor(label));
+            anchorCache.set(relPath, anchors);
         }
         return anchorCache.get(relPath);
     };

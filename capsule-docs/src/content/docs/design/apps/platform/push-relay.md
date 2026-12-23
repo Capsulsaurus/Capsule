@@ -6,7 +6,7 @@ audit: none
 governs: none # no code exists; the relay comes after v1
 ---
 
-A sleeping phone learns nothing until it polls. Apple and Google accept a push only from the publisher of the app, so no self-hosted server can wake the published app, however it is configured. A relay run by the publisher can, and the danger is what it would learn. **v1 has no relay and nothing here is built.** [ADR-0033](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0033-a-contentless-public-push-relay-wakes-clients.md) accepts one for after v1. Until then the rules of [](/design/notifications/) hold alone.
+A sleeping phone learns nothing until it polls. Apple and Google accept a push only from the publisher of the app, so no self-hosted server can wake the published app, however it is configured. A relay run by the publisher can, and the danger is what it would learn. **v1 has no relay and nothing here is built.** :adr[0033] accepts one for after v1. Until then the rules of [](/design/notifications/) hold alone.
 
 ## Threats
 
@@ -95,7 +95,7 @@ The APNs body is a background push with no alert, and the FCM body a data messag
 
 ### Cost Model
 
-A relay costs one request and one counter per wake, so its cost grows with devices times wakes. The floor of W4 bounds it.
+A relay costs one request and one counter per wake, so its cost grows with devices times wakes. The floor of :rule[W4] bounds it.
 
 ### Reserved in v1
 

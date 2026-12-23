@@ -10,13 +10,13 @@ governs:
 
 Search by meaning, people and text in photos need a model to look at every photo. The server cannot, and sending photos elsewhere would end the encryption. So all inference runs on the user's devices, and only after the user opts in. What the models say then syncs, beside things the user wrote, between devices that may run different models.
 
-The models are not Capsule's. They come from Ocelia, a separate open-source engine: one backbone with a head per task, released with a manifest that names its files, licences and known answers ([ADR-0047](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0047-vision-and-semantic-search-move-to-ocelia-and-capsule-pins-its-releases.md)). This page is what Capsule does around it: which release runs, where its outputs live, and how they stay comparable.
+The models are not Capsule's. They come from Ocelia, a separate open-source engine: one backbone with a head per task, released with a manifest that names its files, licences and known answers (:adr[0047]). This page is what Capsule does around it: which release runs, where its outputs live, and how they stay comparable.
 
 ## Threat
 
 A model is often wrong, and its output must never overwrite what a person wrote or decide anything for them. Vectors of two models, or of two machines that round differently, cannot be compared, and mixing them corrupts results without an error. A weight file is code-like input from the internet, so a build accepts only the bytes it pinned.
 
-**Limits.** Byte-identical vectors across processors are a hypothesis that no released runtime has tested here; a device that fails the check falls back to its own partition ([](#e6)). The server learns that an asset has one more sealed blob per head, of a size the release fixes. No model ships: what is built runs against a fixture that hashes its input, and no app or command calls it.
+**Limits.** Byte-identical vectors across processors are a hypothesis that no released runtime has tested here; a device that fails the check falls back to its own partition (:rule[E6]). The server learns that an asset has one more sealed blob per head, of a size the release fixes. No model ships: what is built runs against a fixture that hashes its input, and no app or command calls it.
 
 ## Scope
 
@@ -32,7 +32,7 @@ S2 (planned #1276). Nothing runs before the user opts in. Each feature is offere
 
 :::rules[Containment]{complete}
 
-O1. AI outputs live in a namespace of their own, by structure and not by policy ([](/design/metadata/#tag-provenance-and-namespacing)). An AI output never overwrites a user field; a user's correction writes a user field, and a re-run leaves it alone. C3 is the one exception.
+O1. AI outputs live in a namespace of their own, by structure and not by policy ([](/design/metadata/#tag-provenance-and-namespacing)). An AI output never overwrites a user field; a user's correction writes a user field, and a re-run leaves it alone. :rule[C3] is the one exception.
 
 O2. Every AI output carries `(model_id, model_version)` and the head that produced it. Outputs of a superseded generation are stale and excluded from queries until regenerated.
 
@@ -87,7 +87,7 @@ D1. Weights are fetched on demand for each enabled feature, never bundled in an 
 
 D2. The bytes must match the manifest's hashes whatever served them. Mirrors are tried in the manifest's order. A user or operator may override a URL, never a hash.
 
-D3. A fetched release first runs its known-answer input on this device. An exact match makes it ready on the shared index; a deterministic head within tolerance makes it ready on this platform's partition ([](#e6)); anything else leaves the previous release serving. The outcome is logged with its provider, release and deviation.
+D3. A fetched release first runs its known-answer input on this device. An exact match makes it ready on the shared index; a deterministic head within tolerance makes it ready on this platform's partition (:rule[E6]); anything else leaves the previous release serving. The outcome is logged with its provider, release and deviation.
 
 :::
 
@@ -101,7 +101,7 @@ G1. Regenerating a library that has an index starts only on the user's explicit 
 
 G2. Regeneration goes asset by asset over originals and writes new rows beside the old ones. Assets imported meanwhile are processed by both generations.
 
-G3. The previous generation answers queries until the new one covers every asset it covers. Cutover is atomic per task. Old rows go only after it, never by truncating first. "Superseded" in O2 means superseded by a completed cutover, and smart albums follow the current generation.
+G3. The previous generation answers queries until the new one covers every asset it covers. Cutover is atomic per task. Old rows go only after it, never by truncating first. "Superseded" in :rule[O2] means superseded by a completed cutover, and smart albums follow the current generation.
 
 :::
 
@@ -139,7 +139,7 @@ Y1. An image embedding is an `embedding`-role derivative, sealed, chained and ch
 
 Y2. The indexing queue fetches the asset's embedding for the current release first. It runs inference only when there is none, or when the one there names a model the device does not know.
 
-Y3. A device that computes a vector, satisfies E5 and holds the write tier publishes it as the first link. One that finds a link for the same pair and task discards its own and adopts that. It never publishes a competing link.
+Y3. A device that computes a vector, satisfies :rule[E5] and holds the write tier publishes it as the first link. One that finds a link for the same pair and task discards its own and adopts that. It never publishes a competing link.
 
 Y4. A new release is a `derivative-replace` naming the new pair.
 

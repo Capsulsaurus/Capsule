@@ -12,7 +12,7 @@ governs:
 
 A clustering model is wrong often, and is replaced from time to time. Work the user did, a name, a merge, "not this person", must survive both, and every device must show the same people.
 
-People are therefore a function of two inputs: faces, and the user's corrections, the only stored people state. **Identical results rest on the synced embedding.** Two platforms that run one model do not produce bit-identical vectors, so each asset has one published embedding, sealed and synced, and every device clusters that one and never its own ([](/design/ai/#y3)). A device that has not yet received some embeddings can show other clusters until it does.
+People are therefore a function of two inputs: faces, and the user's corrections, the only stored people state. **Identical results rest on the synced embedding.** Two platforms that run one model do not produce bit-identical vectors, so each asset has one published embedding, sealed and synced, and every device clusters that one and never its own (:rule[design/ai#Y3]). A device that has not yet received some embeddings can show other clusters until it does.
 
 ## Model
 
@@ -36,7 +36,7 @@ C2. Faces are grouped by Ocelia's constrained clustering over the synced faces, 
 
 C3. Corrections apply after clustering and always win.
 
-C4. The clustering constants come with the release's manifest and are never user settings ([](/design/ai/#i1)).
+C4. The clustering constants come with the release's manifest and are never user settings (:rule[design/ai#I1]).
 
 :::
 
@@ -94,7 +94,7 @@ S4. A stamped `None` withdraws the record. Names already accepted stay, as the c
 
 :::rules[Using people]{complete planned="#1287"}
 
-Q1. A named person is a search term ([](/design/search/#b1)) and may be named by a smart album, by a `person_id` that survives a model change. An unnamed cluster cannot be.
+Q1. A named person is a search term (:rule[design/search#B1]) and may be named by a smart album, by a `person_id` that survives a model change. An unnamed cluster cannot be.
 
 :::
 

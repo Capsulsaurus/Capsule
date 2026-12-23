@@ -64,7 +64,7 @@ A1 (planned #1388). The chunk index, its length and the last flag come from sign
 
 A2 (planned #1388). A chunk is opened only at the index it was asked for. A reader never retries another index or the other last flag.
 
-A3 (planned #1508). A range serves the repair of a download and reads into the spool. It reaches a consumer only as [](#l1) allows.
+A3 (planned #1508). A range serves the repair of a download and reads into the spool. It reaches a consumer only as :rule[L1] allows.
 
 :::
 
@@ -83,13 +83,13 @@ flowchart LR
 
 L1 (planned #1693). A chunk's plaintext leaves the decryptor's own spool only after the chunk verifies against the root of chunk hashes that the manifest signs. Without a signed root, nothing leaves before the last chunk's tag and the whole blob's address have verified.
 
-L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after L1.
+L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after :rule[L1].
 
 L3. The spool is discarded on any failure.
 
 L4. A release requires an accepted manifest. A pending or rejected one releases nothing.
 
-L5. The code that gives the decryptor a writer keeps L2 and L3 for it, because the decryptor writes each chunk as it opens.
+L5. The code that gives the decryptor a writer keeps :rule[L2] and :rule[L3] for it, because the decryptor writes each chunk as it opens.
 
 L6. A sink that keeps or passes on a file takes it only after every chunk has verified and their number matches the signed length, so a truncated file is refused.
 
@@ -97,17 +97,17 @@ L6. A sink that keeps or passes on a file takes it only after every chunk has ve
 
 Every place a plaintext can go, and the earliest point at which it may:
 
-| Sink                                          | Earliest                                                                                     |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| The decryptor's own spool                     | A chunk's tag                                                                                |
-| The screen, in the sandboxed decoder          | L1                                                                                           |
-| A final file name, catalog row or media store | L6                                                                                           |
-| Export, share, edit, another app, clipboard   | L6                                                                                           |
-| Derivative, LQIP or embedding generation      | L6                                                                                           |
-| Preview or adoption of a drop                 | L6, then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user) |
-| Release of a local original                   | Only [](/design/transfer/durability/#verify-before-destroy)                                  |
+| Sink                                          | Earliest                                                                                            |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| The decryptor's own spool                     | A chunk's tag                                                                                       |
+| The screen, in the sandboxed decoder          | :rule[L1]                                                                                           |
+| A final file name, catalog row or media store | :rule[L6]                                                                                           |
+| Export, share, edit, another app, clipboard   | :rule[L6]                                                                                           |
+| Derivative, LQIP or embedding generation      | :rule[L6]                                                                                           |
+| Preview or adoption of a drop                 | :rule[L6], then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user) |
+| Release of a local original                   | Only [](/design/transfer/durability/#verify-before-destroy)                                         |
 
-Only the screen may take a chunk before the whole file has verified, and what it shows stays provisional until then ([](/design/transfer/download/#v13)).
+Only the screen may take a chunk before the whole file has verified, and what it shows stays provisional until then (:rule[design/transfer/download#V13]).
 
 ### Small records
 

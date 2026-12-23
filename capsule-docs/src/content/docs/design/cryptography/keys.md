@@ -157,7 +157,7 @@ Reading needs an AMK. Writing needs a separate key, which the album attests per 
 | Album key       | A new epoch ([](/design/cryptography/album-keys/#rotation))                                           |
 | Device          | Revoked in the directory, then removed from its groups ([](/design/cryptography/devices/#revocation)) |
 | Recovery secret | The escrow is wrapped again under the new secret. The master key is unchanged                         |
-| Master key      | T1                                                                                                    |
+| Master key      | :rule[T1]                                                                                             |
 | Identity key    | [](#identity-rotation)                                                                                |
 
 :::rules[Master-key rotation]{complete planned="#1583"}
@@ -175,7 +175,7 @@ seed         = HKDF-SHA512(ikm = Argon2id(recovery_secret, recovery_salt), salt 
 recovery_key = hybrid Ed25519 + ML-DSA-65 signing key from seed
 ```
 
-The owner, not the thief, can then replace the identity key. A thief may also try to replace the recovery key, using the identity key it holds. A delay lets the owner see that and stop it. [ADR-0028](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0028-recovery-rooted-identity-rotation.md) has the alternatives.
+The owner, not the thief, can then replace the identity key. A thief may also try to replace the recovery key, using the identity key it holds. A delay lets the owner see that and stop it. :adr[0028] has the alternatives.
 
 ```mermaid title="Replacing an identity or recovery key (planned)"
 stateDiagram-v2
@@ -198,7 +198,7 @@ Z3. An identity rotation names the user, the old and new IK and the directory ve
 
 Z4. A new recovery key signed by the current one takes effect at once. One signed by the IK alone takes effect after a 7-day lock, announced on every device, and the current recovery key can cancel it.
 
-Z5. The escrow is wrapped again under the rule of Z4, so a thief with only a device can start a change but cannot finish one the user sees.
+Z5. The escrow is wrapped again under the rule of :rule[Z4], so a thief with only a device can start a change but cannot finish one the user sees.
 
 Z6. Until the user has typed the secret back once, a resumed setup replaces the recovery key and the escrow under the IK at once ([](/design/device-enrollment/#unconfirmed-setup)). Confirmation is one-way.
 
@@ -246,7 +246,7 @@ A later design must keep the single root (the key is reachable from each co-owne
 
 ### Project Release Keys
 
-Capsule holds no project signing key. A model release is accepted by the hash a client build pins ([](/design/ai/#pinned-releases)), and a place-name data pack the same way ([](/design/places/#n7)), so no key exists whose theft would let someone ship weights or data to every client.
+Capsule holds no project signing key. A model release is accepted by the hash a client build pins ([](/design/ai/#pinned-releases)), and a place-name data pack the same way (:rule[design/places#N7]), so no key exists whose theft would let someone ship weights or data to every client.
 
 ## Failure Modes
 

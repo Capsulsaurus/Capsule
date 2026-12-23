@@ -17,7 +17,7 @@ governs:
 
 The cost must be as plain as the benefit. Anyone who can read the device's storage as the user can read the photos. At rest they are protected by the operating system alone: file-based encryption and the app sandbox on mobile, user permissions and full-disk encryption on desktop ([](/design/local-gallery/#security-requirements)). A process running as the user, a rooted phone, an unencrypted disk or a filesystem snapshot sees everything. Keys are not stored this way: album keys and device keys are sealed on disk ([](/design/cryptography/keys/)).
 
-Operating-system backups would copy that plaintext to someone else's cloud, so the library is meant to be excluded from them. On Apple platforms that exclusion is not set yet ([](#m2)).
+Operating-system backups would copy that plaintext to someone else's cloud, so the library is meant to be excluded from them. On Apple platforms that exclusion is not set yet (:rule[M2]).
 
 ## Desktop Library Layout
 

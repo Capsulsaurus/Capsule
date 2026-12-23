@@ -95,7 +95,7 @@ K5 (planned #1359). If a run stalls, any of the owner's devices recovers the AMK
 
 :::
 
-K4 matters: an attacker that holds another member's leaf secrets can process the new commit like that member and compute the new epoch. Until K4 is built, a re-key protects only against an attacker that lost access before the commit or held only the committer's state.
+:rule[K4] matters: an attacker that holds another member's leaf secrets can process the new commit like that member and compute the new epoch. Until :rule[K4] is built, a re-key protects only against an attacker that lost access before the commit or held only the committer's state.
 
 ## Validation
 
@@ -106,7 +106,7 @@ In `capsule-core/src/crypto/authority/openmls_authority/tests.rs`, against a cha
 - `concurrent_rotation_serializes_and_loser_replays`
 - `rekey_group_makes_precompromise_keys_useless`, `rekey_atomicity_resumes_after_a_mid_ceremony_crash`
 
-Not tested: anything over a network or a real server chain, and an attacker that holds another member's leaf (K4).
+Not tested: anything over a network or a real server chain, and an attacker that holds another member's leaf (:rule[K4]).
 
 ## Gaps
 

@@ -56,7 +56,7 @@ M8 (planned #1377). The server does no hashing or other blocking work on an asyn
 ## Validation
 
 `xtask/src/bench_apps.rs` compares an app with a committed baseline and refuses a result from another profile. Nothing
-enforces M8 today.
+enforces :rule[M8] today.
 
 ## Gaps
 
@@ -64,5 +64,5 @@ enforces M8 today.
 - No workspace crate has a benchmark, and the scale benchmark does not exist:
   [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).
 - The local thumbnail waits for the whole commit: [#1486](https://github.com/Capsulsaurus/Capsule/issues/1486).
-- The Apple app still contains a telemetry uploader, against M5:
+- The Apple app still contains a telemetry uploader, against :rule[M5]:
   [#1392](https://github.com/Capsulsaurus/Capsule/issues/1392).

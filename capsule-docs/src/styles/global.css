@@ -644,6 +644,37 @@ header.header {
     font-size: var(--sl-text-xs);
 }
 
+/* Citations (src/lib/remark-references.mjs): a rule and a decision record are
+   told apart by shape, and a record that no longer stands by its border and
+   its words. */
+.sl-markdown-content a.rule-ref .xref-heading,
+.sl-markdown-content a.adr-ref {
+    padding: 0.05em 0.4em;
+    border: 1px solid var(--sl-color-gray-5);
+    font-family: var(--sl-font-mono);
+    font-size: 0.85em;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.sl-markdown-content a.rule-ref .xref-heading {
+    border-radius: 0.3rem;
+}
+
+.sl-markdown-content a.adr-ref {
+    border-radius: var(--capsule-radius-pill);
+}
+
+.sl-markdown-content a.adr-ref:not([data-status="accepted"]) {
+    border-style: dashed;
+    border-color: var(--sl-color-orange);
+}
+
+.sl-markdown-content a.rule-ref:hover .xref-heading,
+.sl-markdown-content a.adr-ref:hover {
+    border-color: currentColor;
+}
+
 /* Source embeds (src/lib/remark-source.mjs). */
 .sl-markdown-content details.source-embed summary {
     font-size: var(--sl-text-sm);

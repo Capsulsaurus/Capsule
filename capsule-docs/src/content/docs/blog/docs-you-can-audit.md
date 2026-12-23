@@ -21,7 +21,7 @@ a declared place in a map, says whether it is settled, and computes whether a pe
 
 The old rule was that every page carries its own rationale. The same argument ended up on several pages,
 and a contract sentence looked like any other sentence.
-[ADR-0034](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0034-design-pages-state-contracts-and-blog-posts-tell-the-story.md)
+:adr[0034]
 splits the work by kind:
 
 | Text         | Holds                                                                                 |

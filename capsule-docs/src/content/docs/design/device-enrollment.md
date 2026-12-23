@@ -22,7 +22,7 @@ What is missing today matters more than what is there:
 - **The master key is never transferred.** The channel's key agreement and seal are not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514)). A device added now is listed in the directory and cannot decrypt the library.
 - There is no recovery key, no confirmation of the recovery secret and no unconfirmed-setup state ([#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)).
 - Registration does not carry the identity key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
-- A relay mailbox has no bound on the number of payloads, and redemption has no budget per source ([](/design/rate-limits/#b5)).
+- A relay mailbox has no bound on the number of payloads, and redemption has no budget per source (:rule[design/rate-limits#B5]).
 - No client has a command or a screen for adding a device. The ceremony runs only in tests.
 
 A server cannot check a fingerprint or a passcode. What it checks is that the account holder proved a credential within a few minutes. The local prompt is the client's own and the server takes it on trust.
@@ -75,7 +75,7 @@ The recovery secret is never persisted. Until the user types it back, nobody is 
 
 U1. While unconfirmed, a resumed setup generates a new recovery secret and key, republishes the directory under the identity key and stores a new escrow. The server accepts that at once, without the 7-day lock.
 
-U2. Confirmation is one-way. From then on every change of recovery key or escrow follows the rule of [](/design/cryptography/keys/#z4): at once when the current recovery key signs it, after the time lock otherwise.
+U2. Confirmation is one-way. From then on every change of recovery key or escrow follows the rule of :rule[design/cryptography/keys#Z4]: at once when the current recovery key signs it, after the time lock otherwise.
 
 U3. Lock-free replacement ends 7 days after the first publish. After that the server applies the lock anyway and the client keeps prompting, so an abandoned setup does not stay open.
 
@@ -111,7 +111,7 @@ sequenceDiagram
 
 :::rules[Finding each other]{complete}
 
-C1. Issuing a code requires a fresh credential ([](/design/authorization/#f1)). A session token alone does not suffice.
+C1. Issuing a code requires a fresh credential (:rule[design/authorization#F1]). A session token alone does not suffice.
 
 C2. A code is single-use, expires after 10 minutes and has two spellings that burn together: a QR form with 122 random bits, and an 8-digit fallback that a person can type. An expired code is indistinguishable from one that never existed.
 
@@ -153,18 +153,18 @@ Recovery from another device reuses the channel and the key transfer, but replac
 
 ## Failure handling
 
-| Failure                                          | Outcome                                                                |
-| ------------------------------------------------ | ---------------------------------------------------------------------- |
-| Abandoned midway                                 | The code expires and nothing is persisted                              |
-| Safety codes differ                              | Abort, nothing signed                                                  |
-| Stolen session token                             | Cannot issue a code                                                    |
-| Counter store unreachable at redemption          | Refused; B retries later                                               |
-| Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                 |
-| Directory cannot be persisted after a cross-sign | The directory is unchanged                                             |
-| Crash between registering and publishing         | Planned: the persisted keys resume setup under the same anchor         |
-| Crash before the recovery secret is typed back   | Planned: a new secret replaces the pinned key and any escrow ([](#u1)) |
-| Server unreachable at publish                    | The device keys stay valid locally and the publish is retried          |
-| Never published                                  | Planned: the account is swept ([](/design/authentication/#i6))         |
+| Failure                                          | Outcome                                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------ |
+| Abandoned midway                                 | The code expires and nothing is persisted                                |
+| Safety codes differ                              | Abort, nothing signed                                                    |
+| Stolen session token                             | Cannot issue a code                                                      |
+| Counter store unreachable at redemption          | Refused; B retries later                                                 |
+| Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                   |
+| Directory cannot be persisted after a cross-sign | The directory is unchanged                                               |
+| Crash between registering and publishing         | Planned: the persisted keys resume setup under the same anchor           |
+| Crash before the recovery secret is typed back   | Planned: a new secret replaces the pinned key and any escrow (:rule[U1]) |
+| Server unreachable at publish                    | The device keys stay valid locally and the publish is retried            |
+| Never published                                  | Planned: the account is swept (:rule[design/authentication#I6])          |
 
 ## Validation
 

@@ -16,7 +16,7 @@ The rest of the threat model bounds what a faulty or hostile **client** can do t
 page bounds a different fault: **Capsule's own code computing the wrong value, consistently**. A wrong value that the
 client and the server compute the same way passes every server check, every custody receipt and every durability gate,
 because those gates check that the server holds what the client described, not that the description is right
-([](/design/threat-model/#a7)).
+(:rule[design/threat-model#A7]).
 
 Each section is a class of fault and not a known bug, unless its status says so. The register is open: it holds the
 classes found so far.
@@ -32,12 +32,12 @@ classes found so far.
 
 Severity is what happens if the fault exists. It says nothing about how likely that is, which nobody has measured.
 
-| Severity | Risks                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Critical | [](#r1) Wrong content address<br/>[](#r2) Sealed bytes that do not open<br/>[](#r3) Wrong STREAM geometry<br/>[](#r4) Nonce prefix reuse<br/>[](#r9) Server clock jumps<br/>[](#r10) What fsync means<br/>[](#r11) Garbage collection deletes attested bytes<br/>[](#r19) `verify_asset` fails open<br/>[](#r20) The plaintext library in OS backups                                                                                                                          |
-| High     | [](#r5) Key derivation that differs between implementations<br/>[](#r6) Two plaintext dedup hashes<br/>[](#r7) Serialization drift<br/>[](#r12) Registers ordered by self-asserted time<br/>[](#r17) Archives a user's tool cannot read<br/>[](#r21) Trusted-contact release before the notice period ends<br/>[](#r22) MLS receivers do not verify the hybrid leaf binding<br/>[](#r23) Unaudited primitives and in-tree combiners<br/>[](#r24) Signatures without a context |
-| Medium   | [](#r8) The protocol date is restated<br/>[](#r13) Metadata sealing order<br/>[](#r14) The network path is never reported<br/>[](#r15) Decompression bombs and hostile sizes                                                                                                                                                                                                                                                                                                  |
-| Low      | [](#r16) Search index corruption<br/>[](#r18) Hand-off judged on device clocks                                                                                                                                                                                                                                                                                                                                                                                                |
+| Severity | Risks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Critical | :rule[R1] Wrong content address<br/>:rule[R2] Sealed bytes that do not open<br/>:rule[R3] Wrong STREAM geometry<br/>:rule[R4] Nonce prefix reuse<br/>:rule[R9] Server clock jumps<br/>:rule[R10] What fsync means<br/>:rule[R11] Garbage collection deletes attested bytes<br/>:rule[R19] `verify_asset` fails open<br/>:rule[R20] The plaintext library in OS backups                                                                                                                          |
+| High     | :rule[R5] Key derivation that differs between implementations<br/>:rule[R6] Two plaintext dedup hashes<br/>:rule[R7] Serialization drift<br/>:rule[R12] Registers ordered by self-asserted time<br/>:rule[R17] Archives a user's tool cannot read<br/>:rule[R21] Trusted-contact release before the notice period ends<br/>:rule[R22] MLS receivers do not verify the hybrid leaf binding<br/>:rule[R23] Unaudited primitives and in-tree combiners<br/>:rule[R24] Signatures without a context |
+| Medium   | :rule[R8] The protocol date is restated<br/>:rule[R13] Metadata sealing order<br/>:rule[R14] The network path is never reported<br/>:rule[R15] Decompression bombs and hostile sizes                                                                                                                                                                                                                                                                                                            |
+| Low      | :rule[R16] Search index corruption<br/>:rule[R18] Hand-off judged on device clocks                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 ## Rules
 
@@ -61,7 +61,7 @@ L5. A new mechanism whose correctness rests on two pieces of code agreeing adds 
 
 :::
 
-The guest-drop fixture is why L2 exists. It was produced by Rust and reproduced by the same Rust compiled to wasm, so it
+The guest-drop fixture is why :rule[L2] exists. It was produced by Rust and reproduced by the same Rust compiled to wasm, so it
 pinned a passphrase proof in an encoding that the server refuses for every honest guest.
 
 ## Required Test Infrastructure
@@ -88,7 +88,7 @@ that open to the original, which no server-side check can show.
 
 T4 (planned #1605). Property, fuzz and mutation tests ([](/development/testing/)): every round trip and geometry formula has
 a seeded property test, every decoder and every file a client maps has a fuzz target, and the code a risk names is
-mutation-tested. Many exist; not every risk that cites T4 has its own.
+mutation-tested. Many exist; not every risk that cites :rule[T4] has its own.
 
 T5 (planned #1605). Fault and interleaving tests: faults injected through the storage and clock ports (an `fsync` that
 returns `EIO`, a clock stepped either way) and forced interleavings at named points, in the server's conformance suites.
@@ -105,7 +105,7 @@ returns `EIO`, a clock stepped either way) and forced interleavings at named poi
 
 :::rules[Mitigation]{complete}
 
-R1 (planned #1484). Whole-blob addresses are covered by T1 and every hashing path by T2, and one function in the core computes an address.
+R1 (planned #1484). Whole-blob addresses are covered by :rule[T1] and every hashing path by :rule[T2], and one function in the core computes an address.
 
 :::
 
@@ -119,7 +119,7 @@ R1 (planned #1484). Whole-blob addresses are covered by T1 and every hashing pat
 
 :::rules[Mitigation]{complete}
 
-R2 (planned #1358). The sealing pass passes T3 before signing, and a release rests on a T3 record for the exact bytes the receipt names.
+R2 (planned #1358). The sealing pass passes :rule[T3] before signing, and a release rests on a :rule[T3] record for the exact bytes the receipt names.
 
 :::
 
@@ -133,7 +133,7 @@ R2 (planned #1358). The sealing pass passes T3 before signing, and a release res
 
 :::rules[Mitigation]{complete}
 
-R3 (planned #1357, #1388). T1 covers ranged offsets and boundary plaintexts, T4 proves stitched ranges equal sequential decryption, and one function in the core computes the geometry.
+R3 (planned #1357, #1388). :rule[T1] covers ranged offsets and boundary plaintexts, :rule[T4] proves stitched ranges equal sequential decryption, and one function in the core computes the geometry.
 
 :::
 
@@ -161,7 +161,7 @@ R4 (planned #1409). The server refuses a manifest that repeats a prior one's `(a
 
 :::rules[Mitigation]{complete}
 
-R5 (planned #1535). T1 covers every label, a CI check proves that the labels in code equal the documented set, and no platform derives outside the core.
+R5 (planned #1535). :rule[T1] covers every label, a CI check proves that the labels in code equal the documented set, and no platform derives outside the core.
 
 :::
 
@@ -175,7 +175,7 @@ R5 (planned #1535). T1 covers every label, a CI check proves that the labels in 
 
 :::rules[Mitigation]{complete}
 
-R6 (planned #1605). Swift takes the dedup digest from the core. Until it does, T1 pins both on one corpus (empty, one byte, 1 MiB and one either side, a sparse file of several GiB). Stored digests name their algorithm, untagged ones are re-hashed or quarantined, and a zero-length read of a source with a size is an error.
+R6 (planned #1605). Swift takes the dedup digest from the core. Until it does, :rule[T1] pins both on one corpus (empty, one byte, 1 MiB and one either side, a sparse file of several GiB). Stored digests name their algorithm, untagged ones are re-hashed or quarantined, and a zero-length read of a source with a size is an error.
 
 :::
 
@@ -189,7 +189,7 @@ R6 (planned #1605). Swift takes the dedup digest from the core. Until it does, T
 
 :::rules[Mitigation]{complete}
 
-R7 (planned #1544, #1371). T1 covers every signed record type, the peering channel has golden fixtures, and a contract test sends the wasm-produced drop request to the real server route.
+R7 (planned #1544, #1371). :rule[T1] covers every signed record type, the peering channel has golden fixtures, and a contract test sends the wasm-produced drop request to the real server route.
 
 :::
 
@@ -217,7 +217,7 @@ R8 (planned #1471). The constant is exported over UniFFI and wasm, every literal
 
 :::rules[Mitigation]{complete}
 
-R9 (planned #1480). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. T5 steps the clock.
+R9 (planned #1480). A purge pass does not run when the two disagree by more than one minute: it logs `ERROR` and waits for an operator or for agreement. :rule[T5] steps the clock.
 
 :::
 
@@ -231,7 +231,7 @@ R9 (planned #1480). A purge pass does not run when the two disagree by more than
 
 :::rules[Mitigation]{complete}
 
-R10 (planned #1368, #1369). T5 covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
+R10 (planned #1368, #1369). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
 
 :::
 
@@ -245,7 +245,7 @@ R10 (planned #1368, #1369). T5 covers every `fsync` and rename site, and the dee
 
 :::rules[Mitigation]{complete}
 
-R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, tested by T5 interleavings. A schema test fails on any column holding a content address that the reference check does not read and that is not exempt with a reason.
+R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, tested by :rule[T5] interleavings. A schema test fails on any column holding a content address that the reference check does not read and that is not exempt with a reason.
 
 :::
 
@@ -259,7 +259,7 @@ R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, 
 
 :::rules[Mitigation]{complete}
 
-R12 (planned #1534). A far-future `ts` wins nothing (T4). Writes are ordered by their position in signed history instead ([](/design/metadata/merge/#register-order)).
+R12 (planned #1534). A far-future `ts` wins nothing (:rule[T4]). Writes are ordered by their position in signed history instead ([](/design/metadata/merge/#register-order)).
 
 :::
 
@@ -273,7 +273,7 @@ R12 (planned #1534). A far-future `ts` wins nothing (T4). Writes are ordered by 
 
 :::rules[Mitigation]{complete}
 
-R13 (planned #1607). Every reader checks that the sidecar's `provenance_chain_hash` equals the sealing manifest's prior hash, the visibility gate holds, and T4 runs over generated edit sequences.
+R13 (planned #1607). Every reader checks that the sidecar's `provenance_chain_hash` equals the sealing manifest's prior hash, the visibility gate holds, and :rule[T4] runs over generated edit sequences.
 
 :::
 
@@ -297,7 +297,7 @@ R14 (planned #1379). An unreported path is treated as metered, and each shell fe
 
 **Medium.** A small compressed body inflates without bound, or a stated length sizes an allocation. The client runs out of memory mid-operation.
 
-**Why the checks miss it.** Nothing is compressed yet, so no test sends a bomb. **What would show it:** T4, with bombs and oversized lengths at every decoder.
+**Why the checks miss it.** Nothing is compressed yet, so no test sends a bomb. **What would show it:** :rule[T4], with bombs and oversized lengths at every decoder.
 
 :::rules[Mitigation]{complete}
 
@@ -315,7 +315,7 @@ R15 (planned #1461). Every decoded body is capped per operation before it is par
 
 :::rules[Mitigation]{complete}
 
-R16 (planned #1381). A file is validated before it is mapped, rebuilt on any failure and never rewritten in place. T4 fuzzes corrupt files, and an incremental index equals a fresh rebuild.
+R16 (planned #1381). A file is validated before it is mapped, rebuilt on any failure and never rewritten in place. :rule[T4] fuzzes corrupt files, and an incremental index equals a fresh rebuild.
 
 :::
 
@@ -343,7 +343,7 @@ R17 (planned #1382). The matrix runs in CI, and every finished part is read back
 
 :::rules[Mitigation]{complete}
 
-R18 (planned #1696). Deadlines are the server's, sent as durations, and T5 skews the device clocks.
+R18 (planned #1696). Deadlines are the server's, sent as durations, and :rule[T5] skews the device clocks.
 
 :::
 
@@ -385,7 +385,7 @@ R20 (planned #1380, #1541). The library root is excluded on each platform, and a
 
 :::rules[Mitigation]{complete}
 
-R21 (planned #1296). The notice period is measured in database time in the transaction that checks for a veto and releases, and T5 steps the clock and interleaves the two.
+R21 (planned #1296). The notice period is measured in database time in the transaction that checks for a veto and releases, and :rule[T5] steps the clock and interleaves the two.
 
 :::
 

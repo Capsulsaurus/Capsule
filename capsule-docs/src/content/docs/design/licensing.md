@@ -98,11 +98,11 @@ want. So the toolchain is decided before any of it is written ([](/design/thumbn
 T1 (planned #907). Video decode and transcode come from `rawshift-video`, like stills. Capsule links no demuxer,
 decoder or encoder of its own. Encoding goes through platform hardware codecs.
 
-T2. ffmpeg is in no build. Its only permitted arm is a dynamically linked LGPL base build, which L2 rules out for the
+T2. ffmpeg is in no build. Its only permitted arm is a dynamically linked LGPL base build, which :rule[L2] rules out for the
 phone apps. `deny.toml` `[bans]` refuses the ffmpeg, x264 and x265 binding crates by name, because a binding can carry
 a permissive licence of its own.
 
-T3. Lifting T1 or T2 means editing this page and `deny.toml` first.
+T3. Lifting :rule[T1] or :rule[T2] means editing this page and `deny.toml` first.
 
 :::
 
@@ -118,7 +118,7 @@ W1. Weights are fetched at runtime ([](/design/ai/#fetching-and-readiness)). The
 an app-store binary or server image, or listed in `NOTICE`.
 
 W2 (planned #1453). Each release's weight licence, training-data licences and teacher models are in its release
-manifest, and `license-check` reads them from the manifests a build pins ([](/design/ai/#l3)). A model named in a design
+manifest, and `license-check` reads them from the manifests a build pins (:rule[design/ai#L3]). A model named in a design
 page is not thereby admitted: it counts as chosen only when a pinned manifest carries a verified licence and an
 evaluation.
 
@@ -164,7 +164,7 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 ## Validation
 
 `mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI. `mise run
-deny-check` runs advisories, bans (T2) and sources in CI, and fails the build too. O3, W3 to W6 and L4 are held by
+deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by
 review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
 [#1452](https://github.com/Capsulsaurus/Capsule/issues/1452).
 

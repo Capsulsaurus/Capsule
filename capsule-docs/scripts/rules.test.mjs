@@ -44,8 +44,6 @@ describe('rule blocks', () => {
     });
 
     test.each([
-        ['a gap', block('K1. One.\n\nK3. Three.'), /K3 does not follow K1/],
-        ['a late start', block('K2. Two.'), /K2 does not follow the start/],
         ['a repeat', block('K1. One.\n\nK1. One.'), /also on line/],
         ['no scope', block('K1. One.', ''), /say whether the block is whole/],
         [

@@ -28,7 +28,7 @@ A remote server is hostile until proven otherwise. It may be outdated, buggy, co
 
 Limits that stay or apply today:
 
-- **One key does everything.** The token key signs sessions, capabilities, request signatures and reports. Domain separation keeps the kinds apart, but rotating the key signs every user out, invalidates every capability this server issued and makes every peer refuse it until its operator pins the new key. The operator has no second key to rotate ([](/design/sessions/#t4)).
+- **One key does everything.** The token key signs sessions, capabilities, request signatures and reports. Domain separation keeps the kinds apart, but rotating the key signs every user out, invalidates every capability this server issued and makes every peer refuse it until its operator pins the new key. The operator has no second key to rotate (:rule[design/sessions#T4]).
 - A client accepts a new attestation key of its own server on sight ([#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)).
 - A receiving server cannot check who wrote an entry, because a capability does not reach the writer's device directory. The receiving client checks it.
 - A scope hides bytes and not identifiers. A peer with derivatives only still learns that an original exists, its address and its size, because the manifest it must verify names them.
@@ -124,9 +124,9 @@ G2. An account holds at most 1,000 subscriptions, live or lapsed. Renewing one i
 
 L3. A refresh presents the previous token, is idempotent on peer and `jti`, and revokes the predecessor. It never outlives the grant: the issuer fixes an absolute deadline on its own record at mint. By default that is the first token's expiry, so a grant is single-shot unless the owner asked otherwise.
 
-L4. A grant is bound to the epoch its member was admitted at. A removal always advances the epoch ([](/design/authorization/#r3)), so a member removed and admitted again cannot use an old token.
+L4. A grant is bound to the epoch its member was admitted at. A removal always advances the epoch (:rule[design/authorization#R3]), so a member removed and admitted again cannot use an old token.
 
-L5. Revoking a token revokes every successor refreshed from it, as [ADR-0007](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0007-revoking-a-capability-revokes-every-successor-refreshed-from-it.md) decides. Revoked ids are published in the same step and drop out when they expire, so the list covers at most 24 hours.
+L5. Revoking a token revokes every successor refreshed from it, as :adr[0007] decides. Revoked ids are published in the same step and drop out when they expire, so the list covers at most 24 hours.
 
 L6. A holder of the list caches it for at most 15 minutes. Past that without a fresh one it refuses any token it cannot confirm.
 
@@ -172,7 +172,7 @@ B2. A peer is on probation for 7 days from when this server first recorded it, a
 
 :::
 
-What a pulled album may store is bounded on the receiving side ([](/design/federation/pull/#b1)).
+What a pulled album may store is bounded on the receiving side (:rule[design/federation/pull#B1]).
 
 ## Server Identity and Key Rotation
 
@@ -200,7 +200,7 @@ Several people's albums shown as one. The model, the rules and the limits are on
 
 ### The Album-Group Assertion
 
-The schema and its signature are on [](/design/federation/albums/#a1).
+The schema and its signature are on :rule[design/federation/albums#A1].
 
 ## Failure handling
 
@@ -216,7 +216,7 @@ The schema and its signature are on [](/design/federation/albums/#a1).
 
 Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reason`, `capability/tests.rs::a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa` and `capability/tests.rs::a_received_capability_is_refused_under_any_other_key_issuer_or_recipient`. Signature: `scheme/tests.rs::the_signing_bytes_are_stable`, `scheme/tests.rs::every_component_is_covered_by_the_signature` and, in the SDK, `federation/tests.rs::the_signing_bytes_match_the_servers_vector`. Server: `federation.rs::a_signed_request_is_accepted_once_and_a_replay_costs_the_peer_nothing`, `federation.rs::a_peer_with_no_pinned_key_cannot_present_a_capability`, `federation.rs::a_full_request_nonce_partition_refuses_closed_never_open`, `federation.rs::a_capability_is_refused_on_every_surface_that_is_not_a_federated_read`, `federation.rs::a_capability_whose_member_left_the_roster_is_refused_and_a_re_admission_needs_a_fresh_one`, `federation.rs::blocking_a_peer_cuts_and_publishes_every_grant_it_holds`, `federation.rs::a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_overhang_it` and `federation.rs::a_deployment_that_does_not_federate_answers_404_before_any_work`. Revocation: `discovery/tests.rs::a_list_past_the_staleness_bound_stops_honoring_anything`. `capsule-e2e/tests/case_04_federation_cross_server_pull.rs` runs two servers.
 
-`key_pins/tests.rs::an_appended_key_is_accepted_and_re_pinned` pins today's behaviour, which K4 replaces. Nothing tests a rotation of the operational key across peers.
+`key_pins/tests.rs::an_appended_key_is_accepted_and_re_pinned` pins today's behaviour, which :rule[K4] replaces. Nothing tests a rotation of the operational key across peers.
 
 ## Gaps
 

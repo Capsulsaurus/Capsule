@@ -109,7 +109,7 @@ These are targets, and none has been benchmarked ([#1465](https://github.com/Cap
 
 ### Renderers and Basemap Privacy
 
-Native code only draws: MapKit on Apple platforms and, at first, the Google Maps SDK on Android ([ADR-0022](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0022-android-maps-use-the-google-maps-sdk-first-behind-a-renderer-port.md)). Clusters and pins are local overlays.
+Native code only draws: MapKit on Apple platforms and, at first, the Google Maps SDK on Android (:adr[0022]). Clusters and pins are local overlays.
 
 :::rules[Basemap privacy]{complete planned="#988"}
 
@@ -123,11 +123,11 @@ T3. A renderer whose tiles are on the device discloses nothing and skips the not
 
 ## Place Names
 
-A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an offline geocoder, placewise ([ADR-0046](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0046-placewise-with-a-rust-core-is-the-offline-geocoder.md), [ADR-0048](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0048-place-names-are-fetched-in-the-foreground-and-split-only-on-the-fields-a-label-shows.md)).
+A name belongs to a cell of about 600 m and not to an asset, so a library of 100,000 photos needs a few thousand lookups. Names come from an offline geocoder, placewise (:adr[0046], :adr[0048]).
 
 :::rules[Resolving names]{complete}
 
-N1. The geocoder answers a level-16 cell as uniform, one place for the whole cell, or straddling. A straddling cell is resolved again at levels 17 and 18, and a straddling leaf per asset at its exact location, so a border town is named correctly. Only the fields a name is made of decide this: country, first-level region, city, locality and water. A postcode or a park that changes inside a cell does not split it. A cell in the grid's first or last row reaches to the pole ([](#i2)), so it always counts as straddling. On the water the name is the water's own, with no city.
+N1. The geocoder answers a level-16 cell as uniform, one place for the whole cell, or straddling. A straddling cell is resolved again at levels 17 and 18, and a straddling leaf per asset at its exact location, so a border town is named correctly. Only the fields a name is made of decide this: country, first-level region, city, locality and water. A postcode or a park that changes inside a cell does not split it. A cell in the grid's first or last row reaches to the pole (:rule[I2]), so it always counts as straddling. On the water the name is the water's own, with no city.
 
 N2. The job runs over distinct occupied cells, in idempotent batches that resume at the first unresolved one, with typed progress, under the power and thermal gates of AI work ([](/design/ai/#model-batching)). New and moved locations enqueue their cells in the projection's transaction.
 
@@ -143,13 +143,13 @@ N7. A lookup never opens a network connection. A dataset is accepted only under 
 
 N8. A fetch runs in the foreground, and on a metered link only after the user confirms it. It carries no session or other credential, because a mirror belongs to someone else. The user's own server is not a mirror: it would learn which regions the user picked, which is close to where they have been.
 
-N9. Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused ([](/design/licensing/#w3)).
+N9. Every installed dataset's attribution is shown from the dataset itself, so the list is always of what is installed. A share-alike dataset is refused (:rule[design/licensing#W3]).
 
 :::
 
 ### The Datasets
 
-One data release is pinned in each build: `capsule-library/src/places/datasets.json` holds every file's size and SHA-256, the mirrors and the credits. `cargo run -p xtask -- place-datasets <index-v3.json>` writes it from the release's own index and leaves out what [](#n7) and [](#n9) refuse. Check the release's Sigstore attestation first, because the build trusts these hashes from then on.
+One data release is pinned in each build: `capsule-library/src/places/datasets.json` holds every file's size and SHA-256, the mirrors and the credits. `cargo run -p xtask -- place-datasets <index-v3.json>` writes it from the release's own index and leaves out what :rule[N7] and :rule[N9] refuse. Check the release's Sigstore attestation first, because the build trusts these hashes from then on.
 
 The files are kept in the device's data directory, outside every library, so all libraries share them. Each is written to a partial file, resumed after an interruption from any mirror, and renamed into place once its hash matches. When an app update pins a new release, the old files stay in use until the new world dataset is whole, and are then removed. A name's dataset version covers the release, the set of files and the geocoder's version, so fetching another file resolves the names again.
 
@@ -177,7 +177,7 @@ H1. `near:` and free-text place words look in the cache, then in the geocoder's 
 
 The geocoder is [placewise](https://github.com/amolvenkataraman/placewise): boundary-based offline naming from open data, with a Rust core that its Python package also runs on ([epic](https://github.com/amolvenkataraman/placewise/issues/19)). Capsule links its crates and reaches them through its own FFI. Its data packs are built in public CI from a reviewed lockfile of source hashes, carry Sigstore provenance, and come from the mirrors its index lists.
 
-What Capsule relies on is [](#n1), [](#n4), [](#n5) and [](#n7): an answer for a whole cell or a report that the cell straddles a boundary; a small bundled pack that gives a broader name, right to within 40 m of a border; names in the place's own languages; and lookups with no network.
+What Capsule relies on is :rule[N1], :rule[N4], :rule[N5] and :rule[N7]: an answer for a whole cell or a report that the cell straddles a boundary; a small bundled pack that gives a broader name, right to within 40 m of a border; names in the place's own languages; and lookups with no network.
 
 ## Validation
 
@@ -204,8 +204,8 @@ The rest is untested. The tests to write: the pyramid equal to a rebuild after a
 
 ## Gaps
 
-The pinned release lists one mirror, GitHub, so a fetch depends on that host for now ([](#n7)). The client already tries several in order.
+The pinned release lists one mirror, GitHub, so a fetch depends on that host for now (:rule[N7]). The client already tries several in order.
 
-The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch ([](#n8)). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate ([](#n2)). No client runs one in the background yet: the pass takes a callback where one would, and the bindings do one batch per call. Over the bindings the app reports the link and whether it is in the foreground, and a fetch is refused from that report.
+The CLI cannot tell whether its connection is metered, so it states the size and asks before every fetch (:rule[N8]). A pass runs only when the user starts it from the CLI, which applies no power or thermal gate (:rule[N2]). No client runs one in the background yet: the pass takes a callback where one would, and the bindings do one batch per call. Over the bindings the app reports the link and whether it is in the foreground, and a fetch is refused from that report.
 
 Clusters [#988](https://github.com/Capsulsaurus/Capsule/issues/988), showing names in the apps [#1703](https://github.com/Capsulsaurus/Capsule/issues/1703), place search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), budgets [#1465](https://github.com/Capsulsaurus/Capsule/issues/1465).

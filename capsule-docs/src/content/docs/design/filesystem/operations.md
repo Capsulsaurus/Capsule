@@ -15,7 +15,7 @@ A self-hosted server is run by someone who is not watching it. It must refuse to
 
 ## Risk
 
-A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. Two limits matter. The deep scrub starts from the first blob on every run, so blobs past its budget are never re-read ([](#k5)). And nothing checks the server's clock yet ([](#ck3)).
+A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. Two limits matter. The deep scrub starts from the first blob on every run, so blobs past its budget are never re-read (:rule[K5]). And nothing checks the server's clock yet (:rule[CK3]).
 
 ## Required Services
 
@@ -75,7 +75,7 @@ The scrub compares the database with the blob store on a code path separate from
 
 :::rules[Scrub]{complete}
 
-K1. The scrub is read-only, except for the quarantine of [](#k6). It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
+K1. The scrub is read-only, except for the quarantine of :rule[K6]. It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
 
 K2. Every committed reference resolves to a blob, except the original of an asset still awaiting it, and every blob is referenced by something the collector counts.
 
@@ -114,15 +114,15 @@ G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_m
 | `blobs/`            | Finalized blobs    | Referenced blobs; the rest are collected                                            |
 | `ledger/`           | Every write        | Never rewritten; grows with the owner's lifetime writes and goes with the account   |
 | `custody_receipts`  | Blob finalizations | One row each                                                                        |
-| `applied_manifests` | Lifecycle writes   | G2                                                                                  |
-| `asset_superseded`  | Edits              | Until purge, or a checkpoint ([](/design/filesystem/server/#u3))                    |
+| `applied_manifests` | Lifecycle writes   | :rule[G2]                                                                           |
+| `asset_superseded`  | Edits              | Until purge, or a checkpoint (:rule[design/filesystem/server#U3])                   |
 | `moderation_events` | Operator actions   | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record)) |
 | `activity_events`   | Account events     | Bounded by age and count ([](/design/activity-log/#retention))                      |
 | `quarantine/`       | Objects set aside  | [](/design/filesystem/server/#quarantine-retention)                                 |
 
 ## Per-Blob Overhead
 
-By estimate, not measurement: a finalized blob costs about 4 KB for its receipt and about 7 KB for two signed ledger entries, because each carries a 3,309-byte ML-DSA-65 signature; plus a 16-byte tag per 65,520-byte chunk, about half a kilobyte of rows, and filesystem slack. Signed checkpoints ([](/design/filesystem/ledger/#l2)) are the saving that matters.
+By estimate, not measurement: a finalized blob costs about 4 KB for its receipt and about 7 KB for two signed ledger entries, because each carries a 3,309-byte ML-DSA-65 signature; plus a 16-byte tag per 65,520-byte chunk, about half a kilobyte of rows, and filesystem slack. Signed checkpoints (:rule[design/filesystem/ledger#L2]) are the saving that matters.
 
 ## Validation
 

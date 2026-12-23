@@ -113,7 +113,7 @@ W6. There is no web app manifest, service worker, offline mode or install prompt
 
 ## Design Priorities
 
-Clients are native: SwiftUI on Apple platforms, Jetpack Compose on Android, with no cross-platform UI framework between Rust and the screen ([ADR-0013](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0013-clients-are-native-not-compose-multiplatform.md)). Verification, cryptography, import, transfer and the library layout live in Rust and reach every app through one set of bindings ([ADR-0005](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0005-one-uniffi-namespace-pair-reaches-the-apps.md)).
+Clients are native: SwiftUI on Apple platforms, Jetpack Compose on Android, with no cross-platform UI framework between Rust and the screen (:adr[0013]). Verification, cryptography, import, transfer and the library layout live in Rust and reach every app through one set of bindings (:adr[0005]).
 
 ### Platform Tiers
 

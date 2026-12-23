@@ -127,7 +127,7 @@ F4. Discovery and the version endpoint answer without the database.
 
 ## Validation
 
-The counter contract runs against both stores: `counter/conformance.rs::concurrent_hits_admit_exactly_the_budget` and `counter/conformance.rs::a_window_admits_exactly_its_budget_and_then_refuses`. `counter/split/tests.rs::only_the_per_chunk_throughput_budgets_are_process_local` pins R7. `client_addr/tests.rs::a_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored` and `auth.rs::an_ipv6_source_is_limited_per_slash_64` cover R4. `share.rs::a_saturated_limiter_partition_is_a_429_and_not_an_outage` covers F3.
+The counter contract runs against both stores: `counter/conformance.rs::concurrent_hits_admit_exactly_the_budget` and `counter/conformance.rs::a_window_admits_exactly_its_budget_and_then_refuses`. `counter/split/tests.rs::only_the_per_chunk_throughput_budgets_are_process_local` pins :rule[R7]. `client_addr/tests.rs::a_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored` and `auth.rs::an_ipv6_source_is_limited_per_slash_64` cover :rule[R4]. `share.rs::a_saturated_limiter_partition_is_a_429_and_not_an_outage` covers :rule[F3].
 
 `counter/tests.rs::every_budget_is_declared_in_one_place` checks the relation of a few numbers. It does not enumerate the budgets, despite its name.
 

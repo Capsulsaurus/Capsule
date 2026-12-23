@@ -41,7 +41,7 @@ The LQIP is a Chromahash of exactly 32 bytes inside the encrypted metadata
 server never sees it. One implementation in the Rust core serves import, the native apps and the browser.
 
 An earlier version stood in with ThumbHash until Chromahash was ready.
-[ADR-0003](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0003-lqip-is-chromahash-and-thumbhash-is-retired.md)
+:adr[0003]
 retired it outright instead of keeping both, because the length of the bytes alone cannot say which
 encoding produced them. A reader that does not recognise the format version paints the asset's dominant
 colour.

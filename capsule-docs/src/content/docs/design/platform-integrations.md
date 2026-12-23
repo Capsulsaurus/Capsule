@@ -84,7 +84,7 @@ Shortcuts, App Intents and Android's launcher shortcuts let a user automate the 
 
 :::rules[Actions]{open="the list of actions is fixed with the apps"}
 
-I1 (planned #1617). An action that lists or returns an entity needs the opt-in of B3. One that only opens the app, or only receives files into the default album, does not.
+I1 (planned #1617). An action that lists or returns an entity needs the opt-in of :rule[B3]. One that only opens the app, or only receives files into the default album, does not.
 
 I2 (planned #1617). An asset entity carries its id, capture date, media type and album id. Its title is the date and never the caption, and its file is produced only when a later action asks for it.
 

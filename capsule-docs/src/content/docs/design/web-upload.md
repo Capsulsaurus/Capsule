@@ -50,7 +50,7 @@ In v1 a guest sends originals. Guest-made derivatives or metadata, reading back,
 
 :::rules[The link]{complete}
 
-C1 (planned #1639). The opaque id follows the rule for share links ([](/design/share-links/#s1)), and the drop key's public half travels only in the fragment. Today the owner's provisioning request also carries it.
+C1 (planned #1639). The opaque id follows the rule for share links (:rule[design/share-links#S1]), and the drop key's public half travels only in the fragment. Today the owner's provisioning request also carries it.
 
 C2 (planned #1639). An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one. Today a passphrase link that is no longer live answers `403`.
 

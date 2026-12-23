@@ -32,9 +32,10 @@ K2 (planned #1357). Unbuilt behaviour always carries its issue.
 :::
 ```
 
-- A block is `{complete}` or `{open="what is missing"}`. Labels are one or two letters, numbered from 1 without gaps in reading order. A nested `K1.1` is a true sub-case. A blank line surrounds every rule.
+- A block is `{complete}` or `{open="what is missing"}`. Labels are one or two letters and a number. A label is permanent: a new rule takes the next free number, wherever it stands in the block, and nothing is renumbered to close a gap or restore an order. A nested `K1.1` is a true sub-case. A blank line surrounds every rule.
 - Only a normative, testable statement has a label. Explanation is prose.
-- Link a rule with empty text, to `/design/x/#k1`. Never cite a label as text from another page, and never reuse a label for a different meaning: move its line in `capsule-docs/rule-ledger.tsv` when a rule goes.
+- Cite a rule as `:rule[K1]` on its own page and `:rule[design/x#K1]` from another, and a decision record as `:adr[0033]`. Never as a hand-written link or plain text.
+- `capsule-docs/rule-lock.tsv` holds what each rule said when it was accepted. After changing one, run `mise run check-docs-truth`, read every page and comment it lists, fix those that no longer hold, then run `mise run rules-accept -- design/x#K1`. For a removed rule add `--retired "<where it went>"`. Never accept without reading.
 - `invariant N` numbers on Versioning, Transfer and Validation are cited from code and never renumbered.
 
 ### Pages and code

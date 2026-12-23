@@ -102,7 +102,7 @@ M5 (planned #1505). The group context commits to the whole key history, and a jo
 
 :::
 
-The seal of M4 is MLS's own labelled encryption, under the suite's X-Wing HPKE, carried as one application message for all writers of the epoch:
+The seal of :rule[M4] is MLS's own labelled encryption, under the suite's X-Wing HPKE, carried as one application message for all writers of the epoch:
 
 ```text
 EncryptWithLabel(leaf_encryption_key, "capsule write-tier v1", album_id || amk_version, write_tier_private)
@@ -156,11 +156,11 @@ In an album without a group, the owner's device attests the new epoch under the 
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `write_tier_distribution_must_match_the_chain_attestation`.
 - Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`.
 
-Not tested, because unbuilt: the sender checks of M1, a reader in the group (M4), and committer roles.
+Not tested, because unbuilt: the sender checks of :rule[M1], a reader in the group (:rule[M4]), and committer roles.
 
 ## Gaps
 
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): albums on MLS.
 - [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
 - [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles in the group context.
-- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key-history commitment ([ADR-0036](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0036-closing-an-epoch-fixes-what-it-admitted.md)).
+- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key-history commitment (:adr[0036]).

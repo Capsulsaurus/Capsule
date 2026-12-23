@@ -1,6 +1,7 @@
 /**
  * What a design or development page declares about itself and the code: rule
- * blocks are well formed and every rule link resolves (lib/rules.mjs), every
+ * blocks are well formed (lib/rules.mjs), every citation of a rule or an ADR
+ * resolves and is written as one (lib/refs.mjs), every
  * `::source` names an item that exists (lib/rust-items.mjs), and every
  * `governs` entry matches a tracked file (lib/governs.mjs).
  */
@@ -8,16 +9,13 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { adrs } from './lib/adrs.mjs';
 import { rootModules } from './lib/docs-tree.mjs';
 import { governsFindings, pagesGoverning } from './lib/governs.mjs';
-import { linkTargets } from './lib/markdown.mjs';
 import { pageSources } from './lib/pages.mjs';
-import { ruleAnchor, ruleFindings, rulesOf } from './lib/rules.mjs';
+import { looseRefs, parseRuleRef, refsOf } from './lib/refs.mjs';
+import { ruleFindings, rulesOf } from './lib/rules.mjs';
 import { embedsOf, rustItem } from './lib/rust-items.mjs';
-
-/** A link to a rule: `/design/x/#k1` or `#k1`. */
-const RULE_LINK =
-    /^(?:\/((?:design|development)(?:\/[^#]*)?)\/)?#([a-z]{1,3}\d+(?:\.\d+)*)$/;
 
 /**
  * @param {string} root
@@ -44,9 +42,10 @@ export function pageSourceFindings(root, tracked) {
     const rules = new Map(
         [...pages].map(([slug, source]) => [
             slug,
-            new Set(rulesOf(source).map(({ label }) => ruleAnchor(label))),
+            new Set(rulesOf(source).map(({ label }) => label)),
         ]),
     );
+    const records = adrs(root);
     for (const [slug, source] of pages) {
         for (const { line, message } of ruleFindings(source))
             findings.push(`${slug}:${line}  ${message}`);
@@ -58,12 +57,16 @@ export function pageSourceFindings(root, tracked) {
             )
                 findings.push(`${slug}:${line}  no ${symbol} in ${file}`);
         }
-        for (const { target, line } of linkTargets(source)) {
-            const match = RULE_LINK.exec(target);
-            if (!match) continue;
-            const page = match[1] ?? slug;
-            if (!rules.get(page)?.has(match[2]))
-                findings.push(`${slug}:${line}  ${target} names no rule`);
+        for (const { line, message } of looseRefs(source))
+            findings.push(`${slug}:${line}  ${message}`);
+        for (const { kind, value, line } of refsOf(source)) {
+            const ref = kind === 'rule' && parseRuleRef(value, slug);
+            const found =
+                kind === 'adr'
+                    ? records.has(value)
+                    : ref && rules.get(ref.page)?.has(ref.label);
+            if (!found)
+                findings.push(`${slug}:${line}  :${kind}[${value}] names none`);
         }
     }
     return { findings, checked: pages.size };

@@ -98,7 +98,7 @@ Q5. Flow-control windows cover the target bandwidth times the round trip, within
 
 ## Compression
 
-Compression saves bytes on lists and feeds. It also leaks: when a response holds a secret next to text an attacker chose, its compressed length reveals the secret, which is the BREACH attack. The server therefore decides per operation, and silence means no. The trade is recorded in [ADR-0019](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0019-the-server-compresses-an-allowlist-of-json-and-cbor-responses.md). Nothing is compressed today.
+Compression saves bytes on lists and feeds. It also leaks: when a response holds a secret next to text an attacker chose, its compressed length reveals the secret, which is the BREACH attack. The server therefore decides per operation, and silence means no. The trade is recorded in :adr[0019]. Nothing is compressed today.
 
 :::rules[Content coding]{complete planned="#1461"}
 
@@ -110,7 +110,7 @@ C3. An operation whose response carries a token, a code, a capability, a TOTP se
 
 C4. SDK clients send `Accept-Encoding: zstd, gzip`, and the server prefers zstd. A browser negotiates its own. No client compresses a request body. Every covered response carries `Vary: Accept-Encoding`.
 
-C5. A proxy in front of Capsule adds, removes and changes no content coding ([](/guides/self-hosting/)). The cap of [](#h7) applies to the decoded length, so a response is never a decompression bomb.
+C5. A proxy in front of Capsule adds, removes and changes no content coding ([](/guides/self-hosting/)). The cap of :rule[H7] applies to the decoded length, so a response is never a decompression bomb.
 
 :::
 
@@ -138,7 +138,7 @@ A response the generated client cannot decode is a typed error, and an unknown s
 
 ## Validation
 
-`client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers G4. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
+`client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers :rule[G4]. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
 
 No test fails on a request built outside the generated client. Nothing tests compression, the decoded cap or `425`.
 

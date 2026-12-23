@@ -10,7 +10,7 @@ Originals dominate storage. A JPEG can be rebuilt bit for bit from a smaller JXL
 
 ## Safety Rule
 
-The answer cannot change v1: no original is replaced ([](/design/thumbnails/#m2)). The experiments read copies, write to no library, and produce a report. A good result permits a design proposal, never a default.
+The answer cannot change v1: no original is replaced (:rule[design/thumbnails#M2]). The experiments read copies, write to no library, and produce a report. A good result permits a design proposal, never a default.
 
 ## Acceptance
 

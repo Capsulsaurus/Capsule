@@ -55,16 +55,16 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 | `pulled_quota_drift`      | A     | None                                       | `rebuild --apply`                    | Built                                                                          |
 | `stale_stage`             | S     | Removed at next boot                       | —                                    | Built                                                                          |
 | `debris`                  | A     | None                                       | Inspect by hand                      | Built                                                                          |
-| `quarantined`             | A     | None                                       | Inspect by hand                      | Built; retention [](/design/filesystem/server/#q3)                             |
+| `quarantined`             | A     | None                                       | Inspect by hand                      | Built; retention :rule[design/filesystem/server#Q3]                            |
 
 ## Server: Other
 
 | Finding                             | Found by               | Class | Automatic response                         | Command                             | State                                                        |
 | ----------------------------------- | ---------------------- | ----- | ------------------------------------------ | ----------------------------------- | ------------------------------------------------------------ |
-| `fsync_failed`, stage               | Chunk write            | A     | The session stays live                     | Replace the disk; restart           | [](/design/transfer/#f1)                                     |
-| `fsync_failed`, commit or directory | Finalization           | A     | No row written                             | The same                            | [](/design/transfer/#f2)                                     |
-| `fsync_failed`, ledger              | Append                 | A     | The append is cut back and the write fails | Restart, then `rebuild`             | [](/design/transfer/#f3)                                     |
-| `storage_full`                      | Any write              | A     | `507`                                      | Add space; `gc --apply`             | Built; reserve [](/design/quota/#e6)                         |
+| `fsync_failed`, stage               | Chunk write            | A     | The session stays live                     | Replace the disk; restart           | :rule[design/transfer#F1]                                    |
+| `fsync_failed`, commit or directory | Finalization           | A     | No row written                             | The same                            | :rule[design/transfer#F2]                                    |
+| `fsync_failed`, ledger              | Append                 | A     | The append is cut back and the write fails | Restart, then `rebuild`             | :rule[design/transfer#F3]                                    |
+| `storage_full`                      | Any write              | A     | `507`                                      | Add space; `gc --apply`             | Built; reserve :rule[design/quota#E6]                        |
 | `blob_lost`                         | Scrub, verify, read    | S→X   | None yet                                   | Restore                             | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 | `ledger_behind_anchor`              | Append, rebuild, scrub | A     | The owner's writes are refused             | `rebuild --apply`                   | Built                                                        |
 | `ledger_anchor_mismatch`            | Append, rebuild, scrub | A     | The same; never accepted by itself         | `rebuild --apply --accept-rewrites` | Built                                                        |
@@ -72,7 +72,7 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 | `gc_dangling`                       | `gc`                   | A     | Row kept                                   | As `dangling_reference`             | Built                                                        |
 | `gc_claims_unreadable`              | `gc`                   | A     | The pass stops; nothing is swept           | Fix the database; rerun             | Built                                                        |
 | `schema_behind`, `schema_drift`     | Boot                   | A     | Refuses to start                           | `capsule-server-migration up`       | Built                                                        |
-| `clock_regressed`                   | Boot, runtime          | A     | None yet                                   | Fix the clock                       | [](/design/filesystem/operations/#ck3)                       |
+| `clock_regressed`                   | Boot, runtime          | A     | None yet                                   | Fix the clock                       | :rule[design/filesystem/operations#CK3]                      |
 | `database_unreachable`              | Any request            | A     | `503`                                      | Restore PostgreSQL                  | Built                                                        |
 | `backup_stale`, `backup_unverified` | Operator's job marker  | A     | None: Capsule does not run the backup      | The restore drill                   | [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389) |
 
@@ -80,18 +80,18 @@ In the tables **State** is built, or the issue that builds the rest. Read from t
 
 Each row is a finding of [](/design/filesystem/maintenance/#repair).
 
-| Finding              | Class | Command                       | State                                             |
-| -------------------- | ----- | ----------------------------- | ------------------------------------------------- |
-| `bundle_unindexed`   | S     | On open                       | Built                                             |
-| `index_inconsistent` | U     | `capsule library rebuild`     | Built                                             |
-| `chain_missing`      | U     | Listed; left untouched        | Built                                             |
-| `sidecar_malformed`  | U     | Listed; left untouched        | Quarantine [](/design/filesystem/maintenance/#r5) |
-| `sidecar_missing`    | U     | —                             | [](/design/filesystem/maintenance/#r5)            |
-| `signature_invalid`  | U     | —                             | [](/design/filesystem/maintenance/#r5)            |
-| `original_missing`   | S     | `capsule restore`             | [](/design/filesystem/maintenance/#r6)            |
-| `original_corrupt`   | S→X   | `capsule restore`             | [](/design/filesystem/maintenance/#c1)            |
-| `capture_time_fault` | U     | `capsule repair capture-time` | Built                                             |
-| `catalog_newer`      | U     | Upgrade; never rebuild to fit | Built                                             |
+| Finding              | Class | Command                       | State                                              |
+| -------------------- | ----- | ----------------------------- | -------------------------------------------------- |
+| `bundle_unindexed`   | S     | On open                       | Built                                              |
+| `index_inconsistent` | U     | `capsule library rebuild`     | Built                                              |
+| `chain_missing`      | U     | Listed; left untouched        | Built                                              |
+| `sidecar_malformed`  | U     | Listed; left untouched        | Quarantine :rule[design/filesystem/maintenance#R5] |
+| `sidecar_missing`    | U     | —                             | :rule[design/filesystem/maintenance#R5]            |
+| `signature_invalid`  | U     | —                             | :rule[design/filesystem/maintenance#R5]            |
+| `original_missing`   | S     | `capsule restore`             | :rule[design/filesystem/maintenance#R6]            |
+| `original_corrupt`   | S→X   | `capsule restore`             | :rule[design/filesystem/maintenance#C1]            |
+| `capture_time_fault` | U     | `capsule repair capture-time` | Built                                              |
+| `catalog_newer`      | U     | Upgrade; never rebuild to fit | Built                                              |
 
 ## Client: Transfer, Keys, Sync, Backup
 
@@ -100,21 +100,21 @@ Each row is a finding of [](/design/filesystem/maintenance/#repair).
 | `transfer_stalled`                                      | Stall bound          | S     | Resume from server truth      | —                                | Built                                                        |
 | `session_lost`                                          | `404` on resume      | S     | New session, bounded          | —                                | Built                                                        |
 | `source_changed`                                        | Identity, chunk tags | U     | Nothing more sent             | Re-import, `capsule push`        | Built                                                        |
-| `hash_mismatch`                                         | Address check        | S     | Bytes discarded               | —                                | Built; retry [](/design/transfer/download/#v8)               |
-| `blob_unsupported`, `key_wrong`, `sealed_bad_at_source` | Opening a blob       | U     | —                             | Per state                        | [](/design/transfer/download/#v9)                            |
+| `hash_mismatch`                                         | Address check        | S     | Bytes discarded               | —                                | Built; retry :rule[design/transfer/download#V8]              |
+| `blob_unsupported`, `key_wrong`, `sealed_bad_at_source` | Opening a blob       | U     | —                             | Per state                        | :rule[design/transfer/download#V9]                           |
 | `key_pending`                                           | Epoch not held       | S     | Held and retried              | —                                | Built                                                        |
 | `custody_lost`                                          | Verdict, feed        | S→X   | None yet                      | `capsule verify`, `capsule push` | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 | `not_durable`                                           | `capsule verify`     | U     | Release refused               | `capsule push`                   | Built                                                        |
 | `cursor_stale`                                          | `409`                | S     | Resync from zero, re-announce | `capsule sync reannounce`        | Built                                                        |
-| `cursor_rewind`                                         | High-water mark      | A     | Page refused                  | Contact the operator             | Built in the CLI; [](/design/sync/#c8)                       |
+| `cursor_rewind`                                         | High-water mark      | A     | Page refused                  | Contact the operator             | Built in the CLI; :rule[design/sync#C8]                      |
 | `stale_revival`                                         | Chain                | U     | Quarantined                   | Review                           | Built                                                        |
 | `album_version_newer`                                   | Entry version        | U     | Page kept, not applied        | Upgrade                          | Built                                                        |
 | `quota_exceeded`                                        | Create               | U     | Queue paused                  | Free space or raise the limit    | Built                                                        |
-| `disk_full`                                             | Write                | U     | Partial kept                  | Free space                       | [](/design/transfer/#f12)                                    |
-| `recovery_check_due`                                    | Cadence              | U     | None yet                      | Recovery check                   | [](/design/backup-recovery/#q2)                              |
+| `disk_full`                                             | Write                | U     | Partial kept                  | Free space                       | :rule[design/transfer#F12]                                   |
+| `recovery_check_due`                                    | Cadence              | U     | None yet                      | Recovery check                   | :rule[design/backup-recovery#Q2]                             |
 | `backup_amk_missing`                                    | Verification         | U     | Restore refused               | Export again                     | Built                                                        |
 | `backup_signature_broken`                               | Verification         | X     | That artifact is refused      | Another artifact                 | Built                                                        |
-| `restore_conflict`                                      | Commit               | U     | Set aside                     | Review                           | [](/design/backup-recovery/#b9)                              |
+| `restore_conflict`                                      | Commit               | U     | Set aside                     | Review                           | :rule[design/backup-recovery#B9]                             |
 
 ## Doctor
 
@@ -139,7 +139,7 @@ Jobs run from the operator's timer, not inside `serve` ([](/guides/self-hosting/
 | Job             | Cadence     | Alert                         | State                                                                                                      |
 | --------------- | ----------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                                                                      |
-| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | [](/design/filesystem/operations/#k5): every run starts at the first blob                                  |
+| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | :rule[design/filesystem/operations#K5]: every run starts at the first blob                                 |
 | `gc --apply`    | Daily       | 72 h without success          | Built. **Not before [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366) where guests can upload** |
 | `purge --apply` | Daily       | Non-zero                      | Built                                                                                                      |
 | `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384)                                               |

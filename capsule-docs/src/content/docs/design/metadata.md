@@ -28,8 +28,8 @@ here; [](/design/metadata/merge/) answers the third and [](/design/metadata/priv
 
 Three limits are open today. Unknown keys nested inside a known value do not survive a re-sign
 ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). Registers order writes by device clocks
-([](/design/threat-model/risks/#r12)). And no reader compares a sidecar's chain link with the manifest that seals it
-([](#p3)).
+(:rule[design/threat-model/risks#R12]). And no reader compares a sidecar's chain link with the manifest that seals it
+(:rule[P3]).
 
 This page owns the rules. The shapes are the Rust types: every table between `schema` markers is generated from them and
 from their doc comments, so a shape is edited there and regenerated with `mise run metadata-schema`. A label in
@@ -144,7 +144,7 @@ preserved verbatim at every depth, inside a known value as at the top level, re-
 
 S3 (planned #1621). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
 it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
-([](#l2)).
+(:rule[L2]).
 
 :::
 
@@ -469,10 +469,10 @@ A6. Re-deriving the as-imported capture time from the original rewrites `capture
 user's register.
 
 A7 (planned #1503). `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
-horizontal accuracy, the receiver's time, direction, and the datum-ambiguity signal (J6). It is written once at import,
+horizontal accuracy, the receiver's time, direction, and the datum-ambiguity signal (:rule[J6]). It is written once at import,
 only beside a fix from the original's own tags, and a user's location edit never touches it. It is a top-level key
 because an older reader keeps an unknown top-level key. A key it does not know inside `gps_capture` is kept too, as
-[](#s2) says. Today one is refused: nothing is lost, but the asset is skipped by a rebuild and quarantined by sync until
+:rule[S2] says. Today one is refused: nothing is lost, but the asset is skipped by a rebuild and quarantined by sync until
 the reader is upgraded.
 
 :::
@@ -735,7 +735,7 @@ original.
 Q2. The signed manifest commits to `metadata_blob_hash` on every `create`, `replace` and `metadata-update`.
 
 Q3. A client that decrypts the blob finds it byte-identical to its stored sidecar, with the committed hash, and never
-persists one that does not round-trip to it ([](/design/threat-model/validation/#c6)). The server enforces the hash
+persists one that does not round-trip to it (:rule[design/threat-model/validation#C6]). The server enforces the hash
 (invariant 25).
 
 :::
@@ -753,7 +753,7 @@ P2. A sidecar's `provenance_chain_hash` equals the sealing manifest's `prior_pro
 `create`.
 
 P3 (planned #1607). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
-sets the field is not enough. No reader does this yet ([](/design/threat-model/risks/#r13)).
+sets the field is not enough. No reader does this yet (:rule[design/threat-model/risks#R13]).
 
 :::
 
@@ -833,7 +833,7 @@ L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving a
 
 L6. The losing value of a concurrent caption edit is kept in the `superseded` log of the `caption` register with its
 author and time (16 at most, the earliest to arrive evicted), so a client can offer it back. A client never strips that log
-([](/design/threat-model/schema-rules/#f5)).
+(:rule[design/threat-model/schema-rules#F5]).
 
 :::
 
@@ -887,7 +887,7 @@ user meant. How one is promoted or dismissed is [](/design/metadata/merge/#ai-ta
 ## Geolocation
 
 A position is meaningless without its datum, and the usual mistake is to convert it, lose precision, and forget that it
-was done. So positions are stored as given (E5) and converted only to be shown.
+was done. So positions are stored as given (:rule[E5]) and converted only to be shown.
 
 :::rules[Locations]{complete}
 
@@ -919,7 +919,7 @@ as-imported fix only, never a pin the user set.
 | Two encoders disagree                  | The signature and the blob hash             | Byte-identical re-encode      |
 | An old client strips unknown fields    | The signature covers them                   | Quarantine                    |
 | A sidecar newer than the client        | Key 0                                       | Kept verbatim until an update |
-| A sidecar that does not match its hash | [](/design/threat-model/validation/#c6)     | Quarantine                    |
+| A sidecar that does not match its hash | :rule[design/threat-model/validation#C6]    | Quarantine                    |
 | A sidecar that does not decode on disk | The index rebuild, which warns and skips it | The file is left in place     |
 
 ## Validation
@@ -934,7 +934,7 @@ as-imported fix only, never a pin the user set.
 - The tables: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
 `an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
-changes with A7. Nothing tests a round trip between readers of two schemas, because there is one.
+changes with :rule[A7]. Nothing tests a round trip between readers of two schemas, because there is one.
 
 ## Gaps
 
@@ -942,4 +942,4 @@ changes with A7. Nothing tests a round trip between readers of two schemas, beca
 - Nested unknown keys, `gps_capture` included, and the rating register's log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
 - Import fills neither `capture_settings` nor `camera_id`, nor the name, subtype and video facts ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
-- The caption's 4096-byte bound is documented and not enforced ([](/design/threat-model/schema-rules/#e5)).
+- The caption's 4096-byte bound is documented and not enforced (:rule[design/threat-model/schema-rules#E5]).

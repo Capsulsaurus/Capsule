@@ -46,6 +46,7 @@ import { metadataSchemaCheck } from './check-metadata-schema.mjs';
 import { modulePathsCheck } from './check-module-paths.mjs';
 import { pageSourcesCheck } from './check-page-sources.mjs';
 import { releaseProseCheck } from './check-release-prose.mjs';
+import { ruleLockCheck } from './check-rule-lock.mjs';
 import { sourceLinksCheck } from './check-source-links.mjs';
 
 /** Registered checks, run in order. Adding one is a single entry here. */
@@ -59,6 +60,7 @@ const CHECKS = [
     modulePathsCheck,
     pageSourcesCheck,
     releaseProseCheck,
+    ruleLockCheck,
     sourceLinksCheck,
 ];
 

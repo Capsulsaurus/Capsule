@@ -19,7 +19,7 @@ In MLS a **group** has a tree of **leaves**, one per device. A **commit** change
 The server may reorder, withhold and replay. A member may send any message the protocol lets a member send. A quantum attacker may later forge an Ed25519 signature. Limits, the important ones first:
 
 - **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
-- **A receiving member does not verify a new leaf's hybrid binding**, and neither does a joiner. Only the device that adds a leaf does. Everyone else admits the leaf on Ed25519 alone (B3).
+- **A receiving member does not verify a new leaf's hybrid binding**, and neither does a joiner. Only the device that adds a leaf does. Everyone else admits the leaf on Ed25519 alone (:rule[B3]).
 - **Nothing checks that a committer was entitled to commit** ([](/design/cryptography/album-keys/#who-may-commit)), or that a key delivery came from the committer ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 - **The history policy is told to the joiner, not bound into the group.**
 - **MLS secrecy does not extend to photos** ([](#forward-secrecy--post-compromise-security)).
@@ -169,7 +169,7 @@ All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 - Removal: `removed_member_cannot_obtain_subsequent_amks`, `per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tier`.
 - Concurrency: `concurrent_commits_converge_without_divergence`.
 
-Not tested: a binding that a member or joiner must refuse (B3), a delivery from another leaf, and a commit its sender was not entitled to. None of these is built.
+Not tested: a binding that a member or joiner must refuse (:rule[B3]), a delivery from another leaf, and a commit its sender was not entitled to. None of these is built.
 
 ## Gaps
 

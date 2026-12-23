@@ -141,7 +141,7 @@ C1. Blob storage, resumable upload, provenance, crypto, CRDTs, asset lifecycle a
 repository.
 
 C2. Every value both sides must agree on (a content address, a seal, a derived key, a signed encoding) is computed by
-`capsule-core` and by nothing else ([](/design/threat-model/risks/#l1)).
+`capsule-core` and by nothing else (:rule[design/threat-model/risks#L1]).
 
 C3. Every crate comes from crates.io, except the one named in `deny.toml` `[sources]` and pinned to a commit in the
 root `Cargo.toml`: Rawshift, whose codecs are unreleased. It returns to a release once there is one.
@@ -154,11 +154,11 @@ consumers.
 ## Validation
 
 `capsule-docs/src/lib/component-index.test.mjs` compares the arrows between crates with their manifests. `mise run
-deny-check` refuses a source C3 does not name. C1 and C4 are held by review.
+deny-check` refuses a source :rule[C3] does not name. :rule[C1] and :rule[C4] are held by review.
 
 ## Gaps
 
 - 13 CLI commands have no `--json`: `auth escrow`, `auth recover`, `auth register`, `cull`, `demo`, `library info`,
   `library init`, `library rebuild`, `list`, `match`, `repair capture-time`, `reset` and `status`.
 - `--json` output has no version ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
-- The Swift import hashes with its own hasher, against C2 ([](/design/threat-model/risks/#r6)).
+- The Swift import hashes with its own hasher, against :rule[C2] (:rule[design/threat-model/risks#R6]).

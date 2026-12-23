@@ -95,7 +95,7 @@ Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_:
 
 ## Server: Storage and Efficiency
 
-`blob_root_degraded` and `blobs_lost` measure states the server does not have yet ([](/design/transfer/#f4), [](/design/transfer/#r2)).
+`blob_root_degraded` and `blobs_lost` measure states the server does not have yet (:rule[design/transfer#F4], :rule[design/transfer#R2]).
 
 | Name                            | Type | Unit  | Labels                                     | SLI or alert                                                       |
 | ------------------------------- | ---- | ----- | ------------------------------------------ | ------------------------------------------------------------------ |
@@ -116,7 +116,7 @@ Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_:
 
 ## Server: Integrity and Compliance
 
-"Compliance" means checks that a promise in the design holds, not regulation. `ledger_unsigned_entries` waits on signed checkpoints ([](/design/filesystem/ledger/#l2)).
+"Compliance" means checks that a promise in the design holds, not regulation. `ledger_unsigned_entries` waits on signed checkpoints (:rule[design/filesystem/ledger#L2]).
 
 | Name                                 | Type | Unit  | Labels                                       | SLI or alert                                                                 |
 | ------------------------------------ | ---- | ----- | -------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -128,7 +128,7 @@ Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_:
 | `quarantine_objects`                 | G    | 1     | `reason`                                     | Rising                                                                       |
 | `ledger_faults`                      | G    | 1     | `kind`                                       | > 0: page                                                                    |
 | `ledger_append_errors_total`         | C    | 1     | —                                            | Any                                                                          |
-| `ledger_unsigned_entries`            | G    | 1     | —                                            | > 64 or older than 5 s ([](/design/filesystem/ledger/#l2))                   |
+| `ledger_unsigned_entries`            | G    | 1     | —                                            | > 64 or older than 5 s (:rule[design/filesystem/ledger#L2])                  |
 | `receipts_issued_total`              | C    | 1     | —                                            | —                                                                            |
 | `receipts_missing`                   | G    | 1     | —                                            | Indexed blob without one: > 0: page                                          |
 | `receipt_signing_duration_seconds`   | H    | s     | —                                            | tm                                                                           |

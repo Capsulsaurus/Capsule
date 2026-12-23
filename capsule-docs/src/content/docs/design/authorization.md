@@ -21,7 +21,7 @@ The server stores the data and is not trusted to decide what may change. A hosti
 
 - The server holds no keys and cannot verify a manifest's signatures. It checks the caller, the claimed device and the structure. Whether a record is authentic is decided by each client in `verify_asset`.
 - The server's roster controls who may move bytes. It is not confidentiality, which comes from keys.
-- Any current writer can move every asset of a shared album to trash, including other members' assets. Every such delete is a signed, attributed record, and any member can restore it while the retention lasts. The owner's remedy is to remove the writer and restore. Until D4 is built, a writer can shorten another member's retention.
+- Any current writer can move every asset of a shared album to trash, including other members' assets. Every such delete is a signed, attributed record, and any member can restore it while the retention lasts. The owner's remedy is to remove the writer and restore. Until :rule[D4] is built, a writer can shorten another member's retention.
 - The device check compares two times asserted by clients, so a backdated manifest can pass it ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
 
 ## Design
@@ -151,7 +151,7 @@ P4. Whether a partner's albums appear in the partner's own timeline is the viewe
 
 ## Freshness-Gated Operations
 
-A session token alone must not authorize an operation that would let a thief keep the account or destroy its recovery. Such an operation needs a **fresh credential**: one presented on this session within the window. Other operations are gated by stronger proof. Disabling TOTP takes a live code, changing the password takes the current password, and signing out everywhere takes an identity-key signature ([](/design/sessions/#r2)). Album key escrow slots are not gated, because every push writes them ([](/design/backup-recovery/)).
+A session token alone must not authorize an operation that would let a thief keep the account or destroy its recovery. Such an operation needs a **fresh credential**: one presented on this session within the window. Other operations are gated by stronger proof. Disabling TOTP takes a live code, changing the password takes the current password, and signing out everywhere takes an identity-key signature (:rule[design/sessions#R2]). Album key escrow slots are not gated, because every push writes them ([](/design/backup-recovery/)).
 
 :::rules[Fresh credentials]{complete}
 
@@ -161,7 +161,7 @@ F2 (planned #1373). Beginning TOTP enrolment requires one. Otherwise a thief bin
 
 F3 (planned #1373). Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
 
-F4. A refresh carries the credential instant forward and never resets it. Re-authentication by password resets it. Re-authentication through a provider is planned ([](/design/oidc/#o15)), and until [](/design/oidc/#o14) is built a provider cookie counts as fresh.
+F4. A refresh carries the credential instant forward and never resets it. Re-authentication by password resets it. Re-authentication through a provider is planned (:rule[design/oidc#O15]), and until :rule[design/oidc#O14] is built a provider cookie counts as fresh.
 
 F5. A stale session is refused with a code that tells the client to prove a credential again.
 

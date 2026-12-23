@@ -50,6 +50,35 @@ D5. The last section of a page lists its gaps, each a link to an issue.
 
 :::
 
+### Rules and References
+
+A rule is cited by its label, from other pages and from code. So a label has to mean the same thing for as long as
+anything cites it, and whoever changes a rule has to see who relies on it.
+
+A page cites a rule as `:rule[design/x#K1]`, or `:rule[K1]` on its own page, and a decision record as `:adr[0033]`. Each
+renders as a badge that names its target and shows its text on hover. `capsule-docs/rule-lock.tsv` holds a digest of
+every rule, and of every numbered invariant, as it was last accepted.
+
+:::rules[References]{complete}
+
+L1. A label is permanent. A new rule takes the next free number wherever it stands in its block, and a removed rule's
+label is retired and never used again.
+
+L2. A rule whose text differs from the lock fails `check-docs-truth`, which lists every page and every code comment that
+cites it. `mise run rules-accept -- <page>#K1` records the new text once each of them has been read.
+
+L3. A renumbered or reused label cannot be accepted. The page has to change.
+
+L4. A citation whose target does not exist fails the build, and so does a rule or a decision record cited as plain text
+or by a hand-written link.
+
+L5. A rule's planned mark, its line breaks and its place on the page are not part of its digest: none of them changes
+what it asks for.
+
+:::
+
+:rule[L2] proves that the citations were shown, not that they were read.
+
 ### Implementation Status
 
 Status belongs to a rule, because one page usually holds built and unbuilt rules side by side. A rule with no mark is
@@ -73,12 +102,12 @@ An audit is a person reading a page and deciding whether to stand behind it. Wha
 reader sees is computed by comparing that digest with the page as it is now, so an edit after an audit shows at once
 and nobody has to remember to flip a flag.
 
-| Status            | What it says                                                                                       | Recorded as                          |
-| ----------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| Audited           | Read and approved, and nothing has changed since.                                                  | A stamp                              |
-| Requires re-audit | The text was approved, but not as it stands: it changed, or it was split out of an approved page.  | A stamp, or `split-from`             |
-| Requires review   | Read, and approval withheld: something changed or is undecided, and it needs another pass.         | A stamp with `review`, which says why |
-| Unaudited         | Nobody has read it.                                                                                | `audit: none`                        |
+| Status            | What it says                                                                                      | Recorded as                           |
+| ----------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| Audited           | Read and approved, and nothing has changed since.                                                 | A stamp                               |
+| Requires re-audit | The text was approved, but not as it stands: it changed, or it was split out of an approved page. | A stamp, or `split-from`              |
+| Requires review   | Read, and approval withheld: something changed or is undecided, and it needs another pass.        | A stamp with `review`, which says why |
+| Unaudited         | Nobody has read it.                                                                               | `audit: none`                         |
 
 Requires review is not Tentative. Tentative describes the text: it is a proposal. Requires review describes the
 reading: the page is the contract, and the reader is not satisfied with it yet.
@@ -148,7 +177,7 @@ examples live where sealing happens, in SDK doctests and CLI transcripts.
 
 The binding dump is this repository's own format, because uniffi offers no stable description of a namespace. It
 also carries each language's hand-written platform adapters, and fails when one is missing. The browser digest is the
-caller-facing half of the file wasm-bindgen emits. Rustdoc is the one exception to R5: the workspace is
+caller-facing half of the file wasm-bindgen emits. Rustdoc is the one exception to :rule[R5]: the workspace is
 `publish = false`, so docs.rs never builds it, and it is published to GitHub Pages on each push to `master`. The
 generated REST client (`capsule_sdk::rest`) is not a reference surface: REST is documented once, as its OpenAPI pages.
 
@@ -235,7 +264,8 @@ wrong in prose fails nothing: that is what the audit is for.
 
 ## Validation
 
-- Rule syntax: `capsule-docs/scripts/rules.test.mjs`. Audit stamps: `capsule-docs/scripts/page-audit.test.mjs`.
+- Rule syntax: `capsule-docs/scripts/rules.test.mjs`. The rule lock: `capsule-docs/scripts/rule-lock.test.mjs`.
+  Citations: `capsule-docs/src/lib/remark-references.test.mjs`. Audit stamps: `capsule-docs/scripts/page-audit.test.mjs`.
 - `mise run check-docs-truth` proves every linked file, anchor, route, rule, embed and `governs` entry exists.
 - `mise run check-docs` formats, lints, tests and builds the site.
 - Version routing: `capsule-docs/src/lib/docs-router.test.mjs`. Generation: `capsule-docs/scripts/gen-reference.test.mjs`.
@@ -245,4 +275,4 @@ wrong in prose fails nothing: that is what the audit is for.
 
 Per-endpoint lifecycle metadata in the OpenAPI document (stability, permission, changelog) is not designed. The docs
 are English only until v1
-([ADR-0040](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0040-the-docs-are-english-only-until-v1.md)).
+(:adr[0040]).

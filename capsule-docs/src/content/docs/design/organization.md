@@ -228,7 +228,7 @@ V3. The surface passes the platform's automated accessibility audit with no excl
 
 :::rules[Hiding]{complete}
 
-H1. A hidden asset, a sidecar register that is visible when absent, is left out of every default view and appears only in the Hidden view, behind fresh local authentication ([](/design/local-gallery/#sr1)).
+H1. A hidden asset, a sidecar register that is visible when absent, is left out of every default view and appears only in the Hidden view, behind fresh local authentication (:rule[design/local-gallery#SR1]).
 
 H2. Hiding is neither deletion nor access control: the asset keeps its album and keeps syncing.
 

@@ -125,7 +125,7 @@ V5 (planned #1594). Every production file download uses that resumable path. Tod
 
 V6. The client recomputes the content hash against the requested address. A mismatch discards the bytes.
 
-V7 (planned #1388). Before extending a partial, a client holding the key verifies the held prefix chunk by chunk against the STREAM tags and truncates at the first failure. A keyless holder relies on V6.
+V7 (planned #1388). Before extending a partial, a client holding the key verifies the held prefix chunk by chunk against the STREAM tags and truncates at the first failure. A keyless holder relies on :rule[V6].
 
 V8 (planned #1508). A mismatch is retried once from the same server, then classified. Bytes in an address disagreement are kept ([](/design/cryptography/encryption/#reading-a-blob)).
 
@@ -137,7 +137,7 @@ V11. Plaintext lands under its final name only after the whole blob verified.
 
 V12 (planned #1594). Hashing and decrypting are one streaming read, with no ciphertext staged on disk and read again. An interrupted restore resumes by re-sealing the held plaintext prefix, or starts over. Today restore stages the ciphertext.
 
-V13 (planned #1388, #1693). A representation that is only displayed may stream into the decoder as each chunk verifies against the manifest's signed root of chunk hashes ([](/design/core/crypto/payloads/#l1)). A STREAM tag alone is not enough: it proves that a holder of the key sealed the chunk, not that the signer did. Nothing decoded this way is cached, exported or promoted before V6 passes. Today nothing is decoded before V6.
+V13 (planned #1388, #1693). A representation that is only displayed may stream into the decoder as each chunk verifies against the manifest's signed root of chunk hashes (:rule[design/core/crypto/payloads#L1]). A STREAM tag alone is not enough: it proves that a holder of the key sealed the chunk, not that the signer did. Nothing decoded this way is cached, exported or promoted before :rule[V6] passes. Today nothing is decoded before :rule[V6].
 
 V14. Discarding the only local copy of a local-origin asset is gated by [](/design/transfer/durability/#verify-before-destroy). Re-fetchable blobs are always safe to drop.
 

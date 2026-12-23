@@ -65,7 +65,7 @@ T5. A restore before `retention_until` recovers the asset and appends a record. 
 
 T6. A restore the server accepts at or after `retention_until`, by its trusted clock, is refused `409 error.upload.retention_elapsed` and writes nothing, whether or not the purge has run.
 
-T7. A purged asset cannot be restored. A restore that meets a committed purge is refused as in T6 even if it was accepted in time, and one refused earlier leaves the asset in the trash until the purge.
+T7. A purged asset cannot be restored. A restore that meets a committed purge is refused as in :rule[T6] even if it was accepted in time, and one refused earlier leaves the asset in the trash until the purge.
 
 :::
 

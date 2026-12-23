@@ -36,11 +36,11 @@ T5. The tuple is an additive key: an older reader keeps it under both signatures
 
 :::
 
-Derivatives already keep unknown keys, so T5 holds for readers today.
+Derivatives already keep unknown keys, so :rule[T5] holds for readers today.
 
 ## What Can Be Re-Optimised
 
-Thumbnails and previews with an outdated tuple and embeddings of a superseded model ([](/design/ai/#generation-cutover)) are replaced by `derivative-replace`. A format a newer build can now encode is added by `derivative-add`. A newer LQIP format, or a newer metadata extractor, is a `metadata-update`, and as-imported values are never overwritten ([](/design/metadata/#as-imported-and-user-values)). Both derivative actions are in the closed set and nothing emits one. Originals are never re-optimised ([](/design/thumbnails/#m2)).
+Thumbnails and previews with an outdated tuple and embeddings of a superseded model ([](/design/ai/#generation-cutover)) are replaced by `derivative-replace`. A format a newer build can now encode is added by `derivative-add`. A newer LQIP format, or a newer metadata extractor, is a `metadata-update`, and as-imported values are never overwritten ([](/design/metadata/#as-imported-and-user-values)). Both derivative actions are in the closed set and nothing emits one. Originals are never re-optimised (:rule[design/thumbnails#M2]).
 
 ### Units and Atomicity
 
@@ -70,7 +70,7 @@ P5. Repair is not re-optimisation. Data that is missing, corrupt or fails verifi
 
 P6. The policy covers derived data that is stored, signed or uploaded. A purely local cache, such as the search index, is rebuilt without asking. A new asset is always generated with the current version.
 
-P7. The CLI counts current, outdated, unknown and missing derivatives per role, and starts a run only with the facts of P2 shown and confirmed. With `--json` and no explicit yes it refuses.
+P7. The CLI counts current, outdated, unknown and missing derivatives per role, and starts a run only with the facts of :rule[P2] shown and confirmed. With `--json` and no explicit yes it refuses.
 
 :::
 
@@ -122,10 +122,10 @@ R7. A federated peer receives the replacement as a new manifest, inside its pull
 
 ## Validation
 
-The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`. It starts from staleness alone, which P1 refuses.
+The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`. It starts from staleness alone, which :rule[P1] refuses.
 
 Not tested, because unbuilt: the golden outputs; that nothing starts a run by itself; a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep; a newer tuple on an older reader.
 
 ## Gaps
 
-Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), signer check [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open, and the page's promotion waits on it ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled E2 refuses.
+Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), signer check [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open, and the page's promotion waits on it ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.

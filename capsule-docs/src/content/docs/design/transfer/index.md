@@ -27,7 +27,7 @@ The metadata feed that tells a client what exists is [](/design/sync/). Wire sha
 
 The server never holds a key, so it cannot look at a photo and see that it is damaged. Every integrity claim must rest on hashes and signatures, checked by whichever side can check them. Three failures matter most: the server acknowledges bytes that never reached the disk, an index row names bytes that are gone, and a client deletes the only good copy because it trusted either.
 
-Two limits hold whatever the code does. No software can detect storage that acknowledges a flush and then loses it ([](#a1)). And a malicious server can always delete what it holds: the protocol makes that provable ([](/design/transfer/durability/#proof-of-loss)), not impossible.
+Two limits hold whatever the code does. No software can detect storage that acknowledges a flush and then loses it (:rule[A1]). And a malicious server can always delete what it holds: the protocol makes that provable ([](/design/transfer/durability/#proof-of-loss)), not impossible.
 
 ## Flow
 
@@ -115,7 +115,7 @@ F2 (planned #1368). An error while committing a blob or syncing its directory fa
 
 F3 (planned #1592). An `fsync` error on an owner-ledger append seals the segment: the process appends nothing more to it and refuses the owner's writes until a restart re-verifies the tail against its anchor. Today the append is cut back and the next one proceeds.
 
-F4 (planned #1543). Any of F1 to F3 marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
+F4 (planned #1543). Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
 
 F5 (planned #1593). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
 
@@ -208,7 +208,7 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 - Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
 - No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
 - Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
-- Not tested: a failing `fsync`, a power cut, and a client flush failure (F5). No hook injects them.
+- Not tested: a failing `fsync`, a power cut, and a client flush failure (:rule[F5]). No hook injects them.
 
 ## Gaps
 

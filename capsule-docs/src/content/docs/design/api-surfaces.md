@@ -16,7 +16,7 @@ A server with several transports has several parsers, several sets of errors and
 
 A contract written twice drifts. A client that reads a document the server does not honour fails in the field. A server that could evaluate queries over content would need keys.
 
-Not every call goes through the generated client yet, against A4. Upload, ranged reads, album provisioning, storage verification, four signed CBOR operations and the whole web client are hand-written ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
+Not every call goes through the generated client yet, against :rule[A4]. Upload, ranged reads, album provisioning, storage verification, four signed CBOR operations and the whole web client are hand-written ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
 
 ## Design
 
@@ -34,7 +34,7 @@ flowchart LR
 
 :::rules[The contract]{complete}
 
-A1. The server has one transport. GraphQL and gRPC are retired and do not return ([ADR-0001](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0001-the-public-server-surface-is-kynos-rest-only.md)).
+A1. The server has one transport. GraphQL and gRPC are retired and do not return (:adr[0001]).
 
 A2. The checked-in document is the contract and the generator's input. It is emitted at a pinned version, 3.2, so it does not change when the framework would choose another, and emitting fails on what that version cannot express instead of dropping an operation.
 

@@ -22,7 +22,7 @@ whatever the client remembers about its own sends carries no weight.
 The first upload protocol was a sequential append. A chunk had to start at exactly the byte count the
 server had received, and one chunk was in flight per session. Reviewing it before it was ratified found
 four ways it would misbehave on a bad link, listed in
-[ADR-0014](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0014-uploads-are-ranges-on-a-block-grid-over-any-http-version.md):
+:adr[0014]:
 
 - The request that completed a file waited for the server to hash the whole file again, which a
   reverse proxy can time out.

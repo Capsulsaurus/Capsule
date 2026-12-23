@@ -21,8 +21,8 @@ The network is not trusted. A hotel or campus puts strangers on the same private
 
 Peering is an accelerator and never a replacement for the server. A copy on another device is never custody: only a server's receipt releases a local original (invariant 7 of [](/design/versioning/#system-invariants)). Three limits apply today:
 
-- **Nothing advertises or browses.** The mDNS responder is not built, and the command line takes an address instead (D4).
-- **No fixture pins the wire format**, so a change to it would not fail a build (W8).
+- **Nothing advertises or browses.** The mDNS responder is not built, and the command line takes an address instead (:rule[D4]).
+- **No fixture pins the wire format**, so a change to it would not fail a build (:rule[W8]).
 - Anyone on the network can spend the handshake budget of their own address and learn, once advertising exists, that some Capsule device is present. They do not learn whose.
 
 ## Trust Model
@@ -169,8 +169,8 @@ A vanished peer equals no peer. A ranged transfer resumes, and the order of tran
 
 Channel: `peering/tests.rs::mtls_handshake_rejects_a_revoked_device`, `peering/tests.rs::mtls_handshake_rejects_a_foreign_ik`, `peering/tests.rs::a_reflected_own_hello_is_refused`, `peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`, `peering/tests.rs::peer_revoked_mid_session_is_cut_off_and_its_later_deliveries_quarantined`, `peering/tests.rs::handshake_limiter_many_addresses_in_one_prefix_cannot_lock_out` and `peering/tests.rs::only_local_network_addresses_are_lan`. Discovery: `peering/tests.rs::mdns_advert_rotates_at_least_every_24h_and_never_collides_across_boots`, over a mock. Sync: `peering/tests.rs::tombstoned_asset_is_not_resurrected`, `peering/tests.rs::partial_asset_is_not_applied`, `peering/tests.rs::stale_revival_is_quarantined_not_overwritten`, `peering/tests.rs::ranged_transfer_resumes_across_a_lan_drop_with_zero_duplicate_bytes` and `sync/tests.rs::an_unreadable_tombstone_store_refuses_the_pull`. The floor: `peering_state/tests.rs::peer_state_that_outlives_its_floor_is_refused_not_started_at_zero`. `peering/tests.rs::e2e_lan_sync_then_server_reconciliation` runs two devices and a server.
 
-Nothing tests a real mDNS advertisement, and W8 has no fixtures.
+Nothing tests a real mDNS advertisement, and :rule[W8] has no fixtures.
 
 ## Gaps
 
-D4 and W8.
+:rule[D4] and :rule[W8].

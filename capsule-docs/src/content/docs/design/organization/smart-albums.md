@@ -62,7 +62,7 @@ E3 (planned #1381). Text compares after NFC, Unicode default case folding and th
 
 E4. `within` and `near` use the location normalized to WGS-84 and geodesic distance on its ellipsoid, computed with pure-Rust `libm` everywhere. A GCJ-02 location normalizes approximately, and so may fall just across a boundary, but does so identically on every device.
 
-E5 (planned #1381). A definition that asks for hidden assets is evaluated only in a context that passed the Hidden view's gate ([](/design/local-gallery/#sr1)). Elsewhere it matches nothing.
+E5 (planned #1381). A definition that asks for hidden assets is evaluated only in a context that passed the Hidden view's gate (:rule[design/local-gallery#SR1]). Elsewhere it matches nothing.
 
 E6 (planned #1276). A `tags_ai` term reads the current generation of its task and never a pinned release, and results of a superseded generation do not match ([](/design/ai/#generation-cutover)).
 
@@ -76,7 +76,7 @@ E9 (planned #1381). A saved search stores the predicate the live search ran, and
 
 ## Validation
 
-The label term is tested in `capsule-core/src/sidecar/smart_album/tests.rs::matching_is_exact_and_case_sensitive`. It compares exactly today, so E3 will change it. The location terms are tested in `capsule-core/src/sidecar/smart_album/gps/tests.rs::spatial_terms_normalize_gcj02` and its neighbours, and against the location index ([](/design/places/#validation)). The rest has no code; its test is one definition evaluated on every target, with identical bytes.
+The label term is tested in `capsule-core/src/sidecar/smart_album/tests.rs::matching_is_exact_and_case_sensitive`. It compares exactly today, so :rule[E3] will change it. The location terms are tested in `capsule-core/src/sidecar/smart_album/gps/tests.rs::spatial_terms_normalize_gcj02` and its neighbours, and against the location index ([](/design/places/#validation)). The rest has no code; its test is one definition evaluated on every target, with identical bytes.
 
 ## Open Decisions
 

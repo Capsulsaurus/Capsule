@@ -191,7 +191,7 @@ A principle is enforced where it is made concrete, so these tests belong to othe
 - A newer catalog is left alone: `capsule-library/src/db/migrate/tests.rs::refusal_leaves_the_catalog_untouched`.
 - Unknown keys survive a re-sign: `capsule-core/tests/codec_properties.rs::sidecar_unknown_fields_survive_a_re_sign`.
 
-P10 and P11 have no test that checks them everywhere.
+:rule[P10] and :rule[P11] have no test that checks them everywhere.
 
 ### Validation Tiers
 

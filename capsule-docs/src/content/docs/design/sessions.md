@@ -10,7 +10,7 @@ governs:
   - capsule-core/src/crypto/revoke.rs
 ---
 
-After a sign-in, a client works through a session. A session has to survive months of offline use, end at once when its owner says so, and be worth little to a thief. It proves only that this server issued it. It never proves who the user is, and it opens no encrypted content ([](/design/authentication/#a1)).
+After a sign-in, a client works through a session. A session has to survive months of offline use, end at once when its owner says so, and be worth little to a thief. It proves only that this server issued it. It never proves who the user is, and it opens no encrypted content (:rule[design/authentication#A1]).
 
 ## Threat
 
@@ -46,11 +46,11 @@ T2. Every token names its kind: access, refresh, or the half-finished second fac
 
 T3. The ledger holds session ids, accounts and timestamps and no bearer secret, so a leaked database, replica or backup yields no live session by itself.
 
-T4. One token key is valid at a time. There is no overlap and no grace window: rotating the key invalidates every outstanding token and signs every device out. The same key signs federation capabilities and requests, so a rotation also cuts every peer until its operator pins the new key ([](/design/federation/#k1)). The key turns a leaked database into every live session, so it is the deployment's most sensitive secret ([](/guides/self-hosting/)).
+T4. One token key is valid at a time. There is no overlap and no grace window: rotating the key invalidates every outstanding token and signs every device out. The same key signs federation capabilities and requests, so a rotation also cuts every peer until its operator pins the new key (:rule[design/federation#K1]). The key turns a leaked database into every live session, so it is the deployment's most sensitive secret ([](/guides/self-hosting/)).
 
 T5. Token expiry is judged against the server's own clock with no leeway.
 
-T6. The access-token lifetime is fixed and not configurable. It bounds what a lost token buys. What a revoked token buys is bounded by [](#r3).
+T6. The access-token lifetime is fixed and not configurable. It bounds what a lost token buys. What a revoked token buys is bounded by :rule[R3].
 
 T7. A session id is a UUIDv7 and is not a secret.
 
@@ -78,7 +78,7 @@ L4 (planned #1542). Refreshes are budgeted per lineage, so a stolen token cannot
 
 :::rules[Expiry]{complete}
 
-E1. A session ends on sliding expiry, hard expiry, rotation, a password change, or revocation by the user or the operator, and for no other reason. The server never revokes on a heuristic. The one automatic revocation is reuse ([](#l2)).
+E1. A session ends on sliding expiry, hard expiry, rotation, a password change, or revocation by the user or the operator, and for no other reason. The server never revokes on a heuristic. The one automatic revocation is reuse (:rule[L2]).
 
 E2. Sliding expiry is 180 days without an issuance, by default. A refresh resets it. Activity alone does not.
 

@@ -20,7 +20,7 @@ The server holds ciphertext blobs and a key-free index that maps assets to them.
 
 Two systems must agree, a filesystem and a database, and no transaction spans them. A crash, a full disk or a race can leave them apart in two ways, and only one is dangerous. A blob with no row wastes space. A row with no blob is a lost photo. Every rule below is arranged so that a fault produces the first and never the second, and so that a doubt keeps bytes rather than removing them.
 
-Three limits apply today: the collector can still race a commit ([](#gc5)), a guest's photo waiting for review can be collected ([](#gc3)), and nothing stops two servers on one root ([](#ro1)).
+Three limits apply today: the collector can still race a commit (:rule[GC5]), a guest's photo waiting for review can be collected (:rule[GC3]), and nothing stops two servers on one root (:rule[RO1]).
 
 ## Blob Store Layout
 
@@ -54,7 +54,7 @@ B2. Commit order is: staged bytes fsynced, each newly created shard directory fs
 
 B3 (planned #1367). A commit onto an address already present renames the verified stage over the file there. Today the stage is discarded and the unread file kept.
 
-B4 (planned #1368). A failed flush is never retried and fails the operation it belongs to ([](/design/transfer/#f1)).
+B4 (planned #1368). A failed flush is never retried and fails the operation it belongs to (:rule[design/transfer#F1]).
 
 B5. The shard path is derived from the 64-character digest. Changing the digest is a layout change, refused at compile time.
 
@@ -90,7 +90,7 @@ RO2 (planned #1243). `rebuild --apply` takes the same lock. `gc`, `purge` and `s
 
 :::
 
-Scaling is therefore vertical first, then by read replicas of PostgreSQL. [ADR-0025](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0025-a-blob-root-has-exactly-one-serving-process.md) records the alternatives.
+Scaling is therefore vertical first, then by read replicas of PostgreSQL. :adr[0025] records the alternatives.
 
 ## Blob Root Filesystem Contract
 

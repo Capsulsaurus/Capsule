@@ -22,7 +22,7 @@ Any server may meet any client: an app months older than its server, a server ol
 
 The dangerous mismatch is not the one that fails. It is the one that half succeeds: an old client reads a newer record, drops the field it does not know, signs what is left and uploads it. Every signature verifies and a user's data is gone. The other direction is as bad: a migration that resets what it cannot read. So the rules below prefer a refused write to a clever one, everywhere.
 
-Two limits are admitted here. Unknown keys nested inside a known sidecar value do not survive today ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), and registers still order writes by device clocks ([](/design/threat-model/risks/#r12)), so invariants 2 and 6 hold only in part.
+Two limits are admitted here. Unknown keys nested inside a known sidecar value do not survive today ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), and registers still order writes by device clocks (:rule[design/threat-model/risks#R12]), so invariants 2 and 6 hold only in part.
 
 ## System Invariants
 
@@ -92,9 +92,9 @@ C2. Rebuilding from sidecars repairs an index known to be wrong ([](/design/file
 
 C3. A catalog stamped above the binary's version is refused with an error naming both versions, and left byte for byte untouched (invariant 5). An older binary writing to it would fill columns it does not know are authoritative.
 
-C4. The CLI's own database (the sync store, and peering's directory floor and tombstones) follows C1 and C3 with its own version. A copy an earlier build wrote is adopted in place in one transaction, and one that lists an unknown migration is refused untouched, so peering state is never discarded.
+C4. The CLI's own database (the sync store, and peering's directory floor and tombstones) follows :rule[C1] and :rule[C3] with its own version. A copy an earlier build wrote is adopted in place in one transaction, and one that lists an unknown migration is refused untouched, so peering state is never discarded.
 
-C5. A step may drop derived state that inference or generation refills, such as the vector index ([](/design/ai/#v1)), and nothing a sidecar or the user wrote.
+C5. A step may drop derived state that inference or generation refills, such as the vector index (:rule[design/ai#V1]), and nothing a sidecar or the user wrote.
 
 :::
 
@@ -129,7 +129,7 @@ stateDiagram-v2
     Frozen --> Active: AlbumTombstone commit,<br/>queued v_old writes replayed
 ```
 
-1. **Propose.** One of the album owner's devices sends `UpgradeIntent { album_id, from_version, to_version, intent_id, proposer_device, deadline }`, signed by its device key, under the owner's session. A member and the server each refuse an intent whose `album_id` is not the album it was sent to, or whose proposer is revoked in the device directory; a member also refuses one whose MLS sender leaf is not the proposer's. `deadline` is a duration (E4). Expiry is measured on the server's clock. Only one intent may be live per album. Any of the owner's devices that holds the live `intent_id` can abort it, so one compromised device cannot hold an album read-only past an abort by another.
+1. **Propose.** One of the album owner's devices sends `UpgradeIntent { album_id, from_version, to_version, intent_id, proposer_device, deadline }`, signed by its device key, under the owner's session. A member and the server each refuse an intent whose `album_id` is not the album it was sent to, or whose proposer is revoked in the device directory; a member also refuses one whose MLS sender leaf is not the proposer's. `deadline` is a duration (:rule[E4]). Expiry is measured on the server's clock. Only one intent may be live per album. Any of the owner's devices that holds the live `intent_id` can abort it, so one compromised device cannot hold an album read-only past an abort by another.
 2. **Quiesce.** Members queue new writes locally, flagged with the `intent_id`. The server refuses writes that do not name the live `intent_id` (`409 error.upload.album_quiescing`).
 3. **Drain.** The ceremony waits until no upload session against the album is in flight. On expiry it aborts by absence of state, and queued writes return to the old album.
 4. **Tombstone.** The proposing device commits `AlbumTombstone { intent_id, frozen_state_hash }`, a hash over the album's members, accepted manifests and provenance head. Every member recomputes it; a mismatch aborts the upgrade for that member.

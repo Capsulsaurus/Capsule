@@ -47,7 +47,7 @@ G1. Every file and metadata blob is encrypted on the client before it crosses a 
 
 G2. The encryption module is the only caller of AES-256-GCM for user data. Key wraps, master-key seals and the backup ledger call it for keys ([](/design/core/crypto/envelopes/)).
 
-G3. Page alignment ([](/design/principles/#p11)) governs buffers and files written whole, not offsets inside a blob, so the planned header may put every chunk 56 bytes off a page.
+G3. Page alignment (:rule[design/principles#P11]) governs buffers and files written whole, not offsets inside a blob, so the planned header may put every chunk 56 bytes off a page.
 
 :::
 
@@ -129,7 +129,7 @@ A blob that will not open is in exactly one state, decided by the first test tha
 
 | #   | State                    | First failing test                                                                       | What the client does                                                                                                                                                                                                          |
 | --- | ------------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Corrupt**              | SHA-256 is not the expected address. With no expected address, a wrong `magic`           | Never decrypt. Discard, fetch from another copy ([](/design/backup-recovery/#recovery-paths), path 6), report the holder. With a valid receipt, see R4                                                                        |
+| 1   | **Corrupt**              | SHA-256 is not the expected address. With no expected address, a wrong `magic`           | Never decrypt. Discard, fetch from another copy ([](/design/backup-recovery/#recovery-paths), path 6), report the holder. With a valid receipt, see :rule[R4]                                                                 |
 | 2   | **Unsupported**          | `magic` is right, and the version, kind or suite is unknown                              | Never delete. Keep blob and records, ask for an update ([](/design/versioning/#system-invariants) 2 and 5)                                                                                                                    |
 | 3   | **Bad structure**        | The address matches, and `magic`, reserved bytes or agreement with the manifest is wrong | As 6                                                                                                                                                                                                                          |
 | 4   | **Key not held**         | No AMK for the epoch, or no share key                                                    | Within the attested range: _pending_, obtain the key and retry. Outside the album's history entitlement: a placeholder and not an error. Above the attested ceiling: terminal reject                                          |
@@ -146,7 +146,7 @@ R3. A writer of plaintext discards what it emitted from a blob that is later cla
 
 R4. A state 1 blob whose expected address a valid custody receipt names ([](/design/transfer/durability/#custody-receipts)) is kept, reported as an address disagreement ([](/design/threat-model/risks/)), and still never decrypted.
 
-R5. The states and R4 are typed outcomes in the SDK, over FFI and in `--json`.
+R5. The states and :rule[R4] are typed outcomes in the SDK, over FFI and in `--json`.
 
 :::
 
@@ -154,7 +154,7 @@ R5. The states and R4 are typed outcomes in the SDK, over FFI and in `--json`.
 
 :::rules[Agreement]{complete planned="#1357"}
 
-N1. A manifest holder, and the server at finalize, compare each blob's header with its manifest without a key: the suite, the epoch as H5 says, the STREAM nonce prefix, and the mirrored commitment.
+N1. A manifest holder, and the server at finalize, compare each blob's header with its manifest without a key: the suite, the epoch as :rule[H5] says, the STREAM nonce prefix, and the mirrored commitment.
 
 N2. On disagreement the server refuses the bundle, and a client classifies state 3.
 
@@ -304,7 +304,7 @@ Q4 (planned #1409). The server refuses at finalize a manifest that repeats an ea
 | A missing key, a wrong or forged one               | State 4 or 5                                                                         |
 | Sealed badly by the uploader                       | State 6                                                                              |
 | A nonce was reused                                 | Re-seal with a `replace` under a fresh prefix. Exposure is confined to that file key |
-| Sealed bytes do not open (W1)                      | The write aborts and the source is kept                                              |
+| Sealed bytes do not open (:rule[W1])               | The write aborts and the source is kept                                              |
 
 ## Validation
 

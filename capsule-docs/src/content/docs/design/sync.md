@@ -21,7 +21,7 @@ Three limits remain:
 
 - **Withholding is undetectable.** An asset the server never serves, and a `delete` made elsewhere that it drops, look like ones never made. Nothing on this page detects that, and no gap will close it.
 - **An album page discloses index facts.** A member who cannot decrypt older epochs still sees how many entries there are, their sizes, types, times, author devices and action history. The history policy bounds what they can decrypt, never what the feed lists.
-- **Two clients keep less.** The native bindings' feed pull and the web client hold a cursor but no epoch and no chain heads ([](#c8)). The library still refuses what is older than what it holds.
+- **Two clients keep less.** The native bindings' feed pull and the web client hold a cursor but no epoch and no chain heads (:rule[C8]). The library still refuses what is older than what it holds.
 
 ## Discovering What Changed
 
@@ -88,7 +88,7 @@ C6. A client resyncs only to an epoch above the one it persisted. The number is 
 
 C7. Across a resync the client keeps each asset's chain head. An entry that is that head is a no-op, one that descends from it applies, and anything else is kept as held, shown and re-announced, deletions included ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)). A purge ends an asset already deleted here and takes back nothing else.
 
-C8 (planned #1604). C6 and C7 hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
+C8 (planned #1604). :rule[C6] and :rule[C7] hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
 
 C9 (planned #1628). Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at.
 

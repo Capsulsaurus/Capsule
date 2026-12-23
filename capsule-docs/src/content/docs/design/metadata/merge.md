@@ -20,7 +20,7 @@ rename that wins because its device's clock was wrong. A divergence is the milde
 and they are different answers.
 
 Merging decides between writes that are already authorized. It does not decide who may write: a device that holds the
-album's write key can overwrite any field, visibly and in the chain ([](/design/threat-model/#c2)).
+album's write key can overwrite any field, visibly and in the chain (:rule[design/threat-model#C2]).
 
 ## Design
 
@@ -44,7 +44,7 @@ sequenceDiagram
 ```
 
 The last step is the part that is missing. The server refuses the stale write, so nothing is overwritten, but no client
-merges the two sidecars and re-signs ([](/design/metadata/#l3)). A test of the sets and registers alone does not show
+merges the two sidecars and re-signs (:rule[design/metadata#L3]). A test of the sets and registers alone does not show
 that two devices converge.
 
 ## Add ids
@@ -73,7 +73,7 @@ The operation refuses it; merging another replica's set takes the union of its r
 
 Every register needs an answer to one question: of two writes, which is later? A clock cannot answer it, because a
 device chooses its own clock. The answer is the write's **position in signed history**: how many accepted writes came
-before it, which every reader can check and no device can choose ([ADR-0043](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0043-concurrent-edits-are-ordered-by-their-place-in-signed-history.md)).
+before it, which every reader can check and no device can choose (:adr[0043]).
 
 An asset already has such a history, its provenance chain. Album, stack and group documents get one of their own: each
 version names the version it replaces. A write's **stamp** is then three values, compared in order: its depth in that
@@ -131,7 +131,7 @@ R7. A write whose stamp does not parse changes nothing.
 :::rules[Registers today]{complete}
 
 D1. The code orders by `ts` and then device id, so a wrong clock reorders edits, two values with one `ts` from one device
-diverge, and the log is kept in arrival order. R1 to R7 replace this.
+diverge, and the log is kept in arrival order. :rule[R1] to :rule[R7] replace this.
 
 D2 (planned #1503). A rating keeps no displaced log, in the schema or on the wire.
 
@@ -164,7 +164,7 @@ non-secret pointer on the server ([](/design/organization/#the-default-album)).
 ## Grouping
 
 Grouping is where two devices disagree most visibly, because the same album then looks different on each. The requirement
-is [](/design/metadata/#f1); this is how each structure meets it, and the list is closed.
+is :rule[design/metadata#F1]; this is how each structure meets it, and the list is closed.
 
 | Structure                                       | Mechanism                                       | Why it converges                                                            | Today                                                                         |
 | ----------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
@@ -184,7 +184,7 @@ G1. Album membership is not a CRDT. It has a total order of its own.
 ## AI tags
 
 A model's guess and a person's statement look alike once stored. So they are stored apart
-([](/design/metadata/#w1)), and only a person moves one across.
+(:rule[design/metadata#W1]), and only a person moves one across.
 
 :::rules[AI tags]{complete}
 

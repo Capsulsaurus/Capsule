@@ -21,7 +21,7 @@ Both positions came from the same rule, and only one of them follows from what t
 
 No wake transport and no relay is built. v1 has local alerts only, composed on the device
 ([](/design/notifications/#tier-0--local-alerts)).
-[ADR-0033](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0033-a-contentless-public-push-relay-wakes-clients.md)
+:adr[0033]
 is accepted. The contract page is still tentative, and the older notifications page still states the
 older rule and has yet to be changed. The relay would come after v1. Only names are reserved for it
 before then.
@@ -54,7 +54,7 @@ happens to the relay.
 
 ## What the rule was for
 
-Stated as a property of credentials, the rule had hidden its purpose. ADR-0033 names two:
+Stated as a property of credentials, the rule had hidden its purpose. :adr[0033] names two:
 
 1. The server depends on nobody.
 2. Nobody outside the deployment learns what happens in a library.
@@ -97,7 +97,7 @@ that sent the handle, and when. It can tell that a device uses a given server, a
 device's servers with each other. A relay and a server acting together can link an account to a token.
 Apple or Google sees the token, the app and the timing.
 
-Jitter, a floor between wakes and not logging identifiers reduce this. They do not remove it. ADR-0033
+Jitter, a floor between wakes and not logging identifiers reduce this. They do not remove it. :adr[0033]
 therefore requires the opt-in text to say what the relay learns, the linking included. Hiding the
 server's address behind Oblivious HTTP was considered and is not proposed for the first release.
 
@@ -108,7 +108,7 @@ may be specified against a faster bound than "usually within the hour"
 ([](/design/apps/platform/push-relay/#platform-payload-and-limits)).
 
 It also costs the project something it did not have: a public service, with keys to keep, abuse to handle
-and someone on call. If the relay ends one day, users lose timeliness and nothing else. ADR-0033 counts
+and someone on call. If the relay ends one day, users lose timeliness and nothing else. :adr[0033] counts
 both sides of that.
 
 ## What is to run

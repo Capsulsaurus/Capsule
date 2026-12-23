@@ -131,8 +131,8 @@ W1. One idea per sentence. Cut words, never technical depth.
 
 W2. A table compares items on two or more attributes. A list is a procedure, a closed enumeration or a block of rules.
 
-W3. A link to a page, heading or rule on this site is written with empty text and takes its target's name. The build refuses
-any other.
+W3. A link to a page or heading on this site is written with empty text and takes its target's name. A rule and a decision
+record are cited as :rule[design/developer-docs#L4] says. The build refuses any other form.
 
 W4. The first mention of a library or of a standard on a page links itself. Later ones stay plain, and neither looks like
 a link the author chose. The names are in `library-links.mjs` and `terms.mjs`.

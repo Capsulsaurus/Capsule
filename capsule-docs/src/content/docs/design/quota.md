@@ -15,7 +15,7 @@ A server has one disk and many accounts, and cannot tell a photo from noise. Quo
 
 An uploader who fills the disk for everyone, a leaked upload link, a peer server pushing without end, and an accounting error that refuses a legitimate backup.
 
-Today the first is undefended by quota: **every deployment runs without limits**, because none can be configured ([](#t4)), and nothing keeps space in reserve to let the last uploads finish ([](#e6)). A full disk is answered wherever it is met, finalization included.
+Today the first is undefended by quota: **every deployment runs without limits**, because none can be configured (:rule[T4]), and nothing keeps space in reserve to let the last uploads finish (:rule[E6]). A full disk is answered wherever it is met, finalization included.
 
 ## Accounting Model
 

@@ -49,10 +49,10 @@ A server that keeps the escrow and attacks it offline. A stolen session that ove
 
 What is not defended today, first:
 
-- **Any session can overwrite the escrow.** Writes are gated by an access token alone ([](#e4)), so a stolen token can destroy recoverability. It cannot read the keys.
+- **Any session can overwrite the escrow.** Writes are gated by an access token alone (:rule[E4]), so a stolen token can destroy recoverability. It cannot read the keys.
 - **A password yields everything but the secret.** Fetching the escrow needs only a session, because recovery runs on a device that holds nothing else. The secret's entropy is the whole defence.
 - **Whoever has the secret has the library**, and the same secret opens every artifact exported under it.
-- **Restore trusts a key its caller passes**, rather than finding the exporter in the account's directory ([](#b3)).
+- **Restore trusts a key its caller passes**, rather than finding the exporter in the account's directory (:rule[B3]).
 
 ## Master-Key Escrow
 
@@ -241,7 +241,7 @@ People named by the owner can recover the account when the owner cannot, after a
 
 :::rules[Trusted contacts]{complete planned="#1296"}
 
-T1. The seed is sealed under a random key split in two. The server stores one half beside the sealed seed; the other is split among the contacts, each share sealed to that contact's identity. Either side alone learns nothing, and the sealed seed is a wrap of the same seed ([](#i1)).
+T1. The seed is sealed under a random key split in two. The server stores one half beside the sealed seed; the other is split among the contacts, each share sealed to that contact's identity. Either side alone learns nothing, and the sealed seed is a wrap of the same seed (:rule[I1]).
 
 T2. A signed claim starts the notice period the owner chose: 7, 14 or 30 days. Every owner device raises a local alert on its next sync.
 
@@ -257,7 +257,7 @@ T6. Removing a contact, or rotating the recovery secret, re-issues every share a
 
 ## Recovery Verification Cadence
 
-A secret written down once and never checked is often wrong when it is needed. The check must never become a lock-out or a way to test guesses. The engine is built in the SDK; no client runs it yet ([](#q2)).
+A secret written down once and never checked is often wrong when it is needed. The check must never become a lock-out or a way to test guesses. The engine is built in the SDK; no client runs it yet (:rule[Q2]).
 
 ### Local Verification
 
@@ -295,16 +295,16 @@ R3 (planned #1636). The user types the new secret back, shares are re-issued if 
 
 ## Failure Modes
 
-| Failure                                     | Detected or contained by                       | Recovery                                                        |
-| ------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
-| Every device lost                           | The user                                       | Path 1                                                          |
-| Recovery secret lost                        | The verification check                         | [](#on-repeated-failure-guided-re-wrap), while a device remains |
-| Artifact missing an album key               | [](#b2), and refused at export                 | Export again                                                    |
-| Escrow overwritten through a stolen session | Nothing today; [](#e4) refuses it              | Set up again from a device that holds the keys                  |
-| Escrow replaced by a compromised device     | Nothing today; [](#e5) delays and announces it | Cancel with the recovery key                                    |
-| Album slot replaced by a compromised device | Nothing today; [](#e7) raises the alert        | Escrow again from a device holding the album                    |
-| Only backup made by a since-revoked device  | [](#b5), per asset                             | Restores                                                        |
-| A contact claims while the owner is fine    | Unbuilt; [](#t2)                               | Block the claim                                                 |
+| Failure                                     | Detected or contained by                         | Recovery                                                        |
+| ------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------- |
+| Every device lost                           | The user                                         | Path 1                                                          |
+| Recovery secret lost                        | The verification check                           | [](#on-repeated-failure-guided-re-wrap), while a device remains |
+| Artifact missing an album key               | :rule[B2], and refused at export                 | Export again                                                    |
+| Escrow overwritten through a stolen session | Nothing today; :rule[E4] refuses it              | Set up again from a device that holds the keys                  |
+| Escrow replaced by a compromised device     | Nothing today; :rule[E5] delays and announces it | Cancel with the recovery key                                    |
+| Album slot replaced by a compromised device | Nothing today; :rule[E7] raises the alert        | Escrow again from a device holding the album                    |
+| Only backup made by a since-revoked device  | :rule[B5], per asset                             | Restores                                                        |
+| A contact claims while the owner is fine    | Unbuilt; :rule[T2]                               | Block the claim                                                 |
 
 ## Validation
 

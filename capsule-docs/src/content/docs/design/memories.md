@@ -14,12 +14,12 @@ A memory shown unasked can hurt, or can reveal a photo the user hid. Two devices
 
 ## Generators
 
-| Generator   | Members                                                                                                                                                       | Shown                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| On This Day | Assets captured on today's month and day in an earlier year                                                                                                   | That day and for 7 days                              |
-| Trip        | A run of consecutive days, at least 20 assets, far from where the library was in the weeks around it ([](#m5)), split by place clusters ([](/design/places/)) | On its anniversaries, and once 30 days after it ends |
-| Person      | A named person's assets, sampled evenly across the years                                                                                                      | At most once per person per quarter                  |
-| Birthday    | Assets of a named person with a birth date, spread evenly across years                                                                                        | From 3 days before through the day                   |
+| Generator   | Members                                                                                                                                                         | Shown                                                |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| On This Day | Assets captured on today's month and day in an earlier year                                                                                                     | That day and for 7 days                              |
+| Trip        | A run of consecutive days, at least 20 assets, far from where the library was in the weeks around it (:rule[M5]), split by place clusters ([](/design/places/)) | On its anniversaries, and once 30 days after it ends |
+| Person      | A named person's assets, sampled evenly across the years                                                                                                        | At most once per person per quarter                  |
+| Birthday    | Assets of a named person with a birth date, spread evenly across years                                                                                          | From 3 days before through the day                   |
 
 :::rules[Generation]{complete planned="#1290"}
 
@@ -43,7 +43,7 @@ M6 (planned #1287). Person and birthday memories need named people.
 
 X1. Hidden and trashed assets are never members, and a memory never reveals that one exists. The hidden filter applies again when a memory is rendered, so a saved memory does not show an asset hidden since.
 
-X2. A hidden person ([](/design/people/#r6)) never gets a memory.
+X2. A hidden person (:rule[design/people#R6]) never gets a memory.
 
 X3. A user may exclude a person, a place or a date range. Exclusions apply before generation.
 

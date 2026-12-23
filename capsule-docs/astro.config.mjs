@@ -40,6 +40,7 @@ import rehypeNoTranslate from './src/lib/rehype-notranslate.mjs';
 import remarkLibraryLinks from './src/lib/remark-library-links.mjs';
 import remarkLinkTitles from './src/lib/remark-link-titles.mjs';
 import remarkMermaid from './src/lib/remark-mermaid.mjs';
+import remarkReferences from './src/lib/remark-references.mjs';
 import remarkRules from './src/lib/remark-rules.mjs';
 import remarkSource from './src/lib/remark-source.mjs';
 import remarkTerms from './src/lib/remark-terms.mjs';
@@ -109,6 +110,17 @@ export default defineConfig({
             remarkPlugins: [
                 // ```mermaid fences compile to themed inline SVG.
                 remarkMermaid,
+                // :rule[…] and :adr[…]. Before the titles: a rule is labelled
+                // like any site link.
+                [
+                    remarkReferences,
+                    {
+                        contentDir: fileURLToPath(
+                            new URL('./src/content/docs/', import.meta.url),
+                        ),
+                        root: fileURLToPath(new URL('..', import.meta.url)),
+                    },
+                ],
                 [
                     remarkLinkTitles,
                     {
