@@ -32,6 +32,8 @@
 //!   runs it after generating the sources.
 //! - `metadata-schema [--check]` writes the description of the sidecar types the docs render to
 //!   the committed `capsule-core/metadata-schema.json` (see [`metadata_schema`]).
+//! - `doc-tables [--check]` writes the design pages' tables that come from the code: the version
+//!   registry (see [`doc_tables`] and [`version_registry`]).
 //! - `place-datasets <index-v3.json>` pins a placewise data release: it writes the index of
 //!   place-name datasets compiled into the clients (see [`place_datasets`]).
 //! - `bench-apps <import | compare | record>` normalizes the apps' responsiveness parity
@@ -45,6 +47,7 @@
 mod architecture;
 mod bench_apps;
 mod bindings_surface;
+mod doc_tables;
 mod drop_kat;
 mod i18n;
 mod i18n_guard;
@@ -55,6 +58,7 @@ mod screenshot_tui;
 mod share_kat;
 mod test_layout;
 mod translate_readme;
+mod version_registry;
 mod wasm_surface;
 
 use std::fs;
@@ -65,7 +69,7 @@ use regex::{Captures, Regex};
 use semver::Version;
 use toml_edit::Item;
 
-const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | place-datasets <index-v3.json> | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
+const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | doc-tables [--check] | place-datasets <index-v3.json> | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
 
 /// Default output path (repo-relative) for the share-link KAT fixture the bun test consumes.
 const SHARE_KAT_OUT: &str = "capsule-web/src/generated/share-kat.json";
@@ -120,6 +124,7 @@ fn main() -> Result<()> {
             place_datasets::run(&repo_root(), Path::new(&source))
         }
         Some("metadata-schema") => metadata_schema::run(&repo_root(), check_flag(args.next())?),
+        Some("doc-tables") => doc_tables::run(&repo_root(), check_flag(args.next())?),
         Some("bench-apps") => bench_apps::run(args),
         Some("screenshot-seed") => screenshot::run_seed(&repo_root(), args),
         Some("screenshot-compose") => screenshot::run_compose(args),

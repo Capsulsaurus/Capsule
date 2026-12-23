@@ -124,6 +124,7 @@ run = [
   "mise run openapi-check-kynos",
   "mise run cli-surface-check",
   "mise run metadata-schema-check",
+  "mise run doc-tables-check",
   "mise run architecture-check",
   "mise run test-layout-check",
   "mise run license-check",
@@ -485,6 +486,16 @@ run = "cargo run --locked -q -p xtask -- metadata-schema"
 [tasks.metadata-schema-check]
 description = "Verify the committed sidecar schema matches the Rust types"
 run = "cargo run --locked -q -p xtask -- metadata-schema --check"
+
+# The design pages' tables that come from the code: the version registry. Run after adding a
+# version constant (xtask/src/version_registry.rs).
+[tasks.doc-tables]
+description = "Regenerate the design pages' tables that come from the code"
+run = "cargo run --locked -q -p xtask -- doc-tables"
+
+[tasks.doc-tables-check]
+description = "Verify the generated tables are complete and current"
+run = "cargo run --locked -q -p xtask -- doc-tables --check"
 
 # Dump the `capsule` command tree to the committed capsule-cli/cli-surface.json that the
 # documentation build renders into `/reference/cli/`. The same shape as the

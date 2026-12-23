@@ -89,6 +89,8 @@ jobs:
               # already covered here by `capsule-i18n/**` and `xtask/**`). Keep
               # the two in step.
               - 'locales/**'
+              # `doc-tables-check` compares this page's tables with the code.
+              - 'capsule-docs/src/content/docs/design/foundations/version-registry.md'
               - 'capsule-web/src/i18n/messages/**'
               - 'capsule-swift/Generated/**'
               - 'capsule-android/src/main/res/values*/strings.xml'
