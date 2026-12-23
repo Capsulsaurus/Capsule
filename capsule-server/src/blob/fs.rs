@@ -656,15 +656,21 @@ impl BlobStore for FilesystemBlobStore {
         Box::pin(async move {
             let held = quarantine_dir(&self.root);
             let destination = held.join(address.file_name());
-            match tokio::fs::rename(blob_path(&self.root, address), &destination).await {
-                Ok(()) => {}
+            let source = blob_path(&self.root, address);
+            // Nothing to move: an earlier quarantine's reason is left as it was.
+            match tokio::fs::metadata(&source).await {
+                Ok(_) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(backend("move a blob into quarantine", &error)),
+                Err(error) => return Err(backend("find a blob to quarantine", &error)),
             }
 
             // The encoding is the adapter's, not the record's: `.reason.json` is what
             // design/filesystem/server.md names, and it is written here rather than derived on
             // the port's type.
+            //
+            // It is made durable before the blob moves. A crash between the two then leaves a
+            // reason with no blob, which the listing never reads and the next attempt replaces;
+            // the other order leaves a blob with no reason, which fails the whole listing.
             let record = serde_json::json!({
                 "code": reason.code,
                 "detail": reason.detail,
@@ -681,6 +687,12 @@ impl BlobStore for FilesystemBlobStore {
                 .await
                 .map_err(|error| backend("sync a quarantine record", &error))?;
             drop(file);
+            sync_dir(&held).await?;
+            match tokio::fs::rename(&source, &destination).await {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(backend("move a blob into quarantine", &error)),
+            }
             sync_dir(&held).await?;
             self.prune_shard(address).await;
 

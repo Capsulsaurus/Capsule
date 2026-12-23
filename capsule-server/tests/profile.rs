@@ -527,6 +527,46 @@ async fn changing_a_password_answers_500_when_the_directory_cannot() {
 }
 
 #[tokio::test]
+async fn an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was() {
+    // Proving the current password freshens the session, so a session opened before the switch
+    // must not be able to do it here when `reauthenticate` refuses it.
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let session = || async {
+        let open = fixture.sessions.sessions_for_user(&user()).await;
+        open.expect("store answers")[0].authenticated_at
+    };
+    let before = session().await;
+    fixture.clock.advance(SignedDuration::from_mins(5));
+    fixture.passwords.set_disabled(true);
+
+    for current in [PASSWORD, "wrong"] {
+        let body: Value = change(
+            &fixture,
+            &bearer,
+            current,
+            NEW_PASSWORD,
+            StatusCode::FORBIDDEN,
+        )
+        .await
+        .json();
+        assert_eq!(body["code"], "error.auth.password_disabled");
+    }
+    assert_eq!(session().await, before, "the session is no fresher");
+
+    // The password did not change either.
+    fixture.passwords.set_disabled(false);
+    change(
+        &fixture,
+        &bearer,
+        PASSWORD,
+        NEW_PASSWORD,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn changing_the_password_of_a_deleted_account_is_404() {
     // Reachable only as a deletion landing between the verification and the write, which is
     // exactly what the double stages here.

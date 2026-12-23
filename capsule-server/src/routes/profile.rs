@@ -261,6 +261,16 @@ pub enum ChangePasswordRejection {
         code: crate::problem::Code,
     },
 
+    /// This deployment accepts sign-in only through its identity provider
+    /// (`PASSWORD_AUTH_DISABLED`), so no password is checked or replaced.
+    #[error("password sign-in is disabled on this server")]
+    #[problem(status = 403, title = "Password sign-in disabled")]
+    PasswordDisabled {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// The account is refusing credential attempts.
     #[error("the account is locked after too many failed attempts")]
     #[problem(status = 423, title = "Account locked")]
@@ -409,6 +419,16 @@ pub async fn change_password(
     Json(request): Json<ChangePasswordRequest>,
 ) -> Result<NoContent, ChangePasswordRejection> {
     let user = UserId::new(credential.user.as_str());
+
+    // Proving the current password makes the session fresh, so on a deployment that refuses
+    // passwords this must refuse as `reauthenticate` does, or a session opened before the
+    // switch could still pass a freshness gate with one.
+    if auth.passwords_disabled() {
+        tracing::info!(%user, "a password change was refused: password sign-in is disabled");
+        return Err(ChangePasswordRejection::PasswordDisabled {
+            code: error_codes::AUTH_PASSWORD_DISABLED.into(),
+        });
+    }
 
     if request.new_password.chars().count() < MIN_PASSWORD_LENGTH {
         return Err(ChangePasswordRejection::invalid(format!(

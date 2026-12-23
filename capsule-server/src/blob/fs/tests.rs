@@ -391,6 +391,58 @@ async fn a_quarantined_blob_keeps_a_sibling_reason_record() {
     );
 }
 
+/// The reason lands before the blob moves, so a failure between the two never leaves an object the
+/// listing cannot explain.
+#[tokio::test]
+async fn a_quarantine_that_cannot_write_its_reason_leaves_the_blob_in_place() {
+    let temp = TempStore::open().await;
+    let address = address("dead0003");
+    temp.store.put(&address, b"held").await.expect("put");
+    let reason = QuarantineReason {
+        code: "error.upload.envelope_malformed".to_owned(),
+        detail: "detail".to_owned(),
+        at: Timestamp::UNIX_EPOCH,
+    };
+    let record = temp
+        .root
+        .join("quarantine")
+        .join(format!("{address}.reason.json"));
+    std::fs::create_dir(&record).expect("block the record");
+
+    assert!(
+        temp.store
+            .quarantine(&address, reason.clone())
+            .await
+            .is_err()
+    );
+    assert!(temp.store.stat(&address).await.expect("stat").is_some());
+    assert_eq!(temp.store.quarantined().await.expect("listing"), vec![]);
+
+    std::fs::remove_dir(&record).expect("unblock");
+    assert!(
+        temp.store
+            .quarantine(&address, reason.clone())
+            .await
+            .expect("quarantine")
+    );
+    // Asked again with nothing left to move, the recorded reason stands.
+    let later = QuarantineReason {
+        detail: "another".to_owned(),
+        ..reason.clone()
+    };
+    assert!(
+        !temp
+            .store
+            .quarantine(&address, later)
+            .await
+            .expect("absent")
+    );
+    assert_eq!(
+        temp.store.quarantined().await.expect("listing"),
+        vec![QuarantinedBlob { address, reason }]
+    );
+}
+
 /// A rejection record an operator cannot read is a fault, reported rather than papered over.
 #[tokio::test]
 async fn an_unreadable_quarantine_record_is_reported_not_invented() {

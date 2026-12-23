@@ -6819,7 +6819,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Password sign-in disabled",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",

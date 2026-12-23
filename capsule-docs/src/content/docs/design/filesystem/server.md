@@ -72,7 +72,7 @@ Quarantine is operator evidence, not user data. Today only an index rebuild fill
 
 :::rules[Quarantine]{complete}
 
-Q1. A quarantined object is moved, never deleted, with its reason beside it. The address then reads as bytes that are gone.
+Q1. A quarantined object is moved, never deleted, with its reason beside it. The reason is made durable first, so a crash leaves a reason with no object and never an object with no reason. The address then reads as bytes that are gone.
 
 Q2 (planned #1370). A blob that fails its re-hash or cannot be read is quarantined and recorded lost ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)). Today it is only reported.
 
@@ -176,7 +176,7 @@ GC5 (planned #1367). So do the sweep, from its re-confirmation through its unlin
 
 GC6. A mismatch is never resolved by deletion. An unreferenced blob is an orphan for the collector; a row naming a missing blob is a loud error, reported and left.
 
-GC7. A purge happens only when the retention floor the owner signed into the `delete` has passed. A delete that signed none is never purged. The server cannot accelerate it by configuration.
+GC7. A purge happens only when the retention floor the owner signed into the `delete` has passed. A delete that signed none is never purged. The server cannot accelerate it by configuration. A takedown hold does not delay it either: the owner asked for the deletion. A hold that preserves bytes for a legal duty is a separate thing and is not built ([#1718](https://github.com/Capsulsaurus/Capsule/issues/1718)).
 
 GC8. Collection and purge report without removing unless told to apply, and log each decision with its hash and reason.
 

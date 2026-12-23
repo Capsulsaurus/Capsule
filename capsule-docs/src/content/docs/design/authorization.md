@@ -165,7 +165,7 @@ F2 (planned #1373). Beginning TOTP enrolment requires one. Otherwise a thief bin
 
 F3 (planned #1373). Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
 
-F4. A refresh carries the credential instant forward and never resets it. Re-authentication by password resets it. Re-authentication through a provider is planned (:rule[design/oidc#O15]), and until :rule[design/oidc#O14] is built a provider cookie counts as fresh.
+F4. A refresh carries the credential instant forward and never resets it. Re-authentication by password resets it, and so does changing the password, which proves the current one. Re-authentication through a provider is planned (:rule[design/oidc#O15]), and until :rule[design/oidc#O14] is built a provider cookie counts as fresh.
 
 F5. A stale session is refused with a code that tells the client to prove a credential again.
 
