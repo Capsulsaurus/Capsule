@@ -112,7 +112,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --paginate) ;;
         --jq) filter=$2; shift ;;
-        -H) shift ;;
+        -H | -f) shift ;;
         *) endpoint=$1 ;;
     esac
     shift
@@ -137,6 +137,12 @@ impl Github {
             }),
         );
         github.answer("commits", &serde_json::json!([]));
+        github.answer("commits/c1/pulls", &serde_json::json!([signing_pull()]));
+        github.answer("pulls/7/commits", &serde_json::json!([{"sha": "c1"}]));
+        github.answer("issues/7/events", &serde_json::json!([]));
+        github.answer("pulls/5/commits", &serde_json::json!([{"sha": "c1"}]));
+        github.answer("issues/5/events", &serde_json::json!([{"event": "merged"}]));
+        github.signed_by("web-flow", true);
         github.answer(
             "pulls/7/files",
             &serde_json::json!([{"filename": "src/lib.rs"}]),
@@ -153,6 +159,26 @@ impl Github {
         self.write(endpoint, &value.to_string());
     }
 
+    /// The key that signed the commit is `login`'s, or GitHub's own.
+    fn signed_by(&self, login: &str, github: bool) {
+        self.signature(&serde_json::json!({
+            "isValid": true, "wasSignedByGitHub": github, "signer": {"login": login},
+        }));
+    }
+
+    fn signature(&self, signature: &serde_json::Value) {
+        let answer = serde_json::json!({
+            "data": {"repository": {"object": {"signature": signature}}},
+        });
+        fs::write(self.0.path().join("graphql"), answer.to_string())
+            .expect("the test sets this up");
+    }
+
+    fn forget(&self, endpoint: &str) {
+        let name = format!("repos_o_r_{}", endpoint.replace('/', "_"));
+        fs::remove_file(self.0.path().join(name)).expect("the test sets this up");
+    }
+
     /// `commit` is on the default branch, whose signature file reads `text`.
     fn merged(&self, commit: &serde_json::Value, text: &str) {
         self.answer("commits", &serde_json::json!([{"sha": "c1"}]));
@@ -166,7 +192,6 @@ impl Github {
             "pulls/7/files",
             &serde_json::json!([{"filename": SIGNATURES, "patch": patch}]),
         );
-        self.answer("pulls/7/commits", &serde_json::json!([{"sha": "c1"}]));
         self.answer("commits/c1", commit);
     }
 
@@ -182,7 +207,17 @@ impl Github {
 const LINE: &str = "- octocat agrees to CLA.md, 2026-01-31";
 const PATCH: &str = "@@ -1,2 +1,3 @@\n ## Signatures\n \n+- octocat agrees to CLA.md, 2026-01-31";
 
-/// The commit that signs, as GitHub describes it.
+/// The merged pull request that brought the signature, as GitHub lists it for the commit.
+fn signing_pull() -> serde_json::Value {
+    serde_json::json!({
+        "number": 5,
+        "user": {"login": "Octocat"},
+        "base": {"ref": "master", "repo": {"full_name": "O/r"}},
+        "merged_at": "2026-01-31T12:00:00Z",
+    })
+}
+
+/// The commit that signs, as GitHub describes it when it was made in the web editor.
 fn signature() -> serde_json::Value {
     serde_json::json!({
         "author": {"login": "Octocat"},
@@ -219,6 +254,32 @@ fn not_signatures() -> Vec<(&'static str, serde_json::Value)> {
         (
             "a commit whose committer has no account",
             signature_but("/committer", serde_json::Value::Null),
+        ),
+        ("someone else's commit that names the author beside them", {
+            let mut commit = signature_but("/author/login", "mallory".into());
+            commit["commit"]["message"] = "docs(cla): I agree to the Capsule CLA, 2026-01-31\n\n\
+                    Co-authored-by: octocat <octocat@users.noreply.github.com>"
+                .into();
+            commit
+        }),
+        (
+            "a commit whose author has no account",
+            signature_but("/author", serde_json::Value::Null),
+        ),
+        (
+            "a merge",
+            signature_but("/parents", serde_json::json!([{"sha": "p"}, {"sha": "q"}])),
+        ),
+        (
+            "a rebase, which GitHub does not sign",
+            signature_but(
+                "/commit/verification",
+                serde_json::json!({"verified": false, "reason": "unsigned"}),
+            ),
+        ),
+        (
+            "a commit GitHub says nothing about the verification of",
+            signature_but("/commit/verification", serde_json::Value::Null),
         ),
         (
             "an unverified commit",
@@ -297,13 +358,6 @@ fn the_signature_itself_is_the_one_unsigned_pull_request_that_passes() {
     github.proposed(&signature(), PATCH);
     assert_eq!(github.check().0, Some(0));
 
-    github.proposed(&signature_but("/committer/login", "Octocat".into()), PATCH);
-    assert_eq!(
-        github.check().0,
-        Some(0),
-        "signed with the author's own key"
-    );
-
     let rewrites_last_line = "@@ -1 +1,2 @@\n-- hubot agrees to CLA.md, 2026-01-01\n\\ No newline at end of file\n+- hubot agrees to CLA.md, 2026-01-01\n+- octocat agrees to CLA.md, 2026-01-31";
     github.proposed(
         &signature_but("/files/0/patch", rewrites_last_line.into()),
@@ -323,11 +377,178 @@ fn the_signature_itself_is_the_one_unsigned_pull_request_that_passes() {
     }
 }
 
+/// GitHub's key signs a squash as readily as an edit, and names the opener of the pull request as
+/// its author, so a commit by `web-flow` counts only through the pull request that brought it.
+#[test]
+fn a_commit_github_signed_counts_only_through_the_signers_own_pull_request() {
+    let merged = || {
+        let github = Github::new("octocat");
+        github.merged(&signature(), LINE);
+        github
+    };
+    assert_eq!(merged().check().0, Some(0));
+
+    let pull_but = |pointer: &str, value: serde_json::Value| {
+        let mut pull = signing_pull();
+        *pull
+            .pointer_mut(pointer)
+            .expect("the pointer names a field") = value;
+        serde_json::json!([pull])
+    };
+    for (what, pulls) in [
+        ("no pull request brought it", serde_json::json!([])),
+        (
+            "a squash made in another repository, brought by someone else",
+            pull_but("/user/login", "mallory".into()),
+        ),
+        (
+            "a pull request whose opener is gone",
+            pull_but("/user", serde_json::Value::Null),
+        ),
+        (
+            "a pull request in another repository",
+            pull_but("/base/repo/full_name", "mallory/r".into()),
+        ),
+        (
+            "a pull request into another branch",
+            pull_but("/base/ref", "next".into()),
+        ),
+        (
+            "a pull request its author closed unmerged",
+            pull_but("/merged_at", serde_json::Value::Null),
+        ),
+    ] {
+        let github = merged();
+        github.answer("commits/c1/pulls", &pulls);
+        assert_eq!(github.check().0, Some(1), "{what}");
+    }
+
+    let github = merged();
+    github.answer("pulls/5/commits", &serde_json::json!([{"sha": "original"}]));
+    assert_eq!(github.check().0, Some(1), "a squash made here");
+}
+
+/// Someone else may push to the branch of a pull request the signer opened.
+#[test]
+fn a_commit_github_signed_must_have_been_there_when_the_pull_request_was_opened() {
+    let merged = Github::new("octocat");
+    merged.merged(&signature(), LINE);
+    let proposed = Github::new("octocat");
+    proposed.proposed(&signature(), PATCH);
+
+    for (github, number) in [(merged, 5), (proposed, 7)] {
+        let commits = format!("pulls/{number}/commits");
+        let events = format!("issues/{number}/events");
+        github.answer(
+            "commits/c0",
+            &signature_but("/commit/message", "fix: a typo".into()),
+        );
+        assert_eq!(github.check().0, Some(0));
+
+        github.answer(&commits, &serde_json::json!([{"sha": "c0"}, {"sha": "c1"}]));
+        assert_eq!(github.check().0, Some(1), "{number}: pushed on top");
+        github.answer(&commits, &serde_json::json!([{"sha": "c1"}]));
+
+        for event in [
+            "head_ref_force_pushed",
+            "base_ref_changed",
+            "base_ref_force_pushed",
+            "automatic_base_change_succeeded",
+        ] {
+            github.answer(
+                &events,
+                &serde_json::json!([{"event": event}, {"event": "merged"}]),
+            );
+            assert_eq!(github.check().0, Some(1), "{number}: {event}");
+        }
+
+        github.answer(&events, &serde_json::json!([{"id": 1}]));
+        assert_eq!(github.check().0, Some(2), "{number}: an event with no name");
+        github.forget(&events);
+        assert_eq!(github.check().0, Some(2), "{number}: no events");
+        github.forget(&commits);
+        assert_eq!(github.check().0, Some(2), "{number}: no commits");
+    }
+}
+
+/// A signature by the signer's own key is theirs wherever the commit was first made and whoever
+/// brought it here.
+#[test]
+fn a_commit_the_signer_committed_counts_only_when_their_own_key_signed_it() {
+    let commit = signature_but("/committer/login", "Octocat".into());
+    let merged = Github::new("octocat");
+    merged.merged(&commit, LINE);
+    merged.answer("commits/c1/pulls", &serde_json::json!([]));
+    let proposed = Github::new("octocat");
+    proposed.proposed(&commit, PATCH);
+    proposed.answer(
+        "pulls/7/commits",
+        &serde_json::json!([{"sha": "c1"}, {"sha": "c1"}]),
+    );
+
+    for github in [merged, proposed] {
+        github.signed_by("Octocat", false);
+        assert_eq!(github.check().0, Some(0));
+
+        github.signed_by("mallory", false);
+        assert_eq!(github.check().0, Some(1), "another account's key");
+        github.signed_by("octocat", true);
+        assert_eq!(github.check().0, Some(1), "GitHub's key");
+        for (what, signature) in [
+            ("no signature", serde_json::Value::Null),
+            (
+                "an invalid one",
+                serde_json::json!({"isValid": false, "wasSignedByGitHub": false, "signer": {"login": "octocat"}}),
+            ),
+            (
+                "nobody's key",
+                serde_json::json!({"isValid": true, "wasSignedByGitHub": false, "signer": null}),
+            ),
+            (
+                "nothing about GitHub's key",
+                serde_json::json!({"isValid": true, "signer": {"login": "octocat"}}),
+            ),
+        ] {
+            github.signature(&signature);
+            assert_eq!(github.check().0, Some(1), "{what}");
+        }
+
+        fs::remove_file(github.0.path().join("graphql")).expect("the test sets this up");
+        assert_eq!(github.check().0, Some(2), "no answer");
+    }
+}
+
 #[test]
 fn an_unanswered_question_is_never_a_pass() {
     let github = Github::new("octocat");
-    fs::remove_file(github.0.path().join("repos_o_r_commits")).expect("the test sets this up");
+    github.forget("commits");
     assert_eq!(github.check().0, Some(2));
+
+    let github = Github::new("octocat");
+    github.merged(&signature(), LINE);
+    github.forget("commits/c1/pulls");
+    assert_eq!(github.check().0, Some(2));
+
+    let github = Github::new("octocat");
+    let mut commit = signature();
+    commit
+        .as_object_mut()
+        .expect("a commit is an object")
+        .remove("files");
+    github.merged(&commit, LINE);
+    assert_eq!(github.check().0, Some(2), "a commit without its files");
+
+    for author in [serde_json::Value::Null, "".into()] {
+        let github = Github::new("octocat");
+        github.answer(
+            "pulls/7",
+            &serde_json::json!({
+                "user": {"login": author},
+                "base": {"repo": {"default_branch": "master"}},
+            }),
+        );
+        assert_eq!(github.check().0, Some(2), "a pull request by nobody");
+    }
 
     let github = Github::new("octocat");
     github.answer("commits", &serde_json::json!([{"sha": "gone"}]));

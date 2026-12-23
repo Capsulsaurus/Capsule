@@ -23,8 +23,9 @@ was agreed to: `CLA.md` as it stood there. Lines are only ever added.
 
 5. Choose **Propose changes**, then **Create pull request**. Change nothing else in it.
 
-GitHub signs a commit made in its editor, so nothing needs setting up. A commit from your own
-machine works too, if GitHub shows it as **Verified**.
+GitHub signs a commit made in its editor, so nothing needs setting up. That commit must be the only
+one in the pull request: to correct a mistake, close it and start again. A commit from your own
+machine works too, if it is signed with your own key and GitHub shows it as **Verified**.
 
 Once that pull request is merged, re-run the `CLA` check on your others. You sign once.
 
