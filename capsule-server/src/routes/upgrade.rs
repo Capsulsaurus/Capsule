@@ -368,6 +368,21 @@ pub async fn begin_album_upgrade(
         });
     }
 
+    // An album is read-only until the deadline passes, so an unbounded one would let a single
+    // device freeze it for good.
+    if !signed.intent.deadline_is_bounded() {
+        tracing::info!(
+            %user,
+            %album,
+            deadline_secs = signed.intent.deadline_secs,
+            "an upgrade was refused: its deadline is past the bound"
+        );
+        return Err(UpgradeRejection::malformed(format!(
+            "an upgrade deadline may be at most {} seconds",
+            capsule_core::crypto::upgrade::MAX_UPGRADE_DEADLINE.as_secs()
+        )));
+    }
+
     let now = albums.clock().now();
     // The window starts *now*, on this server's clock, and nowhere else. `received_at` is the
     // whole reason the deadline is a duration rather than an instant.

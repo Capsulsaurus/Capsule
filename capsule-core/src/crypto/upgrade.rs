@@ -63,9 +63,13 @@ pub enum UpgradeError {
     },
 }
 
-/// The default upgrade deadline (7 days), as a [`jiff::SignedDuration`] the caller can pass to
-/// `OpenMlsAuthority::propose_upgrade`.
-pub const DEFAULT_UPGRADE_DEADLINE: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 7);
+/// The longest upgrade deadline (7 days). The server refuses a longer one (versioning.md, E4), so
+/// one device cannot hold an album read-only for longer.
+pub const MAX_UPGRADE_DEADLINE: jiff::SignedDuration = jiff::SignedDuration::from_hours(24 * 7);
+
+/// The default upgrade deadline, as a [`jiff::SignedDuration`] the caller can pass to
+/// `OpenMlsAuthority::propose_upgrade`: the longest one a server accepts.
+pub const DEFAULT_UPGRADE_DEADLINE: jiff::SignedDuration = MAX_UPGRADE_DEADLINE;
 
 /// The signed-over content of an upgrade proposal (versioning.md step 1). Every field is covered by
 /// the proposer's DSK hybrid signature in the enclosing [`SignedUpgradeIntent`].
@@ -128,6 +132,13 @@ impl UpgradeIntent {
     /// Returns [`UpgradeError::Encode`] if the intent cannot be canonically encoded.
     pub fn signing_bytes(&self) -> Result<Vec<u8>, UpgradeError> {
         crate::cbor::to_canonical_vec(self).map_err(|e| UpgradeError::Encode(e.to_string()))
+    }
+
+    /// Whether the deadline is at most [`MAX_UPGRADE_DEADLINE`]. The server refuses an intent
+    /// whose deadline is not.
+    #[must_use]
+    pub fn deadline_is_bounded(&self) -> bool {
+        self.deadline_secs <= MAX_UPGRADE_DEADLINE.unsigned_abs().as_secs()
     }
 
     /// Whether this intent has expired: `now >= received_at + deadline` on the caller's (server's)
