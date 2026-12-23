@@ -415,6 +415,39 @@ fn account_with_two_devices_and_a_recovered_one(
     (a, b, other)
 }
 
+/// A directory taken for a dry run judges records at once and is never stored; the one it stands in
+/// for goes back the same way. Another account's is refused.
+#[test]
+fn a_directory_taken_for_a_dry_run_is_not_stored() {
+    let (lib_a, lib_b, lib_c) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (a, mut b, other) =
+        account_with_two_devices_and_a_recovered_one(lib_a.path(), lib_b.path());
+    let stored = std::fs::read(Workspace::directory_path(lib_b.path())).unwrap();
+    let before = b.device_directory().clone();
+    assert!(before.device(&other.device_id).is_none());
+
+    let replaced = b
+        .use_account_directory(a.device_directory().clone())
+        .unwrap();
+    assert_eq!(replaced, before);
+    assert!(b.device_directory().device(&other.device_id).is_some());
+    let foreign = fast_workspace(lib_c.path()).device_directory().clone();
+    assert!(matches!(
+        b.use_account_directory(foreign),
+        Err(LifecycleError::UntrustedDirectory(_))
+    ));
+    b.use_account_directory(replaced).unwrap();
+    assert_eq!(*b.device_directory(), before);
+    assert_eq!(
+        std::fs::read(Workspace::directory_path(lib_b.path())).unwrap(),
+        stored
+    );
+}
+
 /// **#550.** A recovered device builds on the account's published directory: it keeps every
 /// device already listed, appends its own entry at `stored + 1`, and signs under the account's
 /// IK — so the result is both fresh (the server's stale-version check passes) and complete.

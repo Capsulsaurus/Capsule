@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use capsule_core::backup::BackupError;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::encryption::blob_ciphertext_hash;
-use capsule_core::crypto::keys::{HybridVerifyingKey, MasterKey};
+use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey, MasterKey};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_library::import::UploadPolicy;
@@ -1146,8 +1146,9 @@ pub async fn sync(
 ) -> Result<SyncSummary, RemoteError> {
     let session = resume_session(remote, store).await?;
     let mut library = library;
+    let mut replaced = None;
     if let Some(library) = library.as_deref_mut() {
-        refresh_directory(remote, session.clone(), library).await?;
+        replaced = refresh_directory(remote, session.clone(), library, dry_run).await?;
     }
     let outcome = sync_with(
         remote,
@@ -1162,6 +1163,9 @@ pub async fn sync(
     // Before returning, and on the failing path too: the refresh that rotated the pair happened
     // whether or not the work after it succeeded.
     checkpoint(store, &session).await;
+    if let (Some(library), Some(directory)) = (library, replaced) {
+        library.use_account_directory(directory)?;
+    }
     outcome
 }
 
@@ -1309,19 +1313,21 @@ async fn sync_with(
 
 /// Bring `library`'s device directory up to the account's published one, so a record a device
 /// enrolled since signed can be verified. A directory that does not list this device, or is not
-/// newer, changes nothing, and neither does a server that has none.
+/// newer, changes nothing, and neither does a server that has none. A `dry_run` judges by the
+/// published one without storing it, and gets back the one to restore when it ends.
 async fn refresh_directory(
     remote: &RemoteConfig,
     session: Session,
     library: &mut Workspace,
-) -> Result<(), RemoteError> {
+    dry_run: bool,
+) -> Result<Option<DeviceDirectory>, RemoteError> {
     let client = DirectoryClient::new(session, &remote.auth_endpoint);
     let published = match client
         .fetch(library.user_id(), &library.user_ik_public())
         .await
     {
         Ok(published) => published,
-        Err(DirectoryError::NotPublished) => return Ok(()),
+        Err(DirectoryError::NotPublished) => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     let own = library.device_id();
@@ -1331,9 +1337,12 @@ async fn refresh_directory(
         .device(&own)
         .is_some_and(|device| device.revoked_at.is_none());
     if newer && lists_this {
+        if dry_run {
+            return Ok(Some(library.use_account_directory(published)?));
+        }
         library.extend_account_directory(&published)?;
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Judge again what no earlier run verified, now that the library is open.
