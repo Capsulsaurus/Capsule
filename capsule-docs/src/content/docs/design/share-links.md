@@ -29,6 +29,7 @@ More limits apply today:
 - **A link issued before links were signed carries more than it should.** An album link of that time holds the album's keys, which open every asset written under them, later ones included. No current viewer opens such a link, but whoever kept its address and its record still has those keys. Revoke it, and issue a new one.
 - A link says nothing about who issued it. Its signature shows that the record is the one the issuer published with that address, not whose it is.
 - A shared file is sent as it is, with whatever its camera wrote into it. Only the sidecar is stripped ([](/design/metadata/privacy/)).
+- A viewer who also has an account on the server can end a link, by uploading the link's record as a photo. From then on the record is that photo's blob (:rule[S8]), and the issuer has to make a new link.
 - What a viewer has fetched cannot be recalled. Revocation stops the next request.
 
 ## Design
@@ -93,7 +94,7 @@ S6. Liveness, revocation and expiry are read from the database on every request,
 
 S7. Ciphertext is served as `private`, so no shared cache holds it.
 
-S8. A link reaches a blob through its issuer. A blob is served only while the issuer could read it through an asset that is under no serving hold ([](/design/moderation/#takedown)) and is live, or in the trash inside its window. Otherwise the answer is the `404`. So a takedown and a lost membership both reach the links that exist, and a purge does not undo either: :rule[I3] can keep the bytes of an asset that is gone. The one blob served with no asset behind it is the link's own record.
+S8. A link reaches a blob through its issuer. A blob is served only while the issuer could read it through an asset that is under no serving hold ([](/design/moderation/#takedown)) and is live, or in the trash inside its window. Otherwise the answer is the `404`. So a takedown and a lost membership both reach the links that exist, and a purge does not undo either. The one blob served with no asset behind it is the link's own record, and an address that is or ever was a blob of an asset is no link's record. The server remembers every address an asset lets go of, in the write that drops it, because the issuing client chooses what it calls its record and could name a photo.
 
 S9. Only the server that issued a link serves it, and the link names that server. Any other server answers the `404` of a link that never existed. It cannot point to the right one, because no server knows another's links, and a client follows no answer to another server.
 
@@ -149,11 +150,13 @@ The server cannot read the record and still has to store it before the link work
 
 I1. The record is refused unless it is base64, at most 8 MiB and hashes to the address the request names. The wrapped scope has the same limit.
 
-I2. A link is admitted as metadata growth, with or without a record, then the record is charged, then stored, and only then is the link recorded.
+I2. A link is admitted as metadata growth, then the record is charged, then stored, and only then is the link recorded.
 
-I3. The collector treats every blob a live link serves as referenced. When the last such link is revoked or expires, the blob becomes an ordinary orphan.
+I3. The collector treats a live link's own record as referenced. When the last such link is revoked or expires, the record becomes an ordinary orphan. A link keeps no other blob: an asset's blobs are the asset's to keep, so a purge frees them whatever links name them.
 
 I4. The client builds the record from each asset's head manifest, mints id, secret and scope itself, and recovers each file key the way the manifest says, derived or unwrapped. If one key cannot be recovered it issues no link, rather than one with an asset missing.
+
+I5. The record always travels with the request, and one that is or ever was a blob of an asset is refused. Naming an address alone would publish bytes that the store holds for somebody else, such as a guest's waiting upload. The same bytes can become an asset's after the link exists, so this is an early answer and :rule[S8] is the guard.
 
 :::
 
@@ -181,7 +184,7 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 
 Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::a_fragment_reads_back_and_nothing_else_reads`, `sharing/record/tests.rs::a_record_or_scope_the_links_key_did_not_sign_is_refused`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/record/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/record/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/record/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
 
-`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash`, `blob.rs::a_share_link_does_not_serve_a_purged_asset_again` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8], and `capsule-web/src/lib/share-open.test.ts` the browser's half of :rule[K7], :rule[S9] and :rule[R4]. `capsule-sdk/src/share/open/tests.rs` holds :rule[L1], and :rule[K1] for a native client. Nothing tests :rule[S5]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
+`sharing/tests.rs::an_album_link_does_not_open_an_asset_added_later` holds :rule[K3] and :rule[K4]. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash`, `blob.rs::a_share_link_does_not_serve_a_purged_asset_again`, `blob.rs::a_photo_named_as_a_links_own_record_ends_with_the_photo` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8]. `gc/conformance.rs::a_link_neither_serves_nor_keeps_purged_bytes` holds it with :rule[I3] in every order of issue, upload and purge, over the in-memory stores and over PostgreSQL, and `share.rs::a_record_that_is_not_the_links_own_is_refused_at_issue` holds :rule[I5]. `capsule-web/src/lib/share-open.test.ts` holds the browser's half of :rule[K7], :rule[S9] and :rule[R4]. `capsule-sdk/src/share/open/tests.rs` holds :rule[L1], and :rule[K1] for a native client. Nothing tests :rule[S5]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
 
 ## Gaps
 

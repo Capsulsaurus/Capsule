@@ -422,7 +422,8 @@ async fn every_refusal_on_the_public_path_is_one_answer() {
     let bearer = fixture.bearer().await;
 
     // Expired.
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
     let expired = opaque(2);
     issue(
         &fixture,
@@ -431,6 +432,7 @@ async fn every_refusal_on_the_public_path_is_one_answer() {
             "opaque_id": expired,
             "metadata_hash": metadata.as_str(),
             "serves": [metadata.as_str()],
+            "metadata_blob": BASE64.encode(&record),
             "expires_at": "1970-01-01T00:00:01Z",
         }),
         StatusCode::CREATED,
@@ -484,7 +486,8 @@ async fn a_passphrase_protected_link_serves_the_wrapped_material_and_never_the_p
     // what makes that structural rather than a promise.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
     let wrapped = payload(b'w', 96);
     let id = opaque(5);
 
@@ -495,6 +498,7 @@ async fn a_passphrase_protected_link_serves_the_wrapped_material_and_never_the_p
             "opaque_id": id,
             "metadata_hash": metadata.as_str(),
             "serves": [metadata.as_str()],
+            "metadata_blob": BASE64.encode(&record),
             "wrapped_secret": BASE64.encode(&wrapped),
         }),
         StatusCode::CREATED,
@@ -597,11 +601,13 @@ async fn a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer() {
     let stranger = fixture
         .other_bearer("01937b7c-0000-7000-8000-0000000000ff")
         .await;
-    let hostile = store(&fixture, &payload(b'h', 64)).await;
+    let record = payload(b'h', 64);
+    let hostile = address_of(&record);
     let takeover = json!({
         "opaque_id": id,
         "metadata_hash": hostile.as_str(),
         "serves": [hostile.as_str()],
+        "metadata_blob": BASE64.encode(&record),
     });
 
     let from_stranger = support::without_request_id(
@@ -659,7 +665,8 @@ async fn a_link_that_cannot_serve_its_own_metadata_is_refused_at_issue() {
     // Otherwise every viewer's first request is a 404 the owner has no way to diagnose.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
     let other = store(&fixture, &payload(b'o', 64)).await;
 
     let problem = issue(
@@ -669,6 +676,7 @@ async fn a_link_that_cannot_serve_its_own_metadata_is_refused_at_issue() {
             "opaque_id": opaque(1),
             "metadata_hash": metadata.as_str(),
             "serves": [other.as_str()],
+            "metadata_blob": BASE64.encode(&record),
         }),
         StatusCode::BAD_REQUEST,
     )
@@ -720,6 +728,66 @@ async fn a_metadata_record_that_is_not_the_named_one_is_refused_and_nothing_is_s
     }
 }
 
+/// #1372: a link's record is its own. One that names bytes the store holds for somebody else, or that
+/// sends an asset's blob as its record, is refused, and nothing is charged or issued.
+#[tokio::test]
+async fn a_record_that_is_not_the_links_own_is_refused_at_issue() {
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let owners = fixture.bearer().await;
+    let strangers = fixture
+        .other_bearer("01937b7c-0000-7000-8000-0000000000ff")
+        .await;
+    let photo = payload(b'p', 64);
+    let address = original_of(&fixture, "a-photo", &photo).await;
+    let loose = store(&fixture, &payload(b'l', 64)).await;
+
+    // Naming alone is no longer a request, whatever holds the bytes.
+    for named in [&address, &loose] {
+        issue(
+            &fixture,
+            &owners,
+            &json!({
+                "opaque_id": opaque(1),
+                "metadata_hash": named.as_str(),
+                "serves": [named.as_str()],
+            }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
+    // The owner and a stranger who came by the bytes get one answer.
+    for bearer in [&owners, &strangers] {
+        let problem = issue(
+            &fixture,
+            bearer,
+            &json!({
+                "opaque_id": opaque(1),
+                "metadata_hash": address.as_str(),
+                "serves": [address.as_str()],
+                "metadata_blob": BASE64.encode(&photo),
+            }),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(problem["code"], "error.share.malformed", "{problem}");
+    }
+    for user in [
+        support::user().as_str(),
+        "01937b7c-0000-7000-8000-0000000000ff",
+    ] {
+        let user = capsule_server::store::UserId::new(user);
+        assert_eq!(fixture.quotas.usage(&user).await.expect("usage").used, 0);
+    }
+    fetch(
+        &fixture,
+        &format!("/s/{}", opaque(1)),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
 /// #653: the record is metadata growth, refused past the quota grace window like any other.
 #[tokio::test]
 async fn a_metadata_record_from_an_account_past_its_grace_window_is_refused() {
@@ -763,28 +831,6 @@ async fn a_metadata_record_from_an_account_past_its_grace_window_is_refused() {
     fetch(
         &fixture,
         &format!("/s/{}", opaque(1)),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-
-    // A link that carries no record is refused too: past the grace window every new share
-    // link is (quota.md, "Grace expired"), not only one that brings its bytes along.
-    let held = store(&fixture, &payload(b'h', 64)).await;
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &json!({
-            "opaque_id": opaque(2),
-            "metadata_hash": held.as_str(),
-            "serves": [held.as_str()],
-        }),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    assert_eq!(problem["code"], "error.quota.grace_locked");
-    fetch(
-        &fixture,
-        &format!("/s/{}", opaque(2)),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -1137,7 +1183,8 @@ async fn a_structured_or_short_opaque_id_is_refused_at_issue() {
     // port does not have. A UUIDv7 would cut real entropy to about 62 bits.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
 
     for bad in [
         "0123456789abcdef",
@@ -1151,6 +1198,7 @@ async fn a_structured_or_short_opaque_id_is_refused_at_issue() {
                 "opaque_id": bad,
                 "metadata_hash": metadata.as_str(),
                 "serves": [metadata.as_str()],
+                "metadata_blob": BASE64.encode(&record),
             }),
             StatusCode::BAD_REQUEST,
         )

@@ -1912,8 +1912,8 @@ async fn a_share_link_stops_when_its_asset_leaves_the_trash() {
     );
 }
 
-/// A purge drops an asset's references while the link's `serves` keeps its bytes from collection, so
-/// the address is one nothing references with bytes behind it. It stays refused: what a takedown or
+/// A purge drops an asset's references before the collector drops its bytes, so for a while the
+/// address is one nothing references with bytes behind it. It stays refused: what a takedown or
 /// a delete closed does not open again, and the link's own record still serves.
 #[tokio::test]
 async fn a_share_link_does_not_serve_a_purged_asset_again() {
@@ -1965,6 +1965,60 @@ async fn a_share_link_does_not_serve_a_purged_asset_again() {
             "the link's own record is no asset's to purge"
         );
     }
+}
+
+/// A link whose own record is an asset's bytes, as a modified client can make one, ends with the
+/// asset. The bytes were no asset's when the link was issued, so the refusal at issue does not see
+/// it, and once the asset is purged no link can be issued over them either (#1372).
+#[tokio::test]
+async fn a_photo_named_as_a_links_own_record_ends_with_the_photo() {
+    use base64::Engine as _;
+    let fixture = Fixture::working();
+    let token = bearer(&fixture).await;
+    // `shared_link` seals `payload(0xa7, 64)` as the record. The same bytes are then uploaded.
+    let elsewhere = published_original(&fixture, "beside", &ciphertext()).await;
+    let id = shared_link(&fixture, &token, 0xa7, &elsewhere).await;
+    let bytes = payload(0xa7, 64);
+    let address = published_original(&fixture, "the-photo", &bytes).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes.clone())
+    );
+
+    let asset = AssetId::new("the-photo");
+    let now = capsule_server::store::Clock::now(&*fixture.clock);
+    trash(&fixture, &asset, Some(now + WINDOW)).await;
+    close_the_window(&fixture);
+    let never = viewed(&fixture, &id, &support::checksum(b"never served")).await;
+    assert_eq!(viewed(&fixture, &id, address.as_str()).await, never);
+
+    let now = capsule_server::store::Clock::now(&*fixture.clock);
+    let outcome = fixture
+        .index
+        .purge(&asset, now)
+        .await
+        .expect("the index purges");
+    assert!(matches!(outcome, PurgeOutcome::Purged(_)), "{outcome:?}");
+    assert!(
+        fixture.blobs.stat(&address).await.expect("stat").is_some(),
+        "the bytes are still there, so the refusal is not about them"
+    );
+    assert_eq!(viewed(&fixture, &id, address.as_str()).await, never);
+
+    let token = bearer(&fixture).await;
+    fixture
+        .client
+        .post("/v1/shares")
+        .header("authorization", &token)
+        .json(&serde_json::json!({
+            "opaque_id": "a8".repeat(16),
+            "metadata_hash": address.as_str(),
+            "serves": [address.as_str()],
+            "metadata_blob": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        }))
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

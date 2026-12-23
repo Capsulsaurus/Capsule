@@ -3373,15 +3373,10 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
 
-    // A real link over a blob this walk already stored.
+    // A real link.
     let share_metadata = payload(b's', 64);
     let share_address =
         capsule_server::blob::ContentAddress::parse(&checksum(&share_metadata)).expect("address");
-    fixture
-        .blobs
-        .put(&share_address, &share_metadata)
-        .await
-        .expect("the blob store accepts");
     let share_id = "abcdef0123456789abcdef0123456789";
     client
         .post("/v1/shares")
@@ -3391,6 +3386,10 @@ async fn walk_every_declared_response() {
             "opaque_id": share_id,
             "metadata_hash": share_address.as_str(),
             "serves": [share_address.as_str()],
+            "metadata_blob": base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &share_metadata,
+            ),
             "wrapped_secret": "AAAA",
         }))
         .send()
@@ -3488,6 +3487,10 @@ async fn walk_every_declared_response() {
             "opaque_id": share_id,
             "metadata_hash": share_address.as_str(),
             "serves": [share_address.as_str()],
+            "metadata_blob": base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                &share_metadata,
+            ),
         }))
         .send()
         .await

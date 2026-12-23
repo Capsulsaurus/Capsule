@@ -131,7 +131,7 @@ pub fn issue_request(
                 .map(|secret| BASE64.encode(secret)),
         ),
         expires_at: absent_unless(link.expires_at.clone()),
-        metadata_blob: rest::Nullable::Value(BASE64.encode(&publication.metadata_blob)),
+        metadata_blob: BASE64.encode(&publication.metadata_blob),
     }
 }
 

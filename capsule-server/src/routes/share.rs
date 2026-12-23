@@ -22,7 +22,7 @@
 //! | Status | Verdict |
 //! | --- | --- |
 //! | issue `201` / revoke `204` | the owner's two operations |
-//! | issue `400 error.share.malformed` | a body that cannot be a link record, including a `metadata_blob` that is not base64, exceeds 8 MiB, or does not hash to `metadata_hash` |
+//! | issue `400 error.share.malformed` | a body that cannot be a link record, including a `metadata_blob` that is not base64, exceeds 8 MiB, or does not hash to `metadata_hash`; or a `metadata_hash` that is or was a blob of an asset |
 //! | issue `403 error.quota.grace_locked` | any link from an account past its quota grace window |
 //! | issue `403 error.quota.exceeded` | a `metadata_blob` whose new bytes would carry the account to its hard limit |
 //! | issue `403 error.quota.suspended` | any link from an account whose quota the operator suspended (#705) |
@@ -107,10 +107,9 @@ pub struct IssueShareRequest {
     /// server: it is sealed under material derived from the URL fragment, which never reaches
     /// it.
     ///
-    /// Optional so an older client still registers a link; such a link serves its metadata
-    /// only if the blob is already in the store.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata_blob: Option<String>,
+    /// Refused when it is, or was, a blob of an asset: a link serves an asset's blobs only while
+    /// the issuer can read that asset, and its own record is the one blob that rule does not cover.
+    pub metadata_blob: String,
 }
 
 /// The two ways issuing answers.
@@ -320,6 +319,7 @@ pub enum ShareRejection {
 pub async fn issue_share(
     Auth(credential): Auth<AccessToken>,
     Inject(share): Inject<ShareContext>,
+    Inject(serve): Inject<ServeContext>,
     Inject(quota): Inject<QuotaContext>,
     Inject(activity): Inject<ActivityContext>,
     Inject(moderation): Inject<ModerationContext>,
@@ -375,41 +375,55 @@ pub async fn issue_share(
         }
     };
 
-    let record = request
-        .metadata_blob
-        .as_deref()
-        .map(|encoded| metadata_record(encoded, &metadata))
-        .transpose()?;
-    // Every issue, with a record or without: past the grace window a new share link is refused
-    // (quota.md, "Grace expired"), and a link is metadata growth whether or not this request
-    // carries the bytes.
+    // Always in the request. Bytes that are in the store and in no asset are somebody's all the
+    // same - a guest's drop, a pulled album's metadata, a purged photo not yet collected - and
+    // naming their address must not publish them (#1372).
+    let record = metadata_record(&request.metadata_blob, &metadata)?;
+    // Past the grace window a new share link is refused (quota.md, "Grace expired"): a link is
+    // metadata growth.
     admit_metadata_growth(&quota, &owner).await?;
 
-    if let Some(record) = record {
-        // Stored before the link is recorded, so no viewer ever resolves a link whose record is
-        // not yet servable. A link refused below leaves a blob no live link names, which the
-        // collector reclaims on its ordinary terms; the reverse order would leave a live link
-        // pointing at nothing.
-        //
-        // Run as its own task and awaited, so a request cancelled between the charge and the
-        // store finishing — a client that hangs up, a server timeout — cannot drop the future
-        // halfway: the charge, the `put`, and the release a failed `put` owes all run to the
-        // end whether or not anyone is still waiting for the answer.
-        tokio::spawn(store_metadata_record(
-            share.clone(),
-            quota.clone(),
-            owner.clone(),
-            metadata.clone(),
-            record,
-        ))
+    // An early answer and not the guard: the same bytes may become an asset's after this, which is
+    // why `shareable` asks again on every serve. Asked only of a caller who holds the bytes.
+    let taken = crate::serve::is_an_assets(serve.index(), &metadata)
         .await
         .map_err(|error| {
-            tracing::error!(%error, %owner, "the task storing a share's metadata record did not finish");
-            IssueShareRejection::Unavailable { retry: RetryAfterHeader::outage(),
+            tracing::error!(%error, %owner, "the asset index could not check a share's record");
+            IssueShareRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             }
-        })??;
+        })?;
+    if taken {
+        tracing::warn!(%owner, address = %metadata, "a share link was refused: its record is a blob of an asset");
+        return Err(IssueShareRejection::malformed(
+            "metadata_hash must name the link's own record, not a blob of an asset",
+        ));
     }
+
+    // Stored before the link is recorded, so no viewer ever resolves a link whose record is
+    // not yet servable. A link refused below leaves a blob no live link names, which the
+    // collector reclaims on its ordinary terms; the reverse order would leave a live link
+    // pointing at nothing.
+    //
+    // Run as its own task and awaited, so a request cancelled between the charge and the
+    // store finishing — a client that hangs up, a server timeout — cannot drop the future
+    // halfway: the charge, the `put`, and the release a failed `put` owes all run to the
+    // end whether or not anyone is still waiting for the answer.
+    tokio::spawn(store_metadata_record(
+        share.clone(),
+        quota.clone(),
+        owner.clone(),
+        metadata.clone(),
+        record,
+    ))
+    .await
+    .map_err(|error| {
+        tracing::error!(%error, %owner, "the task storing a share's metadata record did not finish");
+        IssueShareRejection::Unavailable { retry: RetryAfterHeader::outage(),
+            code: error_codes::SHARE_UNAVAILABLE.into(),
+        }
+    })??;
 
     let outcome = share
         .shares()

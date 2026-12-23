@@ -148,7 +148,7 @@ use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetState, BlobReference};
 use crate::loss::ReadFailures;
 use crate::share::ShareRecord;
-use crate::store::{Clock, OwnerId, UserId};
+use crate::store::{Clock, OwnerId, StoreError, UserId};
 
 /// The media serving module's collaborators, as one injectable value.
 ///
@@ -450,14 +450,30 @@ pub async fn resolve(
     Ok(ServeResolution::Gone)
 }
 
+/// Whether an asset references `address`, or did until it was purged or replaced (#1372).
+///
+/// Such an address is never a share link's own record: its bytes are served through an asset or not
+/// at all. The references are read first. A purge drops them and records that it did in one write,
+/// so whichever side of a purge this falls on, one of the two reads sees the asset.
+///
+/// # Errors
+///
+/// Propagates the index's failure.
+pub async fn is_an_assets(
+    index: &dyn AssetIndex,
+    address: &ContentAddress,
+) -> Result<bool, StoreError> {
+    Ok(index.reference_count(address).await? > 0 || index.let_go(address).await?)
+}
+
 /// Whether the share link `link` may serve `address` now (#1372).
 ///
 /// The issuer cannot lend out more than it could read: an address is served only while the issuer
 /// is entitled to an asset that references it, is under no serving hold and is live, or in trash
-/// inside its window. An address **no** asset references is refused, whether nothing ever
-/// referenced it or a purge took the reference away: the link's serve set keeps the bytes of a
-/// purged asset from collection, and they must not come back when its row goes. The one exception
-/// is the link's own sealed metadata record, which is no asset's.
+/// inside its window. An address **no** asset references is refused, with one exception: the link's
+/// own sealed metadata record, which is no asset's and never was. The issuing client chooses what
+/// it names as its record, so an address an asset let go of is refused there too: a purge does not
+/// bring back what a takedown or a closed window took away.
 ///
 /// # Errors
 ///
@@ -477,7 +493,12 @@ pub async fn shareable(
             ServeUnavailable("the index could not answer".to_owned())
         })?;
     if references.is_empty() {
-        let own_record = *address == link.metadata;
+        // Asked after the references, so a purge between the two reads is seen here.
+        let own_record = *address == link.metadata
+            && !context.index().let_go(address).await.map_err(|error| {
+                tracing::error!(%error, "the asset index could not say whether an asset let a shared address go");
+                ServeUnavailable("the index could not answer".to_owned())
+            })?;
         if !own_record {
             tracing::info!("a shared blob that no asset references any more was refused");
         }

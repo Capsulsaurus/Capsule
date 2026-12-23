@@ -394,11 +394,11 @@ async fn a_reference_reappearing_during_the_window_cancels_the_mark() {
 
 /// #653: a share link's sealed metadata record has no asset row, and a live link must keep it.
 #[tokio::test]
-async fn a_blob_a_live_share_serves_is_never_marked() {
+async fn a_live_shares_record_is_never_marked() {
     let h = Harness::new();
     let record = h.store(b"a sealed share-metadata/v2 record").await;
-    let prepared = h.store(b"a blob prepared for the boundary crossing").await;
-    h.share(1, &[&record, &prepared], None).await;
+    let covered = h.publish("covered", b"an original the link serves").await;
+    h.share(1, &[&record, &covered], None).await;
 
     let report = collect(&h.context, Mode::Apply).await.expect("a pass");
     assert!(report.marked.is_empty(), "{report:?}");
@@ -409,7 +409,7 @@ async fn a_blob_a_live_share_serves_is_never_marked() {
         "{report:?}"
     );
     assert!(h.blobs.stat(&record).await.expect("stat").is_some());
-    assert!(h.blobs.stat(&prepared).await.expect("stat").is_some());
+    assert!(h.blobs.stat(&covered).await.expect("stat").is_some());
 }
 
 /// Once the last link naming a blob is revoked, the blob is an ordinary orphan.
@@ -1009,6 +1009,10 @@ impl AssetIndex for RacesTheListing {
         address: &'a ContentAddress,
     ) -> crate::index::IndexFuture<'a, u64> {
         self.inner.reference_count(address)
+    }
+
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> crate::index::IndexFuture<'a, bool> {
+        self.inner.let_go(address)
     }
 
     fn rows<'a>(

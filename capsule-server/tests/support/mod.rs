@@ -1651,7 +1651,7 @@ impl ShareStore for SwitchableShares {
         self.inner.revoke(owner, opaque_id, at)
     }
 
-    fn names_live<'a>(
+    fn holds_record<'a>(
         &'a self,
         address: &'a ContentAddress,
         now: Timestamp,
@@ -1659,7 +1659,7 @@ impl ShareStore for SwitchableShares {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.names_live(address, now)
+        self.inner.holds_record(address, now)
     }
 }
 
@@ -4640,6 +4640,13 @@ impl AssetIndex for SwitchableIndex {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.reference_count(address)
+    }
+
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.let_go(address)
     }
 
     fn tombstoned(&self, limit: usize) -> IndexFuture<'_, Vec<AssetRow>> {

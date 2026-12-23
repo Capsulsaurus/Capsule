@@ -418,6 +418,7 @@ async fn an_unreachable_moderation_store_issues_no_share_link() {
             "opaque_id": "abcdef0123456789abcdef0123450003",
             "metadata_hash": checksum(b"m"),
             "serves": [checksum(b"m")],
+            "metadata_blob": "bQ==",
         }))
         .send()
         .await

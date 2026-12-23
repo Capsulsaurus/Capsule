@@ -350,6 +350,21 @@ mod postgres_conformance {
         .await;
     }
 
+    /// #1372: a link neither serves nor keeps what a purge dropped, in every order.
+    #[tokio::test]
+    async fn a_link_neither_serves_nor_keeps_purged_bytes() {
+        let Some(database) = testing::start("the Postgres links over purged assets").await else {
+            return;
+        };
+        let connection = database.connection();
+        crate::gc::conformance::a_link_neither_serves_nor_keeps_purged_bytes(
+            std::sync::Arc::new(PostgresAssetIndex::new(connection.clone())),
+            std::sync::Arc::new(crate::share::PostgresShares::new(connection.clone())),
+            std::sync::Arc::new(crate::gc::PostgresCollection::new(connection.clone())),
+        )
+        .await;
+    }
+
     /// A receipt that cannot be written takes the index rows down with it (#693).
     ///
     /// The failure is planted below the port, where only the database can put it: a chain

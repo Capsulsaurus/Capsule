@@ -653,6 +653,53 @@ mod postgres_conformance {
         }
     }
 
+    /// `000046` carries over the two blobs a purged row still names, and nothing an asset holds
+    /// (#1372).
+    #[tokio::test]
+    async fn the_let_go_migration_carries_over_what_purged_rows_name() {
+        const NAME: &str = "m20260902_000046_let_go_addresses";
+        let Some(database) = testing::start("the let-go migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect("an empty table rolls back");
+        connection
+            .execute_unprepared(
+                "INSERT INTO assets (asset_id, owner_id, album_id, state, protocol_version, \
+                   crypto_suite_id, amk_version, created_at, updated_at, named_original, \
+                   named_metadata) \
+                 SELECT id, 'ada', 'album', state, '1', 1, 1, 0, 0, \
+                   decode(repeat(original, 32), 'hex'), decode(repeat(metadata, 32), 'hex') \
+                 FROM (VALUES ('purged', 'tombstoned', '01', '02'), \
+                   ('trashed', 'tombstoned', '03', '04'), ('live', 'visible', '05', '06')) \
+                   AS a (id, state, original, metadata); \
+                 INSERT INTO asset_blobs (asset_id, role, address, size) VALUES \
+                   ('trashed', 'original', decode(repeat('03', 32), 'hex'), 1)",
+            )
+            .await
+            .expect("rows of the old shape");
+        server_migration::Migrator::up(connection, None)
+            .await
+            .expect("the migration applies over purged rows");
+
+        let index = crate::index::postgres::PostgresAssetIndex::new(connection.clone());
+        for (byte, expected) in [
+            ("01", true),
+            ("02", true),
+            ("03", false),
+            ("04", false),
+            ("05", false),
+        ] {
+            let address = crate::blob::ContentAddress::parse(&byte.repeat(32)).expect("an address");
+            let let_go = crate::index::AssetIndex::let_go(&index, &address)
+                .await
+                .expect("the index answers");
+            assert_eq!(let_go, expected, "{byte}");
+        }
+    }
+
     /// The versions `ledger` records, oldest first.
     async fn ledger_versions(
         connection: &sea_orm::DatabaseConnection,

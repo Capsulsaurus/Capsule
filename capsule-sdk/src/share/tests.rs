@@ -169,14 +169,7 @@ fn the_request_carries_the_publication_and_never_the_fragment() {
     assert_eq!(request.serves[0], request.metadata_hash);
     assert_eq!(request.wrapped_secret, rest::Nullable::Absent);
     assert_eq!(request.expires_at.clone().into_option(), link.expires_at);
-    let record = BASE64
-        .decode(
-            request
-                .metadata_blob
-                .as_option()
-                .expect("the sealed record"),
-        )
-        .unwrap();
+    let record = BASE64.decode(&request.metadata_blob).unwrap();
     assert_eq!(record, publication.metadata_blob);
 
     let wire = serde_json::to_string(&request).unwrap();

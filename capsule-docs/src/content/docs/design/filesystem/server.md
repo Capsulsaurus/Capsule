@@ -167,7 +167,7 @@ The server cannot read `is_deleted`: a delete is a signed manifest recorded on t
 
 :::rules[Collection]{complete}
 
-GC1. A blob is referenced by a committed row of any role, a superseded record not yet released, a live share link ([](/design/share-links/#storing-the-record)), or a pulled federated album's claim ([](/design/federation/)). A trashed asset still holds its references.
+GC1. A blob is referenced by a committed row of any role, a superseded record not yet released, a live share link's own record ([](/design/share-links/#storing-the-record)), or a pulled federated album's claim ([](/design/federation/)). A trashed asset still holds its references.
 
 GC2. Zero references marks; a sweep needs the grace window and zero again. A reference that reappears cancels the mark, and a reference that cannot be read fails the pass.
 
