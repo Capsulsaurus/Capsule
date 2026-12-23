@@ -2199,7 +2199,7 @@ impl FfiHardwareSigner for MockElement {
         Ok(self
             .sk
             .verifying_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .to_vec())
     }
@@ -2551,7 +2551,7 @@ impl FfiHardwareKeyAgreement for MockKeyAgreement {
     }
 
     fn public_key(&self, _key_alias: String) -> Result<Vec<u8>, FfiHardwareSignerError> {
-        use p256::elliptic_curve::sec1::ToEncodedPoint as _;
+        use p256::elliptic_curve::sec1::ToSec1Point as _;
         if self.unavailable {
             return Err(FfiHardwareSignerError::Unavailable {
                 detail: "no secure element".into(),
@@ -2560,7 +2560,7 @@ impl FfiHardwareKeyAgreement for MockKeyAgreement {
         Ok(self
             .sk
             .public_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .to_vec())
     }

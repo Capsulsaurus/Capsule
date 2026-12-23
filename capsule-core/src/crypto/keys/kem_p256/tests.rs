@@ -141,3 +141,36 @@ fn cross_algorithm_ciphertexts_are_rejected_by_length() {
     let (p256_ct, _) = encapsulate_to_p256_public(&p256_dek.public_bytes()).unwrap();
     assert!(xwing.decapsulate(&p256_ct).is_err());
 }
+
+/// A key wrapped to a P-256 device stays openable: these values were produced by `p256` 0.13, and
+/// the wire format has no published vector of its own to hold it still.
+#[test]
+fn p256_hybrid_encapsulation_is_pinned() {
+    let dek = P256HybridDek::enroll(
+        Arc::new(MockP256KeyAgreement::new([8u8; 32], false)),
+        "d".into(),
+        &[4u8; 32],
+    )
+    .unwrap();
+    let ephemeral = p256::SecretKey::from_slice(&[11u8; 32]).unwrap();
+    let (ct, ss) =
+        encapsulate_to_p256_public_derand(&dek.public_bytes(), &[0x5C; 32], ephemeral).unwrap();
+    let digest = |bytes: &[u8]| hex::encode(crate::crypto::hash::hash_bytes(bytes).0);
+    assert_eq!(
+        digest(&dek.public_bytes()),
+        "d20d14d864c4a2f53eee4c786fbaf9013dfe3538a9a60d20085167fb53745772"
+    );
+    assert_eq!(
+        hex::encode(&ct[MLKEM_CT_LEN..]),
+        "04209c317b637935dd3da1c54f63495dfb31f97d293df085710320595c9aacb83fdde4c69fc17a0c74c20cc692662f049892ba37a4ba47d2c70cd8a99986391f9b"
+    );
+    assert_eq!(
+        digest(&ct),
+        "bcda9f3b95e04314542b53db1182f8a19b7c01a3b0d24188147cab55eb23c86d"
+    );
+    assert_eq!(
+        hex::encode(ss),
+        "e4158e1e71146357e246ad45b4756db65c8ac46d2f7695547e7a2d60dd025952"
+    );
+    assert_eq!(dek.decapsulate(&ct).unwrap(), ss);
+}

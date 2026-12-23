@@ -1023,27 +1023,29 @@ jobs:
 
   # Single aggregated status check. Mark THIS ("CI / required") as the required
   # check in branch protection — path-filtered jobs report "skipped", which this
-  # treats as a pass. Every job in `needs` is verified below: the loop covers the
-  # gates (`rust-test` included — see the
+  # treats as a pass. Every job in `needs` is verified below, and only "success" and
+  # "skipped" pass. That covers the gates (`rust-test` included — see the
   # note on that job — `rust-containers`, blocking from the start, #514, `rust-oidc`, #640, and
   # `rust-advisories`, unfiltered, #507), and `changes` is checked ahead of it under a stricter rule,
   # because "skipped" is only trustworthy when the filter that skipped it ran.
-  # A job in `needs` but absent from both checks is a gate that cannot fail.
   # `rust-cross-check` gates on purpose (#1310): a Tier-1 target that no longer type-checks
   # through `mise run check-targets` blocks the merge, as a Tier-1 `rust-cross` failure does.
   # `shell` (#1343) gates every shell script and workflow, this file included.
-  # `prev-release` and `prev-release-compat` are absent from both on purpose (#761): until a release
-  # exists the flow runs only as a self-test against this build, and it joins `needs` and the loop
+  # `prev-release` and `prev-release-compat` are absent on purpose (#761): until a release
+  # exists the flow runs only as a self-test against this build, and it joins `needs`
   # once it has passed against a real release.
   required:
     name: required
     if: always()
-    # TODO(track:deferred): re-add `kotlin` and `swift` here and to the loop below when mobile
+    # TODO(track:deferred): re-add `kotlin` and `swift` here when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
     needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-location-arm64, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RESULTS: ${{ join(needs.*.result, ',') }}
         run: |
           # `changes` must have SUCCEEDED, not merely "not failed". Every filtered
           # job's `if:` reads needs.changes.outputs.*; if that job dies (a checkout
@@ -1053,24 +1055,15 @@ jobs:
           # zero toolchain gates executed, which is the failure mode this whole job
           # exists to prevent. It is the one `needs` entry that cannot be skipped:
           # unlike `commit-lint` (push events) or the filtered gates, it has no `if:`.
-          if [ "${{ needs.changes.result }}" != "success" ]; then
-            echo "The path-filter job did not succeed (result: ${{ needs.changes.result }})."
+          if [ "$CHANGES" != "success" ]; then
+            echo "The path-filter job did not succeed (result: $CHANGES)."
             echo "Every filtered gate would report skipped, so this aggregate proves nothing."
             exit 1
           fi
-          for r in "${{ needs.commit-lint.result }}" "${{ needs.rust.result }}" \
-                   "${{ needs.rust-advisories.result }}" \
-                   "${{ needs.rust-test.result }}" "${{ needs.rust-containers.result }}" \
-                   "${{ needs.rust-location-arm64.result }}" \
-                   "${{ needs.rust-kill-anywhere.result }}" \
-                   "${{ needs.rust-oidc.result }}" "${{ needs.rust-cross-check.result }}" "${{ needs.rust-cross.result }}" \
-                   "${{ needs.web.result }}" \
-                   "${{ needs.docs.result }}" "${{ needs.docs-truth.result }}" \
-                   "${{ needs.markdown.result }}" "${{ needs.shell.result }}" \
-                   "${{ needs.image.result }}" "${{ needs.deploy.result }}"; do
-            if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then
-              echo "A required job did not pass (result: $r)."
-              exit 1
-            fi
-          done
+          # An allowlist over every entry in `needs`: GitHub reports a job that never got a
+          # runner as `abandoned`, which a list of bad results let through (#1523).
+          if ! [[ "$RESULTS" =~ ^(success|skipped)(,(success|skipped))*$ ]]; then
+            echo "A required job neither succeeded nor was skipped (results: $RESULTS)."
+            exit 1
+          fi
           echo "All required jobs passed or were skipped."

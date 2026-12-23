@@ -411,7 +411,7 @@ R22 (planned #1532). Processing a commit and joining by a welcome verify every n
 
 ### Unaudited primitives and in-tree combiners
 
-**High.** `ml-kem` and `ml-dsa` state that they have never been independently audited, and so does `p256`. The hybrid key encapsulations that wrap file and device secrets are composed in this repository. Five advisories in the cryptographic dependencies are accepted because no fixed version can be reached. A fault in one of these is a fault in every copy of Capsule.
+**High.** `ml-kem` and `ml-dsa` state that they have never been independently audited, and so does `p256`. The hybrid key encapsulations that wrap file and device secrets are composed in this repository. A fault in one of these is a fault in every copy of Capsule.
 
 **Why the checks miss it.** Known answers prove agreement with the standard on the inputs chosen, and nothing about side channels or the inputs not chosen. **What would show it:** upstream advisories, and an independent review.
 
@@ -421,7 +421,7 @@ R23 (planned #1490). Every primitive, its crate, whether it has been audited, it
 
 :::
 
-**Status.** Open. The list is in the cryptography overview; the advisories are [#646](https://github.com/Capsulsaurus/Capsule/issues/646), [#881](https://github.com/Capsulsaurus/Capsule/issues/881) and [#1417](https://github.com/Capsulsaurus/Capsule/issues/1417), in `deny.toml`. **Owner:** [](/design/cryptography/).
+**Status.** Open. The list is in the cryptography overview, and no advisory against a crate on it is accepted. **Owner:** [](/design/cryptography/).
 
 ### Signatures without a context
 

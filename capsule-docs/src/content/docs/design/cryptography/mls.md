@@ -185,4 +185,3 @@ Not tested: a binding that a member or joiner must refuse (:rule[B3]), a deliver
 - [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
 - [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles.
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key history in the group context.
-- [#646](https://github.com/Capsulsaurus/Capsule/issues/646): libcrux advisories.
