@@ -85,7 +85,7 @@ The table is closed: it names every kind of entry. "Covered" means that a signat
 | ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `custody`                          | Applied                  | Applied and reported. The manifest it names must still verify (:rule[R4])                             |
 | `indexed`                          | Applied                  | Applied and reported                                                                                  |
-| `receipt`                          | Applied                  | Applied and reported if its own signature verifies, else left out and reported (:rule[R11])            |
+| `receipt`                          | Applied                  | Applied and reported if its own signature verifies, else left out and reported (:rule[R11])           |
 | `directory`                        | Applied                  | Applied and reported. The document must still verify                                                  |
 | `lifecycle`, a metadata edit       | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
 | `lifecycle`, a restore from trash  | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
