@@ -20,8 +20,8 @@ use crate::store::ceremony::{
     RevokeAllChallenge,
 };
 use crate::store::{
-    ChallengeToken, ChannelId, Clock, DeviceCode, EnrollmentCode, OidcDeviceHandle, OidcNonce,
-    OidcState, PkceVerifier, StoreError, StoreFuture, UserId, deadline,
+    ChallengeToken, ChannelId, Clock, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle,
+    OidcNonce, OidcState, PkceVerifier, StoreError, StoreFuture, UserId, deadline,
 };
 
 /// Whether the row's `expires_at` is still ahead of `now`.
@@ -529,11 +529,12 @@ impl OidcAuthorizationStore for PostgresOidcAuthorizations {
             self.connection
                 .execute_raw(statement(
                     "INSERT INTO oidc_authorizations (state, nonce, verifier, redirect_uri, \
-                       binding_challenge, issued_at, expires_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7) \
+                       binding_challenge, reauthenticates, issued_at, expires_at) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
                      ON CONFLICT (state) DO UPDATE SET nonce = EXCLUDED.nonce, \
                        verifier = EXCLUDED.verifier, redirect_uri = EXCLUDED.redirect_uri, \
                        binding_challenge = EXCLUDED.binding_challenge, \
+                       reauthenticates = EXCLUDED.reauthenticates, \
                        issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at",
                     [
                         Value::from(state.as_str().to_owned()),
@@ -541,6 +542,12 @@ impl OidcAuthorizationStore for PostgresOidcAuthorizations {
                         Value::from(record.verifier.as_str().to_owned()),
                         Value::from(record.redirect_uri.clone()),
                         Value::from(record.binding_challenge.clone()),
+                        Value::from(
+                            record
+                                .reauthenticates
+                                .as_ref()
+                                .map(|lineage| lineage.as_str().to_owned()),
+                        ),
                         Value::from(to_micros(record.issued_at)),
                         Value::from(to_micros(expires_at)),
                     ],
@@ -562,8 +569,8 @@ impl OidcAuthorizationStore for PostgresOidcAuthorizations {
                 .connection
                 .query_one_raw(statement(
                     "DELETE FROM oidc_authorizations WHERE state = $1 \
-                     RETURNING nonce, verifier, redirect_uri, binding_challenge, issued_at, \
-                               expires_at",
+                     RETURNING nonce, verifier, redirect_uri, binding_challenge, \
+                               reauthenticates, issued_at, expires_at",
                     [Value::from(state.as_str().to_owned())],
                 ))
                 .await
@@ -583,6 +590,12 @@ impl OidcAuthorizationStore for PostgresOidcAuthorizations {
                 )?),
                 redirect_uri: column(OIDC_AUTHORIZATIONS, &row, "redirect_uri")?,
                 binding_challenge: column(OIDC_AUTHORIZATIONS, &row, "binding_challenge")?,
+                reauthenticates: column::<Option<String>>(
+                    OIDC_AUTHORIZATIONS,
+                    &row,
+                    "reauthenticates",
+                )?
+                .map(LineageId::new),
                 issued_at: instant(OIDC_AUTHORIZATIONS, &row, "issued_at")?,
             }))
         })

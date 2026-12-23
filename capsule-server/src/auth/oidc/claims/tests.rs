@@ -102,6 +102,7 @@ fn a_conforming_token_yields_the_identity() {
             subject: "subject-1".to_owned(),
             email: Some("somebody@example.test".to_owned()),
             email_verified: true,
+            auth_time: None,
         }
     );
 }

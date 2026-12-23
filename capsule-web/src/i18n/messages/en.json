@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "Signing in without a browser isn't available with this server's identity provider.",
   "error.auth.oidc_exchange_failed": "Your identity provider didn't accept that sign-in. Try again.",
   "error.auth.oidc_not_configured": "Single sign-on isn't set up on this server.",
+  "error.auth.oidc_not_reauthenticated": "Your identity provider did not confirm a fresh sign-in to this account. Try again and sign in as the same person.",
   "error.auth.oidc_redirect_invalid": "That sign-in can't return to this app.",
   "error.auth.oidc_state_invalid": "That sign-in has expired. Start again.",
   "error.auth.oidc_token_invalid": "Your identity provider's answer couldn't be verified.",

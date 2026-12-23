@@ -1940,6 +1940,7 @@
     <string name="error_auth_oidc_device_unsupported">Não é possível entrar sem um navegador com o provedor de identidade deste servidor.</string>
     <string name="error_auth_oidc_exchange_failed">Seu provedor de identidade não aceitou esse login. Tente novamente.</string>
     <string name="error_auth_oidc_not_configured">O login único não está configurado neste servidor.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa.</string>
     <string name="error_auth_oidc_redirect_invalid">Esse login não pode retornar a este app.</string>
     <string name="error_auth_oidc_state_invalid">Esse login expirou. Comece novamente.</string>
     <string name="error_auth_oidc_token_invalid">Não foi possível verificar a resposta do seu provedor de identidade.</string>

@@ -282,6 +282,7 @@ async fn walk_every_declared_response() {
         ("GET", "/v1/auth/devices"),
         ("DELETE", "/v1/auth/devices/anything"),
         ("POST", "/v1/auth/reauthenticate"),
+        ("POST", "/v1/auth/oidc/reauthenticate"),
         ("POST", "/v1/auth/devices/enroll"),
         ("POST", "/v1/auth/devices/enroll/redeem"),
         ("POST", "/v1/auth/devices/enroll/channel/anything"),
@@ -6490,6 +6491,8 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .assert_status(StatusCode::OK)
         .json();
 
+    oidc_reauthentication_block(client, fixture, &signed).await;
+
     // 409: a provider identity asserting the seeded password account's address. Never linked.
     fixture
         .idp
@@ -6498,6 +6501,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
             subject: "impersonator".to_owned(),
             email: Some(EMAIL.to_owned()),
             email_verified: true,
+            auth_time: None,
         });
     let begun: serde_json::Value = client
         .post("/v1/auth/oidc/authorize")
@@ -6522,6 +6526,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
             subject: "subject-1".to_owned(),
             email: Some("federated@example.test".to_owned()),
             email_verified: true,
+            auth_time: None,
         });
 
     // 202: enroll and confirm a factor on the federated account, then sign in again.
@@ -6566,6 +6571,101 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .send()
         .await
         .assert_status(StatusCode::ACCEPTED);
+}
+
+/// Every declared response of `POST /v1/auth/oidc/reauthenticate`, and the two the callback gives
+/// a re-authentication alone.
+///
+/// The begin's refusals are the sign-in's, from the same function; they are declared here too, so
+/// they are produced here too.
+async fn oidc_reauthentication_block(
+    client: &support::Client,
+    fixture: &Fixture,
+    signed: &TokenResponse,
+) {
+    const REDIRECT: &str = "http://127.0.0.1:4242/callback";
+    let bearer = format!("Bearer {}", signed.access_token);
+    let begin = |redirect: &'static str| {
+        let bearer = bearer.clone();
+        async move {
+            client
+                .post("/v1/auth/oidc/reauthenticate")
+                .header("authorization", &bearer)
+                .json(&support::oidc_authorize_body(redirect))
+                .send()
+                .await
+        }
+    };
+
+    client
+        .post("/v1/auth/oidc/reauthenticate")
+        .json(&support::oidc_authorize_body(REDIRECT))
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    client
+        .post("/v1/auth/oidc/reauthenticate")
+        .header("authorization", &bearer)
+        .body("text/plain", "{}")
+        .send()
+        .await
+        .assert_status(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    client
+        .post("/v1/auth/oidc/reauthenticate")
+        .header("authorization", &bearer)
+        .json(&json!({ "redirect_uri": 42 }))
+        .send()
+        .await
+        .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    // 403: a refresh token is a valid credential and an insufficient one.
+    client
+        .post("/v1/auth/oidc/reauthenticate")
+        .header("authorization", &format!("Bearer {}", signed.refresh_token))
+        .json(&support::oidc_authorize_body(REDIRECT))
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    begin("https://evil.example.test/cb")
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    fixture.oidc_authorizations.set_full(true);
+    begin(REDIRECT)
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    fixture.oidc_authorizations.set_full(false);
+    // The budget `oidc_block` spent.
+    begin("http://[::1]:4242/budget")
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.idp.set_configured(false);
+    begin(REDIRECT).await.assert_status(StatusCode::NOT_FOUND);
+    fixture.idp.set_configured(true);
+    fixture.idp.set_unavailable(true);
+    begin(REDIRECT)
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    fixture.idp.set_unavailable(false);
+
+    for (auth_time, expect) in [
+        (None, StatusCode::FORBIDDEN),
+        (
+            Some(capsule_server::store::Clock::now(&*fixture.clock)),
+            StatusCode::NO_CONTENT,
+        ),
+    ] {
+        fixture.idp.set_auth_time(auth_time);
+        let begun: serde_json::Value = begin(REDIRECT).await.assert_status(StatusCode::OK).json();
+        client
+            .post("/v1/auth/oidc/callback")
+            .json(&support::oidc_callback_body(
+                &begun["state"],
+                support::GOOD_CODE,
+            ))
+            .send()
+            .await
+            .assert_status(expect);
+    }
+    fixture.idp.set_auth_time(None);
 }
 
 /// Every declared response of `POST /v1/auth/oidc/device` and `POST /v1/auth/oidc/device/poll`
@@ -6658,6 +6758,7 @@ async fn oidc_device_block(client: &support::Client, fixture: &Fixture) {
             subject: "device-subject".to_owned(),
             email: Some("device@example.test".to_owned()),
             email_verified: true,
+            auth_time: None,
         });
     let begun: serde_json::Value = begin().await.assert_status(StatusCode::OK).json();
     fixture.clock.advance(interval);
@@ -6673,6 +6774,7 @@ async fn oidc_device_block(client: &support::Client, fixture: &Fixture) {
             subject: "device-impersonator".to_owned(),
             email: Some(EMAIL.to_owned()),
             email_verified: true,
+            auth_time: None,
         });
     let begun: serde_json::Value = begin().await.assert_status(StatusCode::OK).json();
     fixture.clock.advance(interval);
@@ -6688,6 +6790,7 @@ async fn oidc_device_block(client: &support::Client, fixture: &Fixture) {
             subject: "subject-1".to_owned(),
             email: Some("federated@example.test".to_owned()),
             email_verified: true,
+            auth_time: None,
         });
     let begun: serde_json::Value = begin().await.assert_status(StatusCode::OK).json();
     fixture.clock.advance(interval);

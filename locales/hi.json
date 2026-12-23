@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "आपके पहचान प्रदाता ने इस खाते में नए साइन-इन की पुष्टि नहीं की। फिर से कोशिश करें और उसी व्यक्ति के रूप में साइन इन करें।",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "वह साइन इन इस ऐप पर वापस नहीं आ सकता।",
     "origin": "machine",

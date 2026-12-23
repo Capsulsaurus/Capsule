@@ -1940,6 +1940,7 @@
     <string name="error_auth_oidc_device_unsupported">Die Anmeldung ohne Browser ist mit dem Identitätsanbieter dieses Servers nicht verfügbar.</string>
     <string name="error_auth_oidc_exchange_failed">Dein Identitätsanbieter hat diese Anmeldung nicht akzeptiert. Versuche es erneut.</string>
     <string name="error_auth_oidc_not_configured">Single Sign-On ist auf diesem Server nicht eingerichtet.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Dein Identitätsanbieter hat keine neue Anmeldung bei diesem Konto bestätigt. Versuche es erneut und melde dich als dieselbe Person an.</string>
     <string name="error_auth_oidc_redirect_invalid">Diese Anmeldung kann nicht zu dieser App zurückkehren.</string>
     <string name="error_auth_oidc_state_invalid">Diese Anmeldung ist abgelaufen. Beginne erneut.</string>
     <string name="error_auth_oidc_token_invalid">Die Antwort deines Identitätsanbieters konnte nicht überprüft werden.</string>

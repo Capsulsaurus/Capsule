@@ -546,6 +546,8 @@ impl Scripted {
 }
 
 impl Ceremony for Scripted {
+    type Outcome = LoginStep;
+
     async fn begin(&self, redirect_uri: &str) -> Result<OidcAuthorization, RemoteError> {
         *self.begun_with.lock().expect("unpoisoned") = Some(redirect_uri.to_owned());
         let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap_or(0);

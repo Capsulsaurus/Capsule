@@ -948,6 +948,121 @@ async fn an_oidc_callback_can_answer_a_second_factor_challenge() {
     assert!(matches!(outcome, LoginOutcome::SecondFactorRequired { .. }));
 }
 
+/// A re-authentication is begun under the session's own bearer, ends in a `204`, and leaves the
+/// session the tokens it had; a sign-in's answer to one is not mistaken for success.
+#[tokio::test]
+async fn an_oidc_reauthentication_rides_the_session_and_opens_nothing() {
+    let handler: Handler = Arc::new(move |req| {
+        Box::pin(async move {
+            match req.path.as_str() {
+                "/v1/auth/oidc/reauthenticate" => {
+                    assert_eq!(
+                        req.headers.get("authorization").map(String::as_str),
+                        Some("Bearer access-1")
+                    );
+                    MockResponse::json(
+                        200,
+                        serde_json::json!({
+                            "authorization_url": "https://idp.test/authorize?state=state-1",
+                            "state": "state-1",
+                            "expires_by": 1_893_456_000,
+                        })
+                        .to_string(),
+                    )
+                }
+                "/v1/auth/oidc/callback" if req.body.contains("code-fresh") => {
+                    MockResponse::json(204, String::new())
+                }
+                "/v1/auth/oidc/callback" if req.body.contains("code-stale") => {
+                    problem(403, "error.auth.oidc_not_reauthenticated")
+                }
+                "/v1/auth/oidc/callback" => {
+                    MockResponse::json(200, token_json("access-2", "refresh-2", far_future()))
+                }
+                _ => MockResponse::json(404, r#"{"error":"x"}"#),
+            }
+        })
+    });
+    let server = start_mock(handler).await;
+    let client = AuthClient::new(&server.base_url).unwrap();
+    let session = client
+        .resume(PersistedSession {
+            access_token: SecretString::from("access-1".to_owned()),
+            refresh_token: SecretString::from("refresh-1".to_owned()),
+            access_expires_at_unix: far_future(),
+        })
+        .unwrap();
+
+    let begun = client
+        .begin_oidc_reauthentication(&session, "http://127.0.0.1:4242/callback")
+        .await
+        .unwrap();
+    client
+        .complete_oidc_reauthentication(&begun, "state-1", "code-fresh")
+        .await
+        .unwrap();
+    let kept = session.export().await.unwrap();
+    assert_eq!(kept.access_token.expose_secret(), "access-1");
+
+    let refused = client
+        .complete_oidc_reauthentication(&begun, "state-1", "code-stale")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, AuthError::OidcNotReauthenticated),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.error_code(),
+        Some(error_codes::AUTH_OIDC_NOT_REAUTHENTICATED)
+    );
+    let confused = client
+        .complete_oidc_reauthentication(&begun, "state-1", "code-other")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(confused, AuthError::MalformedResponse { .. }),
+        "{confused:?}"
+    );
+}
+
+/// The password half: a wrong password and a finished session are two different answers.
+#[tokio::test]
+async fn a_password_reauthentication_tells_a_wrong_password_from_a_dead_session() {
+    let handler: Handler = Arc::new(move |req| {
+        Box::pin(async move {
+            match req.path.as_str() {
+                "/v1/auth/reauthenticate" if req.body.contains("right") => {
+                    MockResponse::json(200, r#"{"authenticated_at":"2026-01-01T00:00:00Z"}"#)
+                }
+                "/v1/auth/reauthenticate" if req.body.contains("gone") => {
+                    problem(401, "error.request.unauthenticated")
+                }
+                "/v1/auth/reauthenticate" => problem(401, "error.auth.invalid_credentials"),
+                _ => problem(401, "error.auth.session_expired"),
+            }
+        })
+    });
+    let server = start_mock(handler).await;
+    let session = AuthClient::new(&server.base_url)
+        .unwrap()
+        .resume(PersistedSession {
+            access_token: SecretString::from("access-1".to_owned()),
+            refresh_token: SecretString::from("refresh-1".to_owned()),
+            access_expires_at_unix: far_future(),
+        })
+        .unwrap();
+    session.reauthenticate("right").await.unwrap();
+    assert!(matches!(
+        session.reauthenticate("wrong").await.unwrap_err(),
+        AuthError::InvalidCredentials
+    ));
+    assert!(matches!(
+        session.reauthenticate("gone").await.unwrap_err(),
+        AuthError::SessionExpired
+    ));
+}
+
 /// Each OIDC refusal maps to its typed variant on the catalog code, and the `401`s to one.
 #[tokio::test]
 async fn oidc_refusals_map_to_typed_errors_on_their_codes() {

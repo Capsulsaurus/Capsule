@@ -1940,6 +1940,7 @@
     <string name="error_auth_oidc_device_unsupported">このサーバーの ID プロバイダでは、ブラウザを使用しないサインインは利用できません。</string>
     <string name="error_auth_oidc_exchange_failed">ID プロバイダがそのサインインを受け付けませんでした。もう一度お試しください。</string>
     <string name="error_auth_oidc_not_configured">このサーバーではシングルサインオンが設定されていません。</string>
+    <string name="error_auth_oidc_not_reauthenticated">ID プロバイダーがこのアカウントへの新たなサインインを確認しませんでした。もう一度、同じユーザーとしてサインインしてください。</string>
     <string name="error_auth_oidc_redirect_invalid">そのサインインはこのアプリに戻ることができません。</string>
     <string name="error_auth_oidc_state_invalid">そのサインインは有効期限が切れました。もう一度やり直してください。</string>
     <string name="error_auth_oidc_token_invalid">ID プロバイダからの応答を検証できませんでした。</string>

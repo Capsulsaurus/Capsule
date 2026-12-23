@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "Iniciar sesión sin navegador no está disponible con el proveedor de identidad de este servidor.",
   "error.auth.oidc_exchange_failed": "Tu proveedor de identidad no aceptó ese inicio de sesión. Inténtalo de nuevo.",
   "error.auth.oidc_not_configured": "El inicio de sesión único no está configurado en este servidor.",
+  "error.auth.oidc_not_reauthenticated": "Tu proveedor de identidad no confirmó un inicio de sesión reciente en esta cuenta. Inténtalo de nuevo e inicia sesión como la misma persona.",
   "error.auth.oidc_redirect_invalid": "Ese inicio de sesión no puede volver a esta app.",
   "error.auth.oidc_state_invalid": "Ese inicio de sesión ha caducado. Empieza de nuevo.",
   "error.auth.oidc_token_invalid": "No se pudo verificar la respuesta de tu proveedor de identidad.",

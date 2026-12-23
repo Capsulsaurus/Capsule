@@ -68,7 +68,7 @@ use crate::auth::{
 use crate::client_addr::ClientAddr;
 use crate::counter::{CounterContext, CounterKey, Verdict, budgets, unix_seconds};
 use crate::store::{
-    ChallengeToken, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
+    ChallengeToken, LineageId, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
 };
 
 /// The operations that establish and end a session.
@@ -638,6 +638,7 @@ pub async fn register_user(
     let record = SessionRecord {
         session_id: session_id.clone(),
         user_id: user.clone(),
+        lineage: new_lineage(),
         created_at: now,
         authenticated_at: now,
         signed_in_at: now,
@@ -758,7 +759,12 @@ pub async fn login_user(
         let challenge = crate::auth::ChallengeId::generate();
         let issued = auth
             .tokens()
-            .issue_second_factor(&user, &challenge, crate::auth::CHALLENGE_TTL)
+            .issue_second_factor(
+                &user,
+                &challenge,
+                auth.clock().now(),
+                crate::auth::CHALLENGE_TTL,
+            )
             .map_err(|error| {
                 tracing::error!(%error, "a second-factor challenge could not be signed");
                 LoginRejection::unavailable()
@@ -778,6 +784,7 @@ pub async fn login_user(
         SignIn {
             activity: &activity,
             kind: ActivityKind::SignInPassword,
+            authenticated_at: now,
         },
         &user,
         request.cohort_hash.as_deref(),
@@ -828,10 +835,12 @@ pub(super) async fn open_session_for(
     let record = SessionRecord {
         session_id: session_id.clone(),
         user_id: user.clone(),
+        lineage: new_lineage(),
         created_at: now,
-        // A sign-in *is* a credential presentation, so this is the moment a freshness gate
-        // measures from. A refresh will carry it forward untouched.
-        authenticated_at: now,
+        // When the credential behind this sign-in was proved, which only the door knows: a
+        // password was typed just now, a provider may have answered from an old cookie. A
+        // refresh will carry it forward untouched.
+        authenticated_at: sign_in.authenticated_at,
         // And the moment the lineage's hard cap measures from, which nothing ever moves.
         signed_in_at: now,
         last_active_at: now,
@@ -879,7 +888,8 @@ pub(super) async fn open_session_for(
     Ok(issued)
 }
 
-/// How a session opened by [`open_session_for`] is recorded in the account's activity log.
+/// How a session opened by [`open_session_for`] came about: what it rests on, and how it is
+/// recorded in the account's activity log.
 ///
 /// The door the sign-in came through — password, second factor, identity provider — is the
 /// caller's to name, and the session it opened is the event's subject. Recorded inside the one
@@ -890,6 +900,9 @@ pub(super) struct SignIn<'a> {
     pub(super) activity: &'a ActivityContext,
     /// Which sign-in it was.
     pub(super) kind: ActivityKind,
+    /// When the credential it rests on was proved, which is what a freshness gate reads
+    /// ([`crate::auth::freshness`]).
+    pub(super) authenticated_at: jiff::Timestamp,
 }
 
 /// How long a refresh token minted for `record`, opened at `now`, may live.
@@ -992,6 +1005,7 @@ pub async fn refresh_token(
     let successor = SessionRecord {
         session_id: rotated.clone(),
         user_id: record.user_id.clone(),
+        lineage: record.lineage,
         created_at: now,
         // **Carried forward, not reset.** A refresh proves possession of a refresh token, which
         // is not a credential presentation — resetting this would make every re-authentication
@@ -1106,7 +1120,8 @@ pub struct ReauthenticateResponse {
 
 /// Prove a credential again on the current session, without opening a new one.
 ///
-/// **The only way to satisfy the freshness gate sensitive operations enforce**, and it exists
+/// The password's way past the freshness gate sensitive operations enforce (a session opened
+/// through a provider has [`crate::routes::oidc::begin_oidc_reauthentication`]), and it exists
 /// because without it the gate is unusable: `authenticated_at` is deliberately *not* reset by a
 /// refresh, so a user signed in an hour ago would otherwise have to sign out entirely to add a
 /// device — and the session they abandoned would linger in their own devices listing.
@@ -1447,6 +1462,11 @@ impl RevokeAllRejection {
 /// secret — the record carries `created_at` in the clear beside it.
 fn new_session_id() -> SessionId {
     SessionId::new(Uuid::now_v7().to_string())
+}
+
+/// A new lineage: what every session descending from one sign-in shares.
+fn new_lineage() -> LineageId {
+    LineageId::new(Uuid::now_v7().to_string())
 }
 
 /// One log line for every store failure, so a support report can name the operation.

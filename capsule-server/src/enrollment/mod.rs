@@ -31,7 +31,7 @@
 //! rogue device.
 //!
 //! A server cannot verify a biometric. What it can verify is that the account holder proved a
-//! credential recently, and that is what [`FRESH_AUTH_WINDOW`] enforces against
+//! credential recently, and that is what [`FRESH_AUTH_WINDOW`](crate::auth::freshness::FRESH_AUTH_WINDOW) enforces against
 //! [`SessionRecord::authenticated_at`](crate::store::SessionRecord::authenticated_at). The
 //! biometric half stays the client's, unverifiable and asserted — stated plainly rather than
 //! implied, because a gate whose strength is misunderstood is worse than one that is absent.
@@ -51,17 +51,7 @@
 
 use std::sync::Arc;
 
-use jiff::SignedDuration;
-
 use crate::store::{ChannelStore, EnrollmentStore};
-
-/// How recently the account holder must have proved a credential to start a cross-device add.
-///
-/// Five minutes: long enough that signing in and immediately choosing "add a device" works
-/// without a second prompt, short enough that a session left open on an unattended desk is not
-/// a standing enrollment capability. The number is a deployment's to tune and the *shape* is
-/// not: this is a window, never a flag a client can set.
-pub const FRESH_AUTH_WINDOW: SignedDuration = SignedDuration::from_mins(5);
 
 /// The largest relay payload this server will carry.
 ///
@@ -76,11 +66,10 @@ pub struct EnrollmentContext {
     enrollments: Arc<dyn EnrollmentStore>,
     channels: Arc<dyn ChannelStore>,
     clock: Arc<dyn crate::store::Clock>,
-    fresh_auth_window: SignedDuration,
 }
 
 impl EnrollmentContext {
-    /// Assembles the module with the default freshness window.
+    /// Assembles the module.
     pub fn new(
         enrollments: Arc<dyn EnrollmentStore>,
         channels: Arc<dyn ChannelStore>,
@@ -90,15 +79,7 @@ impl EnrollmentContext {
             enrollments,
             channels,
             clock,
-            fresh_auth_window: FRESH_AUTH_WINDOW,
         }
-    }
-
-    /// The same, with a deployment's own window.
-    #[must_use]
-    pub fn with_fresh_auth_window(mut self, window: SignedDuration) -> Self {
-        self.fresh_auth_window = window;
-        self
     }
 
     /// The pending enrollment codes.
@@ -115,21 +96,4 @@ impl EnrollmentContext {
     pub fn clock(&self) -> &dyn crate::store::Clock {
         self.clock.as_ref()
     }
-
-    /// How recently a credential must have been proved.
-    pub fn fresh_auth_window(&self) -> SignedDuration {
-        self.fresh_auth_window
-    }
-
-    /// Whether a session that last authenticated at `authenticated_at` may start an add.
-    ///
-    /// A pure comparison, so the gate is testable without a store and the same function decides
-    /// it everywhere. Inclusive at the boundary: the window is a permission, not a margin to be
-    /// conservative inside.
-    pub fn is_fresh(&self, authenticated_at: jiff::Timestamp, now: jiff::Timestamp) -> bool {
-        now.duration_since(authenticated_at) <= self.fresh_auth_window
-    }
 }
-
-#[cfg(test)]
-mod tests;

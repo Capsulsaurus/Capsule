@@ -528,6 +528,17 @@ impl FederatedAccounts for PostgresAccounts {
             })
         })
     }
+
+    fn account_of<'a>(
+        &'a self,
+        identity: &'a VerifiedIdentity,
+    ) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            self.linked(&identity.issuer, &identity.subject)
+                .await
+                .map_err(store_unavailable)
+        })
+    }
 }
 
 impl AccountProfiles for PostgresAccounts {

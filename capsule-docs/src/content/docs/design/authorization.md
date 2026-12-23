@@ -10,6 +10,7 @@ governs:
   - capsule-core/src/crypto/provenance/action.rs
   - capsule-core/src/crypto/verify_asset.rs
   - capsule-core/src/crypto/membership.rs
+  - capsule-server/src/auth/freshness.rs
   - capsule-server/src/membership
   - capsule-server/src/routes/ops.rs
   - capsule-server/src/routes/roster.rs
@@ -165,13 +166,13 @@ F2 (planned #1373). Beginning TOTP enrolment requires one. Otherwise a thief bin
 
 F3 (planned #1373). Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
 
-F4. A refresh carries the credential instant forward and never resets it. Re-authentication by password resets it, and so does changing the password, which proves the current one. Re-authentication through a provider is planned (:rule[design/oidc#O15]), and until :rule[design/oidc#O14] is built a provider cookie counts as fresh.
+F4. A refresh carries the credential instant forward and never resets it. Re-authentication resets it, by password or through a provider (:rule[design/oidc#O15]), and so does changing the password, which proves the current one. A provider sign-in is as fresh as the provider says it is (:rule[design/oidc#O14]).
 
 F5. A stale session is refused with a code that tells the client to prove a credential again.
 
 :::
 
-::source{file="capsule-server/src/enrollment/mod.rs" symbol="FRESH_AUTH_WINDOW"}
+::source{file="capsule-server/src/auth/freshness.rs" symbol="FRESH_AUTH_WINDOW"}
 
 ## Rate Limits
 

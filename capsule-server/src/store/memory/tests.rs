@@ -34,6 +34,7 @@ conformance_cases! {
     an_expired_session_leaves_no_listing_entry_behind,
     a_past_cap_lineage_does_not_hide_a_live_one,
     restoring_a_session_keeps_its_original_deadline,
+    a_lineage_is_read_through_its_live_session,
     upload_session_round_trips_every_field,
     uploader_listing_is_ordered_and_scoped,
     a_pending_address_is_uploader_scoped_and_ends_with_the_session,
@@ -141,6 +142,7 @@ fn lineage_record(id: &str, opened_at: Timestamp) -> SessionRecord {
     SessionRecord {
         session_id: SessionId::new(id),
         user_id: UserId::new("lineage-user"),
+        lineage: crate::store::LineageId::new("lineage"),
         created_at: opened_at,
         authenticated_at: Timestamp::UNIX_EPOCH,
         signed_in_at: Timestamp::UNIX_EPOCH,
@@ -275,6 +277,7 @@ async fn a_full_oidc_store_refuses_until_its_ceremonies_expire() {
         verifier: PkceVerifier::new(format!("{tag}-verifier")),
         redirect_uri: "http://127.0.0.1:1/cb".to_owned(),
         binding_challenge: format!("{tag}-binding"),
+        reauthenticates: None,
         issued_at: clock.now(),
     };
     store

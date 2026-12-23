@@ -15,6 +15,7 @@
 //! | What an account keeps about itself | [`AccountProfiles`] | an ordinary authenticated write |
 //! | Replacing a password | [`PasswordChange`] | a credential rotation, and separate for that reason |
 //! | Token minting and reading | [`SessionTokens`] | a pure function of a key and a clock, so a concrete type rather than a port |
+//! | Whether a credential was proved recently | [`freshness`] | one window for every operation gated on it |
 //! | Presenting a credential | [`AccessToken`] | a Kynos `SecurityScheme`, which is the only way to guard an operation *and* describe it |
 //!
 //! # The one bundle a handler injects
@@ -60,6 +61,7 @@ pub mod accounts_postgres;
 pub mod conformance;
 pub mod credential;
 pub mod directory;
+pub mod freshness;
 pub mod oidc;
 pub mod profile;
 pub mod registry;

@@ -455,7 +455,7 @@ export async function changePassword(
 export interface Device {
     session_id: string;
     created_at: string;
-    authenticated_at: string;
+    authenticated_at?: string;
     last_active_at: string;
     user_agent?: string;
     ip_address?: string;

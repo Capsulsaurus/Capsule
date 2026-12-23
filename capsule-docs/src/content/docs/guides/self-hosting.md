@@ -367,7 +367,9 @@ moving existing accounts is not possible yet ([](/design/oidc/#provider-only-dep
 | `PASSWORD_AUTH_DISABLED`       | `true`. `serve` then refuses to start without a provider                                                     |
 
 With neither redirect set, the server starts and **no browser can sign in**: only `capsule auth login --oidc --device`
-works, if the provider offers the device grant. Which client type to register, and what to set at the provider, is in
+works, if the provider offers the device grant. The provider must also support `max_age` and put `auth_time` in its
+ID tokens, as OpenID Connect requires. With one that does not, people can sign in, but adding a device by code is always
+refused. Which client type to register, and what to set at the provider, is in
 [](/design/oidc/#what-the-operator-sets-today).
 
 Someone who loses their authenticator app is locked out, because the server has no way to remove a second factor for

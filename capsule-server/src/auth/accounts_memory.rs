@@ -504,6 +504,16 @@ impl FederatedAccounts for InMemoryAccounts {
             Ok(FederatedLink::Created(user.clone()))
         })
     }
+
+    fn account_of<'a>(
+        &'a self,
+        identity: &'a VerifiedIdentity,
+    ) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            let link = (identity.issuer.clone(), identity.subject.clone());
+            Ok(self.held().links.get(&link).cloned())
+        })
+    }
 }
 
 impl AccountProfiles for InMemoryAccounts {

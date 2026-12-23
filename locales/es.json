@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Tu proveedor de identidad no confirmó un inicio de sesión reciente en esta cuenta. Inténtalo de nuevo e inicia sesión como la misma persona.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "Ese inicio de sesión no puede volver a esta app.",
     "origin": "machine",

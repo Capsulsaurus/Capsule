@@ -18,7 +18,7 @@ use super::{column, instant, statement};
 use crate::postgres::error::Port;
 use crate::postgres::time::to_micros;
 use crate::store::auth::{AuthStateStore, DEFAULT_SESSION_HARD_CAP, SessionRecord};
-use crate::store::{Clock, SessionId, StoreError, StoreFuture, UserId};
+use crate::store::{Clock, LineageId, SessionId, StoreError, StoreFuture, UserId};
 
 const PORT: Port = Port {
     store: "auth sessions",
@@ -27,7 +27,8 @@ const PORT: Port = Port {
 
 /// The columns a [`SessionRecord`] reads back from, in one place so every statement agrees.
 const COLUMNS: &str = "session_id, user_id, created_at, authenticated_at, signed_in_at, \
-                       last_active_at, user_agent, ip_address, cohort_hash, device_id, expires_at";
+                       last_active_at, user_agent, ip_address, cohort_hash, device_id, lineage, \
+                       expires_at";
 
 /// The PostgreSQL [`AuthStateStore`].
 #[derive(Debug, Clone)]
@@ -68,15 +69,16 @@ impl PostgresAuthState {
             .execute_raw(statement(
                 "INSERT INTO auth_sessions (session_id, user_id, created_at, authenticated_at, \
                    signed_in_at, last_active_at, user_agent, ip_address, cohort_hash, device_id, \
-                   expires_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) \
+                   lineage, expires_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
                  ON CONFLICT (session_id) DO UPDATE SET \
                    user_id = EXCLUDED.user_id, created_at = EXCLUDED.created_at, \
                    authenticated_at = EXCLUDED.authenticated_at, \
                    signed_in_at = EXCLUDED.signed_in_at, \
                    last_active_at = EXCLUDED.last_active_at, user_agent = EXCLUDED.user_agent, \
                    ip_address = EXCLUDED.ip_address, cohort_hash = EXCLUDED.cohort_hash, \
-                   device_id = EXCLUDED.device_id, expires_at = EXCLUDED.expires_at",
+                   device_id = EXCLUDED.device_id, lineage = EXCLUDED.lineage, \
+                   expires_at = EXCLUDED.expires_at",
                 [
                     Value::from(record.session_id.as_str().to_owned()),
                     Value::from(record.user_id.as_str().to_owned()),
@@ -88,6 +90,7 @@ impl PostgresAuthState {
                     Value::from(record.ip_address.clone()),
                     Value::from(record.cohort_hash.clone()),
                     Value::from(record.device_id.map(|id| id.to_string())),
+                    Value::from(record.lineage.as_str().to_owned()),
                     Value::from(to_micros(expires_at)),
                 ],
             ))
@@ -143,6 +146,7 @@ fn record_from(row: &QueryResult) -> Result<SessionRecord, StoreError> {
     Ok(SessionRecord {
         session_id: SessionId::new(column::<String>(PORT, row, "session_id")?),
         user_id: UserId::new(column::<String>(PORT, row, "user_id")?),
+        lineage: LineageId::new(column::<String>(PORT, row, "lineage")?),
         created_at: instant(PORT, row, "created_at")?,
         authenticated_at: instant(PORT, row, "authenticated_at")?,
         signed_in_at: instant(PORT, row, "signed_in_at")?,
@@ -254,6 +258,33 @@ impl AuthStateStore for PostgresAuthState {
                 tracing::trace!(%session, "re-authentication found no live session");
             }
             Ok(marked)
+        })
+    }
+
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
+    ) -> StoreFuture<'a, Option<SessionRecord>> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let row = self
+                .connection
+                .query_one_raw(statement(
+                    &format!(
+                        "SELECT {COLUMNS} FROM auth_sessions \
+                         WHERE lineage = $1 AND expires_at > $2 \
+                         ORDER BY created_at DESC, session_id COLLATE \"C\" DESC LIMIT 1"
+                    ),
+                    [
+                        Value::from(lineage.as_str().to_owned()),
+                        Value::from(to_micros(now)),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("reading a lineage's session"))?;
+            let found = row.as_ref().map(record_from).transpose()?;
+            tracing::trace!(%lineage, hit = found.is_some(), "read a lineage's session");
+            Ok(found)
         })
     }
 

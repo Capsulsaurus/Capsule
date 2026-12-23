@@ -18,7 +18,9 @@ A deployment may already have an identity provider and want its accounts, lifecy
 
 The provider decides who may sign in, so it is trusted for authentication. It is not trusted with keys: a provider sign-in opens a session and nothing more (:rule[design/authentication#A1]). The rest of the network is hostile. An attacker may try to make a victim's client finish the attacker's sign-in (login CSRF), to replay a token minted for another request, to steer the server to a different issuer (mix-up), or to fill the server with unfinished ceremonies.
 
-Three limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (:rule[O14]). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (:rule[O15]). **And the provider cannot end a Capsule session.** An account disabled there can open no new session here, but the sessions it has live on until they expire or the person ends them ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
+A provider with a live cookie signs a person in without asking them anything, so the moment a callback arrives proves nothing about who is at the keyboard. The server therefore asks when the person last presented a credential and believes only that answer (:rule[O14]), because operations that could lose the account depend on it ([](/design/authorization/#freshness-gated-operations)).
+
+One limit applies today. **The provider cannot end a Capsule session.** An account disabled there can open no new session here, but the sessions it has live on until they expire or the person ends them ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
 
 ## Design
 
@@ -81,9 +83,9 @@ O12. An address the provider marks verified is refused if any account holds it, 
 
 O13. A confirmed TOTP factor is honoured. Both provider flows end in the same code that settles a password sign-in.
 
-O14 (planned #1540). The session records the token's `auth_time` as its credential instant when the token carries one, and the callback instant otherwise. A provider cookie never counts as a fresh credential.
+O14. The session records the token's `auth_time` as its credential instant, capped at the callback instant, and carries it through a second-factor step. Every redirect sign-in requests the claim by sending a `max_age` too long for any cookie to reach. The device grant has no such parameter. A token without the claim opens a session that is never fresh, so a provider cookie never counts as a fresh credential.
 
-O15 (planned #1540). An authenticated client can begin with a re-authentication flag, which sends `max_age=0`. The callback must carry an `auth_time` inside the freshness window and name the session's own issuer and subject. It then refreshes that session instead of opening another. Anything else is refused.
+O15. An authenticated client begins a re-authentication on a route of its own, which sends `max_age=0` and records the session's lineage from the credential. The callback must carry an `auth_time` inside the freshness window and name an identity linked to the session's own account. It then refreshes that session, which may have rotated its tokens meanwhile, and answers `204` instead of opening another. Anything else is refused and changes nothing.
 
 :::
 
@@ -165,18 +167,19 @@ Capsule checks that a token is genuine. It does not check who may hold an accoun
 
 The remaining work, most valuable first ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)):
 
-1. Fresh authentication: :rule[O14] and :rule[O15].
-2. Deprovisioning: a way for a disabled account to lose its sessions. The design is open.
-3. A limit on who may sign in, by a claim the operator names.
-4. A required strength of login, by `acr` or `amr`.
-5. Budgets per source address: :rule[O4] and :rule[G7].
-6. Client authentication without a shared secret.
+1. Deprovisioning: a way for a disabled account to lose its sessions. The design is open.
+2. A limit on who may sign in, by a claim the operator names.
+3. A required strength of login, by `acr` or `amr`.
+4. Budgets per source address: :rule[O4] and :rule[G7].
+5. Client authentication without a shared secret.
 
 ## Validation
 
 An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
 
-Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4], :rule[O14], :rule[O15] or :rule[G7], because they are not built.
+Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Fresh credentials: `oidc.rs::a_provider_sign_in_is_fresh_only_when_the_token_proves_it`, `oidc.rs::a_second_factor_does_not_make_an_old_provider_sign_in_fresh`, `oidc.rs::reauthenticating_refreshes_the_session_that_asked_and_opens_nothing` and `oidc.rs::a_reauthentication_that_proves_nothing_changes_nothing`.
+
+Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4] or :rule[G7], because they are not built.
 
 ## Gaps
 

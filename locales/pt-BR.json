@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "Esse login não pode retornar a este app.",
     "origin": "machine",

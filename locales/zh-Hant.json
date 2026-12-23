@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "您的身分提供者未確認對此帳號的重新登入。請再試一次，並以同一身分登入。",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "此次登入無法返回此 App。",
     "origin": "machine",

@@ -238,7 +238,7 @@ pub async fn issue_enrollment_code(
     //
     // The "session the store no longer holds" case the old comment covered is not lost — it is
     // now a `401` from the scheme, which is a better answer than the `403` this gate gave it.
-    if !enrollment.is_fresh(credential.authenticated_at, now) {
+    if !crate::auth::freshness::is_fresh(credential.authenticated_at, now) {
         tracing::info!(%user, "an enrollment was refused: no recent local authorization");
         return Err(IssueRejection::LocalAuthRequired {
             code: error_codes::ENROLLMENT_LOCAL_AUTH_REQUIRED.into(),

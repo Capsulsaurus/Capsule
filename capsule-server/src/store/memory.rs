@@ -33,8 +33,8 @@ use super::ceremony::{
     RevokeAllChallenge,
 };
 use super::ids::{
-    AlbumId, ChallengeToken, ChannelId, EnrollmentCode, OidcDeviceHandle, OidcState, SessionId,
-    UploadId, UserId,
+    AlbumId, ChallengeToken, ChannelId, EnrollmentCode, LineageId, OidcDeviceHandle, OidcState,
+    SessionId, UploadId, UserId,
 };
 use super::upload::{
     CommittedRange, FinalizeClaim, LIFETIME_CAP, UnclaimedDiscard, UploadSessionRecord,
@@ -299,6 +299,30 @@ impl AuthStateStore for InMemoryAuthState {
             entry.record.authenticated_at = at;
             tracing::info!(%session, "a session re-authenticated");
             Ok(Some(entry.record.clone()))
+        })
+    }
+
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
+    ) -> StoreFuture<'a, Option<SessionRecord>> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            let found = state
+                .sessions
+                .values()
+                .map(|entry| &entry.record)
+                .filter(|record| record.lineage == *lineage)
+                .max_by(|a, b| {
+                    a.created_at
+                        .cmp(&b.created_at)
+                        .then_with(|| a.session_id.cmp(&b.session_id))
+                })
+                .cloned();
+            tracing::trace!(%lineage, hit = found.is_some(), "read a lineage's session");
+            Ok(found)
         })
     }
 

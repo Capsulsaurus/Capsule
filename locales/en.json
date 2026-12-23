@@ -7851,6 +7851,10 @@
     "message": "Single sign-on isn't set up on this server.",
     "context": "HTTP 404 on POST /v1/auth/oidc/authorize: this deployment has no OIDC identity provider configured, so there is nowhere to send the person. The server-info record publishes auth.oidc as null in this case; a client that shows the option anyway sees this."
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Your identity provider did not confirm a fresh sign-in to this account. Try again and sign in as the same person.",
+    "context": "HTTP 403 on POST /v1/auth/oidc/callback, when the ceremony was begun to re-authenticate a session: the identity provider did not say the person had just presented a credential, or the person signed in there as somebody else. The session that began it is unchanged and still valid; the person tries again and signs in at the provider as the same account."
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "That sign-in can't return to this app.",
     "context": "HTTP 400 on POST /v1/auth/oidc/authorize: the redirect URI the client asked for is neither the deployment's configured one nor a loopback address it admits, so the server will not send the person back there. A client bug or a misconfigured deployment, not something the person can fix."

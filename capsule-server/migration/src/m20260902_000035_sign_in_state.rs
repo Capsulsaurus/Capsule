@@ -1,0 +1,39 @@
+//! The columns the sign-in rules need: which sign-in a session descends from, and which session
+//! an identity-provider ceremony re-authenticates.
+//!
+//! A session open when this runs becomes a lineage of its own, named by its session id: nothing
+//! recorded which sign-in it came from, and one row is the whole of what is known about it.
+
+use sea_orm_migration::prelude::*;
+
+#[derive(DeriveMigrationName)]
+pub(crate) struct Migration;
+
+const UP: &str = r"
+ALTER TABLE auth_sessions ADD COLUMN lineage TEXT;
+UPDATE auth_sessions SET lineage = session_id;
+ALTER TABLE auth_sessions ALTER COLUMN lineage SET NOT NULL;
+CREATE INDEX idx_auth_sessions_lineage ON auth_sessions (lineage);
+
+ALTER TABLE oidc_authorizations ADD COLUMN reauthenticates TEXT;
+";
+
+const DOWN: &str = r"
+ALTER TABLE oidc_authorizations DROP COLUMN reauthenticates;
+
+DROP INDEX idx_auth_sessions_lineage;
+ALTER TABLE auth_sessions DROP COLUMN lineage;
+";
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.get_connection().execute_unprepared(UP).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.get_connection().execute_unprepared(DOWN).await?;
+        Ok(())
+    }
+}

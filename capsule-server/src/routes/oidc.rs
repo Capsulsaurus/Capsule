@@ -54,6 +54,7 @@ use std::fmt;
 
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
+use kynos::security::auth::Auth;
 use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
 
@@ -64,11 +65,13 @@ use crate::auth::oidc::{
     AuthorizationRequest, DevicePoll, FederatedLink, OidcContext, ProviderError, Redemption,
     code_challenge, fresh_device_handle, fresh_nonce, fresh_state, fresh_verifier,
 };
-use crate::auth::{AuthContext, DirectoryError, EnrollmentState, TotpContext};
+use crate::auth::{
+    AccessToken, AuthContext, DirectoryError, EnrollmentState, TotpContext, freshness,
+};
 use crate::counter::{CounterContext, CounterKey, budgets};
 use crate::store::{
-    AuthorizationCode, DevicePollSlot, OidcDeviceHandle, OidcState, PendingAuthorization,
-    PendingDeviceAuthorization, StoreError,
+    AuthorizationCode, DevicePollSlot, LineageId, OidcDeviceHandle, OidcState,
+    PendingAuthorization, PendingDeviceAuthorization, StoreError,
 };
 
 /// The operations that sign in through an external identity provider.
@@ -109,7 +112,7 @@ pub struct OidcAuthorizeRequest {
 pub struct OidcAuthorizationResponse {
     /// The provider's authorization endpoint with the whole request in its query: `response_type`,
     /// `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`,
-    /// `code_challenge_method`.
+    /// `code_challenge_method`, `max_age`.
     pub authorization_url: String,
     /// The `state` the provider will echo on the redirect. Present it, with the `code`, to the
     /// callback. Good once, and until `expires_by`.
@@ -284,6 +287,20 @@ pub enum OidcCallbackRejection {
         code: crate::problem::Code,
     },
 
+    /// A re-authentication came back without proving what it was begun to prove: the provider
+    /// did not say the person just presented a credential (no `auth_time`, or one outside the
+    /// freshness window), or the identity is not the one this session belongs to.
+    ///
+    /// `403` and not `401`: the session that began it is as good as it was, and a `401` would
+    /// send a client to a sign-in it does not need.
+    #[error("the identity provider did not confirm a fresh sign-in to this account")]
+    #[problem(status = 403, title = "Not re-authenticated")]
+    NotReauthenticated {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// The provider could not be reached, or a collaborator could not answer.
     ///
     /// Two codes, as on the authorize: `error.auth.oidc_unavailable` for the provider,
@@ -370,6 +387,12 @@ impl OidcCallbackRejection {
         }
     }
 
+    fn not_reauthenticated() -> Self {
+        Self::NotReauthenticated {
+            code: error_codes::AUTH_OIDC_NOT_REAUTHENTICATED.into(),
+        }
+    }
+
     fn provider_unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::AUTH_OIDC_UNAVAILABLE.into(),
@@ -379,6 +402,41 @@ impl OidcCallbackRejection {
     fn store_unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::AUTH_UNAVAILABLE.into(),
+        }
+    }
+}
+
+/// What a callback can answer with.
+#[derive(Reply)]
+pub enum OidcCallbackReply {
+    /// The account has no second factor, and this is its session.
+    #[reply(
+        status = 200,
+        description = "A session was opened; here is its token pair."
+    )]
+    Signed(TokenResponse),
+
+    /// The identity verified and a code is still needed.
+    #[reply(
+        status = 202,
+        description = "The identity verified; a second factor is required to finish."
+    )]
+    SecondFactorRequired(SecondFactorChallenge),
+
+    /// The ceremony was a re-authentication: the session that began it is fresh again, and keeps
+    /// the tokens it has.
+    #[reply(
+        status = 204,
+        description = "The session that began this re-authentication is fresh again; no session was opened."
+    )]
+    Reauthenticated,
+}
+
+impl From<LoginReply> for OidcCallbackReply {
+    fn from(reply: LoginReply) -> Self {
+        match reply {
+            LoginReply::Signed(tokens) => Self::Signed(tokens),
+            LoginReply::SecondFactorRequired(challenge) => Self::SecondFactorRequired(challenge),
         }
     }
 }
@@ -406,6 +464,42 @@ pub async fn begin_oidc_login(
     Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcAuthorizeRequest>,
 ) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
+    begin_ceremony(&oidc, &counters, &request, None).await
+}
+
+/// Begin proving a credential again through the identity provider, for the session that asks.
+///
+/// A session opened through a provider has no password to re-present, so this is its way past a
+/// freshness gate (design/oidc.md, O15). The ceremony is the sign-in's, with two differences: the
+/// provider is told to ask the person again whatever cookie it holds (`max_age=0`), and the
+/// callback refreshes this session's credential instant instead of opening another session.
+///
+/// Which session is refreshed is recorded here, from the credential, and never read from the
+/// callback. It is the session's lineage that is recorded, so a client whose access token turns
+/// over while the person is at the provider still finishes.
+#[kynos::post(
+    "/v1/auth/oidc/reauthenticate",
+    operation_id = "begin_oidc_reauthentication",
+    tag = OidcTag
+)]
+pub async fn begin_oidc_reauthentication(
+    Auth(credential): Auth<AccessToken>,
+    Inject(oidc): Inject<OidcContext>,
+    Inject(counters): Inject<CounterContext>,
+    Json(request): Json<OidcAuthorizeRequest>,
+) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
+    begin_ceremony(&oidc, &counters, &request, Some(credential.lineage)).await
+}
+
+/// Begin a ceremony: an ordinary sign-in, or the re-authentication of the lineage
+/// `reauthenticates` names.
+async fn begin_ceremony(
+    oidc: &OidcContext,
+    counters: &CounterContext,
+    request: &OidcAuthorizeRequest,
+    reauthenticates: Option<LineageId>,
+) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
+    let reauthenticate = reauthenticates.is_some();
     async move {
         let redirect_uri = request.redirect_uri.trim();
 
@@ -474,6 +568,7 @@ pub async fn begin_oidc_login(
                 state: &state,
                 nonce: &nonce,
                 code_challenge: &challenge,
+                reauthenticate,
             })
             .await
             .map_err(|error| match error {
@@ -500,6 +595,7 @@ pub async fn begin_oidc_login(
                     verifier,
                     redirect_uri: redirect_uri.to_owned(),
                     binding_challenge: binding_challenge.to_owned(),
+                    reauthenticates,
                     issued_at,
                 },
             )
@@ -516,7 +612,7 @@ pub async fn begin_oidc_login(
             })?;
 
         let expires_at = crate::store::deadline(issued_at, oidc.authorizations().ttl());
-        tracing::info!("began an OIDC sign-in");
+        tracing::info!(reauthenticate, "began an OIDC sign-in");
         Ok(Json(OidcAuthorizationResponse {
             authorization_url,
             state: state.as_str().to_owned(),
@@ -534,6 +630,10 @@ pub async fn begin_oidc_login(
 /// exchanged and the ID token verified by the provider adapter, the identity is resolved to an
 /// account — created on first sight, keyed on `(issuer, subject)`, never linked by address — and
 /// the session is opened exactly as a password sign-in opens one, second factor included.
+///
+/// A ceremony begun by [`begin_oidc_reauthentication`] ends in `204` instead: nothing is opened,
+/// and the session that began it is fresh from the instant the provider says the person presented
+/// a credential.
 #[kynos::post(
     "/v1/auth/oidc/callback",
     operation_id = "complete_oidc_login",
@@ -545,7 +645,7 @@ pub async fn complete_oidc_login(
     Inject(totp): Inject<TotpContext>,
     Inject(activity): Inject<ActivityContext>,
     Json(request): Json<OidcCallbackRequest>,
-) -> Result<LoginReply, OidcCallbackRejection> {
+) -> Result<OidcCallbackReply, OidcCallbackRejection> {
     async move {
         // Burned first. `consume` is destructive on every attempt, so a replayed state — and a
         // stolen code arriving on it — finds nothing, and two callbacks racing one state resolve
@@ -607,6 +707,11 @@ pub async fn complete_oidc_login(
                 }
             })?;
 
+        if let Some(lineage) = &pending.reauthenticates {
+            reauthenticate_lineage(&oidc, &auth, &identity, lineage).await?;
+            return Ok(OidcCallbackReply::Reauthenticated);
+        }
+
         settle_federated(
             &oidc,
             &auth,
@@ -617,6 +722,7 @@ pub async fn complete_oidc_login(
             request.device_id.as_deref(),
         )
         .await
+        .map(OidcCallbackReply::from)
         .map_err(|unsettled| match unsettled {
             Unsettled::AddressTaken => OidcCallbackRejection::address_taken(),
             Unsettled::Unavailable => OidcCallbackRejection::store_unavailable(),
@@ -624,6 +730,80 @@ pub async fn complete_oidc_login(
     }
     .instrument(tracing::info_span!("oidc.callback"))
     .await
+}
+
+/// Make `lineage`'s live session fresh, on a provider answer that proves it.
+///
+/// Three things have to hold, and each closes a way around the gate. The token must carry an
+/// `auth_time` inside the freshness window: a provider that ignored `max_age=0` and answered from
+/// its cookie proves nothing, whether it says so or stays silent. The identity must be the one
+/// the session's own account is linked to: anyone at the same provider could otherwise prove
+/// *themselves* on a session they stole. And the session must still be live.
+async fn reauthenticate_lineage(
+    oidc: &OidcContext,
+    auth: &AuthContext,
+    identity: &crate::auth::oidc::VerifiedIdentity,
+    lineage: &LineageId,
+) -> Result<(), OidcCallbackRejection> {
+    let now = auth.clock().now();
+    let proved = freshness::provider_instant(identity.auth_time, now);
+    if !freshness::is_fresh(proved, now) {
+        tracing::warn!(
+            %lineage,
+            carries_auth_time = identity.auth_time.is_some(),
+            "a provider re-authentication was refused: the token does not prove a fresh credential"
+        );
+        return Err(OidcCallbackRejection::not_reauthenticated());
+    }
+
+    let session = auth
+        .sessions()
+        .session_of_lineage(lineage)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "read the session a re-authentication names");
+            OidcCallbackRejection::store_unavailable()
+        })?;
+    let Some(session) = session else {
+        tracing::info!(%lineage, "a provider re-authentication outlived its session");
+        return Err(OidcCallbackRejection::state_invalid());
+    };
+
+    let account = oidc
+        .accounts()
+        .account_of(identity)
+        .await
+        .map_err(|error: DirectoryError| {
+            tracing::error!(%error, "the federated account directory could not answer");
+            OidcCallbackRejection::store_unavailable()
+        })?;
+    if account.as_ref() != Some(&session.user_id) {
+        tracing::warn!(
+            user_id = %session.user_id,
+            session_id = %session.session_id,
+            "a provider re-authentication was refused: the identity is not this account's"
+        );
+        return Err(OidcCallbackRejection::not_reauthenticated());
+    }
+
+    let marked = auth
+        .sessions()
+        .mark_authenticated(&session.session_id, proved)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "mark a session re-authenticated");
+            OidcCallbackRejection::store_unavailable()
+        })?;
+    if marked.is_none() {
+        tracing::info!(%lineage, "a provider re-authentication lost its session to a rotation");
+        return Err(OidcCallbackRejection::state_invalid());
+    }
+    tracing::info!(
+        user_id = %session.user_id,
+        session_id = %session.session_id,
+        "a session re-authenticated through the identity provider"
+    );
+    Ok(())
 }
 
 /// Why a verified identity did not become a session.
@@ -654,6 +834,8 @@ async fn settle_federated(
     // Minted here, as `register_user` mints one: the id is a fact about this server's
     // clock. Discarded unchanged if the identity already has an account.
     let now = auth.clock().now();
+    // Not `now`: a provider holding a cookie answers without asking the person anything.
+    let authenticated_at = freshness::provider_instant(identity.auth_time, now);
     let minted = crate::auth::new_user_id();
     let user = match oidc
         .accounts()
@@ -695,7 +877,12 @@ async fn settle_federated(
         let challenge = crate::auth::ChallengeId::generate();
         let issued = auth
             .tokens()
-            .issue_second_factor(&user, &challenge, crate::auth::CHALLENGE_TTL)
+            .issue_second_factor(
+                &user,
+                &challenge,
+                authenticated_at,
+                crate::auth::CHALLENGE_TTL,
+            )
             .map_err(|error| {
                 tracing::error!(%error, "a second-factor challenge could not be signed");
                 Unsettled::Unavailable
@@ -710,6 +897,7 @@ async fn settle_federated(
     let sign_in = SignIn {
         activity,
         kind: ActivityKind::SignInOidc,
+        authenticated_at,
     };
     let issued = open_session_for(auth, sign_in, &user, cohort_hash, device_id, now)
         .await

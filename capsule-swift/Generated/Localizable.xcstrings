@@ -163849,6 +163849,88 @@
         }
       }
     },
+    "error.auth.oidc_not_reauthenticated": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يؤكّد موفّر الهوية تسجيل دخول جديدًا إلى هذا الحساب. حاول مرة أخرى وسجّل الدخول بالهوية نفسها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein Identitätsanbieter hat keine neue Anmeldung bei diesem Konto bestätigt. Versuche es erneut und melde dich als dieselbe Person an."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your identity provider did not confirm a fresh sign-in to this account. Try again and sign in as the same person."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tu proveedor de identidad no confirmó un inicio de sesión reciente en esta cuenta. Inténtalo de nuevo e inicia sesión como la misma persona."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Votre fournisseur d’identité n’a pas confirmé une nouvelle connexion à ce compte. Réessayez en vous connectant avec la même identité."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपके पहचान प्रदाता ने इस खाते में नए साइन-इन की पुष्टि नहीं की। फिर से कोशिश करें और उसी व्यक्ति के रूप में साइन इन करें।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il provider di identità non ha confermato un nuovo accesso a questo account. Riprova e accedi come la stessa persona."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID プロバイダーがこのアカウントへの新たなサインインを確認しませんでした。もう一度、同じユーザーとしてサインインしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID 제공업체가 이 계정에 대한 새로운 로그인을 확인하지 않았습니다. 같은 사용자로 다시 로그인해 주세요."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поставщик удостоверений не подтвердил новый вход в эту учётную запись. Повторите попытку и войдите как тот же пользователь."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的身份提供商未确认对此账户的重新登录。请重试，并以同一身份登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "您的身分提供者未確認對此帳號的重新登入。請再試一次，並以同一身分登入。"
+          }
+        }
+      }
+    },
     "error.auth.oidc_redirect_invalid": {
       "localizations": {
         "ar": {

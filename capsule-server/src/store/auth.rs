@@ -32,7 +32,7 @@ use std::fmt;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use super::{SessionId, StoreFuture, UserId};
+use super::{LineageId, SessionId, StoreFuture, UserId};
 
 /// One open authentication session.
 ///
@@ -45,6 +45,12 @@ pub struct SessionRecord {
     pub session_id: SessionId,
     /// The account the session authenticates.
     pub user_id: UserId,
+    /// The lineage this session belongs to: every session one sign-in led to shares it.
+    ///
+    /// Set when the sign-in opens its first record and carried forward by a refresh. A ceremony
+    /// that spans a rotation names this rather than [`Self::session_id`], which the rotation
+    /// replaces. An identifier, not a secret.
+    pub lineage: LineageId,
     /// When this session *record* was minted.
     ///
     /// A refresh rotates the session, so this moves every time — it is the age of the record,
@@ -187,6 +193,14 @@ pub trait AuthStateStore: std::fmt::Debug + Send + Sync {
         &'a self,
         session: &'a SessionId,
         at: Timestamp,
+    ) -> StoreFuture<'a, Option<SessionRecord>>;
+
+    /// The live session of `lineage`, or `None` if the lineage has ended.
+    ///
+    /// At most one exists: a refresh closes a lineage's session before it opens the successor.
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
     ) -> StoreFuture<'a, Option<SessionRecord>>;
 
     /// Close one session, returning the record that was removed.

@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "تسجيل الدخول دون متصفح غير متاح مع موفّر الهوية لهذا الخادم.",
   "error.auth.oidc_exchange_failed": "لم يقبل موفّر الهوية تسجيل الدخول هذا. حاول مرة أخرى.",
   "error.auth.oidc_not_configured": "لم يتم إعداد تسجيل الدخول الموحّد على هذا الخادم.",
+  "error.auth.oidc_not_reauthenticated": "لم يؤكّد موفّر الهوية تسجيل دخول جديدًا إلى هذا الحساب. حاول مرة أخرى وسجّل الدخول بالهوية نفسها.",
   "error.auth.oidc_redirect_invalid": "لا يمكن لتسجيل الدخول هذا العودة إلى هذا التطبيق.",
   "error.auth.oidc_state_invalid": "انتهت صلاحية تسجيل الدخول هذا. ابدأ من جديد.",
   "error.auth.oidc_token_invalid": "تعذّر التحقق من استجابة موفّر الهوية.",

@@ -73,10 +73,13 @@ pub struct SessionView {
     /// When the user last proved a credential on this session's lineage, RFC 3339.
     ///
     /// Carried forward across refreshes, so it is the one timestamp here that means what a
-    /// user reading a devices list expects "signed in" to mean. It is also what the
-    /// cross-device add's freshness gate reads, so a client can show why an add is
-    /// about to ask for a password again.
-    pub authenticated_at: String,
+    /// user reading a devices list expects "signed in" to mean. It is also what every
+    /// freshness gate reads, so a client can show why a device add is about to ask for a
+    /// credential again. Absent when the session was opened by an identity provider that did not
+    /// say when the person last presented one: no gate admits such a session until it
+    /// re-authenticates.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authenticated_at: Option<String>,
     /// When it was last seen, RFC 3339.
     ///
     /// Moved forward by any authenticated request on the session, so it is current to within
@@ -313,7 +316,8 @@ fn view(record: SessionRecord, current: &SessionId) -> SessionView {
         current: record.session_id == *current,
         session_id: record.session_id.to_string(),
         created_at: record.created_at.to_string(),
-        authenticated_at: record.authenticated_at.to_string(),
+        authenticated_at: (record.authenticated_at != crate::auth::freshness::NEVER_PROVED)
+            .then(|| record.authenticated_at.to_string()),
         last_active_at: record.last_active_at.to_string(),
         user_agent: record.user_agent,
         ip_address: record.ip_address,

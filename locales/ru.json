@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Поставщик удостоверений не подтвердил новый вход в эту учётную запись. Повторите попытку и войдите как тот же пользователь.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "Этот вход не может вернуться в приложение.",
     "origin": "machine",

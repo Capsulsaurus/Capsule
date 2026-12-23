@@ -397,6 +397,25 @@ pub async fn auth_logout(remote: &RemoteConfig, store: &SessionStore) -> Result<
     Ok(true)
 }
 
+/// Prove the account's password again on the stored session (`capsule auth reauth`), so an
+/// operation that asks for a recent credential is admitted.
+///
+/// # Errors
+///
+/// [`RemoteError::NotAuthenticated`] with no stored session, and [`RemoteError::Auth`] when the
+/// server refuses.
+#[instrument(skip_all)]
+pub async fn auth_reauth(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    password: &str,
+) -> Result<(), RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let proved = session.reauthenticate(password).await;
+    checkpoint(store, &session).await;
+    Ok(proved?)
+}
+
 /// One event of the signed-in account's activity log, as `capsule auth activity` prints it.
 ///
 /// The server's own fields, unchanged: the kind is its stable token (`sign_in.password`,

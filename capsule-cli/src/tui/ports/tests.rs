@@ -989,6 +989,8 @@ struct ScriptedBrowser {
 const BROWSER_STATE: &str = "browser-state-4417";
 
 impl crate::oidc::Ceremony for ScriptedBrowser {
+    type Outcome = crate::remote::LoginStep;
+
     async fn begin(
         &self,
         redirect_uri: &str,
@@ -1106,6 +1108,8 @@ async fn a_browser_sign_in_shows_the_address_then_settles_on_the_redirect() {
 async fn a_refused_browser_ceremony_reads_as_the_cli_words_it() {
     struct Refusing;
     impl crate::oidc::Ceremony for Refusing {
+        type Outcome = crate::remote::LoginStep;
+
         async fn begin(
             &self,
             _: &str,

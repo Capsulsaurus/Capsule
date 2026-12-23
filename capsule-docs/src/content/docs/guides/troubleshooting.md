@@ -67,6 +67,8 @@ A server that is running prints `listening on <url>` to stdout.
   design.
 - **The CLI connects to `127.0.0.1`.** Set `CAPSULE_ENDPOINT` to your server's address
   ([](/guides/user-guide/#set-up)).
+- **The server asks for a recent sign-in.** Adding a device and replacing the recovery backup want a credential from the
+  last five minutes. Run `capsule auth reauth`, or `capsule auth reauth --oidc` for single sign-on, then try again.
 - **Single sign-on says the redirect is not allowed.** The server admits none until the operator sets
   `OIDC_ALLOW_LOOPBACK_REDIRECT` or `OIDC_REDIRECT_URL` ([](/guides/self-hosting/#single-sign-on)).
 - **The account is locked.** Ten wrong passwords lock it for 15 minutes, whoever typed them.

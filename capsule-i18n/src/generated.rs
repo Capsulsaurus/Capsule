@@ -104,6 +104,9 @@ pub mod error_codes {
     /// `error.auth.oidc_not_configured`
     pub const AUTH_OIDC_NOT_CONFIGURED: &str = "error.auth.oidc_not_configured";
 
+    /// `error.auth.oidc_not_reauthenticated`
+    pub const AUTH_OIDC_NOT_REAUTHENTICATED: &str = "error.auth.oidc_not_reauthenticated";
+
     /// `error.auth.oidc_redirect_invalid`
     pub const AUTH_OIDC_REDIRECT_INVALID: &str = "error.auth.oidc_redirect_invalid";
 

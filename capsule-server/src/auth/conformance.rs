@@ -785,6 +785,7 @@ fn identity(case: &str, subject: &str, email: Option<&str>) -> VerifiedIdentity 
         subject: format!("{case}-{subject}"),
         email: email.map(str::to_owned),
         email_verified: true,
+        auth_time: None,
     }
 }
 

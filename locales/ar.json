@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "لم يؤكّد موفّر الهوية تسجيل دخول جديدًا إلى هذا الحساب. حاول مرة أخرى وسجّل الدخول بالهوية نفسها.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "لا يمكن لتسجيل الدخول هذا العودة إلى هذا التطبيق.",
     "origin": "machine",

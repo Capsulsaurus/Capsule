@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "Die Anmeldung ohne Browser ist mit dem Identitätsanbieter dieses Servers nicht verfügbar.",
   "error.auth.oidc_exchange_failed": "Dein Identitätsanbieter hat diese Anmeldung nicht akzeptiert. Versuche es erneut.",
   "error.auth.oidc_not_configured": "Single Sign-On ist auf diesem Server nicht eingerichtet.",
+  "error.auth.oidc_not_reauthenticated": "Dein Identitätsanbieter hat keine neue Anmeldung bei diesem Konto bestätigt. Versuche es erneut und melde dich als dieselbe Person an.",
   "error.auth.oidc_redirect_invalid": "Diese Anmeldung kann nicht zu dieser App zurückkehren.",
   "error.auth.oidc_state_invalid": "Diese Anmeldung ist abgelaufen. Beginne erneut.",
   "error.auth.oidc_token_invalid": "Die Antwort deines Identitätsanbieters konnte nicht überprüft werden.",

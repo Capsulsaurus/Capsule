@@ -86,6 +86,15 @@ pub trait FederatedAccounts: fmt::Debug + Send + Sync {
         user: &'a UserId,
         at: Timestamp,
     ) -> DirectoryFuture<'a, FederatedLink>;
+
+    /// The account `identity` signs in to, or `None` if no account is linked to it.
+    ///
+    /// Writes nothing: a re-authentication asks whose identity this is and must never create an
+    /// account to answer.
+    fn account_of<'a>(
+        &'a self,
+        identity: &'a VerifiedIdentity,
+    ) -> DirectoryFuture<'a, Option<UserId>>;
 }
 
 impl FederatedAccounts for Disabled {
@@ -95,6 +104,17 @@ impl FederatedAccounts for Disabled {
         _user: &'a UserId,
         _at: Timestamp,
     ) -> DirectoryFuture<'a, FederatedLink> {
+        Box::pin(async {
+            Err(DirectoryError::Unavailable {
+                detail: "no identity provider is configured".to_owned(),
+            })
+        })
+    }
+
+    fn account_of<'a>(
+        &'a self,
+        _identity: &'a VerifiedIdentity,
+    ) -> DirectoryFuture<'a, Option<UserId>> {
         Box::pin(async {
             Err(DirectoryError::Unavailable {
                 detail: "no identity provider is configured".to_owned(),

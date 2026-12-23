@@ -88,7 +88,8 @@ pub use self::ceremony::{
 pub use self::cohorts_postgres::PostgresCohorts;
 pub use self::ids::{
     AlbumId, AssetId, AuthorizationCode, ChallengeToken, ChannelId, DeviceCode, EnrollmentCode,
-    OidcDeviceHandle, OidcNonce, OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
+    LineageId, OidcDeviceHandle, OidcNonce, OidcState, OwnerId, PkceVerifier, SessionId, UploadId,
+    UserId,
 };
 pub use self::upload::{
     BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,

@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "此服务器的身份提供方不支持无浏览器登录。",
   "error.auth.oidc_exchange_failed": "您的身份提供方未接受该登录。请重试。",
   "error.auth.oidc_not_configured": "此服务器未设置单点登录。",
+  "error.auth.oidc_not_reauthenticated": "你的身份提供商未确认对此账户的重新登录。请重试，并以同一身份登录。",
   "error.auth.oidc_redirect_invalid": "该登录无法返回此应用。",
   "error.auth.oidc_state_invalid": "该登录已过期。请重新开始。",
   "error.auth.oidc_token_invalid": "无法验证您的身份提供方的响应。",

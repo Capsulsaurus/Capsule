@@ -39,8 +39,8 @@
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, OidcDeviceHandle, OidcNonce, OidcState,
-    PkceVerifier, StoreFuture, UserId,
+    ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle, OidcNonce,
+    OidcState, PkceVerifier, StoreFuture, UserId,
 };
 
 // -------------------------------------------------------------------------------------------
@@ -305,6 +305,12 @@ pub struct PendingAuthorization {
     /// its hash at the authorize, and the callback is refused unless it presents the secret. Not a
     /// secret itself: a hash of 256 random bits reveals nothing usable.
     pub binding_challenge: String,
+    /// The lineage this ceremony re-authenticates, or `None` for an ordinary sign-in.
+    ///
+    /// Recorded when the ceremony begins, from the session that began it, and never read from the
+    /// callback: what a callback refreshes is what was asked for, not what it claims. A lineage
+    /// and not a session id, because the session may rotate while the person is at the provider.
+    pub reauthenticates: Option<LineageId>,
     /// When the ceremony began. The route renders `issued_at + ttl()` as the published expiry.
     pub issued_at: Timestamp,
 }

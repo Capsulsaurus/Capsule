@@ -113,11 +113,11 @@ use capsule_server::store::memory::{
 use capsule_server::store::{
     AlbumId, AssetId, AuthStateStore, ChallengeStore, ChallengeToken, ChannelId, ChannelStore,
     Clock, CohortRecord, CohortStore, CommittedRange, CommittedSet, Direction, DrainOutcome,
-    ENROLLMENT_CODE_TTL, EnrollmentCode, EnrollmentStore, FinalizeClaim, OidcAuthorizationStore,
-    OidcState, OwnerId, PendingAuthorization, PendingEnrollment, RELAY_CHANNEL_TTL, RelayChannel,
-    RelayOutcome, RelayPayload, RevokeAllChallenge, SessionId, SessionRecord, StoreError,
-    StoreFuture, UnclaimedDiscard, UploadId, UploadSessionRecord, UploadSessionStatus,
-    UploadSessionStore, UserId,
+    ENROLLMENT_CODE_TTL, EnrollmentCode, EnrollmentStore, FinalizeClaim, LineageId,
+    OidcAuthorizationStore, OidcState, OwnerId, PendingAuthorization, PendingEnrollment,
+    RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome, RelayPayload, RevokeAllChallenge, SessionId,
+    SessionRecord, StoreError, StoreFuture, UnclaimedDiscard, UploadId, UploadSessionRecord,
+    UploadSessionStatus, UploadSessionStore, UserId,
 };
 
 pub(crate) mod idp;
@@ -347,6 +347,7 @@ pub(crate) struct RecordedAuthorization {
     pub(crate) state: String,
     pub(crate) nonce: String,
     pub(crate) code_challenge: String,
+    pub(crate) reauthenticate: bool,
 }
 
 impl SwitchableIdentityProvider {
@@ -359,6 +360,7 @@ impl SwitchableIdentityProvider {
                 subject: "subject-1".to_owned(),
                 email: Some("federated@example.test".to_owned()),
                 email_verified: true,
+                auth_time: None,
             }),
             token_rejected: AtomicBool::new(false),
             requests: Mutex::new(Vec::new()),
@@ -420,6 +422,14 @@ impl SwitchableIdentityProvider {
         self.token_rejected.store(rejected, Ordering::SeqCst);
     }
 
+    /// The instant every successful redemption says the person presented a credential, or none.
+    pub(crate) fn set_auth_time(&self, auth_time: Option<jiff::Timestamp>) {
+        self.identity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .auth_time = auth_time;
+    }
+
     /// The identity every successful redemption yields.
     pub(crate) fn set_identity(&self, identity: VerifiedIdentity) {
         *self.identity.lock().unwrap_or_else(PoisonError::into_inner) = identity;
@@ -479,6 +489,7 @@ impl IdentityProvider for SwitchableIdentityProvider {
                     state: request.state.as_str().to_owned(),
                     nonce: request.nonce.as_str().to_owned(),
                     code_challenge: request.code_challenge.to_owned(),
+                    reauthenticate: request.reauthenticate,
                 });
             Ok(format!(
                 "https://idp.test/authorize?state={}&nonce={}&code_challenge={}",
@@ -890,6 +901,25 @@ impl FederatedAccounts for InMemoryAccounts {
             }
             federated.insert(key, user.clone());
             Ok(FederatedLink::Created(user.clone()))
+        })
+    }
+
+    fn account_of<'a>(
+        &'a self,
+        identity: &'a VerifiedIdentity,
+    ) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            if self.unavailable.load(Ordering::SeqCst) {
+                return Err(DirectoryError::Unavailable {
+                    detail: REFUSAL.to_owned(),
+                });
+            }
+            Ok(self
+                .federated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&(identity.issuer.clone(), identity.subject.clone()))
+                .cloned())
         })
     }
 }
@@ -2283,6 +2313,16 @@ impl ChallengeStore for SwitchableChallenges {
 }
 
 impl AuthStateStore for SwitchableSessions {
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
+    ) -> StoreFuture<'a, Option<SessionRecord>> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.session_of_lineage(lineage)
+    }
+
     fn ttl(&self) -> SignedDuration {
         self.lifetimes().0
     }
@@ -5071,6 +5111,7 @@ impl Fixture {
         self.sessions
             .open_session(SessionRecord {
                 session_id: session.clone(),
+                lineage: LineageId::new(session.as_str()),
                 user_id: UserId::new(user_id),
                 created_at: now,
                 authenticated_at: now,

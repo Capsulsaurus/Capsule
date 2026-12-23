@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "[Šîĝñîñĝ îñ ŵîţĥöûţ å ƀŕöŵšéŕ îšñ'ţ åṽåîļåƀļé ŵîţĥ ţĥîš šéŕṽéŕ'š îðéñţîţý þŕöṽîðéŕ. one two three four five six seven]",
   "error.auth.oidc_exchange_failed": "[Ýöûŕ îðéñţîţý þŕöṽîðéŕ ðîðñ'ţ åççéþţ ţĥåţ šîĝñ-îñ. Ţŕý åĝåîñ. one two three four five]",
   "error.auth.oidc_not_configured": "[Šîñĝļé šîĝñ-öñ îšñ'ţ šéţ ûþ öñ ţĥîš šéŕṽéŕ. one two three four]",
+  "error.auth.oidc_not_reauthenticated": "[Ýöûŕ îðéñţîţý þŕöṽîðéŕ ðîð ñöţ çöñƒîŕɱ å ƒŕéšĥ šîĝñ-îñ ţö ţĥîš åççöûñţ. Ţŕý åĝåîñ åñð šîĝñ îñ åš ţĥé šåɱé þéŕšöñ. one two three four five six seven eight]",
   "error.auth.oidc_redirect_invalid": "[Ţĥåţ šîĝñ-îñ çåñ'ţ ŕéţûŕñ ţö ţĥîš åþþ. one two three]",
   "error.auth.oidc_state_invalid": "[Ţĥåţ šîĝñ-îñ ĥåš éẋþîŕéð. Šţåŕţ åĝåîñ. one two three]",
   "error.auth.oidc_token_invalid": "[Ýöûŕ îðéñţîţý þŕöṽîðéŕ'š åñšŵéŕ çöûļðñ'ţ ƀé ṽéŕîƒîéð. one two three four]",

@@ -9789,6 +9789,11 @@
     "origin": "machine",
     "source": "aed173ea65eba84c"
   },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "ID プロバイダーがこのアカウントへの新たなサインインを確認しませんでした。もう一度、同じユーザーとしてサインインしてください。",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
+  },
   "error.auth.oidc_redirect_invalid": {
     "message": "そのサインインはこのアプリに戻ることができません。",
     "origin": "machine",

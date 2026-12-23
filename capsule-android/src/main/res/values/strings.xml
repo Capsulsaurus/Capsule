@@ -1940,6 +1940,7 @@
     <string name="error_auth_oidc_device_unsupported">Signing in without a browser isn\'t available with this server\'s identity provider.</string>
     <string name="error_auth_oidc_exchange_failed">Your identity provider didn\'t accept that sign-in. Try again.</string>
     <string name="error_auth_oidc_not_configured">Single sign-on isn\'t set up on this server.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Your identity provider did not confirm a fresh sign-in to this account. Try again and sign in as the same person.</string>
     <string name="error_auth_oidc_redirect_invalid">That sign-in can\'t return to this app.</string>
     <string name="error_auth_oidc_state_invalid">That sign-in has expired. Start again.</string>
     <string name="error_auth_oidc_token_invalid">Your identity provider\'s answer couldn\'t be verified.</string>

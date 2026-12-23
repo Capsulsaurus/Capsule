@@ -686,7 +686,7 @@ pub async fn device_sign_in<C: crate::oidc::DeviceCeremony>(
 /// `capsule auth login --oidc` for the TUI: begin over `ceremony` on a loopback listener, hand
 /// the authorization address to `open` and send it on `prompt`, and wait for up to `ceiling`
 /// for the redirect ([`crate::oidc::login`]).
-pub async fn browser_sign_in<C: crate::oidc::Ceremony>(
+pub async fn browser_sign_in<C: crate::oidc::Ceremony<Outcome = crate::remote::LoginStep>>(
     ceremony: &C,
     prompt: oneshot::Sender<ProviderPrompt>,
     ceiling: std::time::Duration,

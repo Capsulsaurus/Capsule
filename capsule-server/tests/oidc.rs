@@ -67,6 +67,10 @@ struct Ceremony {
 }
 
 async fn begin(rp: &HttpIdentityProvider) -> Ceremony {
+    begin_as(rp, false).await
+}
+
+async fn begin_as(rp: &HttpIdentityProvider, reauthenticate: bool) -> Ceremony {
     let state = fresh_state();
     let nonce = fresh_nonce();
     let verifier = fresh_verifier();
@@ -77,6 +81,7 @@ async fn begin(rp: &HttpIdentityProvider) -> Ceremony {
             state: &state,
             nonce: &nonce,
             code_challenge: &challenge,
+            reauthenticate,
         })
         .await
         .expect("the provider answers");
@@ -139,8 +144,17 @@ async fn the_authorization_url_carries_the_whole_request_and_discovery_is_fetche
     );
     assert_eq!(query(&first.url, "nonce"), first.nonce.as_str());
     assert!(!query(&first.url, "state").is_empty());
+    // `max_age` is what makes `auth_time` a required claim of the token (OIDC Core §3.1.2.1). An
+    // ordinary sign-in names one no cookie outlives, so nobody is asked again for signing in.
+    let ordinary: u64 = query(&first.url, "max_age").parse().expect("seconds");
+    assert!(ordinary > 24 * 3600, "{ordinary}");
 
-    let _second = begin(&rp).await;
+    let second = begin_as(&rp, true).await;
+    assert_eq!(
+        query(&second.url, "max_age"),
+        "0",
+        "a re-authentication asks whatever the provider's cookie says"
+    );
     assert_eq!(
         idp.discovery_hits(),
         1,
@@ -160,6 +174,7 @@ async fn a_redirect_the_policy_refuses_costs_no_round_trip() {
             state: &state,
             nonce: &nonce,
             code_challenge: "x",
+            reauthenticate: false,
         })
         .await
         .expect_err("refused");
@@ -183,6 +198,7 @@ async fn a_provider_that_is_down_is_unavailable_not_a_refusal() {
             state: &state,
             nonce: &nonce,
             code_challenge: "x",
+            reauthenticate: false,
         })
         .await
         .expect_err("unavailable");
@@ -204,6 +220,12 @@ async fn a_conforming_exchange_yields_the_identity_over_a_real_form_post() {
     assert_eq!(identity.subject, "subject-1");
     assert_eq!(identity.email.as_deref(), Some("somebody@example.test"));
     assert!(identity.email_verified);
+    let said = identity.auth_time.expect("the token carries auth_time");
+    let age = jiff::Timestamp::now().as_second() - said.as_second();
+    assert!(
+        (support::idp::AUTHENTICATED_AGO..support::idp::AUTHENTICATED_AGO + 60).contains(&age),
+        "{age}"
+    );
     assert_eq!(idp.token_hits(), 1);
     assert_eq!(idp.jwks_hits(), 1, "the key set is fetched on first use");
 
@@ -380,6 +402,7 @@ async fn a_provider_behind_a_private_ca_is_reached_only_with_its_bundle() {
             state: &state,
             nonce: &nonce,
             code_challenge: "x",
+            reauthenticate: false,
         })
         .await
         .expect_err("refused at the handshake");
@@ -780,6 +803,284 @@ async fn a_callback_opens_a_session_exactly_as_a_password_login_does() {
     fixture.client.assert_conformance();
 }
 
+// -------------------------------------------------------------------------------------------
+// Freshness (issue #1540): what a provider sign-in proves, and how a session proves it again.
+// -------------------------------------------------------------------------------------------
+
+/// Sign in through the double and return the pair.
+async fn sign_in(fixture: &Fixture) -> TokenResponse {
+    let begun = authorize(fixture, REDIRECT).await;
+    callback(
+        fixture,
+        json!({ "state": begun["state"], "code": GOOD_CODE }),
+    )
+    .await
+    .assert_status(StatusCode::OK)
+    .json()
+}
+
+/// Ask for an enrollment code: the freshness gate, as a client meets it.
+async fn enroll(fixture: &Fixture, access_token: &str, expect: StatusCode) {
+    fixture
+        .client
+        .post("/v1/auth/devices/enroll")
+        .header("authorization", &format!("Bearer {access_token}"))
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(expect);
+}
+
+/// Begin a re-authentication and present its callback.
+async fn reauthenticate(fixture: &Fixture, access_token: &str) -> kynos::test::TestResponse {
+    let begun = begin_reauthentication(fixture, access_token).await;
+    callback(
+        fixture,
+        json!({ "state": begun["state"], "code": GOOD_CODE }),
+    )
+    .await
+}
+
+async fn begin_reauthentication(fixture: &Fixture, access_token: &str) -> Value {
+    fixture
+        .client
+        .post("/v1/auth/oidc/reauthenticate")
+        .header("authorization", &format!("Bearer {access_token}"))
+        .header("accept", "application/json")
+        .json(&support::oidc_authorize_body(REDIRECT))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json()
+}
+
+#[tokio::test]
+async fn a_provider_sign_in_is_fresh_only_when_the_token_proves_it() {
+    let fixture = Fixture::working();
+    let now = fixture.clock.now();
+
+    // The provider answered from a cookie, and says so.
+    fixture
+        .idp
+        .set_auth_time(Some(now - SignedDuration::from_hours(3)));
+    let stale = sign_in(&fixture).await;
+    enroll(&fixture, &stale.access_token, StatusCode::FORBIDDEN).await;
+
+    // The provider says nothing: never taken for the callback's own instant.
+    fixture.idp.set_auth_time(None);
+    let silent = sign_in(&fixture).await;
+    enroll(&fixture, &silent.access_token, StatusCode::FORBIDDEN).await;
+    let sessions: Value = fixture
+        .client
+        .get("/v1/auth/devices")
+        .header("authorization", &format!("Bearer {}", silent.access_token))
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let current = sessions["sessions"]
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|session| session["current"] == json!(true))
+        .expect("this one");
+    assert!(
+        current.get("authenticated_at").is_none(),
+        "no instant is shown where none is known: {current}"
+    );
+
+    // The person typed a password at the provider a moment ago.
+    fixture
+        .idp
+        .set_auth_time(Some(now - SignedDuration::from_secs(20)));
+    let proved = sign_in(&fixture).await;
+    enroll(&fixture, &proved.access_token, StatusCode::OK).await;
+    fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn an_auth_time_from_the_future_is_no_older_than_now() {
+    // A provider clock that runs ahead must not buy a session a window longer than the policy's.
+    let fixture = Fixture::working();
+    fixture
+        .idp
+        .set_auth_time(Some(fixture.clock.now() + SignedDuration::from_hours(5)));
+    let signed = sign_in(&fixture).await;
+    fixture.clock.advance(SignedDuration::from_mins(6));
+    enroll(&fixture, &signed.access_token, StatusCode::FORBIDDEN).await;
+}
+
+#[tokio::test]
+async fn reauthenticating_refreshes_the_session_that_asked_and_opens_nothing() {
+    let fixture = Fixture::working();
+    let signed = sign_in(&fixture).await;
+    enroll(&fixture, &signed.access_token, StatusCode::FORBIDDEN).await;
+
+    let begun = begin_reauthentication(&fixture, &signed.access_token).await;
+    assert!(
+        fixture.idp.requests().last().expect("asked").reauthenticate,
+        "the provider is told to ask the person again"
+    );
+    // The access token turns over while the person is at the provider.
+    let rotated: TokenResponse = fixture
+        .client
+        .post("/v1/auth/refresh")
+        .header("accept", "application/json")
+        .json(&json!({ "refresh_token": signed.refresh_token }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    fixture.idp.set_auth_time(Some(fixture.clock.now()));
+    callback(
+        &fixture,
+        json!({ "state": begun["state"], "code": GOOD_CODE }),
+    )
+    .await
+    .assert_status(StatusCode::NO_CONTENT);
+
+    enroll(&fixture, &rotated.access_token, StatusCode::OK).await;
+    let user = fixture
+        .tokens
+        .verify(
+            &rotated.access_token,
+            capsule_server::auth::TokenKind::Access,
+        )
+        .expect("verifies")
+        .user;
+    assert_eq!(
+        fixture
+            .sessions
+            .sessions_for_user(&user)
+            .await
+            .expect("store answers")
+            .len(),
+        1,
+        "a re-authentication opens no session"
+    );
+    fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn a_reauthentication_that_proves_nothing_changes_nothing() {
+    let fixture = Fixture::working();
+    let signed = sign_in(&fixture).await;
+    let now = fixture.clock.now();
+
+    // A provider that ignored `max_age=0`, whether it says so or not.
+    for auth_time in [None, Some(now - SignedDuration::from_hours(1))] {
+        fixture.idp.set_auth_time(auth_time);
+        let refused: Value = reauthenticate(&fixture, &signed.access_token)
+            .await
+            .assert_status(StatusCode::FORBIDDEN)
+            .json();
+        assert_eq!(code_of(&refused), "error.auth.oidc_not_reauthenticated");
+    }
+
+    // Somebody else at the same provider, holding this session's token: a fresh credential, and
+    // not this account's.
+    fixture.idp.set_identity(VerifiedIdentity {
+        issuer: "https://idp.test".to_owned(),
+        subject: "the-thief".to_owned(),
+        email: Some("thief@example.test".to_owned()),
+        email_verified: true,
+        auth_time: Some(now),
+    });
+    let refused: Value = reauthenticate(&fixture, &signed.access_token)
+        .await
+        .assert_status(StatusCode::FORBIDDEN)
+        .json();
+    assert_eq!(code_of(&refused), "error.auth.oidc_not_reauthenticated");
+
+    enroll(&fixture, &signed.access_token, StatusCode::FORBIDDEN).await;
+    fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn a_reauthentication_outlived_by_its_session_opens_nothing() {
+    let fixture = Fixture::working();
+    let signed = sign_in(&fixture).await;
+    let begun = begin_reauthentication(&fixture, &signed.access_token).await;
+    fixture
+        .client
+        .post("/v1/auth/logout")
+        .header("authorization", &format!("Bearer {}", signed.access_token))
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    fixture.idp.set_auth_time(Some(fixture.clock.now()));
+    let refused: Value = callback(
+        &fixture,
+        json!({ "state": begun["state"], "code": GOOD_CODE }),
+    )
+    .await
+    .assert_status(StatusCode::UNAUTHORIZED)
+    .json();
+    assert_eq!(code_of(&refused), "error.auth.oidc_state_invalid");
+}
+
+#[tokio::test]
+async fn a_second_factor_does_not_make_an_old_provider_sign_in_fresh() {
+    let fixture = Fixture::working();
+    fixture.idp.set_auth_time(Some(fixture.clock.now()));
+    let first = sign_in(&fixture).await;
+    let user = fixture
+        .tokens
+        .verify(&first.access_token, capsule_server::auth::TokenKind::Access)
+        .expect("verifies")
+        .user;
+    let bearer = format!("Bearer {}", first.access_token);
+    fixture
+        .client
+        .post("/v1/auth/totp/enroll")
+        .header("authorization", &bearer)
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    fixture
+        .client
+        .post("/v1/auth/totp/verify-enrollment")
+        .header("authorization", &bearer)
+        .json(&json!({ "totp_code": support::totp_code(&fixture, &user) }))
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    for (auth_time, expect) in [
+        (None, StatusCode::FORBIDDEN),
+        (Some(SignedDuration::from_hours(1)), StatusCode::FORBIDDEN),
+        (Some(SignedDuration::ZERO), StatusCode::OK),
+    ] {
+        fixture.clock.advance(SignedDuration::from_mins(1));
+        fixture
+            .idp
+            .set_auth_time(auth_time.map(|ago| fixture.clock.now() - ago));
+        let begun = authorize(&fixture, REDIRECT).await;
+        let challenge: Value = callback(
+            &fixture,
+            json!({ "state": begun["state"], "code": GOOD_CODE }),
+        )
+        .await
+        .assert_status(StatusCode::ACCEPTED)
+        .json();
+        let signed: TokenResponse = fixture
+            .client
+            .post("/v1/auth/login/verify-totp")
+            .header("accept", "application/json")
+            .json(&json!({
+                "mfa_token": challenge["mfa_token"],
+                "totp_code": support::totp_code(&fixture, &user),
+            }))
+            .send()
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+        enroll(&fixture, &signed.access_token, expect).await;
+    }
+}
+
 #[tokio::test]
 async fn a_replayed_state_is_refused_and_so_is_an_expired_one() {
     let fixture = Fixture::working();
@@ -873,6 +1174,7 @@ async fn an_address_another_account_holds_is_refused_never_linked() {
         subject: "impersonator".to_owned(),
         email: Some(support::EMAIL.to_owned()),
         email_verified: true,
+        auth_time: None,
     });
     let begun = authorize(&fixture, REDIRECT).await;
     let body: Value = callback(
@@ -900,6 +1202,7 @@ async fn an_address_another_account_holds_is_refused_never_linked() {
         subject: "unverified-claimant".to_owned(),
         email: Some(support::EMAIL.to_owned()),
         email_verified: false,
+        auth_time: None,
     });
     let begun = authorize(&fixture, REDIRECT).await;
     callback(
@@ -1746,6 +2049,7 @@ async fn a_device_identity_asserting_a_held_address_is_refused_never_linked() {
         subject: "impersonator".to_owned(),
         email: Some(support::EMAIL.to_owned()),
         email_verified: true,
+        auth_time: None,
     });
     fixture.idp.set_device_answer(DeviceAnswer::Approved);
     let begun = device_begin(&fixture).await;

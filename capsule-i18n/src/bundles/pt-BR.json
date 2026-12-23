@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "Não é possível entrar sem um navegador com o provedor de identidade deste servidor.",
   "error.auth.oidc_exchange_failed": "Seu provedor de identidade não aceitou esse login. Tente novamente.",
   "error.auth.oidc_not_configured": "O login único não está configurado neste servidor.",
+  "error.auth.oidc_not_reauthenticated": "Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa.",
   "error.auth.oidc_redirect_invalid": "Esse login não pode retornar a este app.",
   "error.auth.oidc_state_invalid": "Esse login expirou. Comece novamente.",
   "error.auth.oidc_token_invalid": "Não foi possível verificar a resposta do seu provedor de identidade.",

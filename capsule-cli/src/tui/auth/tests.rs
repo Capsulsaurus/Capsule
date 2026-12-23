@@ -1062,6 +1062,8 @@ async fn a_device_prompt_drops_the_control_characters_the_provider_wrote() {
 struct EscapingBrowser;
 
 impl crate::oidc::Ceremony for EscapingBrowser {
+    type Outcome = crate::remote::LoginStep;
+
     async fn begin(
         &self,
         redirect_uri: &str,

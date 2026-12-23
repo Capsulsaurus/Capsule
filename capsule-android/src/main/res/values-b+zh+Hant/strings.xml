@@ -1940,6 +1940,7 @@
     <string name="error_auth_oidc_device_unsupported">此伺服器的身分提供者不支援在沒有瀏覽器的情況下登入。</string>
     <string name="error_auth_oidc_exchange_failed">您的身分提供者未接受此次登入，請再試一次。</string>
     <string name="error_auth_oidc_not_configured">此伺服器尚未設定單一登入。</string>
+    <string name="error_auth_oidc_not_reauthenticated">您的身分提供者未確認對此帳號的重新登入。請再試一次，並以同一身分登入。</string>
     <string name="error_auth_oidc_redirect_invalid">此次登入無法返回此 App。</string>
     <string name="error_auth_oidc_state_invalid">此次登入已過期，請重新開始。</string>
     <string name="error_auth_oidc_token_invalid">無法驗證您的身分提供者回應。</string>

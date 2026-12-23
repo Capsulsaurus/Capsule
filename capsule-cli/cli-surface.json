@@ -150,6 +150,49 @@
           "name": "logout"
         },
         {
+          "about": "Prove your password again on the current session",
+          "args": [
+            {
+              "help": "Read the password from stdin instead of prompting",
+              "id": "password_stdin",
+              "long": "password-stdin",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Sign in again through the server's identity provider, in a browser, instead of with a password. The server must allow loopback redirects (OIDC_ALLOW_LOOPBACK_REDIRECT=true)",
+              "id": "oidc",
+              "long": "oidc",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "With --oidc, print the sign-in address without opening a browser",
+              "id": "no_browser",
+              "long": "no-browser",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            },
+            {
+              "help": "Print the outcome as one JSON document on stdout; prompts, progress and, with --oidc, the sign-in address go to stderr",
+              "id": "json",
+              "long": "json",
+              "positional": false,
+              "repeatable": false,
+              "required": false,
+              "takes_value": false
+            }
+          ],
+          "long_about": "Prove your password again on the current session\n\nAdding a device and replacing the recovery backup ask for a credential presented in the last few minutes. This presents it without signing out.",
+          "name": "reauth"
+        },
+        {
           "about": "Recover the signed-in account onto this machine from its recovery backup",
           "args": [
             {

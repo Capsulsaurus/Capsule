@@ -126,6 +126,8 @@ pub struct AuthenticatedSession {
     pub user: crate::store::UserId,
     /// The session it was issued against, confirmed live in the ledger.
     pub session: crate::store::SessionId,
+    /// The lineage that session belongs to, for a ceremony that outlives a rotation.
+    pub lineage: crate::store::LineageId,
     /// When the user last presented a credential on this session's lineage.
     ///
     /// What a freshness gate reads. Deliberately not moved by a refresh, so a gate
@@ -231,6 +233,7 @@ impl<C: Sync> Authenticator<AccessToken, C> for AuthContext {
         Ok(AuthenticatedSession {
             user: verified.user,
             session: verified.session,
+            lineage: record.lineage,
             authenticated_at: record.authenticated_at,
             last_active_at: record.last_active_at,
         })

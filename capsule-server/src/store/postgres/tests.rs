@@ -230,6 +230,7 @@ mod postgres_conformance {
                     verifier: PkceVerifier::new("postgres-race-verifier"),
                     redirect_uri: "http://127.0.0.1:4242/cb".to_owned(),
                     binding_challenge: "postgres-race-binding".to_owned(),
+                    reauthenticates: None,
                     issued_at: harness.clock.now(),
                 },
             )

@@ -46,8 +46,8 @@ use super::ceremony::{
     RevokeAllChallenge,
 };
 use super::ids::{
-    AssetId, ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, OidcDeviceHandle, OidcNonce,
-    OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
+    AssetId, ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle,
+    OidcNonce, OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
 };
 use super::upload::{
     BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,
@@ -142,6 +142,7 @@ fn session(case: &str, tag: &str, user: &str, offset: i64) -> SessionRecord {
     SessionRecord {
         session_id: SessionId::new(format!("{case}-sid-{tag}")),
         user_id: UserId::new(format!("{case}-{user}")),
+        lineage: LineageId::new(format!("{case}-lineage-{tag}")),
         created_at,
         authenticated_at: created_at,
         signed_in_at: created_at,
@@ -186,6 +187,7 @@ fn pending(case: &str, offset: i64) -> PendingAuthorization {
         verifier: PkceVerifier::new(format!("{case}-verifier")),
         redirect_uri: format!("http://127.0.0.1:4242/{case}"),
         binding_challenge: format!("{case}-binding"),
+        reauthenticates: Some(LineageId::new(format!("{case}-lineage"))),
         issued_at: deadline(base(), SignedDuration::from_secs(offset)),
     }
 }
@@ -529,6 +531,49 @@ pub async fn a_past_cap_lineage_does_not_hide_a_live_one(h: &dyn Harness) {
         ),
         vec![live],
         "and a revoke-all still reaches it"
+    );
+}
+
+/// A lineage is found by its id through a rotation, and by nothing once it has ended.
+pub async fn a_lineage_is_read_through_its_live_session(h: &dyn Harness) {
+    let store = h.auth();
+    let first = session("lineage", "a", "user", 0);
+    let stranger = session("lineage", "b", "user", 0);
+    ok(store.open_session(first.clone()).await, "open the first");
+    ok(store.open_session(stranger).await, "open another sign-in");
+    assert_eq!(
+        ok(
+            store.session_of_lineage(&first.lineage).await,
+            "read the lineage"
+        ),
+        Some(first.clone())
+    );
+
+    ok(store.close_session(&first.session_id).await, "close it");
+    let successor = SessionRecord {
+        session_id: SessionId::new("lineage-sid-successor"),
+        ..first.clone()
+    };
+    ok(
+        store.open_session(successor.clone()).await,
+        "open its successor",
+    );
+    assert_eq!(
+        ok(
+            store.session_of_lineage(&first.lineage).await,
+            "read the rotated lineage"
+        ),
+        Some(successor.clone())
+    );
+
+    ok(store.close_session(&successor.session_id).await, "end it");
+    assert_eq!(
+        ok(
+            store.session_of_lineage(&first.lineage).await,
+            "read the ended lineage"
+        ),
+        None,
+        "another sign-in of the same account is not this lineage"
     );
 }
 
@@ -2227,6 +2272,7 @@ pub async fn run_all(h: &dyn Harness) {
     an_expired_session_leaves_no_listing_entry_behind(h).await;
     a_past_cap_lineage_does_not_hide_a_live_one(h).await;
     restoring_a_session_keeps_its_original_deadline(h).await;
+    a_lineage_is_read_through_its_live_session(h).await;
 
     upload_session_round_trips_every_field(h).await;
     uploader_listing_is_ordered_and_scoped(h).await;

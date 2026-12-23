@@ -1940,6 +1940,7 @@
     <string name="error_auth_oidc_device_unsupported">Поставщик удостоверений этого сервера не поддерживает вход без браузера.</string>
     <string name="error_auth_oidc_exchange_failed">Ваш поставщик удостоверений не принял этот вход. Повторите попытку.</string>
     <string name="error_auth_oidc_not_configured">Единый вход на этом сервере не настроен.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Поставщик удостоверений не подтвердил новый вход в эту учётную запись. Повторите попытку и войдите как тот же пользователь.</string>
     <string name="error_auth_oidc_redirect_invalid">Этот вход не может вернуться в приложение.</string>
     <string name="error_auth_oidc_state_invalid">Срок этого входа истёк. Начните заново.</string>
     <string name="error_auth_oidc_token_invalid">Не удалось проверить ответ вашего поставщика удостоверений.</string>

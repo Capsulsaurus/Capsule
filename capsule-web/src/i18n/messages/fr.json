@@ -1957,6 +1957,7 @@
   "error.auth.oidc_device_unsupported": "La connexion sans navigateur n'est pas disponible avec le fournisseur d'identité de ce serveur.",
   "error.auth.oidc_exchange_failed": "Votre fournisseur d'identité n'a pas accepté cette connexion. Réessayez.",
   "error.auth.oidc_not_configured": "L'authentification unique n'est pas configurée sur ce serveur.",
+  "error.auth.oidc_not_reauthenticated": "Votre fournisseur d’identité n’a pas confirmé une nouvelle connexion à ce compte. Réessayez en vous connectant avec la même identité.",
   "error.auth.oidc_redirect_invalid": "Cette connexion ne peut pas revenir vers cette app.",
   "error.auth.oidc_state_invalid": "Cette connexion a expiré. Recommencez.",
   "error.auth.oidc_token_invalid": "La réponse de votre fournisseur d'identité n'a pas pu être vérifiée.",

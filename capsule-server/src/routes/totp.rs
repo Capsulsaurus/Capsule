@@ -667,6 +667,9 @@ pub async fn totp_verify_login(
         super::auth::SignIn {
             activity: &activity,
             kind: ActivityKind::SignInSecondFactor,
+            // The first factor's instant, not this one: a code beside an old provider cookie
+            // does not make the credential fresh.
+            authenticated_at: verified.authenticated_at,
         },
         &user,
         request.cohort_hash.as_deref(),
