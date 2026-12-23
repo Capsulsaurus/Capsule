@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID};
-use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
+use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::sidecar_v1::{CullFlag, Dimensions};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -42,12 +42,13 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         dimensions: Some(Dimensions {
             width: 4032,
             height: 3024,
+            unknown: Default::default(),
         }),
         lqip: None,
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Default::default(),
         cull: Lww::new(),
@@ -274,6 +275,7 @@ fn signed_rebuild_projects_stack_membership_into_the_index() {
             stack_type: StackType::RawJpeg,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
         Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
@@ -284,6 +286,7 @@ fn signed_rebuild_projects_stack_membership_into_the_index() {
             stack_type: StackType::RawJpeg,
             role: StackRole::Member,
             member_index: Some(1),
+            unknown: Default::default(),
         }),
         Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
@@ -427,6 +430,7 @@ fn signed_rebuild_is_idempotent() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: None,
+            unknown: Default::default(),
         }),
         Stamp::new(1, "2026-08-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );

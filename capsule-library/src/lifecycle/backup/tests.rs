@@ -86,6 +86,7 @@ fn a_restored_device_recovers_album_names_and_labels() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
     )
     .unwrap();
@@ -477,6 +478,7 @@ fn an_unreadable_label_record_is_left_out_of_the_export() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
     )
     .unwrap();

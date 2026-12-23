@@ -46,7 +46,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
     use crate::crypto::hash::Hash32;
     use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
     use crate::crypto::primitives::CRYPTO_SUITE_ID;
-    use crate::metadata::crdt::{Lww, OrSet};
+    use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
     use crate::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 
     let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
@@ -66,7 +66,7 @@ fn signed_sidecar_round_trips_with_a_chromahash_payload() {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Default::default(),
         cull: Lww::new(),
@@ -122,6 +122,7 @@ fn render_sidecar_lqip_falls_back_to_dominant_color() {
         chromahash: vec![0xDE, 0xAD, 0xBE, 0xEF],
         format_version: LQIP_FORMAT_V1 + 999,
         dominant_color: [12, 34, 56],
+        unknown: Default::default(),
     };
     assert_eq!(
         render_sidecar_lqip(&future, 32, 32),
@@ -132,6 +133,7 @@ fn render_sidecar_lqip_falls_back_to_dominant_color() {
         chromahash: vec![0xDE, 0xAD, 0xBE, 0xEF],
         format_version: LQIP_FORMAT_V1,
         dominant_color: [65, 66, 67],
+        unknown: Default::default(),
     };
     assert_eq!(
         render_sidecar_lqip(&corrupt, 32, 32),

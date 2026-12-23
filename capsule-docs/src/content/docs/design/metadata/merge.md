@@ -172,7 +172,8 @@ version, and the newer ones after it.
 
 :::rules[Registers today]{complete}
 
-D2 (planned #1503). A rating keeps no displaced log, in the schema or on the wire.
+D2. A rating keeps no displaced log, in the schema or on the wire: an old rating is not worth offering
+back. A log an earlier build wrote is an unknown key like any other (:rule[design/metadata#S2]).
 
 :::
 
@@ -266,7 +267,6 @@ one sidecar: the two-device tests hand the records over themselves.
 
 ## Gaps
 
-- Nested unknown keys and the rating log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Album membership on MLS ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
 - A group assertion and the list of its verified versions are held in memory only, so a restart forgets both ([#1770](https://github.com/Capsulsaurus/Capsule/issues/1770)).
 - Documents on a server ([#1771](https://github.com/Capsulsaurus/Capsule/issues/1771)).

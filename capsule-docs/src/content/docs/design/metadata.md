@@ -26,8 +26,7 @@ encode the same values differently, and signatures break on one of them. Two peo
 And a share carries more than its sender meant, such as the coordinates of a home. The rules below answer the first two
 here; [](/design/metadata/merge/) answers the third and [](/design/metadata/privacy/) the fourth.
 
-Two limits are open today. Unknown keys nested inside a known value do not survive a re-sign
-([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). No reader compares a sidecar's chain link with the manifest that seals it
+One limit is open today. No reader compares a sidecar's chain link with the manifest that seals it
 (:rule[P3]).
 
 The code is the source of truth for every shape. The sidecar's fields are Rust types, and
@@ -54,9 +53,11 @@ Every field is in [](/reference/metadata/#sidecar).
 S1. `tags_user` holds the asset's user labels and `regions` its labelled image regions. [](/design/organization/#labels)
 specifies both, with the stack and album label records.
 
-S2 (planned #1503). `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and
+S2. `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and
 `sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
-preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on.
+preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on. A write that replaces a value whole
+carries the unknown keys of the one it replaces, since its author never saw them. An add id and a signature are compared
+whole, so an unknown key in one refuses the sidecar and nothing is dropped.
 
 S3 (planned #1621). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
 it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
@@ -174,12 +175,11 @@ bundle.
 A6. Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` only, and never touches the
 user's register.
 
-A7 (planned #1503). `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
+A7. `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
 horizontal accuracy, the receiver's time, direction, and the datum-ambiguity signal (:rule[J6]). It is written once at import,
 only beside a fix from the original's own tags, and a user's location edit never touches it. It is a top-level key
-because an older reader keeps an unknown top-level key. A key it does not know inside `gps_capture` is kept too, as
-:rule[S2] says. Today one is refused: nothing is lost, but the asset is skipped by a rebuild and quarantined by sync until
-the reader is upgraded.
+because an older reader keeps an unknown top-level key, and a key it does not know inside `gps_capture` as :rule[S2]
+says.
 
 :::
 
@@ -372,7 +372,7 @@ for that one export. A share link does this today. A federated pull does not, an
 X2. Stripping applies to the copy that leaves. The library's sidecar is untouched, and syncing the same user's devices
 is not a crossing.
 
-X3. Keys the exporting reader does not know are dropped, whatever the user opts in to.
+X3. Keys the exporting reader does not know are dropped at every depth, whatever the user opts in to.
 
 X4. A copy with anything stripped is unsigned.
 
@@ -484,6 +484,7 @@ as-imported fix only, never a pin the user set.
 - Encoding: `capsule-core/src/cbor/tests.rs::map_keys_sorted_by_encoded_bytes`, `capsule-core/src/cbor/tests.rs::canonicalize_refuses_a_negative_bignum_below_i128`, `capsule-core/tests/codec_properties.rs::canonical_encoding_is_a_fixed_point`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::a_fully_populated_sidecar_matches_its_golden_bytes`.
 - Versioning: `capsule-core/src/sidecar/sidecar_v1/tests.rs::schema_is_field_zero_canonically_first`, `refuses_a_schema_newer_than_known` and `unknown_fields_are_preserved_and_signed` in the same file.
 - Additive keys: `capsule-core/src/sidecar/sidecar_v1/tests.rs::wgs84_datum_is_wire_absent_and_byte_identical`, `absent_gps_capture_is_wire_absent_and_byte_stable`, `an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign` and `a_planned_key_is_unknown_and_survives_a_re_sign`.
+- Nested unknown keys: `unknown_keys_at_every_depth_survive_an_edit_and_a_re_sign`, `a_whole_value_write_keeps_the_unknown_keys_of_the_value_it_replaces` and `an_unknown_key_in_an_add_id_or_a_signature_refuses_the_sidecar` in the same file, and `capsule-core/src/sidecar/export/tests.rs::unknown_keys_inside_known_values_leave_under_no_opt_in`.
 - Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
 - Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
@@ -491,13 +492,11 @@ as-imported fix only, never a pin the user set.
 - The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_its_records_device_did_not_sign_is_quarantined`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
-`an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
-changes with :rule[A7]. Nothing tests a round trip between readers of two schemas, because there is one.
+Nothing tests a round trip between readers of two schemas, because there is one.
 
 ## Gaps
 
 - A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
-- Nested unknown keys, `gps_capture` included, and the rating register's log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
 - Import fills neither `capture_settings` nor `camera_id`, nor the name, subtype and video facts ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
 - The caption's 4096-byte bound is documented and not enforced (:rule[design/threat-model/schema-rules#E5]).

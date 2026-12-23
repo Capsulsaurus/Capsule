@@ -3,16 +3,16 @@
   "schemars": "1.2.3",
   "sources": {
     "capsule-core/src/content_type.rs": "e095199a232d68dd868b6fa0b6b411a9a266c604a15f350972eb5e74ca01f07a",
-    "capsule-core/src/crypto/keys/hybrid_sig.rs": "5283b010a64ba0887b019ea9c1b16dd0c5761c8f486131adaa32da3395dd9e86",
+    "capsule-core/src/crypto/keys/hybrid_sig.rs": "97930f4d968a16d51e27f4eb6ee752fa9a5d513a4744e4622562b4ae9cf95148",
     "capsule-core/src/domain/gps_datum.rs": "a616340cdd2a6e435180bcbbccb20c1549b564db15ad7952fcf950beefd2e0ff",
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
-    "capsule-core/src/metadata/crdt/lww.rs": "b0d6823c969b152dbe5f0fdbe586d962242dd4777c759a1bb3a1a1a1c3b26520",
-    "capsule-core/src/metadata/crdt/or_set.rs": "94b666d9b38bccb8e521fe41973a7ab13fef4f4ab3ad1cd5b5d0c151e0023e15",
-    "capsule-core/src/sidecar/gps_capture.rs": "692efd70301570fe396f016dbcc9f2c518067af5a64916103c7470f02b7a1438",
+    "capsule-core/src/metadata/crdt/lww.rs": "1674bed38ef3543849a6f61b884699c2dcf99ff8d461e393d2bdb4a92853256a",
+    "capsule-core/src/metadata/crdt/or_set.rs": "8b01ca6a6e387cf049ba31f8124378f024326e7cea3675f4d318813862ca4a44",
+    "capsule-core/src/sidecar/gps_capture.rs": "f5536f6ff75084eb5a1c5549897d5ae24528745d1b4599fb9996075fac2aa94e",
     "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
-    "capsule-core/src/sidecar/region.rs": "1c61494932acaa9f84d8fb8415c3b55ce9ba8ca9543ebb65342818f2c938c9d0",
-    "capsule-core/src/sidecar/schema.rs": "0f198bdf40fec7dbd3b24d1c921fe2358f2ff407eeb88095b1ac307052e17586",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "ad7424d761add1bb1a80f4aa19d2142b01af6e434fe3c22b89a653d9708b635f",
+    "capsule-core/src/sidecar/region.rs": "109a987a8555a79c3ca5fdac4f53304ef4f165c47cd0b6f076becd059b9b5514",
+    "capsule-core/src/sidecar/schema.rs": "be0957ef8f1781135176af0516b939c0744f06c334dfead3e88e84cb724147cb",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "c93a6d5b862c7db28f23a2fdd880e598a47b4af1ec82e96e57bbd076d4be38f8",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -129,9 +129,9 @@
         {
           "key": "rating",
           "group": "Collaborative metadata",
-          "type": "Lww<u8>",
+          "type": "LwwLatest<u8>",
           "presence": "required",
-          "doc": "Rating.",
+          "doc": "Rating. Keeps no displaced values.",
           "status": "live"
         },
         {
@@ -322,7 +322,7 @@
     },
     {
       "name": "AddId",
-      "doc": "A per-device, per-(asset, OR-set) monotonic add identifier.",
+      "doc": "A per-device, per-(asset, OR-set) monotonic add identifier. An identifier is compared whole, so one with a key this build does not know does not decode.",
       "status": "live",
       "kind": "record",
       "fields": [
@@ -898,6 +898,21 @@
           "type": "[u8; 3]",
           "presence": "required",
           "doc": "Dominant color (RGB).",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "LwwLatest<T>",
+      "doc": "An LWW register that keeps only its current write: a rating someone changed is not worth offering back.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "current",
+          "type": "Option<Stamped<T>>",
+          "presence": "required",
+          "doc": "The current authoritative value, if any.",
           "status": "live"
         }
       ]

@@ -11,7 +11,7 @@
 //!   OR-set keeps only its live elements, so no tombstone carries a device id either.
 //! - **Session id**: `session_id` becomes the nil UUID.
 //! - **Edit history**: the `superseded` log of every last-writer-wins register (prior
-//!   captions, ratings, capture times, cull and hidden flags, stack memberships, locations and
+//!   captions, capture times, cull and hidden flags, stack memberships, locations and
 //!   region versions) is emptied; only each register's current value leaves. A caption the
 //!   user rewrote to remove a name must not reach the recipient in its old form.
 //! - **GPS**: the as-imported `gps` and every value in the user's `gps_user` register,
@@ -21,7 +21,7 @@
 //!   labelled region, so `regions` is removed whole, and that one strip covers both rows.
 //!
 //! Each row is kept only when the user opts in for that one export through [`ExportPrivacy`],
-//! never through a sticky setting. Keys this reader does not know (`unknown`) are always
+//! never through a sticky setting. Keys this reader does not know, at every depth, are always
 //! dropped: a field a newer schema added may itself be a boundary-crossing field, and a copy
 //! that cannot tell must not carry it.
 //!
@@ -132,7 +132,10 @@ fn clear_history<T: Clone + PartialEq>(register: &mut Lww<T>) -> usize {
 fn clear_every_history(out: &mut SidecarV1) -> usize {
     let mut removed = clear_history(&mut out.capture_timestamp_user);
     removed += clear_history(&mut out.caption);
-    removed += clear_history(&mut out.rating);
+    if let Some(write) = out.rating.current.as_mut().filter(|write| write.depth > 1) {
+        write.depth = 1;
+        removed += 1;
+    }
     removed += clear_history(&mut out.stack_membership);
     removed += clear_history(&mut out.cull);
     removed += clear_history(&mut out.hidden);
@@ -151,7 +154,10 @@ fn strip_device_ids(out: &mut SidecarV1) -> bool {
     changed |= out.signed_by_device.take().is_some();
     changed |= anonymize_register(&mut out.capture_timestamp_user);
     changed |= anonymize_register(&mut out.caption);
-    changed |= anonymize_register(&mut out.rating);
+    if let Some(write) = out.rating.current.as_mut().filter(|w| !w.by.is_nil()) {
+        write.by = Uuid::nil();
+        changed = true;
+    }
     changed |= anonymize_register(&mut out.stack_membership);
     changed |= anonymize_register(&mut out.cull);
     changed |= anonymize_register(&mut out.hidden);
@@ -194,12 +200,9 @@ fn round_every_fix(out: &mut SidecarV1) -> usize {
 pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> SidecarV1 {
     let mut out = sidecar.clone();
     let mut stripped = false;
-    if !out.unknown.is_empty() {
-        tracing::debug!(
-            keys = out.unknown.len(),
-            "export: unknown sidecar keys dropped"
-        );
-        out.unknown.clear();
+    let keys = out.forget_unknown();
+    if keys > 0 {
+        tracing::debug!(keys, "export: unknown sidecar keys dropped");
         stripped = true;
     }
     if !privacy.retain_regions && !out.regions.is_empty() {

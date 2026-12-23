@@ -191,3 +191,21 @@ fn a_region_write_whose_stamp_does_not_parse_changes_nothing() {
     assert_eq!(merge_region_register(&good, &bad), good);
     assert_eq!(merge_region_register(&bad, &good), good);
 }
+
+/// Two devices each hold a region with a key the other never saw, and neither knows what it is.
+#[test]
+fn a_join_keeps_the_unknown_keys_of_both_sides() {
+    let keys = |key: &str| {
+        let map = BTreeMap::from([(key.to_owned(), Value::Bool(true))]);
+        Unknown::try_from(map).unwrap()
+    };
+    let with = |key: &str, depth, by| {
+        let mut region = labelled(rect(), &[]);
+        region.unknown = keys(key);
+        register(Some(region), depth, by)
+    };
+    let joined = merge_region_register(&with("one", 1, DEV_A), &with("two", 2, DEV_B));
+    let region = live_region(&joined).unwrap();
+    let names: Vec<_> = region.unknown.iter().map(|(key, _)| key.as_str()).collect();
+    assert_eq!(names, ["one", "two"]);
+}

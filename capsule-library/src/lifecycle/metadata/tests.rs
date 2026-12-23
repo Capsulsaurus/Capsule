@@ -36,6 +36,7 @@ fn ai_tags_land_in_the_signed_sidecar_and_stay_namespace_separate() {
         tag: tag.to_string(),
         model_id: "ocelia-dev".to_string(),
         model_version: ver.to_string(),
+        unknown: Default::default(),
     };
 
     // One signed metadata-update carrying two AI tags at the current canonical version.
@@ -109,6 +110,7 @@ fn current_ai_tags_excludes_a_superseded_model_version() {
         tag: format!("t{ver}"),
         model_id: "ocelia-dev".to_string(),
         model_version: ver.to_string(),
+        unknown: Default::default(),
     };
     // One current-version suggestion ("1") and one at a superseded version ("0").
     ws.add_ai_tags(&id, vec![tag("1"), tag("0")]).unwrap();
@@ -301,6 +303,7 @@ fn set_location_records_a_manual_fix_beside_the_imported_one() {
         lon: 20.0,
         source: GpsSource::Exif,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     };
     ws.assets.get_mut(&id).unwrap().sidecar.gps = Some(imported.clone());
     let before = chain_len(&ws, &id);
@@ -461,6 +464,7 @@ fn clearing_the_location_clears_the_projected_coordinates() {
         lon: 20.0,
         source: GpsSource::Exif,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     });
     ws.set_caption(&id, "re-indexes the imported fix").unwrap();
     let row = ws.db().find_by_uuid(&id.to_string()).unwrap().unwrap();
@@ -486,6 +490,7 @@ fn the_ai_tag_sink_impl_round_trips_tags_into_the_signed_sidecar() {
         tag: t.to_string(),
         model_id: "ocelia-dev".to_string(),
         model_version: "1".to_string(),
+        unknown: Default::default(),
     };
     // Written through the seam, not the inherent method.
     AiTagSink::add_ai_tags(&mut ws, &id, vec![tag("beach"), tag("sunset")]).unwrap();
@@ -696,6 +701,7 @@ fn promote_ai_tag_applies_the_label_rule() {
         tag: tag.to_string(),
         model_id: "ocelia-dev".to_string(),
         model_version: "1".to_string(),
+        unknown: Default::default(),
     };
     let too_long = "y".repeat(257);
     ws.add_ai_tags(&id, vec![ai(" beach "), ai("   "), ai(&too_long)])

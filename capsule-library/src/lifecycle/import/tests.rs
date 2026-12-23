@@ -25,6 +25,7 @@ fn point(lat: f64, lon: f64, source: GpsSource) -> Gps {
         lon,
         source,
         datum: capsule_core::domain::GpsDatum::Wgs84,
+        unknown: Default::default(),
     }
 }
 
@@ -448,6 +449,7 @@ fn importer_formed_stack_survives_index_loss_and_rebuild() {
                     StackRole::Member
                 },
                 member_index: Some(seq as u32),
+                unknown: Default::default(),
             }),
             ..Default::default()
         };
@@ -567,6 +569,7 @@ fn stack_membership_register_is_absent_without_a_stack() {
         stack_type: capsule_core::domain::StackType::Burst,
         role: capsule_core::sidecar::sidecar_v1::StackRole::Primary,
         member_index: Some(0),
+        unknown: Default::default(),
     };
     let written = stack_membership_register(Some(membership.clone()), device);
     assert_eq!(written.get(), Some(&Some(membership)));

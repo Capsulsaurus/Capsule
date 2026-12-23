@@ -16,12 +16,13 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         dimensions: Some(Dimensions {
             width: 4032,
             height: 3024,
+            unknown: Default::default(),
         }),
         lqip: None,
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Regions::new(),
         cull: Lww::new(),
@@ -29,6 +30,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
         camera_id: Some(CameraId {
             model: "iPhone 15 Pro".into(),
             serial: "ABC123".into(),
+            unknown: Default::default(),
         }),
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
@@ -37,6 +39,7 @@ pub(in crate::sidecar) fn minimal() -> SidecarV1 {
             lon: -74.0060,
             source: GpsSource::Exif,
             datum: GpsDatum::Wgs84,
+            unknown: Default::default(),
         }),
         gps_capture: None,
         gps_user: Lww::new(),
@@ -85,6 +88,7 @@ fn lqip_lands_in_signed_sidecar_and_round_trips() {
         chromahash: vec![1, 2, 3, 4, 5, 6, 7, 8],
         format_version: 1,
         dominant_color: [10, 20, 30],
+        unknown: Default::default(),
     });
     s.sign(Author::TEST, &ik).unwrap();
     assert!(s.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
@@ -199,6 +203,7 @@ fn stack_membership_round_trips_and_survives_signing() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
         Stamp::new(1, "2026-05-31T12:00:00Z", Uuid::from_u128(0xD1)),
     );
@@ -219,6 +224,7 @@ fn concurrent_stack_edits_converge_order_independently() {
         stack_type: StackType::Burst,
         role: StackRole::Member,
         member_index: Some(3),
+        unknown: Default::default(),
     });
     let mut a: Lww<Option<StackMembership>> = Lww::new();
     a.set(
@@ -435,6 +441,7 @@ fn user_capture_and_location_round_trip_beside_the_imported_values() {
         lon: -0.12,
         source: GpsSource::Manual,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     };
     s.gps_user.set(
         Some(manual.clone()),
@@ -477,6 +484,7 @@ fn concurrent_capture_and_location_edits_converge_by_lww() {
             lon: 0.0,
             source: GpsSource::Manual,
             datum: GpsDatum::Wgs84,
+            unknown: Default::default(),
         })
     };
     let mut a = base.clone();
@@ -548,11 +556,10 @@ fn wgs84_datum_is_wire_absent_and_byte_identical() {
         lon: -74.0060,
         source: GpsSource::Exif,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     };
-    let mut legacy_bytes = Vec::new();
-    ciborium::ser::into_writer(&legacy, &mut legacy_bytes).unwrap();
-    let mut current_bytes = Vec::new();
-    ciborium::ser::into_writer(&current, &mut current_bytes).unwrap();
+    let legacy_bytes = cbor::to_canonical_vec(&legacy).unwrap();
+    let current_bytes = cbor::to_canonical_vec(&current).unwrap();
     assert_eq!(
         legacy_bytes, current_bytes,
         "a wgs84 datum must be wire-absent → byte-identical to the pre-datum vector"
@@ -584,6 +591,7 @@ fn gcj02_datum_round_trips_unconverted_and_survives_signing() {
         lon: 116.39745,
         source: GpsSource::Manual,
         datum: GpsDatum::Gcj02,
+        unknown: Default::default(),
     });
     s.sign(Author::TEST, &ik).unwrap();
     assert!(s.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
@@ -650,6 +658,7 @@ fn bd09_input_is_folded_to_gcj02_within_bound_and_deterministically() {
             lon,
             source: GpsSource::Manual,
             datum: GpsDatum::Gcj02,
+            unknown: Default::default(),
         });
         s
     };
@@ -692,17 +701,21 @@ fn with_capture() -> SidecarV1 {
         alt: Some(Altitude {
             m: 111.26,
             reference: HeightReference::Msl,
+            unknown: Default::default(),
         }),
         accuracy: Some(GpsAccuracy {
             m: 4.8,
             kind: AccuracyKind::Bound,
+            unknown: Default::default(),
         }),
         gps_time: Some("2024-05-01T03:04:05.25Z".into()),
         direction: Some(Bearing {
             deg: 23.25,
             reference: Some(NorthReference::True),
+            unknown: Default::default(),
         }),
         datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+        unknown: Default::default(),
     });
     s
 }
@@ -791,6 +804,7 @@ fn a_location_edit_leaves_the_capture_metadata_untouched() {
             lon: 2.0,
             source: GpsSource::Manual,
             datum: GpsDatum::Wgs84,
+            unknown: Default::default(),
         }),
         Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2)),
     );
@@ -815,7 +829,7 @@ fn an_unknown_gps_capture_value_is_refused() {
 }
 
 /// A signed sidecar that writes every key the schema knows, plus one it does not.
-pub(super) fn populated() -> SidecarV1 {
+pub(in crate::sidecar) fn populated() -> SidecarV1 {
     use crate::metadata::crdt::AddId;
 
     let device = Uuid::from_u128(0xD1);
@@ -828,6 +842,7 @@ pub(super) fn populated() -> SidecarV1 {
         chromahash: vec![1, 2, 3],
         format_version: 7,
         dominant_color: [9, 8, 7],
+        unknown: Default::default(),
     });
     s.tags_user.add("beach".into(), add(1));
     s.tags_user.add("old".into(), add(2));
@@ -837,6 +852,7 @@ pub(super) fn populated() -> SidecarV1 {
             tag: "sea".into(),
             model_id: "m".into(),
             model_version: "1".into(),
+            unknown: Default::default(),
         },
         add(3),
     );
@@ -856,6 +872,7 @@ pub(super) fn populated() -> SidecarV1 {
             lon: 116.4,
             source: GpsSource::Manual,
             datum: GpsDatum::Gcj02,
+            unknown: Default::default(),
         }),
         Stamp::new(1, ts, device)
     ));
@@ -865,6 +882,7 @@ pub(super) fn populated() -> SidecarV1 {
             stack_type: StackType::RawJpeg,
             role: StackRole::Primary,
             member_index: Some(2),
+            unknown: Default::default(),
         }),
         Stamp::new(1, ts, device)
     ));
@@ -890,6 +908,139 @@ fn a_fully_populated_sidecar_matches_its_golden_bytes() {
     let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).expect("decodes");
     assert_eq!(back, s);
     assert_eq!(back.to_canonical_vec(), bytes);
+}
+
+/// `bytes` with `zz_newer` in every map a reader keeps unknown keys of. An add id and a signature
+/// are compared whole, and a region map or a set of adds is keyed by ids, so none of them has one.
+/// Answers how many maps took it.
+pub(in crate::sidecar) fn from_a_newer_writer(bytes: &[u8]) -> (Vec<u8>, usize) {
+    fn splice(value: &mut Value, newer: &Value, taken: &mut usize) {
+        match value {
+            Value::Array(items) => {
+                for item in items {
+                    splice(item, newer, taken);
+                }
+            }
+            Value::Map(entries) => {
+                let has = |key: &str| entries.iter().any(|(k, _)| k.as_text() == Some(key));
+                let whole = (has("device") && has("counter")) || (has("ed") && has("ml"));
+                if whole {
+                    return;
+                }
+                let kind = entries.len() == 1 && (has("circle") || has("rect"));
+                let ids = !entries.is_empty() && entries.iter().all(|(k, _)| !k.is_text());
+                for (_, value) in entries.iter_mut() {
+                    splice(value, newer, taken);
+                }
+                if !kind && !ids {
+                    entries.push((Value::Text("zz_newer".into()), newer.clone()));
+                    *taken += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut value: Value = cbor::from_slice(bytes).expect("decodes");
+    let newer = Value::Tag(9, Box::new(Value::Array(vec![1.into(), Value::Null])));
+    let mut taken = 0;
+    splice(&mut value, &newer, &mut taken);
+    (cbor::value_to_canonical_vec(&value), taken)
+}
+
+fn holding(bytes: &[u8], needle: &str) -> usize {
+    let needle = needle.as_bytes();
+    bytes.windows(needle.len()).filter(|w| *w == needle).count()
+}
+
+/// A newer writer may add a key to any value it knows. This build edits another field and signs
+/// again, and every one of them is still there.
+#[test]
+fn unknown_keys_at_every_depth_survive_an_edit_and_a_re_sign() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut newer = populated();
+    newer.unsign();
+    let (bytes, taken) = from_a_newer_writer(&newer.to_canonical_vec());
+    assert!(taken > 25, "only {taken} maps took a key");
+    let mut read = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(read.to_canonical_vec(), bytes);
+
+    let device = Uuid::from_u128(0xD2);
+    let ts = "2026-06-01T00:00:00Z";
+    assert!(read.caption.set("again".into(), Stamp::new(3, ts, device)));
+    read.sign(Author::TEST, &ik).unwrap();
+    let written = read.to_canonical_vec();
+    assert_eq!(holding(&written, "zz_newer"), taken);
+    let back = SidecarV1::from_canonical_slice(&written, SIDECAR_SCHEMA_V1).unwrap();
+    assert!(back.verify(&DeviceDirectory::listing(Author::TEST, &ik)));
+    assert_eq!(back, read);
+}
+
+/// An id and a signature are compared whole. What this build cannot keep it refuses, and never
+/// drops.
+#[test]
+fn an_unknown_key_in_an_add_id_or_a_signature_refuses_the_sidecar() {
+    let bytes = populated().to_canonical_vec();
+    let refused = |known: [&str; 2]| {
+        fn splice(value: &mut Value, known: &[&str; 2]) -> usize {
+            match value {
+                Value::Array(items) => items.iter_mut().map(|v| splice(v, known)).sum(),
+                Value::Map(entries) => {
+                    let mut taken = 0;
+                    for (key, value) in entries.iter_mut() {
+                        taken += splice(key, known) + splice(value, known);
+                    }
+                    let has = |key: &str| entries.iter().any(|(k, _)| k.as_text() == Some(key));
+                    if known.iter().all(|key| has(key)) {
+                        entries.push((Value::Text("zz_newer".into()), Value::Null));
+                        taken += 1;
+                    }
+                    taken
+                }
+                _ => 0,
+            }
+        }
+        let mut value: Value = cbor::from_slice(&bytes).unwrap();
+        assert!(splice(&mut value, &known) > 0);
+        let newer = cbor::value_to_canonical_vec(&value);
+        SidecarV1::from_canonical_slice(&newer, SIDECAR_SCHEMA_V1).is_err()
+    };
+    assert!(refused(["device", "counter"]));
+    assert!(refused(["ed", "ml"]));
+}
+
+/// A value written over another carries its unknown keys, and leaves them in the log as well.
+#[test]
+fn a_whole_value_write_keeps_the_unknown_keys_of_the_value_it_replaces() {
+    let mut newer = populated();
+    newer.unsign();
+    let (bytes, _) = from_a_newer_writer(&newer.to_canonical_vec());
+    let mut read = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    let stamp = || Stamp::new(9, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2));
+    let pin = Gps {
+        lat: 1.0,
+        lon: 2.0,
+        source: GpsSource::Manual,
+        datum: GpsDatum::Wgs84,
+        unknown: Unknown::default(),
+    };
+    assert!(read.gps_user.set(Some(pin), stamp()));
+    let kept = |gps: &Option<Gps>| gps.as_ref().map_or(0, |gps| gps.unknown.iter().count());
+    assert_eq!(kept(read.gps_user.get().unwrap()), 1);
+    assert_eq!(kept(&read.gps_user.superseded[0].value), 1);
+
+    for register in read.regions.values_mut() {
+        let shape = crate::sidecar::RegionShape::Rect {
+            x: 0.1,
+            y: 0.1,
+            w: 0.1,
+            h: 0.1,
+        };
+        let redrawn = crate::sidecar::Region::new(shape);
+        crate::sidecar::write_region(register, Some(redrawn), stamp());
+        let region = crate::sidecar::live_region(register).unwrap();
+        assert_eq!(region.unknown.iter().count(), 1);
+        assert_eq!(region.shape_unknown.iter().count(), 1);
+    }
 }
 
 /// The published schema against the wire: [`populated`] encodes exactly the described keys at
@@ -978,7 +1129,7 @@ mod published {
             }
             return;
         }
-        for generic in ["Lww", "OrSet", "Stamped"] {
+        for generic in ["Lww", "LwwLatest", "OrSet", "Stamped"] {
             if let Some(value) = inner(ty, generic) {
                 let t = find(d, &format!("{generic}<T>")).expect("generic is described");
                 let Shape::Record { fields } = &t.shape else {

@@ -210,6 +210,7 @@ impl Workspace {
                 lon: fix.lon,
                 source: GpsSource::Manual,
                 datum: fix.datum,
+                unknown: Default::default(),
             }),
         )
     }

@@ -7,7 +7,7 @@ use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 use crate::domain::GpsDatum;
-use crate::metadata::crdt::{AddId, Lww, OrSet, Stamp};
+use crate::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamp};
 use crate::sidecar::region::{Region, RegionShape, Regions, write_region};
 use crate::sidecar::{GpsSource, SIDECAR_SCHEMA_V1};
 
@@ -47,7 +47,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions,
         cull: Lww::new(),
@@ -133,6 +133,7 @@ fn fix(lat: f64, lon: f64, source: GpsSource) -> Gps {
         lon,
         source,
         datum: GpsDatum::Wgs84,
+        unknown: Default::default(),
     }
 }
 
@@ -246,6 +247,7 @@ fn gps_capture_metadata_leaves_only_with_full_gps() {
         alt: Some(Altitude {
             m: 12.0,
             reference: HeightReference::Msl,
+            unknown: Default::default(),
         }),
         gps_time: Some("2024-05-01T03:04:05Z".into()),
         ..GpsCapture::default()
@@ -315,6 +317,7 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
     s.camera_id = Some(crate::sidecar::CameraId {
         model: "Example X100".into(),
         serial: SERIAL.into(),
+        unknown: Default::default(),
     });
     let first = AddId {
         device: DEVICE,
@@ -334,6 +337,7 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
             tag: "sea".into(),
             model_id: "tagger".into(),
             model_version: "1".into(),
+            unknown: Default::default(),
         },
         AddId {
             device: DEVICE,
@@ -540,4 +544,19 @@ fn unknown_keys_leave_under_no_opt_in() {
     expected.unknown.clear();
     expected.unsign();
     assert_eq!(exported, expected, "every opted-in row is kept as it was");
+}
+
+/// Whatever a newer writer added may be the very thing the sender would strip, wherever it is.
+#[test]
+fn unknown_keys_inside_known_values_leave_under_no_opt_in() {
+    use crate::sidecar::sidecar_v1::tests::{from_a_newer_writer, populated};
+    let (bytes, taken) = from_a_newer_writer(&populated().to_canonical_vec());
+    let mut library = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert!(contains(&library.to_canonical_vec(), "zz_newer") && taken > 1);
+    let exported = sidecar_for_export(&library, ExportPrivacy::RETAIN_ALL);
+    assert!(!contains(&exported.to_canonical_vec(), "zz_newer"));
+    assert!(exported.signature.is_none());
+    library.unsign();
+    library.forget_unknown();
+    assert_eq!(exported, library, "and nothing else was stripped");
 }

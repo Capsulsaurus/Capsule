@@ -613,6 +613,7 @@ fn asset_with_every_stripped_field(ws: &mut Workspace) -> (Uuid, Uuid) {
         Some(capsule_core::sidecar::CameraId {
             model: "Example X100".into(),
             serial: SERIAL.into(),
+            unknown: Default::default(),
         });
     (album_id, asset_id)
 }

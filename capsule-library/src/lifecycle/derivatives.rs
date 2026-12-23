@@ -432,7 +432,11 @@ impl Workspace {
         let exif_dimensions = exif
             .width
             .zip(exif.height)
-            .map(|(width, height)| Dimensions { width, height });
+            .map(|(width, height)| Dimensions {
+                width,
+                height,
+                unknown: Default::default(),
+            });
         // Detected here as well as inside the decoder so the sidecar's `content_type` is
         // header-derived even for a format with no codec: a HEIC is `image/heic` in the sidecar
         // whether or not this build can read its pixels.
@@ -467,6 +471,7 @@ impl Workspace {
         let dimensions = Some(Dimensions {
             width: decoded.width(),
             height: decoded.height(),
+            unknown: Default::default(),
         });
         if let (Some(pixels), Some(exif_dims)) = (dimensions.as_ref(), exif_dimensions.as_ref())
             && pixels != exif_dims

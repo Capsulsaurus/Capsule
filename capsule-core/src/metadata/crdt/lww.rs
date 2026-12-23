@@ -12,17 +12,18 @@
 //!
 //! [Merge rules — Register order]: https://docs/design/metadata/merge/#register-order
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
 
-use crate::cbor;
+use crate::cbor::{self, OpenMap, OpenValue, Unknown, open_record};
 use crate::crypto::hash::{Hash32, hash_bytes};
 
 /// How many displaced writes a register keeps.
 pub const SUPERSEDED_CAP: usize = 16;
 
 /// A value, where in signed history it was written, and by which device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Stamped_{T}"))]
 pub struct Stamped<T> {
@@ -38,7 +39,18 @@ pub struct Stamped<T> {
     /// When the writer says it wrote. Audit-only (L4): it orders nothing.
     #[cfg_attr(feature = "schema", schemars(extend("x-type" = "RFC3339")))]
     pub ts: String,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(Stamped<T: Sized> {
+    required value,
+    required depth,
+    required by,
+    required ts,
+});
 
 /// Where a write is made: everything of a [`Stamped`] but its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +80,7 @@ impl Stamp {
             depth: self.depth,
             by: self.by,
             ts: self.ts,
+            unknown: Unknown::default(),
         }
     }
 }
@@ -89,7 +102,7 @@ impl<T> Stamped<T> {
 }
 
 /// An LWW register that also retains displaced writes, highest stamp first.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Lww_{T}", extend("x-crdt" = "lww")))]
 pub struct Lww<T: Clone + PartialEq> {
@@ -99,6 +112,31 @@ pub struct Lww<T: Clone + PartialEq> {
     ///
     /// Capped at [`SUPERSEDED_CAP`].
     pub superseded: Vec<Stamped<T>>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+impl<'de, T> Deserialize<'de> for Lww<T>
+where
+    T: Clone + PartialEq + DeserializeOwned,
+{
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut map = OpenMap::deserialize_record("Lww", &["current", "superseded"], d)?;
+        Ok(Self {
+            current: map.take_opt::<_, D::Error>("current")?,
+            superseded: map.take::<_, D::Error>("superseded")?,
+            unknown: map.into_nested_unknown()?,
+        })
+    }
+}
+
+impl<T: Clone + PartialEq + OpenValue> OpenValue for Lww<T> {
+    fn forget_unknown(&mut self) -> usize {
+        let writes: usize = self.writes_mut().map(OpenValue::forget_unknown).sum();
+        writes + self.unknown.forget()
+    }
 }
 
 impl<T: Clone + PartialEq> Lww<T> {
@@ -107,6 +145,7 @@ impl<T: Clone + PartialEq> Lww<T> {
         Self {
             current: None,
             superseded: Vec::new(),
+            unknown: Unknown::default(),
         }
     }
 
@@ -131,14 +170,21 @@ impl<T: Clone + PartialEq> Lww<T> {
     }
 }
 
-impl<T: Clone + PartialEq + Serialize> Lww<T> {
+impl<T: Clone + PartialEq + Serialize + OpenValue> Lww<T> {
     /// Apply a write. The highest stamp is current, and the others are displaced. Returns whether
     /// the stamp parses; one that does not changes nothing.
+    ///
+    /// A value that takes the place of another keeps the keys in it that this build does not know.
     pub fn set(&mut self, value: T, stamp: Stamp) -> bool {
-        let write = stamp.on(value);
+        let mut write = stamp.on(value);
         if !write.parses() {
             tracing::debug!(by = %write.by, depth = write.depth, "a register write whose stamp does not parse was ignored");
             return false;
+        }
+        if let Some(replaced) = &self.current
+            && (write.depth, write.by) > (replaced.depth, replaced.by)
+        {
+            write.value.carry(&replaced.value);
         }
         self.keep_highest(vec![write]);
         true
@@ -147,6 +193,7 @@ impl<T: Clone + PartialEq + Serialize> Lww<T> {
     /// Merge another replica's register: the highest stamps of what either has seen.
     pub fn merge(&mut self, other: &Self) {
         self.keep_highest(other.writes().cloned().collect());
+        self.unknown.merge(&other.unknown);
     }
 
     /// Hold the highest stamps of what the register has seen and `incoming`.
@@ -155,8 +202,11 @@ impl<T: Clone + PartialEq + Serialize> Lww<T> {
         incoming.append(&mut self.superseded);
         incoming.retain(Stamped::parses);
         // One write with two times is one write: the later-sorting time is kept, so that every
-        // replica keeps the same one.
-        incoming.sort_by_cached_key(|write| std::cmp::Reverse((write.order(), write.ts.clone())));
+        // replica keeps the same one. The keys beside it that this build does not know settle
+        // the rest of a tie the same way.
+        incoming.sort_by_cached_key(|write| {
+            std::cmp::Reverse((write.order(), write.ts.clone(), write.unknown.clone()))
+        });
         incoming.dedup_by_key(|write| write.order());
         incoming.truncate(1 + SUPERSEDED_CAP);
         let mut highest = incoming.into_iter();
@@ -188,6 +238,89 @@ impl<T: Clone + PartialEq + Serialize> Lww<T> {
             mine.value.clone(),
             Stamp::new(depth, mine.ts.clone(), device),
         )
+    }
+}
+
+/// An LWW register that keeps only its current write: a rating someone changed is not worth
+/// offering back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "LwwLatest_{T}", extend("x-crdt" = "lww_latest")))]
+pub struct LwwLatest<T: Clone + PartialEq> {
+    /// The current authoritative value, if any.
+    pub current: Option<Stamped<T>>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
+}
+
+impl<'de, T> Deserialize<'de> for LwwLatest<T>
+where
+    T: Clone + PartialEq + DeserializeOwned,
+{
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut map = OpenMap::deserialize_record("LwwLatest", &["current"], d)?;
+        Ok(Self {
+            current: map.take_opt::<_, D::Error>("current")?,
+            unknown: map.into_nested_unknown()?,
+        })
+    }
+}
+
+impl<T: Clone + PartialEq + OpenValue> OpenValue for LwwLatest<T> {
+    fn forget_unknown(&mut self) -> usize {
+        self.current.forget_unknown() + self.unknown.forget()
+    }
+}
+
+impl<T: Clone + PartialEq> LwwLatest<T> {
+    /// An empty register.
+    pub fn new() -> Self {
+        Self {
+            current: None,
+            unknown: Unknown::default(),
+        }
+    }
+
+    /// The current value, if any.
+    pub fn get(&self) -> Option<&T> {
+        self.current.as_ref().map(|s| &s.value)
+    }
+
+    /// The depth of the write the register holds; 0 when it was never written.
+    pub fn deepest(&self) -> u64 {
+        self.current.as_ref().map_or(0, |write| write.depth)
+    }
+}
+
+impl<T: Clone + PartialEq + Serialize + OpenValue> LwwLatest<T> {
+    /// As [`Lww::set`], keeping no log of what is displaced.
+    pub fn set(&mut self, value: T, stamp: Stamp) -> bool {
+        self.through_a_log(|register| register.set(value, stamp))
+    }
+
+    /// Merge another replica's register: the higher stamp of the two.
+    pub fn merge(&mut self, other: &Self) {
+        let other = Lww {
+            current: other.current.clone(),
+            superseded: Vec::new(),
+            unknown: other.unknown.clone(),
+        };
+        self.through_a_log(|register| register.merge(&other));
+    }
+
+    /// Apply `change` by the rules of [`Lww`], and drop what it logs.
+    fn through_a_log<R>(&mut self, change: impl FnOnce(&mut Lww<T>) -> R) -> R {
+        let mut register = Lww {
+            current: self.current.take(),
+            superseded: Vec::new(),
+            unknown: std::mem::take(&mut self.unknown),
+        };
+        let result = change(&mut register);
+        self.current = register.current;
+        self.unknown = register.unknown;
+        result
     }
 }
 

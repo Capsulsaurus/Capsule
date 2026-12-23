@@ -141,6 +141,7 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
             lon: p.lon,
             source: GpsSource::Manual,
             datum: GpsDatum::Wgs84,
+            unknown: Default::default(),
         }),
         caption: metadata.description.as_deref().map(bounded_caption),
         rating: metadata.favorite.then_some(FAVORITE_RATING),

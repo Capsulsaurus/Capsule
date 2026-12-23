@@ -22,7 +22,7 @@ use super::region::Region;
 use super::sidecar_v1::{self, AiTag, CameraId, Dimensions, Gps, Lqip, StackMembership};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, SigWire};
-use crate::metadata::crdt::{AddId, Lww, OrSet, Stamped};
+use crate::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamped};
 
 /// One declared sidecar key.
 pub(super) struct FieldRow {
@@ -171,6 +171,8 @@ impl JsonSchema for HybridSignature {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 struct Placeholder;
 
+crate::cbor::closed_value!(Placeholder);
+
 /// Reads the field list serde's derive passes to `deserialize_struct`, which is the only place
 /// the declaration order survives (`schemars` sorts without `preserve_order`).
 struct FieldOrder<'a>(&'a mut Vec<&'static str>);
@@ -229,6 +231,7 @@ fn record_orders() -> BTreeMap<String, Vec<&'static str>> {
         AddId,
         Stamped<Placeholder>,
         Lww<Placeholder>,
+        LwwLatest<Placeholder>,
         OrSet<Placeholder>,
         CaptureSettings,
         VideoInfo,
@@ -293,6 +296,9 @@ impl Reducer {
             let def = &self.defs[name];
             return match def["x-crdt"].as_str() {
                 Some("lww") => Ok(format!("Lww<{}>", self.lww_value(def, scalar, at)?)),
+                Some("lww_latest") => {
+                    Ok(format!("LwwLatest<{}>", self.lww_value(def, scalar, at)?))
+                }
                 Some("or_set") if name != "OrSet_T" => {
                     let adds = &def["properties"]["adds"]["additionalProperties"];
                     Ok(format!("OrSet<{}>", self.expr(adds, scalar, at)?))
@@ -482,6 +488,7 @@ pub fn describe() -> Result<Description, String> {
     for schema in [
         generator.subschema_for::<HybridSignature>(),
         generator.subschema_for::<Lww<Placeholder>>(),
+        generator.subschema_for::<LwwLatest<Placeholder>>(),
         generator.subschema_for::<OrSet<Placeholder>>(),
     ] {
         drop(schema);
@@ -533,7 +540,7 @@ pub fn describe() -> Result<Description, String> {
     }];
     for (name, schema) in &reducer.defs {
         // A concrete register or set is written `Lww<…>`; only the generic is described.
-        let generic = ["Lww_", "OrSet_", "Stamped_"]
+        let generic = ["Lww_", "LwwLatest_", "OrSet_", "Stamped_"]
             .iter()
             .any(|prefix| name.starts_with(prefix));
         if generic && !name.ends_with("_T") {
@@ -603,6 +610,7 @@ fn modules() -> BTreeMap<String, String> {
         AddId,
         Stamped<Placeholder>,
         Lww<Placeholder>,
+        LwwLatest<Placeholder>,
         OrSet<Placeholder>,
         CaptureSettings,
         VideoInfo,

@@ -22,7 +22,7 @@ use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
 use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat};
-use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
+use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::normalize_label;
 use capsule_core::sidecar::sidecar_v1::{
     Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
@@ -1004,6 +1004,7 @@ impl Workspace {
                     lon: location.lon,
                     source: GpsSource::Exif,
                     datum: location.datum,
+                    unknown: Default::default(),
                 };
                 (gps, location.capture.clone())
             })
@@ -1030,7 +1031,7 @@ impl Workspace {
         if let Some(text) = enrichment.and_then(|e| e.caption.as_deref()) {
             caption.set(text.to_string(), stamp.clone());
         }
-        let mut rating = Lww::new();
+        let mut rating = LwwLatest::new();
         if let Some(stars) = enrichment.and_then(|e| e.rating) {
             rating.set(stars, stamp.clone());
         }

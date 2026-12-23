@@ -351,7 +351,7 @@ fn ffi_manifest_envelope_carries_the_derivative_pair_both_ways() {
 /// A sidecar with an as-imported capture time and, when `corrected` is given, a user correction
 /// in `capture_timestamp_user`.
 fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::SidecarV1 {
-    use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
+    use capsule_core::metadata::crdt::{Lww, LwwLatest, OrSet, Stamp};
     use capsule_core::sidecar::{Regions, SIDECAR_SCHEMA_V1, SidecarV1};
 
     let mut capture_timestamp_user = Lww::new();
@@ -375,7 +375,7 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: Regions::new(),
         cull: Lww::new(),

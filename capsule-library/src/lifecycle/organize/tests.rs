@@ -228,6 +228,7 @@ fn set_stack_membership_projects_onto_the_index_both_ways() {
                 stack_type: StackType::Burst,
                 role,
                 member_index: Some(index),
+                unknown: Default::default(),
             }),
         )
         .unwrap();
@@ -273,6 +274,7 @@ fn group_cull_state_derives_from_stack_members() {
             stack_type: StackType::Burst,
             role: StackRole::Primary,
             member_index: Some(0),
+            unknown: Default::default(),
         }),
     )
     .unwrap();
@@ -283,6 +285,7 @@ fn group_cull_state_derives_from_stack_members() {
             stack_type: StackType::Burst,
             role: StackRole::Member,
             member_index: Some(1),
+            unknown: Default::default(),
         }),
     )
     .unwrap();
@@ -332,6 +335,7 @@ fn burst(stack_id: Uuid) -> Option<StackMembership> {
         stack_type: StackType::Burst,
         role: StackRole::Member,
         member_index: None,
+        unknown: Default::default(),
     })
 }
 

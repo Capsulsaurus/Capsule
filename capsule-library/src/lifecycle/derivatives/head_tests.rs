@@ -51,7 +51,8 @@ fn a_still_passed_by_its_head_alone_is_not_decoded() {
         declined.dimensions,
         Some(Dimensions {
             width: 32,
-            height: 24
+            height: 24,
+            unknown: Default::default(),
         })
     );
     assert!(declined.lqip.is_none());

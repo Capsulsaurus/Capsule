@@ -13,7 +13,8 @@ use super::region::write_regions_again;
 use super::sidecar_v1::SidecarV1;
 use super::signed_doc::merge_unknown;
 use super::{Regions, merge_regions};
-use crate::metadata::crdt::Lww;
+use crate::cbor::OpenValue;
+use crate::metadata::crdt::{Lww, LwwLatest, Stamp};
 
 /// Where the merging device's history left the accepted one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,11 +44,39 @@ impl Fork {
         register
     }
 
-    fn join<T: Clone + PartialEq + Serialize>(&self, accepted: &mut Lww<T>, mine: &Lww<T>) {
+    fn join<T: Clone + PartialEq + Serialize + OpenValue>(
+        &self,
+        accepted: &mut Lww<T>,
+        mine: &Lww<T>,
+    ) {
         let mine = self.unaccepted(mine);
         let theirs = accepted.clone();
         accepted.merge(&mine);
         accepted.write_again(&mine, &theirs, self.device, self.next());
+    }
+
+    /// As [`join`](Self::join), for a register with no log. What the accepted history overwrote is
+    /// not in it, so where the write was made says whether that history had seen it.
+    fn join_latest<T: Clone + PartialEq + Serialize + OpenValue>(
+        &self,
+        accepted: &mut LwwLatest<T>,
+        mine: &LwwLatest<T>,
+    ) {
+        let mut mine = mine.clone();
+        let made = mine.current.as_mut().map(|write| {
+            let at = write.depth;
+            write.depth = at.min(self.shared + 1);
+            at
+        });
+        accepted.merge(&mine);
+        if let Some(write) = mine.current
+            && write.by == self.device
+            && made > Some(self.shared)
+            && accepted.get() != Some(&write.value)
+        {
+            let again = Stamp::new(self.next(), write.ts, self.device);
+            accepted.set(write.value, again);
+        }
     }
 }
 
@@ -67,7 +96,7 @@ impl SidecarV1 {
             &mine.capture_timestamp_user,
         );
         fork.join(&mut out.caption, &mine.caption);
-        fork.join(&mut out.rating, &mine.rating);
+        fork.join_latest(&mut out.rating, &mine.rating);
         fork.join(&mut out.stack_membership, &mine.stack_membership);
         fork.join(&mut out.cull, &mine.cull);
         fork.join(&mut out.hidden, &mine.hidden);

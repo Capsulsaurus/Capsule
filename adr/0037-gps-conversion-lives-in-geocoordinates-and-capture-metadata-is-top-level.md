@@ -37,8 +37,8 @@ keys by dropping them, so fields inside it would be lost on the first re-sign by
 
 **4. Unknown keys.** A key inside `gps_capture` that a reader does not know is kept verbatim and re-signed, as at every
 other depth. The first version of this record refused it, which contradicted
-[versioning invariant 2](../capsule-docs/src/content/docs/design/versioning.md#system-invariants). The code still
-refuses it, and #1503 changes that.
+[versioning invariant 2](../capsule-docs/src/content/docs/design/versioning.md#system-invariants). #1503 made
+the code keep it.
 
 ## Consequences
 

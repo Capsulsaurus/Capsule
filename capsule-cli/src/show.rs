@@ -365,22 +365,23 @@ pub struct GpsCaptureReport {
 impl From<&GpsCapture> for GpsCaptureReport {
     fn from(capture: &GpsCapture) -> Self {
         Self {
-            altitude_m: capture.alt.map(|a| a.m),
-            altitude_ref: capture.alt.map(|a| match a.reference {
+            altitude_m: capture.alt.as_ref().map(|a| a.m),
+            altitude_ref: capture.alt.as_ref().map(|a| match a.reference {
                 HeightReference::Msl => "MSL",
                 HeightReference::Ellipsoid => "ellipsoid",
             }),
-            accuracy_m: capture.accuracy.map(|a| a.m),
-            accuracy_kind: capture.accuracy.map(|a| match a.kind {
+            accuracy_m: capture.accuracy.as_ref().map(|a| a.m),
+            accuracy_kind: capture.accuracy.as_ref().map(|a| match a.kind {
                 AccuracyKind::Bound => "bound",
                 AccuracyKind::OneSigma => "one-sigma",
                 AccuracyKind::Cep50 => "cep50",
                 AccuracyKind::Unspecified => "unspecified",
             }),
             gps_time: capture.gps_time.clone(),
-            direction_deg: capture.direction.map(|d| d.deg),
+            direction_deg: capture.direction.as_ref().map(|d| d.deg),
             direction_ref: capture
                 .direction
+                .as_ref()
                 .and_then(|d| d.reference)
                 .map(|north| match north {
                     NorthReference::True => "true",

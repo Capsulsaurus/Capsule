@@ -35,7 +35,7 @@ use capsule_core::crypto::storage_attestation::StorageAttestation;
 use capsule_core::enrollment::EnrollmentPayload;
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{Decoder, RawshiftDecoder, StillFormat};
-use capsule_core::metadata::crdt::{AddId, Lww, OrSet, Stamp};
+use capsule_core::metadata::crdt::{AddId, Lww, LwwLatest, OrSet, Stamp};
 use capsule_core::sidecar::{
     ALBUM_DOC_SCHEMA_V1, AlbumDocV1, DocError, Regions, SIDECAR_SCHEMA_V1, STACK_DOC_SCHEMA_V1,
     SidecarV1, StackDocV1,
@@ -236,7 +236,7 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
             tags_user,
             tags_ai: OrSet::new(),
             caption,
-            rating: Lww::new(),
+            rating: LwwLatest::new(),
             stack_membership: Lww::new(),
             regions: Regions::new(),
             cull: Lww::new(),

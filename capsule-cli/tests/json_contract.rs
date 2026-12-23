@@ -1358,6 +1358,7 @@ fn label_add_json_on_a_stack_reports_the_stacks_labels() {
                 stack_type: StackType::Burst,
                 role: StackRole::Primary,
                 member_index: None,
+                unknown: Default::default(),
             }),
         )
         .expect("stack the asset");
@@ -1714,6 +1715,7 @@ fn library_list_json_lists_a_stack_primary_first() {
                     stack_type: StackType::Burst,
                     role,
                     member_index: None,
+                    unknown: Default::default(),
                 }),
             )
             .expect("stack the asset");

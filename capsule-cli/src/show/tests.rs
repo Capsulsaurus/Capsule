@@ -280,17 +280,21 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
             alt: Some(Altitude {
                 m: -12.5,
                 reference: HeightReference::Msl,
+                unknown: Default::default(),
             }),
             accuracy: Some(GpsAccuracy {
                 m: 4.8,
                 kind: AccuracyKind::Bound,
+                unknown: Default::default(),
             }),
             gps_time: Some("2021-06-07T14:03:09Z".into()),
             direction: Some(Bearing {
                 deg: 271.25,
                 reference: Some(NorthReference::Magnetic),
+                unknown: Default::default(),
             }),
             datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+            unknown: Default::default(),
         }),
         ..sample_view()
     };
@@ -329,6 +333,7 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
             direction: Some(Bearing {
                 deg: 90.0,
                 reference: None,
+                unknown: Default::default(),
             }),
             ..GpsCapture::default()
         }),

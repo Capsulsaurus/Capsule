@@ -16,29 +16,35 @@ use uuid::Uuid;
 
 use super::gps_capture::GpsCapture;
 use super::region::Regions;
-use crate::cbor;
+use crate::cbor::{self, OpenValue, Unknown, closed_value, open_record};
 use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::domain::{GpsDatum, StackType};
-use crate::metadata::crdt::{Lww, OrSet};
+use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
 
 /// The current sidecar schema version.
 pub const SIDECAR_SCHEMA_V1: u16 = 1;
 
 /// Pixel dimensions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Dimensions {
     /// Width in pixels.
     pub width: u32,
     /// Height in pixels.
     pub height: u32,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
 
+open_record!(Dimensions { required width, required height, });
+
 /// Low-quality image placeholder, computed from the image.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Lqip {
     /// Chromahash bytes.
@@ -49,17 +55,29 @@ pub struct Lqip {
     pub format_version: u16,
     /// Dominant color (RGB).
     pub dominant_color: [u8; 3],
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
 
+open_record!(Lqip { bytes chromahash, required format_version, required dominant_color, });
+
 /// The camera body.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CameraId {
     /// Camera model.
     pub model: String,
     /// Per-device serial number, empty when the original records none.
     pub serial: String,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(CameraId { required model, required serial, });
 
 /// The source of a GPS fix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +98,7 @@ pub enum GpsSource {
 /// SSoT: [Metadata — Geolocation].
 ///
 /// [Metadata — Geolocation]: https://docs/design/metadata/#geolocation
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gps {
     /// Latitude, in `datum`.
@@ -96,12 +114,18 @@ pub struct Gps {
     /// with no `datum` key decodes back to `Wgs84`. Additive optional key within sidecar
     /// schema v1 — no `sidecar_schema` bump. `datum` travels with `lat`/`lon` in one
     /// atomic `gps` write, so no CRDT merge rule changes.
-    #[serde(default, skip_serializing_if = "GpsDatum::is_wgs84")]
+    #[serde(skip_serializing_if = "GpsDatum::is_wgs84")]
     pub datum: GpsDatum,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
 
+open_record!(Gps { required lat, required lon, required source, default datum, });
+
 /// An AI-suggested tag (kept in a structurally separate OR-set from user tags).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AiTag {
     /// The tag text.
@@ -110,7 +134,13 @@ pub struct AiTag {
     pub model_id: String,
     /// The model version.
     pub model_version: String,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(AiTag { required tag, required model_id, required model_version, });
 
 /// Role of an asset within a stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,7 +156,7 @@ pub enum StackRole {
 }
 
 /// Stack grouping for this asset. Metadata only; it never touches asset bytes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StackMembership {
     /// The stack id.
@@ -138,7 +168,13 @@ pub struct StackMembership {
     pub role: StackRole,
     /// Ordering within the stack (burst sequence, chapter index).
     pub member_index: Option<u32>,
+    /// Keys inside this value that this build does not know.
+    #[serde(flatten)]
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    pub unknown: Unknown,
 }
+
+open_record!(StackMembership { required stack_id, required stack_type, required role, optional member_index, });
 
 /// Trinary culling flag ([Culling](/design/organization/#culling)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +189,8 @@ pub enum CullFlag {
     /// Marked for rejection (filtered out, candidate for batch delete).
     Reject,
 }
+
+closed_value!(CullFlag, GpsDatum, GpsSource, StackRole, StackType);
 
 /// Declares the sidecar's keys once: the struct, its encoder, its decoder and, under `schema`,
 /// the description the docs are generated from all expand from the same rows, so a key cannot
@@ -203,6 +241,12 @@ macro_rules! sidecar_fields {
                     m.push((Value::Text("signature".to_string()), to_value(sig)));
                 }
                 m
+            }
+
+            /// Drop every key this build does not know, at every depth, and count them.
+            pub(super) fn forget_unknown(&mut self) -> usize {
+                let known = 0 $($( + OpenValue::forget_unknown(&mut self.$name) )+)+;
+                known + std::mem::take(&mut self.unknown).len()
             }
 
             /// Build a sidecar from its schema version and text-keyed entries. Whatever no row
@@ -303,8 +347,8 @@ sidecar_fields! {
         /// Caption, at most 4096 bytes. Displaced values stay in the register's `superseded` log
         /// (L6).
         required caption: Lww<String>,
-        /// Rating.
-        required rating: Lww<u8>,
+        /// Rating. Keeps no displaced values.
+        required rating: LwwLatest<u8>,
     }
     group "Organization" {
         /// Stack this asset belongs to; leaving is a stamped `None` (L5). Absent until first
@@ -526,8 +570,7 @@ impl SidecarV1 {
     ///
     /// [Schema Versioning Rules]: https://docs/design/metadata/#schema-versioning-rules
     pub fn from_canonical_slice(bytes: &[u8], max_known: u16) -> Result<Self, String> {
-        let value: Value =
-            ciborium::de::from_reader(bytes).map_err(|e| format!("cbor decode: {e}"))?;
+        let value = cbor::read_value(bytes).map_err(|e| format!("cbor decode: {e}"))?;
         let Value::Map(entries) = value else {
             return Err("sidecar must be a CBOR map".into());
         };

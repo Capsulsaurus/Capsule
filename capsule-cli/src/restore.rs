@@ -33,6 +33,8 @@ use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::held_plaintext;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
+/// The staging directory under the output directory: originals not yet complete.
+pub use capsule_library::lifecycle::FETCH_STAGING_DIR as STAGING_DIR;
 use capsule_library::lifecycle::{
     LifecycleError, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteHead,
     RemoteOriginal, SyncApplyOutcome, Workspace, fetch_staging_name,
@@ -44,9 +46,6 @@ use indexmap::IndexMap;
 use serde::Serialize;
 use tracing::instrument;
 use uuid::Uuid;
-
-/// The staging directory under the output directory: originals not yet complete.
-pub use capsule_library::lifecycle::FETCH_STAGING_DIR as STAGING_DIR;
 
 /// The largest `Range` window a restore asks for (4 MiB): the most a cut-off run re-fetches.
 pub const RESTORE_RANGE_WINDOW: u64 = 4 * 1024 * 1024;

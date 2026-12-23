@@ -66,8 +66,8 @@ drop the half it does not understand and sign the rest. Capsule splits the advic
 
 :::rules[Liberal inside a version, closed across versions]{complete}
 
-L1 (planned #1503). Inside a schema version it knows, a reader keeps unknown fields verbatim, at every depth, and
-tolerates missing optional ones. Today a sidecar keeps them at the top level only.
+L1. Inside a schema version it knows, a reader keeps unknown fields verbatim, at every depth, and
+tolerates missing optional ones.
 
 L2. A structure announcing a schema version (`sidecar_schema`, `crypto_suite_id`, `protocol_version`) above the
 receiver's maximum is never applied, written or parsed on a best-effort basis. A client keeps its bytes; a server
@@ -232,4 +232,3 @@ sign of unwanted coupling.
 
 ## Gaps
 
-- Unknown keys nested inside a known sidecar value are dropped or refused ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).

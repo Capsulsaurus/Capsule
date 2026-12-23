@@ -22,8 +22,6 @@ Any server may meet any client: an app months older than its server, a server ol
 
 The dangerous mismatch is not the one that fails. It is the one that half succeeds: an old client reads a newer record, drops the field it does not know, signs what is left and uploads it. Every signature verifies and a user's data is gone. The other direction is as bad: a migration that resets what it cannot read. So the rules below prefer a refused write to a clever one, everywhere.
 
-One limit is admitted here. Unknown keys nested inside a known sidecar value do not survive today ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), so invariant 2 holds only in part.
-
 ## System Invariants
 
 Every client and server implementation, of any version, MUST uphold these. Together they make the worst outcome of any version mismatch a refused write, never lost or corrupted data. [](/design/threat-model/risks/) lists the ways an implementation can still lose or corrupt data while every check passes, and the test that guards each.
@@ -192,5 +190,4 @@ is known, not that there is none.
 ## Gaps
 
 - The web client and the Android app type the protocol date, the FFI constructor takes it as an argument, and no gate compares them ([#1471](https://github.com/Capsulsaurus/Capsule/issues/1471)).
-- Nested unknown sidecar keys are dropped or refused, against invariant 2 ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Albums do not run on MLS in production ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).

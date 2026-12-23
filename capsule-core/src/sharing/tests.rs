@@ -145,7 +145,7 @@ fn shared_asset(tag: u8) -> SharedAsset {
 /// A sidecar for the asset `shared_asset(tag)` names.
 #[cfg(feature = "native")]
 fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
-    use crate::metadata::crdt::{Lww, OrSet};
+    use crate::metadata::crdt::{Lww, LwwLatest, OrSet};
     crate::sidecar::SidecarV1 {
         sidecar_schema: crate::sidecar::SIDECAR_SCHEMA_V1,
         crypto_suite_id: crate::crypto::primitives::CRYPTO_SUITE_ID,
@@ -160,7 +160,7 @@ fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
         tags_user: OrSet::new(),
         tags_ai: OrSet::new(),
         caption: Lww::new(),
-        rating: Lww::new(),
+        rating: LwwLatest::new(),
         stack_membership: Lww::new(),
         regions: crate::sidecar::Regions::new(),
         cull: Lww::new(),
