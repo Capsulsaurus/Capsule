@@ -426,15 +426,15 @@ pub fn render_opened(opened: &OpenedShare, out: &Path) {
     }
     let written = opened.files.iter().filter(|file| file.written).count();
     let present = opened.files.len() - written;
-    let mut line = format!(
+    let saved = format!(
         "Saved {written} {} to {}.",
         if written == 1 { "file" } else { "files" },
         out.display()
     );
+    println!("{}", saved.green());
     if present > 0 {
-        line.push_str(&format!(" {present} already there, left alone."));
+        println!("Already there and left alone: {present}.");
     }
-    println!("{}", line.green());
 }
 
 /// Print what `capsule share create` registered: the count, the URL on a line of its own so it
