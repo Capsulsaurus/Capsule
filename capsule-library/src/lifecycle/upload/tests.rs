@@ -315,15 +315,11 @@ fn export_backup_still_round_trips_through_the_accessor() {
     let out = TempDir::new().unwrap();
     let archive = out.path().join("backup.capsule");
 
-    let (exporter_pub, directory, bundle) = {
+    let (directory, bundle) = {
         let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
         ws.export_backup_with_params(&archive, b"backup-pass", FAST)
             .unwrap();
-        (
-            ws.exporter_verifying_key(),
-            ws.directory.clone(),
-            ws.upload_bundle(&asset_id).unwrap(),
-        )
+        (ws.directory.clone(), ws.upload_bundle(&asset_id).unwrap())
     };
     assert!(archive.exists());
 
@@ -331,10 +327,7 @@ fn export_backup_still_round_trips_through_the_accessor() {
     let mut fresh = Workspace::create_with_params(peer.path(), b"peer-passphrase", FAST).unwrap();
     // Verified against the directory that lists the device that signed them.
     fresh.directory = directory;
-    let added = fresh
-        .import_backup(&archive, b"backup-pass", &exporter_pub)
-        .unwrap()
-        .added;
+    let added = fresh.import_backup(&archive, b"backup-pass").unwrap().added;
     assert_eq!(added, 1, "the exported asset restores into a fresh library");
     let restored = fresh.upload_bundle(&asset_id).expect("restored bundle");
     assert_eq!(

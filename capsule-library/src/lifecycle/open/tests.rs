@@ -213,7 +213,6 @@ fn backup_export_round_trips_after_reopen() {
     let archive = src.path().join("backup.tar");
     ws2.export_backup_with_params(&archive, b"recovery-pass", FAST_PARAMS)
         .unwrap();
-    let exporter_pub = ws2.exporter_verifying_key();
 
     // Restore into a fresh library and confirm the bytes come back.
     let fresh = TempDir::new().unwrap();
@@ -221,9 +220,7 @@ fn backup_export_round_trips_after_reopen() {
     // Verified against the directory that lists the device that signed them.
     ws3.directory = ws2.directory.clone();
     assert_eq!(
-        ws3.import_backup(&archive, b"recovery-pass", &exporter_pub)
-            .unwrap()
-            .added,
+        ws3.import_backup(&archive, b"recovery-pass").unwrap().added,
         1
     );
     assert_eq!(ws3.read_plaintext(&id).unwrap(), bytes);
@@ -259,18 +256,19 @@ fn a_backup_recovered_album_is_readable_but_not_writable() {
     fs::write(&img, b"\xFF\xD8\xFF escrowed key only").unwrap();
 
     let archive = src.path().join("backup.tar");
-    let (album, exporter_pub) = {
+    let (album, directory) = {
         let mut ws = fast_workspace(lib.path());
         let album = ws.create_album("Trip").unwrap();
         ws.import_asset(album, &img).unwrap();
         ws.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
             .unwrap();
-        (album, ws.exporter_verifying_key())
+        (album, ws.directory.clone())
     };
 
     let fresh = TempDir::new().unwrap();
     let mut ws2 = fast_workspace(fresh.path());
-    ws2.import_backup(&archive, b"pw", &exporter_pub).unwrap();
+    ws2.directory = directory;
+    ws2.import_backup(&archive, b"pw").unwrap();
 
     assert!(ws2.has_album(&album));
     let keys = ws2.album(&album).unwrap();

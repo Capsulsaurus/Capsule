@@ -69,7 +69,6 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
     a.workspace
         .export_backup_with_params(&archive, BACKUP_PASSPHRASE, FAST_KDF)
         .expect("the backup exports");
-    let exporter = a.workspace.exporter_verifying_key();
 
     let escrow = a
         .workspace
@@ -192,7 +191,7 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
     );
 
     let restored = b
-        .import_backup(&archive, BACKUP_PASSPHRASE, &exporter)
+        .import_backup(&archive, BACKUP_PASSPHRASE)
         .expect("the backup imports under the exporter's key");
     assert_eq!(restored.added, 1);
     assert!(restored.refused.is_empty(), "{:?}", restored.refused);

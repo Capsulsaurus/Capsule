@@ -65,6 +65,9 @@ pub enum BackupError {
     /// MANIFEST HMAC or exporter signature failed (tamper).
     #[error("backup authentication failed: {0}")]
     Auth(&'static str),
+    /// The device the MANIFEST names as its exporter is not in the account's device directory.
+    #[error("backup exporter {0} is not a device of this account")]
+    UnknownExporter(uuid::Uuid),
     /// An entry's content hash did not match the manifest (corruption).
     #[error("backup entry corrupt: {0}")]
     Corrupt(String),

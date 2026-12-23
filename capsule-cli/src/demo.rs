@@ -205,7 +205,6 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
 
     // ── 9. Restore into a fresh library ──────────────────────────────────────
     step(9, "Restore into a FRESH library and verify byte-equality");
-    let exporter_pub = ws.exporter_verifying_key();
     // A second device of the account, as a recovery makes one: the master key and the sealed
     // identity, then the account's directory, which each restored asset is verified against.
     let secret = [0x2Au8; 32];
@@ -227,7 +226,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         .extend_account_directory(ws.device_directory())
         .map_err(|e| eyre!("adopt the account directory: {e}"))?;
     let import = fresh
-        .import_backup(&backup_path, b"recovery-passphrase", &exporter_pub)
+        .import_backup(&backup_path, b"recovery-passphrase")
         .map_err(|e| eyre!("import backup: {e}"))?;
     if let Some(refused) = import.refused.first() {
         return Err(eyre!(
@@ -256,13 +255,10 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         return Err(eyre!("restored plaintext differs from source"));
     }
 
-    // A wrong exporter key (untrusted device) is refused.
-    let bogus = Workspace::create(&root.join("bogus"), b"x", DEMO_TIER)
-        .map_err(|e| eyre!("bogus ws: {e}"))?
-        .exporter_verifying_key();
+    // Another account's directory does not list the exporter, so it is refused.
     let mut reject_lib = Workspace::create(&root.join("reject"), b"x", DEMO_TIER)
         .map_err(|e| eyre!("reject ws: {e}"))?;
-    match reject_lib.import_backup(&backup_path, b"recovery-passphrase", &bogus) {
+    match reject_lib.import_backup(&backup_path, b"recovery-passphrase") {
         Err(_) => ok("a backup signed by an untrusted exporter is refused"),
         Ok(_) => return Err(eyre!("untrusted exporter backup was wrongly accepted")),
     }

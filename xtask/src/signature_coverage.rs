@@ -189,9 +189,9 @@ const CLIENT: &[Row<5>] = &[
         cells: &[
             "Exporting device",
             "Core, also under an HMAC ([](/design/backup-recovery/#container-format))",
-            "On restore, with a key the caller supplies",
+            "On restore, under the account's directory",
             "",
-            "[#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)",
+            "Built",
         ],
     },
     Row {

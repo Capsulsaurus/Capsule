@@ -58,7 +58,6 @@ What is not defended today, first:
 - **Any session can overwrite the escrow.** Writes are gated by an access token alone (:rule[E4]), so a stolen token can destroy recoverability. It cannot read the keys.
 - **A password yields everything but the secret.** Fetching the escrow needs only a session, because recovery runs on a device that holds nothing else. The secret's entropy is the whole defence.
 - **Whoever has the secret has the library**, and the same secret opens every artifact exported under it.
-- **Restore trusts a key its caller passes**, rather than finding the exporter in the account's directory (:rule[B3]).
 
 ## Master-Key Escrow
 
@@ -213,9 +212,9 @@ B1. The MANIFEST's HMAC, then the exporter's hybrid signature, then every entry'
 
 B2. An export is refused unless every key its assets need is in the artifact's own ledger. A restore treats an asset whose key is missing as failed (:rule[B5]).
 
-B3 (planned #1443). The exporter's key comes from the account's pinned directory, never from the caller, and an exporter absent from its history is refused.
+B3. The exporter's key comes from the account's pinned directory, never from the caller, and an exporter absent from its history is refused.
 
-B4 (planned #1443). A revoked exporter is accepted and reported. No time is compared, so backdating gains nothing: opening an artifact needs the secret, and every asset in it is judged on its own.
+B4. A revoked exporter is accepted and reported. No time is compared, so backdating gains nothing: opening an artifact needs the secret, and every asset in it is judged on its own.
 
 B5. Each asset's ciphertext is hashed and decrypted, and every record of its chain verifies in order against the account's device directory and the album's authority. An asset that fails is named, not written, and never stops the others. A peer's artifact is held to the same. For an album the library has never seen, the only authority is the one the artifact carries, so there the device signatures are the independent proof.
 
@@ -335,7 +334,7 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 ## Validation
 
 - Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_refused_store_leaves_the_held_escrow_alone`, `capsule-server/tests/escrow.rs::a_stale_session_cannot_overwrite_the_recovery_path`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`.
-- Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::an_unknown_crypto_suite_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
+- Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-library/src/lifecycle/backup/tests.rs::an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::an_unknown_crypto_suite_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
@@ -345,4 +344,4 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

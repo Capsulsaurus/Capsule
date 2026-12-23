@@ -47,6 +47,9 @@ pub struct BackupImport {
     pub added: usize,
     /// Assets the artifact carried that were not written, and why. Nothing of them was.
     pub refused: Vec<RefusedAsset>,
+    /// The device that exported the artifact, when the account's directory lists it as revoked.
+    /// The import is not refused for it: every asset was judged on its own.
+    pub revoked_exporter: Option<Uuid>,
 }
 
 /// One asset a backup carried and the import refused.
@@ -492,8 +495,10 @@ impl Workspace {
     }
 
     /// Open a backup artifact and restore (commit) its assets into this workspace, writing
-    /// decrypted plaintext + provenance into the library. `exporter_pub` is the exporting
-    /// device's signing key (resolved from the user's device directory).
+    /// decrypted plaintext + provenance into the library. The exporting
+    /// device's key is the one this workspace's device directory lists for the device the
+    /// artifact names. A revoked one is accepted and reported in
+    /// [`BackupImport::revoked_exporter`]: no time is compared, since a signer states its own.
     ///
     /// The artifact's own HMAC and signature vouch for the artifact. Each asset in it is then
     /// verified by its own provenance, every record of its chain through `verify_asset` against
@@ -503,7 +508,8 @@ impl Workspace {
     ///
     /// The directory has to be the account's: a device that joined an existing account adopts it
     /// first ([`extend_account_directory`](Self::extend_account_directory)), and against a
-    /// directory that does not list the devices that signed them every asset is refused.
+    /// directory that does not list its exporter the artifact is refused
+    /// ([`backup::BackupError::UnknownExporter`]).
     ///
     /// The archive is read twice and never held: the first pass verifies all of it before
     /// anything is written, the second streams each original into the library, checking it again.
@@ -514,16 +520,24 @@ impl Workspace {
     /// [`backup::BackupError::Changed`] when it changed between the passes, and an I/O error:
     /// the import stops there, with the assets already added whole and nothing of the next.
     #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
-    pub fn import_backup(
-        &mut self,
-        archive: &Path,
-        passphrase: &[u8],
-        exporter_pub: &HybridVerifyingKey,
-    ) -> Result<BackupImport> {
+    pub fn import_backup(&mut self, archive: &Path, passphrase: &[u8]) -> Result<BackupImport> {
         let file = fs::File::open(archive)
             .map_err(|e| LifecycleError::Io(format!("open {}: {e}", archive.display())))?;
-        let mut artifact = BackupArtifact::open_from(file, passphrase, exporter_pub)?;
-        self.import_verified(&mut artifact)
+        let mut artifact = BackupArtifact::open_from(file, passphrase, &self.directory)?;
+        let exporter = artifact.exporter_device();
+        let revoked_exporter = self
+            .directory
+            .device(&exporter)
+            .is_some_and(|entry| entry.revoked_at.is_some())
+            .then_some(exporter);
+        if revoked_exporter.is_some() {
+            tracing::warn!(%exporter, "backup: the artifact was exported by a revoked device");
+        }
+        let import = self.import_verified(&mut artifact)?;
+        Ok(BackupImport {
+            revoked_exporter,
+            ..import
+        })
     }
 
     /// The committing half of [`import_backup`](Self::import_backup), over an opened artifact.

@@ -52,7 +52,7 @@ use crate::crypto::encryption::{
     NONCE_PREFIX_LEN, StreamDecryptor, StreamError, blob_ciphertext_hash, recover_file_key,
 };
 use crate::crypto::hash::{self, Hash32, Sha256Hasher};
-use crate::crypto::keys::{Amk, HybridVerifyingKey, Signer};
+use crate::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey, Signer};
 use crate::crypto::label::Label;
 use crate::crypto::primitives::{Argon2Params, CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::ProvenanceRecord;
@@ -1133,21 +1133,44 @@ fn changed_since(error: BackupError) -> BackupError {
     }
 }
 
+/// Where the key an artifact's exporter signed with is looked up.
+pub trait Exporters {
+    /// The signing key held for `device`, or `None` when it is not one of them.
+    fn key_of(&self, device: &Uuid) -> Option<&HybridVerifyingKey>;
+}
+
+/// A restore's source: the account's directory, which the caller has verified.
+impl Exporters for DeviceDirectory {
+    fn key_of(&self, device: &Uuid) -> Option<&HybridVerifyingKey> {
+        self.device(device).map(|entry| &entry.dsk_public)
+    }
+}
+
+/// The one device a session has already authenticated: a peer, or this device's own export.
+impl Exporters for HybridVerifyingKey {
+    fn key_of(&self, _device: &Uuid) -> Option<&HybridVerifyingKey> {
+        Some(self)
+    }
+}
+
 impl<'a> BackupArtifact<io::Cursor<&'a [u8]>> {
     /// [`open_from`](BackupArtifact::open_from) over an artifact already in memory.
     pub fn open(
         bytes: &'a [u8],
         passphrase: &[u8],
-        exporter_pub: &HybridVerifyingKey,
+        exporters: &impl Exporters,
     ) -> Result<Self, BackupError> {
-        Self::open_from(io::Cursor::new(bytes), passphrase, exporter_pub)
+        Self::open_from(io::Cursor::new(bytes), passphrase, exporters)
     }
 }
 
 impl<S: Read + Seek> BackupArtifact<S> {
     /// Open and fully verify an artifact: HMAC (wrap key) + exporter signature + per-entry
-    /// content hashes + AMK-ledger completeness + every tag of every original. The exporter key
-    /// is looked up by the caller in the user's device directory.
+    /// content hashes + AMK-ledger completeness + every tag of every original. The exporter's key
+    /// is the one `exporters` holds for the device the authenticated MANIFEST names, so a restore
+    /// passes its account's verified [`DeviceDirectory`] and an exporter that is not in it is
+    /// [`BackupError::UnknownExporter`]. A revoked exporter's entry still verifies: the caller
+    /// reports it from [`exporter_device`](Self::exporter_device).
     ///
     /// This is the first of a restore's two passes, and it reads each original once: hashed and
     /// decrypted together, a buffer at a time, its plaintext digested and discarded. An entry
@@ -1158,7 +1181,7 @@ impl<S: Read + Seek> BackupArtifact<S> {
     pub fn open_from(
         source: S,
         passphrase: &[u8],
-        exporter_pub: &HybridVerifyingKey,
+        exporters: &impl Exporters,
     ) -> Result<Self, BackupError> {
         let mut entries = Entries::index(source)?;
         for path in ["VERSION", "MANIFEST.cbor"] {
@@ -1178,8 +1201,14 @@ impl<S: Read + Seek> BackupArtifact<S> {
             .map_err(|_| {
                 BackupError::Auth("MANIFEST HMAC mismatch (tamper or wrong passphrase)")
             })?;
-        // (2) Exporter hybrid signature (defeats a wrap-key thief).
-        if !exporter_pub.verify(
+        // (2) Exporter hybrid signature (defeats a wrap-key thief), under the key held for the
+        // device the MANIFEST names.
+        let device = manifest.core.exporter_device;
+        let exporter = exporters.key_of(&device).ok_or_else(|| {
+            tracing::warn!(%device, "backup: the exporter is not in the device directory");
+            BackupError::UnknownExporter(device)
+        })?;
+        if !exporter.verify(
             SignedKind::BackupManifest,
             &core_bytes,
             &manifest.exporter_sig,

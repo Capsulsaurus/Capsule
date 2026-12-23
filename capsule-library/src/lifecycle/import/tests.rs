@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 
-use capsule_core::crypto::keys::HybridSigningKey;
 use tempfile::TempDir;
 
 use super::super::{FAST_PARAMS, fast_workspace};
@@ -633,14 +632,13 @@ fn end_to_end_data_plane() {
     let backup_path = src.path().join("backup.tar");
     ws.export_backup_with_params(&backup_path, b"recovery-pass", FAST_PARAMS)
         .unwrap();
-    let exporter_pub = ws.exporter_verifying_key();
 
     let fresh = TempDir::new().unwrap();
     let mut ws2 = fast_workspace(fresh.path());
     // Verified against the directory that lists the device that signed them.
     ws2.directory = ws.directory.clone();
     let added = ws2
-        .import_backup(&backup_path, b"recovery-pass", &exporter_pub)
+        .import_backup(&backup_path, b"recovery-pass")
         .unwrap()
         .added;
     assert_eq!(added, 1);
@@ -650,13 +648,9 @@ fn end_to_end_data_plane() {
         "restored library must be byte-equal to the source"
     );
 
-    // A wrong exporter key (untrusted device) is refused.
-    let imposter = HybridSigningKey::generate().verifying_key();
+    // An exporter the account's directory does not list is refused.
     let mut ws3 = fast_workspace(TempDir::new().unwrap().path());
-    assert!(
-        ws3.import_backup(&backup_path, b"recovery-pass", &imposter)
-            .is_err()
-    );
+    assert!(ws3.import_backup(&backup_path, b"recovery-pass").is_err());
 }
 
 #[test]
