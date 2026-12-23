@@ -12,7 +12,7 @@
 //!   by a mocked clock and never blocks any flow.
 //! - **[`RecoveryClient`]** — the networked side: the cached copy of the escrow blob
 //!   ([`EscrowCache`]), the stale-cache-aware [`verify`](RecoveryClient::verify), and the
-//!   [`guided_rewrap`](RecoveryClient::guided_rewrap) that mints a fresh secret, re-wraps
+//!   [`guided_rewrap`](RecoveryClient::guided_rewrap) that takes a fresh, typed-back secret, re-wraps
 //!   the **same** master key, and replaces the server escrow through the server's
 //!   escrow endpoint. It also stores and fetches the **sealed identity** beside the escrow
 //!   ([`store_sealed_identity`](RecoveryClient::store_sealed_identity),
@@ -161,6 +161,10 @@ pub enum RecoveryError {
     /// answer being unreadable, not the write being refused.
     #[error("the escrow endpoint's answer could not be read: {0}")]
     InvalidResponse(String),
+    /// The person did not type the new recovery secret back as it was shown, so nothing was
+    /// stored and the old one still works.
+    #[error("the new recovery secret was not typed back")]
+    SecretNotTypedBack,
     /// The (re-)wrap of the master key under the fresh secret failed in core.
     #[error("re-wrapping the master key failed: {0}")]
     Wrap(String),
@@ -415,9 +419,6 @@ pub struct ShamirReissue {
 /// under [`secret`](Self::secret); no asset blob is touched or re-encrypted.
 #[derive(Debug)]
 pub struct GuidedRewrap {
-    /// The freshly minted recovery secret — present once, confirm via the type-back
-    /// gate ([`MintedSecret::matches`]), then let it drop.
-    pub secret: MintedSecret,
     /// The new escrow blob (already stored on the server), cached locally with the
     /// server's `stored_at`.
     pub new_escrow: EscrowCache,
@@ -425,8 +426,6 @@ pub struct GuidedRewrap {
     pub stored: EscrowStored,
     /// Re-issued Shamir shares, when the account had social recovery enrolled.
     pub shamir: Option<ShamirReissue>,
-    /// Whether the client must run the setup-style type-back gate (always `true`).
-    pub type_back_required: bool,
     /// Guidance about backup artifacts exported under the old secret: present only when the
     /// store [replaced](EscrowStored::replaced) an earlier escrow. A re-wrap on an account
     /// that had none retired no secret, so there is no old artifact to warn about.
@@ -757,26 +756,37 @@ impl RecoveryClient {
         }
     }
 
-    /// Run the guided re-wrap (SSoT § On Repeated Failure): mint a fresh ≥128-bit
-    /// recovery secret, **re-wrap the same master key** under it, replace the server
-    /// escrow (single active — the old blob is deleted, so the lost secret unwraps
-    /// nothing), re-issue Shamir shares when enrolled, and surface the old-artifact
-    /// guidance when the store displaced an earlier escrow. Wrap rotation, not key
+    /// Run the guided re-wrap (SSoT § On Repeated Failure): **re-wrap the same master key**
+    /// under `secret`, replace the server escrow (single active — the old blob is deleted, so
+    /// the lost secret unwraps nothing), re-issue Shamir shares when enrolled, and surface the
+    /// old-artifact guidance when the store displaced an earlier escrow. Wrap rotation, not key
     /// rotation: no data re-encryption, no blob-hash changes.
+    ///
+    /// The caller mints `secret` ([`MintedSecret::generate`]), shows it once, and passes what the
+    /// person typed back. Nothing is stored until the two match: the old escrow is gone once the
+    /// new one is stored, so a secret copied wrong would have cost the account its recovery. Ask
+    /// [`ensure_fresh`](Self::ensure_fresh) before showing it, so a refusal does not waste it.
     ///
     /// After this succeeds, the caller should
     /// [`rearm`](RecoveryCadence::rearm)`(now, RearmTrigger::SecretRotated)` its cadence
     /// when [`GuidedRewrap::stored`] says it [replaced](EscrowStored::replaced) an escrow; a
     /// store that replaced nothing is a first enrollment, which arms a fresh ladder with
     /// [`RecoveryCadence::armed_at_setup`].
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::SecretNotTypedBack`] when `typed` is not `secret`; the caller may ask
+    /// again for the same one. Otherwise the refusals [`store_escrow`](Self::store_escrow) maps.
     #[instrument(skip_all)]
     pub async fn guided_rewrap(
         &self,
+        secret: &MintedSecret,
+        typed: &[u8],
         device_master: &[u8; 32],
         tier: DeviceTier,
         shamir_enrolled: bool,
     ) -> Result<GuidedRewrap, RecoveryError> {
-        self.guided_rewrap_with_params(device_master, tier.params(), shamir_enrolled)
+        self.guided_rewrap_with_params(secret, typed, device_master, tier.params(), shamir_enrolled)
             .await
     }
 
@@ -785,11 +795,16 @@ impl RecoveryClient {
     #[instrument(skip_all)]
     async fn guided_rewrap_with_params(
         &self,
+        secret: &MintedSecret,
+        typed: &[u8],
         device_master: &[u8; 32],
         params: Argon2Params,
         shamir_enrolled: bool,
     ) -> Result<GuidedRewrap, RecoveryError> {
-        let secret = MintedSecret::generate();
+        if !secret.matches(typed) {
+            tracing::warn!("guided re-wrap: the new secret was not typed back; nothing stored");
+            return Err(RecoveryError::SecretNotTypedBack);
+        }
 
         // Re-wrap the SAME master key under the fresh secret. `device_master` is an
         // input, never rotated — the escrow is the only thing that changes.
@@ -811,11 +826,9 @@ impl RecoveryClient {
         });
 
         Ok(GuidedRewrap {
-            secret,
             new_escrow: EscrowCache::with_stored_at(new_blob, stored.stored_at),
             stored,
             shamir,
-            type_back_required: true,
             old_artifact_guidance: stored.old_artifact_guidance(),
         })
     }

@@ -684,8 +684,9 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
     let hash_b_before = hash_bytes(&asset_b).to_hex();
 
     // Run the guided re-wrap (fast params, Shamir enrolled).
+    let secret = MintedSecret::generate();
     let rewrap = client
-        .guided_rewrap_with_params(&master, fast_params(), true)
+        .guided_rewrap_with_params(&secret, secret.as_bytes(), &master, fast_params(), true)
         .await
         .unwrap();
 
@@ -710,7 +711,7 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
         Some(rewrap.stored.stored_at),
         "the cached copy carries the server's stored_at"
     );
-    let recovered = recover_master_key(refetched.blob(), rewrap.secret.as_bytes()).unwrap();
+    let recovered = recover_master_key(refetched.blob(), secret.as_bytes()).unwrap();
     assert_eq!(*recovered, master, "master key is UNCHANGED after re-wrap");
 
     // The OLD secret unwraps nothing — the lost secret is dead everywhere.
@@ -728,17 +729,34 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
     let two = vec![shamir.shares[0].clone(), shamir.shares[2].clone()];
     assert_eq!(
         capsule_core::backup::recover_seed(&two).unwrap().as_slice(),
-        rewrap.secret.as_bytes().as_slice()
+        secret.as_bytes().as_slice()
     );
 
     // Type-back gate + old-artifact guidance surfaced as data.
-    assert!(rewrap.type_back_required);
-    assert!(rewrap.secret.matches(rewrap.secret.as_bytes()));
-    assert!(!rewrap.secret.matches(b"something-else"));
     assert_eq!(
         rewrap.old_artifact_guidance,
         Some(OldArtifactGuidance::ReexportOrDestroy)
     );
+}
+
+/// A new secret that was not typed back stores nothing: the old secret still opens the escrow.
+#[tokio::test]
+async fn a_mistyped_new_secret_leaves_the_old_escrow_alone() {
+    let store = EscrowStore::default();
+    let base = start_mock(escrow_handler(store.clone())).await;
+    let client = RecoveryClient::new(session_for(&base), &base).unwrap();
+    let master = [0x57u8; 32];
+    client.store_escrow(&wrap(&master, b"old")).await.unwrap();
+
+    let secret = MintedSecret::generate();
+    let error = client
+        .guided_rewrap_with_params(&secret, b"copied wrong", &master, fast_params(), true)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, RecoveryError::SecretNotTypedBack));
+    assert_eq!(store.puts.load(Ordering::SeqCst), 1, "only the enrollment");
+    let held = client.fetch_escrow().await.unwrap();
+    assert_eq!(*recover_master_key(held.blob(), b"old").unwrap(), master);
 }
 
 /// A re-wrap on an account with no escrow yet replaced nothing, so it retired no secret
@@ -748,8 +766,15 @@ async fn guided_rewrap_without_a_prior_escrow_has_no_old_artifact_guidance() {
     let base = start_mock(escrow_handler(EscrowStore::default())).await;
     let client = RecoveryClient::new(session_for(&base), &base).unwrap();
 
+    let secret = MintedSecret::generate();
     let rewrap = client
-        .guided_rewrap_with_params(&[0x56u8; 32], fast_params(), false)
+        .guided_rewrap_with_params(
+            &secret,
+            secret.as_bytes(),
+            &[0x56u8; 32],
+            fast_params(),
+            false,
+        )
         .await
         .unwrap();
     assert!(!rewrap.stored.replaced);
@@ -764,8 +789,9 @@ async fn guided_rewrap_no_shamir_when_not_enrolled() {
     let master = [0x66u8; 32];
     client.store_escrow(&wrap(&master, b"old")).await.unwrap();
 
+    let secret = MintedSecret::generate();
     let rewrap = client
-        .guided_rewrap_with_params(&master, fast_params(), false)
+        .guided_rewrap_with_params(&secret, secret.as_bytes(), &master, fast_params(), false)
         .await
         .unwrap();
     assert!(rewrap.shamir.is_none());
