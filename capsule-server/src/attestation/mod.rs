@@ -774,7 +774,7 @@ impl AttestationContext {
     ///
     /// # Errors
     ///
-    /// Propagates a store failure, and [`StoreError::Undecodable`]-class errors when a filed receipt
+    /// Propagates a store failure, and answers [`StoreError::Corrupt`] when a filed receipt
     /// is not where the log says: a lost receipt is never answered as one that was never issued.
     pub async fn receipt_for_upload(
         &self,

@@ -346,7 +346,7 @@ pub async fn an_entry_that_must_be_signed_and_is_not_is_a_fault(harness: &dyn Ha
             (|entry| entry.core.event = LedgerEvent::Checkpoint) as fn(&mut super::LedgerEntry),
         ),
         ("v1", |entry| {
-            entry.core.version = super::LEDGER_VERSION_V1.to_owned();
+            super::LEDGER_VERSION_V1.clone_into(&mut entry.core.version);
         }),
     ] {
         let owner = owner("must-sign", name);
@@ -374,7 +374,7 @@ pub async fn a_version_one_ledger_still_verifies(harness: &dyn Harness) {
             Timestamp::UNIX_EPOCH,
             &signer,
         );
-        entry.core.version = super::LEDGER_VERSION_V1.to_owned();
+        super::LEDGER_VERSION_V1.clone_into(&mut entry.core.version);
         entry.server_sig = Some(signer.sign(&entry.core.signing_bytes()));
         head = Some(LedgerHead {
             seq: entry.core.seq,

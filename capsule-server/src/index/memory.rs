@@ -963,13 +963,12 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, ()> {
         Box::pin(async move {
             let mut inner = lock(&self.inner);
-            match head {
-                Some(head) => inner.ledger_heads.insert(owner.clone(), head),
-                None => {
-                    inner.recorded.remove(owner);
-                    inner.ledger_heads.remove(owner)
-                }
-            };
+            if let Some(head) = head {
+                inner.ledger_heads.insert(owner.clone(), head);
+            } else {
+                inner.recorded.remove(owner);
+                inner.ledger_heads.remove(owner);
+            }
             tracing::info!(%owner, ledger_seq = ?head.map(|head| head.seq), "re-anchored an owner ledger");
             Ok(())
         })

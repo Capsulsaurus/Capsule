@@ -13,7 +13,7 @@
 //!
 //! A **live share link** is the other kind of reference (#653). Its sealed metadata record —
 //! and any blob its issuer prepared for the boundary crossing — has no asset row, so the index
-//! answers zero for it, and [`ShareStore::names_live`] is asked instead. A link that is revoked
+//! answers zero for it, and [`crate::share::ShareStore::names_live`] is asked instead. A link that is revoked
 //! or past its expiry holds nothing, so its blobs fall back to the ordinary mark-then-sweep.
 //!
 //! A **pulled album's metadata blob** is the third (#1141). The egress pull worker writes each

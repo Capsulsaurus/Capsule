@@ -5,7 +5,7 @@
 //! both wrong, so one process holds [`RootLock`] for its lifetime
 //! (design/filesystem/server.md, RO1; ADR-0025).
 //!
-//! [`probe`] then checks what can be checked from inside: that the filesystem is not of a kind
+//! [`RootLock::probe`] then checks what can be checked from inside: that the filesystem is not of a kind
 //! known to break the contract, that a rename replaces its target across the tree's directories,
 //! and that a lock really excludes a second holder (FC5). It cannot see a disk, controller or
 //! hypervisor that acknowledges a flush it has not made, so passing it is not a proof of crash

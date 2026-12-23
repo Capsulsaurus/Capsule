@@ -355,7 +355,7 @@ pub async fn a_refiled_chain_continues(h: &dyn Harness) {
     let signer = key();
     let owner = owner(case);
     let mut old = sign_receipt(draft(case, "0", "asset", b"zero"), &signer, 900, None);
-    old.core.version = "custody-receipt/v1".to_owned();
+    "custody-receipt/v1".clone_into(&mut old.core.version);
     old.core.owner_id = None;
     old.server_sig = signer.sign(&old.core.signing_bytes());
     let first = sign_receipt(draft(case, "1", "asset", b"one"), &signer, 1, None);

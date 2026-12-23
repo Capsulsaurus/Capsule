@@ -2158,7 +2158,7 @@ async fn a_drop_waiting_for_review_is_a_reference() {
     let report = collect(&harness.context, Mode::Apply)
         .await
         .expect("a pass");
-    assert_eq!(report.unmarked, [address.clone()]);
+    assert_eq!(report.unmarked, std::slice::from_ref(&address));
     harness.clock.advance(SignedDuration::from_hours(72));
     let report = collect(&harness.context, Mode::Apply)
         .await
