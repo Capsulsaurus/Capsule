@@ -349,14 +349,14 @@ key's salt are one UUIDv7, minted once at import and never re-minted. Validators
 
 :::
 
-| Identifier              | Form                                                         | Meaning                                                    |
-| ----------------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
-| `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                |
-| `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                          |
-| `signed_by_user`        | UUIDv7                                                       | Account of the device that last signed the sidecar (:rule[P4])    |
-| `signed_by_device`      | UUIDv4                                                       | The device that last signed the sidecar (:rule[P4])               |
-| `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/)) |
-| `stack_id`, `import_id` | UUIDv7                                                       |                                                            |
+| Identifier              | Form                                                         | Meaning                                                        |
+| ----------------------- | ------------------------------------------------------------ | -------------------------------------------------------------- |
+| `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                    |
+| `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                              |
+| `signed_by_user`        | UUIDv7                                                       | Account of the device that last signed the sidecar (:rule[P4]) |
+| `signed_by_device`      | UUIDv4                                                       | The device that last signed the sidecar (:rule[P4])            |
+| `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/))     |
+| `stack_id`, `import_id` | UUIDv7                                                       |                                                                |
 
 ## Privacy on Export
 
