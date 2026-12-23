@@ -786,6 +786,7 @@ dependencies = [
  "kynos",
  "rcgen",
  "reqwest",
+ "secrecy",
  "serde",
  "serde_json",
  "tempfile",

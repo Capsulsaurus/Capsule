@@ -1233,7 +1233,7 @@ impl LaneMock {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             return json(
                 200,
-                serde_json::json!({ "album_id": body["album_id"], "created": true }),
+                serde_json::json!({ "album_id": body["album_id"], "protocol_version": "2026-01-01", "created": true }),
             );
         }
         if line == "POST /v1/upload" {

@@ -74,7 +74,9 @@ use serde::Serialize;
 use tracing::instrument;
 
 use crate::albums::{AlbumClient, AlbumError, ProvisionedAlbum};
+use crate::client::absent_unless;
 use crate::events::{TransferEvent, TransferEvents};
+use crate::rest::Nullable;
 use crate::staged::{StagedAsset, StagedScheduler, TierBlob, TierSessionOutcome, remaining_tiers};
 use crate::upload::advice::ServerAdvice;
 use crate::upload::queue::{
@@ -318,24 +320,25 @@ pub fn envelope_for(bundle: &UploadBundle, blob_hash: &str) -> ManifestEnvelope 
     ManifestEnvelope {
         crypto_suite_id: bundle.crypto_suite_id,
         protocol_version: bundle.protocol_version.clone(),
-        album_id: Some(bundle.album_id.to_string()),
+        album_id: Nullable::Value(bundle.album_id.to_string()),
         file_id: bundle.asset_id.to_string(),
         amk_version: bundle.amk_version,
         ciphertext_hash: blob_hash.to_string(),
         plaintext_size: bundle.plaintext_size,
         chunk_size: bundle.chunk_size,
         key_mode: wire_enum(&bundle.key_mode),
-        metadata_blob_hash: bundle.metadata_blob_hash.map(|h| h.to_hex()),
+        metadata_blob_hash: absent_unless(bundle.metadata_blob_hash.map(|h| h.to_hex())),
+        original_blob_hash: Nullable::Absent,
         // Per-blob, not per-head: [`create_request`] fills the pair for a derivative.
-        derivative_role: None,
-        derivative_format: None,
+        derivative_role: Nullable::Absent,
+        derivative_format: Nullable::Absent,
         created_by_user: bundle.created_by_user.to_string(),
         created_by_device: bundle.created_by_device.to_string(),
         client_version: bundle.client_version.clone(),
         timestamp: bundle.timestamp.clone(),
         action: wire_enum(&bundle.action),
-        prior_provenance_hash: bundle.prior_provenance_hash.map(|h| h.to_hex()),
-        retention_until: bundle.retention_until.clone(),
+        prior_provenance_hash: absent_unless(bundle.prior_provenance_hash.map(|h| h.to_hex())),
+        retention_until: absent_unless(bundle.retention_until.clone()),
     }
 }
 
@@ -352,8 +355,8 @@ pub fn create_request(
 ) -> CreateUploadRequest {
     let mut manifest_envelope = envelope_for(bundle, hash);
     if let Some(role) = blob.derivative_role {
-        manifest_envelope.derivative_role = Some(wire_enum(&role));
-        manifest_envelope.derivative_format = Some(blob.content_type.to_string());
+        manifest_envelope.derivative_role = Nullable::Value(wire_enum(&role));
+        manifest_envelope.derivative_format = Nullable::Value(blob.content_type.to_string());
     }
     CreateUploadRequest {
         size: blob.bytes.size(),
@@ -363,9 +366,9 @@ pub fn create_request(
         protocol_version: bundle.protocol_version.clone(),
         blob_role: blob.role,
         manifest_envelope,
-        album_id: Some(bundle.album_id.to_string()),
-        owner_id: None,
-        intent_id: None,
+        album_id: Nullable::Value(bundle.album_id.to_string()),
+        owner_id: Nullable::Absent,
+        intent_id: Nullable::Absent,
     }
 }
 

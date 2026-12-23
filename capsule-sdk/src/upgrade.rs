@@ -18,36 +18,21 @@
 //! - **Nothing cryptographic happens here.** The intent is built and signed in `capsule-core`;
 //!   this module is the wire and its refusals.
 //!
-//! # What is hand-written, and what would retire it
-//!
-//! The request body is `application/cbor`, and `spargen` 0.5's `classify_media` does not know
-//! that media type, so `capsule-sdk/build.rs` narrows the operation out of the generated client
-//! — the *surface* is narrowed, the document is never mutilated. Only the **request**
-//! is hand-written: the path, the media type, and the verbatim CBOR body. Every JSON document
-//! the operation answers with decodes into the generated types — the phase into
-//! [`crate::rest::types::UpgradePhaseResponse`], every refusal into
-//! [`crate::rest::types::CodedProblem`] — so this module carries no second parser for a shape
-//! the contract already declares. ADR 0002 records the exception; teaching spargen the media
-//! type (issue #440) retires it, and nothing in this repository can.
-//!
-//! The **other two** operations on this path — `GET` (read the phase) and `DELETE` (end the
-//! ceremony) — are plain JSON and *are* generated. Call them through
+//! The operation is generated, its body carried as the bytes it is. The other two on this path,
+//! `GET` (read the phase) and `DELETE` (end the ceremony), are called through
 //! [`crate::client::AuthenticatedClient`]; this module deliberately does not duplicate them.
 //!
 //! [Versioning — Album Upgrade Ceremony]: https://docs/design/versioning/#album-upgrade-ceremony
 
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use jiff::Timestamp;
 use tracing::instrument;
 use uuid::Uuid;
 
 use crate::auth::{AuthError, Session};
-use crate::rest::types::{CodedProblem, UpgradePhaseResponse};
-
-/// The media type the intent is *signed* in, and therefore the only one it may be sent as.
-const CBOR: &str = "application/cbor";
-
-/// The phase response's media type — the answer is a plain JSON document.
-const JSON: &str = "application/json";
+use crate::client::wire::{Caller, Failed, Refusal};
+use crate::rest;
+use crate::rest::types::UpgradePhaseResponse;
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
@@ -159,37 +144,6 @@ impl UpgradeError {
     }
 }
 
-// ─── Refusal bodies ───────────────────────────────────────────────────────────
-
-/// A refusal's body, read as the contract declares it: a generated [`CodedProblem`], plus the
-/// `409`'s `intent_id` extension member. The contract types that member only through
-/// `CodedProblem`'s `additionalProperties`, so the generated struct does not name it and it is
-/// read off the same document rather than through a second hand-written body type.
-///
-/// `problem` is `None` when there is no coded problem to read — the `413` backstop sends no body
-/// at all, and an unmodeled status may send anything.
-#[derive(Debug, Default)]
-struct Refusal {
-    problem: Option<CodedProblem>,
-    intent_id: Option<String>,
-}
-
-impl Refusal {
-    /// Read a refusal body. Never fails: a body that is not a coded problem is a refusal
-    /// without a code, and the status alone then picks the variant.
-    fn parse(body: &[u8]) -> Self {
-        let Ok(document) = serde_json::from_slice::<serde_json::Value>(body) else {
-            return Self::default();
-        };
-        let intent_id = document
-            .get("intent_id")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned);
-        let problem = serde_json::from_value::<CodedProblem>(document).ok();
-        Self { problem, intent_id }
-    }
-}
-
 /// The ceremony an album is in, as the proposal answered it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpgradePhase {
@@ -215,8 +169,7 @@ pub struct UpgradePhase {
 /// rides the SDK's bearer/refresh machinery and no token is handled here.
 #[derive(Clone)]
 pub struct UpgradeClient {
-    session: Session,
-    base_url: String,
+    caller: Caller,
 }
 
 impl UpgradeClient {
@@ -230,8 +183,7 @@ impl UpgradeClient {
     #[must_use]
     pub fn new(session: Session, api_base_url: &str) -> Self {
         Self {
-            session,
-            base_url: api_base_url.trim_end_matches('/').to_owned(),
+            caller: Caller::with_session(session, api_base_url),
         }
     }
 
@@ -252,50 +204,45 @@ impl UpgradeClient {
         album_id: Uuid,
         intent_cbor: &[u8],
     ) -> Result<UpgradePhase, UpgradeError> {
-        let url = format!(
-            "{}/v1/albums/{}/upgrade",
-            self.base_url,
-            album_id.hyphenated()
-        );
-        let body = intent_cbor.to_vec();
-        let response = self
-            .session
-            .execute(|http| {
-                http.post(&url)
-                    .header(reqwest::header::CONTENT_TYPE, CBOR)
-                    .header(reqwest::header::ACCEPT, JSON)
-                    .body(body.clone())
+        let answer = self
+            .caller
+            .call(|client| {
+                let body = intent_cbor.to_vec();
+                async move {
+                    client
+                        .begin_album_upgrade(
+                            album_id.hyphenated().to_string(),
+                            rest::BeginAlbumUpgradeParamsRequired {
+                                x_capsule_protocol: PROTOCOL_VERSION.into(),
+                            },
+                            body,
+                        )
+                        .await
+                }
             })
-            .await
-            .map_err(|error| match error {
-                // The session screens every send through the protocol window (issue #674), so
-                // the gate's `426` — or a write the advertised window already refuses — arrives
-                // here typed rather than as a status; it keeps this module's own variant.
-                AuthError::UpgradeRequired(refusal) => UpgradeError::ProtocolUnsupported {
+            .await;
+        let wire = match answer {
+            Ok(answer) => answer.into_inner(),
+            Err(Failed::Refused(refused)) => {
+                let error = refusal(&refused);
+                tracing::warn!(
+                    status = refused.status,
+                    code = ?error.error_code(),
+                    "album-upgrade proposal refused"
+                );
+                return Err(error);
+            }
+            // The gate's `426`, or a write the advertised window already refuses, keeps this
+            // module's own variant.
+            Err(Failed::Upgrade(refusal)) => {
+                return Err(UpgradeError::ProtocolUnsupported {
                     code: Some(refusal.error_code().to_owned()),
                     detail: refusal.message,
-                },
-                other => UpgradeError::Auth(other),
-            })?;
-
-        let status = response.status();
-        if !status.is_success() {
-            // A body that cannot even be read is a refusal without a code, exactly like one
-            // that is not a coded problem: the status still picks the variant.
-            let body = response.bytes().await.unwrap_or_default();
-            let error = refusal(status.as_u16(), Refusal::parse(&body));
-            tracing::warn!(
-                status = status.as_u16(),
-                code = ?error.error_code(),
-                "album-upgrade proposal refused"
-            );
-            return Err(error);
-        }
-
-        let wire: UpgradePhaseResponse = response
-            .json()
-            .await
-            .map_err(|e| UpgradeError::MalformedResponse(e.to_string()))?;
+                });
+            }
+            Err(Failed::Malformed(reason)) => return Err(UpgradeError::MalformedResponse(reason)),
+            Err(other) => return Err(other.into_auth("album upgrade").into()),
+        };
         let phase = decode_phase(wire)?;
         tracing::info!(
             intent_id = ?phase.intent_id,
@@ -317,18 +264,16 @@ impl UpgradeClient {
 /// client localizing it would read the SDK's guess as the server's judgement. The variant
 /// already carries the actionable half ("these bytes will not do"), and the English detail
 /// carries the reason.
-fn refusal(status: u16, refusal: Refusal) -> UpgradeError {
-    let Refusal { problem, intent_id } = refusal;
-    let (code, detail) = problem.map_or((None, String::new()), |problem| {
-        (Some(problem.code), problem.detail.unwrap_or_default())
-    });
-    match status {
+fn refusal(refused: &Refusal) -> UpgradeError {
+    let code = refused.code();
+    let detail = refused.detail();
+    match refused.status {
         400 | 415 => UpgradeError::Malformed { code, detail },
         401 => UpgradeError::Unauthorized { code, detail },
         403 => UpgradeError::NotProposer { code, detail },
         404 => UpgradeError::NotFound { code, detail },
         409 => UpgradeError::InFlight {
-            intent_id,
+            intent_id: refused.member("intent_id"),
             code,
             detail,
         },
@@ -336,7 +281,6 @@ fn refusal(status: u16, refusal: Refusal) -> UpgradeError {
             code: None,
             detail: "the signed upgrade intent exceeds the server's body limit".to_owned(),
         },
-        426 => UpgradeError::ProtocolUnsupported { code, detail },
         500 => UpgradeError::Unavailable { code, detail },
         other => UpgradeError::Unexpected { status: other },
     }

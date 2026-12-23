@@ -39,6 +39,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use capsule_i18n::error_codes;
+use capsule_sdk::rest::Nullable;
 use capsule_sdk::upload::{
     BlobRole, CreateUploadRequest, ManifestEnvelope, StaticToken, UploadClient, UploadError,
     UploadOutcome, UploadTransport,
@@ -613,7 +614,7 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<Request> {
     body.truncate(length);
     Some(Request {
         method,
-        path: path.trim_start_matches("/upload").to_string(),
+        path: path.trim_start_matches("/v1/upload").to_string(),
         headers,
         body,
     })
@@ -673,27 +674,28 @@ fn request(data: &[u8]) -> CreateUploadRequest {
         manifest_envelope: ManifestEnvelope {
             crypto_suite_id: 1,
             protocol_version: "2026-01-01".into(),
-            album_id: None,
+            album_id: Nullable::Absent,
             file_id: "0190f0f0-0000-7000-8000-000000000001".into(),
             amk_version: 1,
             ciphertext_hash: hash,
             plaintext_size: data.len() as u64,
             chunk_size: 65536,
             key_mode: "derived".into(),
-            metadata_blob_hash: None,
-            derivative_role: None,
-            derivative_format: None,
+            metadata_blob_hash: Nullable::Absent,
+            original_blob_hash: Nullable::Absent,
+            derivative_role: Nullable::Absent,
+            derivative_format: Nullable::Absent,
             created_by_user: "user".into(),
             created_by_device: "device".into(),
             client_version: "test".into(),
             timestamp: "2026-05-31T10:00:00Z".into(),
             action: "create".into(),
-            prior_provenance_hash: None,
-            retention_until: None,
+            prior_provenance_hash: Nullable::Absent,
+            retention_until: Nullable::Absent,
         },
-        album_id: None,
-        owner_id: None,
-        intent_id: None,
+        album_id: Nullable::Absent,
+        owner_id: Nullable::Absent,
+        intent_id: Nullable::Absent,
     }
 }
 
@@ -759,7 +761,7 @@ async fn run_schedule(
             .expect("client");
         let client = UploadClient::new(UploadTransport::with_static_token(
             http,
-            format!("http://{addr}/upload"),
+            format!("http://{addr}/v1/upload"),
             "2026-01-01",
             StaticToken("token".into()),
         ))

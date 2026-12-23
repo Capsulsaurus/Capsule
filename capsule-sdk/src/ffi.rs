@@ -54,6 +54,7 @@ use capsule_library::lifecycle::{LifecycleError, UploadBundle};
 use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::auth::{AuthClient, AuthError, LoginOutcome, Session};
+use crate::client::absent_unless;
 use crate::directory::{DirectoryClient, DirectoryError};
 use crate::events::TransferEvents;
 use crate::fetch::{FetchError, HttpBlobSource, RangedFetcher};
@@ -64,6 +65,7 @@ use crate::push::{
     PushedBlob, push_lanes,
 };
 use crate::recovery::{EscrowStored, RecoveryClient, RecoveryError};
+use crate::rest::Nullable;
 use crate::staged::{TierSessionOutcome, run_under_path};
 use crate::sync::{
     BlobManifest, BlobRef, ChangeKind, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage,
@@ -509,23 +511,24 @@ impl From<FfiManifestEnvelope> for ManifestEnvelope {
         Self {
             crypto_suite_id: env.crypto_suite_id,
             protocol_version: env.protocol_version,
-            album_id: env.album_id,
+            album_id: absent_unless(env.album_id),
             file_id: env.file_id,
             amk_version: env.amk_version,
             ciphertext_hash: env.ciphertext_hash,
             plaintext_size: env.plaintext_size,
             chunk_size: env.chunk_size,
             key_mode: env.key_mode,
-            metadata_blob_hash: env.metadata_blob_hash,
-            derivative_role: env.derivative_role,
-            derivative_format: env.derivative_format,
+            metadata_blob_hash: absent_unless(env.metadata_blob_hash),
+            original_blob_hash: Nullable::Absent,
+            derivative_role: absent_unless(env.derivative_role),
+            derivative_format: absent_unless(env.derivative_format),
             created_by_user: env.created_by_user,
             created_by_device: env.created_by_device,
             client_version: env.client_version,
             timestamp: env.timestamp,
             action: env.action,
-            prior_provenance_hash: env.prior_provenance_hash,
-            retention_until: env.retention_until,
+            prior_provenance_hash: absent_unless(env.prior_provenance_hash),
+            retention_until: absent_unless(env.retention_until),
         }
     }
 }
@@ -535,23 +538,23 @@ impl From<ManifestEnvelope> for FfiManifestEnvelope {
         Self {
             crypto_suite_id: env.crypto_suite_id,
             protocol_version: env.protocol_version,
-            album_id: env.album_id,
+            album_id: env.album_id.into_option(),
             file_id: env.file_id,
             amk_version: env.amk_version,
             ciphertext_hash: env.ciphertext_hash,
             plaintext_size: env.plaintext_size,
             chunk_size: env.chunk_size,
             key_mode: env.key_mode,
-            metadata_blob_hash: env.metadata_blob_hash,
-            derivative_role: env.derivative_role,
-            derivative_format: env.derivative_format,
+            metadata_blob_hash: env.metadata_blob_hash.into_option(),
+            derivative_role: env.derivative_role.into_option(),
+            derivative_format: env.derivative_format.into_option(),
             created_by_user: env.created_by_user,
             created_by_device: env.created_by_device,
             client_version: env.client_version,
             timestamp: env.timestamp,
             action: env.action,
-            prior_provenance_hash: env.prior_provenance_hash,
-            retention_until: env.retention_until,
+            prior_provenance_hash: env.prior_provenance_hash.into_option(),
+            retention_until: env.retention_until.into_option(),
         }
     }
 }
@@ -591,9 +594,9 @@ impl From<FfiUploadRequest> for CreateUploadRequest {
             protocol_version: req.protocol_version,
             blob_role: req.blob_role.into(),
             manifest_envelope: req.manifest_envelope.into(),
-            album_id: req.album_id,
-            owner_id: req.owner_id,
-            intent_id: req.intent_id,
+            album_id: absent_unless(req.album_id),
+            owner_id: absent_unless(req.owner_id),
+            intent_id: absent_unless(req.intent_id),
         }
     }
 }
@@ -612,9 +615,9 @@ impl From<CreateUploadRequest> for FfiUploadRequest {
             protocol_version: req.protocol_version,
             blob_role: req.blob_role.into(),
             manifest_envelope: req.manifest_envelope.into(),
-            album_id: req.album_id,
-            owner_id: req.owner_id,
-            intent_id: req.intent_id,
+            album_id: req.album_id.into_option(),
+            owner_id: req.owner_id.into_option(),
+            intent_id: req.intent_id.into_option(),
         }
     }
 }

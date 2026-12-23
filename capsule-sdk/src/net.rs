@@ -1214,15 +1214,15 @@ pub fn dial_client() -> reqwest::Result<reqwest::Client> {
 /// suite this build seals under. Both are constants of the build, so they belong on the
 /// transport once rather than on every call: a `reqwest` default header rides every request
 /// the client sends, the spargen-generated operations included. A header set explicitly on a
-/// request still wins, which is how the hand-written upload path keeps pinning a per-transport
+/// request still wins, which is how the upload path keeps pinning a per-transport
 /// protocol date.
 ///
 /// `X-Capsule-Sidecar-Schema` rides along too (#404, #520). The design has clients send it on
 /// metadata updates, and this build writes exactly one sidecar schema
 /// ([`SIDECAR_SCHEMA_V1`](capsule_core::sidecar::SIDECAR_SCHEMA_V1)), so it is a constant of the
 /// build like the suite rather than a property of one write. On the transport, every request
-/// that carries a sidecar carries the number — including a metadata update reached through a
-/// generated operation no hand-written path wraps — and the server validates it only when
+/// that carries a sidecar carries the number — including a metadata update reached through any
+/// generated operation — and the server validates it only when
 /// present, so a request that carries no sidecar is unaffected by it.
 #[must_use]
 pub fn protocol_headers() -> reqwest::header::HeaderMap {
@@ -1352,6 +1352,10 @@ pub fn trust_roots() -> Vec<reqwest::Certificate> {
         .clone()
 }
 
+/// The HTTP client every request leaves on. The one name the rest of the crate has for the backend,
+/// so a change of backend changes this module alone.
+pub type HttpClient = reqwest::Client;
+
 /// The SDK client for no server in particular: [`http_builder`], built. A client for a server is
 /// [`trust::http_client_for`], which also trusts the CA a user added for it.
 ///
@@ -1365,34 +1369,9 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
 
 // ─── The one send ────────────────────────────────────────────────────────────
 
-/// Send a prepared request on `client`: the one place a hand-written SDK request leaves.
-///
-/// A default build sends it on `client` and nothing else. Under the `http3` feature it is routed
-/// through the HTTP/3 transport (`h3::route::execute`), which may carry it over QUIC and
-/// otherwise sends it on `client` as before, feeding every response's `Alt-Svc` to the policy.
-///
-/// # Errors
-///
-/// The `reqwest::Error` the send over `client` ended with.
-pub(crate) async fn execute(
-    client: &reqwest::Client,
-    request: reqwest::Request,
-) -> reqwest::Result<reqwest::Response> {
-    // Boxed: the routed send nests the transport's race, and every caller up to the CLI's
-    // dispatch would otherwise carry it inline.
-    #[cfg(feature = "http3")]
-    {
-        Box::pin(h3::route::execute(client, request)).await
-    }
-    #[cfg(not(feature = "http3"))]
-    {
-        client.execute(request).await
-    }
-}
-
 /// The generated client's transport over `http`: [`crate::rest::ReqwestBackend`] in a default
-/// build, and the router (`h3::route::RoutedBackend`) under the `http3` feature, so a
-/// generated operation leaves exactly as a hand-written request does ([`execute`]).
+/// build, and under the `http3` feature the router (`h3::route::RoutedBackend`), which may carry
+/// a request over QUIC. Every request the SDK sends to a Capsule server leaves here.
 pub(crate) fn backend(http: reqwest::Client) -> Arc<dyn crate::rest::HttpBackend> {
     #[cfg(feature = "http3")]
     {
@@ -1419,23 +1398,25 @@ pub(crate) fn try_clone_request(
     Some(clone)
 }
 
-/// Mark the request `builder` holds as safe to send twice, so under the `http3` feature it may
-/// ride QUIC (`h3::route::replayable`): `bytes` are the bytes of the streamed body it holds,
-/// and `progress` what its caller bounds it by. A default build returns `builder` unchanged.
+/// The options that mark a generated call's streamed body as safe to send twice, so under the
+/// `http3` feature it may ride QUIC (`h3::route::Replay`): `bytes` are the bytes the body holds,
+/// and `progress` what its caller bounds it by. A default build marks nothing.
 pub(crate) fn replayable(
-    builder: reqwest::RequestBuilder,
-    bytes: bytes::Bytes,
+    bytes: &bytes::Bytes,
     progress: &ExchangeProgress,
-) -> reqwest::RequestBuilder {
+) -> crate::rest::RequestOptions {
+    #[cfg_attr(
+        not(feature = "http3"),
+        allow(unused_mut, reason = "only http3 marks a body")
+    )]
+    let mut options = crate::rest::RequestOptions::default();
     #[cfg(feature = "http3")]
-    {
-        h3::route::replayable(builder, bytes, progress)
-    }
+    options
+        .extensions
+        .insert(h3::route::Replay::new(bytes.clone(), progress.clone()));
     #[cfg(not(feature = "http3"))]
-    {
-        let _ = (bytes, progress);
-        builder
-    }
+    let _ = (bytes, progress);
+    options
 }
 
 // ─── Packet marking ──────────────────────────────────────────────────────────

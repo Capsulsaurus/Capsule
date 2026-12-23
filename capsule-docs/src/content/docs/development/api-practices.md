@@ -71,5 +71,4 @@ S3. A log never carries plaintext, key material, tokens, credentials or blob con
 
 ## Gaps
 
-Hand-written calls that should be generated: [#1459](https://github.com/Capsulsaurus/Capsule/issues/1459),
-[#1460](https://github.com/Capsulsaurus/Capsule/issues/1460).
+Hand-written calls that should be generated, in the web client: [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460).

@@ -301,18 +301,24 @@ async fn a_request_whose_tcp_leg_failed_returns_that_error_without_a_re_send() {
     assert!(seen.lock().unwrap().is_empty(), "nothing was re-sent");
 }
 
+/// A chunk as the generated client hands it to [`RoutedBackend`]: streamed, and marked with the
+/// bytes it streams.
+async fn replayable(url: &str, bytes: &Bytes, progress: &ExchangeProgress) -> reqwest::Request {
+    let paced = crate::net::PacedBody::new(bytes.clone(), progress.clone());
+    let mut request = http::Request::patch(url)
+        .body(crate::rest::HttpBody::wrap(paced))
+        .unwrap();
+    *request.extensions_mut() = crate::net::replayable(bytes, progress).extensions;
+    to_reqwest(request).await.unwrap()
+}
+
 #[tokio::test]
 async fn a_replayable_chunk_rides_quic_with_its_progress() {
     let carrier = ScriptedCarrier::new(true, Script::Quic);
     let client = crate::net::http_client().unwrap();
     let progress = ExchangeProgress::waiting();
     let bytes = Bytes::from_static(b"chunk-bytes");
-    let builder = client
-        .patch("http://127.0.0.1:9/upload/s")
-        .body(crate::net::PacedBody::new(bytes.clone(), progress.clone()));
-    let request = replayable(builder, bytes.clone(), &progress)
-        .build()
-        .unwrap();
+    let request = replayable("http://127.0.0.1:9/upload/s", &bytes, &progress).await;
 
     execute_via(&carrier, NETWORK, &client, request)
         .await
@@ -331,12 +337,8 @@ async fn a_replayable_chunk_off_quic_sends_its_paced_body() {
     let client = crate::net::http_client().unwrap();
     let progress = ExchangeProgress::waiting();
     let bytes = Bytes::from(vec![9u8; 2 * crate::net::PACED_PIECE + 1]);
-    let builder = client
-        .patch(format!("{}/upload/s", server.base_url()))
-        .body(crate::net::PacedBody::new(bytes.clone(), progress.clone()));
-    let request = replayable(builder, bytes.clone(), &progress)
-        .build()
-        .unwrap();
+    let url = format!("{}/upload/s", server.base_url());
+    let request = replayable(&url, &bytes, &progress).await;
 
     let response = execute_via(&carrier, NETWORK, &client, request)
         .await
@@ -345,20 +347,6 @@ async fn a_replayable_chunk_off_quic_sends_its_paced_body() {
     assert_eq!(response.status(), 200);
     assert_eq!(carrier.sent(), 1);
     assert_eq!(seen.lock().unwrap()[0].body, bytes.as_ref());
-}
-
-#[tokio::test]
-async fn a_builder_that_does_not_build_still_fails_without_dialing() {
-    let client = crate::net::http_client().unwrap();
-    let progress = ExchangeProgress::waiting();
-    let builder = client.get("not a url");
-
-    let error = replayable(builder, Bytes::new(), &progress)
-        .send()
-        .await
-        .unwrap_err();
-
-    assert!(error.is_builder());
 }
 
 #[tokio::test]

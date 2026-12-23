@@ -26,7 +26,7 @@ The path may be hostile. It can drop, delay, throttle, reset, replay and observe
 Three limits apply today:
 
 - **No response is bounded after decoding**, so a hostile server can exhaust a client's memory ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
-- Several calls are still hand-written beside the generated client ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
+- The web client writes its own calls beside the generated client ([#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
 - TLS to the server ends at the operator's proxy. Its version and key exchange are the operator's configuration, which Capsule documents and cannot enforce.
 
 ## Design
@@ -45,11 +45,11 @@ flowchart LR
 
 :::rules[Generated requests]{complete}
 
-G1 (planned #1459). Every request Capsule sends to a Capsule server is an operation of the committed document, built and executed by the generated client. No other code builds a URL, sets a header or decodes a body for a declared operation. A hand-written call exists only while the generator lacks a capability and an upstream request for it is open.
+G1. Every request Capsule sends to a Capsule server is an operation of the committed document, built and executed by the generated client. No other code builds a URL, sets a header or decodes a body for a declared operation. A hand-written call exists only while the generator lacks a capability and an upstream request for it is open.
 
 G2 (planned #1460). The web client uses the generated client too.
 
-G3 (planned #1459). Only the adapter that builds the transport names the backend's types. What Capsule adds is a layer at the generator's transport seam, so a change of backend keeps it.
+G3. Only the adapter that builds the transport names the backend's types. What Capsule adds is a layer at the generator's transport seam, so a change of backend keeps it.
 
 G4. Every request carries the protocol handshake of the build that sends it ([](/design/versioning/)). A write to a server whose advertised window excludes this build is refused before it leaves, and reads and session upkeep are not.
 
@@ -151,7 +151,7 @@ A response the generated client cannot decode is a typed error, and an unknown s
 
 `client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers :rule[G4]. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. TLS: `trust/tests.rs::a_client_and_a_server_agree_on_the_hybrid_group` and `net/tests.rs::building_an_sdk_client_installs_the_post_quantum_provider` cover :rule[T4], `trust/tests.rs::a_private_ca_vouches_for_its_own_server_alone`, `transport/tests.rs::a_private_ca_is_trusted_over_quic_for_its_own_server` and `remote/tests.rs::a_private_ca_vouches_for_its_own_peer_alone` cover :rule[T5], and `trust/tests.rs::a_redirect_is_followed_only_within_its_origin` covers :rule[T6]. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
 
-No test fails on a request built outside the generated client. Nothing tests compression, the decoded cap or `425`.
+`client/wire/tests.rs::only_the_transport_names_the_http_library` holds the SDK to :rule[G1] and :rule[G3]. Nothing tests compression, the decoded cap or `425`.
 
 ## Gaps
 

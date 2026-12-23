@@ -38,12 +38,14 @@
 use std::ops::Deref;
 use std::sync::Arc;
 
+use http::header::{AUTHORIZATION, HeaderValue};
 use http_body_util::BodyExt;
-use reqwest::header::{AUTHORIZATION, HeaderValue};
 use secrecy::ExposeSecret;
 
 use crate::auth::Session;
 use crate::net::negotiation;
+
+pub(crate) mod wire;
 use crate::rest::{self, Client};
 
 /// The credential a generated client presents under the contract's `bearer` security scheme,
@@ -126,7 +128,7 @@ impl AuthenticatedClient {
     /// what a UI asks to tell the user to update. `None` before any response, and inside it.
     #[must_use]
     pub fn upgrade_required(&self) -> Option<negotiation::UpgradeRequired> {
-        let url = reqwest::Url::parse(&self.base_url).ok()?;
+        let url = url::Url::parse(&self.base_url).ok()?;
         negotiation::upgrade_required_for(&url)
     }
 
@@ -211,7 +213,7 @@ impl rest::HttpBackend for RefreshOn401 {
             };
 
             let response = inner.execute(request).await?;
-            if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            if response.status() != http::StatusCode::UNAUTHORIZED {
                 return Ok(response);
             }
 
@@ -323,9 +325,9 @@ fn build_client(base_url: &str, session: Session) -> Result<Client, ClientError>
 
     // `with_backend` builds no HTTP client of its own: every request is executed through the
     // backend, so the executing client — and with it the TLS stack, the redirect policy and the
-    // timeouts — is `reqwest_client`, one layer down.
+    // timeouts — is `http_client`, one layer down.
     let backend: Arc<dyn rest::HttpBackend> = Arc::new(Negotiate::over(Arc::new(RefreshOn401 {
-        inner: crate::net::backend(reqwest_client(base_url)),
+        inner: crate::net::backend(http_client(base_url)),
         session,
     })));
     let client = crate::net::generated_client(backend, base_url)
@@ -349,9 +351,9 @@ fn build_client(base_url: &str, session: Session) -> Result<Client, ClientError>
 /// that does several during one cadence prompt. `Client::with_backend` builds
 /// no client of its own (spargen 0.8), so this is the only `reqwest::Client` an
 /// [`AuthenticatedClient`] touches.
-fn reqwest_client(base_url: &str) -> reqwest::Client {
+fn http_client(base_url: &str) -> crate::net::HttpClient {
     crate::net::trust::shared_client(base_url)
-        .expect("a default rustls reqwest client is always constructible")
+        .expect("a default HTTP client is always constructible")
 }
 
 /// The protocol window on the generated client's transport (issue #674): every response's
@@ -371,7 +373,7 @@ pub(crate) struct Negotiate {
     inner: Arc<dyn rest::HttpBackend>,
     /// Whether a write the latched window refuses is answered locally. Off for the auth
     /// client's session-upkeep operations, which only the server's own `426` refuses
-    /// (see `auth::NegotiatedSend`).
+    /// (see [`wire::Screening`]).
     preflight: bool,
 }
 
@@ -400,7 +402,7 @@ impl rest::HttpBackend for Negotiate {
         Box::pin(async move {
             // The seam carries an `http::Uri`, which the generated runtime guarantees absolute.
             // One that is not a URL is the runtime's to refuse, so it passes through unscreened.
-            let url = reqwest::Url::parse(&request.uri().to_string()).ok();
+            let url = url::Url::parse(&request.uri().to_string()).ok();
             let protocol = negotiation::protocol_of(request.headers());
             if preflight
                 && let Some(url) = &url
@@ -415,7 +417,7 @@ impl rest::HttpBackend for Negotiate {
             if let Some(url) = &url {
                 negotiation::observe(url, response.headers());
             }
-            if response.status() == reqwest::StatusCode::PAYLOAD_TOO_LARGE {
+            if response.status() == http::StatusCode::PAYLOAD_TOO_LARGE {
                 return coded_too_large(response).await;
             }
             Ok(response)
@@ -450,10 +452,10 @@ async fn coded_too_large(
             "a 413 without a coded problem body was coded error.request.too_large"
         );
         parts.headers.insert(
-            reqwest::header::CONTENT_TYPE,
+            http::header::CONTENT_TYPE,
             HeaderValue::from_static("application/problem+json"),
         );
-        parts.headers.remove(reqwest::header::CONTENT_LENGTH);
+        parts.headers.remove(http::header::CONTENT_LENGTH);
         serde_json::json!({
             "type": "about:blank",
             "title": "Payload Too Large",
@@ -472,7 +474,10 @@ async fn coded_too_large(
 /// through any of them is pre-flighted and a read through any of them latches the window.
 ///
 /// The error is the generated client's description of a `base_url` it cannot parse.
-pub(crate) fn negotiated_client(http: reqwest::Client, base_url: &str) -> Result<Client, String> {
+pub(crate) fn negotiated_client(
+    http: crate::net::HttpClient,
+    base_url: &str,
+) -> Result<Client, String> {
     crate::net::generated_client(
         Arc::new(Negotiate::over(crate::net::backend(http))),
         base_url,
@@ -492,10 +497,10 @@ fn local_upgrade_required(
         "code": refusal.error_code(),
     });
     let mut response = http::Response::new(rest::HttpBody::from(problem.to_string()));
-    *response.status_mut() = reqwest::StatusCode::UPGRADE_REQUIRED;
+    *response.status_mut() = http::StatusCode::UPGRADE_REQUIRED;
     let headers = response.headers_mut();
     headers.insert(
-        reqwest::header::CONTENT_TYPE,
+        http::header::CONTENT_TYPE,
         HeaderValue::from_static("application/problem+json"),
     );
     for (name, value) in [
@@ -527,16 +532,14 @@ where
     E: std::error::Error + 'static,
 {
     let (headers, message) = match error {
-        rest::Error::Api(response)
-            if response.status() == reqwest::StatusCode::UPGRADE_REQUIRED =>
-        {
+        rest::Error::Api(response) if response.status() == http::StatusCode::UPGRADE_REQUIRED => {
             (response.headers(), error.to_string())
         }
         rest::Error::UnexpectedStatus {
             status,
             headers,
             body,
-        } if *status == reqwest::StatusCode::UPGRADE_REQUIRED => (
+        } if *status == http::StatusCode::UPGRADE_REQUIRED => (
             headers,
             negotiation::problem_detail(&String::from_utf8_lossy(body)),
         ),

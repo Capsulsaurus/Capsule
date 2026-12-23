@@ -287,7 +287,7 @@ fn signed_receipt() -> (HybridVerifyingKey, Vec<u8>) {
 #[tokio::test]
 async fn verify_response_maps_into_core_verdict() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => MockResponse::json(200, "OK", durable_verdict_json(true)),
+        ("POST", "/v1/storage/verify") => MockResponse::json(200, "OK", durable_verdict_json(true)),
         other => panic!("unexpected {other:?}"),
     })
     .await;
@@ -320,7 +320,7 @@ async fn fetch_receipt_decodes_the_raw_cbor_body() {
     let (att_key, receipt_cbor) = signed_receipt();
     let served = receipt_cbor.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("GET", p) if p == format!("/upload/{}/receipt", upload_id()) => {
+        ("GET", p) if p == format!("/v1/upload/{}/receipt", upload_id()) => {
             MockResponse::cbor(served.clone())
         }
         other => panic!("unexpected {other:?}"),
@@ -385,13 +385,13 @@ async fn fetch_receipt_maps_a_truncated_body_to_transport() {
 #[tokio::test]
 async fn fetch_asset_receipts_decodes_the_base64_chain() {
     let (att_key, receipt_cbor) = signed_receipt();
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&receipt_cbor);
+    let row = crate::testmock::receipt_row(1, &receipt_cbor);
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("GET", p) if p == format!("/assets/{}/receipts", asset_id()) => MockResponse::json(
+        ("GET", p) if p == format!("/v1/assets/{}/receipts", asset_id()) => MockResponse::json(
             200,
             "OK",
             format!(
-                r#"{{"asset_id":{aid:?},"receipts":[{{"receipt_seq":1,"receipt_cbor":{b64:?}}}]}}"#,
+                r#"{{"asset_id":{aid:?},"receipts":[{row}]}}"#,
                 aid = asset_id().to_string()
             ),
         ),
@@ -450,35 +450,6 @@ async fn fetch_attestation_keys_resolves_against_the_origin_not_the_api_root() {
         verify_receipt(&receipt, &keys, &expectations(), now_base()),
         Ok(())
     );
-}
-
-/// `well_known_url` keeps scheme, host and port and replaces whatever API path and query the
-/// base carries; a base that is not a URL is refused before any request is sent.
-#[test]
-fn well_known_url_replaces_the_api_path_with_the_record_path() {
-    for base in [
-        "https://capsule.example",
-        "https://capsule.example/",
-        "https://capsule.example/v1",
-        "https://capsule.example/v1/",
-        "https://capsule.example/prefix/v1?x=1",
-    ] {
-        assert_eq!(
-            well_known_url(base, ATTESTATION_KEYS_PATH)
-                .unwrap()
-                .as_str(),
-            "https://capsule.example/.well-known/capsule/attestation-keys",
-            "base {base}"
-        );
-    }
-    assert_eq!(
-        well_known_url("http://127.0.0.1:8080/v1", ATTESTATION_KEYS_PATH)
-            .unwrap()
-            .as_str(),
-        "http://127.0.0.1:8080/.well-known/capsule/attestation-keys"
-    );
-    let err = well_known_url("not a url", ATTESTATION_KEYS_PATH).unwrap_err();
-    assert!(matches!(err, VerifyError::Transport(_)), "got {err:?}");
 }
 
 // ─── Signed storage attestation ─────────────────────────────────────────────
@@ -560,7 +531,7 @@ async fn honest_server(
     let server = MockServer::start(move |req| {
         assert_eq!(
             (req.method.as_str(), req.path.as_str()),
-            ("POST", "/storage/verify")
+            ("POST", "/v1/storage/verify")
         );
         seen.lock().unwrap().push(req.body.clone());
         match sent_nonce(&req.body) {
@@ -791,13 +762,7 @@ fn receipt_log_json(receipts: &[Vec<u8>]) -> String {
     let entries: Vec<String> = receipts
         .iter()
         .enumerate()
-        .map(|(seq, cbor)| {
-            format!(
-                r#"{{"receipt_seq":{},"receipt_cbor":{:?}}}"#,
-                seq + 1,
-                base64::engine::general_purpose::STANDARD.encode(cbor)
-            )
-        })
+        .map(|(seq, cbor)| crate::testmock::receipt_row(seq + 1, cbor))
         .collect();
     format!(
         r#"{{"asset_id":{:?},"receipts":[{}]}}"#,
@@ -814,8 +779,10 @@ async fn custody_server(
     log_hits: Arc<AtomicUsize>,
 ) -> MockServer {
     MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => MockResponse::json(200, "OK", durable_verdict_json(durable)),
-        ("GET", p) if p == format!("/assets/{}/receipts", asset_id()) => {
+        ("POST", "/v1/storage/verify") => {
+            MockResponse::json(200, "OK", durable_verdict_json(durable))
+        }
+        ("GET", p) if p == format!("/v1/assets/{}/receipts", asset_id()) => {
             log_hits.fetch_add(1, Ordering::SeqCst);
             match &log {
                 Some(receipts) => MockResponse::json(200, "OK", receipt_log_json(receipts)),
@@ -881,7 +848,7 @@ async fn the_deep_check_is_asked_for_after_the_receipts_and_only_with_them() {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
         let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/storage/verify") => {
+            ("POST", "/v1/storage/verify") => {
                 let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
                 seen.lock()
                     .unwrap()
@@ -1052,7 +1019,7 @@ async fn resolved_custody_retains_when_the_receipt_log_is_unavailable() {
 async fn resolved_custody_retains_when_the_verdict_fetch_fails() {
     let (key, _receipt) = signed_receipt();
     let server = MockServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => MockResponse::json(500, "Internal Server Error", "{}"),
+        ("POST", "/v1/storage/verify") => MockResponse::json(500, "Internal Server Error", "{}"),
         other => panic!("unexpected {other:?}"),
     })
     .await;
@@ -1190,18 +1157,16 @@ async fn a_real_move_import_releases_its_source_through_the_resolved_verifier() 
     let log = {
         let entries: Vec<String> = receipts
             .iter()
-            .map(|cbor| {
-                format!(
-                    r#"{{"receipt_seq":1,"receipt_cbor":{:?}}}"#,
-                    base64::engine::general_purpose::STANDARD.encode(cbor)
-                )
-            })
+            .map(|cbor| crate::testmock::receipt_row(1, cbor))
             .collect();
-        format!(r#"{{"receipts":[{}]}}"#, entries.join(","))
+        format!(
+            r#"{{"asset_id":"{asset}","receipts":[{}]}}"#,
+            entries.join(",")
+        )
     };
-    let log_path = format!("/assets/{asset}/receipts");
+    let log_path = format!("/v1/assets/{asset}/receipts");
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/storage/verify") => MockResponse::json(200, "OK", verdict.clone()),
+        ("POST", "/v1/storage/verify") => MockResponse::json(200, "OK", verdict.clone()),
         ("GET", p) if p == log_path => MockResponse::json(200, "OK", log.clone()),
         other => panic!("unexpected {other:?}"),
     })

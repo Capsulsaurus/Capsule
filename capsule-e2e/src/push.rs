@@ -49,60 +49,33 @@ fn wire_enum<T: serde::Serialize>(value: &T) -> String {
         .expect("a wire enum serializes to a string")
 }
 
-/// The SDK's [`ManifestEnvelope`] for one blob of the asset whose head is `core`, with
+/// The wire [`ManifestEnvelope`] for one blob of the asset whose head is `core`, with
 /// `ciphertext_hash` naming **this** blob (the server's invariant-15 consistency rule).
 #[must_use]
-pub fn sdk_envelope(core: &ManifestCore, blob_hash: &str) -> ManifestEnvelope {
+pub fn wire_envelope(core: &ManifestCore, blob_hash: &str) -> ManifestEnvelope {
     ManifestEnvelope {
         crypto_suite_id: core.crypto_suite_id,
         protocol_version: core.protocol_version.clone(),
-        album_id: Some(core.album_id.to_string()),
+        album_id: rest::Nullable::Value(core.album_id.to_string()),
         file_id: core.file_id.to_string(),
         amk_version: core.amk_version.0,
         ciphertext_hash: blob_hash.to_owned(),
         plaintext_size: core.plaintext_size,
         chunk_size: core.chunk_size,
         key_mode: wire_enum(&core.key_mode),
-        metadata_blob_hash: core.metadata_blob_hash.map(|h| h.to_hex()),
-        derivative_role: None,
-        derivative_format: None,
-        created_by_user: core.created_by_user.to_string(),
-        created_by_device: core.created_by_device.to_string(),
-        client_version: core.client_version.clone(),
-        timestamp: core.timestamp.clone(),
-        action: wire_enum(&core.action),
-        prior_provenance_hash: core.prior_provenance_hash.map(|h| h.to_hex()),
-        retention_until: core.retention_until.clone(),
-    }
-}
-
-/// The same projection in the generated type the lifecycle-op and adopt operations take.
-#[must_use]
-pub fn wire_envelope(core: &ManifestCore, blob_hash: &str) -> rest::types::ManifestEnvelope {
-    let envelope = sdk_envelope(core, blob_hash);
-    rest::types::ManifestEnvelope {
-        crypto_suite_id: envelope.crypto_suite_id,
-        protocol_version: envelope.protocol_version,
-        album_id: absent_unless(envelope.album_id),
-        file_id: envelope.file_id,
-        amk_version: envelope.amk_version,
-        ciphertext_hash: envelope.ciphertext_hash,
-        plaintext_size: envelope.plaintext_size,
-        chunk_size: envelope.chunk_size,
-        key_mode: envelope.key_mode,
-        metadata_blob_hash: absent_unless(envelope.metadata_blob_hash),
+        metadata_blob_hash: absent_unless(core.metadata_blob_hash.map(|h| h.to_hex())),
         original_blob_hash: rest::Nullable::Absent,
         // A lifecycle-op or adopt envelope names no derivative: `check_op` refuses the pair on
         // a lifecycle write, and the upload gate refuses it on anything but a derivative.
         derivative_role: rest::Nullable::Absent,
         derivative_format: rest::Nullable::Absent,
-        created_by_user: envelope.created_by_user,
-        created_by_device: envelope.created_by_device,
-        client_version: envelope.client_version,
-        timestamp: envelope.timestamp,
-        action: envelope.action,
-        prior_provenance_hash: absent_unless(envelope.prior_provenance_hash),
-        retention_until: absent_unless(envelope.retention_until),
+        created_by_user: core.created_by_user.to_string(),
+        created_by_device: core.created_by_device.to_string(),
+        client_version: core.client_version.clone(),
+        timestamp: core.timestamp.clone(),
+        action: wire_enum(&core.action),
+        prior_provenance_hash: absent_unless(core.prior_provenance_hash.map(|h| h.to_hex())),
+        retention_until: absent_unless(core.retention_until.clone()),
     }
 }
 

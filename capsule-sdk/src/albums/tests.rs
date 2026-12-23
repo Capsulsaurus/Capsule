@@ -75,8 +75,9 @@ where
 
 /// The canonical success body the server sends.
 fn provisioned(id: Uuid, created: bool) -> MockResponse {
-    MockResponse::new(if created { 201 } else { 200 }, "OK")
-        .json_body(format!(r#"{{"album_id":"{id}","created":{created}}}"#))
+    MockResponse::new(if created { 201 } else { 200 }, "OK").json_body(format!(
+        r#"{{"album_id":"{id}","protocol_version":"2026-07-10","created":{created}}}"#
+    ))
 }
 
 /// **The privacy guarantee, asserted on the wire.** The body a real client sends carries the

@@ -11,16 +11,14 @@
 //! `Client`, composing it with [`auth`]'s session/token store so callers issue typed calls and
 //! never juggle raw tokens.
 //!
-//! The generated client covers the plain request/response surfaces (auth, quota,
-//! storage-verify, receipts, devices, escrow, the sync feed, …). What stays hand-written is
+//! Every request to a Capsule server is a generated operation. What stays hand-written is
 //! *orchestration*, never a second parser:
 //!
-//! - [`upload`] — the resumable upload state machine, whose protocol is too stateful for
-//!   request/response codegen;
+//! - [`upload`] — the resumable upload state machine over the generated upload operations;
 //! - [`sync`] — the cursor and anti-rewind state machine **over** the generated `GET /v1/sync`
 //!   operation (there is no gRPC feed; the wire here is generated like every other);
-//! - [`directory`], [`upgrade`], and [`verify`]'s receipt fetch — the four `application/cbor`
-//!   operations `spargen` 0.5 cannot lower, narrowed out in `build.rs`.
+//! - [`directory`], [`upgrade`], and [`verify`] — signed CBOR documents, carried as the bytes that
+//!   were signed and verified here.
 
 pub mod albums;
 pub mod auth;
@@ -39,15 +37,13 @@ pub mod recovery;
 pub mod share;
 pub mod staged;
 pub mod sync;
-/// The album-upgrade proposal client. Hand-written for one reason only: its request
-/// body is `application/cbor`, which `spargen` 0.5 cannot lower, so `build.rs` narrows the
-/// operation out of the generated client. The `GET` and `DELETE` on the same path are JSON and
-/// *are* generated — reach them through [`client::AuthenticatedClient`].
+/// The album-upgrade proposal client: the signed intent, sent as the bytes that were signed. The
+/// `GET` and `DELETE` on the same path are called through [`client::AuthenticatedClient`].
 pub mod upgrade;
 pub mod upload;
 pub mod verify;
 
-/// An in-process mock HTTP server shared by the hand-written wire clients' tests.
+/// An in-process mock HTTP server shared by the wire clients' tests.
 #[cfg(test)]
 mod testmock;
 

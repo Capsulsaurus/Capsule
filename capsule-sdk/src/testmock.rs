@@ -1,4 +1,4 @@
-//! An in-process mock HTTP server for the SDK's hand-written wire clients (test-only).
+//! An in-process mock HTTP server for the SDK's wire clients (test-only).
 //!
 //! Replays the real wire — statuses, headers, `ApiError` JSON with the stable `error.*` codes
 //! straight from the server's upload handlers — over a real TCP socket, because the SDK's
@@ -162,6 +162,16 @@ impl MockServer {
         );
         UploadClient::new(transport)
     }
+}
+
+/// One row of `GET /v1/assets/{id}/receipts` holding `cbor`: the signed bytes a client reads, and
+/// the contract's other required members, which it does not trust.
+pub(crate) fn receipt_row(seq: impl std::fmt::Display, cbor: &[u8]) -> String {
+    use base64::Engine as _;
+    let receipt = base64::engine::general_purpose::STANDARD.encode(cbor);
+    format!(
+        r#"{{"receipt_seq":{seq},"server_id":"s","server_key_id":"k","upload_id":"u","blob_role":"original","ciphertext_hash":"h","size":1,"received_at":"2026-07-10T00:00:00Z","receipt_cbor":"{receipt}"}}"#
+    )
 }
 
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {

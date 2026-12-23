@@ -7,8 +7,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey, HybridVerifyingKey,
 };
@@ -877,7 +875,7 @@ impl Courier {
         let body: serde_json::Value =
             serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/storage/verify") => self.verdict(&body),
+            ("POST", "/v1/storage/verify") => self.verdict(&body),
             ("POST", _) => self.create(body),
             ("PATCH", path) => self.chunk(req, path),
             ("GET", path) if path.ends_with("/receipts") => self.receipts(),
@@ -974,11 +972,7 @@ impl Courier {
                     server_sig: key.sign(&core.signing_bytes()),
                     core,
                 };
-                format!(
-                    r#"{{"receipt_seq":{},"receipt_cbor":{:?}}}"#,
-                    receipt.core.receipt_seq,
-                    BASE64.encode(receipt.to_canonical_cbor())
-                )
+                crate::testmock::receipt_row(receipt.core.receipt_seq, &receipt.to_canonical_cbor())
             })
             .collect();
         MockResponse::new(200, "OK").json_body(format!(

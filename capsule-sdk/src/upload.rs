@@ -1,8 +1,7 @@
 //! Upload client module for Capsule SDK.
 //!
-//! The hand-written, chunked, resumable, adaptive upload client. The protocol is too
-//! stateful for codegen — the spargen-generated REST client covers the plain request/response
-//! surfaces instead — so this module owns the wire directly:
+//! The chunked, resumable, adaptive upload client. Each request is a generated operation; what
+//! this module owns is everything between them:
 //!
 //! - `create`/`PATCH`/`HEAD`/`DELETE`/`list` with `application/octet-stream`
 //!   chunk bodies and the required per-chunk `X-Capsule-Checksum` (lowercase-hex
@@ -38,8 +37,8 @@
 //!   never cut. A client-cut chunk is re-sent at the same offset, shorter, like a `408`.
 //!
 //! Tokens stay SDK-owned: an upload composes with the SDK session — build the
-//! transport with [`UploadTransport::with_session`] and every request runs through
-//! [`crate::auth::Session::execute`] (pre-flight refresh, single-flight, one `401`
+//! transport with [`UploadTransport::with_session`] and every request runs under
+//! the session (pre-flight refresh, single-flight, one `401`
 //! replay), so callers never juggle raw access tokens. [`StaticToken`] +
 //! [`UploadTransport::with_static_token`] plug in a fixed bearer for tests and
 //! callers that already hold a live token. No filename or plaintext metadata ever
@@ -48,17 +47,18 @@
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::time::Duration;
 
 use capsule_i18n::error_codes;
-use serde::{Deserialize, Serialize};
 
+use crate::client::wire::{Caller, Failed, Pace, Refusal};
 use crate::events::{RetryReason, TransferEvent, TransferEvents, millis};
 use crate::net::{
     ConnectionClass, ExchangeProgress, LaneProgress, LaneRetries, PacedBody, RequestBounds,
     RequestCut, RetryClass, RetryDecision, RetryEngine, RetryVerdict, Sleeper, TokioSleeper,
-    negotiation, within_bounds,
 };
+use crate::rest;
 
 pub mod advice;
 pub mod committed;
@@ -408,29 +408,13 @@ impl AdaptiveChunkSizeStrategy {
 #[derive(Debug, Clone)]
 pub struct StaticToken(pub String);
 
-/// How upload requests are authorized. Closed on purpose: the SDK owns the
-/// complete user flow, so an upload either rides the session's token store or a
-/// caller-supplied fixed bearer — never a hand-rolled header.
-#[derive(Clone)]
-enum UploadAuth {
-    /// Drive every request through [`crate::auth::Session::execute`]: pre-flight
-    /// expiry refresh, single-flight coalescing, and one `401` refresh-and-replay.
-    Session(crate::auth::Session),
-    /// A fixed bearer token over a plain client.
-    Static {
-        http: reqwest::Client,
-        token: String,
-    },
-}
-
-/// The authorized HTTP transport for one upload endpoint: base URL, the pinned
+/// The authorized HTTP transport for one server's upload surface: the pinned
 /// protocol date sent as `X-Capsule-Protocol`, the authorization seam, and the stall bounds
 /// every request runs under.
 #[derive(Clone)]
 pub struct UploadTransport {
-    base_url: String,
+    caller: Caller,
     protocol_version: String,
-    auth: UploadAuth,
     /// The per-request stall and response-wait bounds ([`crate::net::within_bounds`]).
     bounds: RequestBounds,
     /// Stamped whenever a byte of a request on this transport moves.
@@ -443,41 +427,34 @@ impl UploadTransport {
     /// injects (and auto-refreshes) the bearer token, so the upload client never
     /// sees raw token material.
     ///
-    /// `base_url` points at the upload endpoint root (no trailing slash) —
-    /// `create` posts to it, chunk/HEAD/DELETE hang under `{base_url}/{id}`, and
-    /// listing is `{base_url}/sessions`.
+    /// `base_url` is the server's API root, or its upload endpoint (`…/v1/upload`).
     pub fn with_session(
         session: crate::auth::Session,
         base_url: impl Into<String>,
         protocol_version: impl Into<String>,
     ) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            caller: Caller::with_session(session, &base_url.into()),
             protocol_version: protocol_version.into(),
-            auth: UploadAuth::Session(session),
             bounds: RequestBounds::default(),
             progress: LaneProgress::default(),
         }
     }
 
     /// Build a transport over a fixed bearer token (tests; callers that already
-    /// hold a live token). Same URL layout as [`Self::with_session`].
+    /// hold a live token). Same `base_url` as [`Self::with_session`].
     ///
     /// `http` **must** come from [`crate::net::http_builder`] or [`crate::net::http_client`]: a
     /// client built any other way sends no protocol handshake, and every gated route refuses it.
     pub fn with_static_token(
-        http: reqwest::Client,
+        http: crate::net::HttpClient,
         base_url: impl Into<String>,
         protocol_version: impl Into<String>,
         token: StaticToken,
     ) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            caller: Caller::with_token(http, &base_url.into(), token.0),
             protocol_version: protocol_version.into(),
-            auth: UploadAuth::Static {
-                http,
-                token: token.0,
-            },
             bounds: RequestBounds::default(),
             progress: LaneProgress::default(),
         }
@@ -495,239 +472,39 @@ impl UploadTransport {
         ExchangeProgress::waiting().on_lane(self.progress.clone())
     }
 
-    /// Send an authorized request whose body is small enough to be sent at once: the
-    /// response-wait bound runs from the start, then the stall bound over the response body.
-    async fn send<F>(&self, build: F) -> Result<reqwest::Response, UploadError>
-    where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
-    {
-        self.send_tracked(&self.exchange(), build)
-            .await?
-            .map_err(|cut| UploadError::Transport(cut.to_string()))
-    }
-
-    /// Send an authorized request under the transport's [`RequestBounds`], reading its whole
-    /// response body before handing it back, so no read after this one can hang.
+    /// Call one operation under the transport's [`RequestBounds`], its whole response body read
+    /// inside them, so no read after this one can hang.
     ///
     /// `progress` is the exchange's: a request that streams a large body hands it to its
-    /// [`PacedBody`] in `build`, so the stall bound runs while the body is sent and the
-    /// response-wait bound once it is all sent. The inner `Err` is the [`RequestCut`] that ended
-    /// it, kept apart so a chunk can tell a stalled link from any other transport failure.
-    async fn send_tracked<F>(
-        &self,
-        progress: &ExchangeProgress,
-        build: F,
-    ) -> Result<Result<reqwest::Response, RequestCut>, UploadError>
+    /// [`PacedBody`], so the stall bound runs while the body is sent and the response-wait bound
+    /// once it is all sent.
+    async fn call<T, E, F, Fut>(&self, progress: ExchangeProgress, send: F) -> Result<T, Failed>
     where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+        E: std::error::Error + 'static,
+        F: Fn(rest::Client) -> Fut,
+        Fut: Future<Output = Result<T, rest::Error<E>>>,
     {
-        // Boxed: the send is the largest future in the upload state machine, and every caller
-        // up to the CLI's dispatch would otherwise carry it inline.
-        let send = Box::pin(self.send_unbounded(build));
-        let response = match within_bounds(self.bounds, progress, send).await {
-            Ok(response) => response?,
-            Err(cut) => return Ok(Err(self.cut(cut, "request"))),
+        let pace = Pace {
+            bounds: self.bounds,
+            progress,
         };
-        progress.on_received();
-        let status = response.status();
-        let version = response.version();
-        let headers = response.headers().clone();
-        let mut response = response;
-        let mut body = Vec::new();
-        loop {
-            let piece = match within_bounds(self.bounds, progress, response.chunk()).await {
-                Ok(piece) => piece?,
-                Err(cut) => return Ok(Err(self.cut(cut, "response body"))),
-            };
-            let Some(piece) = piece else { break };
-            progress.on_received();
-            body.extend_from_slice(&piece);
-        }
-        let mut rebuilt = http::Response::new(body);
-        *rebuilt.status_mut() = status;
-        *rebuilt.version_mut() = version;
-        *rebuilt.headers_mut() = headers;
-        Ok(Ok(reqwest::Response::from(rebuilt)))
-    }
-
-    /// Log a cut request, and hand the cut back.
-    fn cut(&self, cut: RequestCut, during: &str) -> RequestCut {
-        tracing::info!(
-            ?cut,
-            during,
-            stall_ms = millis(self.bounds.stall),
-            response_wait_ms = millis(self.bounds.response_wait),
-            "an upload request was cut"
-        );
-        cut
-    }
-
-    /// Send an authorized request with no bound of its own. `build` constructs the
-    /// un-authenticated request (method, URL, headers, body) from the transport's HTTP client;
-    /// the seam adds the bearer. `build` may be invoked twice on the session path (the `401`
-    /// refresh-and-replay), so it must be reconstructible.
-    async fn send_unbounded<F>(&self, build: F) -> Result<reqwest::Response, UploadError>
-    where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
-    {
-        // Both paths go through the protocol window (issue #674): the session's `execute`
-        // screens its own sends, and the static path screens here, so a refusal from either is
-        // the same `UpgradeRequired`.
-        match &self.auth {
-            UploadAuth::Session(session) => match session.execute(build).await {
-                Ok(response) => Ok(response),
-                Err(crate::auth::AuthError::UpgradeRequired(refusal)) => Err((*refusal).into()),
-                Err(other) => Err(other.into()),
-            },
-            UploadAuth::Static { http, token } => {
-                match negotiation::send_negotiated(build(http).bearer_auth(token)).await {
-                    Ok(response) => Ok(response),
-                    Err(negotiation::SendError::Upgrade(refusal)) => Err(refusal.into()),
-                    Err(negotiation::SendError::Transport(error)) => Err(error.into()),
-                }
-            }
-        }
-    }
-
-    /// The upgrade refusal an error response carrying `error.protocol.version_unsupported`
-    /// answers, with the window its headers advertise.
-    fn upgrade_required(
-        &self,
-        headers: &reqwest::header::HeaderMap,
-        message: String,
-    ) -> UploadError {
-        negotiation::UpgradeRequired::refused(headers, &self.protocol_version, message).into()
-    }
-
-    fn session_url(&self, id: &str) -> String {
-        let base = &self.base_url;
-        format!("{base}/{id}")
+        self.caller.call_paced(Some(pace), send).await
     }
 }
 
-// ─── Wire DTOs (mirror the server's transport JSON) ─────────────────────────
+// ─── The contract's types ───────────────────────────────────────────────────
 
-/// The blob's role within its asset bundle (closed enum; snake_case on the wire
-/// to match the server).
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BlobRole {
-    /// The source asset.
-    Original,
-    /// A client-generated thumbnail/preview.
-    Derivative,
-    /// The CBOR metadata document.
-    Metadata,
-    /// Append-only provenance.
-    Provenance,
-    /// A library backup artifact.
-    Backup,
-    /// A derivative tier's signed `DerivativeManifest`, canonical CBOR — what a receiver opens
-    /// that tier's derivative with.
-    DerivativeManifest,
-}
+pub use crate::rest::types::{
+    CreateUploadRequest, CreateUploadResponse as CreateSessionResponse, ManifestEnvelope,
+    SessionSummary, WireBlobRole as BlobRole,
+};
 
-/// The server-visible mirror of the signed manifest's envelope fields, declared
-/// at `POST /upload` (owned by the provenance design doc). Opaque to this client
-/// — the import pipeline builds and signs it; the SDK only carries it on the wire.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ManifestEnvelope {
-    /// Crypto suite the blob is sealed under.
-    pub crypto_suite_id: u16,
-    /// Protocol date (`YYYY-MM-DD`).
-    pub protocol_version: String,
-    /// Optional album this blob belongs to.
-    pub album_id: Option<String>,
-    /// The asset id this blob belongs to (UUIDv7).
-    pub file_id: String,
-    /// AMK epoch the blob is sealed under.
-    pub amk_version: u32,
-    /// Ciphertext content hash, lowercase hex — equals the top-level `hash`.
-    pub ciphertext_hash: String,
-    /// Plaintext size in bytes.
-    pub plaintext_size: u64,
-    /// STREAM plaintext chunk size.
-    pub chunk_size: u32,
-    /// `derived | wrapped`.
-    pub key_mode: String,
-    /// Hash of the bundle's metadata blob, when known.
-    pub metadata_blob_hash: Option<String>,
-    /// A derivative blob's role (`thumbnail | preview | embedding`), from its signed
-    /// `DerivativeManifest`. Set on a `derivative` blob and on nothing else: the server
-    /// requires it there, refuses it elsewhere, and checks the pair against the closed
-    /// still-derivative format set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub derivative_role: Option<String>,
-    /// A derivative blob's format (`DerivativeManifest.format`, e.g. `image/jxl`) — the same
-    /// value as the request's `content_type`. Set exactly when [`Self::derivative_role`] is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub derivative_format: Option<String>,
-    /// The authoring user.
-    pub created_by_user: String,
-    /// The authoring device.
-    pub created_by_device: String,
-    /// The exact client build.
-    pub client_version: String,
-    /// RFC 3339 authoring timestamp.
-    pub timestamp: String,
-    /// Lifecycle action (`create` for a fresh bundle).
-    pub action: String,
-    /// Prior provenance hash, for append-only chains.
-    pub prior_provenance_hash: Option<String>,
-    /// Optional retention floor.
-    pub retention_until: Option<String>,
-}
-
-/// The `POST /upload` request body. Plaintext metadata (filename, capture date)
-/// is deliberately absent — it rides the encrypted metadata blob.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateUploadRequest {
-    /// Ciphertext size in bytes (declared once, immutable thereafter).
-    pub size: u64,
-    /// Ciphertext content hash, lowercase hex.
-    pub hash: String,
-    /// MIME type (closed enum per protocol version).
-    pub content_type: String,
-    /// Crypto suite the blob is sealed under.
-    pub crypto_suite_id: u16,
-    /// Protocol date (`YYYY-MM-DD`) this client speaks — also sent as the
-    /// `X-Capsule-Protocol` header.
-    pub protocol_version: String,
-    /// This blob's role in its bundle.
-    pub blob_role: BlobRole,
-    /// The unencrypted manifest fields the server validates.
-    pub manifest_envelope: ManifestEnvelope,
-    /// Optional album to add the asset to.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub album_id: Option<String>,
-    /// Optional owner id (defaults to the authenticated uploader).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub owner_id: Option<String>,
-    /// Album-upgrade intent id (album upgrade ceremony only).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub intent_id: Option<String>,
-}
-
-/// The `POST /upload` success body.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CreateSessionResponse {
-    /// Upload session ID.
-    pub id: String,
-    /// Server-reported upload URL (advisory; the client builds its own paths).
-    pub upload_url: String,
-    /// The server's starting chunk-size suggestion. The fallback for a server that sends no
-    /// `X-Capsule-Advice`; where both are present the advice's `chunk` member is used.
-    pub suggested_chunk_size: u64,
-}
-
-impl CreateSessionResponse {
-    /// The starting chunk size: the advice's `chunk` member while it holds, otherwise the body's
-    /// suggestion. Read at receipt, so the advice is never stale here.
-    fn starting_chunk(&self, advice: &ServerAdvice) -> u64 {
-        advice
-            .chunk(Duration::ZERO)
-            .unwrap_or(self.suggested_chunk_size)
-    }
+/// The starting chunk size: the advice's `chunk` member while it holds, otherwise the body's
+/// suggestion. Read at receipt, so the advice is never stale here.
+fn starting_chunk(response: &CreateSessionResponse, advice: &ServerAdvice) -> u64 {
+    advice
+        .chunk(Duration::ZERO)
+        .unwrap_or(response.suggested_chunk_size)
 }
 
 /// A `HEAD /upload/{id}` result: the resumption primitive.
@@ -749,56 +526,6 @@ pub struct HeadInfo {
     /// For a `failed_processing` session, the `error.*` code finalization failed with
     /// (`X-Capsule-Upload-Error`). Absent for every other state, and from an older server.
     pub error_code: Option<String>,
-}
-
-/// A row from `GET /upload/sessions` — the subset the resuming client needs.
-/// Unknown server fields are tolerated (serde ignores them).
-#[derive(Debug, Clone, Deserialize)]
-pub struct SessionSummary {
-    /// Upload session ID.
-    pub id: String,
-    /// The asset the session's blob belongs to, so a client can find every session of one
-    /// asset (the redaction a delete makes). Empty when the server named none.
-    #[serde(default)]
-    pub asset_id: String,
-    /// Bytes the server has received so far.
-    pub received_bytes: u64,
-    /// Declared total size.
-    pub total_size: u64,
-    /// Session state (serialized enum variant name).
-    pub status: String,
-    /// For a `failed_processing` session, the `error.*` code finalization failed with — the
-    /// code `HEAD` carries in `X-Capsule-Upload-Error`. Absent otherwise, and from an older
-    /// server.
-    #[serde(default)]
-    pub error_code: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ListSessionsBody {
-    sessions: Vec<SessionSummary>,
-}
-
-/// The server's `ApiError` body: an English detail plus, when present, the stable
-/// `error.*` catalog code the client switches on.
-#[derive(Debug, Deserialize)]
-struct ApiErrorBody {
-    #[serde(default)]
-    error: String,
-    #[serde(default)]
-    code: Option<String>,
-    /// A `409 duplicate_blob`'s structured name for the asset that already holds the bytes.
-    #[serde(default)]
-    existing_asset: Option<String>,
-}
-
-/// A non-success answer, read: its stable code, English detail, headers, and the structured
-/// `existing_asset` a `duplicate_blob` carries.
-struct ErrorAnswer {
-    code: Option<String>,
-    message: String,
-    headers: reqwest::header::HeaderMap,
-    existing_asset: Option<String>,
 }
 
 // ─── Outcomes ───────────────────────────────────────────────────────────────
@@ -1125,9 +852,26 @@ impl<T: UploadSource + ?Sized> UploadSource for &T {
     }
 }
 
-impl From<reqwest::Error> for UploadError {
-    fn from(err: reqwest::Error) -> Self {
-        UploadError::Transport(err.to_string())
+impl UploadError {
+    /// The error a call that was not refused failed with, or the refusal for the caller to read.
+    fn unless_refused(failed: Failed) -> Result<Refusal, Self> {
+        Err(match failed {
+            Failed::Refused(refusal) => return Ok(*refusal),
+            Failed::Session(error) => Self::Auth(error),
+            Failed::Upgrade(refusal) => refusal.into(),
+            Failed::Cut(cut) => Self::Transport(cut.to_string()),
+            Failed::Malformed(detail) => Self::MalformedResponse(detail),
+            Failed::Transport(detail) => Self::Transport(detail),
+        })
+    }
+
+    /// `refusal`, as an answer no recovery rule takes.
+    fn rejected(refusal: &Refusal) -> Self {
+        Self::Rejected {
+            status: refusal.status,
+            code: refusal.code(),
+            message: refusal.detail(),
+        }
     }
 }
 
@@ -1317,6 +1061,28 @@ struct WaitAsked {
 }
 
 impl WaitAsked {
+    /// The wait `refusal` asks for, or the rejection it is when it asks for none.
+    fn of(refusal: &Refusal, request: &str) -> Result<Self, UploadError> {
+        let code = refusal.code();
+        if !answer_asks_to_wait(refusal.status, code.as_deref()) {
+            return Err(UploadError::rejected(refusal));
+        }
+        let after = refusal.retry_after().map(Duration::from_secs);
+        tracing::debug!(
+            status = refusal.status,
+            ?code,
+            ?after,
+            request,
+            "a retryable answer: backing off"
+        );
+        Ok(Self {
+            status: refusal.status,
+            code,
+            message: refusal.detail(),
+            after,
+        })
+    }
+
     /// The error a transfer ends with when it gives up waiting this answer out: it keeps the
     /// answer's status and code, and `reason` says which budget ran out.
     fn gave_up(self, reason: String) -> UploadError {
@@ -1681,15 +1447,7 @@ struct Flight {
     sent: Result<ChunkAck, UploadError>,
 }
 
-/// The wait a `Retry-After` header names, in its delta-seconds form.
-///
-/// The server sends delta-seconds; the HTTP-date form is not parsed, and a value
-/// that is neither leaves the client on its own backoff rather than guessing.
-fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
-    header_u64(headers, "Retry-After").map(Duration::from_secs)
-}
-
-/// The hand-written chunked, resumable, adaptive upload client.
+/// The chunked, resumable, adaptive upload client.
 #[derive(Clone)]
 pub struct UploadClient {
     transport: UploadTransport,
@@ -1842,64 +1600,47 @@ impl UploadClient {
         &self,
         request: &CreateUploadRequest,
     ) -> Result<Result<CreateOutcome, WaitAsked>, UploadError> {
-        let resp = self
+        let answer = self
             .transport
-            .send(|http| {
-                http.post(self.transport.base_url.as_str())
-                    .header("X-Capsule-Protocol", &self.transport.protocol_version)
-                    .json(request)
+            .call(self.transport.exchange(), |client| {
+                let params = rest::CreateUploadParamsRequired {
+                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                };
+                let body = request.clone();
+                async move { client.create_upload(params, body).await }
             })
-            .await?;
-
-        let status = resp.status().as_u16();
-        if (200..300).contains(&status) {
-            // 201: fresh session (offset 0). 200: the idempotent re-create — the
-            // existing active session, whose X-Capsule-Offset says where to resume.
-            let resume_offset = header_u64(resp.headers(), "X-Capsule-Offset").unwrap_or(0);
-            let committed = committed_of(resp.headers(), request.size);
-            let (advice, expiry) = advice_of(resp.headers());
-            let session_status = header_str(resp.headers(), "X-Capsule-Upload-Status");
-            let body: CreateSessionResponse = resp.json().await?;
-            tracing::debug!(session_id = %body.id, resume_offset, ?committed, ?session_status, ?advice, ?expiry, "upload session created");
-            return Ok(Ok(CreateOutcome::Created {
-                response: body,
-                resume_offset,
-                committed,
-                advice,
-                expiry,
-                status: session_status,
-            }));
-        }
-
-        let after = retry_after(resp.headers());
-        let ErrorAnswer {
-            code,
-            message,
-            headers,
-            existing_asset,
-        } = read_error(resp).await?;
-        if is_upgrade_required(status, code.as_deref()) {
-            return Err(self.transport.upgrade_required(&headers, message));
-        }
-        if code.as_deref() == Some(error_codes::UPLOAD_DUPLICATE_BLOB) {
-            let asset_ref = duplicate_asset_ref(existing_asset.as_deref(), &message);
+            .await;
+        let refusal = match answer {
+            Ok(answer) => {
+                // 201: fresh session (offset 0). 200: the idempotent re-create — the
+                // existing active session, whose X-Capsule-Offset says where to resume.
+                let resume_offset = header_u64(answer.headers(), "X-Capsule-Offset").unwrap_or(0);
+                let committed = committed_of(answer.headers(), request.size);
+                let (advice, expiry) = advice_of(answer.headers());
+                let status = header_str(answer.headers(), "X-Capsule-Upload-Status");
+                let (rest::CreateUploadResponse::Status200(response)
+                | rest::CreateUploadResponse::Status201(response)) = answer.into_inner();
+                tracing::debug!(session_id = %response.id, resume_offset, ?committed, ?status, ?advice, ?expiry, "upload session created");
+                return Ok(Ok(CreateOutcome::Created {
+                    response: *response,
+                    resume_offset,
+                    committed,
+                    advice,
+                    expiry,
+                    status,
+                }));
+            }
+            Err(failed) => UploadError::unless_refused(failed)?,
+        };
+        if refusal.code().as_deref() == Some(error_codes::UPLOAD_DUPLICATE_BLOB) {
+            let asset_ref = duplicate_asset_ref(
+                refusal.member("existing_asset").as_deref(),
+                &refusal.detail(),
+            );
             tracing::info!(%asset_ref, "duplicate_blob — resolving as a merge");
             return Ok(Ok(CreateOutcome::AlreadyStored { asset_ref }));
         }
-        if answer_asks_to_wait(status, code.as_deref()) {
-            tracing::debug!(status, ?code, ?after, "create: the server asked for a wait");
-            return Ok(Err(WaitAsked {
-                status,
-                code,
-                message,
-                after,
-            }));
-        }
-        Err(UploadError::Rejected {
-            status,
-            code,
-            message,
-        })
+        WaitAsked::of(&refusal, "session create").map(Err)
     }
 
     /// Query progress (`HEAD /upload/{id}`). `Ok(None)` means the session is gone
@@ -1917,48 +1658,27 @@ impl UploadClient {
         &self,
         session_id: &str,
     ) -> Result<Result<Option<HeadInfo>, WaitAsked>, UploadError> {
-        let resp = self
+        let answer = self
             .transport
-            .send(|http| {
-                http.head(self.transport.session_url(session_id))
-                    .header("X-Capsule-Protocol", &self.transport.protocol_version)
+            .call(self.transport.exchange(), |client| {
+                let params = rest::HeadUploadParamsRequired {
+                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                };
+                async move { client.head_upload(session_id, params).await }
             })
-            .await?;
-
-        let status = resp.status().as_u16();
-        if status == 404 {
-            return Ok(Ok(None));
-        }
-        if !(200..300).contains(&status) {
-            let after = retry_after(resp.headers());
-            let ErrorAnswer {
-                code,
-                message,
-                headers,
-                ..
-            } = read_error(resp).await?;
-            // A HEAD answer carries no body, so the bare `426` is all there is to switch on;
-            // it is the same refusal a create or a chunk gets, and surfaces as the same error.
-            if is_upgrade_required(status, code.as_deref()) {
-                return Err(self.transport.upgrade_required(&headers, message));
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(failed) => {
+                let refusal = UploadError::unless_refused(failed)?;
+                if refusal.status == 404 {
+                    return Ok(Ok(None));
+                }
+                return WaitAsked::of(&refusal, "progress query").map(Err);
             }
-            if answer_asks_to_wait(status, code.as_deref()) {
-                tracing::debug!(status, ?code, ?after, "HEAD: the server asked for a wait");
-                return Ok(Err(WaitAsked {
-                    status,
-                    code,
-                    message,
-                    after,
-                }));
-            }
-            return Err(UploadError::Rejected {
-                status,
-                code,
-                message,
-            });
-        }
+        };
 
-        let headers = resp.headers();
+        let headers = answer.headers();
         let offset = header_u64(headers, "X-Capsule-Offset").ok_or_else(|| {
             UploadError::MalformedResponse("HEAD response missing X-Capsule-Offset".into())
         })?;
@@ -2041,74 +1761,41 @@ impl UploadClient {
     /// session that finalized during the abort.
     #[tracing::instrument(level = "debug", skip(self))]
     pub async fn delete(&self, session_id: &str) -> Result<(), UploadError> {
-        let resp = self
+        let answer = self
             .transport
-            .send(|http| {
-                http.delete(self.transport.session_url(session_id))
-                    .header("X-Capsule-Protocol", &self.transport.protocol_version)
+            .call(self.transport.exchange(), |client| {
+                let params = rest::CancelUploadParamsRequired {
+                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                };
+                async move { client.cancel_upload(session_id, params).await }
             })
-            .await?;
-
-        let status = resp.status().as_u16();
-        if (200..300).contains(&status) || status == 404 {
-            return Ok(());
+            .await;
+        match answer {
+            Ok(_) => Ok(()),
+            Err(failed) => match UploadError::unless_refused(failed)? {
+                refusal if refusal.status == 404 => Ok(()),
+                refusal => Err(UploadError::rejected(&refusal)),
+            },
         }
-        let ErrorAnswer { code, message, .. } = read_error(resp).await?;
-        Err(UploadError::Rejected {
-            status,
-            code,
-            message,
-        })
     }
 
     /// List the uploader's active sessions (`GET /upload/sessions`), so a client
     /// can resume across app restarts.
     #[tracing::instrument(level = "debug", skip(self))]
     pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>, UploadError> {
-        let base = &self.transport.base_url;
-        let resp = self
+        let answer = self
             .transport
-            .send(|http| {
-                http.get(format!("{base}/sessions"))
-                    .header("X-Capsule-Protocol", &self.transport.protocol_version)
+            .call(self.transport.exchange(), |client| {
+                let params = rest::ListUploadSessionsParamsRequired {
+                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                };
+                async move { client.list_upload_sessions(params).await }
             })
-            .await?;
-
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let ErrorAnswer { code, message, .. } = read_error(resp).await?;
-            return Err(UploadError::Rejected {
-                status,
-                code,
-                message,
-            });
+            .await;
+        match answer {
+            Ok(answer) => Ok(answer.into_inner().sessions),
+            Err(failed) => Err(UploadError::rejected(&UploadError::unless_refused(failed)?)),
         }
-        let body: ListSessionsBody = resp.json().await?;
-        Ok(body.sessions)
-    }
-
-    /// The chunk `PATCH` carrying `bytes` at `offset` on `http`, its body paced into `progress`.
-    /// Built afresh per invocation over the same bytes: the session path may rebuild the request
-    /// for its one 401 refresh-and-replay.
-    fn chunk_request(
-        &self,
-        http: &reqwest::Client,
-        session_id: &str,
-        offset: u64,
-        checksum: &str,
-        bytes: &bytes::Bytes,
-        progress: &ExchangeProgress,
-    ) -> reqwest::RequestBuilder {
-        let request = http
-            .patch(self.transport.session_url(session_id))
-            .header("X-Capsule-Protocol", &self.transport.protocol_version)
-            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
-            .header("X-Capsule-Offset", offset.to_string())
-            .header("X-Capsule-Checksum", checksum)
-            .body(PacedBody::new(bytes.clone(), progress.clone()));
-        // A chunk is addressed by offset and checked by checksum, so it is safe to send twice:
-        // under `http3` it may ride QUIC.
-        crate::net::replayable(request, bytes.clone(), progress)
     }
 
     /// Append one chunk at `offset` (`PATCH /upload/{id}`), sending the required
@@ -2127,45 +1814,49 @@ impl UploadClient {
         // The stall bound runs while the body is sent, the response-wait bound once it is all
         // sent: a slow link is never cut, a stalled one is.
         let progress = self.transport.exchange();
-        let resp = self
+        let answer = self
             .transport
-            .send_tracked(&progress, |http| {
-                self.chunk_request(http, session_id, offset, &checksum, &bytes, &progress)
+            .call(progress.clone(), |client| {
+                let params: rest::AppendChunkParams = rest::AppendChunkParamsRequired {
+                    x_capsule_protocol: self.transport.protocol_version.clone(),
+                }
+                .into();
+                let params = rest::AppendChunkParams {
+                    x_capsule_offset: Some(offset.to_string()),
+                    x_capsule_checksum: Some(checksum.clone()),
+                    ..params
+                };
+                // A chunk is addressed by offset and checked by checksum, so it is safe to send
+                // twice: under `http3` it may ride QUIC. Its body is built afresh per call, for
+                // the session's one refresh-and-replay.
+                let client = client.with_options(crate::net::replayable(&bytes, &progress));
+                let body = rest::HttpBody::wrap(PacedBody::new(bytes.clone(), progress.clone()));
+                async move { client.append_chunk(session_id, params, body).await }
             })
-            .await?;
-        let resp = match resp {
-            Ok(resp) => resp,
+            .await;
+        let refusal = match answer {
+            Ok(answer) => {
+                return Ok(ChunkAck::Accepted {
+                    offset: header_u64(answer.headers(), "X-Capsule-Offset"),
+                    committed: committed_of(answer.headers(), size),
+                    status: header_str(answer.headers(), "X-Capsule-Upload-Status"),
+                });
+            }
             // The link stopped moving: nothing of the chunk can have been kept, so it is the
             // same answer as the server's own stall cut.
-            Err(RequestCut::Stalled) => return Ok(ChunkAck::Stalled),
+            Err(Failed::Cut(RequestCut::Stalled)) => return Ok(ChunkAck::Stalled),
             // The body was handed off whole and no answer came: either the server never
             // answered, or the link is too slow to drain the tail the stack still buffers.
-            Err(RequestCut::NoResponse) => return Ok(ChunkAck::Unanswered),
+            Err(Failed::Cut(RequestCut::NoResponse)) => return Ok(ChunkAck::Unanswered),
+            Err(failed) => UploadError::unless_refused(failed)?,
         };
 
-        let status = resp.status().as_u16();
-        if (200..300).contains(&status) {
-            let prefix = header_u64(resp.headers(), "X-Capsule-Offset");
-            let committed = committed_of(resp.headers(), size);
-            let session_status = header_str(resp.headers(), "X-Capsule-Upload-Status");
-            return Ok(ChunkAck::Accepted {
-                offset: prefix,
-                committed,
-                status: session_status,
-            });
-        }
-
         // The 409 offset_mismatch carries the authoritative offset in the header, and a
-        // range_conflict the committed set; capture them before consuming the body.
-        let authoritative = header_u64(resp.headers(), "X-Capsule-Offset");
-        let committed = committed_of(resp.headers(), size);
-        let wait = retry_after(resp.headers());
-        let ErrorAnswer {
-            code,
-            message,
-            headers,
-            ..
-        } = read_error(resp).await?;
+        // range_conflict the committed set.
+        let authoritative = header_u64(&refusal.headers, "X-Capsule-Offset");
+        let committed = committed_of(&refusal.headers, size);
+        let wait = refusal.retry_after().map(Duration::from_secs);
+        let code = refusal.code();
 
         // Recovery matrix — switch on the stable error.* code, never the status.
         match code.as_deref() {
@@ -2203,31 +1894,10 @@ impl UploadClient {
                 tracing::debug!("chunk_timeout — re-sending smaller");
                 Ok(ChunkAck::TimedOut)
             }
-            _ if is_upgrade_required(status, code.as_deref()) => {
-                Err(self.transport.upgrade_required(&headers, message))
-            }
             // Every retryable answer — a wait the server asked for, any `5xx`, `408`, `425` —
             // waits and resumes from `HEAD`: a `5xx` may have kept the chunk (a completing
             // chunk's `500 storage_inconsistent` included), so only the server knows the offset.
-            _ if answer_asks_to_wait(status, code.as_deref()) => {
-                tracing::debug!(
-                    status,
-                    ?code,
-                    ?wait,
-                    "a retryable answer to a chunk — backing off"
-                );
-                Ok(ChunkAck::Backoff(WaitAsked {
-                    status,
-                    code,
-                    message,
-                    after: wait,
-                }))
-            }
-            _ => Err(UploadError::Rejected {
-                status,
-                code,
-                message,
-            }),
+            _ => WaitAsked::of(&refusal, "chunk").map(ChunkAck::Backoff),
         }
     }
 
@@ -2312,7 +1982,7 @@ impl UploadClient {
                 ..
             } => {
                 let strategy = AdaptiveChunkSizeStrategy::for_file_size(request.size)
-                    .seeded_from_suggested(response.starting_chunk(&advice))
+                    .seeded_from_suggested(starting_chunk(&response, &advice))
                     .with_connection_class(self.connection);
                 let committed = committed
                     .unwrap_or_else(|| CommittedSet::prefix(resume_offset.min(request.size)));
@@ -3171,12 +2841,6 @@ impl UploadClient {
     }
 }
 
-/// `426`, or the stable `error.protocol.version_unsupported` code. The code is
-/// authoritative; the bare `426` is a defensive fallback.
-fn is_upgrade_required(status: u16, code: Option<&str>) -> bool {
-    code == Some(error_codes::PROTOCOL_VERSION_UNSUPPORTED) || status == 426
-}
-
 /// Fail loudly once the bounded recovery budget is spent.
 fn guard_budget(recoveries: u32, action: &str) -> Result<(), UploadError> {
     if recoveries > MAX_RECOVERIES {
@@ -3188,38 +2852,9 @@ fn guard_budget(recoveries: u32, action: &str) -> Result<(), UploadError> {
     }
 }
 
-/// Read an error response into its code, message and headers — the headers for the window an
-/// upgrade refusal carries — and a `duplicate_blob`'s structured `existing_asset`. Tolerates a
-/// non-JSON (plain-text) body — such responses simply carry no code.
-async fn read_error(resp: reqwest::Response) -> Result<ErrorAnswer, UploadError> {
-    let headers = resp.headers().clone();
-    let text = resp.text().await?;
-    match serde_json::from_str::<ApiErrorBody>(&text) {
-        Ok(body) => {
-            let message = if body.error.is_empty() {
-                text
-            } else {
-                body.error
-            };
-            Ok(ErrorAnswer {
-                code: body.code,
-                message,
-                headers,
-                existing_asset: body.existing_asset,
-            })
-        }
-        Err(_) => Ok(ErrorAnswer {
-            code: None,
-            message: text,
-            headers,
-            existing_asset: None,
-        }),
-    }
-}
-
 /// The committed set an answer carries on `X-Capsule-Committed`, for a session of `size` bytes.
 /// Absent from an older server; a malformed one is ignored, never planned from.
-fn committed_of(headers: &reqwest::header::HeaderMap, size: u64) -> Option<CommittedSet> {
+fn committed_of(headers: &http::HeaderMap, size: u64) -> Option<CommittedSet> {
     let raw = header_str(headers, "X-Capsule-Committed")?;
     let parsed = CommittedSet::parse(&raw, size);
     if parsed.is_none() {
@@ -3228,20 +2863,20 @@ fn committed_of(headers: &reqwest::header::HeaderMap, size: u64) -> Option<Commi
     parsed
 }
 
-fn header_str(headers: &reqwest::header::HeaderMap, name: &str) -> Option<String> {
+fn header_str(headers: &http::HeaderMap, name: &str) -> Option<String> {
     headers
         .get(name)
         .and_then(|v| v.to_str().ok())
         .map(str::to_string)
 }
 
-fn header_u64(headers: &reqwest::header::HeaderMap, name: &str) -> Option<u64> {
+fn header_u64(headers: &http::HeaderMap, name: &str) -> Option<u64> {
     header_str(headers, name).and_then(|s| s.parse().ok())
 }
 
 /// The advice and the relative expiry a session create or `HEAD` carries, read leniently: a
 /// server that sends neither, or sends them malformed, leaves the client on its own defaults.
-fn advice_of(headers: &reqwest::header::HeaderMap) -> (ServerAdvice, SessionExpiry) {
+fn advice_of(headers: &http::HeaderMap) -> (ServerAdvice, SessionExpiry) {
     let advice = ServerAdvice::parse(header_str(headers, advice::ADVICE_HEADER).as_deref());
     let expiry = SessionExpiry::parse(
         header_str(headers, advice::EXPIRES_IN_HEADER).as_deref(),

@@ -1003,12 +1003,16 @@ pub fn verify_hand_off(
     for request in &header.members {
         let envelope = &request.manifest_envelope;
         let agrees = envelope.created_by_user == core.created_by_user.to_string()
-            && envelope.album_id.as_deref() == Some(core.album_id.to_string().as_str())
+            && envelope.album_id.as_option() == Some(&core.album_id.to_string())
             && envelope.amk_version == core.amk_version.0
             && envelope.timestamp == core.timestamp
-            && envelope.metadata_blob_hash == core.metadata_blob_hash.map(|hash| hash.to_hex())
-            && envelope.prior_provenance_hash
-                == core.prior_provenance_hash.map(|hash| hash.to_hex());
+            && envelope.metadata_blob_hash.as_option()
+                == core.metadata_blob_hash.map(|hash| hash.to_hex()).as_ref()
+            && envelope.prior_provenance_hash.as_option()
+                == core
+                    .prior_provenance_hash
+                    .map(|hash| hash.to_hex())
+                    .as_ref();
         if !agrees {
             return Err(tampered(format!(
                 "a {:?} member's envelope is not the signed manifest's",

@@ -227,18 +227,20 @@ async fn login_refresh_logout_round_trip() {
         Box::pin(async move {
             let far = far_future();
             match req.path.as_str() {
-                "/login" => MockResponse::json(200, token_json("access-1", "refresh-1", far)),
-                "/refresh" => {
+                "/v1/auth/login" => {
+                    MockResponse::json(200, token_json("access-1", "refresh-1", far))
+                }
+                "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     MockResponse::json(200, token_json("access-2", "refresh-2", far))
                 }
-                "/logout" => {
+                "/v1/auth/logout" => {
                     assert_eq!(
                         req.headers.get("authorization").map(String::as_str),
                         Some("Bearer access-2")
                     );
                     lc.fetch_add(1, Ordering::SeqCst);
-                    MockResponse::json(200, r#"{"error":"Logout successful"}"#)
+                    MockResponse::json(204, "")
                 }
                 other => MockResponse::json(404, format!(r#"{{"error":"no {other}"}}"#)),
             }
@@ -273,10 +275,10 @@ async fn preflight_refresh_before_expiry_with_mock_clock() {
         let rc = rc.clone();
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => {
+                "/v1/auth/login" => {
                     MockResponse::json(200, token_json("access-1", "refresh-1", BASE + 100))
                 }
-                "/refresh" => {
+                "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     MockResponse::json(200, token_json("access-2", "refresh-2", BASE + 1000))
                 }
@@ -336,8 +338,10 @@ async fn single_flight_coalesces_concurrent_refreshes() {
         Box::pin(async move {
             match req.path.as_str() {
                 // access-1 expires exactly at BASE → stale at clock=BASE.
-                "/login" => MockResponse::json(200, token_json("access-1", "refresh-1", BASE)),
-                "/refresh" => {
+                "/v1/auth/login" => {
+                    MockResponse::json(200, token_json("access-1", "refresh-1", BASE))
+                }
+                "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     started.notify_one();
                     release.notified().await;
@@ -391,12 +395,14 @@ async fn unauthorized_triggers_single_refresh_and_retry() {
         Box::pin(async move {
             let far = far_future();
             match req.path.as_str() {
-                "/login" => MockResponse::json(200, token_json("access-1", "refresh-1", far)),
-                "/refresh" => {
+                "/v1/auth/login" => {
+                    MockResponse::json(200, token_json("access-1", "refresh-1", far))
+                }
+                "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     MockResponse::json(200, token_json("access-2", "refresh-2", far))
                 }
-                "/protected" => {
+                "/v1/quota" => {
                     pc.fetch_add(1, Ordering::SeqCst);
                     let auth = req
                         .headers
@@ -406,7 +412,7 @@ async fn unauthorized_triggers_single_refresh_and_retry() {
                     if auth == "Bearer access-1" {
                         MockResponse::json(401, r#"{"error":"expired"}"#)
                     } else {
-                        MockResponse::json(200, r#"{"ok":true}"#)
+                        MockResponse::json(200, r#"{"state":"ok","used":0}"#)
                     }
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
@@ -418,13 +424,19 @@ async fn unauthorized_triggers_single_refresh_and_retry() {
     let client = AuthClient::new(&server.base_url).unwrap();
     let session = finished(client.login("a@example.com", "pw").await.unwrap());
 
-    let base = server.base_url.clone();
-    let response = session
-        .execute(|http| http.get(format!("{base}/protected")))
+    let client = session.api_client(&server.base_url).unwrap();
+    let answer = session
+        .call(&client, |client| async move {
+            client
+                .get_quota(rest::GetQuotaParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                })
+                .await
+        })
         .await
         .unwrap();
 
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert!(answer.is_ok(), "{answer:?}");
     assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
     assert_eq!(protected_calls.load(Ordering::SeqCst), 2);
 }
@@ -443,12 +455,14 @@ async fn unauthorized_retries_at_most_once() {
         Box::pin(async move {
             let far = far_future();
             match req.path.as_str() {
-                "/login" => MockResponse::json(200, token_json("access-1", "refresh-1", far)),
-                "/refresh" => {
+                "/v1/auth/login" => {
+                    MockResponse::json(200, token_json("access-1", "refresh-1", far))
+                }
+                "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     MockResponse::json(200, token_json("access-2", "refresh-2", far))
                 }
-                "/protected" => {
+                "/v1/quota" => {
                     pc.fetch_add(1, Ordering::SeqCst);
                     MockResponse::json(401, r#"{"error":"nope"}"#)
                 }
@@ -461,13 +475,22 @@ async fn unauthorized_retries_at_most_once() {
     let client = AuthClient::new(&server.base_url).unwrap();
     let session = finished(client.login("a@example.com", "pw").await.unwrap());
 
-    let base = server.base_url.clone();
-    let response = session
-        .execute(|http| http.get(format!("{base}/protected")))
+    let client = session.api_client(&server.base_url).unwrap();
+    let answer = session
+        .call(&client, |client| async move {
+            client
+                .get_quota(rest::GetQuotaParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                })
+                .await
+        })
         .await
         .unwrap();
 
-    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        answer.unwrap_err().status(),
+        Some(reqwest::StatusCode::UNAUTHORIZED)
+    );
     assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
     assert_eq!(protected_calls.load(Ordering::SeqCst), 2);
 }
@@ -482,7 +505,7 @@ async fn a_202_login_is_a_second_factor_challenge() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => MockResponse::json(
+                "/v1/auth/login" => MockResponse::json(
                     202,
                     r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
                 ),
@@ -515,11 +538,11 @@ async fn a_code_completes_the_sign_in_and_carries_the_cohort() {
         let seen = Arc::clone(&seen);
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => MockResponse::json(
+                "/v1/auth/login" => MockResponse::json(
                     202,
                     r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
                 ),
-                "/login/verify-totp" => {
+                "/v1/auth/login/verify-totp" => {
                     seen.lock().await.push(req.body.clone());
                     MockResponse::json(200, token_json("access-1", "refresh-1", 2_000_000_000))
                 }
@@ -557,7 +580,7 @@ async fn into_session_refuses_a_challenge_it_cannot_answer() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => MockResponse::json(
+                "/v1/auth/login" => MockResponse::json(
                     202,
                     r#"{"mfa_token":"challenge-1","expires_by":1893456000}"#,
                 ),
@@ -588,7 +611,7 @@ async fn login_invalid_credentials_maps_typed_error_and_code() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => MockResponse::json(401, r#"{"error":"Invalid credentials"}"#),
+                "/v1/auth/login" => MockResponse::json(401, r#"{"error":"Invalid credentials"}"#),
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -612,7 +635,7 @@ async fn a_device_token_is_returned_by_one_sign_in_and_presented_by_the_next() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => {
+                "/v1/auth/login" => {
                     let body: serde_json::Value = serde_json::from_str(&req.body).unwrap();
                     let presented = body.get("device_token").and_then(|token| token.as_str());
                     let issued = if presented == Some("device-1") {
@@ -629,7 +652,7 @@ async fn a_device_token_is_returned_by_one_sign_in_and_presented_by_the_next() {
                         ),
                     )
                 }
-                "/refresh" => MockResponse::json(200, token_json("a2", "r2", far_future())),
+                "/v1/auth/refresh" => MockResponse::json(200, token_json("a2", "r2", far_future())),
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -661,7 +684,7 @@ async fn login_rate_limited_maps_retry_after() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => MockResponse::json(
+                "/v1/auth/login" => MockResponse::json(
                     429,
                     r#"{"error":"Too many requests","code":"error.auth.rate_limited"}"#,
                 )
@@ -693,7 +716,7 @@ async fn a_full_registration_limiter_keeps_its_at_capacity_code() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/register" => MockResponse::json(
+                "/v1/auth/register" => MockResponse::json(
                     429,
                     r#"{"error":"Too many registrations","code":"error.auth.registration_at_capacity"}"#,
                 )
@@ -741,10 +764,12 @@ async fn refresh_rejected_maps_to_session_expired() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => {
+                "/v1/auth/login" => {
                     MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))
                 }
-                "/refresh" => MockResponse::json(401, r#"{"error":"Invalid or expired token"}"#),
+                "/v1/auth/refresh" => {
+                    MockResponse::json(401, r#"{"error":"Invalid or expired token"}"#)
+                }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
             }
         })
@@ -764,7 +789,7 @@ async fn export_and_resume_roundtrip_session() {
     let handler: Handler = Arc::new(move |req| {
         Box::pin(async move {
             match req.path.as_str() {
-                "/login" => {
+                "/v1/auth/login" => {
                     MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))
                 }
                 _ => MockResponse::json(404, r#"{"error":"x"}"#),
@@ -1386,11 +1411,19 @@ async fn device_refusals_map_to_typed_errors_on_their_codes() {
 /// The generated client is built on the server root: the auth base minus `/v1/auth`.
 #[test]
 fn the_server_root_is_the_auth_base_without_its_suffix() {
-    let endpoints = AuthEndpoints::from_base("https://api.example.test/v1/auth/").unwrap();
-    assert_eq!(endpoints.server_root, "https://api.example.test");
-    assert_eq!(endpoints.login, "https://api.example.test/v1/auth/login");
-    let bare = AuthEndpoints::from_base("http://127.0.0.1:4242").unwrap();
-    assert_eq!(bare.server_root, "http://127.0.0.1:4242");
+    for (base, root) in [
+        (
+            "https://api.example.test/v1/auth/",
+            "https://api.example.test",
+        ),
+        ("http://127.0.0.1:4242", "http://127.0.0.1:4242"),
+        (
+            "https://home.test/capsule/v1/auth",
+            "https://home.test/capsule",
+        ),
+    ] {
+        assert_eq!(server_root(base).unwrap(), root);
+    }
 }
 
 // ── Sign-in options (server-info) ─────────────────────────────────
@@ -1555,7 +1588,7 @@ fn capturing_handler(captured: Arc<std::sync::Mutex<Option<serde_json::Value>>>)
     Arc::new(move |req: MockRequest| {
         let captured = captured.clone();
         Box::pin(async move {
-            if matches!(req.path.as_str(), "/login" | "/register") {
+            if matches!(req.path.as_str(), "/v1/auth/login" | "/v1/auth/register") {
                 *captured.lock().unwrap() = serde_json::from_str(&req.body).ok();
             }
             MockResponse::json(200, token_json("access-1", "refresh-1", far_future()))

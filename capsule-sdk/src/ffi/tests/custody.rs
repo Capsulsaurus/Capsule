@@ -65,7 +65,7 @@ impl Custody {
             return;
         }
         let mut sessions = self.sessions.lock().unwrap();
-        if req.method == "POST" && req.path == "/upload" {
+        if req.method == "POST" && req.path == "/v1/upload" {
             let create: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
             let opened: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
             let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
@@ -78,7 +78,7 @@ impl Custody {
             sessions.insert(text(&opened["id"]), (blob, 0));
         } else if req.method == "PATCH"
             && let Some((blob, received)) =
-                sessions.get_mut(req.path.trim_start_matches("/upload/"))
+                sessions.get_mut(req.path.trim_start_matches("/v1/upload/"))
         {
             *received += req.body.len() as u64;
             if *received >= blob.size {
@@ -117,9 +117,15 @@ impl Custody {
                 }))
             }
             ("GET", "/.well-known/capsule/attestation-keys") => json(serde_json::json!({
-                "keys": [{"public": BASE64.encode(attestation_key().verifying_key().to_bytes())}],
+                "server_id": "s",
+                "keys": [{
+                    "key_id": "k",
+                    "public": BASE64.encode(attestation_key().verifying_key().to_bytes()),
+                    "algorithm": "hybrid",
+                    "active_from": "2026-01-01T00:00:00Z",
+                }],
             })),
-            ("POST", "/storage/verify") => {
+            ("POST", "/v1/storage/verify") => {
                 let asked: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
                 let held = self.held.lock().unwrap();
                 let verdicts: Vec<_> = asked["assets"]
@@ -154,9 +160,9 @@ impl Custody {
                     .collect();
                 json(serde_json::json!({"verdicts": verdicts}))
             }
-            ("GET", path) if path.starts_with("/assets/") => {
-                let asset = path.split('/').nth(2).unwrap();
-                json(serde_json::json!({"receipts": self.receipts(asset)}))
+            ("GET", path) if path.starts_with("/v1/assets/") => {
+                let asset = path.split('/').nth(3).unwrap();
+                json(serde_json::json!({"asset_id": asset, "receipts": self.receipts(asset)}))
             }
             _ => None,
         }
@@ -195,10 +201,11 @@ impl Custody {
                     server_sig: attestation_key().sign(&core.signing_bytes()),
                     core,
                 };
-                serde_json::json!({
-                    "receipt_seq": receipt.core.receipt_seq,
-                    "receipt_cbor": BASE64.encode(receipt.to_canonical_cbor()),
-                })
+                serde_json::from_str::<serde_json::Value>(&crate::testmock::receipt_row(
+                    receipt.core.receipt_seq,
+                    &receipt.to_canonical_cbor(),
+                ))
+                .unwrap()
             })
             .collect()
     }
@@ -237,7 +244,7 @@ async fn an_ffi_push_escrows_the_album_keys_first_and_keeps_the_receipts() {
     let first = |prefix: &str| log.iter().position(|line| line.starts_with(prefix));
     let escrowed = first("PUT /v1/auth/escrow/albums/").expect("the album's keys are escrowed");
     assert!(
-        escrowed < first("POST /upload").expect("the asset is sent"),
+        escrowed < first("POST /v1/upload").expect("the asset is sent"),
         "{log:#?}"
     );
 
@@ -275,7 +282,10 @@ async fn an_ffi_push_sends_nothing_the_server_holds() {
     let again = session.push_asset(workspace, asset).await.unwrap();
     assert!(again.pushed.is_empty());
     let log = custody.take_log();
-    assert!(!log.iter().any(|line| line == "POST /upload"), "{log:#?}");
+    assert!(
+        !log.iter().any(|line| line == "POST /v1/upload"),
+        "{log:#?}"
+    );
 }
 
 /// An asset whose album's keys the server does not hold stays on the device, under a code an app
@@ -297,7 +307,10 @@ async fn an_ffi_push_holds_back_an_asset_whose_album_keys_are_not_escrowed() {
     };
     assert_eq!(code.as_deref(), Some("album_keys_not_escrowed"));
     let log = custody.take_log();
-    assert!(!log.iter().any(|line| line == "POST /upload"), "{log:#?}");
+    assert!(
+        !log.iter().any(|line| line == "POST /v1/upload"),
+        "{log:#?}"
+    );
 }
 
 /// A server that no longer publishes a key this library pinned is trusted with nothing: the push
@@ -322,5 +335,8 @@ async fn an_ffi_push_stops_at_a_rewritten_key_history() {
         Err(FfiError::Workspace { .. })
     ));
     let log = custody.take_log();
-    assert!(!log.iter().any(|line| line == "POST /upload"), "{log:#?}");
+    assert!(
+        !log.iter().any(|line| line == "POST /v1/upload"),
+        "{log:#?}"
+    );
 }

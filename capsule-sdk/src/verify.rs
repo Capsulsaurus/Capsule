@@ -28,6 +28,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::HybridVerifyingKey;
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_core::crypto::storage_attestation::{
     ATTESTATION_NONCE_LEN, AttestationNonce, AttestationRejection, DeclaredAsset,
     StorageAttestation, verify_storage_attestation,
@@ -37,9 +38,15 @@ use capsule_library::library::{
     StorageVerifier, VerifierError, release_blobs, verify_receipt,
 };
 use capsule_library::lifecycle::{AssetState, UploadBundle};
-use serde::{Deserialize, Serialize};
 use tracing::{debug, instrument, warn};
 use uuid::Uuid;
+
+use crate::client::absent_unless;
+use crate::client::wire::{Caller, Failed};
+use crate::rest;
+use crate::rest::types::{
+    AssetVerifyRequest, StorageVerdictResponse, StorageVerifyRequest, StorageVerifyResponse,
+};
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
@@ -95,15 +102,18 @@ impl From<crate::auth::AuthError> for VerifyError {
     }
 }
 
-impl From<crate::net::negotiation::SendError> for VerifyError {
-    fn from(err: crate::net::negotiation::SendError) -> Self {
-        match err {
-            crate::net::negotiation::SendError::Upgrade(refusal) => {
-                VerifyError::UpgradeRequired(Box::new(refusal))
-            }
-            crate::net::negotiation::SendError::Transport(error) => {
-                VerifyError::Transport(error.to_string())
-            }
+impl From<Failed> for VerifyError {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Session(error) => error.into(),
+            Failed::Upgrade(refusal) => Self::UpgradeRequired(Box::new(refusal)),
+            Failed::Refused(refusal) => Self::Status {
+                status: refusal.status,
+                code: refusal.code(),
+            },
+            Failed::Malformed(detail) => Self::Malformed(detail),
+            Failed::Cut(cut) => Self::Transport(cut.to_string()),
+            Failed::Transport(detail) => Self::Transport(detail),
         }
     }
 }
@@ -114,36 +124,18 @@ impl From<crate::net::negotiation::SendError> for VerifyError {
 #[derive(Debug, Clone)]
 pub struct StaticToken(pub String);
 
-#[derive(Clone)]
-enum VerifyAuth {
-    /// Drive requests through the SDK session (pre-flight refresh, single-flight, one `401`
-    /// refresh-and-replay).
-    Session(crate::auth::Session),
-    /// A fixed bearer over a plain client (tests).
-    Static {
-        http: reqwest::Client,
-        token: String,
-    },
-}
-
-/// The authorized HTTP transport for the storage-verification + receipt surfaces: the API root
-/// (no trailing slash) plus the authorization seam.
+/// The authorized transport for the storage-verification and receipt surfaces.
 #[derive(Clone)]
 pub struct VerifyTransport {
-    base_url: String,
-    auth: VerifyAuth,
+    caller: Caller,
 }
 
 impl VerifyTransport {
     /// Build a transport that authorizes through an authenticated SDK session — the
-    /// sanctioned production path. `base_url` is the API root (`POST {base}/storage/verify`,
-    /// `GET {base}/upload/{id}/receipt`, `GET {base}/assets/{id}/receipts`); the attestation-key
-    /// record is resolved against its origin instead (see
-    /// [`StorageVerifyClient::fetch_attestation_keys`]).
+    /// sanctioned production path. `base_url` is the API root, with or without its `/v1`.
     pub fn with_session(session: crate::auth::Session, base_url: impl Into<String>) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            auth: VerifyAuth::Session(session),
+            caller: Caller::with_session(session, &base_url.into()),
         }
     }
 
@@ -152,34 +144,17 @@ impl VerifyTransport {
     /// `http` **must** come from [`crate::net::http_builder`] or [`crate::net::http_client`]: a
     /// client built any other way sends no protocol handshake, and every gated route refuses it.
     pub fn with_static_token(
-        http: reqwest::Client,
+        http: crate::net::HttpClient,
         base_url: impl Into<String>,
         token: StaticToken,
     ) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            auth: VerifyAuth::Static {
-                http,
-                token: token.0,
-            },
-        }
-    }
-
-    async fn send<F>(&self, build: F) -> Result<reqwest::Response, VerifyError>
-    where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
-    {
-        match &self.auth {
-            VerifyAuth::Session(session) => Ok(session.execute(build).await?),
-            VerifyAuth::Static { http, token } => Ok(crate::net::negotiation::send_negotiated(
-                build(http).bearer_auth(token),
-            )
-            .await?),
+            caller: Caller::with_token(http, &base_url.into(), token.0),
         }
     }
 }
 
-// ─── Wire DTOs (mirror the server's transport JSON) ─────────────────────────────
+// ─── Verdicts and receipts ─────────────────────────────
 
 /// One asset to verify: the exact blob hashes the client is relying on.
 #[derive(Debug, Clone)]
@@ -188,55 +163,6 @@ pub struct AssetQuery {
     pub asset_id: Uuid,
     /// Every blob content address (as `Hash32`) the client relies on.
     pub blob_hashes: Vec<Hash32>,
-}
-
-#[derive(Serialize)]
-struct AssetVerifyRequestWire {
-    asset_id: String,
-    blob_hashes: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct StorageVerifyRequestWire {
-    assets: Vec<AssetVerifyRequestWire>,
-    deep: bool,
-    /// Present only on a signed request, so an unsigned one is byte-identical to before.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    attestation_nonce: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct BlobVerdictWire {
-    hash: String,
-    role: String,
-    stored: bool,
-    indexed: bool,
-    retrievable: bool,
-    /// Absent when no deep check ran.
-    #[serde(default)]
-    deep: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct StorageVerdictWire {
-    asset_id: String,
-    durable: bool,
-    blobs: Vec<BlobVerdictWire>,
-    checked_at: String,
-}
-
-#[derive(Deserialize)]
-struct StorageVerifyResponseWire {
-    verdicts: Vec<StorageVerdictWire>,
-    /// Base64 of the canonical-CBOR [`StorageAttestation`], on a signed request only.
-    #[serde(default)]
-    attestation: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ApiErrorWire {
-    #[serde(default)]
-    code: Option<String>,
 }
 
 /// The role string the server uses, mapped to the closed core enum (`unknown` and anything
@@ -251,33 +177,36 @@ fn role_from_str(role: &str) -> BlobRole {
     }
 }
 
-impl StorageVerdictWire {
-    fn into_core(self) -> Result<StorageVerdict, VerifyError> {
-        let asset_id = Uuid::parse_str(&self.asset_id)
-            .map_err(|e| VerifyError::Malformed(format!("verdict asset_id: {e}")))?;
-        let blobs = self
-            .blobs
-            .into_iter()
-            .map(|b| {
-                let hash = Hash32::from_hex(&b.hash)
-                    .map_err(|_| VerifyError::Malformed(format!("blob hash: {}", b.hash)))?;
-                Ok(BlobVerdict {
-                    hash,
-                    role: role_from_str(&b.role),
-                    stored: b.stored,
-                    indexed: b.indexed,
-                    retrievable: b.retrievable,
-                    deep: b.deep.as_deref().map(DeepResult::from_wire),
-                })
+/// The core verdict an unsigned answer states.
+fn verdict_of(wire: StorageVerdictResponse) -> Result<StorageVerdict, VerifyError> {
+    let asset_id = Uuid::parse_str(&wire.asset_id)
+        .map_err(|e| VerifyError::Malformed(format!("verdict asset_id: {e}")))?;
+    let blobs = wire
+        .blobs
+        .into_iter()
+        .map(|b| {
+            let hash = Hash32::from_hex(&b.hash)
+                .map_err(|_| VerifyError::Malformed(format!("blob hash: {}", b.hash)))?;
+            Ok(BlobVerdict {
+                hash,
+                role: role_from_str(&b.role),
+                stored: b.stored,
+                indexed: b.indexed,
+                retrievable: b.retrievable,
+                deep: b
+                    .deep
+                    .as_option()
+                    .map(String::as_str)
+                    .map(DeepResult::from_wire),
             })
-            .collect::<Result<Vec<_>, VerifyError>>()?;
-        Ok(StorageVerdict {
-            asset_id,
-            durable: self.durable,
-            blobs,
-            checked_at: self.checked_at,
         })
-    }
+        .collect::<Result<Vec<_>, VerifyError>>()?;
+    Ok(StorageVerdict {
+        asset_id,
+        durable: wire.durable,
+        blobs,
+        checked_at: wire.checked_at,
+    })
 }
 
 /// A signed verdict that verified for the request it answers.
@@ -325,31 +254,6 @@ fn signed_verdicts(attestation: &StorageAttestation) -> Result<Vec<StorageVerdic
         .collect()
 }
 
-/// One entry of the `GET /assets/{id}/receipts` chain: `receipt_cbor` is base64 of the full
-/// signed canonical-CBOR receipt (the route's other fields are a reading of those bytes and are
-/// not trusted). `GET /upload/{id}/receipt` does **not** use this shape — it serves the raw
-/// `application/cbor` bytes; see [`StorageVerifyClient::fetch_receipt`].
-#[derive(Deserialize)]
-struct ReceiptWire {
-    receipt_cbor: String,
-}
-
-#[derive(Deserialize)]
-struct AssetReceiptsResponseWire {
-    receipts: Vec<ReceiptWire>,
-}
-
-/// The `.well-known` attestation-key publication (append-only history).
-#[derive(Deserialize)]
-struct PublishedKeyWire {
-    public: String,
-}
-
-#[derive(Deserialize)]
-struct WellKnownAttestationWire {
-    keys: Vec<PublishedKeyWire>,
-}
-
 // ─── The client ─────────────────────────────────────────────────────────────────
 
 /// The storage-verification + custody-receipt client over an authorized [`VerifyTransport`].
@@ -374,10 +278,7 @@ impl StorageVerifyClient {
         deep: bool,
     ) -> Result<Vec<StorageVerdict>, VerifyError> {
         let wire = self.post_verify(assets, deep, None).await?;
-        wire.verdicts
-            .into_iter()
-            .map(StorageVerdictWire::into_core)
-            .collect()
+        wire.verdicts.into_iter().map(verdict_of).collect()
     }
 
     /// `POST /storage/verify` for the **signed** verdict, bound to `nonce`, verified under
@@ -400,7 +301,7 @@ impl StorageVerifyClient {
         pinned_keys: &[HybridVerifyingKey],
     ) -> Result<VerifiedAttestation, VerifyError> {
         let wire = self.post_verify(assets, deep, Some(nonce)).await?;
-        let encoded = wire.attestation.ok_or_else(|| {
+        let encoded = wire.attestation.as_option().ok_or_else(|| {
             VerifyError::Malformed("a signed verdict was asked for and none came back".into())
         })?;
         let cbor = base64::engine::general_purpose::STANDARD
@@ -441,28 +342,38 @@ impl StorageVerifyClient {
         assets: &[AssetQuery],
         deep: bool,
         nonce: Option<&AttestationNonce>,
-    ) -> Result<StorageVerifyResponseWire, VerifyError> {
-        let body = StorageVerifyRequestWire {
+    ) -> Result<StorageVerifyResponse, VerifyError> {
+        let body = StorageVerifyRequest {
             assets: assets
                 .iter()
-                .map(|a| AssetVerifyRequestWire {
+                .map(|a| AssetVerifyRequest {
                     asset_id: a.asset_id.to_string(),
                     blob_hashes: a.blob_hashes.iter().map(Hash32::to_hex).collect(),
                 })
                 .collect(),
-            deep,
-            attestation_nonce: nonce.map(|nonce| Hash32::from_bytes(*nonce).to_hex()),
+            deep: Some(deep),
+            attestation_nonce: absent_unless(
+                nonce.map(|nonce| Hash32::from_bytes(*nonce).to_hex()),
+            ),
         };
-        let url = format!("{}/storage/verify", self.transport.base_url);
-        let response = self
+        let answer = self
             .transport
-            .send(|http| http.post(&url).json(&body))
+            .caller
+            .call(|client| {
+                let body = body.clone();
+                async move {
+                    client
+                        .verify_storage(
+                            rest::VerifyStorageParamsRequired {
+                                x_capsule_protocol: PROTOCOL_VERSION.into(),
+                            },
+                            body,
+                        )
+                        .await
+                }
+            })
             .await?;
-        let response = check_status(response).await?;
-        response
-            .json()
-            .await
-            .map_err(|e| VerifyError::Malformed(e.to_string()))
+        Ok(answer.into_inner())
     }
 
     /// `GET /upload/{id}/receipt`: the session-window custody-receipt fetch (pairs with lost-ACK
@@ -475,13 +386,21 @@ impl StorageVerifyClient {
     /// cover.
     #[instrument(skip_all, fields(%upload_id))]
     pub async fn fetch_receipt(&self, upload_id: Uuid) -> Result<CustodyReceipt, VerifyError> {
-        let url = format!("{}/upload/{upload_id}/receipt", self.transport.base_url);
-        let response = self.transport.send(|http| http.get(&url)).await?;
-        let response = check_status(response).await?;
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| VerifyError::Transport(e.to_string()))?;
+        let bytes = self
+            .transport
+            .caller
+            .call(|client| async move {
+                client
+                    .get_upload_receipt(
+                        upload_id.to_string(),
+                        rest::GetUploadReceiptParamsRequired {
+                            x_capsule_protocol: PROTOCOL_VERSION.into(),
+                        },
+                    )
+                    .await
+            })
+            .await?
+            .into_inner();
         debug!(len = bytes.len(), "custody receipt bytes received");
         decode_receipt_cbor(&bytes)
     }
@@ -493,13 +412,21 @@ impl StorageVerifyClient {
         &self,
         asset_id: Uuid,
     ) -> Result<Vec<CustodyReceipt>, VerifyError> {
-        let url = format!("{}/assets/{asset_id}/receipts", self.transport.base_url);
-        let response = self.transport.send(|http| http.get(&url)).await?;
-        let response = check_status(response).await?;
-        let wire: AssetReceiptsResponseWire = response
-            .json()
-            .await
-            .map_err(|e| VerifyError::Malformed(e.to_string()))?;
+        let wire = self
+            .transport
+            .caller
+            .call(|client| async move {
+                client
+                    .get_asset_receipts(
+                        asset_id.to_string(),
+                        rest::GetAssetReceiptsParamsRequired {
+                            x_capsule_protocol: PROTOCOL_VERSION.into(),
+                        },
+                    )
+                    .await
+            })
+            .await?
+            .into_inner();
         wire.receipts
             .iter()
             .map(|r| decode_receipt_b64(&r.receipt_cbor))
@@ -513,19 +440,15 @@ impl StorageVerifyClient {
     /// after). Every published key is returned so a receipt's `server_key_id` resolves against the whole
     /// history — a pre-rotation receipt still verifies.
     ///
-    /// The record lives at the **origin** (RFC 8615), not under the API root the other methods
-    /// use: the transport's `base_url` path (`/v1`) is replaced, not extended. A base that does
-    /// not parse as a URL is a [`VerifyError::Transport`] raised before any request is sent.
+    /// The record lives at the **origin** (RFC 8615), not under `/v1`.
     #[instrument(skip_all)]
     pub async fn fetch_attestation_keys(&self) -> Result<Vec<HybridVerifyingKey>, VerifyError> {
-        let url = well_known_url(&self.transport.base_url, ATTESTATION_KEYS_PATH)?;
-        debug!(%url, "fetching attestation keys");
-        let response = self.transport.send(|http| http.get(url.clone())).await?;
-        let response = check_status(response).await?;
-        let wire: WellKnownAttestationWire = response
-            .json()
-            .await
-            .map_err(|e| VerifyError::Malformed(e.to_string()))?;
+        let wire = self
+            .transport
+            .caller
+            .call(|client| async move { client.attestation_keys().await })
+            .await?
+            .into_inner();
         wire.keys
             .iter()
             .map(|k| {
@@ -537,18 +460,6 @@ impl StorageVerifyClient {
             })
             .collect()
     }
-}
-
-/// The attestation-key record's path, served at the server's origin
-/// (`capsule-server/src/routes/well_known.rs`).
-const ATTESTATION_KEYS_PATH: &str = "/.well-known/capsule/attestation-keys";
-
-/// Resolve a `.well-known` `path` against the origin of the API root `base_url`: scheme, host
-/// and port are kept, the API path (`/v1`) and any query are dropped.
-fn well_known_url(base_url: &str, path: &str) -> Result<reqwest::Url, VerifyError> {
-    reqwest::Url::parse(base_url)
-        .and_then(|base| base.join(path))
-        .map_err(|e| VerifyError::Transport(format!("base url {base_url:?}: {e}")))
 }
 
 /// Decode a receipt carried as base64 inside a JSON document (the asset-receipts chain).
@@ -563,20 +474,6 @@ fn decode_receipt_b64(b64: &str) -> Result<CustodyReceipt, VerifyError> {
 fn decode_receipt_cbor(bytes: &[u8]) -> Result<CustodyReceipt, VerifyError> {
     CustodyReceipt::from_canonical_cbor(bytes)
         .map_err(|e| VerifyError::Malformed(format!("receipt cbor: {e}")))
-}
-
-async fn check_status(response: reqwest::Response) -> Result<reqwest::Response, VerifyError> {
-    let status = response.status().as_u16();
-    if (200..300).contains(&status) {
-        return Ok(response);
-    }
-    // The stable `error.*` code rides the JSON body (like the upload/verify surfaces).
-    let code = response
-        .json::<ApiErrorWire>()
-        .await
-        .ok()
-        .and_then(|e| e.code);
-    Err(VerifyError::Status { status, code })
 }
 
 // ─── The 60-second re-verify window + release coordination ─────────────────────

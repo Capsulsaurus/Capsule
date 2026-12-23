@@ -33,7 +33,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use capsule_i18n::error_codes;
 use reqwest::header::HeaderMap;
-use reqwest::{Method, StatusCode, Url};
+use reqwest::{Method, Url};
 
 /// The request header carrying the protocol date a request is written against.
 pub const PROTOCOL_HEADER: &str = "x-capsule-protocol";
@@ -252,29 +252,6 @@ pub fn preflight(method: &Method, url: &Url, protocol: &str) -> Result<(), Upgra
     }
 }
 
-/// Latch a response's window and map a `426` to [`UpgradeRequired`]; every other response is
-/// returned untouched for its caller to read.
-///
-/// # Errors
-///
-/// [`UpgradeRequired`] for a `426`, with the problem's `detail` (or the body as text) as its
-/// message.
-pub async fn screen(
-    protocol: &str,
-    response: reqwest::Response,
-) -> Result<reqwest::Response, UpgradeRequired> {
-    observe(response.url(), response.headers());
-    if response.status() != StatusCode::UPGRADE_REQUIRED {
-        return Ok(response);
-    }
-    let headers = response.headers().clone();
-    let url = response.url().clone();
-    let text = response.text().await.unwrap_or_default();
-    let refusal = UpgradeRequired::refused(&headers, protocol, problem_detail(&text));
-    tracing::warn!(%url, "server refused this client's protocol: {refusal}");
-    Err(refusal)
-}
-
 /// Drop whatever window `url`'s origin latched. A server that comes back on a reused address
 /// (a test's ephemeral port, a redeployed host) starts from nothing rather than from the window
 /// a previous server there advertised.
@@ -292,53 +269,6 @@ pub(crate) fn forget_addr(addr: std::net::SocketAddr) {
     if let Ok(url) = Url::parse(&format!("http://{addr}")) {
         forget(&url);
     }
-}
-
-/// Why a [`send_negotiated`] or [`send_screened`] did not yield a response to read.
-#[derive(Debug)]
-pub(crate) enum SendError {
-    /// The window refused it, before it left or with the server's `426`.
-    Upgrade(UpgradeRequired),
-    /// The request could not be built or did not reach an answer.
-    Transport(reqwest::Error),
-}
-
-impl From<reqwest::Error> for SendError {
-    fn from(error: reqwest::Error) -> Self {
-        Self::Transport(error)
-    }
-}
-
-impl From<UpgradeRequired> for SendError {
-    fn from(refusal: UpgradeRequired) -> Self {
-        Self::Upgrade(refusal)
-    }
-}
-
-/// Send a data request through the window: a write the latched window refuses never leaves,
-/// the response's window is latched, and a `426` is [`SendError::Upgrade`]. Every hand-written
-/// data path's send goes through here.
-pub(crate) async fn send_negotiated(
-    builder: reqwest::RequestBuilder,
-) -> Result<reqwest::Response, SendError> {
-    let (client, request) = builder.build_split();
-    let request = request?;
-    let protocol = protocol_of(request.headers());
-    preflight(request.method(), request.url(), &protocol)?;
-    let response = super::execute(&client, request).await?;
-    Ok(screen(&protocol, response).await?)
-}
-
-/// [`send_negotiated`] without the pre-flight: for session upkeep, which only the server's own
-/// `426` refuses (a read needs a live session, and reads keep working against any server).
-pub(crate) async fn send_screened(
-    builder: reqwest::RequestBuilder,
-) -> Result<reqwest::Response, SendError> {
-    let (client, request) = builder.build_split();
-    let request = request?;
-    let protocol = protocol_of(request.headers());
-    let response = super::execute(&client, request).await?;
-    Ok(screen(&protocol, response).await?)
 }
 
 /// The English detail of a problem body: `detail`, else the legacy `error`, else the text.

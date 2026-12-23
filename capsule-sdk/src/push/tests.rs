@@ -9,8 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_i18n::error_codes;
@@ -62,7 +60,10 @@ fn manifest_envelope_mirrors_the_signed_manifest() {
 
     assert_eq!(envelope.crypto_suite_id, bundle.crypto_suite_id);
     assert_eq!(envelope.protocol_version, bundle.protocol_version);
-    assert_eq!(envelope.album_id, Some(bundle.album_id.to_string()));
+    assert_eq!(
+        envelope.album_id,
+        Nullable::Value(bundle.album_id.to_string())
+    );
     assert_eq!(envelope.file_id, bundle.asset_id.to_string());
     assert_eq!(envelope.amk_version, bundle.amk_version);
     assert_eq!(envelope.ciphertext_hash, hash);
@@ -73,7 +74,7 @@ fn manifest_envelope_mirrors_the_signed_manifest() {
         "a plain import is key-derived"
     );
     assert_eq!(
-        envelope.metadata_blob_hash,
+        envelope.metadata_blob_hash.clone().into_option(),
         bundle.metadata_blob_hash.map(|h| h.to_hex())
     );
     assert_eq!(envelope.created_by_user, bundle.created_by_user.to_string());
@@ -84,8 +85,12 @@ fn manifest_envelope_mirrors_the_signed_manifest() {
     assert_eq!(envelope.client_version, bundle.client_version);
     assert_eq!(envelope.timestamp, bundle.timestamp);
     assert_eq!(envelope.action, "create", "a first import is a create");
-    assert_eq!(envelope.prior_provenance_hash, None, "create has no prior");
-    assert_eq!(envelope.retention_until, None);
+    assert_eq!(
+        envelope.prior_provenance_hash,
+        Nullable::Absent,
+        "create has no prior"
+    );
+    assert_eq!(envelope.retention_until, Nullable::Absent);
 
     // The consistency the server enforces at invariant 15, for every blob of the bundle.
     for (blob, blob_hash) in bundle_blobs(&bundle) {
@@ -130,16 +135,32 @@ fn only_a_derivative_declares_its_role_and_format() {
         if blob.role == BlobRole::Derivative {
             derivatives += 1;
             assert_eq!(blob.derivative_role, Some(DerivativeRole::Preview));
-            assert_eq!(envelope.derivative_role.as_deref(), Some("preview"));
-            assert_eq!(envelope.derivative_format.as_deref(), Some("image/jxl"));
             assert_eq!(
-                envelope.derivative_format.as_deref(),
+                envelope.derivative_role.as_option().map(String::as_str),
+                Some("preview")
+            );
+            assert_eq!(
+                envelope.derivative_format.as_option().map(String::as_str),
+                Some("image/jxl")
+            );
+            assert_eq!(
+                envelope.derivative_format.as_option().map(String::as_str),
                 Some(request.content_type.as_str())
             );
         } else {
             assert_eq!(blob.derivative_role, None);
-            assert_eq!(envelope.derivative_role, None, "{:?}", blob.role);
-            assert_eq!(envelope.derivative_format, None, "{:?}", blob.role);
+            assert_eq!(
+                envelope.derivative_role,
+                Nullable::Absent,
+                "{:?}",
+                blob.role
+            );
+            assert_eq!(
+                envelope.derivative_format,
+                Nullable::Absent,
+                "{:?}",
+                blob.role
+            );
         }
     }
     assert_eq!(derivatives, 1);
@@ -562,7 +583,7 @@ impl CustodyServer {
         let body: serde_json::Value =
             serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/storage/verify") => self.verdict(&body),
+            ("POST", "/v1/storage/verify") => self.verdict(&body),
             ("POST", _) => self.create(&body),
             ("PATCH", path) => self.chunk(req, path),
             ("HEAD", path) if self.faults.finalize_fails => self.failed_head(path),
@@ -654,11 +675,7 @@ impl CustodyServer {
             .iter()
             .filter_map(|hash| self.issued.get(hash))
             .map(|receipt| {
-                let b64 = BASE64.encode(receipt.to_canonical_cbor());
-                format!(
-                    r#"{{"receipt_seq":{},"receipt_cbor":{b64:?}}}"#,
-                    receipt.core.receipt_seq
-                )
+                crate::testmock::receipt_row(receipt.core.receipt_seq, &receipt.to_canonical_cbor())
             })
             .collect();
         MockResponse::new(200, "OK").json_body(format!(

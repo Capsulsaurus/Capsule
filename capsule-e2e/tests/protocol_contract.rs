@@ -27,6 +27,7 @@ use capsule_sdk::push::{bundle_blobs, create_request};
 use capsule_sdk::recovery::{RecoveryClient, RecoveryError};
 use capsule_sdk::rest;
 use capsule_sdk::upload::{UploadClient, UploadError, UploadTransport};
+use secrecy::ExposeSecret as _;
 
 const DEFAULT_MIN: &str = "2026-01-01";
 const DEFAULT_MAX: &str = "2026-12-31";
@@ -127,13 +128,17 @@ async fn e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window() {
     let server = Server::boot().await;
     let device = Device::register(&server, "reader").await;
     let feed = format!("{}/v1/sync", server.base_url());
+    let token = device.session.bearer().await.expect("the session is live");
+    let http = capsule_sdk::net::http_client().expect("an HTTP client");
+    let read_at = |date: &str| {
+        http.get(&feed)
+            .header("x-capsule-protocol", date)
+            .bearer_auth(token.expose_secret())
+            .send()
+    };
 
     // An explicit header wins over the transport's default: the request leaves at `1999-01-01`.
-    let response = device
-        .session
-        .execute(|http| http.get(&feed).header("x-capsule-protocol", STALE))
-        .await
-        .expect("the feed answers");
+    let response = read_at(STALE).await.expect("the feed answers");
     assert_eq!(
         response.status().as_u16(),
         200,
@@ -155,11 +160,7 @@ async fn e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window() {
         Some(DEFAULT_MAX)
     );
 
-    let malformed = device
-        .session
-        .execute(|http| http.get(&feed).header("x-capsule-protocol", "yesterday"))
-        .await
-        .expect("the gate answers");
+    let malformed = read_at("yesterday").await.expect("the gate answers");
     assert_eq!(malformed.status().as_u16(), 400);
     let problem: serde_json::Value = malformed.json().await.expect("a problem body");
     assert_eq!(problem["code"], "error.request.malformed");

@@ -114,12 +114,9 @@ async fn ffi_login_upload_status_round_trip() {
     let server =
         MockServer::start(
             |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-                ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-                ("POST", "/auth/logout") => {
-                    MockResponse::new(200, "OK").json_body(r#"{"error":"ok"}"#)
-                }
+                ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
                 // Fresh upload session (offset 0).
-                ("POST", "/upload") => MockResponse::new(201, "Created")
+                ("POST", "/v1/upload") => MockResponse::new(201, "Created")
                     .header("X-Capsule-Offset", "0")
                     .json_body(
                         serde_json::json!({
@@ -130,9 +127,11 @@ async fn ffi_login_upload_status_round_trip() {
                         .to_string(),
                     ),
                 // Chunk accepted; no offset header → the client advances by chunk length.
-                ("PATCH", "/upload/sess-1") => MockResponse::new(200, "OK"),
+                ("PATCH", "/v1/upload/sess-1") | ("POST", "/v1/auth/logout") => {
+                    MockResponse::new(204, "No Content")
+                }
                 // Status (HEAD): fully received, finalizing.
-                ("HEAD", "/upload/sess-1") => MockResponse::new(200, "OK")
+                ("HEAD", "/v1/upload/sess-1") => MockResponse::new(200, "OK")
                     .header("X-Capsule-Offset", SIZE.to_string())
                     .header("X-Capsule-Content-Length", SIZE.to_string())
                     .header("X-Capsule-Upload-Status", "finalizing"),
@@ -142,8 +141,8 @@ async fn ffi_login_upload_status_round_trip() {
         .await;
 
     let client = FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,
@@ -229,8 +228,8 @@ async fn drain_until_finalize(progress: &FfiTransferSubscription) -> Vec<FfiTran
 async fn ffi_upload_surfaces_duplicate_blob_merge() {
     let server = MockServer::start(|req: &MockRequest| match (req.method.as_str(), req.path.as_str())
     {
-        ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-        ("POST", "/upload") => MockResponse::new(409, "Conflict").json_body(
+        ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+        ("POST", "/v1/upload") => MockResponse::new(409, "Conflict").json_body(
             r#"{"error":"This content is already stored as asset asset-xyz","code":"error.upload.duplicate_blob"}"#,
         ),
         _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
@@ -238,8 +237,8 @@ async fn ffi_upload_surfaces_duplicate_blob_merge() {
     .await;
 
     let client = FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,
@@ -281,7 +280,7 @@ async fn ffi_login_invalid_credentials_carries_catalog_code() {
     let server =
         MockServer::start(
             |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-                ("POST", "/auth/login") => MockResponse::new(401, "Unauthorized")
+                ("POST", "/v1/auth/login") => MockResponse::new(401, "Unauthorized")
                     .json_body(r#"{"error":"Invalid credentials"}"#),
                 _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
             },
@@ -289,8 +288,8 @@ async fn ffi_login_invalid_credentials_carries_catalog_code() {
         .await;
 
     let client = FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,
@@ -335,8 +334,14 @@ fn ffi_manifest_envelope_carries_the_derivative_pair_both_ways() {
     ffi.derivative_format = Some("image/jxl".into());
 
     let sdk = ManifestEnvelope::from(ffi);
-    assert_eq!(sdk.derivative_role.as_deref(), Some("thumbnail"));
-    assert_eq!(sdk.derivative_format.as_deref(), Some("image/jxl"));
+    assert_eq!(
+        sdk.derivative_role.as_option().map(String::as_str),
+        Some("thumbnail")
+    );
+    assert_eq!(
+        sdk.derivative_format.as_option().map(String::as_str),
+        Some("image/jxl")
+    );
 
     let back = FfiManifestEnvelope::from(sdk);
     assert_eq!(back.derivative_role.as_deref(), Some("thumbnail"));
@@ -439,8 +444,8 @@ async fn flow_server() -> MockServer {
     let escrow: Arc<std::sync::Mutex<Vec<u8>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     MockServer::start(
         move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-            ("POST", "/upload") => MockResponse::new(201, "Created")
+            ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+            ("POST", "/v1/upload") => MockResponse::new(201, "Created")
                 .header("X-Capsule-Offset", "0")
                 .json_body(
                     serde_json::json!({
@@ -450,7 +455,7 @@ async fn flow_server() -> MockServer {
                     })
                     .to_string(),
                 ),
-            ("PATCH", "/upload/sess-1") => MockResponse::new(200, "OK"),
+            ("PATCH", "/v1/upload/sess-1") => MockResponse::new(204, "No Content"),
             ("PUT", "/api/v1/auth/escrow") => {
                 let replaced = if let Ok(mut stored) = escrow.lock() {
                     let replaced = !stored.is_empty();
@@ -490,7 +495,7 @@ async fn flow_server() -> MockServer {
             }
             // As the real server does, a publish without the identity key is a `400`: the
             // document carries the key's signature but not the key.
-            ("POST", "/api/devices/directory") => {
+            ("POST", "/api/v1/auth/devices/directory") => {
                 if req.header("X-Capsule-Identity-Key").is_some() {
                     MockResponse::new(200, "OK").json_body(r#"{"directory_version":1}"#)
                 } else {
@@ -555,8 +560,8 @@ async fn ffi_enroll_album_seal_upload_sync_apply_round_trip() {
 
     // 4. Upload, in ladder order, through the session handle.
     let session = FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,
@@ -809,8 +814,8 @@ fn recording_uploads(
 ) -> impl Fn(&MockRequest) -> MockResponse + Send + Sync + 'static {
     let sessions = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-        ("POST", "/upload") => {
+        ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+        ("POST", "/v1/upload") => {
             let id = format!(
                 "sess-{}",
                 sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
@@ -826,16 +831,16 @@ fn recording_uploads(
                     .to_string(),
                 )
         }
-        ("PATCH", path) if path.starts_with("/upload/sess-") => {
+        ("PATCH", path) if path.starts_with("/v1/upload/sess-") => {
             let offset = req
                 .header("X-Capsule-Offset")
                 .and_then(|o| o.parse().ok())
                 .unwrap_or(u64::MAX);
-            let session = path.trim_start_matches("/upload/").to_string();
+            let session = path.trim_start_matches("/v1/upload/").to_string();
             if let Ok(mut chunks) = chunks.lock() {
                 chunks.push((session, offset, req.body.clone()));
             }
-            MockResponse::new(200, "OK")
+            MockResponse::new(204, "No Content")
         }
         _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
     }
@@ -843,8 +848,8 @@ fn recording_uploads(
 
 async fn login(server: &MockServer) -> Arc<FfiSession> {
     FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,
@@ -1150,8 +1155,8 @@ async fn lane_upload_server(
     let server = MockServer::start(custody::with_custody(
         Arc::default(),
         move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-            ("POST", "/upload") => {
+            ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+            ("POST", "/v1/upload") => {
                 let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
                 let asset = body["manifest_envelope"]["file_id"]
                     .as_str()
@@ -1174,8 +1179,8 @@ async fn lane_upload_server(
                     )
                     .after(create_delay)
             }
-            ("PATCH", path) if path.starts_with("/upload/sess-") => {
-                let id = path.trim_start_matches("/upload/");
+            ("PATCH", path) if path.starts_with("/v1/upload/sess-") => {
+                let id = path.trim_start_matches("/v1/upload/");
                 let (asset, size) = sessions.lock().unwrap()[id].clone();
                 seen.lock().unwrap().push(LaneRequest::Chunk(asset.clone()));
                 let offset: u64 = req
@@ -1479,7 +1484,7 @@ async fn range_server(
 ) -> MockServer {
     MockServer::start(
         move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+            ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
             ("GET", path) if path == format!("/v1/blob/{hash}") => {
                 let range = req
                     .header("Range")
@@ -1664,8 +1669,8 @@ async fn ffi_fetch_blob_to_path_keeps_a_refused_refresh_an_auth_error() {
     let server =
         MockServer::start(
             |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-                ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-                ("POST", "/auth/refresh") => MockResponse::api_error(
+                ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+                ("POST", "/v1/auth/refresh") => MockResponse::api_error(
                     401,
                     "Unauthorized",
                     "error.auth.session_expired",
@@ -1704,8 +1709,8 @@ async fn ffi_fetch_blob_to_path_keeps_a_failing_refresh_transient() {
     let server =
         MockServer::start(
             |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-                ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
-                ("POST", "/auth/refresh") => MockResponse::api_error(
+                ("POST", "/v1/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
+                ("POST", "/v1/auth/refresh") => MockResponse::api_error(
                     503,
                     "Service Unavailable",
                     "error.server.unavailable",
@@ -2182,8 +2187,8 @@ async fn ffi_escrow_and_device_directory_round_trip() {
 
     let server = flow_server().await;
     let session = FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,
@@ -3747,7 +3752,7 @@ async fn records_server(records: Vec<Vec<u8>>) -> MockServer {
             .strip_prefix("/v1/blob/")
             .and_then(|hash| held.get(hash));
         match (req.method.as_str(), blob) {
-            ("POST", _) if req.path == "/auth/login" => {
+            ("POST", _) if req.path == "/v1/auth/login" => {
                 MockResponse::new(200, "OK").json_body(token_json())
             }
             ("GET", Some(blob)) => {
