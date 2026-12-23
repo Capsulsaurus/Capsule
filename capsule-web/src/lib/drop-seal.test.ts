@@ -20,13 +20,9 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
 import * as wasm from '@/generated/wasm/capsule_wasm';
-import {
-    dropPassphraseProof,
-    initDropWasm,
-    sealDrop,
-    sealDropDerand,
-} from './drop-seal';
+import { dropPassphraseProof, sealDrop, sealDropDerand } from './drop-seal';
 import { sha256Hex } from './drop-upload';
+import { loadWasm } from './test-server';
 
 interface Fixture {
     dropSeedHex: string;
@@ -65,13 +61,7 @@ const fixture: Fixture = JSON.parse(
 const bytes = (b64: string): Uint8Array<ArrayBuffer> =>
     new Uint8Array(Buffer.from(b64, 'base64'));
 
-beforeAll(async () => {
-    await initDropWasm({
-        module_or_path: readFileSync(
-            new URL('../generated/wasm/capsule_wasm_bg.wasm', import.meta.url),
-        ),
-    });
-});
+beforeAll(loadWasm);
 
 describe('guest-drop cross-language KAT', () => {
     test('the browser derand seal reproduces the Rust seal byte-for-byte', () => {

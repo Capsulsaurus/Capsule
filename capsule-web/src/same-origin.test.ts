@@ -7,12 +7,12 @@ import { join } from 'node:path';
 
 const SRC = import.meta.dir;
 
-/** Every source file under `src/` that ships, by path relative to it. */
+/** Every source file under `src/` that ships, by path relative to it: no test, and no helper of one. */
 function sources(): string[] {
     return readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter(
         (path) =>
             /\.(css|tsx?)$/.test(path) &&
-            !/\.test\.tsx?$/.test(path) &&
+            !/(\.test\.tsx?|[\\/]test-server\.ts)$/.test(path) &&
             !/^(generated|i18n[\\/]messages)[\\/]/.test(path),
     );
 }

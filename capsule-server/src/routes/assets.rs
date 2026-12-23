@@ -47,6 +47,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::routes::storage::StorageTag;
 use crate::store::{AssetId, UserId};
 use crate::verify::VerifyContext;
@@ -146,6 +147,9 @@ pub enum AssetReceiptsRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -174,6 +178,7 @@ pub async fn get_asset_receipts(
         .map_err(|error| {
             tracing::error!(%error, asset_id = %asset, "the asset index could not answer");
             AssetReceiptsRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::STORAGE_UNAVAILABLE.into(),
             }
         })?
@@ -190,6 +195,7 @@ pub async fn get_asset_receipts(
         .map_err(|error| {
             tracing::error!(%error, asset_id = %asset, "the receipt log could not answer");
             AssetReceiptsRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::STORAGE_UNAVAILABLE.into(),
             }
         })?;

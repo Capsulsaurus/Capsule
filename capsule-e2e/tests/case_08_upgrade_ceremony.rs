@@ -86,7 +86,7 @@ async fn e2e_case_8_a_proposed_upgrade_quiesces_the_album_until_it_is_aborted() 
     let blobs = bundle_blobs(&bundle);
     let (blob, hash) = blobs.first().expect("a T0 blob");
     let request = create_request(&bundle, blob, hash);
-    assert!(request.intent_id.is_none());
+    assert!(request.intent_id.is_absent());
     let refused = a
         .upload_client(&server)
         .create_session(&request)

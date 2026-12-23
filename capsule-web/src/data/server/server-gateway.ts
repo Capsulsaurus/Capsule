@@ -23,12 +23,7 @@ import type { Album, Asset } from '@/domain';
 import { getAccessToken } from '@/lib/auth';
 import type { CapsuleGateway } from '../gateway';
 import { IndexedDbPersistence, type SyncPersistence } from './sync/persistence';
-import {
-    type AlbumSummary,
-    type AssetRecord,
-    CLIENT_MAX_PROTOCOL,
-    SyncStore,
-} from './sync/store';
+import { type AlbumSummary, type AssetRecord, SyncStore } from './sync/store';
 import {
     RestSyncTransport,
     type SyncTransport,
@@ -218,7 +213,6 @@ export function createBrowserServerGateway(): ServerGateway {
     return new ServerGateway({
         transport: new RestSyncTransport({
             baseUrl: API_BASE,
-            protocol: CLIENT_MAX_PROTOCOL,
             accessToken: getAccessToken,
         }),
         store: new SyncStore(),

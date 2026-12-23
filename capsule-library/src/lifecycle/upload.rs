@@ -31,7 +31,7 @@ use capsule_core::crypto::provenance::{
 use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
 use uuid::Uuid;
 
-use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir};
+use super::{AlbumKeys, AssetState, LifecycleError, Result, Workspace, media_dir, original_error};
 use crate::db::upload_guard::UploadGuardRow;
 
 /// The original media types the upload protocol's closed `content_type` enum names for this
@@ -320,7 +320,7 @@ pub struct OriginalChanged {
 /// A cheap stand-in for the content: an edit that keeps every one of these is not seen. The
 /// per-chunk authentication tags recorded beside it close that gap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct FileIdentity {
+pub(super) struct FileIdentity {
     len: u64,
     modified: Option<std::time::SystemTime>,
     file_id: Option<(u64, u64)>,
@@ -329,7 +329,7 @@ struct FileIdentity {
 
 impl FileIdentity {
     /// The identity of the file at `path` now.
-    fn of(path: &std::path::Path) -> io::Result<Self> {
+    pub(super) fn of(path: &std::path::Path) -> io::Result<Self> {
         let meta = fs::metadata(path)?;
         #[cfg(unix)]
         let (file_id, status_changed) = {
@@ -350,7 +350,7 @@ impl FileIdentity {
     }
 
     /// What differs between `self` (as recorded) and `now`, or `None` when nothing does.
-    fn difference(&self, now: &Self) -> Option<String> {
+    pub(super) fn difference(&self, now: &Self) -> Option<String> {
         if self.len != now.len {
             return Some(format!("its length is {} bytes, not {}", now.len, self.len));
         }
@@ -853,7 +853,7 @@ impl Workspace {
             core.nonce_prefix,
             core.plaintext_size,
         )
-        .map_err(|e| LifecycleError::Io(format!("{}: {e}", path.display())))?;
+        .map_err(|e| original_error(asset.asset_id, &e))?;
         if rederived.ciphertext_hash != core.ciphertext_hash
             || rederived.plaintext_size != core.plaintext_size
         {

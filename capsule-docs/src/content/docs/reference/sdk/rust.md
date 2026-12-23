@@ -22,12 +22,11 @@ typed errors. It is documented once, as the [](/reference/api/) reference, not a
 
 What the crate writes by hand is orchestration over those generated calls, never a second parser.
 
-- `upload` drives the resumable upload state machine, the one protocol too stateful for
-  request-and-response generation. Its contract is [](/design/transfer/upload/).
+- `upload` drives the resumable upload state machine over the generated upload operations. Its contract is [](/design/transfer/upload/).
 - `sync` drives the cursor and anti-rewind state machine over the generated `GET /v1/sync`
   operation. Its contract is [](/design/sync/).
-- `directory`, `upgrade` and the receipt fetch in `verify` are the `application/cbor` operations
-  the generator cannot lower yet.
+- `directory`, `upgrade` and the receipt fetch in `verify` carry signed CBOR documents as the exact
+  bytes that were signed, and verify them.
 
 ## Authentication
 

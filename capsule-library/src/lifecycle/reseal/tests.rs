@@ -325,13 +325,8 @@ fn an_asset_with_more_than_its_create_is_refused() {
     assert_eq!(ws.asset(&asset).unwrap().chain.records(), chain_before);
 }
 
-/// **A published asset is never re-sealed.** A custody receipt in the library is proof the
-/// server holds the genesis, and a published genesis is append-only history.
-#[test]
-fn an_asset_with_a_custody_receipt_is_refused() {
-    let lib = TempDir::new().unwrap();
-    let src = TempDir::new().unwrap();
-    let (mut ws, album, asset) = imported(&lib, &src);
+/// Store a custody receipt for `asset`, as a push that reached the server does.
+pub(in crate::lifecycle) fn record_receipt(ws: &Workspace, asset: Uuid) {
     let bundle = ws.upload_bundle(&asset).unwrap();
     let key = HybridSigningKey::from_seed64(&[0x42; 64]);
     let core = CustodyReceiptCore {
@@ -357,6 +352,17 @@ fn an_asset_with_a_custody_receipt_is_refused() {
     let server_sig = key.sign(SignedKind::CustodyReceipt, &core.signing_bytes());
     let capture_utc = ws.asset(&asset).map(|a| a.capture_utc);
     append_receipt(ws.root(), capture_utc, &CustodyReceipt { core, server_sig }).unwrap();
+}
+
+/// **A published asset is never re-sealed.** A custody receipt in the library is proof the
+/// server holds the genesis, and a published genesis is append-only history.
+#[test]
+fn an_asset_with_a_custody_receipt_is_refused() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, album, asset) = imported(&lib, &src);
+    let bundle = ws.upload_bundle(&asset).unwrap();
+    record_receipt(&ws, asset);
     ws.rotate_epoch(album).unwrap();
 
     let error = ws.reseal_create(&asset).unwrap_err();

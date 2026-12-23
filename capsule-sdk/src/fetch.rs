@@ -67,6 +67,7 @@ use crate::net::{
     ConnectionClass, MonotonicClock, RetryClass, RetryDecision, RetryEngine, Sleeper, StallConfig,
     StallDetector, SystemClock, TokioSleeper, TransferSignal,
 };
+use crate::rest;
 
 mod ladder;
 mod resumable;
@@ -457,9 +458,39 @@ pub enum RangeOutcome {
     },
 }
 
+/// How one ranged request that streams into a sink ended ([`BlobSource::stream_range`]). The
+/// bytes it delivered are the ones the sink was given.
+#[derive(Debug)]
+pub enum StreamedRange {
+    /// The body ended as the source meant it to.
+    Ended,
+    /// The connection dropped before the body ended. The caller asks again from where the sink
+    /// stopped.
+    Cut,
+    /// As [`RangeOutcome::Status`]: no byte reached the sink.
+    Status {
+        /// The HTTP status (`0` for a transport error with no response).
+        status: u16,
+        /// The stable `error.*` code, when present.
+        code: Option<String>,
+    },
+    /// As [`RangeOutcome::Unauthenticated`].
+    Unauthenticated {
+        /// The stable `error.*` code, when the refusal carried one.
+        code: Option<String>,
+        /// English detail (developer/log message).
+        message: String,
+    },
+    /// The sink refused bytes; the rest of the body was not read.
+    Sink(std::io::Error),
+}
+
+/// Where [`BlobSource::stream_range`] puts the bytes of one response, piece by piece.
+pub type RangeSink<'a> = dyn FnMut(&[u8]) -> std::io::Result<()> + Send + 'a;
+
 /// The ranged blob transport. Abstracted so the resume loop and degrade ladder are
 /// exercised by deterministic mocks; [`HttpBlobSource`] is the production impl.
-pub trait BlobSource {
+pub trait BlobSource: Sync {
     /// Fetch the blob `hash` from byte offset `start` (an HTTP `Range` request).
     ///
     /// `max_len` caps how many bytes this one request asks for: `Some(w)` requests
@@ -473,6 +504,36 @@ pub trait BlobSource {
         start: u64,
         max_len: Option<u64>,
     ) -> impl std::future::Future<Output = RangeOutcome> + Send;
+
+    /// [`get_range`](Self::get_range) without holding the window: each piece of the body goes to
+    /// `sink` as it arrives, so a connection that drops mid-window keeps what had landed.
+    ///
+    /// The default hands over what `get_range` read, for a source whose windows are already in
+    /// memory. A source that reads from a connection overrides it.
+    fn stream_range(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> impl std::future::Future<Output = StreamedRange> + Send {
+        async move {
+            match self.get_range(hash, start, max_len).await {
+                RangeOutcome::Complete { bytes } => match sink(&bytes) {
+                    Ok(()) => StreamedRange::Ended,
+                    Err(error) => StreamedRange::Sink(error),
+                },
+                RangeOutcome::Partial { bytes } => match sink(&bytes) {
+                    Ok(()) => StreamedRange::Cut,
+                    Err(error) => StreamedRange::Sink(error),
+                },
+                RangeOutcome::Status { status, code } => StreamedRange::Status { status, code },
+                RangeOutcome::Unauthenticated { code, message } => {
+                    StreamedRange::Unauthenticated { code, message }
+                }
+            }
+        }
+    }
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -545,11 +606,17 @@ pub enum FetchError {
     /// The destination of a streamed fetch ([`RangedFetcher::fetch_into`]) refused bytes: a
     /// local write failed, or a decrypting sink rejected a chunk. Whatever the sink holds is
     /// unverified and must be discarded. For [`RangedFetcher::fetch_to_file`] it is a failure
-    /// reading, writing, syncing or renaming the partial file; the partial is kept, unverified,
-    /// for the next attempt to resume and verify. A failure to sync the destination's directory
-    /// after the rename is logged, not returned here.
+    /// reading, writing or renaming the partial file, a full disk included; the partial is kept,
+    /// unverified, for the next attempt to resume and verify. A failure to sync the
+    /// destination's directory after the rename is logged, not returned here.
     #[error("writing the fetched blob failed: {0}")]
     Sink(#[source] std::io::Error),
+    /// The disk took the bytes and then failed to make them durable, twice in a row
+    /// ([`RangedFetcher::fetch_to_file`]). What a file holds after a failed flush cannot be
+    /// known, so the partial is deleted. This is a fault of this device's storage, not of the
+    /// server or the network.
+    #[error("this device's storage failed to save the blob: {0}")]
+    LocalStorage(#[source] std::io::Error),
     /// A derivative's ciphertext hashed correctly but failed AEAD authentication under the
     /// key its manifest selects — a corrupt blob, discarded.
     #[error("derivative {hash} failed authentication; discarded")]
@@ -589,10 +656,10 @@ fn classify_status(status: u16, code: Option<String>) -> FetchError {
         return FetchError::PendingUpload;
     }
     match status {
-        // The session already refreshed once and retried; a second `401` is the credential.
+        // The session already refreshed and retried a refused token, so this `401` is final.
         401 => FetchError::Unauthenticated {
             code,
-            message: "the server refused the refreshed credential".to_string(),
+            message: "the server refused the session's credential".to_string(),
         },
         403 => FetchError::AuthorizationChanged { code },
         404 | 410 => FetchError::Gone,
@@ -723,7 +790,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     /// [`StreamDecryptor`] restores an
     /// original to plaintext in the same bounded memory, each STREAM chunk authenticated
     /// before it is written.
-    pub async fn fetch_into<B: BlobSource, W: std::io::Write>(
+    pub async fn fetch_into<B: BlobSource, W: std::io::Write + Send>(
         &self,
         source: &B,
         hash: &str,
@@ -732,6 +799,30 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     ) -> Result<Vec<TransferSignal>, FetchError> {
         self.run_into(source, hash, expected_len, self.sink_window(), sink)
             .await
+    }
+
+    /// [`fetch_into`](Self::fetch_into) from where an earlier attempt stopped: `held` is the
+    /// blob's first bytes, already in the caller's hands and hashed, and `sink` receives only
+    /// what follows them. The content address is still checked over every byte, held ones
+    /// included, so a prefix that was not the blob's ends in [`FetchError::IntegrityFailed`].
+    pub async fn fetch_rest_into<B: BlobSource, W: std::io::Write + Send>(
+        &self,
+        source: &B,
+        hash: &str,
+        expected_len: u64,
+        held: HeldPrefix,
+        sink: &mut W,
+    ) -> Result<Vec<TransferSignal>, FetchError> {
+        self.run_from(
+            source,
+            hash,
+            expected_len,
+            self.sink_window(),
+            held,
+            sink,
+            |_| Ok(()),
+        )
+        .await
     }
 
     /// The window a streamed fetch asks for: [`SINK_WINDOW`], or the class's smaller one.
@@ -838,16 +929,15 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         hash: &str,
         expected_len: u64,
     ) -> Result<(Vec<u8>, Vec<TransferSignal>), FetchError> {
-        // The length is the server's claim, so no more than one window is reserved on its word.
-        let mut buffer: Vec<u8> =
-            Vec::with_capacity(usize::try_from(expected_len.min(SINK_WINDOW)).unwrap_or(0));
+        // The length is the server's claim, so nothing is reserved on its word.
+        let mut buffer: Vec<u8> = Vec::new();
         let signals = self
             .run_into(source, hash, expected_len, self.sink_window(), &mut buffer)
             .await?;
         Ok((buffer, signals))
     }
 
-    async fn run_into<B: BlobSource, W: std::io::Write>(
+    async fn run_into<B: BlobSource, W: std::io::Write + Send>(
         &self,
         source: &B,
         hash: &str,
@@ -855,40 +945,38 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         window: Option<u64>,
         sink: &mut W,
     ) -> Result<Vec<TransferSignal>, FetchError> {
-        let resume = Resume {
-            held: 0,
-            hasher: Sha256Hasher::new(),
-        };
-        self.run_from(source, hash, expected_len, window, resume, sink, |_| Ok(()))
+        let held = HeldPrefix::default();
+        self.run_from(source, hash, expected_len, window, held, sink, |_| Ok(()))
             .await
     }
 
-    /// The resume loop: fetch `hash` from `resume.held` to `expected_len` into `sink`, then
-    /// verify the content address over every byte — the `resume.held` bytes `resume.hasher`
-    /// already absorbed and the ones fetched here.
+    /// The resume loop: fetch `hash` from the end of `held` to `expected_len` into `sink`, then
+    /// verify the content address over every byte, the held ones and the ones fetched here.
     ///
-    /// `checkpoint` runs after each window is written and before the next is requested: a
-    /// file-backed fetch makes the window durable there, so the length it later resumes from
-    /// never counts a byte that is not on disk.
+    /// Each piece of a body goes to `sink` as it arrives, so no window is ever held whole and a
+    /// connection that drops keeps what it delivered. `checkpoint` runs after each response is
+    /// written and before the next is requested: a file-backed fetch makes it durable there. A
+    /// checkpoint that fails is [`FetchError::LocalStorage`], a write that fails
+    /// [`FetchError::Sink`].
     #[instrument(
-        skip(self, source, resume, sink, checkpoint),
-        fields(hash, expected_len, ?window, held = resume.held, class = ?self.class)
+        skip(self, source, held, sink, checkpoint),
+        fields(hash, expected_len, ?window, held = held.len, class = ?self.class)
     )]
     #[allow(clippy::too_many_arguments)]
-    async fn run_from<B: BlobSource, W: std::io::Write>(
+    async fn run_from<B: BlobSource, W: std::io::Write + Send>(
         &self,
         source: &B,
         hash: &str,
         expected_len: u64,
         window: Option<u64>,
-        resume: Resume,
+        held: HeldPrefix,
         sink: &mut W,
         mut checkpoint: impl FnMut(&mut W) -> std::io::Result<()>,
     ) -> Result<Vec<TransferSignal>, FetchError> {
-        let Resume {
-            held: mut received,
+        let HeldPrefix {
+            len: mut received,
             mut hasher,
-        } = resume;
+        } = held;
         let mut signals: Vec<TransferSignal> = Vec::new();
         // The shared retry engine, `bulk-transfer` class: resume-first, patient,
         // backoff between attempts, bounded give-up.
@@ -900,36 +988,55 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
             let remaining = expected_len - start;
             let max_len = window.map(|w| w.min(remaining));
             self.emit_requested(hash, start, max_len);
-            let outcome = source.get_range(hash, start, max_len).await;
+            // More than was asked for is not this blob: stop reading it, and let the content
+            // address refuse what landed.
+            let mut overlong = false;
+            let outcome = {
+                let mut land = |piece: &[u8]| {
+                    if received + piece.len() as u64 > expected_len {
+                        overlong = true;
+                        return Err(std::io::ErrorKind::InvalidData.into());
+                    }
+                    sink.write_all(piece)?;
+                    hasher.update(piece);
+                    received += piece.len() as u64;
+                    Ok(())
+                };
+                source.stream_range(hash, start, max_len, &mut land).await
+            };
             let now = self.clock.now_millis();
+            if overlong {
+                tracing::warn!(
+                    hash,
+                    expected_len,
+                    "the source sent more than the blob holds"
+                );
+                break;
+            }
 
             match outcome {
+                StreamedRange::Sink(error) => return Err(FetchError::Sink(error)),
                 // Progress: bytes landed. Rearm the stall timer, refresh the retry
                 // budget (each resumed window earns a fresh one), and continue —
                 // every request resumes from the bytes received, so zero held bytes are
                 // ever re-requested.
-                RangeOutcome::Complete { bytes } | RangeOutcome::Partial { bytes }
-                    if !bytes.is_empty() =>
-                {
+                StreamedRange::Ended | StreamedRange::Cut if received > start => {
                     stall.on_progress(now);
                     engine.reset();
-                    self.emit_received(hash, start, bytes.len() as u64);
+                    self.emit_received(hash, start, received - start);
                     signals.push(TransferSignal::Clean);
                     tracing::trace!(
                         resumed_from = start,
-                        now = start + bytes.len() as u64,
+                        now = received,
                         "range window landed; resuming from persisted offset"
                     );
-                    hasher.update(&bytes);
-                    sink.write_all(&bytes).map_err(FetchError::Sink)?;
-                    checkpoint(sink).map_err(FetchError::Sink)?;
-                    received += bytes.len() as u64;
+                    checkpoint(sink).map_err(FetchError::LocalStorage)?;
                 }
                 // A no-byte read: the request stalled or was black-holed. Cut on
                 // no-bytes-for-T (a stall counts toward `adverse`), back off through
                 // the shared engine, and resume from the SAME offset — the sink is
                 // untouched, so the resume re-fetches zero duplicate bytes.
-                RangeOutcome::Complete { .. } | RangeOutcome::Partial { .. } => {
+                StreamedRange::Ended | StreamedRange::Cut => {
                     let stalled = stall.is_stalled(now);
                     if stalled {
                         tracing::debug!(
@@ -952,10 +1059,10 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
                         }
                     }
                 }
-                RangeOutcome::Status { status, code } => {
+                StreamedRange::Status { status, code } => {
                     return Err(classify_status(status, code));
                 }
-                RangeOutcome::Unauthenticated { code, message } => {
+                StreamedRange::Unauthenticated { code, message } => {
                     tracing::warn!(hash, ?code, %message, "blob fetch unauthenticated; not retrying");
                     return Err(FetchError::Unauthenticated { code, message });
                 }
@@ -964,7 +1071,7 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
 
         // The server can only attest to ciphertext; the client verifies the content
         // address itself before trusting the bytes.
-        if hasher.finalize().to_hex() != hash {
+        if received != expected_len || hasher.finalize().to_hex() != hash {
             tracing::warn!(hash, "ciphertext content-hash mismatch; discarding blob");
             self.emit_verdict(hash, received, false);
             return Err(FetchError::IntegrityFailed {
@@ -1014,10 +1121,40 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
     }
 }
 
-/// Where a fetch starts: the bytes already held, and the content hash over exactly them.
-struct Resume {
-    held: u64,
+/// Where a fetch starts: the blob's first bytes a caller already holds, by their count and the
+/// content hash over exactly them. The default holds nothing.
+#[derive(Default)]
+pub struct HeldPrefix {
+    len: u64,
     hasher: Sha256Hasher,
+}
+
+impl HeldPrefix {
+    /// Take the next ciphertext bytes the caller holds, in blob order.
+    pub fn absorb(&mut self, ciphertext: &[u8]) {
+        self.hasher.update(ciphertext);
+        self.len += ciphertext.len() as u64;
+    }
+
+    /// How many bytes are held.
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    /// Whether nothing is held.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl std::fmt::Debug for HeldPrefix {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HeldPrefix")
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The `Range` window [`RangedFetcher::fetch_unsized`] asks for (64 KiB). A sealed sidecar is a
@@ -1034,7 +1171,7 @@ pub const SINK_WINDOW: u64 = crate::upload::PROTOCOL_MAX_CHUNK;
 /// content address — the unmetered convenience over [`RangedFetcher::fetch_into`], and the
 /// bounded-memory counterpart of [`fetch_blob`]. `sink` holds unverified bytes until this
 /// returns `Ok`.
-pub async fn fetch_blob_into<S: BlobSource, W: std::io::Write>(
+pub async fn fetch_blob_into<S: BlobSource, W: std::io::Write + Send>(
     source: &S,
     hash: &str,
     expected_len: u64,
@@ -1398,67 +1535,178 @@ impl std::io::Write for OpeningSink {
 
 // ─── Production HTTP source ──────────────────────────────────────────────────
 
-/// The production ranged blob source: `reqwest` `GET /blob/{hash}` with a `Range`
-/// header, authorized through the SDK session. rustls only.
-///
-/// The mid-stream-drop resume path ([`RangeOutcome::Partial`]) is exercised by the
-/// module's mocks; this impl reads each `Range` window whole (a clean drop surfaces
-/// as a transport error and the loop resumes from the persisted offset), and the
-/// streaming-partial wiring lands with media serving.
+/// The production ranged blob source: the generated `get_blob` with a `Range`, authorized through
+/// the SDK session, its body streamed as it arrives.
 #[derive(Clone)]
 pub struct HttpBlobSource {
     session: crate::auth::Session,
-    base_url: String,
+    /// The generated client, or why the server's address does not make one.
+    client: Result<rest::Client, String>,
 }
 
 impl HttpBlobSource {
-    /// Build a source against the media server's blob endpoint root (no trailing
-    /// slash); a blob is fetched from `{base_url}/blob/{hash}`.
+    /// Build a source against the server's `/v1` root, where the blob route hangs off
+    /// (`{base_url}/blob/{hash}`). A `base_url` that is not a URL fails every request.
     pub fn new(session: crate::auth::Session, base_url: impl Into<String>) -> Self {
-        Self {
-            session,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+        let client = session.api_client(&api_root(&base_url.into()));
+        Self { session, client }
+    }
+}
+
+/// The API root the generated operation paths hang off, for a caller that names the `/v1` root.
+pub(crate) fn api_root(v1_root: &str) -> String {
+    let root = v1_root.trim_end_matches('/');
+    root.strip_suffix("/v1").unwrap_or(root).to_owned()
+}
+
+/// The `Range` a request for `max_len` bytes at `start` carries. A zero-length window would be
+/// malformed; the fetcher never asks for one when bytes remain, so it is read as the open-ended
+/// remainder.
+pub(crate) fn range_header(start: u64, max_len: Option<u64>) -> String {
+    match max_len {
+        Some(len) if len > 0 => format!("bytes={start}-{}", start + len - 1),
+        _ => format!("bytes={start}-"),
+    }
+}
+
+/// Collect a streamed range, for the callers that want one window in memory.
+pub(crate) async fn collect_range<S: BlobSource>(
+    source: &S,
+    hash: &str,
+    start: u64,
+    max_len: Option<u64>,
+) -> RangeOutcome {
+    let mut bytes = Vec::new();
+    let ended = source
+        .stream_range(hash, start, max_len, &mut |piece: &[u8]| {
+            bytes.extend_from_slice(piece);
+            Ok(())
+        })
+        .await;
+    match ended {
+        StreamedRange::Ended => RangeOutcome::Complete { bytes },
+        StreamedRange::Cut | StreamedRange::Sink(_) => RangeOutcome::Partial { bytes },
+        StreamedRange::Status { status, code } => RangeOutcome::Status { status, code },
+        StreamedRange::Unauthenticated { code, message } => {
+            RangeOutcome::Unauthenticated { code, message }
         }
+    }
+}
+
+/// Stream a generated blob answer into `sink`, or say what refused it.
+pub(crate) async fn stream_blob_answer(
+    answer: Result<
+        rest::ResponseValue<rest::GetBlobStreamResponse>,
+        rest::Error<rest::GetBlobError>,
+    >,
+    start: u64,
+    sink: &mut RangeSink<'_>,
+) -> StreamedRange {
+    let mut body = match answer.map(rest::ResponseValue::into_inner) {
+        // A server that ignored the `Range` answers from the blob's first byte, which is only
+        // what was asked for when that is where the request started.
+        Ok(rest::GetBlobStreamResponse::Status200(_)) if start > 0 => {
+            tracing::warn!(
+                start,
+                "the server ignored the range and sent the whole blob"
+            );
+            return StreamedRange::Status {
+                status: 200,
+                code: None,
+            };
+        }
+        Ok(answer) => answer.into_body(),
+        Err(rest::Error::Api(refusal)) => {
+            let (status, code) = blob_refusal(refusal.into_inner());
+            return StreamedRange::Status { status, code };
+        }
+        Err(error) => {
+            tracing::debug!(error = %crate::client::describe_error(&error), "a blob range request failed");
+            return StreamedRange::Status {
+                status: error.status().map_or(0, |status| status.as_u16()),
+                code: None,
+            };
+        }
+    };
+    while let Some(piece) = body.next().await {
+        match piece {
+            Ok(piece) => {
+                if let Err(error) = sink(&piece) {
+                    return StreamedRange::Sink(error);
+                }
+            }
+            Err(error) => {
+                tracing::debug!(%error, "a blob body was cut short");
+                return StreamedRange::Cut;
+            }
+        }
+    }
+    StreamedRange::Ended
+}
+
+/// The status and the stable code a declared blob refusal carries.
+///
+/// Exhaustive over the generated enum on purpose: a status the contract adds later is a compile
+/// error here rather than a silent `0` the fetcher would read as a transport failure.
+fn blob_refusal(error: rest::GetBlobError) -> (u16, Option<String>) {
+    let coded =
+        |status: u16, problem: Box<rest::types::CodedProblem>| (status, Some(problem.code.clone()));
+    match error {
+        rest::GetBlobError::Status304 => (304, None),
+        rest::GetBlobError::Status400(problem) => coded(400, problem),
+        rest::GetBlobError::Status401(problem) => coded(401, problem),
+        rest::GetBlobError::Status403(problem) => coded(403, problem),
+        rest::GetBlobError::Status404(problem) => coded(404, problem),
+        rest::GetBlobError::Status409(problem) => coded(409, problem),
+        rest::GetBlobError::Status410(problem) => coded(410, problem),
+        rest::GetBlobError::Status412 => (412, None),
+        rest::GetBlobError::Status413(problem) => coded(413, problem),
+        rest::GetBlobError::Status416(problem) => coded(416, problem),
+        rest::GetBlobError::Status429(problem) => coded(429, problem),
+        rest::GetBlobError::Status503(problem) => coded(503, problem),
     }
 }
 
 impl BlobSource for HttpBlobSource {
     async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
-        let url = format!("{}/blob/{hash}", self.base_url);
-        // The fetcher always passes a bounded window. A zero-length one would be malformed —
-        // treat it as open-ended (the loop never asks for zero when bytes remain).
-        let range = match max_len {
-            Some(len) if len > 0 => format!("bytes={start}-{}", start + len - 1),
-            _ => format!("bytes={start}-"),
-        };
-        let response = match self
-            .session
-            .execute(|http| http.get(&url).header(reqwest::header::RANGE, &range))
-            .await
-        {
-            Ok(response) => response,
-            Err(error) => return session_failure(&error),
-        };
+        collect_range(self, hash, start, max_len).await
+    }
 
-        let status = response.status().as_u16();
-        if (200..300).contains(&status) {
-            match response.bytes().await {
-                Ok(bytes) => RangeOutcome::Complete {
-                    bytes: bytes.to_vec(),
-                },
-                // A mid-stream drop reading the body: resume from the persisted
-                // offset (no bytes are known to have landed here).
-                Err(_) => RangeOutcome::Partial { bytes: Vec::new() },
+    async fn stream_range(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        let client = match &self.client {
+            Ok(client) => client,
+            Err(reason) => {
+                tracing::error!(%reason, "the blob root is not a server address");
+                return StreamedRange::Status {
+                    status: 0,
+                    code: None,
+                };
             }
-        } else {
-            // The stable `error.*` code (e.g. `error.blob.pending_upload`) rides
-            // the `x-capsule-error-code` header, mirroring the sync/upload surfaces.
-            let code = response
-                .headers()
-                .get("x-capsule-error-code")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_string);
-            RangeOutcome::Status { status, code }
+        };
+        let range = range_header(start, max_len);
+        let answer = self
+            .session
+            .call(client, crate::auth::token_refused, |client| {
+                let params = rest::GetBlobParams {
+                    range: Some(range.clone()),
+                    ..rest::GetBlobParams::from(rest::GetBlobParamsRequired {
+                        x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION
+                            .into(),
+                    })
+                };
+                let hash = hash.to_owned();
+                async move { client.get_blob_stream(hash, params).await }
+            })
+            .await;
+        match answer {
+            Ok(answer) => stream_blob_answer(answer, start, sink).await,
+            Err(error) => session_failure(&error),
         }
     }
 }
@@ -1466,32 +1714,32 @@ impl BlobSource for HttpBlobSource {
 /// How a session that could not send a range request reads to the fetch loop.
 ///
 /// Only a session that is over — refresh refused or revoked, no tokens, or a `401`-class
-/// answer from the refresh — is [`RangeOutcome::Unauthenticated`], which tells the app to sign
+/// answer from the refresh — is [`StreamedRange::Unauthenticated`], which tells the app to sign
 /// in again. Everything else (a transport drop, an unreachable or rate-limited refresh, a
 /// refresh `5xx`, a malformed refresh body) is temporary: it reads as a transient status, so a
 /// blip never costs the user their session.
-fn session_failure(error: &crate::auth::AuthError) -> RangeOutcome {
+fn session_failure(error: &crate::auth::AuthError) -> StreamedRange {
     use crate::auth::AuthError;
     match error {
         AuthError::SessionExpired
         | AuthError::NotAuthenticated
         | AuthError::Unexpected { status: 401, .. } => {
             tracing::debug!(%error, "blob range request could not be authorized");
-            RangeOutcome::Unauthenticated {
+            StreamedRange::Unauthenticated {
                 code: error.error_code().map(str::to_string),
                 message: error.to_string(),
             }
         }
         AuthError::Unexpected { status, code, .. } if (500..600).contains(status) => {
             tracing::debug!(%error, "blob range request: the session's refresh failed server-side");
-            RangeOutcome::Status {
+            StreamedRange::Status {
                 status: *status,
                 code: code.clone(),
             }
         }
         _ => {
             tracing::debug!(%error, "blob range request: transient session or transport failure");
-            RangeOutcome::Status {
+            StreamedRange::Status {
                 status: 0,
                 code: None,
             }

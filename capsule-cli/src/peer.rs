@@ -61,7 +61,6 @@ use std::time::{Duration, Instant};
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridVerifyingKey;
 use capsule_library::import::UploadPolicy;
-use capsule_library::library::RetainReason;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::auth::Session;
 use capsule_sdk::directory::DirectoryClient;
@@ -76,7 +75,9 @@ use capsule_sdk::peering::{
 };
 use capsule_sdk::staged::StagedScheduler;
 use capsule_sdk::upload::{UploadClient, UploadTransport};
-use capsule_sdk::verify::{HeldRelease, ReleaseCoordinator, StorageVerifyClient, VerifyTransport};
+use capsule_sdk::verify::{
+    HeldRelease, ReleaseCoordinator, StorageVerifyClient, VerifyTransport, custody_batches,
+};
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use serde::Serialize;
@@ -156,7 +157,19 @@ fn state_error(what: &str) -> impl Fn(io::Error) -> PeerError + '_ {
 /// Write `bytes` to `path` so that a crash leaves either the old file or the new one, and the
 /// new one is on disk when this returns: a temporary file, synced, renamed over `path`, and the
 /// directory synced.
+///
+/// A flush the disk refuses says nothing about which bytes were saved, so the temporary file is
+/// deleted and written again, once. A full disk is not retried.
 pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_durably_flushing(path, bytes, fs::File::sync_all)
+}
+
+/// [`write_durably`] with the flush injected, so a test can refuse one.
+fn write_durably_flushing(
+    path: &Path,
+    bytes: &[u8],
+    mut flush: impl FnMut(&fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("the path has no parent directory"))?;
@@ -167,10 +180,28 @@ pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .and_then(|e| e.to_str())
             .unwrap_or_default()
     ));
-    {
+    let mut write = || {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
+        flush(&file)
+    };
+    let full = |error: &io::Error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+        )
+    };
+    let written = write().or_else(|error| {
+        let _ = fs::remove_file(&tmp);
+        if full(&error) {
+            return Err(error);
+        }
+        tracing::warn!(path = %path.display(), %error, "a durable write failed; writing it again once");
+        write()
+    });
+    if let Err(error) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
     }
     fs::rename(&tmp, path)?;
     fs::File::open(dir)?.sync_all()
@@ -1630,7 +1661,7 @@ async fn courier(
     match settle(coordinator, &verified, &report.deferred, inbox).await {
         Ok(Settled::Removed) => Courier::settled(asset_id, address, "removed", None),
         Ok(Settled::Kept(reason)) => {
-            Courier::settled(asset_id, address, "kept", Some(kept_because(&reason)))
+            Courier::settled(asset_id, address, "kept", Some(reason.as_str()))
         }
         Err(error) => refused(inbox, address, asset_id, &error),
     }
@@ -1660,17 +1691,6 @@ fn refused(
         kind: Some(kind),
         code: error.error_code().map(str::to_owned),
         message: Some(message),
-    }
-}
-
-/// The stable name a retain reason is reported under.
-fn kept_because(reason: &RetainReason) -> &'static str {
-    match reason {
-        RetainReason::NotDurable => "not_durable",
-        RetainReason::ReceiptMissing => "receipt_missing",
-        RetainReason::VerifyUnavailable => "verify_unavailable",
-        RetainReason::ReceiptUnavailable => "receipt_unavailable",
-        RetainReason::ReadBackMismatch => "read_back_mismatch",
     }
 }
 
@@ -2186,30 +2206,37 @@ async fn status_with(
     ));
     let keys = remote::pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, keys);
-    let pending: Vec<Uuid> = ledger
+    let pending: Vec<HeldRelease> = ledger
         .delegations()
         .filter(|d| d.state != DelegationState::Released)
-        .map(|d| d.asset_id)
+        .map(capsule_sdk::peering::Delegation::held_release)
         .collect();
-    let releases: Vec<HeldRelease> = ledger
-        .delegations()
-        .filter(|d| d.state != DelegationState::Released)
-        .map(recorded_release)
-        .collect();
-    let verifier = coordinator.resolve_custody(&releases).await;
 
     let mut kept = std::collections::BTreeMap::new();
     let mut outbox = state.load_outbox()?;
-    for asset_id in pending {
-        let read_back = reads_back(workspace, &asset_id);
-        let accepted = verify_asset_accepts(workspace, &asset_id);
-        match ledger.release(asset_id, &verifier, accepted, read_back)? {
-            ReleaseOutcome::Released { deletes } => {
-                tracing::info!(%asset_id, held_deletes = deletes.len(), "peer status: released");
-                outbox.extend(deletes.into_iter().map(|op| PendingDelete { asset_id, op }));
-            }
-            ReleaseOutcome::Retained(reason) => {
-                kept.insert(asset_id, kept_because(&reason));
+    for batch in custody_batches(pending, HeldRelease::bytes) {
+        // Reading an original back may take longer than a verdict stays good for, so the local
+        // half of the gate runs before the server is asked.
+        let local: Vec<(bool, bool)> = batch
+            .iter()
+            .map(|release| {
+                (
+                    verify_asset_accepts(workspace, &release.asset_id),
+                    reads_back(workspace, &release.asset_id),
+                )
+            })
+            .collect();
+        let verifier = coordinator.resolve_custody(&batch).await;
+        for (release, (accepted, read_back)) in batch.iter().zip(local) {
+            let asset_id = release.asset_id;
+            match ledger.release(asset_id, &verifier, accepted, read_back)? {
+                ReleaseOutcome::Released { deletes } => {
+                    tracing::info!(%asset_id, held_deletes = deletes.len(), "peer status: released");
+                    outbox.extend(deletes.into_iter().map(|op| PendingDelete { asset_id, op }));
+                }
+                ReleaseOutcome::Retained(reason) => {
+                    kept.insert(asset_id, reason.as_str());
+                }
             }
         }
     }
@@ -2356,40 +2383,6 @@ pub fn forget_delete(
         asset_id,
         entries: dropped.len(),
     })
-}
-
-/// What releasing `delegation`'s original waits on, from the blobs the origin recorded at
-/// hand-off: the hashes the ledger's gate checks, with the sizes and roles the origin itself
-/// computed. Not re-derived from the library's current head, which may have moved since — a
-/// delete binds no metadata blob, so its bundle would no longer name the one the create did,
-/// and the custody check would never answer for it.
-fn recorded_release(delegation: &capsule_sdk::peering::Delegation) -> HeldRelease {
-    use capsule_core::crypto::receipts::{BlobRole as ReceiptRole, ReceiptExpectations};
-    use capsule_sdk::upload::BlobRole;
-    let blobs = delegation
-        .release
-        .iter()
-        .filter_map(|hash| delegation.own.iter().find(|blob| blob.hash == *hash))
-        .filter_map(|blob| {
-            let role = match blob.role {
-                BlobRole::Original => ReceiptRole::Original,
-                BlobRole::Metadata => ReceiptRole::Metadata,
-                BlobRole::Derivative => ReceiptRole::Derivative,
-                BlobRole::Provenance => ReceiptRole::Provenance,
-                BlobRole::Backup | BlobRole::DerivativeManifest => return None,
-            };
-            Some(ReceiptExpectations {
-                ciphertext_hash: blob.hash,
-                size: blob.size,
-                role,
-                envelope_hash: None,
-            })
-        })
-        .collect();
-    HeldRelease {
-        asset_id: delegation.asset_id,
-        blobs,
-    }
 }
 
 /// Whether this library's own `verify_asset` accepts `asset_id`: the crypto half of the gate.

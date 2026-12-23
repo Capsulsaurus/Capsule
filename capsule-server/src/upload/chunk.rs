@@ -497,6 +497,20 @@ pub async fn write_range(
             other => other,
         };
 
+        // Before any conflict, so a range past the declared size is refused as one and ends the
+        // session whatever it overlaps. It is never a duplicate: nothing past the size is ever
+        // committed.
+        if record.status.is_evictable() && end > record.total_size {
+            tracing::warn!(
+                upload_id = %id,
+                offset,
+                length,
+                total = record.total_size,
+                "a range was refused: it would exceed the declared size"
+            );
+            return Ok(Accepted::SizeExceeded);
+        }
+
         // A duplicate first, so a re-send of the range that completed the session is still
         // answered as the duplicate it is; the other refusals before the status check, because
         // none of them writes anything either.
@@ -532,16 +546,6 @@ pub async fn write_range(
         }
         if !alignment_ok(offset, length, record.total_size) {
             return Ok(Accepted::NotAligned);
-        }
-        if end > record.total_size {
-            tracing::warn!(
-                upload_id = %id,
-                offset,
-                length,
-                total = record.total_size,
-                "a range was refused: it would exceed the declared size"
-            );
-            return Ok(Accepted::SizeExceeded);
         }
         match admission {
             Admission::TooManyInFlight => {

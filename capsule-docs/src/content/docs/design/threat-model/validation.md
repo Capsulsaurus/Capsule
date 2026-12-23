@@ -195,9 +195,9 @@ not, the asset is quarantined ([](/design/metadata/#local-and-server-metadata-eq
 C7. Every upload's custody receipt is verified and kept ([](/design/transfer/durability/#custody-receipts)). If it does
 not verify, the write is unconfirmed.
 
-C8 (planned #1369). Discarding the only copy of irreplaceable bytes requires every condition of
-[](/design/transfer/durability/#verify-before-destroy). A delete the user asks for is not gated. Today the deep verdict
-is not required.
+C8 (planned #1358). Discarding the only copy of irreplaceable bytes requires every condition of
+[](/design/transfer/durability/#verify-before-destroy). A delete the user asks for is not gated. Today only
+the open after sealing is not required.
 
 C9 (planned #1580). The client keeps a high-water mark of each user's `directory_version`, and refuses and shows a
 regression. Peering keeps one; the other paths that read a directory do not.
@@ -215,7 +215,7 @@ C13 (planned #1357). A blob that will not open is classified into exactly one st
 [](/design/cryptography/encryption/#reading-a-blob). It is never decrypted on a commitment mismatch, and a failed ranged
 read is never reported as sealed bad at source before a whole-blob address check.
 
-C14 (planned #1461). Every response body is capped after content decoding, per operation, before it is parsed. No
+C14. Every response body is capped after content decoding, per operation, before it is parsed. No
 allocation is sized from a length the server or a peer states.
 
 C15 (planned #1360). An `AlbumKeyDistribution` is accepted only if it equals the receiver's own export for that epoch,

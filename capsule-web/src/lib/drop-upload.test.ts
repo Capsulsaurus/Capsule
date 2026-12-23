@@ -1,9 +1,9 @@
 // Guest-drop uploader: chunking, checksums, progress, and failure
-// classification, driven against a mocked fetch. No crypto here — the seal is exercised by the
+// classification, driven through the generated client against a mocked fetch. No crypto here — the seal is exercised by the
 // cross-language KAT; this pins the HTTP protocol `capsule-server`'s drop routes require, and it
 // is what caught the paths and the body going stale when the Salvo tree retired.
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 
 import type { SealedDropWire } from './drop-seal';
 import {
@@ -18,6 +18,17 @@ import {
     statusPollDelayMs,
     uploadDrop,
 } from './drop-upload';
+
+import {
+    loadWasm,
+    restoreFetch,
+    sentJson,
+    serve,
+    testApi,
+} from './test-server';
+
+beforeAll(loadWasm);
+afterEach(restoreFetch);
 
 const CHUNK_SIZE = 1 << 20; // must match drop-upload.ts
 
@@ -40,29 +51,6 @@ function fakeSealed(size: number): SealedDropWire {
     };
 }
 
-interface Call {
-    url: string;
-    method: string;
-    headers: Headers;
-    body: BodyInit | null | undefined;
-}
-
-/** A recording mock fetch driven by a per-request handler. */
-function mockFetch(handler: (call: Call) => Response) {
-    const calls: Call[] = [];
-    const impl = ((input: RequestInfo | URL, init?: RequestInit) => {
-        const call: Call = {
-            url: String(input),
-            method: init?.method ?? 'GET',
-            headers: new Headers(init?.headers),
-            body: init?.body,
-        };
-        calls.push(call);
-        return Promise.resolve(handler(call));
-    }) as typeof fetch;
-    return { impl, calls };
-}
-
 const created = () =>
     new Response(
         JSON.stringify({
@@ -77,7 +65,7 @@ const created = () =>
 
 const chunkOk = (newOffset: number) =>
     new Response(null, {
-        status: 200,
+        status: 204,
         headers: { 'X-Capsule-Offset': String(newOffset) },
     });
 
@@ -86,20 +74,19 @@ describe('uploadDrop — chunking & progress', () => {
         const sealed = fakeSealed(CHUNK_SIZE + 100); // → two chunks: 1 MiB (aligned) + 100 (final)
         const progress: number[] = [];
         let offset = 0;
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             // Chunk: acknowledge by advancing the offset by the body length.
-            const len = (call.body as Uint8Array).length;
+            const len = call.body.length;
             offset += len;
             return chunkOk(offset);
         });
 
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'opaque-abc',
             sealed,
             onProgress: (f) => progress.push(f),
-            fetchImpl: impl,
         });
 
         // One create + two chunk PATCHes.
@@ -114,7 +101,7 @@ describe('uploadDrop — chunking & progress', () => {
             'application/octet-stream',
         );
         expect(patches[0].headers.get('X-Capsule-Offset')).toBe('0');
-        const firstBody = patches[0].body as Uint8Array;
+        const firstBody = patches[0].body;
         expect(firstBody.length).toBe(CHUNK_SIZE);
         expect(firstBody.length % 4096).toBe(0);
         expect(patches[0].headers.get('X-Capsule-Checksum')).toBe(
@@ -125,7 +112,7 @@ describe('uploadDrop — chunking & progress', () => {
         expect(patches[1].headers.get('X-Capsule-Offset')).toBe(
             String(CHUNK_SIZE),
         );
-        expect((patches[1].body as Uint8Array).length).toBe(100);
+        expect(patches[1].body.length).toBe(100);
 
         // Progress ends at 1 after the final chunk.
         expect(progress[progress.length - 1]).toBe(1);
@@ -133,17 +120,16 @@ describe('uploadDrop — chunking & progress', () => {
     });
 
     test('sends the declaration the server asks for, with the proof only when there is one', async () => {
-        const { impl, calls } = mockFetch((call) =>
+        const calls = serve((call) =>
             call.method === 'POST' ? created() : chunkOk(fakeSealed(10).size),
         );
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
             passphraseProof: 'deadbeef',
-            fetchImpl: impl,
         });
-        const body = JSON.parse(calls[0].body as string);
+        const body = sentJson(calls[0]) as Record<string, unknown>;
         expect(body.passphrase_proof).toBe('deadbeef');
         expect(body.size).toBe(10);
         expect(body.content_type).toBe('image/jpeg');
@@ -152,18 +138,17 @@ describe('uploadDrop — chunking & progress', () => {
         expect(body.suggested_filename).toBe('photo.jpg');
         expect(body.descriptor).toBeUndefined();
 
-        const { impl: impl2, calls: calls2 } = mockFetch((call) =>
+        const calls2 = serve((call) =>
             call.method === 'POST' ? created() : chunkOk(10),
         );
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl2,
         });
         // Absent, not present-null: the server's body is strict, and a present-null is a value
         // it would have to decide what to do with.
-        expect('passphrase_proof' in JSON.parse(calls2[0].body as string)).toBe(
+        expect('passphrase_proof' in (sentJson(calls2[0]) as object)).toBe(
             false,
         );
     });
@@ -180,12 +165,11 @@ describe('uploadDrop — failure classification', () => {
         response: Response,
         expected: DropFailureCode,
     ): Promise<void> {
-        const { impl } = mockFetch(() => response);
+        serve(() => response);
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
         }).catch((e) => e);
         expect(err).toBeInstanceOf(DropUploadError);
         expect((err as DropUploadError).code).toBe(expected);
@@ -253,20 +237,19 @@ describe('uploadDrop — failure classification', () => {
         const progress: number[] = [];
         let patchCount = 0;
         let offset = 0;
-        const { impl } = mockFetch((call) => {
+        serve((call) => {
             if (call.method === 'POST') return created();
             patchCount += 1;
             if (patchCount === 2) return new Response(null, { status: 429 });
-            offset += (call.body as Uint8Array).length;
+            offset += call.body.length;
             return chunkOk(offset);
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed,
             onProgress: (f) => progress.push(f),
-            fetchImpl: impl,
         }).catch((e) => e);
 
         expect(err).toBeInstanceOf(DropUploadError);
@@ -288,7 +271,7 @@ describe('uploadDrop — waiting out 503 and 507', () => {
         new Response(
             JSON.stringify({
                 code,
-                retry_after: NOW_MS / 1000 + 300,
+                retry_after: 300,
             }),
             {
                 status,
@@ -307,23 +290,22 @@ describe('uploadDrop — waiting out 503 and 507', () => {
         const progress: number[] = [];
         let patchCount = 0;
         let offset = 0;
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             patchCount += 1;
             if (patchCount === 2)
                 return waitFor(507, 'error.drop.storage_full', '300');
             if (patchCount === 3)
                 return waitFor(503, 'error.drop.chunk_unavailable', '30');
-            offset += (call.body as Uint8Array).length;
+            offset += call.body.length;
             return chunkOk(offset);
         });
 
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed,
             onProgress: (f) => progress.push(f),
-            fetchImpl: impl,
             sleep: async (ms) => {
                 slept.push(ms);
             },
@@ -341,7 +323,7 @@ describe('uploadDrop — waiting out 503 and 507', () => {
             expect(resent.headers.get('X-Capsule-Checksum')).toBe(
                 patches[1]?.headers.get('X-Capsule-Checksum') ?? null,
             );
-            expect((resent.body as Uint8Array).length).toBe(100);
+            expect(resent.body.length).toBe(100);
         }
         // A wait reports no progress of its own.
         expect(progress.length).toBe(2);
@@ -350,16 +332,15 @@ describe('uploadDrop — waiting out 503 and 507', () => {
 
     test('a chunk that keeps being refused fails after the bounded number of waits', async () => {
         const slept: number[] = [];
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             return waitFor(507, 'error.drop.storage_full', '300');
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async (ms) => {
                 slept.push(ms);
             },
@@ -376,7 +357,7 @@ describe('uploadDrop — waiting out 503 and 507', () => {
 
     test('a 500 is a failure, never a wait', async () => {
         const slept: number[] = [];
-        const { impl } = mockFetch((call) => {
+        serve((call) => {
             if (call.method === 'POST') return created();
             return new Response(
                 JSON.stringify({ code: 'error.drop.unavailable' }),
@@ -385,10 +366,9 @@ describe('uploadDrop — waiting out 503 and 507', () => {
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async (ms) => {
                 slept.push(ms);
             },
@@ -435,17 +415,16 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
             statusOf('waiting_for_processing', 10),
             statusOf('completed', 10),
         ];
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH') return waiting(10);
             return answers.shift() ?? statusOf('completed', 10);
         });
 
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async (ms) => {
                 slept.push(ms);
             },
@@ -460,7 +439,7 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
     });
 
     test('a refused deposit is the failure class of its code', async () => {
-        const { impl } = mockFetch((call) => {
+        serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH') return waiting(10);
             return statusOf(
@@ -471,10 +450,9 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async () => {},
         }).catch((e) => e);
 
@@ -483,17 +461,16 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
     });
 
     test('a link that stops answering for the session is "unavailable"', async () => {
-        const { impl } = mockFetch((call) => {
+        serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH') return waiting(10);
             return new Response(null, { status: 404 });
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async () => {},
         }).catch((e) => e);
 
@@ -502,17 +479,16 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
 
     test('a deposit with no outcome after the bounded polls fails', async () => {
         const slept: number[] = [];
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH') return waiting(10);
             return statusOf('waiting_for_processing', 10);
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async (ms) => {
                 slept.push(ms);
             },
@@ -530,7 +506,7 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
             statusOf('waiting_for_processing', 10),
             statusOf('completed', 10),
         ];
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH')
                 return new Response(null, { status: 504 });
@@ -539,11 +515,10 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
         const progress: number[] = [];
 
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
             onProgress: (f) => progress.push(f),
-            fetchImpl: impl,
             sleep: async () => {},
         });
 
@@ -557,21 +532,20 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
         const sealed = fakeSealed(2 * CHUNK_SIZE + 100);
         let patchCount = 0;
         let offset = 0;
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'GET') return statusOf('uploading', offset);
             patchCount += 1;
-            offset += (call.body as Uint8Array).length;
+            offset += call.body.length;
             // The first chunk lands, and its answer is lost behind a proxy.
             if (patchCount === 1) return new Response(null, { status: 502 });
             return chunkOk(offset);
         });
 
         await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed,
-            fetchImpl: impl,
             sleep: async () => {},
         });
 
@@ -588,7 +562,7 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
             statusOf('uploading', 10),
             statusOf('failed_processing', 10, 'error.quota.exceeded'),
         ];
-        const { impl, calls } = mockFetch((call) => {
+        const calls = serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH')
                 return new Response(null, { status: 504 });
@@ -596,10 +570,9 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async () => {},
         }).catch((e) => e);
 
@@ -610,7 +583,7 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
     });
 
     test('a proxy timeout over a deposit already refused names its class', async () => {
-        const { impl } = mockFetch((call) => {
+        serve((call) => {
             if (call.method === 'POST') return created();
             if (call.method === 'PATCH')
                 return new Response(null, { status: 504 });
@@ -618,10 +591,9 @@ describe('uploadDrop — reading the deposit’s outcome', () => {
         });
 
         const err = await uploadDrop({
-            base: '',
+            api: await testApi(),
             opaqueId: 'o',
             sealed: fakeSealed(10),
-            fetchImpl: impl,
             sleep: async () => {},
         }).catch((e) => e);
 
@@ -648,15 +620,15 @@ describe('retryDelayMs', () => {
         expect(retryDelayMs(at, null, NOW_MS)).toBe(120_000);
     });
 
-    test('falls back to the body instant, then to the outage wait', () => {
-        expect(retryDelayMs(null, NOW_MS / 1000 + 45, NOW_MS)).toBe(45_000);
+    test('falls back to the body wait, then to the outage wait', () => {
+        expect(retryDelayMs(null, 45, NOW_MS)).toBe(45_000);
         expect(retryDelayMs(null, null, NOW_MS)).toBe(30_000);
         expect(retryDelayMs('soon', null, NOW_MS)).toBe(30_000);
     });
 
     test('clamps to at least a second and at most the ceiling', () => {
         expect(retryDelayMs('0', null, NOW_MS)).toBe(1000);
-        expect(retryDelayMs(null, NOW_MS / 1000 - 60, NOW_MS)).toBe(1000);
+        expect(retryDelayMs(null, 0, NOW_MS)).toBe(1000);
         expect(retryDelayMs('86400', null, NOW_MS)).toBe(MAX_WAIT_MS);
     });
 });

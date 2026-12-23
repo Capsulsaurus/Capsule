@@ -7,8 +7,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::{
     DeviceDirectory, DeviceEntry, DirectoryCore, HybridSigningKey, HybridVerifyingKey,
 };
@@ -213,7 +211,6 @@ fn a_sealed_hand_off_verifies_and_carries_the_bundle_exactly_as_the_origin_would
             .map(|(_, bytes)| hash_bytes(bytes).to_hex())
             .collect::<Vec<_>>()
     );
-    assert_eq!(sealed.release[0], fixture.bundle.ciphertext_hash);
 }
 
 #[test]
@@ -609,6 +606,7 @@ impl StorageVerifier for Facts {
                     stored: self.durable,
                     indexed: self.durable,
                     retrievable: self.durable,
+                    deep: Some(capsule_library::library::DeepResult::Intact),
                 })
                 .collect(),
             checked_at: "2026-10-22T00:00:00Z".into(),
@@ -723,6 +721,16 @@ fn the_origin_releases_only_on_its_own_custody_check_of_its_own_hashes() {
     let fixture = Fixture::new();
     let (mut ledger, sealed) = ledger_with(&fixture);
     let id = sealed.asset_id;
+    let release = ledger
+        .get(&id)
+        .expect("recorded")
+        .held_release()
+        .blob_hashes();
+    assert_eq!(
+        release,
+        HeldRelease::for_original(&fixture.bundle).blob_hashes(),
+        "the original, the metadata blob and the signed manifest"
+    );
 
     // A delegate's acknowledgement, or anything short of durable + receipted, keeps it pinned.
     for (facts, reason) in [
@@ -766,7 +774,7 @@ fn the_origin_releases_only_on_its_own_custody_check_of_its_own_hashes() {
     // The gate was asked about the hashes the origin computed itself, never anything else.
     assert_eq!(
         facts.asked.lock().expect("lock").as_slice(),
-        std::slice::from_ref(&sealed.release)
+        std::slice::from_ref(&release)
     );
     assert_eq!(
         ledger.get(&id).expect("recorded").state,
@@ -868,7 +876,7 @@ impl Courier {
         let body: serde_json::Value =
             serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/storage/verify") => self.verdict(&body),
+            ("POST", "/v1/storage/verify") => self.verdict(&body),
             ("POST", _) => self.create(body),
             ("PATCH", path) => self.chunk(req, path),
             ("GET", path) if path.ends_with("/receipts") => self.receipts(),
@@ -920,7 +928,7 @@ impl Courier {
                 let held = durable && finalized.iter().any(|(h, _, _)| h == hash);
                 all &= held;
                 format!(
-                    r#"{{"hash":{hash:?},"role":"original","stored":{held},"indexed":{held},"retrievable":{held}}}"#
+                    r#"{{"hash":{hash:?},"role":"original","stored":{held},"indexed":{held},"retrievable":{held},"deep":"intact"}}"#
                 )
             })
             .collect();
@@ -965,11 +973,7 @@ impl Courier {
                     server_sig: key.sign(SignedKind::CustodyReceipt, &core.signing_bytes()),
                     core,
                 };
-                format!(
-                    r#"{{"receipt_seq":{},"receipt_cbor":{:?}}}"#,
-                    receipt.core.receipt_seq,
-                    BASE64.encode(receipt.to_canonical_cbor())
-                )
+                crate::testmock::receipt_row(receipt.core.receipt_seq, &receipt.to_canonical_cbor())
             })
             .collect();
         MockResponse::new(200, "OK").json_body(format!(

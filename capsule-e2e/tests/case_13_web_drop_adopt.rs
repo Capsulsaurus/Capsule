@@ -203,7 +203,8 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
         "the adopted drop left the inbox"
     );
 
-    // The server holds the drop's bytes as the asset's original: stored, indexed, retrievable.
+    // The server holds the drop's bytes as the asset's original: stored and indexed. Nobody can
+    // fetch them until the asset's manifest and metadata are pushed, so it is not durable yet.
     let verify = StorageVerifyClient::new(VerifyTransport::with_session(
         owner.session.clone(),
         server.v1(),
@@ -219,9 +220,10 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
         .await
         .expect("the verify surface answers");
     assert_eq!(verdicts.len(), 1);
+    let original = &verdicts[0].blobs[0];
     assert!(
-        verdicts[0].durable,
-        "the adopted original is durable: {:?}",
+        original.stored && original.indexed && !verdicts[0].durable,
+        "the adopted original is held, and its asset still pending: {:?}",
         verdicts[0]
     );
 

@@ -595,7 +595,7 @@ impl FfiSession {
 impl FfiSession {
     /// An album client on `api_base_url`'s album surface, sending through the current path.
     fn album_client(&self, api_base_url: &str) -> Result<AlbumClient, FfiError> {
-        let url = reqwest::Url::parse(api_base_url).map_err(|e| FfiError::InvalidArgument {
+        let url = url::Url::parse(api_base_url).map_err(|e| FfiError::InvalidArgument {
             detail: format!("api_base_url: {api_base_url:?} is not a URL ({e})"),
         })?;
         if !matches!(url.scheme(), "http" | "https") {

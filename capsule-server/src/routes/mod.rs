@@ -14,17 +14,21 @@ macro_rules! limited_on_accounts {
             fn from(refusal: crate::counter::Refusal) -> Self {
                 use capsule_i18n::error_codes;
 
-                use crate::counter::{Refusal, unix_seconds};
+                use crate::counter::Refusal;
+                use crate::problem::RetryAfterHeader;
                 match refusal {
-                    Refusal::Limited { retry_after } => Self::RateLimited {
+                    Refusal::Limited { retry_after, now } => Self::RateLimited {
                         code: error_codes::$limited.into(),
-                        retry_after: unix_seconds(retry_after),
+                        retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                        retry: RetryAfterHeader::until(retry_after, now),
                     },
-                    Refusal::AtCapacity { retry_after } => Self::RateLimited {
+                    Refusal::AtCapacity { retry_after, now } => Self::RateLimited {
                         code: error_codes::$capacity.into(),
-                        retry_after: unix_seconds(retry_after),
+                        retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                        retry: RetryAfterHeader::until(retry_after, now),
                     },
                     Refusal::Unreachable => Self::Unavailable {
+                        retry: RetryAfterHeader::outage(),
                         code: error_codes::AUTH_UNAVAILABLE.into(),
                     },
                 }

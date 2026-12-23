@@ -2518,6 +2518,7 @@ impl AuthStateStore for SwitchableSessions {
 pub(crate) struct SwitchableUploads {
     inner: InMemoryUploadSessions,
     unavailable: AtomicBool,
+    panics: AtomicBool,
     claim_after_progress: AtomicBool,
     status_writes_refused: AtomicBool,
     /// How many status writes [`Self::refuse_status_writes`] has refused so far.
@@ -2530,10 +2531,17 @@ impl SwitchableUploads {
         Self {
             inner: InMemoryUploadSessions::with_default_ttl(clock),
             unavailable: AtomicBool::new(false),
+            panics: AtomicBool::new(false),
             claim_after_progress: AtomicBool::new(false),
             status_writes_refused: AtomicBool::new(false),
             status_writes_refused_count: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Make every subsequent [`UploadSessionStore::read`] panic, or stop: a defect in a
+    /// handler's own path rather than an outage a port reports.
+    pub(crate) fn panic_on_read(&self, panics: bool) {
+        self.panics.store(panics, Ordering::SeqCst);
     }
 
     /// How many status writes have been refused since the store was built.
@@ -2624,6 +2632,13 @@ impl SwitchableUploads {
         self.claim_after_progress.store(true, Ordering::SeqCst);
     }
 
+    /// Whether `id` is claimed for finalization and not yet terminal.
+    pub(crate) async fn claimed_for_test(&self, id: &str) -> bool {
+        self.read_for_test(id)
+            .await
+            .is_some_and(|record| record.status == UploadSessionStatus::WaitingForProcessing)
+    }
+
     /// Claim `id`'s finalization out from under the server, as a concurrent finalizer would.
     pub(crate) async fn claim_for_test(&self, id: &str) {
         let claim = self
@@ -2687,6 +2702,10 @@ impl UploadSessionStore for SwitchableUploads {
     }
 
     fn read<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, Option<UploadSessionRecord>> {
+        assert!(
+            !self.panics.load(Ordering::SeqCst),
+            "the upload store panicked on purpose"
+        );
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
@@ -2764,6 +2783,17 @@ impl UploadSessionStore for SwitchableUploads {
         self.inner.discard(upload)
     }
 
+    fn fail_unclaimed<'a>(
+        &'a self,
+        upload: &'a UploadId,
+        failure_code: &'a str,
+    ) -> StoreFuture<'a, capsule_server::store::UnclaimedFail> {
+        if self.refuses_status_write() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.fail_unclaimed(upload, failure_code)
+    }
+
     fn discard_unclaimed<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, UnclaimedDiscard> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
@@ -2829,6 +2859,8 @@ pub(crate) struct SwallowingBlobs {
     full_next_append: AtomicBool,
     /// Answer the next `begin` as a full disk would, staging nothing.
     full_next_begin: AtomicBool,
+    /// Fail the next commit with `StorageFull`, its stage kept.
+    full_next_commit: AtomicBool,
     /// Whether the store refuses new upload bytes and nothing else, as one below its free-space
     /// reserve does.
     below_reserve: AtomicBool,
@@ -2866,6 +2898,7 @@ impl SwallowingBlobs {
             swallow: AtomicBool::new(false),
             full_next_append: AtomicBool::new(false),
             full_next_begin: AtomicBool::new(false),
+            full_next_commit: AtomicBool::new(false),
             below_reserve: AtomicBool::new(false),
             held_appends: Mutex::new(None),
             held_commits: Mutex::new(None),
@@ -2913,6 +2946,12 @@ impl SwallowingBlobs {
     /// Fail the next `begin` with `ENOSPC`, as a disk with no room for a new stage would.
     pub(crate) fn fill_disk_on_next_begin(&self) {
         self.full_next_begin.store(true, Ordering::SeqCst);
+    }
+
+    /// Fail the next commit with `ENOSPC`, as a disk that filled after the last range landed
+    /// would. The stage stays, as it does when a rename or its directory flush finds no room.
+    pub(crate) fn fill_disk_on_next_commit(&self) {
+        self.full_next_commit.store(true, Ordering::SeqCst);
     }
 
     /// Park every subsequent append until the returned hold releases it.
@@ -3155,6 +3194,11 @@ impl BlobStore for SwallowingBlobs {
         Box::pin(async move {
             if self.degraded.load(Ordering::SeqCst) {
                 return Err(BlobError::Degraded);
+            }
+            if self.full_next_commit.swap(false, Ordering::SeqCst) {
+                return Err(BlobError::StorageFull {
+                    operation: "commit a staged file",
+                });
             }
             let placement = self.inner.commit(upload, address).await?;
             if let Some(hold) = hold {
@@ -5041,6 +5085,16 @@ impl Fixture {
         let activity_context = ActivityContext::new(activity.clone(), clock.clone());
         let readiness = Arc::new(SwitchableReadiness::default());
 
+        let upload = UploadContext::new(
+            uploads.clone(),
+            claimed.clone(),
+            index_fault.clone(),
+            authority.clone(),
+            QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
+            dropstore.clone(),
+            clock.clone(),
+            UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
+        );
         // One index behind both modules, which is what makes "upload it, then read it back off
         // the feed" a test of the server rather than of two disconnected doubles.
         let app = App::new(Modules {
@@ -5060,15 +5114,7 @@ impl Fixture {
             // Every module reads the index **through** the crash seam, so an armed fault is a
             // property of the server rather than of one module's wiring — and a disarmed one is
             // a delegating pass-through, which is what every other case sees.
-            upload: UploadContext::new(
-                uploads.clone(),
-                claimed.clone(),
-                index_fault.clone(),
-                authority.clone(),
-                QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
-                clock.clone(),
-                UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
-            ),
+            upload: upload.clone(),
             sync: SyncContext::new(
                 index_fault.clone(),
                 blobs.clone(),
@@ -5131,12 +5177,7 @@ impl Fixture {
             ),
             moderation: ModerationContext::new(moderation.clone()),
             share: ShareContext::new(shares.clone(), claimed.clone(), clock.clone()),
-            drops: DropContext::new(
-                dropstore.clone(),
-                uploads.clone(),
-                claimed.clone(),
-                clock.clone(),
-            ),
+            drops: DropContext::new(dropstore.clone(), upload),
             counters: CounterContext::new(counters.clone(), clock.clone()),
             activity: activity_context.clone(),
             health: HealthContext::new(vec![readiness.clone()]),
@@ -5224,6 +5265,17 @@ impl Fixture {
         self.app.clone()
     }
 
+    /// The upload upkeep `serve` runs on a tick, over this fixture's stores.
+    pub(crate) fn upkeep(&self) -> capsule_server::upload::upkeep::Upkeep {
+        use kynos::di::Provides as _;
+
+        capsule_server::upload::upkeep::Upkeep::new(
+            self.app.provide(),
+            self.app.provide(),
+            self.app.provide(),
+        )
+    }
+
     /// The application context, plus the clock it was built on.
     fn working_context() -> (App, Arc<ManualClock>) {
         let clock = Arc::new(ManualClock::default());
@@ -5242,6 +5294,17 @@ impl Fixture {
         let tokens = Arc::new(signer_from(&der, clock.clone()));
         let issued = Arc::new(SwitchableRevocations::new(clock.clone()));
         let quotas = Arc::new(SwitchableQuota::new());
+        let drops = Arc::new(InMemoryDrops::new());
+        let upload = UploadContext::new(
+            Arc::new(SwitchableUploads::new(clock.clone())),
+            blobs.clone(),
+            index.clone(),
+            authority,
+            QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited()),
+            drops.clone(),
+            clock.clone(),
+            UploadPolicy::default(),
+        );
         let app = App::new(Modules {
             auth: AuthContext::new(AuthCollaborators {
                 sessions: Arc::new(SwitchableSessions::new(clock.clone())),
@@ -5255,15 +5318,7 @@ impl Fixture {
                 account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
             }),
-            upload: UploadContext::new(
-                Arc::new(SwitchableUploads::new(clock.clone())),
-                blobs.clone(),
-                index.clone(),
-                authority,
-                QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited()),
-                clock.clone(),
-                UploadPolicy::default(),
-            ),
+            upload: upload.clone(),
             sync: SyncContext::new(
                 index.clone(),
                 blobs.clone(),
@@ -5325,12 +5380,7 @@ impl Fixture {
                 blobs.clone(),
                 clock.clone(),
             ),
-            drops: DropContext::new(
-                Arc::new(InMemoryDrops::new()),
-                Arc::new(SwitchableUploads::new(clock.clone())),
-                blobs,
-                clock.clone(),
-            ),
+            drops: DropContext::new(drops, upload),
             counters: CounterContext::new(Arc::new(InMemoryCounters::new()), clock.clone()),
             activity: ActivityContext::new(Arc::new(InMemoryActivity::new()), clock.clone()),
             health: HealthContext::new(Vec::new()),

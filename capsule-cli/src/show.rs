@@ -157,6 +157,8 @@ pub struct AssetView {
     /// Whether the asset is currently in trash — [`Workspace::is_trashed`], the chain replay
     /// the workspace itself applies.
     pub in_trash: bool,
+    /// Whether the original is on this device ([`Workspace::has_original`]).
+    pub original_here: bool,
     /// Stack placement, when the asset is a stack member: `(stack_id, role)`.
     pub stack: Option<(Uuid, StackRole)>,
     /// Whether a display placeholder (LQIP) is stored.
@@ -267,6 +269,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
         cull: sidecar.cull.get().copied().unwrap_or_default(),
         hidden: sidecar.hidden.get().copied().unwrap_or(false),
         in_trash: ws.is_trashed(asset_id),
+        original_here: ws.has_original(asset_id),
         stack: sidecar
             .stack_membership
             .get()
@@ -457,6 +460,8 @@ pub struct ShowReport {
     pub hidden: bool,
     /// Currently in trash.
     pub in_trash: bool,
+    /// Whether the original is on this device; `false` when only a server holds it.
+    pub original_here: bool,
     /// The stack placement, when the asset is a stack member.
     pub stack: Option<StackReport>,
     /// Whether a display placeholder is stored.
@@ -492,6 +497,7 @@ impl ShowReport {
             cull: cull_name(view.cull),
             hidden: view.hidden,
             in_trash: view.in_trash,
+            original_here: view.original_here,
             stack: view.stack.map(StackReport::from),
             lqip: view.lqip,
             history,
@@ -692,6 +698,7 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
         ("Cull flag:", cull_name(view.cull).to_owned()),
         ("Hidden:", yes_no(view.hidden)),
         ("In trash:", yes_no(view.in_trash)),
+        ("On this device:", yes_no(view.original_here)),
         ("Stack:", stack),
         ("Placeholder:", lqip),
         (

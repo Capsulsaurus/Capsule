@@ -409,6 +409,18 @@ pub enum UnclaimedDiscard {
     NotFound,
 }
 
+/// The outcome of failing a session only while nobody has claimed its finalization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnclaimedFail {
+    /// The session was `Pending` or `Uploading` and is `FailedProcessing` now. The record is the
+    /// session as it was failed.
+    Failed(Box<UploadSessionRecord>),
+    /// The session's finalization is claimed, or it is terminal: it was left as it is.
+    Claimed,
+    /// No such session.
+    NotFound,
+}
+
 /// The lifetime cap an upload session is stored under.
 ///
 /// 24 hours, from design/filesystem/server.md: the store's own expiry *is* the cap. The record
@@ -510,6 +522,17 @@ pub trait UploadSessionStore: std::fmt::Debug + Send + Sync {
     /// [`FinalizeClaim::NotFound`].
     fn discard_unclaimed<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, UnclaimedDiscard>;
 
+    /// [`Self::fail_processing`] `upload` only if it is `Pending` or `Uploading`, in one step.
+    ///
+    /// What ends a session the server may not go on storing bytes for while its client can still
+    /// be told why: the record stays, carrying `failure_code`, where a discard would leave its
+    /// next request the uniform `404`.
+    fn fail_unclaimed<'a>(
+        &'a self,
+        upload: &'a UploadId,
+        failure_code: &'a str,
+    ) -> StoreFuture<'a, UnclaimedFail>;
+
     /// The active session `uploader` currently has open for `expected_hash`, if any.
     ///
     /// The question the blob serve path asks when nothing references an address: *are these
@@ -580,6 +603,36 @@ pub trait UploadSessionStore: std::fmt::Debug + Send + Sync {
         not_progressed_since: Timestamp,
         limit: usize,
     ) -> StoreFuture<'_, Vec<UploadId>>;
+}
+
+/// How long a session that left its claim stays readable at least, whatever its cap: the time
+/// its client has to read how the finalization ended.
+pub const OUTCOME_GRACE: SignedDuration = SignedDuration::from_hours(1);
+
+/// When a session that was created at `created_at` under the lifetime cap `ttl` expires, once it
+/// moves from status `from` to `to` at `now`; `current` is when it expired until then.
+///
+/// A claimed session does not expire: its finalization is never lost to the cap, however long it
+/// takes or an outage strands it. Leaving the claim puts the cap back, extended to
+/// [`OUTCOME_GRACE`] from now where less is left.
+pub fn expiry_after(
+    from: UploadSessionStatus,
+    to: UploadSessionStatus,
+    created_at: Timestamp,
+    current: Timestamp,
+    ttl: SignedDuration,
+    now: Timestamp,
+) -> Timestamp {
+    use UploadSessionStatus::WaitingForProcessing as Claimed;
+    match (from, to) {
+        (_, Claimed) => Timestamp::MAX,
+        // Never more than a whole cap from now, whatever `created_at` says: a clock stepped back
+        // must not leave a record behind for ever.
+        (Claimed, _) => super::deadline(created_at, ttl)
+            .min(super::deadline(now, ttl))
+            .max(super::deadline(now, OUTCOME_GRACE)),
+        _ => current,
+    }
 }
 
 #[cfg(test)]

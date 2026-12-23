@@ -429,15 +429,10 @@ async fn a_request_off_the_origin_is_never_executed() {
     assert!(peer.requests().is_empty());
 }
 
-#[test]
-fn the_egress_client_builds() {
-    egress_client().expect("a rustls client");
-}
-
 /// A client over the production egress stack, pinned to `https://127.0.0.1:{port}/`.
 fn egress_client_to(port: u16) -> PeerClient {
     let origin = Url::parse(&format!("https://127.0.0.1:{port}/")).expect("an origin");
-    let http = egress_client().expect("a rustls client");
+    let http = egress_client(&[]).expect("a rustls client");
     PeerClient::new(
         Arc::new(rest::ReqwestBackend::new(http)),
         origin,
@@ -489,7 +484,7 @@ fn self_signed_acceptor() -> (tokio_rustls::TlsAcceptor, Vec<u8>) {
         .self_signed(&key)
         .expect("a self-signed leaf");
     let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .expect("protocol versions")
@@ -569,4 +564,43 @@ async fn an_unparseable_answer_over_a_trusted_handshake_is_malformed() {
         .expect_err("the answer is not HTTP");
     assert!(matches!(error, RemoteError::Malformed(_)), "{error:?}");
     front.await.expect("the front ran");
+}
+
+/// **A CA attached to one peer is trusted for that peer and no other.** The same front, behind
+/// the same private certificate, completes the handshake for the peer it was attached to and is
+/// unreachable for every other.
+#[tokio::test]
+async fn a_private_ca_vouches_for_its_own_peer_alone() {
+    let named = PeerId::new("alice.test");
+    let mut outcomes = Vec::new();
+    for peer in [named.clone(), PeerId::new("bob.test")] {
+        let (acceptor, der) = self_signed_acceptor();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback binds");
+        let port = listener.local_addr().expect("a bound address").port();
+        let front = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("a connection");
+            acceptor.accept(stream).await.is_ok()
+        });
+        let anchors = [(
+            named.clone(),
+            vec![reqwest::Certificate::from_der(&der).expect("a certificate")],
+        )]
+        .into();
+        let client = PeerClient::new(
+            PeerBackends::egress(&anchors)
+                .expect("the backends")
+                .of(&peer),
+            Url::parse(&format!("https://127.0.0.1:{port}/")).expect("an origin"),
+            signer(),
+            Arc::new(SystemClock),
+        );
+        client
+            .sync_page(TOKEN, &album(), None, 10, 4096)
+            .await
+            .expect_err("the front speaks no HTTP");
+        outcomes.push(front.await.expect("the front ran"));
+    }
+    assert_eq!(outcomes, [true, false]);
 }

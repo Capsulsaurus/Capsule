@@ -41,15 +41,17 @@
 //! reservation the drop took. The code is what the drop's status probe reports: no request waits
 //! on the deposit, so it is the only way the guest learns why their drop was refused — a drop that never landed must not spend
 //! a guest's caps. The one exception is the final status write: the drop is already filed, so
-//! failing it would tell the guest a lie. That session stays claimed for the next boot's
-//! recovery, which finds the drop filed and completes it.
+//! failing it would tell the guest a lie. That session stays claimed, and the next
+//! [`crate::upload::upkeep`] pass finds the drop filed and completes it.
 
 use capsule_core::crypto::hash::Sha256Hasher;
 use capsule_i18n::error_codes;
 
 use super::DropContext;
 use crate::blob::{BlobError, ContentAddress};
-use crate::store::{FinalizeClaim, StoreError, UploadId, UploadSessionRecord, UploadSessionStatus};
+use crate::store::{
+    FinalizeClaim, StoreError, UnclaimedFail, UploadId, UploadSessionRecord, UploadSessionStatus,
+};
 use crate::upload::finalize::Recovery;
 
 /// What a deposit did, when it did not fail.
@@ -88,6 +90,9 @@ pub enum DepositFailure {
     /// The bytes could not be made durable: a flush failed, now or earlier in this process.
     #[error("the drop could not be stored durably: {0}")]
     StorageFailed(String),
+    /// The blob store has no room to commit the drop. Nothing was committed.
+    #[error("there is no space left to store the drop")]
+    StorageFull,
     /// A collaborator could not answer.
     #[error("the drop could not be deposited: {0}")]
     Unavailable(String),
@@ -105,6 +110,7 @@ impl DepositFailure {
             Self::ContentHashMismatch { .. } => error_codes::UPLOAD_CONTENT_HASH_MISMATCH,
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
             Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
+            Self::StorageFull => error_codes::DROP_STORAGE_FULL,
             Self::Unavailable(_) => error_codes::DROP_UNAVAILABLE,
         }
     }
@@ -117,6 +123,7 @@ impl DepositFailure {
 /// outcomes, or leaves the session terminal and returns why.
 #[tracing::instrument(skip(drops), fields(upload = %upload))]
 pub async fn deposit(drops: &DropContext, upload: &UploadId) -> Result<Outcome, DepositFailure> {
+    let _driving = crate::upload::driving::register(upload);
     let record = match drops
         .sessions()
         .claim_finalize(upload)
@@ -137,12 +144,11 @@ pub async fn deposit(drops: &DropContext, upload: &UploadId) -> Result<Outcome, 
     Ok(Outcome::Filed)
 }
 
-/// Drive every guest-drop session in `stranded` — claims whose depositor is gone — to a
-/// terminal state.
+/// Drive every guest-drop session in `stranded` whose depositor is gone to a terminal state.
 ///
-/// `stranded` is what [`claimed`](crate::store::UploadSessionStore::claimed) listed before this
-/// process accepted a request, so no live depositor holds any of them. Album sessions in it are
-/// skipped: [`crate::upload::finalize::recover`] drives those. Sequential, for the reason the
+/// `stranded` is what [`claimed`](crate::store::UploadSessionStore::claimed) listed, at boot and
+/// in every [`crate::upload::upkeep`] pass; one a depositor of this process is still driving is
+/// left to it. Album sessions in it are skipped: [`crate::upload::finalize::recover`] drives those. Sequential, for the reason the
 /// album recovery is.
 #[tracing::instrument(skip_all, fields(stranded = stranded.len()))]
 pub async fn recover(drops: &DropContext, stranded: Vec<UploadSessionRecord>) -> Recovery {
@@ -152,6 +158,16 @@ pub async fn recover(drops: &DropContext, stranded: Vec<UploadSessionRecord>) ->
         .filter(UploadSessionRecord::is_guest_drop)
     {
         let upload = record.upload_id.clone();
+        let taken = crate::upload::finalize::take_over_stranded(drops.sessions(), &upload).await;
+        let _driving = match taken {
+            Ok(Some(driving)) => driving,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::error!(%error, %upload, "could not read a stranded deposit again; it is left claimed");
+                recovery.failed.push(upload);
+                continue;
+            }
+        };
         tracing::info!(%upload, "re-driving a drop deposit whose depositor is gone");
         match drive(drops, &record).await {
             Ok(()) => recovery.completed.push(upload),
@@ -223,7 +239,7 @@ async fn drive(drops: &DropContext, record: &UploadSessionRecord) -> Result<(), 
         Err(Unfiled::Unknown(failure)) => {
             // Neither filed nor known not to be: failing it could tell the guest a drop that
             // landed did not, and refund a reservation it spent. The claim stays for the next
-            // boot's recovery, which files it or finds it filed.
+            // upkeep pass, which files it or finds it filed.
             tracing::error!(
                 %upload,
                 %failure,
@@ -232,9 +248,14 @@ async fn drive(drops: &DropContext, record: &UploadSessionRecord) -> Result<(), 
             return Err(failure);
         }
     }
-    // The drop is filed: a status write that fails here leaves the claim for the next boot's
-    // recovery, which finds the drop filed and completes it, rather than failing a drop that
-    // landed.
+    // Charged to the link's owner since the session was created; the bytes are stored now, so the
+    // reservation is settled ([`crate::upload::reservation::settle`]) and the drop's place in the
+    // owner's usage stands until the blob is collected.
+    crate::upload::reservation::settle(drops.upload(), record)
+        .await
+        .map_err(unavailable("settle a filed drop's quota reservation"))?;
+    // The drop is filed: a status write that fails here leaves the claim for the next upkeep
+    // pass, which finds the drop filed and completes it, rather than failing a drop that landed.
     drops
         .sessions()
         .set_status(upload, UploadSessionStatus::Completed)
@@ -428,40 +449,65 @@ async fn recompute_hash(
     Ok(hasher.finalize().to_hex())
 }
 
-/// Fail a drop session whose bytes the store could not make durable, claimed or not.
-pub(crate) async fn storage_failed(drops: &DropContext, upload: &UploadId) {
+/// Fail a drop session one of its chunks ended: its bytes could not be made durable, or broke its
+/// declaration. One whose deposit another chunk already claimed is left to its depositor, which
+/// files the drop or fails it.
+pub(crate) async fn refused(drops: &DropContext, upload: &UploadId, failure_code: &'static str) {
     // Serialised with admission, so no range is admitted against a session being failed.
     let _turn = crate::upload::chunk::admission_turn(upload).await;
-    fail(drops, upload, error_codes::UPLOAD_STORAGE_FAILED).await;
+    let failed = match drops.sessions().fail_unclaimed(upload, failure_code).await {
+        Ok(UnclaimedFail::Failed(failed)) => Some(failed),
+        Ok(UnclaimedFail::Claimed) => {
+            tracing::debug!(%upload, failure_code, "a refused chunk's drop is claimed or ended; left it");
+            return;
+        }
+        Ok(UnclaimedFail::NotFound) => None,
+        Err(error) => {
+            tracing::error!(%upload, %error, "a refused chunk's drop could not be failed; it stays as it was");
+            return;
+        }
+    };
+    give_back(drops, upload, failed.as_deref(), failure_code).await;
 }
 
 /// Leave a claimed session whose drop was not filed terminal: the stage goes, the link gets its
-/// reservation back, and the session is `FailedProcessing` carrying `failure_code`. Each step is
-/// logged rather than failed — the caller is already reporting the failure that brought it here.
+/// reservation back and the link's owner their quota, and the session is `FailedProcessing`
+/// carrying `failure_code`. Each step is logged rather than failed — the caller is already
+/// reporting the failure that brought it here. The status is written first: a store that would
+/// not take it leaves everything as it was, for the upkeep pass to reach the same refusal.
 async fn fail(drops: &DropContext, upload: &UploadId, failure_code: &str) {
+    let failed = match drops.sessions().fail_processing(upload, failure_code).await {
+        Ok(failed) => failed,
+        Err(error) => {
+            tracing::error!(%upload, %error, "a failed drop's session could not be marked; it stays claimed until it can be");
+            return;
+        }
+    };
+    give_back(drops, upload, failed.as_ref(), failure_code).await;
+}
+
+/// Give back what a drop that will not be filed held. `failed` is its session, or `None` when
+/// that had already gone. The link comes before the stage: once the stage is gone nothing names
+/// the session again.
+async fn give_back(
+    drops: &DropContext,
+    upload: &UploadId,
+    failed: Option<&UploadSessionRecord>,
+    failure_code: &str,
+) {
+    crate::upload::reservation::refund_link_logged(drops.drops(), upload).await;
     match drops.blobs().abandon(upload).await {
         Ok(dropped) => tracing::debug!(%upload, dropped, "dropped the staged drop"),
         Err(error) => {
             tracing::error!(%upload, %error, "a failed drop's stage could not be dropped");
         }
     }
-    match drops.drops().take_reservation(upload).await {
-        Ok(Some(pending)) => {
-            if let Err(error) = drops.drops().refund(&pending.opaque_id, pending.size).await {
-                tracing::error!(%upload, %error, "a failed drop's reservation could not be refunded");
-            }
-        }
-        Ok(None) => tracing::debug!(%upload, "a failed drop held no declaration to give back"),
-        Err(error) => {
-            tracing::error!(%upload, %error, "a failed drop's declaration could not be released");
-        }
-    }
-    match drops.sessions().fail_processing(upload, failure_code).await {
-        Ok(Some(_)) => tracing::info!(%upload, failure_code, "a drop's deposit was refused"),
-        Ok(None) => tracing::debug!(%upload, "a failed drop's session was already gone"),
-        Err(error) => {
-            tracing::error!(%upload, %error, "a failed drop's session could not be marked");
-        }
+    if let Some(failed) = failed {
+        tracing::info!(%upload, failure_code, "a drop's deposit was refused");
+        // The owner's quota last, once the session is no longer live to hold it.
+        crate::upload::reservation::release_logged(drops.upload(), failed).await;
+    } else {
+        tracing::debug!(%upload, "a failed drop's session was already gone");
     }
 }
 
@@ -487,6 +533,10 @@ fn not_durable(doing: &'static str) -> impl Fn(BlobError) -> DepositFailure {
 /// A blob-store failure, named by what was being attempted.
 fn blob_unavailable(doing: &'static str) -> impl Fn(BlobError) -> DepositFailure {
     move |error| {
+        if matches!(error, BlobError::StorageFull { .. }) {
+            tracing::warn!(%error, operation = doing, "a deposit found the blob store full");
+            return DepositFailure::StorageFull;
+        }
         tracing::error!(%error, operation = doing, "the blob store could not answer for a deposit");
         DepositFailure::Unavailable(format!("could not {doing}"))
     }

@@ -55,6 +55,8 @@
 //! server (`capsule_library::library::pin_attestation_keys`), never a fetch trusted on its own. Only then is the asset reported as pushed, and
 //! the verified receipts are what the caller persists beside the provenance chain.
 
+pub mod custody;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -72,7 +74,9 @@ use serde::Serialize;
 use tracing::instrument;
 
 use crate::albums::{AlbumClient, AlbumError, ProvisionedAlbum};
+use crate::client::absent_unless;
 use crate::events::{TransferEvent, TransferEvents};
+use crate::rest::Nullable;
 use crate::staged::{StagedAsset, StagedScheduler, TierBlob, TierSessionOutcome, remaining_tiers};
 use crate::upload::advice::ServerAdvice;
 use crate::upload::queue::{
@@ -80,7 +84,7 @@ use crate::upload::queue::{
 };
 use crate::upload::{
     BlobRole, CreateUploadRequest, ManifestEnvelope, SourceChanged, SourceIdentity, TransferGate,
-    UploadClient, UploadError, UploadOutcome, UploadSource,
+    UploadClient, UploadError, UploadOutcome, UploadSource, is_quota_refusal,
 };
 use crate::verify::{AssetQuery, StorageVerifyClient, VerifyError};
 
@@ -316,24 +320,25 @@ pub fn envelope_for(bundle: &UploadBundle, blob_hash: &str) -> ManifestEnvelope 
     ManifestEnvelope {
         crypto_suite_id: bundle.crypto_suite_id,
         protocol_version: bundle.protocol_version.clone(),
-        album_id: Some(bundle.album_id.to_string()),
+        album_id: Nullable::Value(bundle.album_id.to_string()),
         file_id: bundle.asset_id.to_string(),
         amk_version: bundle.amk_version,
         ciphertext_hash: blob_hash.to_string(),
         plaintext_size: bundle.plaintext_size,
         chunk_size: bundle.chunk_size,
         key_mode: wire_enum(&bundle.key_mode),
-        metadata_blob_hash: bundle.metadata_blob_hash.map(|h| h.to_hex()),
+        metadata_blob_hash: absent_unless(bundle.metadata_blob_hash.map(|h| h.to_hex())),
+        original_blob_hash: Nullable::Absent,
         // Per-blob, not per-head: [`create_request`] fills the pair for a derivative.
-        derivative_role: None,
-        derivative_format: None,
+        derivative_role: Nullable::Absent,
+        derivative_format: Nullable::Absent,
         created_by_user: bundle.created_by_user.to_string(),
         created_by_device: bundle.created_by_device.to_string(),
         client_version: bundle.client_version.clone(),
         timestamp: bundle.timestamp.clone(),
         action: wire_enum(&bundle.action),
-        prior_provenance_hash: bundle.prior_provenance_hash.map(|h| h.to_hex()),
-        retention_until: bundle.retention_until.clone(),
+        prior_provenance_hash: absent_unless(bundle.prior_provenance_hash.map(|h| h.to_hex())),
+        retention_until: absent_unless(bundle.retention_until.clone()),
     }
 }
 
@@ -350,8 +355,8 @@ pub fn create_request(
 ) -> CreateUploadRequest {
     let mut manifest_envelope = envelope_for(bundle, hash);
     if let Some(role) = blob.derivative_role {
-        manifest_envelope.derivative_role = Some(wire_enum(&role));
-        manifest_envelope.derivative_format = Some(blob.content_type.to_string());
+        manifest_envelope.derivative_role = Nullable::Value(wire_enum(&role));
+        manifest_envelope.derivative_format = Nullable::Value(blob.content_type.to_string());
     }
     CreateUploadRequest {
         size: blob.bytes.size(),
@@ -361,9 +366,9 @@ pub fn create_request(
         protocol_version: bundle.protocol_version.clone(),
         blob_role: blob.role,
         manifest_envelope,
-        album_id: Some(bundle.album_id.to_string()),
-        owner_id: None,
-        intent_id: None,
+        album_id: Nullable::Value(bundle.album_id.to_string()),
+        owner_id: Nullable::Absent,
+        intent_id: Nullable::Absent,
     }
 }
 
@@ -494,6 +499,16 @@ pub enum PushError {
         #[source]
         source: Box<UploadError>,
     },
+    /// The asset was not sent: another on its lane met the account's quota, so the lane was paused
+    /// (`error.quota.exceeded`, `error.quota.suspended`). Nothing of it was refused; it goes on
+    /// the next push after the user frees space or the operator lifts the suspension.
+    #[error("asset {asset_id}: not sent, because the account may store nothing more ({code})")]
+    QuotaPaused {
+        /// The asset that was held back.
+        asset_id: String,
+        /// The quota code the lane was refused with.
+        code: String,
+    },
     /// The scheduler planned a blob the bundle does not contain — an internal inconsistency
     /// between [`staged_asset`] and [`bundle_blobs`], surfaced rather than panicked on.
     #[error("asset {asset_id}: planned blob {hash} is not part of its upload bundle")]
@@ -543,7 +558,14 @@ impl PushError {
         match self {
             Self::Album(_) => "album",
             Self::Upload(UploadError::SourceChanged(_)) => "source_changed",
+            Self::Upload(error) if error.error_code().is_some_and(is_quota_refusal) => "quota",
+            Self::Upload(error)
+                if error.error_code() == Some(capsule_i18n::error_codes::UPLOAD_STALE_REVIVAL) =>
+            {
+                "stale_revival"
+            }
             Self::Upload(_) => "upload",
+            Self::QuotaPaused { .. } => "quota",
             Self::CreateRefused { .. } => "create_refused",
             Self::UnknownBlob { .. } => "unknown_blob",
             Self::Verify(_) => "verify_unavailable",
@@ -558,6 +580,7 @@ impl PushError {
     pub fn error_code(&self) -> Option<&str> {
         match self {
             Self::CreateRefused { source, .. } => source.error_code(),
+            Self::QuotaPaused { code, .. } => Some(code),
             Self::Upload(UploadError::UpgradeRequired { .. }) => {
                 Some(capsule_i18n::error_codes::PROTOCOL_VERSION_UNSUPPORTED)
             }
@@ -755,6 +778,14 @@ pub const PUSH_BYTE_BUDGET: u64 = 4 * crate::upload::PROTOCOL_MAX_CHUNK;
 /// at most this many bundles' derivatives in memory.
 pub const PUSH_BATCH_BUNDLES: usize = 4 * crate::upload::queue::MAX_SESSIONS_WINDOW as usize;
 
+/// How long a lane may hold budget with no byte moving before its reservations are revoked
+/// ([`UploadQueue::reclaim_stalled`]).
+///
+/// Above what one request may legitimately hold a range in silence for: the stall bound while it
+/// sends plus the wait for its answer ([`RequestBounds`](crate::net::RequestBounds), 80 s by
+/// default), so a single slow answer is cut by its own request and never by the lane.
+pub const LANE_STALL_AFTER: Duration = Duration::from_mins(2);
+
 /// What every lane of a run shares: the device's one upload queue, and the signal a released
 /// reservation or a finished session sends to the ranges waiting on the budget.
 struct LaneShared {
@@ -839,10 +870,14 @@ impl TransferGate for QueueGate<'_> {
 /// up to the lane's P ranges in flight (`windows.ranges`, never more than the lane client's own
 /// window), lowered by the server's advice. Each lane's
 /// client spends from its lane's shared retry budget, so a failing server costs a bounded number
-/// of retries across all of its bundles.
+/// of retries across all of its bundles. A lane that holds budget for [`LANE_STALL_AFTER`] with
+/// no byte moving is revoked: its bundles return to the front of its queue, the budget goes to
+/// the other lanes, and it is served again one such bound later. A bundle that runs again resumes
+/// the sessions its first run opened.
 ///
-/// Returns each lane's results in the order of its bundles. One bundle's failure is its own:
-/// the others still run.
+/// Returns each lane's results in the order of its bundles. One bundle's failure is its own and
+/// the others still run, except a quota refusal: it is the account's, so the lane is paused and
+/// the bundles it had not started are [`PushError::QuotaPaused`]. Those already running finish.
 #[instrument(skip_all, fields(lanes = lanes.len(), budget, sessions = windows.sessions, ranges = windows.ranges, force))]
 pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
     scheduler: &StagedScheduler,
@@ -851,9 +886,19 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
     budget: u64,
     windows: LaneWindows,
 ) -> Vec<Vec<Result<AssetPushReport, PushError>>> {
-    // No stall reclaim here: each request's own stall bound already cuts a link that stops
-    // moving (`RequestBounds`), and the transfer resumes or fails inside its bundle.
-    let mut queue = UploadQueue::new(budget, Duration::from_secs(3600)).with_windows(windows);
+    push_lanes_within(scheduler, lanes, force, budget, windows, LANE_STALL_AFTER).await
+}
+
+/// [`push_lanes`] under a stall bound of `stall_after`.
+async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
+    scheduler: &StagedScheduler,
+    lanes: &[LanePush<'_, H>],
+    force: bool,
+    budget: u64,
+    windows: LaneWindows,
+    stall_after: Duration,
+) -> Vec<Vec<Result<AssetPushReport, PushError>>> {
+    let mut queue = UploadQueue::new(budget, stall_after).with_windows(windows);
     let mut clients = Vec::with_capacity(lanes.len());
     for (lane_at, lane) in lanes.iter().enumerate() {
         // Each session plans no more ranges than the lane's P lets it reserve; a source that
@@ -863,7 +908,8 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
             lane.client
                 .clone()
                 .with_ranges_window(ranges)
-                .with_lane_retries(queue.lane_retries(&lane.server)),
+                .with_lane_retries(queue.lane_retries(&lane.server))
+                .with_lane_progress(queue.lane_progress(&lane.server)),
         );
         if let Some(cap) = lane.session_cap {
             queue.set_session_cap(&lane.server, cap);
@@ -887,17 +933,21 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
 
     type Running<'f> = std::pin::Pin<
         Box<
-            dyn std::future::Future<
-                    Output = (usize, usize, GrantId, Result<AssetPushReport, PushError>),
-                > + Send
+            dyn std::future::Future<Output = (usize, usize, Result<AssetPushReport, PushError>)>
+                + Send
                 + 'f,
         >,
     >;
-    let mut running: Vec<Running<'_>> = Vec::new();
+    let mut running: Vec<(GrantId, Running<'_>)> = Vec::new();
+    // The quota code each paused lane was refused with.
+    let mut paused: Vec<Option<String>> = vec![None; lanes.len()];
     loop {
+        // One instant for both questions: a lane whose pause ends between two reads would be
+        // passed over by the first and no longer waited for by the second, and the run would end
+        // with its bundles unsent.
+        let now = Instant::now();
         let admitted: Vec<_> = {
             let mut queue = shared.queue();
-            let now = Instant::now();
             std::iter::from_fn(|| queue.next(now)).collect()
         };
         for grant in admitted {
@@ -906,13 +956,23 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
             let queued = lane.bundles[bundle_at];
             let client = &clients[lane_at];
             let shared = &shared;
+            if let Some(code) = paused[lane_at].clone() {
+                let asset_id = queued.bundle.asset_id.to_string();
+                tracing::info!(server = %lane.server, %asset_id, %code, "push: bundle not sent; its lane is paused by the account's quota");
+                let held_back = Err(PushError::QuotaPaused { asset_id, code });
+                running.push((
+                    grant.id,
+                    Box::pin(std::future::ready((lane_at, bundle_at, held_back))),
+                ));
+                continue;
+            }
             tracing::info!(
                 server = %lane.server,
                 asset_id = %queued.bundle.asset_id,
                 ranges = grant.ranges,
                 "push: bundle admitted to its lane"
             );
-            running.push(Box::pin(async move {
+            let bundle: Running<'_> = Box::pin(async move {
                 let gate = QueueGate {
                     shared,
                     server: &lane.server,
@@ -927,30 +987,66 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
                     Some(&gate),
                 )
                 .await;
-                (lane_at, bundle_at, grant.id, pushed)
-            }));
+                (lane_at, bundle_at, pushed)
+            });
+            running.push((grant.id, bundle));
         }
-        if running.is_empty() {
+        let resume = shared.queue().next_resume(now);
+        if running.is_empty() && resume.is_none() {
             break;
         }
-        let (at, (lane_at, bundle_at, grant, pushed)) = std::future::poll_fn(|cx| {
-            for (at, bundle) in running.iter_mut().enumerate() {
+        // Wake to look for a stalled lane while anything runs, and when a paused one may be
+        // served again.
+        let look = (!running.is_empty()).then(|| Instant::now() + stall_after / 4);
+        let wake = [look, resume].into_iter().flatten().min();
+        let finished = std::future::poll_fn(|cx| {
+            for (at, (_, bundle)) in running.iter_mut().enumerate() {
                 if let std::task::Poll::Ready(done) = bundle.as_mut().poll(cx) {
                     return std::task::Poll::Ready((at, done));
                 }
             }
             std::task::Poll::Pending
-        })
-        .await;
-        drop(running.swap_remove(at));
+        });
+        let woken = async {
+            match wake {
+                Some(at) => tokio::time::sleep_until(at.into()).await,
+                None => std::future::pending().await,
+            }
+        };
+        let finished = tokio::select! {
+            biased;
+            finished = finished => Some(finished),
+            () = woken => None,
+        };
+        let Some((at, (lane_at, bundle_at, pushed))) = finished else {
+            let revoked = shared.queue().reclaim_stalled(Instant::now());
+            if !revoked.is_empty() {
+                // Dropping a bundle's future ends its requests; the queue already took its
+                // reservations back and holds its job for the lane's next turn.
+                running.retain(|(grant, _)| !revoked.contains(grant));
+                tracing::warn!(
+                    bundles = revoked.len(),
+                    "push: a stalled lane's bundles were stopped; they run again after the bound"
+                );
+                shared.freed.notify_waiters();
+            }
+            continue;
+        };
+        let (grant, _) = running.swap_remove(at);
         shared.queue().complete(grant, Instant::now());
         shared.freed.notify_waiters();
         if let Err(error) = &pushed {
+            if let Some(code) = error.error_code().filter(|code| is_quota_refusal(code)) {
+                paused[lane_at].get_or_insert_with(|| code.to_owned());
+            }
             tracing::warn!(server = %lanes[lane_at].server, kind = error.kind(), %error, "push: a bundle on the lane failed");
         }
         results[lane_at][bundle_at] = Some(pushed);
     }
-    debug_assert!(shared.queue().is_empty(), "no lane is ever paused here");
+    debug_assert!(
+        shared.queue().is_empty(),
+        "the run ends only when no lane is running or waiting"
+    );
     results
         .into_iter()
         .map(|lane| {
@@ -1154,7 +1250,8 @@ fn check_receipt(
 /// 1. **Durability.** `POST /storage/verify` over exactly `report.custody_hashes`. The verdict's
 ///    aggregate is not trusted on its own: every declared hash must appear in the per-blob
 ///    detail as stored ∧ indexed ∧ retrievable, the re-check
-///    [`release_is_safe`](capsule_library::library::release_is_safe) makes before a release.
+///    [`StorageVerdict::holds`](capsule_library::library::StorageVerdict::holds) makes before a
+///    release.
 /// 2. **Accountability.** The asset's receipt log (`GET /assets/{id}/receipts`), and for every
 ///    declared blob a receipt that verifies under one of `attestation_keys` (the pinned
 ///    history, not a fetch the caller has not checked against its pin) and names the

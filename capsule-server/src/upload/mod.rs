@@ -64,12 +64,14 @@ pub mod advice;
 pub mod authority;
 pub mod body;
 pub mod chunk;
+pub mod driving;
 pub mod envelope;
 pub mod finalize;
 pub mod policy;
 pub mod reservation;
 pub mod scrub;
 pub mod signer;
+pub mod upkeep;
 pub mod visibility;
 
 use std::sync::Arc;
@@ -80,6 +82,7 @@ pub use self::authority::{
 pub use self::envelope::{DeclaredBlob, GateContext, GateReject, ManifestEnvelope};
 pub use self::policy::{ChunkPace, ChunkReadPace, UploadPolicy};
 use crate::blob::BlobStore;
+use crate::drop::DropStore;
 use crate::index::AssetIndex;
 use crate::quota::{QuotaContext, QuotaStore};
 use crate::store::{Clock, UploadSessionStore};
@@ -96,6 +99,7 @@ pub struct UploadContext {
     index: Arc<dyn AssetIndex>,
     authority: Arc<dyn WriteAuthority>,
     quota: QuotaContext,
+    drops: Arc<dyn DropStore>,
     clock: Arc<dyn Clock>,
     policy: Arc<UploadPolicy>,
 }
@@ -107,12 +111,20 @@ impl UploadContext {
     /// [`crate::auth::AuthContext`] records: a session's `created_at`, its progress clock and
     /// the drift bound the envelope is judged against must be the *same* instant source, and
     /// handing it in once makes that a fact about construction rather than a convention.
+    ///
+    /// `drops` is the store the guest-drop module uses: an ended session may be a guest's, and
+    /// then its link gets its caps back with the quota.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per collaborator, all of them required"
+    )]
     pub fn new(
         sessions: Arc<dyn UploadSessionStore>,
         blobs: Arc<dyn BlobStore>,
         index: Arc<dyn AssetIndex>,
         authority: Arc<dyn WriteAuthority>,
         quota: QuotaContext,
+        drops: Arc<dyn DropStore>,
         clock: Arc<dyn Clock>,
         policy: UploadPolicy,
     ) -> Self {
@@ -122,6 +134,7 @@ impl UploadContext {
             index,
             authority,
             quota,
+            drops,
             clock,
             policy: Arc::new(policy),
         }
@@ -157,6 +170,21 @@ impl UploadContext {
     /// suspension checks session creation applies ([`crate::quota::charge_upload`]).
     pub fn quota(&self) -> &QuotaContext {
         &self.quota
+    }
+
+    /// Where a guest drop's link gets its caps back ([`reservation::refund_drop_logged`]).
+    pub fn drops(&self) -> &dyn DropStore {
+        self.drops.as_ref()
+    }
+
+    /// The sweep that gives back what expired sessions reserved, over these collaborators.
+    pub fn reservation_sweep(&self) -> reservation::ReservationSweep {
+        reservation::ReservationSweep::new(
+            self.quota.shared(),
+            Arc::clone(&self.blobs),
+            Arc::clone(&self.sessions),
+            self.quota.limits(),
+        )
     }
 
     /// The clock every record, deadline and drift bound is stamped from.

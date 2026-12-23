@@ -28,8 +28,8 @@
 //!
 //! [`UploadQueue::next`] serves the lanes **round-robin**, so one server's backlog cannot
 //! starve another's, and inside a lane it always takes the lowest [`UploadTier`] first, so the
-//! staged ladder (T0 → T1 → T2) holds per server. A lane whose transfers report no progress
-//! for the stall bound gives its sessions and their range reservations back
+//! staged ladder (T0 → T1 → T2) holds per server. A lane that holds budget for the stall bound
+//! while no byte moves on it gives its sessions and their range reservations back
 //! ([`UploadQueue::reclaim_stalled`]); its jobs return to the front of their tiers and the lane
 //! waits out one stall bound before it is served again, so a dead server's lane cannot hold the
 //! budget every other lane needs. A job that failed and may run again spends one retry from its
@@ -52,7 +52,7 @@ use std::time::{Duration, Instant};
 use capsule_library::import::UploadTier;
 
 use super::advice::{MAX_ADVISED_RANGES, MAX_ADVISED_SESSIONS, ServerAdvice};
-use crate::net::{DEFAULT_LANE_RETRY_BUDGET, LaneRetries};
+use crate::net::{DEFAULT_LANE_RETRY_BUDGET, LaneProgress, LaneRetries};
 
 /// The widest sessions window (W) any lane holds: the most advice can ever grant.
 pub const MAX_SESSIONS_WINDOW: u32 = MAX_ADVISED_SESSIONS;
@@ -198,6 +198,35 @@ impl<J> InFlight<J> {
     }
 }
 
+/// How long a lane has held bytes of the budget while nothing on it moved.
+///
+/// Only time holding a reservation counts: a lane waiting for the budget, for a server's
+/// `Retry-After`, or for a finalization holds nothing another lane could use.
+#[derive(Debug, Default)]
+struct StallClock {
+    idle: Duration,
+    /// Since when the lane has held a reservation, not yet added to `idle`.
+    holding_since: Option<Instant>,
+    /// The last movement `idle` already accounts for.
+    seen: Option<Instant>,
+}
+
+impl StallClock {
+    /// Count up to `now`, given when the lane last `moved` and whether it goes on `holding`.
+    fn count(&mut self, moved: Option<Instant>, holding: bool, now: Instant) -> Duration {
+        if moved > self.seen {
+            self.idle = Duration::ZERO;
+            self.seen = moved;
+            self.holding_since = self.holding_since.max(self.holding_since.and(moved));
+        }
+        if let Some(since) = self.holding_since.take() {
+            self.idle += now.saturating_duration_since(since);
+        }
+        self.holding_since = holding.then_some(now);
+        self.idle
+    }
+}
+
 /// One server's lane.
 #[derive(Debug)]
 struct Lane<J> {
@@ -213,8 +242,10 @@ struct Lane<J> {
     /// Queued jobs, one FIFO per tier, indexed in ladder order.
     queued: [VecDeque<QueuedJob<J>>; 3],
     in_flight: Vec<InFlight<J>>,
-    /// When this lane last made progress (a grant, a progress report, or a completion).
-    last_progress: Option<Instant>,
+    /// When a byte last moved on this lane; the client driving the lane holds a clone.
+    progress: LaneProgress,
+    /// How long the lane has held budget without moving.
+    stall: StallClock,
     /// The lane is not served before this instant: a backoff, `Retry-After`, or a stall.
     paused_until: Option<Instant>,
 }
@@ -238,7 +269,8 @@ impl<J> Lane<J> {
             retries: LaneRetries::new(retry_budget),
             queued: [VecDeque::new(), VecDeque::new(), VecDeque::new()],
             in_flight: Vec::new(),
-            last_progress: None,
+            progress: LaneProgress::default(),
+            stall: StallClock::default(),
             paused_until: None,
         }
     }
@@ -265,6 +297,25 @@ impl<J> Lane<J> {
     /// Take the job this lane serves next: the front of its lowest non-empty tier.
     fn pop_head(&mut self) -> Option<QueuedJob<J>> {
         self.queued.iter_mut().find_map(VecDeque::pop_front)
+    }
+
+    /// Bring the stall clock up to `now` after the lane's reservations changed.
+    fn count_stall(&mut self, now: Instant) -> Duration {
+        let holding = self.holds_budget();
+        self.stall.count(self.progress.last(), holding, now)
+    }
+
+    /// Stop the stall clock once a grant that left took the lane's last reservation with it.
+    fn settle_stall(&mut self) {
+        if !self.holds_budget() {
+            self.stall.holding_since = None;
+        }
+    }
+
+    fn holds_budget(&self) -> bool {
+        self.in_flight
+            .iter()
+            .any(|flight| !flight.ranges.is_empty())
     }
 
     fn queued_len(&self) -> usize {
@@ -348,6 +399,26 @@ impl<J: Clone> UploadQueue<J> {
     /// [`UploadClient::with_lane_retries`]: crate::upload::UploadClient::with_lane_retries
     pub fn lane_retries(&mut self, server: &ServerKey) -> LaneRetries {
         self.lane_mut_or_open(server).retries.clone()
+    }
+
+    /// `server`'s progress mark, opening its lane if it has none. Hand it to the client that
+    /// drives the lane's sessions ([`UploadClient::with_lane_progress`]), so every byte that
+    /// moves keeps the lane from being counted as stalled.
+    ///
+    /// [`UploadClient::with_lane_progress`]: crate::upload::UploadClient::with_lane_progress
+    pub fn lane_progress(&mut self, server: &ServerKey) -> LaneProgress {
+        self.lane_mut_or_open(server).progress.clone()
+    }
+
+    /// The earliest instant after `now` at which a paused lane with queued work may be served
+    /// again; `None` when no lane is only waiting out a pause.
+    pub fn next_resume(&self, now: Instant) -> Option<Instant> {
+        self.lanes
+            .iter()
+            .filter(|lane| lane.queued_len() > 0)
+            .filter_map(|lane| lane.paused_until)
+            .filter(|until| *until > now)
+            .min()
     }
 
     /// W for `server` at `now`: the lane's own cap lowered by fresh advice and the live-session
@@ -454,7 +525,7 @@ impl<J: Clone> UploadQueue<J> {
             tier.clear();
         }
         let superseded: Vec<InFlight<J>> = std::mem::take(&mut lane.in_flight);
-        lane.last_progress = None;
+        lane.stall = StallClock::default();
         for job in jobs {
             lane.queued[tier_slot(job.tier)].push_back(job);
         }
@@ -492,6 +563,7 @@ impl<J: Clone> UploadQueue<J> {
                 .drain(..)
                 .partition(|flight| selects(&flight.job.job));
             lane.in_flight = kept;
+            lane.settle_stall();
             let lane_released: u64 = stopped.iter().map(InFlight::reserved).sum();
             released += lane_released;
             if dropped > 0 || !stopped.is_empty() {
@@ -537,7 +609,6 @@ impl<J: Clone> UploadQueue<J> {
             self.next_grant += 1;
             let ranges = lane.ranges_window();
             lane.paused_until = None;
-            lane.last_progress = Some(now);
             lane.in_flight.push(InFlight {
                 id,
                 job: job.clone(),
@@ -572,7 +643,8 @@ impl<J: Clone> UploadQueue<J> {
     /// whole budget still runs once the budget is otherwise free. It is refused while the
     /// session holds its P ranges in flight ([`RangeRefused::WindowFull`]) or the budget left
     /// cannot hold it ([`RangeRefused::BudgetFull`]); the caller waits for a release and asks
-    /// again. A reservation counts as progress on the lane.
+    /// again. While the lane holds a reservation and no byte moves on it, its stall clock runs
+    /// ([`Self::reclaim_stalled`]).
     ///
     /// The budget serves waiting grants **first-come**: a grant refused for the budget joins a
     /// line in the order it first asked, and while that line holds an earlier grant every later
@@ -631,7 +703,7 @@ impl<J: Clone> UploadQueue<J> {
         let range = RangeId(self.next_range);
         self.next_range += 1;
         flight.ranges.push((range, reserved));
-        lane.last_progress = Some(now);
+        lane.count_stall(now);
         self.in_use += reserved;
         tracing::trace!(
             server = %lane.server,
@@ -644,24 +716,24 @@ impl<J: Clone> UploadQueue<J> {
         Ok(range)
     }
 
-    /// Range `range` returned (sent, refused or abandoned): release its bytes. It counts as
-    /// progress on its lane. Returns whether the reservation was still held; one released with
+    /// Range `range` returned (sent, refused or abandoned): release its bytes. Returns whether the reservation was still held; one released with
     /// its session (a completion, requeue, revocation or rebuild) is already gone.
     pub fn release_range(&mut self, range: RangeId, now: Instant) -> bool {
         for lane in &mut self.lanes {
-            for flight in &mut lane.in_flight {
-                if let Some(at) = flight.ranges.iter().position(|(id, _)| *id == range) {
-                    let (_, reserved) = flight.ranges.remove(at);
-                    lane.last_progress = Some(now);
-                    self.in_use -= reserved;
-                    tracing::trace!(
-                        range = range.0,
-                        released = reserved,
-                        in_use = self.in_use,
-                        "upload queue: range released"
-                    );
-                    return true;
-                }
+            let held = lane.in_flight.iter_mut().find_map(|flight| {
+                let at = flight.ranges.iter().position(|(id, _)| *id == range)?;
+                Some(flight.ranges.remove(at).1)
+            });
+            if let Some(reserved) = held {
+                lane.count_stall(now);
+                self.in_use -= reserved;
+                tracing::trace!(
+                    range = range.0,
+                    released = reserved,
+                    in_use = self.in_use,
+                    "upload queue: range released"
+                );
+                return true;
             }
         }
         false
@@ -688,7 +760,7 @@ impl<J: Clone> UploadQueue<J> {
     pub fn progress(&mut self, id: GrantId, now: Instant) -> bool {
         match self.locate(id) {
             Some((lane, _)) => {
-                self.lanes[lane].last_progress = Some(now);
+                self.lanes[lane].progress.mark(now);
                 true
             }
             None => false,
@@ -704,7 +776,7 @@ impl<J: Clone> UploadQueue<J> {
             return false;
         };
         let lane = &mut self.lanes[lane];
-        lane.last_progress = Some(now);
+        lane.count_stall(now);
         tracing::debug!(
             server = %lane.server,
             grant = id.0,
@@ -756,8 +828,10 @@ impl<J: Clone> UploadQueue<J> {
         }
     }
 
-    /// Take the budget back from every lane whose jobs in flight have made no progress for the
-    /// stall bound: their sessions and every range reservation they hold. Each such lane's jobs
+    /// Take the budget back from every lane that has held some of it for the stall bound while no
+    /// byte moved: its sessions and every range reservation they hold. A range that fails and is
+    /// sent again without a byte moving does not restart the bound, and time a lane spends
+    /// holding nothing does not count toward it. Each such lane's jobs
     /// return to the front of their tiers, charging no retry, and the lane is
     /// not served for at least one more stall bound (longer where a later deadline is already
     /// held), so the budget goes to the lanes still moving.
@@ -767,15 +841,11 @@ impl<J: Clone> UploadQueue<J> {
         let mut revoked = Vec::new();
         let mut released = 0;
         for lane in &mut self.lanes {
-            if lane.in_flight.is_empty() {
+            let idle = lane.count_stall(now);
+            if !lane.holds_budget() || idle < stall_after {
                 continue;
             }
-            let stalled = lane
-                .last_progress
-                .is_none_or(|last| now.saturating_duration_since(last) >= stall_after);
-            if !stalled {
-                continue;
-            }
+            lane.stall = StallClock::default();
             let flights: Vec<InFlight<J>> = std::mem::take(&mut lane.in_flight);
             // Requeue in reverse so the earliest-granted job ends up at the front again.
             for flight in flights.into_iter().rev() {
@@ -839,6 +909,7 @@ impl<J: Clone> UploadQueue<J> {
         // `remove`, not `swap_remove`: flights stay in grant order for `reclaim_stalled`.
         let flight = self.lanes[lane].in_flight.remove(at);
         self.in_use -= flight.reserved();
+        self.lanes[lane].settle_stall();
         Some((lane, flight))
     }
 }

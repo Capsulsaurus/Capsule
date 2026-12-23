@@ -47,6 +47,8 @@ struct State {
     debris: BTreeSet<String>,
     /// Blobs whose flush fails, as [`InMemoryBlobStore::fail_flush_of`] armed it.
     unflushable: BTreeSet<ContentAddress>,
+    /// The staged bytes the store is full at, as [`InMemoryBlobStore::fill_at`] set it.
+    full_at: Option<usize>,
 }
 
 /// In-memory [`BlobStore`].
@@ -77,6 +79,13 @@ impl InMemoryBlobStore {
         lock(&self.state).unflushable.insert(address.clone());
     }
 
+    /// Answer [`BlobStore::admits_writes`] as a full disk while at least `staged` bytes are
+    /// staged: the double's answer to a volume below its free-space reserve. Called by tests
+    /// only.
+    pub fn fill_at(&self, staged: usize) {
+        lock(&self.state).full_at = Some(staged);
+    }
+
     /// The bytes staged for `upload`, for a test that wants to look without committing.
     pub fn staged_bytes(&self, upload: &UploadId) -> Option<Vec<u8>> {
         lock(&self.state).staged.get(upload).cloned()
@@ -104,7 +113,16 @@ fn placement(occupied: bool) -> Placement {
 impl BlobStore for InMemoryBlobStore {
     /// Memory has no flush to fail.
     fn admits_writes(&self) -> BlobFuture<'_, ()> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async {
+            let state = lock(&self.state);
+            let staged: usize = state.staged.values().map(Vec::len).sum();
+            match state.full_at {
+                Some(limit) if staged >= limit => Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                }),
+                _ => Ok(()),
+            }
+        })
     }
 
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {

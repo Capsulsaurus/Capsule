@@ -15,7 +15,7 @@
 //! | `route_classes::a_read_is_served_and_reports_the_floor` | read (typed client): served, and the floor it revealed is reported |
 //! | `route_classes::a_read_426_is_the_typed_refusal` | read (typed client): a `426` is `UpgradeRequired` |
 //! | `route_classes::a_typed_write_is_refused_before_it_leaves` | write (typed client): refused locally with a `426` that maps to `UpgradeRequired` |
-//! | `route_classes::a_session_write_is_refused_before_it_leaves` | write (session path): refused before sending, as `AuthError::UpgradeRequired` |
+//! | `route_classes::a_session_write_is_refused_before_it_leaves` | write (session path): refused before sending, as `Failed::Upgrade` |
 //! | `route_classes::a_session_write_426_is_the_typed_refusal` | write (session path): the server's `426` is the same refusal |
 //! | `route_classes::session_upkeep_is_never_refused_locally` | refresh and sign-out still leave under a floor this build is below |
 //! | `route_classes::a_logout_426_still_clears_the_local_session` | a sign-out the server refuses with `426` still clears this device's tokens |
@@ -23,6 +23,7 @@
 //!
 //! The upload route class is covered in `upload/tests.rs`.
 
+use reqwest::StatusCode;
 use reqwest::header::{HeaderMap, HeaderValue};
 
 use super::*;
@@ -216,13 +217,14 @@ fn a_refusal_names_the_rule_its_window_gives() {
 // ─── Route classes over a mock server ───────────────────────────────────────
 //
 // The upload route class is covered beside its client (`upload/tests.rs`); these are the read
-// and write classes, over the typed (generated) client and the session's hand-written path.
+// and write classes, over the typed (generated) client and the session's path.
 
 mod route_classes {
     use std::sync::{Arc, Mutex};
 
     use super::*;
     use crate::auth::{AuthClient, AuthError, PersistedSession, Session};
+    use crate::client::wire::{Caller, Failed};
     use crate::client::{AuthenticatedClient, Negotiate, upgrade_required_of};
     use crate::rest::{self, HttpBackend as _};
     use crate::testmock::{MockRequest, MockResponse, MockServer};
@@ -372,30 +374,58 @@ mod route_classes {
         assert_eq!(refusal.reason, UpgradeReason::BuildBelowFloor);
     }
 
-    /// **Write, session path.** The hand-written surfaces (albums, verify, upgrade, upload)
-    /// send through `Session::execute`: a write after a floored read is refused before it
-    /// leaves, as [`AuthError::UpgradeRequired`].
+    /// A read under `session`, as the album, verify, upgrade and upload surfaces make one.
+    async fn read(session: &Session, base: &str) -> Result<(), Failed> {
+        Caller::with_session(session.clone(), base)
+            .call(|client| async move {
+                client
+                    .get_quota(rest::GetQuotaParamsRequired {
+                        x_capsule_protocol: PROTOCOL_VERSION.into(),
+                    })
+                    .await
+            })
+            .await
+            .map(drop)
+    }
+
+    /// A write under `session`, as the same surfaces make one.
+    async fn write(session: &Session, base: &str) -> Result<(), Failed> {
+        Caller::with_session(session.clone(), base)
+            .call(|client| async move {
+                client
+                    .provision_album(
+                        rest::ProvisionAlbumParamsRequired {
+                            x_capsule_protocol: PROTOCOL_VERSION.into(),
+                        },
+                        rest::types::ProvisionAlbumRequest {
+                            album_id: "a".into(),
+                        },
+                    )
+                    .await
+            })
+            .await
+            .map(drop)
+    }
+
+    /// **Write, session path.** The album, verify, upgrade and upload surfaces call through
+    /// [`Caller`]: a write after a floored read is refused before it leaves.
     #[tokio::test]
     async fn a_session_write_is_refused_before_it_leaves() {
         let (server, seen) = floored_server().await;
         let session = session_for(&server.base_url());
         let base = server.base_url();
 
-        session
-            .execute(|http| http.get(format!("{base}/v1/anything")))
-            .await
-            .expect("the read is served");
-        let error = session
-            .execute(|http| http.post(format!("{base}/v1/anything")))
+        read(&session, &base).await.expect("the read is served");
+        let error = write(&session, &base)
             .await
             .expect_err("the write is refused");
-        let AuthError::UpgradeRequired(refusal) = error else {
+        let Failed::Upgrade(refusal) = error else {
             panic!("expected UpgradeRequired, got {error:?}");
         };
         assert_eq!(refusal.reason, UpgradeReason::BuildBelowFloor);
         assert_eq!(
             error_codes::PROTOCOL_VERSION_UNSUPPORTED,
-            AuthError::UpgradeRequired(refusal).error_code().unwrap()
+            refusal.error_code()
         );
         assert_eq!(
             *seen.lock().unwrap(),
@@ -411,11 +441,8 @@ mod route_classes {
         let server = MockServer::start(refusing_server(426)).await;
         let session = session_for(&server.base_url());
         let base = server.base_url();
-        let error = session
-            .execute(|http| http.post(format!("{base}/v1/anything")))
-            .await
-            .expect_err("refused");
-        let AuthError::UpgradeRequired(refusal) = error else {
+        let error = write(&session, &base).await.expect_err("refused");
+        let Failed::Upgrade(refusal) = error else {
             panic!("expected UpgradeRequired, got {error:?}");
         };
         assert_eq!(refusal.reason, UpgradeReason::ProtocolBelowWindow);
@@ -434,16 +461,17 @@ mod route_classes {
                 .unwrap()
                 .push(format!("{} {}", req.method, req.path));
             let response = match req.path.as_str() {
-                "/refresh" => MockResponse::new(200, "OK").json_body(
+                "/v1/auth/refresh" => MockResponse::new(200, "OK").json_body(
                     serde_json::json!({
                         "access_token": "fresh-access",
                         "refresh_token": "fresh-refresh",
+                        "token_type": "Bearer",
                         "expires_by": jiff::Timestamp::now().as_second() + 3_600,
                     })
                     .to_string(),
                 ),
-                "/logout" => MockResponse::new(204, "No Content"),
-                _ => MockResponse::new(200, "OK").json_body("{}"),
+                "/v1/auth/logout" => MockResponse::new(204, "No Content"),
+                _ => MockResponse::new(200, "OK").json_body(r#"{"state":"ok","used":0}"#),
             };
             response
                 .header(PROTOCOL_MIN_HEADER, "2026-01-01")
@@ -454,8 +482,7 @@ mod route_classes {
         let base = server.base_url();
         let session = session_for(&base);
 
-        session
-            .execute(|http| http.get(format!("{base}/v1/anything")))
+        read(&session, &base)
             .await
             .expect("the read is served and latches the floor");
         session
@@ -466,9 +493,9 @@ mod route_classes {
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
-                "GET /v1/anything".to_owned(),
-                "POST /refresh".to_owned(),
-                "POST /logout".to_owned()
+                "GET /v1/quota".to_owned(),
+                "POST /v1/auth/refresh".to_owned(),
+                "POST /v1/auth/logout".to_owned()
             ]
         );
     }

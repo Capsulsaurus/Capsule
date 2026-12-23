@@ -745,6 +745,24 @@ impl DatabaseDriver {
         Ok(())
     }
 
+    /// The ids that have any cached representation row.
+    pub fn represented_assets(&self) -> Result<Vec<String>, rusqlite::Error> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT uuid FROM cached_representations ORDER BY uuid")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        rows.collect()
+    }
+
+    /// Remove every cached representation row of `uuid`.
+    pub fn remove_representations(&self, uuid: &str) -> Result<(), rusqlite::Error> {
+        self.conn.execute(
+            "DELETE FROM cached_representations WHERE uuid = ?1",
+            params![uuid],
+        )?;
+        Ok(())
+    }
+
     /// Stamp a representation's last-access time (recency promotion) — viewing an asset keeps its
     /// representations from eviction. `now` is injected so the policy stays deterministic.
     pub fn record_access(&self, uuid: &str, tier: &str, now: i64) -> Result<(), rusqlite::Error> {

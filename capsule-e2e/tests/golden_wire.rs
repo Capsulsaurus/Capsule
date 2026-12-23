@@ -46,6 +46,7 @@ use capsule_e2e::push::push_asset;
 use capsule_e2e::{Device, PASSWORD, PROTOCOL_VERSION, Server};
 use capsule_sdk::auth::Session;
 use capsule_sdk::rest::types as wire;
+use secrecy::ExposeSecret as _;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Value, json};
 
@@ -274,11 +275,13 @@ async fn answer(response: reqwest::Response) -> Answer {
 /// A read through an SDK session's own client and bearer token, at this build's protocol.
 async fn session_read(session: &Session, server: &Server, path: &str) -> reqwest::Response {
     let url = format!("{}{path}", server.base_url());
-    session
-        .execute(|http| {
-            http.get(&url)
-                .header("x-capsule-protocol", PROTOCOL_VERSION)
-        })
+    let token = session.bearer().await.expect("the session is live");
+    capsule_sdk::net::http_client()
+        .expect("an HTTP client")
+        .get(&url)
+        .header("x-capsule-protocol", PROTOCOL_VERSION)
+        .bearer_auth(token.expose_secret())
+        .send()
         .await
         .expect("the server answers")
 }

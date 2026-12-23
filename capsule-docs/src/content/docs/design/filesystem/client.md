@@ -39,7 +39,8 @@ The names are a contract: a rebuild assumes exactly these.
 | `index/` (the rest)                                                 | Cached renditions                                                    | Plaintext  | Deletable at any time                                                           |
 | `.library/docs/{albums,stacks}/{uuid}.cbor`                         | Signed label records ([](/design/organization/#labels))              | Plaintext  | Canonical                                                                       |
 | `.library/docs/{albums,stacks}/{uuid}.versions`                     | Hashes of the versions verified (:rule[design/metadata/merge#R9])    | Plaintext  | Lost, an old version is merged and not refused                                  |
-| `.library/staging/`, `.library/purging/`                            | Work in progress                                                     | Plaintext  | Settled on the next open ([](/design/filesystem/maintenance/#scrubbing))        |
+| `.library/staging/`, `.library/purging/`, `.library/commits/`       | Work in progress                                                     | Plaintext  | Settled on the next open ([](/design/filesystem/maintenance/#scrubbing))        |
+| `.library/superseded/`                                              | Originals a `replace` displaced ([](/design/transfer/durability/))   | Plaintext  | Irreplaceable until released                                                    |
 | `.library/` (version, config, lock, key files)                      | Library state; key files are sealed                                  | Mixed      | Canonical                                                                       |
 
 :::rules[Layout]{complete}
@@ -60,7 +61,7 @@ L7 (planned #1638). One process at a time opens a library, held by its lock file
 
 L8. A label record is plaintext on disk like a sidecar and sealed under the album's key whenever it leaves the device.
 
-L9 (planned #1595). `.library/quarantine/` keeps irreplaceable bytes that failed validation, verbatim and with the reason ([](/design/threat-model/scenarios/#quarantine-surfaces)).
+L9. `.library/quarantine/` keeps irreplaceable bytes that failed validation, verbatim and with the reason ([](/design/threat-model/scenarios/#quarantine-surfaces)). Only a person deletes from it.
 
 L10. A signed record in `.library/` that this build refuses is never erased by a write. An album's epoch ledger, and a signing seed that does not decode, stay in the album keystore as they were read, and each later write of the keystore carries them. A device directory is copied to `.library/directory.refused-{sha256}.cbor` before another replaces it, because it may hold the only list of the account's other devices and revocations. If the copy fails, so does the write.
 
@@ -94,17 +95,19 @@ Capsule reclaims space itself rather than leave it to the operating system, whic
 
 :::rules[Eviction]{complete}
 
-C1 (planned #1630). Only cached renditions and fetched, unpinned originals are evictable. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
+C1. Only cached renditions and fetched, unpinned originals are evictable. An original counts as fetched only when its bytes came from the server for an asset another device made, so the server holds what is evicted. One this device made stays its own, even after a repair fetched it back. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
 
-C2 (planned #1630). Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
+C2. Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
 
-C3 (planned #1630). The set is held within a user budget, 2 GiB by default, which grows as the connection worsens, because what is evicted offline cannot be fetched back.
+C3 (planned #1757). The set is held within a user budget, 2 GiB by default, which grows as the connection worsens, because what is evicted offline cannot be fetched back. Today only `capsule cache sweep` applies it; no app runs it.
 
 C4. The client samples the connection class before each sweep and transfer and re-plans when it changes. On a class that defers bulk work a push runs staged, whatever the device's policy ([](/design/transfer/upload-client/#upload-tiering-staged-uploads)).
 
-C5. An evicted representation is fetched again when needed ([](/design/transfer/download/#tiered-on-demand-fetch)).
+C5. An evicted representation is fetched again when needed ([](/design/transfer/download/#tiered-on-demand-fetch)). `capsule cache fetch` puts absent originals back in the library, those of assets in trash included, because a backup needs them all (:rule[design/filesystem/maintenance#R4]).
 
 C6. Releasing an original the device owns passes the verify-before-destroy gate ([](/design/transfer/durability/#verify-before-destroy)). Afterwards it is an ordinary asset that can be fetched again (:rule[design/filesystem/maintenance#R4]).
+
+C7. A sweep deletes only files of the library it sweeps, whatever path the index recorded, because a library may have been copied or moved. An entry that names none of its files is kept and does not count towards the budget.
 
 :::
 
@@ -129,7 +132,7 @@ U5. It runs only when the user confirms the review. No schedule or rule starts i
 - Layout: `capsule-library/src/library/init/tests.rs::test_init_creates_skeleton_dirs`, `capsule-library/src/library/open/tests.rs::test_open_refuses_a_catalog_newer_than_this_build_untouched`, `capsule-library/src/library/lock/tests.rs::test_double_acquire_fails`.
 - Refused records: `capsule-library/src/lifecycle/album/tests.rs::a_refused_authority_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/album/tests.rs::an_undecodable_seed_survives_every_write_of_the_keystore`, `capsule-library/src/lifecycle/open/tests.rs::a_refused_directory_is_set_aside_before_it_is_replaced`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::hidden_survives_index_loss_on_a_real_signed_library`.
-- Eviction: `capsule-library/src/library/cache/tests.rs::sweep_deletes_cache_files_and_rows_but_not_canonical_media`, `capsule-sdk/src/cache_budget/tests.rs::class_change_mid_session_replans_without_dropping_pinned_or_owned`.
+- Eviction: `capsule-library/src/library/cache/tests.rs::sweep_deletes_cache_files_and_rows_but_not_canonical_media`, `capsule-library/src/library/cache/tests.rs::a_copied_library_sweeps_its_own_files_and_no_other`, `capsule-library/src/lifecycle/integrity/tests.rs::a_repaired_import_is_never_the_sweeps_to_take`, `capsule-library/src/lifecycle/sync_apply/tests.rs::an_asset_this_device_made_is_its_own_when_adopted_again`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_evicted_originals_back`, `capsule-cli/src/restore/tests.rs::a_cache_fetch_brings_a_trashed_original_back`, `capsule-sdk/src/cache_budget/tests.rs::class_change_mid_session_replans_without_dropping_pinned_or_owned`.
 - Not tested: exclusion from operating-system backup on any platform.
 
 ## Gaps

@@ -141,7 +141,7 @@ R2 (planned #1514). A new device obtains it by enrollment ([](/design/device-enr
 
 R3. The sealed identity is stored beside the escrow. There is one per account, replaced atomically and independent of the escrow, so a new recovery secret leaves it alone.
 
-R4 (planned #1632). Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)). The CLI does; the SDK and FFI uploads do not.
+R4. Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)).
 
 R5. Neither the sealed identity nor the album escrows is a second root: only the master key opens them.
 

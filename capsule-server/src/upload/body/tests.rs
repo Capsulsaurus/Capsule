@@ -316,6 +316,18 @@ async fn a_body_past_the_cap_is_left_past_it_for_the_cap_to_refuse() {
     assert!(bytes.len() > 4);
 }
 
+/// A body no cap refused — a length-less one, or one declared under the transport cap — is read no
+/// further than the frame that passes the chunk maximum.
+#[tokio::test(start_paused = true)]
+async fn a_chunk_is_never_buffered_past_the_protocol_maximum() {
+    const FRAME: &[u8] = &[7; 1024 * 1024];
+    let script = Script::new((0..31).map(|_| Step::Data(Duration::ZERO, FRAME)));
+    let PacedRead::Whole(bytes) = read_chunk(script, default_pace()).await else {
+        panic!("the body was cut");
+    };
+    assert_eq!(bytes.len(), 17 * FRAME.len());
+}
+
 #[test]
 fn the_body_rejections_keep_their_codes_through_the_conversion() {
     let unsupported = ChunkBodyRejection::from(OpaqueBodyRejection::UnsupportedMediaType {

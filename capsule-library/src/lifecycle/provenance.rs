@@ -16,7 +16,9 @@ use capsule_core::metadata::crdt::{AddId, Stamp};
 use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
-use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
+use super::{
+    AlbumKeys, AssetState, LifecycleError, Result, Workspace, now_rfc3339, original_error,
+};
 
 impl Workspace {
     /// Build a signed lifecycle manifest for `asset`, sharing the create manifest's content
@@ -86,7 +88,7 @@ impl Workspace {
             .expect("provenance chain is never empty")
             .manifest;
         let plaintext =
-            fs::read(self.media_path(asset)).map_err(|e| LifecycleError::Io(e.to_string()))?;
+            fs::read(self.media_path(asset)).map_err(|e| original_error(*asset_id, &e))?;
         // The head's `key_mode` / `wrapped_file_key` are read before they are verified, so a
         // tampered pair must not surface as an `Err`: a wrapped key that does not open (or a
         // `wrapped` head with none) yields no regenerated ciphertext, and `verify_asset` then
@@ -147,6 +149,9 @@ impl Workspace {
         Stamp::new(depth, now_rfc3339(), self.account.device.device_id)
     }
 
+    /// Append one signed record to `asset_id`'s chain and write the asset: `mutate_sidecar`
+    /// edits the sidecar of an action that binds one. When the write fails the asset is as it
+    /// was, here and on disk.
     pub(super) fn append_lifecycle(
         &mut self,
         asset_id: &Uuid,
@@ -154,14 +159,44 @@ impl Workspace {
         retention_until: Option<String>,
         mutate_sidecar: impl FnOnce(&mut SidecarV1, AddId),
     ) -> Result<()> {
-        let album_id = self
+        let next = self.next_state(asset_id, action, retention_until, mutate_sidecar)?;
+        self.commit_states(vec![next])
+    }
+
+    /// Write every asset of `next` as one ([`Self::commit_signed_artifacts`]), then hold and
+    /// index them.
+    pub(super) fn commit_states(&mut self, next: Vec<AssetState>) -> Result<()> {
+        self.commit_signed_artifacts(&next.iter().collect::<Vec<_>>())?;
+        let ids: Vec<Uuid> = next.iter().map(|asset| asset.asset_id).collect();
+        self.assets
+            .extend(next.into_iter().map(|asset| (asset.asset_id, asset)));
+        self.library
+            .db
+            .with_transaction(|| {
+                ids.iter()
+                    .try_for_each(|id| self.write_asset_row(&self.assets[id]))
+            })
+            .map_err(|e| LifecycleError::Db(e.to_string()))
+    }
+
+    /// `asset_id` with one more signed record: the state [`Self::commit_states`] writes. The
+    /// held asset is untouched.
+    pub(super) fn next_state(
+        &mut self,
+        asset_id: &Uuid,
+        action: Action,
+        retention_until: Option<String>,
+        mutate_sidecar: impl FnOnce(&mut SidecarV1, AddId),
+    ) -> Result<AssetState> {
+        let mut asset = self
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?
-            .album_id;
+            .clone();
+        let album_id = asset.album_id;
         // Sealing order (1): the prior head `H` is this asset's current chain head.
-        let prior = self.assets[asset_id].chain.head();
-        let base = self.assets[asset_id]
+        let prior = asset.chain.head();
+        let base = asset
             .chain
             .records()
             .last()
@@ -195,10 +230,6 @@ impl Workspace {
         let metadata_blob_hash = if binds {
             let add_id = self.counter.issue();
             let author = self.author();
-            let asset = self
-                .assets
-                .get_mut(asset_id)
-                .expect("asset_id was validated above");
             // The nonce of the blob this update supersedes — refused for the fresh draw.
             let prior_nonce = blob_nonce(&asset.metadata_blob);
             mutate_sidecar(&mut asset.sidecar, add_id);
@@ -230,20 +261,13 @@ impl Workspace {
             retention_until,
             metadata_blob_hash,
         )?;
-        {
-            let asset = self
-                .assets
-                .get_mut(asset_id)
-                .expect("asset_id was validated above");
-            asset
-                .chain
-                .append(ProvenanceRecord::new(*asset_id, manifest.clone(), prior))
-                .map_err(|e| LifecycleError::Cbor(format!("chain: {e}")))?;
-        }
+        asset
+            .chain
+            .append(ProvenanceRecord::new(*asset_id, manifest.clone(), prior))
+            .map_err(|e| LifecycleError::Cbor(format!("chain: {e}")))?;
 
         // Self-check the metadata↔manifest binding for a metadata-bearing write, enforcement on.
         if binds {
-            let asset = &self.assets[asset_id];
             let binding = verify_metadata_binding(
                 &manifest,
                 &asset.metadata_blob,
@@ -255,16 +279,10 @@ impl Workspace {
             }
         }
 
-        // Re-borrow immutably to write the updated artifacts to disk. Only the signed
-        // artifacts: a lifecycle write never changes the original, so it neither reads nor
-        // rewrites it — a caption edit on a multi-gigabyte video touches the sidecar, the
-        // chain, and the blob, and nothing else.
-        let asset = self
-            .assets
-            .get(asset_id)
-            .expect("asset_id was validated above");
-        self.write_signed_artifacts(asset)?;
-        self.index_asset_row(asset)
+        // Only the signed artifacts are written after this: a lifecycle write never changes the
+        // original, so it neither reads nor rewrites it — a caption edit on a multi-gigabyte
+        // video touches the sidecar, the chain, and the blob, and nothing else.
+        Ok(asset)
     }
 
     /// Keep the metadata blob `asset_id`'s `create` binds when the library still holds it as

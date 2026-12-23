@@ -562,6 +562,44 @@ pub(crate) enum LibraryCommands {
         /// Path to the library
         path: PathBuf,
     },
+    /// Check every asset's files for damage, and with --repair put back what can be: a damaged
+    /// sidecar from its sealed metadata, a damaged original from the server. Damaged files are
+    /// moved to quarantine, never deleted. Exits non-zero while damage is left
+    Check {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Also hash every original against its signed digest, which reads the whole library
+        #[arg(long)]
+        content: bool,
+        /// Repair what is found. Without this flag nothing is changed
+        #[arg(long)]
+        repair: bool,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the report as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the damaged files set aside, with the reason and where each one is, or delete one
+    /// for good
+    Quarantine {
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Delete this entry for good
+        #[arg(long, value_name = "ID")]
+        discard: Option<Uuid>,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print what is held as one JSON document on stdout
+        #[arg(long)]
+        json: bool,
+    },
     /// List a library's timeline, albums or stacks, as the TUI's library browser shows them
     List {
         /// Path to the Capsule library
@@ -632,6 +670,25 @@ pub(crate) enum CacheCommands {
         library: PathBuf,
         /// Print the run as one JSON document on stdout: the plan it ran under and each
         /// evicted representation
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fetch originals that are not on this device, such as those a sweep evicted, and put each
+    /// back in the library once it verifies. A backup needs every original present. A later
+    /// sweep may evict them again. Exits non-zero when any original asked for is still absent
+    Fetch {
+        /// The assets to fetch the originals of; every absent original when none is named
+        #[arg(value_name = "ASSET")]
+        assets: Vec<Uuid>,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the run as one JSON document on stdout: each original asked for and where it
+        /// ended up
         #[arg(long)]
         json: bool,
     },

@@ -120,7 +120,7 @@ async fn publish_sends_the_signed_document_verbatim_as_cbor() {
     let seen = seen.lock().unwrap();
     let req = seen.first().expect("one request");
     assert_eq!(req.method, "POST");
-    assert_eq!(req.path, "/devices/directory");
+    assert_eq!(req.path, "/v1/auth/devices/directory");
     assert_eq!(req.header("Content-Type"), Some("application/cbor"));
     assert_eq!(
         req.header("X-Capsule-Identity-Key"),

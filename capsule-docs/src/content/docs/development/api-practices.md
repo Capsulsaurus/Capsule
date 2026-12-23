@@ -68,8 +68,3 @@ S3. A log never carries plaintext, key material, tokens, credentials or blob con
 
 `capsule-server/tests/conformance.rs` checks the emitted document and its responses against the router.
 `mise run openapi-check-kynos` fails when the committed document differs from the code.
-
-## Gaps
-
-Hand-written calls that should be generated: [#1459](https://github.com/Capsulsaurus/Capsule/issues/1459),
-[#1460](https://github.com/Capsulsaurus/Capsule/issues/1460).

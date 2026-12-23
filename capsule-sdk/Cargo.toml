@@ -29,7 +29,7 @@ required-features = ["ffi-bindgen"]
 ffi = ["dep:uniffi"]
 ffi-bindgen = ["ffi", "uniffi/cli"]
 # `http3` compiles the HTTP/3 transport adapter (`net::h3::transport`, over quinn + h3 +
-# h3-quinn on the `ring` rustls provider) and makes the opportunistic HTTP/3 policy
+# h3-quinn on the SDK's rustls provider) and makes the opportunistic HTTP/3 policy
 # (`net::h3::H3Policy::for_build`) capable, so it may answer a race at dial. Off by default, so
 # default builds link none of it; `tokio/rt` spawns each connection's HTTP/3 driver and the dial
 # that lost a race. It deliberately does not forward `reqwest/http3`: reqwest (0.13 too)
@@ -68,20 +68,24 @@ hex = { workspace = true }
 # Single-flight refresh coordination (Mutex / RwLock / Notify) plus `time` for the
 # shared retry engine's backoff sleeper (`net::TokioSleeper`). The async runtime
 # itself is supplied by the caller; the SDK only needs these primitives here. `net` +
-# `io-util` are the LAN-peering channel's TCP socket and framed async read/write.
-tokio = { version = "1", features = ["sync", "time", "net", "io-util"] }
+# `io-util` are the LAN-peering channel's TCP socket and framed async read/write. `macros` is
+# the upload queue's `select!` over running bundles and a revoked lane.
+tokio = { version = "1", features = ["sync", "time", "net", "io-util", "macros"] }
 
 zeroize = { workspace = true }
 uuid = { version = "1.29.2", features = ["v7", "serde"] }
-# rustls with no provider of reqwest's own: client builds run on `ring`, installed as the process
-# default by `net::ensure_crypto_provider` before any client is built, so the SDK, the CLI and
-# the mobile FFI link one crypto provider rather than ring beside aws-lc-rs (see the workspace
-# pin).
+# rustls with no provider of reqwest's own: the SDK installs its one provider, aws-lc-rs, as the
+# process default (`net::ensure_crypto_provider`) before any client is built (see the workspace
+# pin). `gzip` and `zstd` make every client offer both codings and undo them beneath the transport
+# seam, where the cap on a decoded body is applied (`net::ceiling`); brotli is a browser's to ask
+# for, and buys nothing over zstd on a feed page.
 reqwest = { version = "0.13.5", default-features = false, features = [
+    "gzip",
     "json",
     "rustls-no-provider",
     "stream",
     "multipart",
+    "zstd",
 ] }
 # The currency of spargen's transport seam (`rest::HttpBackend` executes an `http::Request` into
 # an `http::Response`): the SDK's backends — the reactive refresh layer (`client::RefreshOn401`),
@@ -112,12 +116,18 @@ webpki-root-certs = { workspace = true }
 # are the trust anchor, checked at the application layer). rustls is the only TLS stack
 # (never native-tls or OpenSSL); tokio-rustls is its async
 # adapter and rcgen mints the per-connection self-signed leaf the handshake presents.
-# The `ring` provider is pinned across all three so the peering stack never depends on the
-# process-default CryptoProvider. It is also the provider `net::ensure_crypto_provider` installs
-# for reqwest, so every TLS stack in a client build is ring.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
-rcgen = { version = "0.14", default-features = false, features = ["ring", "crypto"] }
+# aws-lc-rs is pinned across all three, and is the provider `net::ensure_crypto_provider`
+# installs for reqwest, so a client build links one crypto provider: the one with a post-quantum
+# hybrid key exchange, which ring has not. `prefer-post-quantum` puts that group first. It costs a
+# stripped x86-64 CLI 2.2 MB of 50, and a C compiler but no assembler: x86-64 Windows links prebuilt
+# NASM objects rustls asks aws-lc-rs for.
+rustls = { version = "0.23", default-features = false, features = [
+    "aws_lc_rs",
+    "prefer-post-quantum",
+    "std",
+] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 
 # Ranged blob fetch and the generated client's byte bodies. There is no gRPC here any
 # more: the sync feed is `GET /v1/sync` and rides the generated REST client like every
@@ -127,7 +137,7 @@ bytes = { workspace = true }
 # ── HTTP/3 (optional; `http3` feature) ────────────────────────────────────
 # The QUIC transport (quinn), the HTTP/3 framing over it (h3) and the adapter between the two
 # (h3-quinn), adopted directly because reqwest's HTTP/3 (0.13 too) needs `--cfg reqwest_unstable`.
-# The `ring` rustls provider is pinned, as for LAN peering, and quinn's default
+# The aws-lc-rs provider is pinned, as for LAN peering, and quinn's default
 # `platform-verifier`, `log` and `bloom` are off: trust anchors are the bundled webpki roots, the
 # same release `webpki-root-certs` hands every SDK reqwest client, so both legs trust one set.
 # TLS 1.3, no early data. Off by default, so no default build or shipped client links it (an
@@ -135,7 +145,7 @@ bytes = { workspace = true }
 # HTTP/3 once that is stable.
 quinn = { version = "0.11.12", default-features = false, features = [
     "runtime-tokio",
-    "rustls-ring",
+    "rustls-aws-lc-rs",
 ], optional = true }
 h3 = { version = "0.0.8", optional = true }
 h3-quinn = { version = "0.0.10", optional = true }
@@ -165,6 +175,9 @@ placewise-world-admin = { workspace = true }
 # `test-util` gives `tests/upload_fault_schedules.rs` a paused clock, so the retry engine's real
 # backoff (500 ms doubling, full jitter) is skipped rather than waited out on every dropped request.
 tokio = { version = "1", features = ["full", "test-util"] }
+# Makes the small gzip body that decodes to a large one, for the cap on decoded answers. Already in
+# the lock file under reqwest's `gzip`.
+flate2 = "1.1.10"
 # Generated fault schedules for the upload state machine, per the testing plan's `capsule-sdk`
 # row. The pin lives in the root `[workspace.dependencies]`.
 proptest = { workspace = true }

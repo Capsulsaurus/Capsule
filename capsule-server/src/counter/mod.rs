@@ -1705,11 +1705,17 @@ impl CounterContext {
         match answer {
             Ok(Verdict::Admitted { .. }) => Ok(()),
             // The store logged it, with the key's name.
-            Ok(Verdict::Limited { retry_after }) => Err(Refusal::Limited { retry_after }),
+            Ok(Verdict::Limited { retry_after }) => Err(Refusal::Limited {
+                retry_after,
+                now: self.clock.now(),
+            }),
             Err(error) => Err(
                 if let Some(retry_after) = self.capacity_refusal(&error, budget) {
                     tracing::warn!(%error, limiter = key.as_str(), "a limiter is at capacity");
-                    Refusal::AtCapacity { retry_after }
+                    Refusal::AtCapacity {
+                        retry_after,
+                        now: self.clock.now(),
+                    }
                 } else {
                     tracing::error!(%error, limiter = key.as_str(), "a limiter could not be reached");
                     Refusal::Unreachable
@@ -1780,11 +1786,15 @@ pub enum Refusal {
     Limited {
         /// When the window ends.
         retry_after: Timestamp,
+        /// When it was refused, by the clock the window runs on.
+        now: Timestamp,
     },
     /// The key's partition is full until, at the latest, `retry_after`.
     AtCapacity {
         /// When every window open now has ended.
         retry_after: Timestamp,
+        /// When it was refused, by the clock the windows run on.
+        now: Timestamp,
     },
     /// The counter store could not answer.
     Unreachable,
@@ -1817,14 +1827,6 @@ pub const COUNTER_STORE: &str = "counters";
 /// unless the flood is still running — in which case it finds the same honest `429` again.
 pub fn capacity_retry_after(now: Timestamp, budget: Budget) -> Timestamp {
     crate::store::deadline(now, budget.window)
-}
-
-/// `at` as Unix seconds for a `retry_after` extension member.
-///
-/// Saturating at zero, as every other deadline on this surface does: a clock before the epoch is
-/// a misconfiguration, and "retry now" is the safe reading of one.
-pub fn unix_seconds(at: Timestamp) -> u64 {
-    u64::try_from(at.as_second()).unwrap_or(0)
 }
 
 pub mod budgets;

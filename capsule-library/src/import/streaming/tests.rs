@@ -68,7 +68,7 @@ impl AssetUploader for DisconnectOnNth {
 // ── Injected verify seam mock (the StorageVerifier) ────────────────────
 
 /// Returns a canned verdict + receipt fact, building one safely-stored (or not) blob verdict
-/// per declared hash so `release_is_safe`'s per-blob re-check is exercised.
+/// per declared hash so the gate's per-blob re-check is exercised.
 struct MockVerifier {
     durable: bool,
     receipt: bool,
@@ -87,6 +87,7 @@ impl StorageVerifier for MockVerifier {
                 stored: self.durable,
                 indexed: self.durable,
                 retrievable: self.durable,
+                deep: Some(crate::library::DeepResult::Intact),
             })
             .collect();
         Ok(StorageVerdict {

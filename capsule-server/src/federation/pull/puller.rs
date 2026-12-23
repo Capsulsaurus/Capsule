@@ -44,7 +44,7 @@ use jiff::SignedDuration;
 use tracing::instrument;
 
 use super::pulled::{Committed, PulledAlbums};
-use super::remote::{PeerClient, RemoteError, origin_of, rest};
+use super::remote::{PeerBackends, PeerClient, RemoteError, origin_of};
 use super::signer::RequestSigner;
 use super::validate::{
     Context, Refused, Revived, Rules, check_metadata_blob, metadata_read_limit, screen_page,
@@ -80,9 +80,8 @@ pub struct RemotePullerParts {
     pub rejected: Arc<dyn RejectedHashes>,
     /// This server's operational key, which signs every presentation.
     pub signer: Arc<dyn RequestSigner>,
-    /// What executes a request: the reqwest backend over
-    /// [`egress_client`](super::remote::egress_client) in production.
-    pub backend: Arc<dyn rest::HttpBackend>,
+    /// What executes a request to each peer.
+    pub backends: PeerBackends,
     /// The clock every signature and every check reads.
     pub clock: Arc<dyn Clock>,
     /// The rules this server applies to its own writes, re-applied to pulled ones.
@@ -140,7 +139,7 @@ impl RemotePuller {
         let rules = Rules::for_tier(tier);
         let origin = origin_of(&job.peer).map_err(transport)?;
         let client = PeerClient::new(
-            parts.backend.clone(),
+            parts.backends.of(&job.peer),
             origin,
             parts.signer.clone(),
             parts.clock.clone(),

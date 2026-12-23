@@ -39,5 +39,5 @@ pub use stream::{
     PlaintextReader, StreamDecryptor, StreamError, TAG_LEN, chunk_count, ciphertext_len,
     decrypt_asset, decrypt_asset_vec, decrypt_chunk, encrypt_asset, encrypt_asset_vec,
     encrypt_asset_vec_full, encrypt_asset_vec_with_prefix, encrypt_asset_with_prefix,
-    encrypt_chunk,
+    encrypt_chunk, held_plaintext,
 };

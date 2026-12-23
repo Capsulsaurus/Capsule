@@ -74,7 +74,7 @@ async fn a_proposal_sends_the_signed_bytes_verbatim_and_decodes_the_phase() {
         assert_eq!(req.path, format!("/v1/albums/{ALBUM}/upgrade"));
         assert_eq!(
             req.header("content-type"),
-            Some(CBOR),
+            Some("application/cbor"),
             "the intent must be sent in the media type it was signed in"
         );
         assert_eq!(

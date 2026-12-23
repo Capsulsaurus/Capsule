@@ -59,7 +59,7 @@ Until then this path works and is tested; it is not dead code.
   menu and tabs primitive, pinned directly so `LocaleSettingsProvider` can hand Radix the
   language's direction. Radix reads it from context, not from `<html dir>`; without it
   submenus open to the right and arrow keys run backwards under Arabic.
-- **Guest share crypto:** `capsule-wasm` (`mise run build-wasm`), generated and never committed.
+- **Guest share crypto and API client:** `capsule-wasm` (`mise run build-wasm`), generated and never committed.
 - **Lint / format:** Biome. **Runtime, package manager and test runner:** bun.
 - **Type checking:** TypeScript, run by `mise run typecheck-web` in `check-web`. `@types/bun`
   types the `bun:test` suites and the `node:` builtins they read fixtures with; the tsconfig
@@ -108,14 +108,10 @@ the generated catalogs by hand.
 
 ## API
 
-Today the client reads the Kynos REST sync feed (`GET /v1/sync`) directly,
-through the hand-written transport and wire types in `src/data/server/sync/`.
-That is transitional: the target is the checked-in Kynos REST/OpenAPI contract
-(`capsule-server/openapi.json`) consumed through a Spargen-generated TypeScript
-client, which replaces `sync/transport.ts` and `sync/wire.ts` without changing
-`CapsuleGateway` or anything above it. No TypeScript client is generated yet, so
-the hand-written path stands until one is.
+Every request goes through `CapsuleApi`, the client `capsule-wasm` generates from
+`capsule-server/openapi.json`. `src/lib/wasm.ts` loads the module and opens a client;
+`src/lib/api.ts` adds the session. The TypeScript types of bodies and answers are generated
+with it, so nothing here restates the contract, and a test fails on a direct `fetch`.
 
 Guest drops and the share-link viewer do not go through this gateway at all —
-they seal and open in the browser via `capsule-wasm`, and are unaffected by the
-transport change.
+they seal and open in the browser via `capsule-wasm`.

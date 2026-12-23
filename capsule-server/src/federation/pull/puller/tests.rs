@@ -14,6 +14,7 @@ use crate::federation::pull::fixtures::{
     METADATA, PIN, album, asset, core, entry, now, page_json, record,
 };
 use crate::federation::pull::pulled::{InMemoryPulledAlbums, PeerCachingBudget, PulledAlbum};
+use crate::federation::pull::remote::rest;
 use crate::federation::pull::signer::Ed25519RequestSigner;
 use crate::federation::rejected_hashes::{InMemoryRejectedHashes, RejectedHashBounds};
 use crate::federation::scheme::{REQUEST_SIGNATURE_HEADER, RequestClaim, RequestSignature};
@@ -241,7 +242,7 @@ impl Harness {
             pulled: pulled.clone(),
             rejected: rejected.clone(),
             signer: signer.clone(),
-            backend: home.clone(),
+            backends: PeerBackends::new(home.clone()),
             clock: clock.clone(),
             policy: UploadPolicy::default(),
             server_id: PeerId::new(HERE),

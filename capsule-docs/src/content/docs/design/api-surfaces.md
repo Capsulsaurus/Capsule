@@ -16,8 +16,6 @@ A server with several transports has several parsers, several sets of errors and
 
 A contract written twice drifts. A client that reads a document the server does not honour fails in the field. A server that could evaluate queries over content would need keys.
 
-Not every call goes through the generated client yet, against :rule[A4]. Upload, ranged reads, album provisioning, storage verification, four signed CBOR operations and the whole web client are hand-written ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
-
 ## Design
 
 ```mermaid title="One contract"
@@ -27,7 +25,8 @@ flowchart LR
     D -->|generate| P[API reference]
     C --> CLI
     C --> Apps[Native apps]
-    C -.->|planned| W[Web client]
+    D -->|generate| M[capsule-wasm client]
+    M --> W[Web client]
 ```
 
 ## Key Design Decisions
@@ -40,7 +39,7 @@ A2. The checked-in document is the contract and the generator's input. It is emi
 
 A3. One bearer scheme is declared. Session tokens and federation capabilities are separate token types, each verified by its own module and unreadable to the other.
 
-A4 (planned #1459). Every body, typed parameter and byte-serving endpoint is generated from the contract. Only orchestration is written by hand, such as the upload state machine over generated calls.
+A4. Every body, typed parameter and byte-serving endpoint is generated from the contract. Only orchestration is written by hand, such as the upload state machine over generated calls.
 
 A5. A status is coarse and the error code is the contract. A client switches on the code. Rejections the framework produces carry one too.
 
@@ -88,8 +87,10 @@ Generated from `capsule-docs/scripts/reference-groups.mjs`. The docs build fails
 
 `conformance.rs::every_declared_response_is_exercised`, `conformance.rs::the_handshake_is_declared_on_every_operation_but_the_exempt_fifteen`, `conformance.rs::the_protocol_window_rides_every_response_on_the_wire`, `conformance.rs::the_bearer_scheme_is_one_component_and_every_secured_operation_names_it`, `conformance.rs::no_album_schema_carries_a_plaintext_title` and `conformance.rs::the_document_declares_openapi_32`. `mise run openapi-check-kynos` fails when the document and the server disagree.
 
-No test fails on a request built outside the generated client.
+`client/wire/tests.rs::only_the_transport_names_the_http_library` fails when an SDK module builds a request itself.
+
+`api.test.ts` fails when a shipped source of the web client makes a request itself.
 
 ## Gaps
 
-[#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460) and [#1273](https://github.com/Capsulsaurus/Capsule/issues/1273).
+None known.

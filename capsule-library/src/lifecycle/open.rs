@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use capsule_core::cbor;
+use capsule_core::content_type::extension_for;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::albumstore::AlbumStore;
@@ -62,6 +63,9 @@ impl std::fmt::Debug for HardwareDekBinding {
     }
 }
 
+/// How far past the highest counter read the next one starts when a sidecar did not read.
+const UNREAD_COUNTER_GAP: u64 = 1 << 32;
+
 /// Recover `device`'s `add_id` high-water mark by sweeping the signed sidecars under
 /// `root/media` — the maximum `add_id.counter` this device has ever written, across every
 /// `AddId`-bearing OR-set of every sidecar.
@@ -75,9 +79,9 @@ impl std::fmt::Debug for HardwareDekBinding {
 /// The sweep reads the sidecars **without re-verifying their signatures**, for the same reason
 /// [`rebuild_index`](crate::library::rebuild_index) does not: these are the device's own
 /// local plaintext files, and the value recovered is only ever a *floor* on the next counter.
-/// An unreadable or foreign-schema sidecar is warned about and skipped rather than failing the
-/// open — but note that skipping can only lower the floor, so the warning is load-bearing for
-/// after-the-fact recovery, not cosmetic.
+/// A sidecar that does not read may have carried this
+/// device's highest counter. The floor is then raised by [`UNREAD_COUNTER_GAP`], more adds than
+/// one library issues, so no counter it could have carried is issued again.
 ///
 /// [Metadata — Add-id Binding § Counter durability across restarts]: https://docs/design/metadata/#add-id-binding
 #[tracing::instrument(skip_all, fields(root = %root.display(), device = %device))]
@@ -130,6 +134,10 @@ fn sweep_max_add_counter(root: &Path, device: &Uuid) -> Option<u64> {
                 tracing::warn!(sidecar = %path.display(), error = %e, "add-id reseed: undecodable sidecar; skipping");
             }
         }
+    }
+    if skipped > 0 {
+        max = Some(max.unwrap_or(0).saturating_add(UNREAD_COUNTER_GAP));
+        tracing::warn!(skipped, max_issued = ?max, "add-id reseed: unread sidecars; the counter starts past any they could carry");
     }
     tracing::debug!(scanned, skipped, max_issued = ?max, "add-id reseed: sidecar sweep complete");
     max
@@ -715,6 +723,16 @@ impl Workspace {
         signer_binding: Option<HardwareSignerBinding>,
     ) -> Result<Self> {
         let library = crate::library::open_library(root)?;
+        // Before anything reads an asset. A record that cannot be settled does not close the
+        // library: it is read as it stands, and no asset is rewritten until the record is.
+        match super::commit::settle(root) {
+            Ok(0) => {}
+            Ok(undone) => tracing::warn!(undone, "workspace open: interrupted edits were undone"),
+            Err(error) => tracing::error!(
+                %error,
+                "workspace open: an interrupted edit could not be undone; edits are refused until it is"
+            ),
+        }
         let account_path = root.join(".library").join("account.cbor");
         let (account, device_signer) = if account_path.exists() {
             let bytes = fs::read(&account_path).map_err(|e| LifecycleError::Io(e.to_string()))?;
@@ -803,6 +821,7 @@ impl Workspace {
         ws.restore_durable_state()?;
         // After the restore, which is what knows every bundle on disk: index the ones an
         // interrupted import left without a catalog row.
+        ws.restore_superseded();
         ws.reconcile_index();
         ws.reconcile_locations();
         tracing::info!(
@@ -1033,18 +1052,19 @@ impl Workspace {
                 return;
             }
         };
-        for asset in missing
-            .iter()
-            .filter(|asset| reindexed.contains(&asset.asset_id))
-        {
+        for asset in missing.iter().filter(|asset| {
+            reindexed.contains(&asset.asset_id) && self.has_original(&asset.asset_id)
+        }) {
             let bytes = asset
                 .chain
                 .records()
                 .last()
                 .map_or(0, |head| head.manifest.core.plaintext_size);
-            if let Err(e) = self
-                .index_original_representation(asset, usize::try_from(bytes).unwrap_or(usize::MAX))
-            {
+            if let Err(e) = self.index_original_representation(
+                asset,
+                usize::try_from(bytes).unwrap_or(usize::MAX),
+                super::import::OriginalOwner::Device,
+            ) {
                 tracing::warn!(
                     asset_id = %asset.asset_id,
                     error = %e,
@@ -1059,7 +1079,11 @@ impl Workspace {
         );
     }
 
-    fn restore_one_asset(&self, provenance_path: &Path, stem: &str) -> Result<AssetState> {
+    pub(super) fn restore_one_asset(
+        &self,
+        provenance_path: &Path,
+        stem: &str,
+    ) -> Result<AssetState> {
         let asset_id = Uuid::parse_str(stem)
             .map_err(|e| LifecycleError::NotFound(format!("asset id in {stem}: {e}")))?;
         let dir = provenance_path
@@ -1080,6 +1104,12 @@ impl Workspace {
             .map_err(|e| LifecycleError::Io(format!("sidecar: {e}")))?;
         let sidecar = SidecarV1::from_canonical_slice(&sidecar_bytes, SIDECAR_SCHEMA_V1)
             .map_err(LifecycleError::Cbor)?;
+        if sidecar.uuid != asset_id {
+            return Err(LifecycleError::Cbor(format!(
+                "sidecar: it names asset {}",
+                sidecar.uuid
+            )));
+        }
 
         // (3) `capture_utc` decides which media directory every subsequent write for this asset
         // resolves to, so it must reproduce the directory the files were actually found in. The
@@ -1103,10 +1133,13 @@ impl Workspace {
         }
 
         // (4) The original's extension: the sibling that is neither a sidecar, a provenance
-        // chain, a receipt log, nor the sealed metadata blob.
-        let ext = original_extension(dir, &asset_id).ok_or_else(|| {
-            LifecycleError::NotFound(format!("original media file for asset {asset_id}"))
-        })?;
+        // chain, a receipt log, nor the sealed metadata blob. An asset whose original is not on
+        // this device is not damaged: it opens as itself, under the extension its original
+        // would be placed with.
+        let ext = original_extension(dir, &asset_id).unwrap_or_else(|| {
+            tracing::debug!(%asset_id, "workspace open: the asset's original is not on this device");
+            extension_for(&sidecar.content_type).to_owned()
+        });
 
         // (5) The sealed metadata blob. Absence is tolerated: libraries written before album
         // keys were durable never persisted it. Such an asset reads and verifies fine; only

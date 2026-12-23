@@ -43,30 +43,29 @@ Availability is not among them. A server can delete or withhold what it stores. 
 
 ### Target Level
 
-The target is **128-bit security against a classical attacker and [NIST Category 3](https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf#page=16) against a quantum one**. Category 3 means that breaking a scheme costs at least as much as finding an AES-192 key by exhaustive search. Keys and signatures that must hold for decades are hybrid: a classical and a post-quantum algorithm, where breaking one leaves the other. Four things fall short of the target, and are named so that a reviewer does not have to find them.
+The target is **128-bit security against a classical attacker and [NIST Category 3](https://csrc.nist.gov/CSRC/media/Projects/Post-Quantum-Cryptography/documents/call-for-proposals-final-dec-2016.pdf#page=16) against a quantum one**. Category 3 means that breaking a scheme costs at least as much as finding an AES-192 key by exhaustive search. Keys and signatures that must hold for decades are hybrid: a classical and a post-quantum algorithm, where breaking one leaves the other. Three things fall short of the target, and are named so that a reviewer does not have to find them.
 
 - **MLS leaf signatures** are Ed25519 alone. A hybrid signature binds each leaf key to its device ([](/design/cryptography/mls/#identity-binding)).
 - **Operational signatures** that live for minutes or days (access tokens, federation requests and capabilities) are Ed25519 alone, and so are TLS certificates' classical signatures.
-- **Client TLS** offers no post-quantum key exchange: the SDK uses rustls over `ring`, which has none. Recorded traffic is protected only by what is sealed inside it ([#1713](https://github.com/Capsulsaurus/Capsule/issues/1713)).
 - **SHA-256 collision resistance** is 128-bit classically and by NIST's own scale Category 2. Content addresses, key commitments and chain links rest on it.
 
 ## If the Classical Half Falls
 
 Suppose that Ed25519, X25519 and P-256 are all broken tomorrow, by a quantum computer or by a mathematical advance. This is what happens to each link of the chain.
 
-| Link                              | Rests on after that          | Result                                                                                                                                         |
-| --------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sealed photos, metadata, wraps    | AES-256-GCM, HKDF-SHA512     | **Holds.** Nothing asymmetric is involved                                                                                                      |
-| Escrow under the recovery secret  | Argon2id and 256 random bits | **Holds**                                                                                                                                      |
-| Content addresses, chain links    | SHA-256                      | **Holds**                                                                                                                                      |
-| Signatures on photos and devices  | ML-DSA-65 alone              | **Holds**, on a library nobody has audited                                                                                                     |
-| Keys sent to a device or a drop   | ML-KEM-768 alone             | **Holds**, on a library nobody has audited                                                                                                     |
-| MLS group secrets                 | ML-KEM-768 alone             | **Holds** for traffic already recorded                                                                                                         |
-| MLS membership                    | Ed25519                      | **Falls.** A forged KeyPackage receives the next album keys ([](/design/cryptography/mls/#identity-binding)). No production album uses MLS yet |
-| Sessions, federation capabilities | Ed25519                      | **Falls** while the key is in use. The attacker gets a session or a peer's access, and ciphertext only                                         |
-| TLS from the SDK                  | X25519 or P-256              | **Falls**, for recorded traffic too: passwords, tokens and all metadata, though no photo                                                       |
+| Link                              | Rests on after that          | Result                                                                                                                                                                                     |
+| --------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sealed photos, metadata, wraps    | AES-256-GCM, HKDF-SHA512     | **Holds.** Nothing asymmetric is involved                                                                                                                                                  |
+| Escrow under the recovery secret  | Argon2id and 256 random bits | **Holds**                                                                                                                                                                                  |
+| Content addresses, chain links    | SHA-256                      | **Holds**                                                                                                                                                                                  |
+| Signatures on photos and devices  | ML-DSA-65 alone              | **Holds**, on a library nobody has audited                                                                                                                                                 |
+| Keys sent to a device or a drop   | ML-KEM-768 alone             | **Holds**, on a library nobody has audited                                                                                                                                                 |
+| MLS group secrets                 | ML-KEM-768 alone             | **Holds** for traffic already recorded                                                                                                                                                     |
+| MLS membership                    | Ed25519                      | **Falls.** A forged KeyPackage receives the next album keys ([](/design/cryptography/mls/#identity-binding)). No production album uses MLS yet                                             |
+| Sessions, federation capabilities | Ed25519                      | **Falls** while the key is in use. The attacker gets a session or a peer's access, and ciphertext only                                                                                     |
+| TLS from the SDK                  | ML-KEM-768 alone             | **Holds** for traffic already recorded, where the operator's proxy takes the hybrid key exchange. **Falls** where it does not, and for a live connection, whose certificates are classical |
 
-Two pieces of work follow, neither built: hybrid signatures everywhere (:adr[0051]) and a post-quantum key exchange for client TLS ([#1713](https://github.com/Capsulsaurus/Capsule/issues/1713)).
+One piece of work follows and is not built: hybrid signatures everywhere (:adr[0051]).
 
 **If the post-quantum half falls instead**, through a flaw in ML-KEM, ML-DSA or their young implementations, the classical half holds every hybrid. That is why both halves stay.
 
@@ -154,7 +153,7 @@ G5. A signed or stored structure is one canonical encoding. The canonical encode
 
 ## Gaps
 
-- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), [#1713](https://github.com/Capsulsaurus/Capsule/issues/1713): hybrid signatures everywhere, post-quantum client TLS.
+- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): blob header and key commitment.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): production albums on MLS.
 - [#1484](https://github.com/Capsulsaurus/Capsule/issues/1484): the shared hasher has no independent check.

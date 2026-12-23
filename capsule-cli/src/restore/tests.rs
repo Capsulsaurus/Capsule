@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK};
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_sdk::fetch::RangeOutcome;
 use capsule_sdk::sync::{BlobManifest, BlobRef};
 
 use super::*;
@@ -193,6 +195,15 @@ fn options(out: &Path, scope: RestoreScope) -> RestoreOptions {
     }
 }
 
+/// Where a restore into `out` keeps the original addressed by `hash` until it is complete.
+fn staged_original(out: &Scratch, hash: &str) -> PathBuf {
+    out.path().join(STAGING_DIR).join(format!("{hash}.opening"))
+}
+
+/// One STREAM chunk, opened and sealed: what a resume of these tests holds.
+const HELD_PLAINTEXT: u64 = PLAINTEXT_CHUNK as u64;
+const HELD_CIPHERTEXT: u64 = CIPHERTEXT_CHUNK as u64;
+
 /// A server reached the way [`capsule_sdk::fetch::HttpBlobSource`] reaches it: each `Range` is
 /// read whole and answered `Complete`, and a response whose body drops hands over nothing
 /// (`Partial` with no bytes). After `windows` answered requests for `drop_hash`, the next body
@@ -275,12 +286,12 @@ fn a_restore_always_asks_for_bounded_windows() {
 }
 
 /// The resume property over the production source's semantics: an `unmetered` run whose
-/// connection drops mid-original keeps every whole window that landed, and the next run asks
+/// connection drops mid-original keeps every whole chunk that landed, and the next run asks
 /// only for the bytes after them. Time is paused, so the fetcher's backoff after the dropped
 /// body costs nothing.
 #[tokio::test(start_paused = true)]
 async fn an_interrupted_restore_resumes_over_whole_window_responses() {
-    const WINDOW: u64 = 32 * 1024;
+    const WINDOW: u64 = 48 * 1024;
     let fx = fixture("http-resume", 1);
     let out = Scratch::new("http-resume-out");
     let asset = fx.assets[0];
@@ -307,16 +318,13 @@ async fn an_interrupted_restore_resumes_over_whole_window_responses() {
             .all(|(_, max_len)| *max_len == Some(WINDOW)),
         "an unmetered restore still asks for bounded windows"
     );
-    let part = out
-        .path()
-        .join(STAGING_DIR)
-        .join(format!("{}.part", original.ciphertext_hash));
+    let staged = staged_original(&out, &original.ciphertext_hash);
     assert_eq!(
-        std::fs::metadata(&part)
-            .expect("the part file is kept")
+        std::fs::metadata(&staged)
+            .expect("the staging file is kept")
             .len(),
-        2 * WINDOW,
-        "every whole window that landed is on disk"
+        HELD_PLAINTEXT,
+        "every whole chunk that landed is on disk, opened"
     );
 
     let resumed = HttpLikeSource::new(fx.blobs.clone());
@@ -330,18 +338,18 @@ async fn an_interrupted_restore_resumes_over_whole_window_responses() {
             .requests_for(&original.ciphertext_hash)
             .first()
             .copied(),
-        Some((2 * WINDOW, Some(WINDOW))),
-        "the first request for the original starts where the part file ends"
+        Some((HELD_CIPHERTEXT, Some(WINDOW))),
+        "the first request for the original starts where the held chunks end"
     );
-    assert_eq!(restored.resumed_bytes, 2 * WINDOW);
-    assert_eq!(restored.fetched_bytes, original.size - 2 * WINDOW);
+    assert_eq!(restored.resumed_bytes, HELD_CIPHERTEXT);
+    assert_eq!(restored.fetched_bytes, original.size - HELD_CIPHERTEXT);
     assert_eq!(
         restored_bytes(restored),
         fx.workspace
             .read_plaintext(&asset)
             .expect("the library's copy")
     );
-    assert!(!part.exists(), "a verified blob's part file is removed");
+    assert!(!staged.exists(), "a restored original leaves staging");
 }
 
 fn outcome_of(summary: &RestoreSummary, asset: Uuid) -> &AssetRestoreOutcome {
@@ -402,10 +410,7 @@ async fn a_restore_writes_byte_identical_originals() {
     let staged: Vec<_> = std::fs::read_dir(out.path().join(STAGING_DIR))
         .expect("the staging directory exists")
         .collect();
-    assert!(
-        staged.is_empty(),
-        "no part or temporary file is left behind"
-    );
+    assert!(staged.is_empty(), "no temporary file is left behind");
 }
 
 /// Heap accounting for the bounded-memory test: every allocation and free made **on the calling
@@ -528,7 +533,7 @@ fn a_restore_holds_a_window_not_the_original() {
     );
 }
 
-/// The resume property: a run cut off mid-original leaves the bytes it received in a part
+/// The resume property: a run cut off mid-original leaves the chunks it opened in the staging
 /// file, and the next run asks the server only for the bytes after them.
 #[tokio::test]
 async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
@@ -536,7 +541,7 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     let out = Scratch::new("resume-out");
     let asset = fx.assets[0];
     let original = fx.entries[0].blobs.original.clone().expect("an original");
-    let cut_at = original.size / 3;
+    let cut_at = original.size * 2 / 3;
 
     let mut dropping = MockSource::new(fx.blobs.clone());
     dropping.cut = Some((original.ciphertext_hash.clone(), cut_at));
@@ -552,15 +557,12 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     let failed = outcome_of(&first, asset);
     assert_eq!(failed.error.as_ref().expect("a reason").kind, "fetch");
     assert_eq!(failed.fetched_bytes, cut_at);
-    let part = out
-        .path()
-        .join(STAGING_DIR)
-        .join(format!("{}.part", original.ciphertext_hash));
+    let staged = staged_original(&out, &original.ciphertext_hash);
     assert_eq!(
-        std::fs::metadata(&part)
-            .expect("the part file is kept")
+        std::fs::metadata(&staged)
+            .expect("the staging file is kept")
             .len(),
-        cut_at
+        HELD_PLAINTEXT
     );
     assert!(
         failed_run_reason(&first).is_some(),
@@ -580,18 +582,58 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     assert_eq!(restored.status, AssetRestoreStatus::Restored, "{second:#?}");
     assert_eq!(
         resumed.requests_for(&original.ciphertext_hash),
-        vec![cut_at],
-        "the only request for the original starts where the part file ends"
+        vec![HELD_CIPHERTEXT],
+        "the only request for the original starts where the held chunks end"
     );
-    assert_eq!(restored.resumed_bytes, cut_at);
-    assert_eq!(restored.fetched_bytes, original.size - cut_at);
+    assert_eq!(restored.resumed_bytes, HELD_CIPHERTEXT);
+    assert_eq!(restored.fetched_bytes, original.size - HELD_CIPHERTEXT);
     assert_eq!(
         restored_bytes(restored),
         fx.workspace
             .read_plaintext(&asset)
             .expect("the library's copy")
     );
-    assert!(!part.exists(), "a verified blob's part file is removed");
+    assert!(!staged.exists(), "a restored original leaves staging");
+}
+
+/// A held prefix that changed on disk is caught by the content address over the whole, dropped,
+/// and the original fetched again from its first byte in the same run.
+#[tokio::test]
+async fn a_damaged_staging_file_is_dropped_and_the_original_fetched_again() {
+    let fx = fixture("damaged", 1);
+    let out = Scratch::new("damaged-out");
+    let asset = fx.assets[0];
+    let original = fx.entries[0].blobs.original.clone().expect("an original");
+    let staged = staged_original(&out, &original.ciphertext_hash);
+    std::fs::create_dir_all(staged.parent().expect("a directory")).expect("staging");
+    // One chunk that was never the original's, and the torn start of a second.
+    std::fs::write(&staged, vec![0u8; PLAINTEXT_CHUNK + 100]).expect("the staging file writes");
+
+    let source = MockSource::new(fx.blobs.clone());
+    let summary = restore_entries(
+        &fx.workspace,
+        &source,
+        fx.entries.clone(),
+        &options(out.path(), RestoreScope::Library),
+    )
+    .await
+    .expect("the run completes");
+    let restored = outcome_of(&summary, asset);
+    assert_eq!(
+        restored.status,
+        AssetRestoreStatus::Restored,
+        "{summary:#?}"
+    );
+    assert_eq!(
+        source.requests_for(&original.ciphertext_hash),
+        vec![HELD_CIPHERTEXT, 0]
+    );
+    assert_eq!(
+        restored_bytes(restored),
+        fx.workspace
+            .read_plaintext(&asset)
+            .expect("the library's copy")
+    );
 }
 
 /// A restored asset is in place: the next run reports it and sends no request at all.
@@ -778,7 +820,15 @@ async fn a_library_without_the_album_keys_restores_nothing() {
             .expect("the staging directory exists")
             .count(),
         0,
-        "the unopened original leaves no staging or part file behind"
+        "the unopened original leaves nothing in staging"
+    );
+    assert!(
+        fx.entries[0]
+            .blobs
+            .original
+            .iter()
+            .all(|original| source.requests_for(&original.ciphertext_hash).is_empty()),
+        "an original that cannot be opened is not fetched"
     );
     assert_eq!(
         failed_run_reason(&summary).as_deref(),
@@ -786,10 +836,10 @@ async fn a_library_without_the_album_keys_restores_nothing() {
     );
 }
 
-/// Bytes that do not hash to their content address are refused, and their part file is
+/// Bytes that do not hash to their content address are refused, and their staging file is
 /// removed so the next run fetches them afresh rather than resuming from a bad prefix.
 #[tokio::test]
-async fn a_corrupt_blob_is_refused_and_its_part_file_discarded() {
+async fn a_corrupt_blob_is_refused_and_its_staging_file_discarded() {
     let fx = fixture("corrupt", 1);
     let out = Scratch::new("corrupt-out");
     let original = fx.entries[0].blobs.original.clone().expect("an original");
@@ -812,12 +862,7 @@ async fn a_corrupt_blob_is_refused_and_its_part_file_discarded() {
         summary.outcomes[0].error.as_ref().expect("a reason").kind,
         "fetch"
     );
-    assert!(
-        !out.path()
-            .join(STAGING_DIR)
-            .join(format!("{}.part", original.ciphertext_hash))
-            .exists()
-    );
+    assert!(!staged_original(&out, &original.ciphertext_hash).exists());
     assert_eq!(
         present_stems(out.path()).expect("the output reads").len(),
         0
@@ -848,7 +893,7 @@ async fn an_original_awaiting_upload_fails_without_a_request() {
     assert_eq!(source.request_count(), 0);
 }
 
-/// The original's address becomes a part file's name, so an address that is not a SHA-256 in
+/// The original's address becomes a staging file's name, so an address that is not a SHA-256 in
 /// hex never reaches the filesystem: a hostile feed cannot name a path outside staging.
 #[tokio::test]
 async fn an_original_address_that_is_not_a_hash_never_names_a_file() {
@@ -875,23 +920,11 @@ async fn an_original_address_that_is_not_a_hash_never_names_a_file() {
         summary.outcomes[0].error.as_ref().expect("a reason").kind,
         "malformed_feed"
     );
-    assert!(!out.path().join("escaped.part").exists());
+    assert!(!out.path().join("escaped.opening").exists());
     assert!(
         source.requests_for("../../escaped").is_empty(),
         "nothing is requested for it either"
     );
-}
-
-/// A part file longer than its blob cannot be a prefix of it, so it is started over.
-#[tokio::test]
-async fn a_part_file_longer_than_its_blob_is_started_over() {
-    let dir = Scratch::new("long-part");
-    let part = dir.path().join("x.part");
-    std::fs::write(&part, vec![7u8; 32]).expect("the part file writes");
-    let source = MockSource::new(HashMap::new());
-    let persisting = ResumingSource::open(&source, &part, 16).expect("it opens");
-    assert_eq!(persisting.held_len(), 0);
-    assert_eq!(std::fs::metadata(&part).expect("it exists").len(), 0);
 }
 
 /// **The `--json` contract.** One document: the totals, and per asset its status, path and
@@ -955,4 +988,340 @@ fn a_media_type_names_its_extension_and_anything_else_is_bin() {
     assert_eq!(extension_for("image/jpeg"), "jpeg");
     assert_eq!(extension_for("video/quicktime"), "mov");
     assert_eq!(extension_for("application/x-unknown"), "bin");
+}
+
+/// Restore `fx`'s one asset with a disk that answers each flush of the original from
+/// `flushes`, in order.
+async fn restore_on_a_disk(
+    fx: &Fixture,
+    source: &MockSource,
+    out: &Scratch,
+    flushes: Vec<io::Result<()>>,
+) -> RestoreSummary {
+    let flushes = Mutex::new(flushes.into_iter());
+    let flush = |_: &File| {
+        let next = flushes.lock().expect("the flushes").next();
+        next.expect("no flush past the listed ones")
+    };
+    let summary = restore_entries_on(
+        &flush,
+        &fx.workspace,
+        source,
+        fx.entries.clone(),
+        &options(out.path(), RestoreScope::Library),
+        Trashed::LeftOut,
+    )
+    .await
+    .expect("the run completes");
+    assert_eq!(
+        flushes.lock().expect("the flushes").len(),
+        0,
+        "every flush was asked for"
+    );
+    summary
+}
+
+fn refused_flush() -> io::Result<()> {
+    Err(io::Error::other("the disk is failing"))
+}
+
+/// Which bytes a refused flush saved is unknown, so the original starts over from its first
+/// byte, once: a disk that takes the second flush has the original, and one that refuses it too
+/// is reported as this device's storage failing, with nothing left to resume from.
+#[tokio::test]
+async fn a_refused_flush_starts_the_original_over_once() {
+    let fx = fixture("refused-flush", 1);
+    let hash = fx.entries[0]
+        .blobs
+        .original
+        .clone()
+        .unwrap()
+        .ciphertext_hash;
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-flush-recovers");
+    let summary = restore_on_a_disk(&fx, &source, &out, vec![refused_flush(), Ok(())]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
+    assert_eq!(
+        restored_bytes(outcome),
+        fx.workspace.read_plaintext(&fx.assets[0]).unwrap()
+    );
+    assert_eq!(source.requests_for(&hash), [0, 0], "fetched whole, twice");
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-flush-fails");
+    let summary =
+        restore_on_a_disk(&fx, &source, &out, vec![refused_flush(), refused_flush()]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    let failure = outcome.error.as_ref().expect("the asset failed");
+    assert_eq!(failure.kind, "local_storage");
+    assert_eq!(
+        failure.message,
+        "this device's storage failed to save the original: the disk is failing"
+    );
+    assert_eq!(source.requests_for(&hash), [0, 0], "and never a third time");
+    assert!(!staged_original(&out, &hash).exists());
+    assert!(present_stems(out.path()).unwrap().is_empty());
+}
+
+/// A flush refused while the original is still arriving is the same fault: the download starts
+/// over once, and a second refusal fails the asset.
+#[tokio::test]
+async fn a_refused_flush_mid_download_starts_the_original_over_once() {
+    let len = usize::try_from(FLUSH_EVERY).unwrap() + 150_000;
+    let fx = fixture_sized("refused-mid-flush", 1, len);
+    let hash = fx.entries[0]
+        .blobs
+        .original
+        .clone()
+        .unwrap()
+        .ciphertext_hash;
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-mid-flush-recovers");
+    let flushes = vec![refused_flush(), Ok(()), Ok(())];
+    let summary = restore_on_a_disk(&fx, &source, &out, flushes).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
+    assert_eq!(
+        restored_bytes(outcome),
+        fx.workspace.read_plaintext(&fx.assets[0]).unwrap()
+    );
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-mid-flush-fails");
+    let summary =
+        restore_on_a_disk(&fx, &source, &out, vec![refused_flush(), refused_flush()]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(
+        outcome.error.as_ref().expect("the asset failed").kind,
+        "local_storage"
+    );
+    let starts = source.requests_for(&hash);
+    let from_the_first_byte = starts.iter().filter(|start| **start == 0).count();
+    assert_eq!(from_the_first_byte, 2, "started over once: {starts:?}");
+    assert!(present_stems(out.path()).unwrap().is_empty());
+}
+
+/// A full disk lost nothing that was flushed: the asset fails as a write, its staging file is
+/// kept, and the next run asks only for what the file does not hold.
+#[tokio::test]
+async fn a_full_disk_at_the_last_flush_keeps_the_staging_file() {
+    let fx = fixture("full-disk", 1);
+    let hash = fx.entries[0]
+        .blobs
+        .original
+        .clone()
+        .unwrap()
+        .ciphertext_hash;
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("full-disk-out");
+
+    let full = Err(io::ErrorKind::StorageFull.into());
+    let summary = restore_on_a_disk(&fx, &source, &out, vec![full]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(
+        outcome.error.as_ref().expect("the asset failed").kind,
+        "write"
+    );
+    assert_eq!(source.requests_for(&hash), [0], "not downloaded again");
+    assert!(staged_original(&out, &hash).exists());
+
+    let summary = restore_on_a_disk(&fx, &source, &out, vec![Ok(())]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
+    assert!(outcome.resumed_bytes >= HELD_CIPHERTEXT, "{outcome:#?}");
+    assert_eq!(
+        restored_bytes(outcome),
+        fx.workspace.read_plaintext(&fx.assets[0]).unwrap()
+    );
+}
+
+/// `library check --repair` over the same server: a damaged and a missing original come back
+/// byte for byte, one the server does not list says so, and the damaged bytes are kept.
+#[tokio::test]
+async fn a_library_check_fetches_damaged_originals_back() {
+    let mut fx = fixture("check", 3);
+    let sound: Vec<_> = fx
+        .assets
+        .iter()
+        .map(|id| fx.workspace.read_plaintext(id).unwrap())
+        .collect();
+    let path = |ws: &Workspace, id: &Uuid| ws.original_path(id).unwrap();
+    std::fs::write(path(&fx.workspace, &fx.assets[0]), b"rot").unwrap();
+    std::fs::remove_file(path(&fx.workspace, &fx.assets[1])).unwrap();
+    std::fs::remove_file(path(&fx.workspace, &fx.assets[2])).unwrap();
+
+    let mut report = crate::integrity::check(&mut fx.workspace, true, true).unwrap();
+    let wanted = report.originals_wanted();
+    assert_eq!(wanted.len(), 3);
+    let out = Scratch::new("check-out");
+    let source = MockSource::new(fx.blobs.clone());
+    let fetched = crate::integrity::fetch_originals(
+        &fx.workspace,
+        &source,
+        fx.entries[..2].to_vec(),
+        &options(out.path(), RestoreScope::Library),
+        &wanted,
+    )
+    .await
+    .unwrap();
+    report.settle_originals(&fetched);
+
+    let state = |id: &Uuid| {
+        report
+            .findings
+            .iter()
+            .find(|found| found.asset_id == *id)
+            .unwrap()
+    };
+    for at in 0..2 {
+        assert!(state(&fx.assets[at]).repaired, "{report:#?}");
+        assert_eq!(
+            fx.workspace.read_plaintext(&fx.assets[at]).unwrap(),
+            sound[at]
+        );
+    }
+    assert_eq!(
+        state(&fx.assets[2]).reason.as_deref(),
+        Some("the server does not list it")
+    );
+    let shown = crate::integrity::render(&report, true);
+    assert!(
+        shown.contains("THIS MAY HAVE BEEN THE ONLY COPY"),
+        "{shown}"
+    );
+    assert_eq!(
+        crate::integrity::failed_run_reason(&report).as_deref(),
+        Some("1 damaged file(s) left")
+    );
+    let held = fx.workspace.quarantined();
+    assert_eq!(std::fs::read(&held[0].file).unwrap(), b"rot");
+    assert!(
+        crate::restore::present_stems(out.path())
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// `cache fetch` after a sweep: an evicted original comes back byte for byte; one the server does
+/// not list, and an id that is not in the library, each say so.
+#[tokio::test]
+async fn a_cache_fetch_brings_evicted_originals_back() {
+    use crate::cache::{FetchReport, FetchStatus};
+
+    let fx = fixture("cache-fetch", 3);
+    let sound = fx.workspace.read_plaintext(&fx.assets[0]).unwrap();
+    let index = fx.workspace.root().join("index/library.sqlite");
+    let db = capsule_library::db::DatabaseDriver::open(&index).unwrap();
+    for asset in &fx.assets[..2] {
+        // As an original another device uploaded and this one fetched.
+        let mut row = db
+            .representations_for(&asset.to_string())
+            .unwrap()
+            .into_iter()
+            .find(|row| row.tier == "original")
+            .unwrap();
+        row.is_owned_original = false;
+        db.upsert_representation(&row).unwrap();
+    }
+    capsule_library::library::cache_sweep(&db, fx.workspace.root(), 0).unwrap();
+    let mut evicted = fx.assets[..2].to_vec();
+    evicted.sort_unstable();
+    assert_eq!(fx.workspace.assets_without_original(), evicted);
+
+    let unknown = Uuid::now_v7();
+    let asked = [fx.assets[0], fx.assets[1], fx.assets[2], unknown];
+    let mut report = FetchReport::plan(&fx.workspace, &asked);
+    assert_eq!(report.wanted(), evicted.iter().copied().collect());
+    let out = Scratch::new("cache-fetch-out");
+    let fetched = crate::integrity::fetch_originals(
+        &fx.workspace,
+        &MockSource::new(fx.blobs.clone()),
+        fx.entries[..1].to_vec(),
+        &options(out.path(), RestoreScope::Library),
+        &report.wanted(),
+    )
+    .await
+    .unwrap();
+    report.settle(&fetched);
+
+    let state = |id: &Uuid| {
+        let found = report.originals.iter().find(|o| o.asset_id == *id).unwrap();
+        (found.status, found.reason.as_deref())
+    };
+    assert_eq!(state(&fx.assets[0]), (FetchStatus::Fetched, None));
+    assert_eq!(
+        state(&fx.assets[1]),
+        (FetchStatus::Failed, Some("the server does not list it"))
+    );
+    assert_eq!(state(&fx.assets[2]), (FetchStatus::AlreadyPresent, None));
+    assert_eq!(
+        state(&unknown),
+        (
+            FetchStatus::Failed,
+            Some("this library holds no such asset")
+        )
+    );
+    assert_eq!(
+        (report.fetched, report.already_present, report.failed),
+        (1, 1, 2)
+    );
+    assert!(report.failed_run_reason().is_some());
+    assert_eq!(fx.workspace.read_plaintext(&fx.assets[0]).unwrap(), sound);
+}
+
+/// An asset in trash still needs its original for a backup, so `cache fetch` brings it back from
+/// the owner's tombstone, and one whose tombstone names no original says so. A restore still
+/// leaves both out.
+#[tokio::test]
+async fn a_cache_fetch_brings_a_trashed_original_back() {
+    let mut fx = fixture("cache-fetch-trash", 2);
+    let (asset, purged) = (fx.assets[0], fx.assets[1]);
+    let sound = fx.workspace.read_plaintext(&asset).unwrap();
+    for (at, id) in fx.assets.iter().enumerate() {
+        fx.workspace.soft_delete(id, 30).unwrap();
+        let head = fx.workspace.asset(id).unwrap().chain.records().last();
+        let mut deleted = fx.entries[at].clone();
+        deleted.kind = ChangeKind::Deleted;
+        deleted.sync_seq = 10 + at as u64;
+        deleted.manifest_cbor =
+            capsule_core::cbor::to_canonical_vec(head.expect("a delete")).unwrap();
+        fx.entries.push(deleted);
+        std::fs::remove_file(fx.workspace.original_path(id).unwrap()).unwrap();
+    }
+    let last = fx.entries.last_mut().unwrap();
+    last.blobs.original = None;
+    last.original_held = false;
+    last.purged = true;
+    let mut absent = vec![asset, purged];
+    absent.sort_unstable();
+    assert_eq!(fx.workspace.assets_without_original(), absent);
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("cache-fetch-trash-out");
+    let run = options(out.path(), RestoreScope::Library);
+    let restored = restore_entries(&fx.workspace, &source, fx.entries.clone(), &run)
+        .await
+        .unwrap();
+    assert_eq!((restored.assets, restored.skipped_deleted), (0, 2));
+    assert_eq!(source.request_count(), 0);
+
+    let fetched = crate::integrity::fetch_originals(
+        &fx.workspace,
+        &source,
+        fx.entries.clone(),
+        &run,
+        &absent.into_iter().collect(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched[&asset], Ok(()));
+    assert_eq!(
+        fetched[&purged],
+        Err("the feed lists no original for this asset".to_owned())
+    );
+    assert_eq!(fx.workspace.read_plaintext(&asset).unwrap(), sound);
+    assert_eq!(fx.workspace.assets_without_original(), vec![purged]);
 }

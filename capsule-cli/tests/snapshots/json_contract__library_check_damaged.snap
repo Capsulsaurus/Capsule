@@ -1,0 +1,24 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "verb(\"check\", &[])"
+---
+status: 1
+--- stdout ---
+{
+  "assets": 0,
+  "cache_pruned": 0,
+  "findings": [
+    {
+      "asset_id": "[ASSET_ID]",
+      "damage": "sidecar_unreadable",
+      "path": "[PATH]",
+      "reason": null,
+      "repaired": false,
+      "server_copy": false
+    }
+  ],
+  "originals_hashed": 0
+}
+--- stderr ---
+Error: 
+   0: library check: 1 damaged file(s) left

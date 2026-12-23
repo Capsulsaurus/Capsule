@@ -834,8 +834,9 @@ async fn e2e_case_15_the_server_admits_a_delegated_manifest_on_its_signers_key_a
     let (their_provenance, their_address) = their_blobs.first().expect("leads");
     let mut their_request = create_request(&their_bundle, their_provenance, their_address);
     // Filed into this account's album, as a courier for the wrong account would try.
-    their_request.album_id = Some(bundle.album_id.to_string());
-    their_request.manifest_envelope.album_id = Some(bundle.album_id.to_string());
+    their_request.album_id = capsule_sdk::rest::Nullable::Value(bundle.album_id.to_string());
+    their_request.manifest_envelope.album_id =
+        capsule_sdk::rest::Nullable::Value(bundle.album_id.to_string());
     let stranger = uploads
         .upload(
             &their_request,

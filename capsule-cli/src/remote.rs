@@ -8,7 +8,7 @@
 //! the SDK's, not re-implemented here. These functions are the testable core the
 //! binary's command arms call and the E2E round-trip drives directly.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -16,11 +16,8 @@ use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::keys::{HybridVerifyingKey, MasterKey};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_library::import::UploadPolicy;
-use capsule_library::library::{
-    KeyPinError, ReleaseDecision, RetainReason, StorageVerdict, StorageVerifier,
-    pin_attestation_keys,
-};
-use capsule_library::lifecycle::{LifecycleError, ResealRefusal, Workspace};
+use capsule_library::library::{KeyPinError, ReleaseDecision, StorageVerdict, StorageVerifier};
+use capsule_library::lifecycle::{LifecycleError, ReadBackSource, ResealRefusal, Workspace};
 use capsule_sdk::albums::{AlbumClient, AlbumTransport, LifecycleOpError};
 use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOptions};
 use capsule_sdk::client::AuthenticatedClient;
@@ -29,6 +26,9 @@ use capsule_sdk::events::TransferEvents;
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::net::path::TransferPlan;
+use capsule_sdk::push::custody::{
+    self, AlbumKeyEscrows, SealedEscrows, ServerKeysError, server_origin,
+};
 use capsule_sdk::push::{self, PushError};
 use capsule_sdk::recovery::{MintedSecret, RecoveryClient, RecoveryError};
 use capsule_sdk::staged::{StagedScheduler, TierSessionOutcome, held_from_feed};
@@ -40,7 +40,7 @@ use capsule_sdk::upload::queue::{LaneWindows, MAX_SESSIONS_WINDOW, ServerKey};
 use capsule_sdk::upload::{UploadClient, UploadError, UploadTransport};
 use capsule_sdk::verify::{
     AssetQuery, HeldRelease, ReleaseCoordinator, StorageVerifyClient, VerifiedAttestation,
-    VerifyError, VerifyTransport,
+    VerifyError, VerifyTransport, custody_batches,
 };
 use secrecy::SecretString;
 use serde::Serialize;
@@ -115,6 +115,36 @@ impl RemoteConfig {
                 .unwrap_or_else(|_| Self::albums_endpoint_for(&base)),
             sync_endpoint: std::env::var("CAPSULE_SYNC_ENDPOINT").unwrap_or(base),
             protocol_version: capsule_core::crypto::primitives::PROTOCOL_VERSION.to_owned(),
+        }
+    }
+
+    /// Trust the PEM file `CAPSULE_CA_FILE` names for the servers this configuration reaches,
+    /// and for no other: what a server behind a private CA needs. Called once, before any
+    /// client is built.
+    ///
+    /// A file that cannot be used is reported and nothing is trusted, rather than failing the
+    /// command: most commands reach no server, and the ones that do then refuse the certificate.
+    pub fn trust_configured_ca(&self) {
+        let Some(path) = std::env::var_os("CAPSULE_CA_FILE") else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let pem = match std::fs::read(&path) {
+            Ok(pem) => pem,
+            Err(error) => {
+                tracing::error!(path = %path.display(), %error, "CAPSULE_CA_FILE could not be read; trusting the public roots alone");
+                return;
+            }
+        };
+        for endpoint in [
+            &self.auth_endpoint,
+            &self.sync_endpoint,
+            &self.upload_endpoint,
+            &self.albums_endpoint,
+        ] {
+            if let Err(error) = capsule_sdk::net::trust::trust_ca(endpoint, &pem) {
+                tracing::error!(path = %path.display(), %endpoint, %error, "CAPSULE_CA_FILE was not trusted for this server");
+            }
         }
     }
 
@@ -210,6 +240,16 @@ pub enum RemoteError {
     /// `capsule restore` could not prepare its output directory.
     #[error("the restore output directory could not be prepared: {0}")]
     RestoreOutput(#[source] std::io::Error),
+}
+
+impl From<ServerKeysError> for RemoteError {
+    fn from(error: ServerKeysError) -> Self {
+        match error {
+            ServerKeysError::Origin { endpoint, reason } => Self::ServerOrigin { endpoint, reason },
+            ServerKeysError::Fetch(source) => Self::AttestationKeys(source),
+            ServerKeysError::Pin(source) => Self::AttestationKeyPin(source),
+        }
+    }
 }
 
 impl RemoteError {
@@ -794,76 +834,6 @@ fn discard_new_library(root: &std::path::Path, existed: bool) {
             "recover: the new library could not be fully removed"
         ),
     }
-}
-
-/// What [`escrow_album_keys`] left on the server.
-#[derive(Debug, Default)]
-struct AlbumKeyEscrows {
-    /// Albums whose escrow was stored this run.
-    stored: usize,
-    /// Albums whose epochs the server's escrow does not cover: it disagrees with this device,
-    /// does not open under its master key, or the account's escrows are full. Their assets must
-    /// not be sent.
-    uncovered: HashSet<Uuid>,
-}
-
-/// Bring the server's album key escrows (#741) level with `workspace`: list what the account
-/// holds (`GET /v1/auth/escrow/albums`), ask the workspace for its plan
-/// (`Workspace::plan_album_key_escrows`), and store each album the plan names
-/// (`PUT /v1/auth/escrow/albums/{album_id}`). An escrow is never shrunk: one that holds epochs
-/// this device lacks is left alone, and one that disagrees with it is left alone and the album
-/// reported uncovered.
-///
-/// Run before any asset leaves the device, so the server never holds an asset whose album key
-/// it does not also hold sealed under the master key — the property that lets
-/// `capsule auth recover` open every album the account has pushed.
-///
-/// # Errors
-///
-/// [`RemoteError::Recovery`] when the listing or a store is refused (except a full account,
-/// which leaves that album uncovered), and [`RemoteError::Lifecycle`] when an album cannot be
-/// sealed.
-async fn escrow_album_keys(
-    recovery: &RecoveryClient,
-    workspace: &Workspace,
-) -> Result<AlbumKeyEscrows, RemoteError> {
-    let held: BTreeMap<Uuid, Vec<u8>> = recovery
-        .list_album_keys()
-        .await?
-        .into_iter()
-        .map(|escrowed| (escrowed.album_id, escrowed.blob))
-        .collect();
-    let plan = workspace.plan_album_key_escrows(&held)?;
-    let mut outcome = AlbumKeyEscrows {
-        stored: 0,
-        uncovered: plan.uncovered.iter().copied().collect(),
-    };
-    for album_id in &plan.to_store {
-        let sealed = workspace.album_key_escrow(album_id)?;
-        match recovery.store_album_keys(*album_id, &sealed).await {
-            Ok(stored) => {
-                outcome.stored += 1;
-                tracing::info!(
-                    %album_id,
-                    replaced = stored.replaced,
-                    "album keys: the album's key escrow is current on the server"
-                );
-            }
-            Err(error @ RecoveryError::AlbumKeysFull { .. }) => {
-                tracing::warn!(%album_id, %error, "album keys: the account's escrows are full");
-                outcome.uncovered.insert(*album_id);
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    tracing::info!(
-        escrowed = held.len(),
-        stored = outcome.stored,
-        current = plan.current,
-        uncovered = outcome.uncovered.len(),
-        "album keys: the server's album key escrows are brought level"
-    );
-    Ok(outcome)
 }
 
 /// The signed-in account's id, as the server assigned it.
@@ -1857,6 +1827,46 @@ pub async fn restore(
     outcome
 }
 
+/// Fetch the `wanted` originals and put each in its place in the library
+/// ([`crate::integrity::fetch_originals`]).
+///
+/// # Errors
+///
+/// As [`restore()`].
+#[instrument(skip_all, fields(wanted = wanted.len()))]
+pub async fn fetch_originals(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    workspace: &Workspace,
+    options: &RestoreOptions,
+    wanted: &std::collections::BTreeSet<Uuid>,
+) -> Result<crate::integrity::FetchedOriginals, RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let outcome = async {
+        let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
+        crate::integrity::fetch_originals(
+            workspace,
+            &blob_source(remote, session.clone()),
+            entries,
+            options,
+            wanted,
+        )
+        .await
+        .map_err(RemoteError::RestoreOutput)
+    }
+    .await;
+    checkpoint(store, &session).await;
+    outcome
+}
+
+fn blob_source(remote: &RemoteConfig, session: Session) -> HttpBlobSource {
+    // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
+    HttpBlobSource::new(
+        session,
+        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
+    )
+}
+
 /// The restore itself, over a session somebody else is responsible for persisting.
 async fn restore_with(
     remote: &RemoteConfig,
@@ -1866,11 +1876,7 @@ async fn restore_with(
 ) -> Result<RestoreSummary, RemoteError> {
     let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
     tracing::info!(entries = entries.len(), "restore: the feed is drained");
-    // `sync_endpoint` is the bare server origin; the blob route hangs off `/v1`.
-    let source = HttpBlobSource::new(
-        session,
-        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
-    );
+    let source = blob_source(remote, session);
     restore::restore_entries(workspace, &source, entries, options)
         .await
         .map_err(RemoteError::RestoreOutput)
@@ -2207,46 +2213,25 @@ async fn push_in_windows(
     Ok(summary)
 }
 
-/// The canonical origin (`scheme://host[:port]`, default port elided, host lowercased) of the
-/// server endpoint: the key its attestation-key history is pinned under, so the same server
-/// reached through a differently written endpoint shares one pin.
-fn server_origin(endpoint: &str) -> Result<String, RemoteError> {
-    let refuse = |reason: String| RemoteError::ServerOrigin {
-        endpoint: endpoint.to_owned(),
-        reason,
-    };
-    let url = url::Url::parse(endpoint).map_err(|e| refuse(e.to_string()))?;
-    let origin = url.origin();
-    if !origin.is_tuple() {
-        return Err(refuse("the URL has no network origin".to_owned()));
-    }
-    Ok(origin.ascii_serialization())
-}
-
 /// Fetch the server's published attestation-key history and check it against the history this
-/// library pinned for the server's origin: pinned on first contact, re-pinned when only
-/// extended, refused when a pinned key was dropped or replaced
-/// ([`capsule_library::library::pin_attestation_keys`]). The returned pinned history is what every
-/// receipt and signed attestation of the run is verified under.
+/// library pinned for the server's origin ([`custody::pinned_attestation_keys`]).
 pub(crate) async fn pinned_attestation_keys(
     remote: &RemoteConfig,
     workspace: &Workspace,
     verify: &StorageVerifyClient,
 ) -> Result<Vec<HybridVerifyingKey>, RemoteError> {
-    let origin = server_origin(&remote.sync_endpoint)?;
-    let published = verify
-        .fetch_attestation_keys()
-        .await
-        .map_err(RemoteError::AttestationKeys)?;
-    let pinned = pin_attestation_keys(workspace.root(), &origin, &published)?;
-    tracing::info!(
-        %origin,
-        published = published.len(),
-        pinned = pinned.keys.len(),
-        outcome = ?pinned.outcome,
-        "attestation keys checked against the pin"
-    );
-    Ok(pinned.keys)
+    Ok(custody::pinned_attestation_keys(verify, &remote.sync_endpoint, workspace.root()).await?)
+}
+
+/// Bring the server's album key escrows level with `workspace` ([`custody::escrow_album_keys`]).
+async fn escrow_album_keys(
+    recovery: &RecoveryClient,
+    workspace: &Workspace,
+) -> Result<AlbumKeyEscrows, RemoteError> {
+    custody::escrow_album_keys(recovery, |held| {
+        SealedEscrows::plan(workspace, held).map_err(RemoteError::from)
+    })
+    .await
 }
 
 /// A dry run's plan for one asset: what would be sent, from server truth, with nothing sent.
@@ -2311,7 +2296,8 @@ fn creates_on_server<H: std::hash::BuildHasher>(
 }
 
 /// `asset_id`'s upload bundle, or `None` when there is nothing of its create to upload: the
-/// server already holds it (`indexed`), and an edit since replaced the metadata blob it binds.
+/// server already holds it (`indexed`), and an edit since replaced the metadata blob it binds or
+/// the original is no longer on this device.
 /// Such an asset is skipped before its bundle is built, whether or not the library kept the
 /// create's blob ([`Workspace::create_metadata_blob_path`]): the create's index rung is on the
 /// server already, and a library edited before the blob was kept could not rebuild it
@@ -2325,11 +2311,13 @@ fn create_bundle(
     indexed: &HashSet<Uuid>,
     asset_id: Uuid,
 ) -> Result<Option<capsule_library::lifecycle::UploadBundle>, LifecycleError> {
-    if indexed.contains(&asset_id) && create_metadata_superseded(workspace, &asset_id) {
+    if indexed.contains(&asset_id)
+        && (create_metadata_superseded(workspace, &asset_id) || !workspace.has_original(&asset_id))
+    {
         tracing::info!(
             %asset_id,
-            "push: skipped; the server holds this asset's create, which an edit here has \
-             superseded, so nothing of it is uploaded"
+            "push: skipped; the server holds this asset's create, and an edit here has \
+             superseded it or its original is not on this device, so nothing of it is uploaded"
         );
         return Ok(None);
     }
@@ -2660,10 +2648,8 @@ impl AssetPusher<'_> {
             .workspace
             .asset(&bundle.asset_id)
             .map(|asset| asset.capture_utc);
-        for receipt in &custody.receipts {
-            capsule_library::library::append_receipt(self.workspace.root(), capture_utc, receipt)?;
-            outcome.receipts += 1;
-        }
+        custody::keep_receipts(self.workspace.root(), capture_utc, &custody.receipts)?;
+        outcome.receipts = custody.receipts.len();
         tracing::info!(
             receipts = outcome.receipts,
             checked_at = %custody.checked_at,
@@ -3688,25 +3674,15 @@ pub struct MoveReleaseSummary {
     pub outcomes: Vec<MoveReleaseOutcome>,
 }
 
-/// The stable name `--json`-shaped output and the human line give a retain reason.
-fn kept_because(reason: &RetainReason) -> &'static str {
-    match reason {
-        RetainReason::NotDurable => "not_durable",
-        RetainReason::ReceiptMissing => "receipt_missing",
-        RetainReason::VerifyUnavailable => "verify_unavailable",
-        RetainReason::ReceiptUnavailable => "receipt_unavailable",
-        RetainReason::ReadBackMismatch => "read_back_mismatch",
-    }
-}
-
 /// Delete each of `moved` that the server holds — the Move half of `capsule import --move`.
 ///
-/// Invariant 7: a source is deleted only on server custody. The server's facts come through
-/// [`ReleaseCoordinator::resolve_custody`] (a verdict fresh within the re-verify window, and a
-/// verified receipt from the asset's log for its original and metadata blob), and each source
-/// then goes through [`Workspace::release_move_source`], which reads both copies back against
-/// the signed original before the gate may delete anything. A source whose asset is not
-/// confirmed is kept and reported; a re-run releases it once the server holds the asset.
+/// Invariant 7: a source is deleted only on server custody. One batch at a time, both copies of
+/// each photo are read back against the signed original
+/// ([`Workspace::read_back_move_source`]); the server's facts are then fetched through
+/// [`ReleaseCoordinator::resolve_custody`] (a verified receipt and a fresh, re-read verdict for
+/// the original, the metadata blob and the signed manifest); and the gate decides at once, so no
+/// verdict waits behind the rest of a long import. A source whose asset is not confirmed is kept
+/// and reported; a re-run releases it once the server holds the asset.
 ///
 /// # Errors
 ///
@@ -3741,46 +3717,77 @@ async fn release_moved_with(
     ));
     let attestation_keys = pinned_attestation_keys(remote, workspace, &verify).await?;
     let coordinator = ReleaseCoordinator::new(verify, attestation_keys);
-    let verifier = coordinator
-        .resolve_custody(&held_releases(workspace, moved))
-        .await;
-    Ok(release_sources(workspace, &verifier, moved))
+    let mut summary = MoveReleaseSummary::default();
+    let sized = moved
+        .iter()
+        .map(|m| {
+            let bytes = workspace
+                .asset(&m.asset_id)
+                .map_or(0, |asset| HeldRelease::for_head(asset).bytes());
+            (m, bytes)
+        })
+        .collect();
+    for batch in custody_batches(sized, |(_, bytes)| *bytes) {
+        let checked = read_back(workspace, batch.into_iter().map(|(m, _)| m));
+        let verifier = coordinator.resolve_custody(&held_releases(&checked)).await;
+        release_sources(&verifier, checked, &mut summary);
+    }
+    tracing::info!(
+        released = summary.released,
+        kept = summary.kept,
+        "move release complete"
+    );
+    Ok(summary)
 }
 
-/// The custody question for each distinct asset behind `moved`, read off its chain head as the
-/// release gate declares it ([`HeldRelease::for_head`]), so an asset edited since its create is
-/// asked about like any other. An asset the library does not hold is left out, so the verifier
-/// cannot answer for it and its source is kept.
-fn held_releases(workspace: &Workspace, moved: &[MovedSource]) -> Vec<HeldRelease> {
-    let mut seen = HashSet::new();
+/// One source and what reading it back found: a source ready for the gate, or why it is kept.
+type CheckedSource<'a> = (&'a MovedSource, Result<ReadBackSource, &'static str>);
+
+/// Read back each of `moved` and the library's copy of it.
+fn read_back<'a>(
+    workspace: &Workspace,
+    moved: impl Iterator<Item = &'a MovedSource>,
+) -> Vec<CheckedSource<'a>> {
     moved
-        .iter()
-        .filter(|m| seen.insert(m.asset_id))
-        .filter_map(|m| {
-            let release = workspace.asset(&m.asset_id).map(HeldRelease::for_head);
-            if release.is_none() {
-                tracing::warn!(asset_id = %m.asset_id, "move release: the library does not hold the asset; the source is kept");
-            }
-            release
+        .map(|m| {
+            let checked = match workspace.read_back_move_source(m.asset_id, &m.source) {
+                Ok(checked) => checked.map_err(|reason| reason.as_str()),
+                Err(error) => {
+                    tracing::warn!(asset_id = %m.asset_id, %error, "move release: the library does not hold the asset; the source is kept");
+                    Err("unknown_asset")
+                }
+            };
+            (m, checked)
         })
         .collect()
 }
 
-/// Put every source in `moved` through the release gate over `verifier`, and tally the result.
+/// The custody question for each distinct asset behind `checked`, exactly as its gate declares
+/// it. A source that will be kept whatever the server says is not asked about.
+fn held_releases(checked: &[CheckedSource<'_>]) -> Vec<HeldRelease> {
+    let mut seen = HashSet::new();
+    checked
+        .iter()
+        .filter_map(|(_, checked)| checked.as_ref().ok())
+        .filter(|source| seen.insert(source.asset_id()))
+        .map(|source| HeldRelease {
+            asset_id: source.asset_id(),
+            blobs: source.blobs().to_vec(),
+        })
+        .collect()
+}
+
+/// Put every source in `checked` through the release gate over `verifier`, adding to `summary`.
 fn release_sources<V: StorageVerifier>(
-    workspace: &Workspace,
     verifier: &V,
-    moved: &[MovedSource],
-) -> MoveReleaseSummary {
-    let mut summary = MoveReleaseSummary::default();
-    for m in moved {
-        let kept = match workspace.release_move_source(verifier, m.asset_id, &m.source) {
+    checked: Vec<CheckedSource<'_>>,
+    summary: &mut MoveReleaseSummary,
+) {
+    for (m, checked) in checked {
+        let kept = match checked.map(|source| source.release(verifier)) {
             Ok(ReleaseDecision::Release) => None,
-            Ok(ReleaseDecision::Retain(reason)) => Some(kept_because(&reason)),
-            Err(error) => {
-                tracing::warn!(asset_id = %m.asset_id, %error, "move release: the library does not hold the asset");
-                Some("unknown_asset")
-            }
+            Ok(ReleaseDecision::Retain(reason)) => Some(reason.as_str()),
+            Err(reason) => Some(reason),
         };
         if kept.is_some() {
             summary.kept += 1;
@@ -3794,12 +3801,6 @@ fn release_sources<V: StorageVerifier>(
             kept_because: kept,
         });
     }
-    tracing::info!(
-        released = summary.released,
-        kept = summary.kept,
-        "move release complete"
-    );
-    summary
 }
 
 /// The line after a Move release: how many sources were deleted and how many kept.

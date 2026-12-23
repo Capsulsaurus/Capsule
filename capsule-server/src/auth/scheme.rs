@@ -199,7 +199,7 @@ impl<C: Sync> Authenticator<AccessToken, C> for AuthContext {
                     session_id = %verified.session,
                     "the session ledger could not be read, so the request was refused closed"
                 );
-                return Err(AuthRejection::unavailable::<AccessToken>());
+                return Err(crate::problem::auth_unavailable::<AccessToken>());
             }
         };
 

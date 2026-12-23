@@ -53,7 +53,7 @@ A2. A remote head resolves to applied, held or quarantined. There is no fourth o
 
 A3. A client sends `X-Capsule-Protocol` on every write. After a `426` it stops writing to that server and never retries under an older date ([](/design/versioning/)).
 
-A4 (planned #1595). A client runs the recovery check on its schedule ([](/design/backup-recovery/#recovery-verification-cadence)), and never stores the recovery passphrase or anything that could pass the check without it.
+A4 (planned #1760). A client runs the recovery check on its schedule ([](/design/backup-recovery/#recovery-verification-cadence)), and never stores the recovery passphrase or anything that could pass the check without it.
 
 :::
 
@@ -285,4 +285,4 @@ B2. A measure that regresses past its baseline, or stops being reported, fails t
 
 ## Gaps
 
-Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446) and [#1447](https://github.com/Capsulsaurus/Capsule/issues/1447), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487), web through the generated client [#1460](https://github.com/Capsulsaurus/Capsule/issues/1460).
+Info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446) and [#1447](https://github.com/Capsulsaurus/Capsule/issues/1447), live metrics [#1448](https://github.com/Capsulsaurus/Capsule/issues/1448), maps [#988](https://github.com/Capsulsaurus/Capsule/issues/988), metered prompt [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), path reports [#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), baselines [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

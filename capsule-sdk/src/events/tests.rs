@@ -19,6 +19,7 @@ use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use super::*;
 use crate::fetch::{BlobSource, FetchError, RangeOutcome, RangedFetcher};
 use crate::net::{ConnectionClass, MonotonicClock, Sleeper, StallConfig};
+use crate::rest::Nullable;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 use crate::upload::{BlobRole, CreateUploadRequest, ManifestEnvelope, UploadOutcome};
 
@@ -292,27 +293,28 @@ fn request() -> CreateUploadRequest {
         manifest_envelope: ManifestEnvelope {
             crypto_suite_id: 1,
             protocol_version: PROTOCOL.into(),
-            album_id: None,
+            album_id: Nullable::Absent,
             file_id: "0192f000-0000-7000-8000-000000000001".into(),
             amk_version: 1,
             ciphertext_hash: BLOB.into(),
             plaintext_size: SIZE,
             chunk_size: 65536,
             key_mode: "derived".into(),
-            metadata_blob_hash: None,
-            derivative_role: None,
-            derivative_format: None,
+            metadata_blob_hash: Nullable::Absent,
+            original_blob_hash: Nullable::Absent,
+            derivative_role: Nullable::Absent,
+            derivative_format: Nullable::Absent,
             created_by_user: "user-1".into(),
             created_by_device: "device-1".into(),
             client_version: "capsule-test/0".into(),
             timestamp: "2026-07-10T00:00:00Z".into(),
             action: "create".into(),
-            prior_provenance_hash: None,
-            retention_until: None,
+            prior_provenance_hash: Nullable::Absent,
+            retention_until: Nullable::Absent,
         },
-        album_id: None,
-        owner_id: None,
-        intent_id: None,
+        album_id: Nullable::Absent,
+        owner_id: Nullable::Absent,
+        intent_id: Nullable::Absent,
     }
 }
 

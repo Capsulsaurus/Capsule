@@ -89,6 +89,8 @@ enum Behaviour {
     ForeignKey,
     /// The request is refused with this status and code.
     Refuses(u16, &'static str),
+    /// Every asset is reported `durable`, and a deep check found every blob damaged.
+    Damaged,
     /// Every asset is reported `durable`, but each verdict re-checks only its first `n` declared
     /// blobs — `0` is a hollow verdict with no blob list at all.
     DurableOverFirst(usize),
@@ -146,11 +148,12 @@ impl FakeServer {
                         .enumerate()
                         .map(|(i, hash)| AttestedBlob {
                             hash: *hash,
-                            role: if i == 0 { "original" } else { "metadata" }.to_owned(),
+                            role: ["original", "metadata", "provenance"][i].to_owned(),
                             stored: held,
                             indexed: true,
                             retrievable: held,
-                            deep: None,
+                            deep: matches!(self.behaviour, Behaviour::Damaged)
+                                .then(|| "corrupt".to_owned()),
                             unknown: Default::default(),
                         })
                         .collect(),
@@ -170,14 +173,18 @@ fn to_verdict(asset: &AttestedAsset, checked_at: &str) -> StorageVerdict {
             .iter()
             .map(|blob| BlobVerdict {
                 hash: blob.hash,
-                role: if blob.role == "original" {
-                    BlobRole::Original
-                } else {
-                    BlobRole::Metadata
+                role: match blob.role.as_str() {
+                    "original" => BlobRole::Original,
+                    "metadata" => BlobRole::Metadata,
+                    _ => BlobRole::Provenance,
                 },
                 stored: blob.stored,
                 indexed: blob.indexed,
                 retrievable: blob.retrievable,
+                deep: blob
+                    .deep
+                    .as_deref()
+                    .map(capsule_library::library::DeepResult::from_wire),
             })
             .collect(),
         checked_at: checked_at.to_owned(),
@@ -295,11 +302,11 @@ async fn a_signed_run_keeps_a_verified_attestation_for_every_asset() {
     );
     assert!(failed_run_reason(&summary).is_none());
 
-    // Each asset declared its original and its metadata blob, in that order.
+    // Each asset declared its original, its metadata blob and its signed manifest, in that order.
     let outcome = &summary.outcomes[0];
     assert_eq!(outcome.asset_id, f.assets[0].to_string());
     let roles: Vec<&str> = outcome.blobs.iter().map(|b| b.role).collect();
-    assert_eq!(roles, vec!["original", "metadata"]);
+    assert_eq!(roles, vec!["original", "metadata", "provenance"]);
     assert!(outcome.attestation_stored);
 
     // A second run asks again under a new nonce, and the log grows.
@@ -347,7 +354,9 @@ async fn an_unsigned_run_reports_verdicts_and_keeps_nothing() {
     assert_eq!(problems[0].status, AssetVerifyStatus::NotDurable);
     assert_eq!(
         problem_line(problems[0]),
-        format!("asset {lost} is not durably held (not safely stored: original, metadata)")
+        format!(
+            "asset {lost} is not durably held (not safely stored: original, metadata, provenance)"
+        )
     );
     assert_eq!(
         failed_run_reason(&summary).as_deref(),
@@ -414,12 +423,36 @@ async fn an_answer_that_omits_an_asset_fails_that_asset() {
     assert_eq!(summary.outcomes[1].status, AssetVerifyStatus::Durable);
 }
 
+/// A `--deep` run that finds damage says so, whatever the structural verdict claims.
+#[tokio::test]
+async fn a_blob_the_server_found_damaged_is_not_durable_and_is_named() {
+    let f = fixture("damaged", 1);
+    let server = FakeServer::new(Behaviour::Damaged);
+    let options = VerifyOptions {
+        deep: true,
+        ..VerifyOptions::default()
+    };
+
+    let summary = verify_assets(&f.workspace, &server, &options).await;
+
+    let outcome = &summary.outcomes[0];
+    assert_eq!(outcome.status, AssetVerifyStatus::NotDurable);
+    assert_eq!(outcome.blobs[0].deep, Some("corrupt"));
+    assert_eq!(
+        problem_line(outcome),
+        format!(
+            "asset {} is damaged on the server (original, metadata, provenance); keep this copy",
+            f.assets[0]
+        )
+    );
+}
+
 /// A verdict that says `durable` but does not re-check every declared blob — no blob list at
-/// all, or only the original — has not confirmed the asset, so it is not reported durable and
+/// all, or without the signed manifest — has not confirmed the asset, so it is not reported durable and
 /// the run exits non-zero. The aggregate alone is never trusted.
 #[tokio::test]
 async fn a_durable_verdict_that_skips_a_declared_blob_is_not_durable() {
-    for answered in [0, 1] {
+    for answered in [0, 1, 2] {
         let f = fixture(&format!("hollow-{answered}"), 1);
         let server = FakeServer::new(Behaviour::DurableOverFirst(answered));
 
@@ -429,7 +462,7 @@ async fn a_durable_verdict_that_skips_a_declared_blob_is_not_durable() {
         assert_eq!(
             outcome.status,
             AssetVerifyStatus::NotDurable,
-            "{answered} of 2 declared blobs re-checked: {outcome:?}"
+            "{answered} of 3 declared blobs re-checked: {outcome:?}"
         );
         assert_eq!(outcome.blobs.len(), answered);
         assert_eq!(summary.durable_assets, 0);

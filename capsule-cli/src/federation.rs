@@ -553,6 +553,7 @@ fn pulled_assets_code(error: &rest::ListPulledAssetsError) -> String {
         | Refusal::Status401(problem)
         | Refusal::Status403(problem)
         | Refusal::Status404(problem)
+        | Refusal::Status406(problem)
         | Refusal::Status413(problem)
         | Refusal::Status503(problem) => problem.code.clone(),
     }

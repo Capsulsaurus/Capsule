@@ -422,6 +422,20 @@ const STORAGE: &[Row] = &[
         class: "R",
     },
     Row {
+        scheme: "Rewrite commit record",
+        declared: "{RECORD_VERSION}",
+        constants: &[("RECORD_VERSION", "capsule-library/src/lifecycle/commit.rs")],
+        bump: "Encoding change",
+        class: "R",
+    },
+    Row {
+        scheme: "Quarantine note",
+        declared: "{NOTE_VERSION}",
+        constants: &[("NOTE_VERSION", "capsule-library/src/lifecycle/integrity.rs")],
+        bump: "Encoding change",
+        class: "R",
+    },
+    Row {
         scheme: "MLS group state",
         declared: "none",
         constants: &[],

@@ -616,7 +616,7 @@ fn a_new_generation_builds_a_new_client() {
 
 #[test]
 fn the_sdk_pool_builds_handshake_clients() {
-    let pool = GenerationPool::sdk();
+    let pool = GenerationPool::sdk("https://capsule.test");
     pool.client(PathGeneration(1)).expect("client builds");
     assert_eq!(pool.generation(), Some(PathGeneration(1)));
 }

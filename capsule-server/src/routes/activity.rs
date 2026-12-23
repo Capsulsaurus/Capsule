@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityContext, ActivityEvent, MAX_EVENTS_PER_ACCOUNT};
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::routes::devices::SessionsTag;
 use crate::store::UserId;
 
@@ -82,6 +83,9 @@ pub enum ActivityRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -108,6 +112,7 @@ pub async fn list_activity(
         .map_err(|error| {
             tracing::error!(%error, %user, "the activity log could not be read");
             ActivityRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;

@@ -231,3 +231,38 @@ async fn a_body_that_is_not_a_problem_is_never_read() {
         "a successful response is not a problem and must not grow a problem's member"
     );
 }
+
+/// H6: a panicking handler answers `500` with a code, the protocol window and the request id,
+/// says nothing of the panic, and leaves the server serving.
+#[tokio::test]
+async fn a_panicking_handler_answers_500_and_the_server_goes_on() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let id = uuid::Uuid::now_v7();
+    let cancel = || {
+        fixture
+            .client
+            .delete(&format!("/v1/upload/{id}"))
+            .header("accept", "application/problem+json")
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", support::PROTOCOL_VERSION)
+            .send()
+    };
+
+    fixture.uploads.panic_on_read(true);
+    let answered = cancel().await;
+    answered.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    for header in ["x-request-id", "x-capsule-protocol-max"] {
+        assert!(answered.header(header).is_some(), "{header} is missing");
+    }
+    let body: serde_json::Value = answered.json();
+    assert_eq!(code_of(&body), "error.request.failed");
+    assert!(body["request_id"].is_string());
+    assert!(
+        !body.to_string().contains("on purpose"),
+        "the panic stays in the log: {body}"
+    );
+
+    fixture.uploads.panic_on_read(false);
+    cancel().await.assert_status(StatusCode::NOT_FOUND);
+}

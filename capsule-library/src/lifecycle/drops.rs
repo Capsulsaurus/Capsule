@@ -33,7 +33,7 @@ use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use uuid::Uuid;
 
 use super::derivatives::{PreparedStill, StillSource};
-use super::import::{MAX_HELD_STILL_BYTES, StagedOriginal, Tee, read_head};
+use super::import::{MAX_HELD_STILL_BYTES, OriginalOwner, StagedOriginal, Tee, read_head};
 use super::{AssetState, Workspace, now_rfc3339};
 use crate::exif::ExifExtract;
 
@@ -644,6 +644,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             ws.index_asset_with_original(
                 &asset,
                 usize::try_from(canonical.plaintext_size).unwrap_or(usize::MAX),
+                OriginalOwner::Device,
             )
         };
         if let Err(e) = register(self) {

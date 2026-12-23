@@ -101,19 +101,21 @@ struct Harness {
     context: UploadContext,
     blobs: Arc<InMemoryBlobStore>,
     quotas: Arc<InMemoryQuota>,
-    drops: InMemoryDrops,
+    drops: Arc<InMemoryDrops>,
 }
 
 fn harness() -> Harness {
     let clock = Arc::new(ManualClock::new(now()));
     let quotas = Arc::new(InMemoryQuota::new());
     let blobs = Arc::new(InMemoryBlobStore::new());
+    let drops = Arc::new(InMemoryDrops::new());
     let context = UploadContext::new(
         Arc::new(InMemoryUploadSessions::with_default_ttl(clock.clone())),
         blobs.clone(),
         Arc::new(InMemoryAssetIndex::new()),
         Arc::new(Unasked),
         QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited()),
+        drops.clone(),
         clock,
         UploadPolicy::default(),
     );
@@ -121,7 +123,7 @@ fn harness() -> Harness {
         context,
         blobs,
         quotas,
-        drops: InMemoryDrops::new(),
+        drops,
     }
 }
 
@@ -210,7 +212,7 @@ async fn a_stage_no_session_holds_is_abandoned() {
     let h = harness();
     h.stage("orphan").await;
 
-    let report = startup(&h.context, &h.drops).await;
+    let report = startup(&h.context, h.drops.as_ref()).await;
 
     assert_eq!(report.abandoned, vec![id("orphan")]);
     assert!(report.discarded.is_empty(), "{report:?}");
@@ -231,7 +233,7 @@ async fn a_held_session_keeps_its_stage_whatever_its_status() {
         h.open(tag, status, true).await;
     }
 
-    let report = startup(&h.context, &h.drops).await;
+    let report = startup(&h.context, h.drops.as_ref()).await;
 
     assert_eq!(report, StartupScrub::default(), "nothing repaired");
     for (tag, status) in statuses {
@@ -248,7 +250,7 @@ async fn an_evictable_session_whose_stage_is_missing_is_discarded_and_its_reserv
         .await;
     assert!(h.used().await > 0, "both sessions are charged");
 
-    let report = startup(&h.context, &h.drops).await;
+    let report = startup(&h.context, h.drops.as_ref()).await;
 
     let mut discarded = report.discarded.clone();
     discarded.sort();
@@ -257,6 +259,27 @@ async fn an_evictable_session_whose_stage_is_missing_is_discarded_and_its_reserv
     assert_eq!(h.status("pending").await, None, "the uniform 404");
     assert_eq!(h.status("uploading").await, None, "the uniform 404");
     assert_eq!(h.used().await, 0, "both reservations are given back");
+}
+
+/// A guest drop that expired while the server was down has a stage and no session. The stage is
+/// the last thing that names the drop, so its link gets the slot back before it goes.
+#[tokio::test]
+async fn an_expired_guest_drop_found_at_boot_gives_its_link_the_slot_back() {
+    let h = harness();
+    h.stage("expired").await;
+    let link = spent_link(&h.drops, "expired").await;
+
+    let report = startup(&h.context, h.drops.as_ref()).await;
+
+    assert_eq!(report.abandoned, vec![id("expired")]);
+    assert!(!h.is_staged("expired").await);
+    assert!(
+        matches!(
+            h.drops.charge(&link, 1, now()).await.expect("answers"),
+            Admission::Admitted { .. }
+        ),
+        "the link's one slot is usable again"
+    );
 }
 
 /// A one-file link whose only slot a guest's admission spent on session `tag`, held as a
@@ -333,7 +356,7 @@ async fn a_guest_drop_whose_stage_is_missing_gives_its_link_the_slot_back() {
         "the link's one slot is spent"
     );
 
-    let report = startup(&h.context, &h.drops).await;
+    let report = startup(&h.context, h.drops.as_ref()).await;
 
     assert_eq!(report.discarded, vec![id("drop")]);
     assert_eq!(h.status("drop").await, None, "the uniform 404");
@@ -365,7 +388,7 @@ async fn a_claimed_or_terminal_session_without_a_stage_is_left_to_finalization_a
     h.open("completed", UploadSessionStatus::Completed, false)
         .await;
 
-    let report = startup(&h.context, &h.drops).await;
+    let report = startup(&h.context, h.drops.as_ref()).await;
 
     assert_eq!(report, StartupScrub::default(), "nothing repaired");
     assert_eq!(
@@ -390,7 +413,7 @@ async fn both_directions_in_one_pass_and_a_second_boot_finds_nothing() {
         .await;
     h.open("live", UploadSessionStatus::Uploading, true).await;
 
-    let report = startup(&h.context, &h.drops).await;
+    let report = startup(&h.context, h.drops.as_ref()).await;
 
     assert_eq!(report.abandoned, vec![id("orphan")]);
     assert_eq!(report.discarded, vec![id("unstaged")]);
@@ -403,5 +426,8 @@ async fn both_directions_in_one_pass_and_a_second_boot_finds_nothing() {
         Some(UploadSessionStatus::Uploading),
         "the live transfer is untouched"
     );
-    assert_eq!(startup(&h.context, &h.drops).await, StartupScrub::default());
+    assert_eq!(
+        startup(&h.context, h.drops.as_ref()).await,
+        StartupScrub::default()
+    );
 }

@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::album::{AlbumContext, AlbumRecord, ProvisionOutcome, is_canonical_album_id};
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, OwnerId};
 
 /// The albums surface: telling the server an album exists.
@@ -115,6 +116,9 @@ pub enum ProvisionRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -150,6 +154,7 @@ pub async fn provision_album(
         .map_err(|error| {
             tracing::error!(%error, %owner, "the album store could not provision");
             ProvisionRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ALBUM_UNAVAILABLE.into(),
             }
         })?;

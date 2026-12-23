@@ -509,12 +509,94 @@ fn a_reclaimed_lane_is_served_again_after_one_stall_bound() {
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
     let a1 = queue.next(now).expect("a1");
+    queue.reserve_range(a1.id, 10, now).expect("a range");
     let stalled_at = now + STALL;
     assert_eq!(queue.reclaim_stalled(stalled_at), vec![a1.id]);
     assert_eq!(queue.next(stalled_at), None);
     let again = queue.next(stalled_at + STALL).expect("a1 again");
     assert_eq!(again.job, "a1");
     assert_ne!(again.id, a1.id, "a re-admitted job gets a fresh grant");
+}
+
+/// At any one instant a lane with queued work is either served or names when it will be, so a run
+/// that asks both of the same instant never ends with work left.
+#[test]
+fn a_paused_lane_is_served_or_names_its_turn_at_every_instant() {
+    let now = Instant::now();
+    let a = key("a");
+    let until = now + STALL;
+    for at in [
+        now,
+        until.checked_sub(Duration::from_nanos(1)).unwrap(),
+        until,
+    ] {
+        let mut queue = queue_of(100, 1);
+        queue.enqueue(&a, job(UploadTier::Index, "a1"));
+        queue.defer(&a, until);
+        let served = queue.next(at).is_some();
+        assert_ne!(served, queue.next_resume(at).is_some());
+        assert_eq!(served, at == until);
+    }
+}
+
+/// A range that fails and is sent again with no byte moving does not restart the bound: only a
+/// byte that moves does.
+#[test]
+fn a_range_retried_in_silence_does_not_hide_a_stall() {
+    let now = Instant::now();
+    let a = key("a");
+    let mut queue = queue_of(100, 1);
+    queue.enqueue(&a, job(UploadTier::Index, "a1"));
+    let a1 = queue.next(now).expect("a1");
+    let first = queue.reserve_range(a1.id, 100, now).expect("a range");
+    let half = now + STALL / 2;
+    assert!(queue.release_range(first, half), "the request was cut");
+    queue.reserve_range(a1.id, 100, half).expect("sent again");
+    assert_eq!(queue.reclaim_stalled(now + STALL), vec![a1.id]);
+}
+
+/// The client's own mark keeps a slow lane: a range may take far longer than the bound while
+/// its bytes go on moving.
+#[test]
+fn a_moving_byte_keeps_a_lane_however_long_its_range_takes() {
+    let now = Instant::now();
+    let a = key("a");
+    let mut queue = queue_of(100, 1);
+    queue.enqueue(&a, job(UploadTier::Index, "a1"));
+    let moved = queue.lane_progress(&a);
+    let a1 = queue.next(now).expect("a1");
+    queue.reserve_range(a1.id, 100, now).expect("a range");
+    for step in 1..6 {
+        let at = now + STALL * step;
+        moved.mark(now + STALL * (step - 1) + STALL / 2);
+        assert!(queue.reclaim_stalled(at).is_empty(), "step {step}");
+    }
+}
+
+/// A lane holding none of the budget gives nothing back by being stopped, so waiting (for the
+/// budget, a server's `Retry-After`, a finalization) is never a stall.
+#[test]
+fn a_lane_that_holds_no_budget_is_never_stalled() {
+    let now = Instant::now();
+    let (a, b) = (key("a"), key("b"));
+    let mut queue = queue_of(100, 1);
+    queue.enqueue(&a, job(UploadTier::Index, "a1"));
+    queue.enqueue(&b, job(UploadTier::Index, "b1"));
+    let a1 = queue.next(now).expect("a1");
+    let b1 = queue.next(now).expect("b1");
+    let held = queue.reserve_range(a1.id, 100, now).expect("a's range");
+    assert_eq!(
+        queue.reserve_range(b1.id, 10, now),
+        Err(RangeRefused::BudgetFull)
+    );
+    let later = now + 3 * STALL;
+    assert!(queue.progress(a1.id, later));
+    assert!(queue.reclaim_stalled(later).is_empty());
+    assert!(queue.release_range(held, later));
+    // Served after a long wait, b starts its bound now rather than when it first asked.
+    queue.reserve_range(b1.id, 10, later).expect("b's turn");
+    assert!(queue.reclaim_stalled(later + STALL / 2).is_empty());
+    assert_eq!(queue.reclaim_stalled(later + STALL), vec![b1.id]);
 }
 
 #[test]
@@ -529,6 +611,9 @@ fn reclaim_keeps_the_original_order_of_revoked_jobs() {
     assert_eq!(granted.len(), 4);
     // Finishing a job out of order must not reorder the ones still in flight.
     assert!(queue.complete(granted[0].id, now));
+    queue
+        .reserve_range(granted[1].id, 10, now)
+        .expect("a range");
     assert_eq!(queue.reclaim_stalled(now + STALL).len(), 3);
 
     let order: Vec<_> = admit_all(&mut queue, now + 2 * STALL)
@@ -545,6 +630,7 @@ fn reclaim_never_shortens_a_longer_server_deadline() {
     let mut queue = queue_of(100, 1);
     queue.enqueue(&a, job(UploadTier::Index, "a1"));
     let a1 = queue.next(now).expect("a1");
+    queue.reserve_range(a1.id, 10, now).expect("a range");
     let retry_after = now + 10 * STALL;
     queue.defer(&a, retry_after);
 

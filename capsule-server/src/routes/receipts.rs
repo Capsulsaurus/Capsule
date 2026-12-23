@@ -33,6 +33,7 @@ use kynos::prelude::*;
 
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::routes::upload::{UploadPath, UploadTag};
 use crate::store::{UploadId, UserId};
 use crate::upload::UploadContext;
@@ -76,6 +77,9 @@ pub enum ReceiptRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -99,6 +103,7 @@ pub async fn get_upload_receipt(
         .map_err(|error| {
             tracing::error!(%error, upload_id = %id, "the session store could not answer");
             ReceiptRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::UPLOAD_UNAVAILABLE.into(),
             }
         })?
@@ -117,6 +122,7 @@ pub async fn get_upload_receipt(
         .map_err(|error| {
             tracing::error!(%error, upload_id = %id, "the receipt log could not answer");
             ReceiptRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::UPLOAD_UNAVAILABLE.into(),
             }
         })?

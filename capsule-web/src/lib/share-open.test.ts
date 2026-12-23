@@ -12,18 +12,18 @@
 // The fixture + wasm are build-time generated (`mise run share-kat` / `build-wasm`), so this test
 // is a pure function of the Rust source — no committed binaries.
 
-import { beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
 import {
     decryptShareBlob,
-    initShareWasm,
     loadShare,
     openShare,
     type ShareLoad,
     shareIsPassphraseProtected,
     shareOpenCode,
 } from './share-open';
+import { loadWasm, restoreFetch, serve, testApi } from './test-server';
 
 /** One link as the server serves it (#614): the `GET /s/{id}` body, every blob octet stream the
  *  link names, and the wrapped-secret octets when there are any. */
@@ -90,14 +90,8 @@ function codeOf(fn: () => unknown): string {
     throw new Error('expected the call to throw, but it did not');
 }
 
-beforeAll(async () => {
-    // In bun, initialize the wasm module from bytes (the browser fetches its sibling .wasm).
-    await initShareWasm({
-        module_or_path: readFileSync(
-            new URL('../generated/wasm/capsule_wasm_bg.wasm', import.meta.url),
-        ),
-    });
-});
+beforeAll(loadWasm);
+afterEach(restoreFetch);
 
 describe('share-link cross-language KAT', () => {
     test('passphrase protection is detected client-side from the opaque material', () => {
@@ -384,21 +378,22 @@ describe('album-scope share over an adopted (wrapped-key) drop', () => {
 // `SharedMetadataResponse` JSON, the sealed record and ciphertext as octets, the wrapped secret
 // as octets — published by the same `publish_share` a client runs before `POST /v1/shares`.
 describe('loading a served share link', () => {
-    const BASE = 'https://home.example';
     const opaqueId = fixture.opaqueIdHex;
 
     /** A stand-in for the server: answers exactly the three `/s/…` routes, `404` otherwise —
      *  the server's one refusal — and records what was asked for. */
-    function serve(link: ServedLink, requested: string[] = []): typeof fetch {
-        const handler = async (input: RequestInfo | URL) => {
-            const url = String(input);
-            requested.push(url.slice(BASE.length));
-            const prefix = `${BASE}/s/${opaqueId}`;
+    function serveLink(link: ServedLink): { url: string }[] {
+        const octets = (b64: string) =>
+            new Response(bytes(b64), {
+                headers: { 'Content-Type': 'application/octet-stream' },
+            });
+        return serve(({ url }) => {
+            const prefix = `/s/${opaqueId}`;
             if (url === prefix) return Response.json(link.metadata);
             if (url === `${prefix}/wrapped-secret`) {
                 return link.wrappedSecretB64 === null
                     ? new Response(null, { status: 404 })
-                    : new Response(bytes(link.wrappedSecretB64));
+                    : octets(link.wrappedSecretB64);
             }
             const hash = url.startsWith(`${prefix}/blob/`)
                 ? url.slice(`${prefix}/blob/`.length)
@@ -406,10 +401,13 @@ describe('loading a served share link', () => {
             const blob = hash === undefined ? undefined : link.blobs[hash];
             return blob === undefined
                 ? new Response(null, { status: 404 })
-                : new Response(bytes(blob));
-        };
-        return handler as typeof fetch;
+                : octets(blob);
+        });
     }
+
+    /** Load the link with `fragment` through the generated client. */
+    const load = async (fragment: string = fixture.fragmentHex) =>
+        loadShare(await testApi(), opaqueId, fragment);
 
     /** Open the loaded scope and decrypt every listed asset through the viewer's helper. */
     async function decryptAll(
@@ -438,16 +436,11 @@ describe('loading a served share link', () => {
 
     test('a link-only link opens from the record alone and never asks for a wrapped secret', async () => {
         const link = fixture.served.linkOnly;
-        const requested: string[] = [];
-        const loaded = await loadShare(
-            serve(link, requested),
-            BASE,
-            opaqueId,
-            fixture.fragmentHex,
-        );
+        const requested = serveLink(link);
+        const loaded = await load();
         expect(loaded.kind).toBe('open');
         if (loaded.kind !== 'open') return;
-        expect(requested).toEqual([
+        expect(requested.map(({ url }) => url)).toEqual([
             `/s/${opaqueId}`,
             `/s/${opaqueId}/blob/${link.metadata.metadata_hash}`,
         ]);
@@ -466,16 +459,11 @@ describe('loading a served share link', () => {
 
     test('a passphrase link fetches its wrapped secret as octets and opens only with the passphrase', async () => {
         const link = fixture.served.passphrase;
-        const requested: string[] = [];
-        const loaded = await loadShare(
-            serve(link, requested),
-            BASE,
-            opaqueId,
-            fixture.fragmentHex,
-        );
+        const requested = serveLink(link);
+        const loaded = await load();
         expect(loaded.kind).toBe('passphrase');
         if (loaded.kind !== 'passphrase') return;
-        expect(requested).toEqual([
+        expect(requested.map(({ url }) => url)).toEqual([
             `/s/${opaqueId}`,
             `/s/${opaqueId}/blob/${link.metadata.metadata_hash}`,
             `/s/${opaqueId}/wrapped-secret`,
@@ -493,12 +481,8 @@ describe('loading a served share link', () => {
 
     test('an album link carries each asset key mode, and both modes decrypt', async () => {
         const link = fixture.album.served;
-        const loaded = await loadShare(
-            serve(link),
-            BASE,
-            opaqueId,
-            fixture.fragmentHex,
-        );
+        serveLink(link);
+        const loaded = await load();
         expect(loaded.kind).toBe('open');
         if (loaded.kind !== 'open') return;
         expect(loaded.meta.assets.map((a) => a.keyMode)).toEqual([
@@ -515,23 +499,15 @@ describe('loading a served share link', () => {
 
     test('a wrong fragment is the same unavailable answer as a missing link', async () => {
         const link = fixture.served.linkOnly;
-        expect(
-            await loadShare(
-                serve(link),
-                BASE,
-                opaqueId,
-                fixture.wrongFragmentHex,
-            ),
-        ).toEqual({ kind: 'unavailable' });
+        serveLink(link);
+        expect(await load(fixture.wrongFragmentHex)).toEqual({
+            kind: 'unavailable',
+        });
         const gone: ServedLink = { ...link, blobs: {} };
-        expect(
-            await loadShare(serve(gone), BASE, opaqueId, fixture.fragmentHex),
-        ).toEqual({ kind: 'unavailable' });
-        const notFound = (async () =>
-            new Response(null, { status: 404 })) as unknown as typeof fetch;
-        expect(
-            await loadShare(notFound, BASE, opaqueId, fixture.fragmentHex),
-        ).toEqual({ kind: 'unavailable' });
+        serveLink(gone);
+        expect(await load()).toEqual({ kind: 'unavailable' });
+        serve(() => new Response(null, { status: 404 }));
+        expect(await load()).toEqual({ kind: 'unavailable' });
     });
 
     test('a passphrase link whose wrapped secret is not served is unavailable', async () => {
@@ -539,9 +515,8 @@ describe('loading a served share link', () => {
             ...fixture.served.passphrase,
             wrappedSecretB64: null,
         };
-        expect(
-            await loadShare(serve(link), BASE, opaqueId, fixture.fragmentHex),
-        ).toEqual({ kind: 'unavailable' });
+        serveLink(link);
+        expect(await load()).toEqual({ kind: 'unavailable' });
     });
 
     test('a link-only record served as passphrase-free but holding no scope is malformed', async () => {
@@ -553,9 +528,10 @@ describe('loading a served share link', () => {
                 passphrase_protected: false,
             },
         };
+        serveLink(link);
         let thrown: unknown;
         try {
-            await loadShare(serve(link), BASE, opaqueId, fixture.fragmentHex);
+            await load();
         } catch (error) {
             thrown = error;
         }
@@ -563,13 +539,19 @@ describe('loading a served share link', () => {
     });
 
     test('a peer that does not host the share points at its home server', async () => {
-        const peer = (async () =>
-            Response.json(
-                { home_server: 'home.example' },
-                { status: 421 },
-            )) as unknown as typeof fetch;
-        expect(
-            await loadShare(peer, BASE, opaqueId, fixture.fragmentHex),
-        ).toEqual({ kind: 'redirect', homeServer: 'home.example' });
+        serve(() =>
+            Response.json({ home_server: 'home.example' }, { status: 421 }),
+        );
+        expect(await load()).toEqual({
+            kind: 'redirect',
+            homeServer: 'home.example',
+        });
+    });
+
+    test('a server that does not answer is a failure, not a missing link', async () => {
+        serve(() => {
+            throw new TypeError('Failed to fetch');
+        });
+        await expect(load()).rejects.toMatchObject({ status: 0 });
     });
 });

@@ -27,9 +27,10 @@
 //! [Organization — The Default Album]: https://docs/design/organization/#the-default-album
 //! [invariant 6]: https://docs/design/threat-model/validation/#server-side-validation-invariants
 
-use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use uuid::Uuid;
+
+use crate::client::wire::{Caller, Failed};
 
 mod op_wire;
 
@@ -93,39 +94,29 @@ impl From<crate::auth::AuthError> for AlbumError {
     }
 }
 
-impl From<crate::net::negotiation::SendError> for AlbumError {
-    fn from(err: crate::net::negotiation::SendError) -> Self {
-        match err {
-            crate::net::negotiation::SendError::Upgrade(refusal) => {
-                AlbumError::UpgradeRequired(Box::new(refusal))
-            }
-            crate::net::negotiation::SendError::Transport(error) => {
-                AlbumError::Transport(error.to_string())
-            }
+impl From<Failed> for AlbumError {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Session(error) => error.into(),
+            Failed::Upgrade(refusal) => Self::UpgradeRequired(Box::new(refusal)),
+            Failed::Refused(refusal) => Self::Status {
+                status: refusal.status,
+                code: refusal.code(),
+                current_version: None,
+            },
+            Failed::Malformed(detail) => Self::Malformed(detail),
+            Failed::Cut(cut) => Self::Transport(cut.to_string()),
+            Failed::Transport(detail) => Self::Transport(detail),
         }
     }
 }
 
 // ─── Authorized transport ─────────────────────────────────────────────────────
 
-#[derive(Clone)]
-enum AlbumAuth {
-    /// Drive requests through the SDK session (pre-flight refresh, single-flight, one
-    /// `401` refresh-and-replay).
-    Session(crate::auth::Session),
-    /// A fixed bearer over a plain client (tests).
-    Static {
-        http: reqwest::Client,
-        token: String,
-    },
-}
-
-/// The authorized HTTP transport for the album surface: the album endpoint root (no trailing
-/// slash — `POST {base}` provisions) plus the authorization seam.
+/// The authorized transport for the album surface.
 #[derive(Clone)]
 pub struct AlbumTransport {
-    base_url: String,
-    auth: AlbumAuth,
+    caller: Caller,
 }
 
 impl AlbumTransport {
@@ -134,8 +125,7 @@ impl AlbumTransport {
     /// album endpoint root (`{origin}/v1/albums`).
     pub fn with_session(session: crate::auth::Session, base_url: impl Into<String>) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            auth: AlbumAuth::Session(session),
+            caller: Caller::with_session(session, &base_url.into()),
         }
     }
 
@@ -145,99 +135,20 @@ impl AlbumTransport {
     /// `http` **must** come from [`crate::net::http_builder`] or [`crate::net::http_client`]: a
     /// client built any other way sends no protocol handshake, and every gated route refuses it.
     pub fn with_static_token(
-        http: reqwest::Client,
+        http: crate::net::HttpClient,
         base_url: impl Into<String>,
         token: StaticToken,
     ) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            auth: AlbumAuth::Static {
-                http,
-                token: token.0,
-            },
+            caller: Caller::with_token(http, &base_url.into(), token.0),
         }
     }
 
-    async fn send<F>(&self, build: F) -> Result<reqwest::Response, AlbumError>
-    where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
-    {
-        match &self.auth {
-            AlbumAuth::Session(session) => Ok(session.execute(build).await?),
-            AlbumAuth::Static { http, token } => Ok(crate::net::negotiation::send_negotiated(
-                build(http).bearer_auth(token),
-            )
-            .await?),
-        }
-    }
-
-    /// A `spargen`-generated client for the API root this transport's album endpoint hangs off,
-    /// carrying the same credential.
-    ///
-    /// The roster publish goes through this rather than through [`Self::send`]: everything that
-    /// parses or serializes in this repository is generated, and `publish_album_roster` is a
-    /// JSON operation the document fully describes — request body, success body, and the
-    /// `409`/`400` problem shapes with their extension members. Only `provision` still hand-writes
-    /// its DTOs, and only because `POST /v1/albums` predates this seam.
-    ///
-    /// The root is derived by trimming the endpoint's `/v1/albums` suffix, because the generated
-    /// operations carry their own absolute paths while this transport is constructed with the
-    /// album endpoint (`{origin}/v1/albums`) that `POST {base}` provisions against.
+    /// A generated client carrying this transport's credential, for the roster and lifecycle
+    /// operations, whose refusals are read off their typed problems' extension members.
     fn generated(&self) -> Result<crate::rest::Client, AlbumError> {
-        let root = self
-            .base_url
-            .strip_suffix("/v1/albums")
-            .unwrap_or(&self.base_url);
-        let (http, credential) = match &self.auth {
-            AlbumAuth::Session(session) => {
-                let session = session.clone();
-                // The session's own pre-flight refresh and single-flight coalescing, consulted
-                // per request; the reactive `401` replay is the caller's, below.
-                let provider: crate::rest::TokenProvider = std::sync::Arc::new(move || {
-                    let session = session.clone();
-                    Box::pin(async move {
-                        session
-                            .bearer()
-                            .await
-                            .map_err(|error| crate::rest::AuthError::new(error.to_string()))
-                    })
-                });
-                (
-                    crate::net::http_client()
-                        .map_err(|error| AlbumError::Transport(error.to_string()))?,
-                    crate::client::Bearer::Provider(provider),
-                )
-            }
-            AlbumAuth::Static { http, token } => {
-                (http.clone(), crate::client::Bearer::Token(token.clone()))
-            }
-        };
-        Ok(credential
-            .attach(crate::client::negotiated_client(http, root).map_err(AlbumError::Transport)?))
+        self.caller.client().map_err(AlbumError::Transport)
     }
-}
-
-// ─── Wire DTOs (mirror the server's transport JSON) ───────────────────────────
-
-/// The `POST /v1/albums` request body. One field, deliberately: the server's body is strict,
-/// and an album *name* is not something it is entitled to.
-#[derive(Debug, Clone, Serialize)]
-struct ProvisionAlbumRequestWire {
-    album_id: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct ProvisionAlbumResponseWire {
-    album_id: String,
-    created: bool,
-}
-
-/// The one field `provision` reads off a refusal. The roster publish reads its problems through
-/// the generated client's typed error instead, which is why nothing here describes extensions.
-#[derive(Deserialize)]
-struct ApiErrorWire {
-    #[serde(default)]
-    code: Option<String>,
 }
 
 /// What provisioning an album resolved to. Both cases are successes; `created` is
@@ -289,38 +200,29 @@ impl AlbumClient {
     /// stores, so two devices can never produce two rows for one album.
     #[instrument(skip(self), fields(album_id = %album_id))]
     pub async fn provision(&self, album_id: Uuid) -> Result<ProvisionedAlbum, AlbumError> {
-        let body = ProvisionAlbumRequestWire {
-            album_id: album_id.hyphenated().to_string(),
-        };
-        let url = self.transport.base_url.clone();
-        let response = self
+        let id = album_id.hyphenated().to_string();
+        let answer = self
             .transport
-            .send(|http| http.post(&url).json(&body))
-            .await?;
-
-        let status = response.status();
-        if !status.is_success() {
-            let code = response
-                .json::<ApiErrorWire>()
-                .await
-                .ok()
-                .and_then(|e| e.code);
-            tracing::warn!(
-                status = status.as_u16(),
-                ?code,
-                "album provisioning refused"
-            );
-            return Err(AlbumError::Status {
-                status: status.as_u16(),
-                code,
-                current_version: None,
-            });
-        }
-
-        let wire: ProvisionAlbumResponseWire = response
-            .json()
+            .caller
+            .call(|client| {
+                let album_id = id.clone();
+                async move {
+                    client
+                        .provision_album(
+                            crate::rest::ProvisionAlbumParamsRequired {
+                                x_capsule_protocol:
+                                    capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                            },
+                            crate::rest::types::ProvisionAlbumRequest { album_id },
+                        )
+                        .await
+                }
+            })
             .await
-            .map_err(|e| AlbumError::Malformed(e.to_string()))?;
+            .map_err(AlbumError::from)
+            .inspect_err(|error| tracing::warn!(%error, code = ?error.error_code(), "album provisioning refused"))?;
+        let (crate::rest::ProvisionAlbumResponse::Status200(wire)
+        | crate::rest::ProvisionAlbumResponse::Status201(wire)) = answer.into_inner();
         let echoed = Uuid::parse_str(&wire.album_id)
             .map_err(|e| AlbumError::Malformed(format!("response album_id: {e}")))?;
         if echoed != album_id {
@@ -374,8 +276,8 @@ impl AlbumClient {
         let client = self.transport.generated()?;
         let wire = match publish(&client, album_id, &body).await {
             Ok(wire) => wire,
-            Err(error) if is_unauthenticated(&error) => match &self.transport.auth {
-                AlbumAuth::Session(session) => {
+            Err(error) if is_unauthenticated(&error) => match self.transport.caller.session() {
+                Some(session) => {
                     tracing::info!("the roster publish answered 401; refreshing once and retrying");
                     session.refresh().await?;
                     publish(&client, album_id, &body)
@@ -384,7 +286,7 @@ impl AlbumClient {
                 }
                 // A fixed token cannot be refreshed, so retrying would ask the same question
                 // twice.
-                AlbumAuth::Static { .. } => return Err(publish_refusal(error)),
+                None => return Err(publish_refusal(error)),
             },
             Err(error) => return Err(publish_refusal(error)),
         };
@@ -520,7 +422,7 @@ pub struct AppliedOp {
 #[derive(Debug, thiserror::Error)]
 pub enum LifecycleOpError {
     /// The request did not complete: the server could not be reached, the session could not
-    /// authorize it, or the response was not one the contract describes.
+    /// authorize it, or the status was not one the contract describes.
     #[error("lifecycle op transport: {0}")]
     Transport(String),
     /// The server refused the op with one of the problems the contract declares.
@@ -658,15 +560,15 @@ impl AlbumClient {
         let client = self.transport.generated()?;
         let wire = match apply(&client, &album_id, request).await {
             Ok(wire) => wire,
-            Err(error) if is_op_unauthenticated(&error) => match &self.transport.auth {
-                AlbumAuth::Session(session) => {
+            Err(error) if is_op_unauthenticated(&error) => match self.transport.caller.session() {
+                Some(session) => {
                     tracing::info!("the lifecycle op answered 401; refreshing once and retrying");
                     session.refresh().await?;
                     apply(&client, &album_id, request)
                         .await
                         .map_err(op_refusal)?
                 }
-                AlbumAuth::Static { .. } => return Err(op_refusal(error)),
+                None => return Err(op_refusal(error)),
             },
             Err(error) => return Err(op_refusal(error)),
         };
@@ -728,6 +630,10 @@ fn op_refusal(error: crate::rest::Error<crate::rest::AlbumLifecycleOpError>) -> 
     if let Some(refusal) = crate::client::upgrade_required_of(&error) {
         tracing::warn!("lifecycle op refused: {refusal}");
         return LifecycleOpError::UpgradeRequired(Box::new(refusal));
+    }
+    if let crate::rest::Error::Decode { path, .. } = &error {
+        tracing::warn!(%path, "the lifecycle op's answer could not be read");
+        return LifecycleOpError::Malformed(format!("lifecycle op answer: {path}"));
     }
     let crate::rest::Error::Api(response) = error else {
         tracing::warn!(%error, "lifecycle op did not complete");

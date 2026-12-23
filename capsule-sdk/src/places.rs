@@ -107,6 +107,9 @@ fn mirror_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_certs_only(trust_roots())
         .http1_only()
+        // Every request names a range of the file as it is.
+        .no_gzip()
+        .no_zstd()
         .referer(false)
         .connect_timeout(PATIENCE)
         .read_timeout(PATIENCE)
@@ -186,7 +189,9 @@ async fn fetch_one(
         {
             Ok(_) => return Ok(i),
             // Another mirror would not help this device's disk.
-            Err(FetchError::Sink(error)) => return Err(error.into()),
+            Err(FetchError::Sink(error) | FetchError::LocalStorage(error)) => {
+                return Err(error.into());
+            }
             Err(error) => {
                 tracing::warn!(dataset = %dataset.name, mirror, %error, "places: mirror failed");
                 last = error;

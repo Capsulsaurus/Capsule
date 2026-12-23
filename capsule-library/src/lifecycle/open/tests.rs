@@ -1628,3 +1628,49 @@ fn open_leaves_an_already_indexed_library_untouched() {
     assert_eq!(row.dominant_color.as_deref(), Some("marker"));
     assert_eq!(committed_asset_count(lib.path()), 1);
 }
+
+/// An asset whose original is not on this device opens as itself: listed, edited, trashed and
+/// restored. What needs the bytes names the asset, and an export names every such asset and
+/// writes nothing.
+#[test]
+fn an_asset_whose_original_is_not_here_is_held_and_named_by_an_export() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (kept, gone) = {
+        let mut ws = fast_workspace(lib.path());
+        let album = ws.create_album("Trip").unwrap();
+        let mut import = |name: &str, bytes: &[u8]| {
+            let path = src.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            ws.import_asset(album, &path).unwrap()
+        };
+        let kept = import("a.jpg", b"\xFF\xD8\xFF kept");
+        let gone = import("b.jpg", b"\xFF\xD8\xFF not here");
+        fs::remove_file(ws.original_path(&gone).unwrap()).unwrap();
+        (kept, gone)
+    };
+
+    let mut ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(ws.asset(&gone).expect("the asset is held").ext, "jpeg");
+    assert!(ws.has_original(&kept) && !ws.has_original(&gone));
+    assert_eq!(ws.assets_without_original(), vec![gone]);
+    assert!(matches!(
+        ws.read_plaintext(&gone),
+        Err(LifecycleError::OriginalNotHere(id)) if id == gone
+    ));
+    assert!(matches!(
+        ws.upload_bundle(&gone),
+        Err(LifecycleError::OriginalNotHere(id)) if id == gone
+    ));
+
+    ws.tag_add(&gone, "coast").expect("its metadata is edited");
+    ws.soft_delete(&gone, 30).expect("it is trashed");
+    assert!(ws.is_trashed(&gone));
+
+    let out = lib.path().join("backup.tar");
+    assert!(matches!(
+        ws.export_backup(&out, b"passphrase"),
+        Err(LifecycleError::OriginalsNotHere(ids)) if ids == vec![gone]
+    ));
+    assert!(!out.exists(), "nothing is written");
+}

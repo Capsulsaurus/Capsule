@@ -36,7 +36,7 @@ flowchart TB
     seal["Seal, then decrypt and compare<br/>before signing"]:::client
     up["Upload; server re-hashes,<br/>commits and signs a receipt"]:::server
     receipt{"Receipt verifies<br/>under the pinned key?"}:::client
-    verdict{"durable, and the original<br/>re-read as intact?"}:::server
+    verdict{"durable, and every declared<br/>blob re-read as intact?"}:::server
     asset{"verify_asset accepts?"}:::client
     release["Release the local copy"]:::accent
     keep["Keep the bytes"]:::store
@@ -55,9 +55,9 @@ V1 (planned #1358). The writer opened what it sealed: after sealing and before s
 
 V2. A custody receipt covering every declared blob is held and verifies ([](#custody-receipts)).
 
-V3 (planned #1631). `/v1/storage/verify` answers `durable` for every declared blob, and each per-blob fact agrees. Today the client checks the blobs the verdict lists, not that they are the declared ones; receipts still cover every declared blob.
+V3. `/v1/storage/verify` answers `durable`, lists exactly the declared blobs in order, and each per-blob fact agrees. A verdict that leaves one out or adds one retains the original.
 
-V4 (planned #1369). The verdict of :rule[V3] also carries `deep = intact` for the original, from a check made after the receipt was issued. A missing or throttled deep result retains the original.
+V4. The verdict of :rule[V3] also carries `deep = intact` for every declared blob, from a check asked for after the receipts were fetched. A missing, throttled or `corrupt` deep result retains the original. An asset whose receipts are incomplete is not deep-checked, so it spends none of the budget.
 
 V5. `verify_asset` accepts the asset ([](/design/cryptography/write-authorization/)).
 
@@ -65,7 +65,7 @@ V6. Every other outcome retains the bytes: a transport failure, a non-durable ve
 
 V7. A `corrupt` deep result also has the original uploaded again: the server has quarantined it and dropped it from the feed, and the next push sends what the feed does not list ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
 
-V8 (planned #1631). A verdict is point-in-time. The client asks again when a bounded interval passes before release, and the collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease. Today only one path keeps the window, and the one that ships resolves custody once per batch.
+V8. A verdict is point-in-time. It releases nothing once 60 seconds have passed since it arrived, or once the clock has gone back; the bytes stay and the client asks again. The collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease. A client asks for at most 100 assets at a time and acts on each answer before it asks for the next.
 
 :::
 
@@ -79,7 +79,7 @@ W3 (planned #1297). Releasing a device-owned original to reclaim space ([](/desi
 
 W4. Releasing an original handed to a delegate ([](/design/peering/#delegation)). The origin fetches the receipt from the server itself, never from the delegate.
 
-W5 (planned #1603). Discarding irreplaceable working state tied to a write, such as the pre-edit copy across a `replace`. No code path consults the gate for it.
+W5. Discarding irreplaceable working state tied to a write: the original a `replace` displaced. It is held beside the library, and put back if the replacement never finished. One the server gave this device is not held.
 
 W6. The gate does not apply to a deliberate delete, which the retention window governs, to rebuildable derivative cache, or to re-fetchable server-origin blobs. The SQLite catalog is not rebuildable cache and is never evicted as one ([](/design/versioning/#client-catalog-migration)).
 
@@ -93,7 +93,7 @@ W6. The gate does not apply to a deliberate delete, which the retention window g
 
 E1. The verdict covers exactly the hashes the client declared, in order, with one result per blob. An empty declaration is refused, not vacuously durable.
 
-E1.1 (planned #1717). The declared set names every blob the asset needs to be served: the original, the metadata blob and the signed manifest. Today a client declares the first two, so an asset whose manifest never arrived can answer `durable` although the server will not serve it.
+E1.1. The declared set names every blob the asset needs to be served: the original, the metadata blob and the signed manifest its chain ends with. An asset whose first manifest never arrived is not retrievable, whatever the client declares, because the server does not serve it.
 
 E2. It fails closed: an unknown asset is not durable, and a collaborator that cannot answer is an error, never an optimistic verdict.
 
@@ -131,7 +131,7 @@ R4. `envelope_hash`, the SHA-256 of the signed manifest bytes, is present only o
 
 R5. The client verifies the signature under a key it pinned for that server, that hash, size, role and `envelope_hash` match what it sent, and a gross drift bound on the server's clock. A receipt under an unpinned key is unverified, never accepted.
 
-R6 (planned #1632). The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key. Today only the CLI pins them.
+R6. The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key.
 
 R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
 
@@ -139,7 +139,7 @@ R8. The owner ledger holds the only durable copy of a receipt's bytes. PostgreSQ
 
 R9. Receipts are fetched for a session, or durably for an asset by its owner alone; anyone else gets the unknown-asset `404`.
 
-R10 (planned #1632). The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge. Today only the CLI keeps them.
+R10. The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge.
 
 :::
 
@@ -177,12 +177,13 @@ L3. A custody claim with no valid receipt is unbacked. A receipt binds to one se
 
 ## Validation
 
-- The gate: `capsule-library/src/library/storage_verify/tests.rs::destructive_paths_gate_on_release_is_safe`, `capsule-sdk/src/verify/tests.rs::receipt_gated_release_smoke`, `capsule-sdk/src/verify/tests.rs::unpinned_receipt_key_refuses_release`, `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`.
-- The verdict: `capsule-server/tests/storage.rs::an_unassociated_hash_is_not_stored_even_when_the_bytes_are_there`, `capsule-server/tests/storage.rs::another_owners_asset_is_not_verifiable`, `capsule-server/tests/storage.rs::a_blob_awaiting_collection_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::a_deep_scan_catches_corruption_a_structural_check_calls_stored`.
+- The gate: `capsule-library/src/library/storage_verify/tests.rs::destructive_paths_gate_on_custody`, `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`, `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_without_an_intact_reread`, `capsule-sdk/src/verify/tests.rs::resolved_custody_expires_with_the_reverify_window`, `capsule-sdk/src/verify/tests.rs::resolved_custody_retains_on_an_unpinned_receipt_key`.
+- The verdict: `capsule-server/tests/storage.rs::an_unassociated_hash_is_not_stored_even_when_the_bytes_are_there`, `capsule-server/tests/storage.rs::another_owners_asset_is_not_verifiable`, `capsule-server/tests/storage.rs::a_blob_awaiting_collection_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::an_asset_whose_manifest_never_landed_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::a_deep_scan_catches_corruption_a_structural_check_calls_stored`.
 - Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/src/attestation/fill/tests.rs::every_receipt_ends_in_the_ledger_alone`, `capsule-library/src/library/receipts/tests.rs::two_versions_at_one_position_are_both_kept`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`.
 - Attestations: `capsule-sdk/src/verify/tests.rs::a_replayed_attestation_is_rejected`, `capsule-library/src/library/attestations/tests.rs::appending_is_idempotent_on_the_nonce_and_keeps_arrival_order`.
+- A displaced original: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_remote_replacement_holds_the_original_it_displaces`, `capsule-library/src/lifecycle/superseded/tests.rs::a_displaced_original_is_held_until_the_gate_passes`, `capsule-library/src/lifecycle/superseded/tests.rs::an_unfinished_replacement_is_undone_on_open`.
 - Not tested: the whole gate against a server that loses bytes between the verdict and the release.
 
 ## Gaps
 
-Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).
+Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

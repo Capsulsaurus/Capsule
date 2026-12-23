@@ -242,7 +242,7 @@ impl ServerStatus {
         // carries the same protocol handshake every other request does; `/v1/version` is
         // exempt from the gate, and a probe that spoke differently from the calls it precedes
         // would tell the user nothing about them.
-        let client = match capsule_sdk::net::http_client()
+        let client = match capsule_sdk::net::trust::http_client_for(&api_endpoint)
             .map_err(|error| error.to_string())
             .and_then(|http| {
                 capsule_sdk::rest::Client::with_client(http, &api_endpoint)

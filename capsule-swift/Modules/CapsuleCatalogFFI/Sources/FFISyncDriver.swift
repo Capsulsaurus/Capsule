@@ -180,6 +180,8 @@ public actor FFISyncDriver {
         syncLog.info(
             "sync drained: pages=\(tally.pages, privacy: .public) applied=\(tally.applied, privacy: .public) level=\(tally.level, privacy: .public) quarantined=\(tally.quarantined, privacy: .public) awaiting=\(tally.awaitingOriginal, privacy: .public) skipped=\(tally.skipped, privacy: .public) newly_indexed=\(tally.newlyIndexed.count, privacy: .public) resynced=\(tally.resynced, privacy: .public)"
         )
+        // Every entry is past, so no partial download will be resumed.
+        try? clearStaging(keepingPartials: false)
         await drained(tally)
         return tally
     }
@@ -299,10 +301,14 @@ public actor FFISyncDriver {
     /// Empty the staging directory, creating it where it is missing. A drain
     /// runs this before its first fetch: no other drain is in flight then, so
     /// whatever the directory holds was left by one the process was killed in.
-    private func clearStaging() throws {
+    /// The partial of a download that was cut off is kept, for this drain's
+    /// first fetch to resume from.
+    private func clearStaging(keepingPartials: Bool = true) throws {
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: stagingDirectory.path) {
-            let leftovers = try fileManager.contentsOfDirectory(at: stagingDirectory, includingPropertiesForKeys: nil)
+            let leftovers = try fileManager
+                .contentsOfDirectory(at: stagingDirectory, includingPropertiesForKeys: nil)
+                .filter { !(keepingPartials && $0.pathExtension == "partial") }
             if !leftovers.isEmpty {
                 syncLog.info("removing \(leftovers.count, privacy: .public) staged sync files a stopped drain left")
             }

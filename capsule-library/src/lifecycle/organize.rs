@@ -188,12 +188,21 @@ impl Workspace {
     }
 
     /// Apply `flag` to every member of `stack_id` — the doc's "flagging a collapsed stack
-    /// applies the flag to each member", one `metadata-update` per member. Returns the members
-    /// flagged (sorted).
+    /// applies the flag to each member", one `metadata-update` per member, committed as one: a
+    /// failure or a crash leaves every member as it was. Returns the members flagged (sorted).
     pub fn flag_stack(&mut self, stack_id: Uuid, flag: CullFlag) -> Result<Vec<Uuid>> {
         let members = self.stack_members(stack_id);
-        for id in &members {
-            self.set_cull(id, flag)?;
+        let next = members
+            .iter()
+            .map(|id| {
+                let stamp = self.next_stamp(id)?;
+                self.next_state(id, Action::MetadataUpdate, None, |s, _| {
+                    s.cull.set(flag, stamp);
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if !next.is_empty() {
+            self.commit_states(next)?;
         }
         Ok(members)
     }

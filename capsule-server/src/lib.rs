@@ -72,6 +72,7 @@ pub mod boot;
 pub mod cli;
 pub mod client_addr;
 pub mod clock;
+pub mod compression;
 pub mod config;
 pub mod counter;
 pub mod directory;
@@ -92,6 +93,7 @@ pub mod moderation;
 pub mod negotiation;
 mod openapi;
 mod page_cache;
+pub mod panics;
 pub mod postgres;
 pub mod problem;
 pub mod quota;
@@ -139,11 +141,10 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // scheme's `401`, the gate's own `426` — because each of those is produced beneath this
         // and passes back up through it. See [`negotiation`].
         .intercept(negotiation::Negotiation::new())
-        // `Retry-After` on every problem that names a retry instant — a `429` from any limiter,
-        // and the upload surface's `503` and `507` (transfer/upload.md, Hostile Clients). Router-
-        // wide for the reason `Negotiation` is: the refusals it reads are produced beneath it on
-        // every surface. See [`problem::RetryAfter`].
-        .intercept(problem::RetryAfter::new())
+        // Innermost of the router's own: a panic in a group's interceptor, an extractor or a
+        // handler becomes a `500` here, and passes back up through the three above, which code
+        // it, advertise the window on it and stamp its request id. See [`panics`].
+        .intercept(panics::CatchPanics::new())
         // The body-size cap is **not** mounted here. It sits on every group below instead — each
         // group carrying the cap its own operations need — because Kynos refuses two `413`
         // producers on one route, so a router-wide cap would leave no group room for a tighter
@@ -273,9 +274,6 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .intercept(upload::body::LengthlessChunkDeadline::new())
                 .intercept(limits::body_size())
                 .intercept(negotiation::ProtocolGate::new())
-                // `X-Capsule-Committed` on a `409 range_conflict`, lifted from the problem's
-                // body as `Retry-After` is router-wide.
-                .intercept(routes::upload::CommittedOnRefusal::new())
                 .mount(kynos::routes![routes::upload::append_chunk]),
         )
         // Federation's lifecycle: minting, revoking and refreshing the capability a peer pulls
@@ -320,9 +318,18 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .intercept(negotiation::ProtocolReadGate::new())
                 .mount(kynos::routes![
                     routes::subscriptions::list_subscriptions,
-                    routes::subscriptions::list_pulled_assets,
                     routes::subscriptions::get_pulled_asset_metadata,
                 ]),
+        )
+        // The one federation read that is compressed, in a group of its own because an
+        // interceptor covers its whole group. See [`compression`].
+        .group(
+            Group::<App>::new("/")
+                .intercept(routes::federation::FederationGate::new())
+                .intercept(limits::bounded_body_size())
+                .intercept(negotiation::ProtocolReadGate::new())
+                .intercept(compression::lists())
+                .mount(kynos::routes![routes::subscriptions::list_pulled_assets]),
         )
         // The reads: every gated `GET` and `HEAD`. Held to the handshake's grammar, admitted at
         // any protocol date, and declaring the `400` alone. None takes a body, so the bounded cap.
@@ -331,7 +338,6 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .intercept(limits::bounded_body_size())
                 .intercept(negotiation::ProtocolReadGate::new())
                 .mount(kynos::routes![
-                    routes::devices::list_devices,
                     routes::directory::fetch_device_directory,
                     routes::escrow::fetch_escrow,
                     routes::escrow::fetch_sealed_identity,
@@ -341,11 +347,8 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                     routes::quota::get_quota,
                     routes::moderation::moderation_record,
                     routes::upload::head_upload,
-                    routes::sessions::list_upload_sessions,
                     routes::receipts::get_upload_receipt,
-                    routes::sync::sync_feed,
                     routes::blob::get_blob,
-                    routes::assets::get_asset_receipts,
                     routes::drop::list_inbox,
                 ])
                 // The reads past the tuple ceiling of the mount above: the recovery surface's
@@ -353,6 +356,21 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .mount(kynos::routes![
                     routes::escrow::list_album_keys,
                     routes::activity::list_activity,
+                ]),
+        )
+        // The gated reads whose answers are compressed: the lists and the feed on the allowlist,
+        // and nothing else. Moving an operation in here is a decision about what its compressed
+        // length reveals. See [`compression`].
+        .group(
+            Group::<App>::new("/")
+                .intercept(limits::bounded_body_size())
+                .intercept(negotiation::ProtocolReadGate::new())
+                .intercept(compression::lists())
+                .mount(kynos::routes![
+                    routes::devices::list_devices,
+                    routes::sessions::list_upload_sessions,
+                    routes::sync::sync_feed,
+                    routes::assets::get_asset_receipts,
                 ]),
         )
         // **The fifteen operations the design exempts from the gate**, in a group of their
@@ -433,7 +451,7 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
 /// `405`). The body-size cap is not in it: each group carries its own (see [`router`] and
 /// [`limits`]), and the groups' stacks are the opaque last parameter of [`router`]'s type.
 pub type ServerInterceptors = Cons<
-    problem::RetryAfter,
+    panics::CatchPanics,
     Cons<
         negotiation::Negotiation,
         Cons<problem::CodedProblems, Cons<request_span::RequestSpan, ()>>,
@@ -515,12 +533,6 @@ pub fn openapi() -> kynos::Result<kynos::openapi::Document> {
     // The same gap for [`request_span::RequestSpan`]'s `X-Request-Id`, which rides every
     // response the router sends, problems and fallbacks included.
     openapi::describe_request_id_header(&mut document);
-    // `Retry-After` is attached to a problem that names a retry instant and to nothing else, so
-    // it is declared there and taken off the success responses Kynos files an interceptor's
-    // headers under.
-    openapi::describe_retry_after_header(&mut document);
-    // The same gap for the chunk route's `X-Capsule-Committed` on a `409 range_conflict`.
-    openapi::describe_refusal_committed_header(&mut document);
     // What every operation shares — negotiation, the bearer scheme, the error contract — as the
     // document's description, from `openapi/contract.md`.
     openapi::describe_contract(&mut document);

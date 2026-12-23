@@ -8,7 +8,7 @@ paths:
 ## Rules
 
 - `capsule-wasm/wasm-surface.d.ts` is the committed browser surface: regenerate with `mise run wasm-surface`, checked by `wasm-surface-check` (part of `check-web`).
-- It serves the read-only web client only ([clients.md](clients.md)): opening share links and sealing guest drops.
+- It serves the read-only web client only ([clients.md](clients.md)): opening share links, sealing guest drops, and the generated client every request goes through (`src/api.rs`; an operation the web client starts to call is added to `KEPT` in `build.rs`).
 
 ## Docs
 

@@ -75,8 +75,9 @@ where
 
 /// The canonical success body the server sends.
 fn provisioned(id: Uuid, created: bool) -> MockResponse {
-    MockResponse::new(if created { 201 } else { 200 }, "OK")
-        .json_body(format!(r#"{{"album_id":"{id}","created":{created}}}"#))
+    MockResponse::new(if created { 201 } else { 200 }, "OK").json_body(format!(
+        r#"{{"album_id":"{id}","protocol_version":"2026-07-10","created":{created}}}"#
+    ))
 }
 
 /// **The privacy guarantee, asserted on the wire.** The body a real client sends carries the
@@ -746,6 +747,19 @@ async fn a_stale_chain_carries_the_head_to_rebase_onto() {
         ),
         "{error:?}"
     );
+}
+
+/// An answer the contract does not describe is the server's, not the network's.
+#[tokio::test]
+async fn an_unreadable_lifecycle_answer_is_malformed() {
+    let (server, _) =
+        recording(|_| MockResponse::new(200, "OK").json_body(r#"{"sync_seq":-1}"#.to_owned()))
+            .await;
+    let error = ops_client_for(&server)
+        .apply_op(&restore_op())
+        .await
+        .expect_err("unreadable");
+    assert_eq!(error.kind(), "malformed", "{error:?}");
 }
 
 #[tokio::test]

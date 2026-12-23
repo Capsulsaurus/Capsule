@@ -1,7 +1,7 @@
 //! SDK-owned authentication: the session/token store and the auto-refresh engine.
 //!
 //! This is the "SDK owns the complete user flow" foundation: native apps call
-//! [`AuthClient::login`], then hand every request through [`Session::execute`], then
+//! [`AuthClient::login`], then build their typed clients over the [`Session`], then
 //! [`Session::logout`] — they never juggle raw access tokens. The store keeps the access + refresh
 //! token pair and:
 //!
@@ -14,35 +14,25 @@
 //!   refreshed once and replayed, so a token that expired between the pre-flight
 //!   check and the wire is transparently recovered.
 //!
-//! It is hand-rolled over `reqwest` (rustls only) against the server's own
-//! `/v1/auth/{register,login,refresh,logout}`. It does not
-//! route through the generated client, but the reason is no longer that spargen is
-//! parked — spargen ships and generates the typed surface today. What lives here
-//! is token *orchestration*: the pre-flight refresh, the `401`-retry-once replay, and
-//! the session store they mutate. That is deliberately outside generated code, which
-//! owns parsing and serialization and nothing else. Auth requests are
-//! [`crate::net::RetryClass::Interactive`]; the full backoff ladder lives in [`crate::net`], but
-//! the `401`-retry-once and pre-flight
-//! refresh here are the parts the session store owns.
+//! Each request is a generated operation of the server's contract; what lives here is token
+//! *orchestration*: the pre-flight refresh, the `401`-retry-once replay, and the session store they
+//! mutate. Auth requests are [`crate::net::RetryClass::Interactive`]; the full backoff ladder lives
+//! in [`crate::net`].
 //!
-//! The OIDC legs ([`AuthClient::begin_oidc_login`] and
-//! [`AuthClient::complete_oidc_login`]) are **not** hand-rolled: neither is token
-//! orchestration, so the exemption above does not cover them, and they call the generated
-//! [`rest::Client`] — every body and every response parsed by generated code, with only the
-//! mapping into [`LoginOutcome`] and [`AuthError`] written here. The browser leg between the
-//! two is the platform's: a loopback listener on the CLI, `ASWebAuthenticationSession` on iOS.
+//! The browser leg between [`AuthClient::begin_oidc_login`] and
+//! [`AuthClient::complete_oidc_login`] is the platform's: a loopback listener on the CLI, `ASWebAuthenticationSession` on iOS.
 //! The ceremony is bound to the client that began it: the begin leg mints a secret the
 //! [`OidcAuthorization`] keeps and sends only its hash, and the complete leg presents the secret
 //! and refuses a redirect carrying a `state` it did not begin (issue #517).
 //!
 //! The device-grant legs (RFC 8628, issue #635: [`AuthClient::begin_oidc_device_login`] and
-//! [`AuthClient::poll_oidc_device_login`]) are the same kind of thing: two generated calls, the
+//! [`AuthClient::poll_oidc_device_login`]) are two calls, the
 //! begin binding the ceremony to this client the same way, and the poll answering
 //! [`OidcDevicePoll`] — keep polling, slow down, or the [`LoginOutcome`] a password login gives.
 //! The wait between polls is the caller's; these send one request each.
 //!
 //! [`AuthClient::sign_in_options`] reads which sign-ins the server offers from its `server-info`
-//! record, also through the generated client, so a client can leave out a password form the
+//! record, so a client can leave out a password form the
 //! server would refuse (`auth.password_disabled`, issue #1004). It is advice: the server's own
 //! `403 error.auth.password_disabled` stays the authority.
 //!
@@ -62,53 +52,14 @@ use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_i18n::error_codes;
 use jiff::Timestamp;
 use secrecy::{ExposeSecret, SecretString};
-use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock};
 use tracing::instrument;
 
-use crate::client::absent_unless;
-use crate::net::negotiation::{self, UpgradeRequired};
+use crate::client::wire::{Failed, Pace, Screening, Wire, root_of};
+use crate::client::{EXPIRED_TOKEN_CODE, absent_unless, problem_code};
+use crate::net::negotiation::UpgradeRequired;
+use crate::net::{ExchangeProgress, RequestBounds};
 use crate::rest;
-
-/// Every request this module sends goes through the protocol window (issue #674): every
-/// response's window is latched, and a `426` is [`AuthError::UpgradeRequired`] rather than a
-/// status a caller has to recognise.
-///
-/// Two strengths, by what the request is for:
-///
-/// - [`send_negotiated`](NegotiatedSend::send_negotiated) — the data requests a [`Session`]
-///   executes on behalf of the upload, album, verify and upgrade paths: a write the latched
-///   window refuses also never leaves.
-/// - [`send_screened`](NegotiatedSend::send_screened) — the session's own upkeep (sign-in,
-///   second factor, registration, refresh, sign-out): never refused here, only by the server's
-///   own `426`. Reads keep working against any server (Versioning — Update Policy), and a read
-///   needs a session; refusing a refresh because the advisory build floor is above this build
-///   would make every read fail the moment its token expired.
-trait NegotiatedSend {
-    /// [`reqwest::RequestBuilder::send`], pre-flighted against the latched window and screened.
-    async fn send_negotiated(self) -> Result<reqwest::Response, AuthError>;
-    /// [`reqwest::RequestBuilder::send`], screened only.
-    async fn send_screened(self) -> Result<reqwest::Response, AuthError>;
-}
-
-impl NegotiatedSend for reqwest::RequestBuilder {
-    async fn send_negotiated(self) -> Result<reqwest::Response, AuthError> {
-        Ok(negotiation::send_negotiated(self).await?)
-    }
-
-    async fn send_screened(self) -> Result<reqwest::Response, AuthError> {
-        Ok(negotiation::send_screened(self).await?)
-    }
-}
-
-impl From<negotiation::SendError> for AuthError {
-    fn from(error: negotiation::SendError) -> Self {
-        match error {
-            negotiation::SendError::Upgrade(refusal) => refusal.into(),
-            negotiation::SendError::Transport(error) => Self::Transport(error),
-        }
-    }
-}
 
 /// Default pre-flight refresh window: refresh once the access token is within this
 /// many seconds of expiry, so an in-flight request never races the boundary.
@@ -142,9 +93,6 @@ impl Clock for SystemClock {
 /// `error.*` catalog code for client localization where one applies.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthError {
-    /// Transport-level failure (DNS, TLS, connection, timeout).
-    #[error("network transport error: {0}")]
-    Transport(#[from] reqwest::Error),
     /// The server will not take this client's writes: it answered `426`, or the window it
     /// advertised already refuses this build (issue #674). Update the app.
     #[error(transparent)]
@@ -233,9 +181,7 @@ pub enum AuthError {
     OidcDeviceExpired,
     /// The generated client could not reach the server, or could not build the request.
     ///
-    /// The generated client classifies its transport failures itself (DNS, connection, TLS,
-    /// timeout, redirect policy) and they are not `reqwest::Error`s, so they cannot ride
-    /// [`AuthError::Transport`]; the class and the endpoint are what a caller acts on.
+    /// DNS, connection, TLS or timeout: the class and the endpoint are what a caller acts on.
     #[error("could not reach {endpoint}: {detail}")]
     Network {
         /// Which auth endpoint was being reached.
@@ -408,77 +354,11 @@ impl Endpoint {
 
 // ─── Wire types ──────────────────────────────────────────────────────────────
 
-#[derive(Serialize)]
-struct LoginRequestBody<'a> {
-    email: &'a str,
-    password: &'a str,
-    /// Advisory device-cohort hash. Rides the session-creation body
-    /// only; **omitted entirely when absent** so "absent stays legal" is literal on
-    /// the wire (no `null` field). Never read by any authorization decision.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cohort_hash: Option<&'a str>,
-    /// What an earlier sign-in at this server returned; see [`AuthClient::with_device_token`].
-    #[serde(skip_serializing_if = "Option::is_none")]
-    device_token: Option<&'a str>,
-}
-
-/// The registration body: an address and a password, and nothing else.
+/// What a sign-in, a registration or a refresh is answered with.
 ///
-/// It carries no username, display name or advisory cohort hash: the server
-/// takes none of them and its body is **strict**, so a field kept for old times' sake would be a
-/// `422` rather than a value quietly ignored.
-#[derive(Serialize)]
-struct RegisterRequestBody<'a> {
-    email: &'a str,
-    password: &'a str,
-}
-
-/// The body that completes a sign-in with a code.
-///
-/// The advisory cohort rides **here** rather than on the login, because this is the request that
-/// opens the session: a second-factor sign-in that sent its cohort on the first leg would attach
-/// it to a session that does not exist yet, and would land in the devices view ungrouped.
-#[derive(Serialize)]
-struct VerifyTotpRequestBody<'a> {
-    mfa_token: &'a str,
-    totp_code: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cohort_hash: Option<&'a str>,
-}
-
-/// The `202 Accepted` body: a half-finished sign-in.
-#[derive(Deserialize)]
-struct SecondFactorChallengeBody {
-    mfa_token: String,
-    expires_by: u64,
-}
-
-#[derive(Serialize)]
-struct RefreshRequestBody<'a> {
-    refresh_token: &'a str,
-}
-
-/// The server's `TokenResponse`. `token_type` and any other
-/// fields are ignored; `expires_by` is the **absolute** Unix-seconds expiry of the
-/// access token.
-#[derive(Deserialize)]
-struct TokenResponseBody {
-    access_token: String,
-    refresh_token: String,
-    expires_by: u64,
-    /// Only a password sign-in or a registration returns one.
-    #[serde(default)]
-    device_token: Option<String>,
-}
-
-/// The server's `ApiError` shape.
-#[derive(Deserialize)]
-struct ApiErrorBody {
-    #[serde(default)]
-    error: String,
-    #[serde(default)]
-    code: Option<String>,
-}
+/// `expires_by` is the **absolute** Unix-seconds expiry of the access token. Only a password
+/// sign-in or a registration returns a device token.
+type TokenResponseBody = rest::types::TokenResponse;
 
 // ─── Token store ─────────────────────────────────────────────────────────────
 
@@ -522,40 +402,15 @@ pub struct PersistedSession {
 
 // ─── Endpoints ───────────────────────────────────────────────────────────────
 
-/// Precomputed absolute endpoint URLs derived from the auth base URL.
-struct AuthEndpoints {
-    register: String,
-    login: String,
-    verify_totp: String,
-    refresh: String,
-    logout: String,
-    /// The server root the generated client is built on, for the operations that go through
-    /// it: the auth base with its `/v1/auth` suffix removed, or the base itself when it carries
-    /// none (the in-crate mock serves the generated paths at its root).
-    server_root: String,
-}
-
-impl AuthEndpoints {
-    fn from_base(base_url: &str) -> Result<Self, AuthError> {
-        // Validate scheme/host up front so a bad base fails at construction, not at
-        // first request; we then build paths by concatenation for predictability.
-        reqwest::Url::parse(base_url).map_err(|e| AuthError::InvalidBaseUrl {
-            url: base_url.to_string(),
-            reason: e.to_string(),
-        })?;
-        let trimmed = base_url.trim_end_matches('/');
-        Ok(Self {
-            register: format!("{trimmed}/register"),
-            login: format!("{trimmed}/login"),
-            verify_totp: format!("{trimmed}/login/verify-totp"),
-            refresh: format!("{trimmed}/refresh"),
-            logout: format!("{trimmed}/logout"),
-            server_root: trimmed
-                .strip_suffix("/v1/auth")
-                .unwrap_or(trimmed)
-                .to_owned(),
-        })
-    }
+/// The server root the generated client is built on: the auth base with its `/v1/auth` suffix
+/// removed, or the base itself when it carries none.
+fn server_root(base_url: &str) -> Result<String, AuthError> {
+    // Validate scheme/host up front so a bad base fails at construction, not at first request.
+    url::Url::parse(base_url).map_err(|e| AuthError::InvalidBaseUrl {
+        url: base_url.to_string(),
+        reason: e.to_string(),
+    })?;
+    Ok(root_of(base_url))
 }
 
 /// A begun sign-in through the identity provider.
@@ -723,8 +578,8 @@ impl LoginOutcome {
 /// into an authenticated [`Session`].
 #[derive(Clone)]
 pub struct AuthClient {
-    http: reqwest::Client,
-    base: Arc<AuthEndpoints>,
+    http: crate::net::HttpClient,
+    root: Arc<str>,
     /// The generated client over the same transport, for the operations that are not token
     /// orchestration (the OIDC legs).
     rest: Arc<rest::Client>,
@@ -746,7 +601,11 @@ impl AuthClient {
         // The SDK's one HTTP client: every request this client sends — and every request a
         // `Session` built from it executes on behalf of the upload, album and verify paths —
         // carries the protocol handshake the server's gate requires.
-        let http = crate::net::http_client().map_err(AuthError::Transport)?;
+        let http =
+            crate::net::trust::http_client_for(base_url).map_err(|error| AuthError::Network {
+                endpoint: "client",
+                detail: error.to_string(),
+            })?;
         Self::from_parts(
             base_url,
             Arc::new(SystemClock),
@@ -763,17 +622,17 @@ impl AuthClient {
     fn from_parts(
         base_url: &str,
         clock: Arc<dyn Clock>,
-        http: reqwest::Client,
+        http: crate::net::HttpClient,
         refresh_skew_secs: i64,
     ) -> Result<Self, AuthError> {
-        let base = AuthEndpoints::from_base(base_url)?;
+        let root = server_root(base_url)?;
         // Executed on `http` (and so carrying its handshake headers), latching the window like
         // the typed client (issue #674). The OIDC legs are session upkeep, so only the server's
-        // own `426` refuses them — see `NegotiatedSend`.
+        // own `426` refuses them — see `Screening::ServerOnly`.
         let backend: Arc<dyn rest::HttpBackend> = Arc::new(crate::client::Negotiate::observing(
             crate::net::backend(http.clone()),
         ));
-        let rest = crate::net::generated_client(backend, &base.server_root).map_err(|reason| {
+        let rest = crate::net::generated_client(backend, &root).map_err(|reason| {
             AuthError::InvalidBaseUrl {
                 url: base_url.to_string(),
                 reason,
@@ -781,7 +640,7 @@ impl AuthClient {
         })?;
         Ok(Self {
             http,
-            base: Arc::new(base),
+            root: Arc::from(root),
             rest: Arc::new(rest),
             clock,
             refresh_skew_secs,
@@ -832,19 +691,42 @@ impl AuthClient {
             cohort_emitted = self.cohort().is_some(),
             "authenticating via password login"
         );
-        let response = self
-            .http
-            .post(&self.base.login)
-            .json(&LoginRequestBody {
-                email,
-                password,
-                cohort_hash: self.cohort(),
-                device_token: self.device_token.as_ref().map(ExposeSecret::expose_secret),
-            })
-            .send_screened()
-            .await?;
-
-        let outcome = self.read_login_outcome(Endpoint::Login, response).await?;
+        let wire = upkeep(&self.http, &self.root, Endpoint::Login)?;
+        let answer = wire
+            .client()
+            .login_user(
+                rest::LoginUserParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                rest::types::LoginRequest {
+                    email: email.to_owned(),
+                    password: password.to_owned(),
+                    cohort_hash: absent_unless(self.cohort().map(str::to_owned)),
+                    device_id: rest::Nullable::Absent,
+                    device_token: absent_unless(
+                        self.device_token
+                            .as_ref()
+                            .map(|token| token.expose_secret().to_owned()),
+                    ),
+                },
+            )
+            .await;
+        // A `200` is a session and a `202` is a challenge: the status is where the server puts
+        // the distinction, and the generated enum is exactly that status made a type.
+        let outcome = match upkept(Endpoint::Login, &wire, answer)?.into_inner() {
+            rest::LoginUserResponse::Status202(challenge) => {
+                tracing::info!("the sign-in needs a second factor");
+                LoginOutcome::SecondFactorRequired {
+                    mfa_token: SecretString::from(challenge.mfa_token),
+                    expires_by: challenge.expires_by,
+                }
+            }
+            rest::LoginUserResponse::Status200(pair) => {
+                let session = self.signed_in(Endpoint::Login, *pair)?;
+                tracing::info!("the sign-in succeeded; session established");
+                LoginOutcome::Session(session)
+            }
+        };
         tracing::info!("login answered");
         Ok(outcome)
     }
@@ -980,15 +862,7 @@ impl AuthClient {
                 })
             }
             rest::CompleteOidcLoginResponse::Status200(pair) => {
-                let session = self.signed_in(
-                    Endpoint::OidcCallback,
-                    TokenResponseBody {
-                        access_token: pair.access_token,
-                        refresh_token: pair.refresh_token,
-                        expires_by: pair.expires_by,
-                        device_token: None,
-                    },
-                )?;
+                let session = self.signed_in(Endpoint::OidcCallback, *pair)?;
                 tracing::info!("the identity provider sign-in succeeded; session established");
                 Ok(LoginOutcome::Session(session))
             }
@@ -1268,51 +1142,12 @@ impl AuthClient {
                 }
             }
             rest::PollOidcDeviceLoginResponse::Status200(pair) => {
-                let session = self.signed_in(
-                    Endpoint::OidcDevicePoll,
-                    TokenResponseBody {
-                        access_token: pair.access_token,
-                        refresh_token: pair.refresh_token,
-                        expires_by: pair.expires_by,
-                        device_token: None,
-                    },
-                )?;
+                let session = self.signed_in(Endpoint::OidcDevicePoll, *pair)?;
                 tracing::info!("the device sign-in succeeded; session established");
                 LoginOutcome::Session(session)
             }
         };
         Ok(OidcDevicePoll::Complete(outcome))
-    }
-
-    /// A `200` is a session and a `202` is a challenge, on every route that opens a session.
-    ///
-    /// Read from the **status**, which is where the server puts the distinction; a body flag
-    /// would be a second place for the two to disagree. Treating the `202` as a token response
-    /// would send it through `read_tokens` and surface as `MalformedResponse`, which would tell a
-    /// user with a second factor that their server was broken.
-    async fn read_login_outcome(
-        &self,
-        endpoint: Endpoint,
-        response: reqwest::Response,
-    ) -> Result<LoginOutcome, AuthError> {
-        if response.status() == reqwest::StatusCode::ACCEPTED {
-            let challenge: SecondFactorChallengeBody =
-                response
-                    .json()
-                    .await
-                    .map_err(|e| AuthError::MalformedResponse {
-                        endpoint: endpoint.name(),
-                        reason: e.to_string(),
-                    })?;
-            tracing::info!("the sign-in needs a second factor");
-            return Ok(LoginOutcome::SecondFactorRequired {
-                mfa_token: SecretString::from(challenge.mfa_token),
-                expires_by: challenge.expires_by,
-            });
-        }
-        let session = self.signed_in(endpoint, read_tokens(endpoint, response).await?)?;
-        tracing::info!("the sign-in succeeded; session established");
-        Ok(LoginOutcome::Session(session))
     }
 
     /// Complete a sign-in with the code an authenticator app is showing.
@@ -1326,17 +1161,24 @@ impl AuthClient {
         mfa_token: &SecretString,
         totp_code: &str,
     ) -> Result<Session, AuthError> {
-        let response = self
-            .http
-            .post(&self.base.verify_totp)
-            .json(&VerifyTotpRequestBody {
-                mfa_token: mfa_token.expose_secret(),
-                totp_code,
-                cohort_hash: self.cohort(),
-            })
-            .send_screened()
-            .await?;
-        let body = read_tokens(Endpoint::VerifyTotp, response).await?;
+        let wire = upkeep(&self.http, &self.root, Endpoint::VerifyTotp)?;
+        let answer = wire
+            .client()
+            .totp_verify_login(
+                rest::TotpVerifyLoginParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                rest::types::VerifyLoginRequest {
+                    mfa_token: mfa_token.expose_secret().to_owned(),
+                    totp_code: totp_code.to_owned(),
+                    // The cohort rides here rather than on the login: this is the request that
+                    // opens the session.
+                    cohort_hash: absent_unless(self.cohort().map(str::to_owned)),
+                    device_id: rest::Nullable::Absent,
+                },
+            )
+            .await;
+        let body = upkept(Endpoint::VerifyTotp, &wire, answer)?.into_inner();
         let session = self.signed_in(Endpoint::VerifyTotp, body)?;
         tracing::info!("second factor accepted; session established");
         Ok(session)
@@ -1351,13 +1193,20 @@ impl AuthClient {
             cohort_emitted = self.cohort().is_some(),
             "registering a new account"
         );
-        let response = self
-            .http
-            .post(&self.base.register)
-            .json(&RegisterRequestBody { email, password })
-            .send_screened()
-            .await?;
-        let body = read_tokens(Endpoint::Register, response).await?;
+        let wire = upkeep(&self.http, &self.root, Endpoint::Register)?;
+        let answer = wire
+            .client()
+            .register_user(
+                rest::RegisterUserParamsRequired {
+                    x_capsule_protocol: PROTOCOL_VERSION.into(),
+                },
+                rest::types::RegisterRequestRequired {
+                    email: email.to_owned(),
+                    password: password.to_owned(),
+                },
+            )
+            .await;
+        let body = upkept(Endpoint::Register, &wire, answer)?.into_inner();
         let session = self.signed_in(Endpoint::Register, body)?;
         tracing::info!("registration succeeded; session established");
         Ok(session)
@@ -1385,12 +1234,12 @@ impl AuthClient {
     }
 
     /// The session a sign-in opened, with the device token it came with.
-    fn signed_in(
-        &self,
-        endpoint: Endpoint,
-        mut body: TokenResponseBody,
-    ) -> Result<Session, AuthError> {
-        let device_token = body.device_token.take().map(SecretString::from);
+    fn signed_in(&self, endpoint: Endpoint, body: TokenResponseBody) -> Result<Session, AuthError> {
+        let device_token = body
+            .device_token
+            .as_option()
+            .cloned()
+            .map(SecretString::from);
         let tokens = TokenSet::from_wire(endpoint, body)?;
         Ok(self.session_with_tokens(tokens, device_token))
     }
@@ -1398,7 +1247,8 @@ impl AuthClient {
     fn session_with_tokens(&self, tokens: TokenSet, device_token: Option<SecretString>) -> Session {
         Session {
             http: self.http.clone(),
-            base: self.base.clone(),
+            moved: None,
+            root: self.root.clone(),
             clock: self.clock.clone(),
             refresh_skew_secs: self.refresh_skew_secs,
             inner: Arc::new(SessionInner {
@@ -1419,6 +1269,24 @@ struct SessionInner {
     refresh_gate: Mutex<()>,
     /// What the sign-in that opened this session returned for the next one.
     device_token: Option<SecretString>,
+}
+
+/// Whether `error` is the server refusing the bearer token itself: a `401` carrying
+/// [`EXPIRED_TOKEN_CODE`]. The code is read from the raw body where the problem did not decode.
+pub(crate) fn token_refused<E>(error: &rest::Error<E>) -> bool
+where
+    E: rest::ApiErrorBody<Body = rest::types::CodedProblem>,
+{
+    if error.status() != Some(http::StatusCode::UNAUTHORIZED) {
+        return false;
+    }
+    let code = match error {
+        rest::Error::Decode { body, .. } | rest::Error::UnexpectedStatus { body, .. } => {
+            problem_code(body)
+        }
+        _ => error.api_body().map(|problem| problem.code.clone()),
+    };
+    code.as_deref() == Some(EXPIRED_TOKEN_CODE)
 }
 
 /// What prompted a refresh, and therefore how to decide (under the single-flight
@@ -1444,24 +1312,29 @@ impl RefreshTrigger {
 /// store and one single-flight gate, so refreshes coalesce across clones and tasks.
 #[derive(Clone)]
 pub struct Session {
-    http: reqwest::Client,
-    base: Arc<AuthEndpoints>,
+    /// What this session's own server is reached on.
+    http: crate::net::HttpClient,
+    /// A server's address and the client to reach it on instead ([`Self::with_http_client`]).
+    moved: Option<(Arc<str>, crate::net::HttpClient)>,
+    root: Arc<str>,
     clock: Arc<dyn Clock>,
     refresh_skew_secs: i64,
     inner: Arc<SessionInner>,
 }
 
 impl Session {
-    /// This session — the same token store and refresh gate — sending through `http` instead.
+    /// This session — the same token store and refresh gate — sending what goes to the server at
+    /// `server_url` through `http`. A client trusts one server's private CA
+    /// ([`crate::net::trust`]), so any other server is still reached on a client of its own.
     ///
     /// How a transfer leaves a path behind: a new path generation builds a new client
     /// ([`GenerationPool`](crate::net::path::GenerationPool)), and requests sent through it never
     /// ride a connection pooled on the old path. `http` **must** come from
     /// [`crate::net::http_builder`] or [`crate::net::http_client`], so it carries the handshake.
     #[must_use]
-    pub fn with_http_client(&self, http: reqwest::Client) -> Self {
+    pub fn with_http_client(&self, server_url: &str, http: crate::net::HttpClient) -> Self {
         Self {
-            http,
+            moved: Some((Arc::from(server_url), http)),
             ..self.clone()
         }
     }
@@ -1482,37 +1355,62 @@ impl Session {
         })
     }
 
-    /// Run an authenticated request, injecting the bearer token and recovering from
-    /// a `401` by refreshing once and replaying.
+    /// The HTTP client a request to the server at `url` leaves on: the one it was moved to, this
+    /// session's own for its own server, and the process's shared one for any other.
+    pub(crate) fn http_for(&self, url: &str) -> Result<crate::net::HttpClient, String> {
+        use crate::net::trust::{same_origin, shared_client};
+        match &self.moved {
+            Some((server, http)) if same_origin(server, url) => Ok(http.clone()),
+            _ if same_origin(&self.root, url) => Ok(self.http.clone()),
+            _ => shared_client(url).map_err(|error| error.to_string()),
+        }
+    }
+
+    /// The HTTP client `endpoint`, one of this session's own server's, is called on.
+    fn own_http(&self, endpoint: Endpoint) -> Result<crate::net::HttpClient, AuthError> {
+        self.http_for(&self.root)
+            .map_err(|detail| AuthError::Network {
+                endpoint: endpoint.name(),
+                detail,
+            })
+    }
+
+    /// The generated client for the API at `root`, sending on [`Self::http_for`] it. It carries no credential: [`call`](Self::call) gives it one per call.
+    pub(crate) fn api_client(&self, root: &str) -> Result<rest::Client, String> {
+        crate::client::negotiated_client(self.http_for(root)?, root)
+    }
+
+    /// Run one generated operation with this session's bearer, refreshing once and calling
+    /// `send` again if the server answers that the token is refused. A `401` with any other code,
+    /// or none, is not the token's (`refused` tells, see [`token_refused`]): it is the operation's own refusal, and is returned as it arrived: replaying it would
+    /// run the operation twice and spend the refresh token for nothing.
     ///
-    /// `build` is the caller's un-authenticated request (path, method, body); the
-    /// SDK adds the `Authorization` header, so callers never see the token. `build`
-    /// is invoked again for the retry, so the request is reconstructed with the
-    /// fresh token (no body-clone requirement).
+    /// A failure of the session itself is the outer error, typed, so a caller can tell a sign-in
+    /// that is over from a request the server refused. `send` builds its request each time it is
+    /// called, so a streamed body is never replayed half-read.
     #[instrument(skip_all)]
-    pub async fn execute<F>(&self, build: F) -> Result<reqwest::Response, AuthError>
+    pub(crate) async fn call<T, E, F, Fut>(
+        &self,
+        client: &rest::Client,
+        refused: impl Fn(&rest::Error<E>) -> bool,
+        send: F,
+    ) -> Result<Result<T, rest::Error<E>>, AuthError>
     where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
+        F: Fn(rest::Client) -> Fut,
+        Fut: Future<Output = Result<T, rest::Error<E>>>,
     {
         let token = self.valid_access_token().await?;
-        let response = build(&self.http)
-            .bearer_auth(token.expose_secret())
-            .send_negotiated()
-            .await?;
-        if response.status() != reqwest::StatusCode::UNAUTHORIZED {
-            return Ok(response);
+        let answer = send(client.clone().with_bearer(token.clone())).await;
+        match &answer {
+            Err(error) if refused(error) => {}
+            _ => return Ok(answer),
         }
-
-        tracing::info!("authenticated request returned 401; refreshing once and retrying");
+        tracing::info!("the server refused a call's token; refreshing once and retrying");
         let stale = token.expose_secret().to_string();
         let fresh = self
             .ensure_refreshed(RefreshTrigger::Rejected(stale))
             .await?;
-        let retried = build(&self.http)
-            .bearer_auth(fresh.expose_secret())
-            .send_negotiated()
-            .await?;
-        Ok(retried)
+        Ok(send(client.clone().with_bearer(fresh)).await)
     }
 
     /// Force a refresh now (single-flight). A no-op on the wire if a concurrent
@@ -1595,12 +1493,12 @@ impl Session {
     /// The generated client under this session's bearer, for the typed operations that belong to
     /// the session itself.
     fn typed_client(&self) -> Result<crate::client::AuthenticatedClient, AuthError> {
-        crate::client::AuthenticatedClient::new(&self.base.server_root, self.clone()).map_err(
-            |error| AuthError::InvalidBaseUrl {
-                url: self.base.server_root.clone(),
+        crate::client::AuthenticatedClient::new(&self.root, self.clone()).map_err(|error| {
+            AuthError::InvalidBaseUrl {
+                url: self.root.to_string(),
                 reason: error.to_string(),
-            },
-        )
+            }
+        })
     }
 
     /// The device token the sign-in that opened this session returned, to keep across sign-outs
@@ -1626,32 +1524,34 @@ impl Session {
             }
             Err(other) => return Err(other),
         };
-        let sent = self
-            .http
-            .post(&self.base.logout)
-            .bearer_auth(token.expose_secret())
-            .send_screened()
-            .await;
+        let wire = upkeep(
+            &self.own_http(Endpoint::Logout)?,
+            &self.root,
+            Endpoint::Logout,
+        )?;
+        let answer = wire.client().clone().with_bearer(token).logout().await;
+        let answer = wire.read(answer);
         // Any answer clears the local store, a `426` included: an out-of-window client can
         // still sign out on this device, and the error says the server-side revoke did not land.
-        if matches!(sent, Ok(_) | Err(AuthError::UpgradeRequired(_))) {
+        if matches!(
+            answer,
+            Ok(_) | Err(Failed::Upgrade(_) | Failed::Refused(_) | Failed::Malformed(_))
+        ) {
             *self.inner.tokens.write().await = None;
         }
-        let response = sent?;
-        let status = response.status();
-        if status.is_success() || status == reqwest::StatusCode::UNAUTHORIZED {
-            tracing::info!("session logged out; local tokens cleared");
-            Ok(())
-        } else {
-            Err(error_from_response(Endpoint::Logout, response).await)
+        match answer {
+            Err(Failed::Refused(refusal)) if refusal.status == 401 => {}
+            other => {
+                other.map_err(|failed| failure(Endpoint::Logout, failed))?;
+            }
         }
+        tracing::info!("session logged out; local tokens cleared");
+        Ok(())
     }
 
-    /// A currently-valid **bearer access token** for injecting into a request the
-    /// SDK does not build with [`Session::execute`] — notably the generated REST client's
+    /// A currently-valid **bearer access token** for the generated REST client's
     /// token-provider seam ([`crate::client::AuthenticatedClient`]), where the token is
-    /// attached by the client rather than by this module. Pre-flight-refreshes exactly like
-    /// [`Session::execute`]; the reactive half — a `401` the pre-flight check could not
+    /// attached by the client rather than by this module. Pre-flight-refreshes; the reactive half — a `401` the pre-flight check could not
     /// foresee — is `refresh_rejected`'s.
     #[instrument(skip_all)]
     pub async fn bearer(&self) -> Result<SecretString, AuthError> {
@@ -1709,55 +1609,71 @@ impl Session {
 
     #[instrument(skip_all)]
     async fn do_refresh(&self, refresh_token: &SecretString) -> Result<TokenSet, AuthError> {
-        let response = self
-            .http
-            .post(&self.base.refresh)
-            .json(&RefreshRequestBody {
-                refresh_token: refresh_token.expose_secret(),
+        let wire = upkeep(
+            &self.own_http(Endpoint::Refresh)?,
+            &self.root,
+            Endpoint::Refresh,
+        )?;
+        let answer = wire
+            .client()
+            .refresh_token(rest::types::RefreshRequestRequired {
+                refresh_token: refresh_token.expose_secret().to_owned(),
             })
-            .send_screened()
-            .await?;
+            .await;
         TokenSet::from_wire(
             Endpoint::Refresh,
-            read_tokens(Endpoint::Refresh, response).await?,
+            upkept(Endpoint::Refresh, &wire, answer)?.into_inner(),
         )
     }
 }
 
-// ─── Shared response parsing ─────────────────────────────────────────────────
+// ─── Session upkeep ──────────────────────────────────────────────────────────
 
-/// Parse a `TokenResponse` on success, or map the status/body to a typed error.
-async fn read_tokens(
+/// A client for one request of the session's own upkeep (sign-in, second factor, registration,
+/// refresh, sign-out), which only the server's own `426` refuses.
+fn upkeep(
+    http: &crate::net::HttpClient,
+    root: &str,
     endpoint: Endpoint,
-    response: reqwest::Response,
-) -> Result<TokenResponseBody, AuthError> {
-    if !response.status().is_success() {
-        return Err(error_from_response(endpoint, response).await);
-    }
-    response
-        .json()
-        .await
-        .map_err(|e| AuthError::MalformedResponse {
-            endpoint: endpoint.name(),
-            reason: e.to_string(),
-        })
+) -> Result<Wire, AuthError> {
+    // Bounded, so a server that never answers a refresh cannot hold every call that waits on it.
+    let pace = Pace {
+        bounds: RequestBounds::default(),
+        progress: ExchangeProgress::waiting(),
+    };
+    Wire::open(http.clone(), root, Screening::ServerOnly, Some(pace))
+        .map_err(|failed| failure(endpoint, failed))
 }
 
-/// Map a non-success response to a typed [`AuthError`], capturing the server's
-/// `error.*` code and `Retry-After` where present.
-async fn error_from_response(endpoint: Endpoint, response: reqwest::Response) -> AuthError {
-    let status = response.status().as_u16();
-    let retry_after = retry_after_of(response.headers());
-    let api_error = response.json::<ApiErrorBody>().await.ok();
-    let code = api_error.as_ref().and_then(|body| body.code.clone());
-    let detail = api_error.map_or_else(String::new, |body| body.error);
-    error_for(endpoint, status, code, detail, retry_after)
+/// The answer to an upkeep request, or the typed error its refusal is.
+fn upkept<T, E: std::error::Error + 'static>(
+    endpoint: Endpoint,
+    wire: &Wire,
+    answer: Result<T, rest::Error<E>>,
+) -> Result<T, AuthError> {
+    wire.read(answer)
+        .map_err(|failed| failure(endpoint, failed))
+}
+
+/// Map a failed call to a typed [`AuthError`], keeping the server's `error.*` code and
+/// `Retry-After` where present.
+fn failure(endpoint: Endpoint, failed: Failed) -> AuthError {
+    match failed {
+        Failed::Refused(refusal) => error_for(
+            endpoint,
+            refusal.status,
+            refusal.code(),
+            refusal.detail(),
+            refusal.retry_after(),
+        ),
+        other => other.into_auth(endpoint.name()),
+    }
 }
 
 /// The `Retry-After` seconds a response carries, if it carries one.
-fn retry_after_of(headers: &reqwest::header::HeaderMap) -> Option<u64> {
+fn retry_after_of(headers: &http::header::HeaderMap) -> Option<u64> {
     headers
-        .get(reqwest::header::RETRY_AFTER)
+        .get(http::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .and_then(|raw| raw.trim().parse::<u64>().ok())
 }
