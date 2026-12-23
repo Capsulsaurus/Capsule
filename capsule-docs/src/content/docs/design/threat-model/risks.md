@@ -157,7 +157,7 @@ R4. The server refuses a manifest that repeats a prior one's `(asset_id, amk_ver
 
 :::
 
-**Status.** Closed for originals: `capsule-server/tests/replace.rs::a_replace_that_reuses_a_nonce_prefix_is_refused`. The writer's own refusal is :rule[design/cryptography/encryption#W1], for derivatives too. **Owner:** [](/design/cryptography/encryption/#asset-key-derivation).
+**Status.** Closed for originals: `capsule-server/tests/replace.rs::a_replace_that_reuses_a_nonce_prefix_is_refused`. The generator: `xtask/tests/randomness.rs::clients_draw_randomness_from_the_operating_system_only`. The writer's own refusal is :rule[design/cryptography/encryption#W1], for derivatives too. **Owner:** [](/design/cryptography/encryption/#asset-key-derivation).
 
 ### Key derivation that differs between implementations
 
