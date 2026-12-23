@@ -1412,7 +1412,12 @@ fn tombstoned_album_refuses_writes_and_old_keys_do_not_verify_in_fork() {
         Err(OpenMlsAuthorityError::Tombstoned(_))
     ));
     assert!(matches!(
-        admin.begin_rekey(TestIds::new(139).ids(), RekeyReason::AdminInitiated),
+        admin.begin_rekey(
+            TestIds::new(139).ids(),
+            RekeyReason::AdminInitiated,
+            &[],
+            &known()
+        ),
         Err(OpenMlsAuthorityError::Tombstoned(_))
     ));
 
@@ -1796,9 +1801,14 @@ fn rekey_group_makes_precompromise_keys_useless() {
         .clone();
     let compromised_amk = admin.amk(compromised_epoch).unwrap();
 
-    // Full re-key (suspected compromise response).
+    // A re-key that leaves the leaves in place, against an attacker who lost access before it.
     let outcome = admin
-        .rekey_group(TestIds::new(142).ids(), RekeyReason::SuspectedCompromise)
+        .rekey_group(
+            TestIds::new(142).ids(),
+            RekeyReason::ScheduledRotation,
+            &[],
+            &known(),
+        )
         .unwrap();
     bob.process_commit(&to_in(outcome.commit), &known())
         .unwrap();
@@ -1834,8 +1844,13 @@ fn rekey_atomicity_resumes_after_a_mid_ceremony_crash() {
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
 
     // Phase 1 only: the re-key commit merges (epoch advances) but the broadcast has not happened.
-    let (intent_id, _commit) = admin
-        .begin_rekey(TestIds::new(143).ids(), RekeyReason::ScheduledRotation)
+    let intent_id = admin
+        .begin_rekey(
+            TestIds::new(143).ids(),
+            RekeyReason::ScheduledRotation,
+            &[],
+            &known(),
+        )
         .unwrap();
     let epoch_after_commit = admin.mls_epoch();
     assert!(admin.rekey_in_progress());
@@ -1848,11 +1863,11 @@ fn rekey_atomicity_resumes_after_a_mid_ceremony_crash() {
     assert_eq!(restored.mls_epoch(), epoch_after_commit);
 
     // Resume completes phase 2 (broadcast) without a second epoch advance.
-    let delivery = restored
+    let finished = restored
         .resume_rekey()
         .unwrap()
         .expect("a re-key was pending");
-    assert_eq!(delivery.len(), 2, "AMK + write-tier broadcast");
+    assert_eq!(finished.key_delivery.len(), 2, "AMK + write-tier broadcast");
     assert_eq!(
         restored.mls_epoch(),
         epoch_after_commit,

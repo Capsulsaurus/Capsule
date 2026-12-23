@@ -150,6 +150,10 @@ pub enum OpenMlsAuthorityError {
     /// The MLS group could not be created at the pinned ciphersuite.
     #[error("mls group create failed: {0}")]
     GroupCreate(String),
+    /// A re-key replaces every leaf, and these devices have no fresh KeyPackage. Nothing was
+    /// committed.
+    #[error("no fresh KeyPackage for devices {0:?}")]
+    NoFreshKeyPackage(Vec<Uuid>),
     /// This member's own commit could not be built, signed, staged or merged.
     #[error("mls commit failed: {0}")]
     Commit(String),
@@ -1062,6 +1066,59 @@ impl OpenMlsAuthority {
             ));
         }
         Ok(())
+    }
+
+    /// Come back into an album whose re-key replaced this device's leaf: join by the Welcome as a
+    /// new member, and carry over what this device held as the old one. That is every AMK, whatever
+    /// the album's history policy gives a newcomer, the creates of the epochs it saw closed, and
+    /// the writes it had queued. `identity` is the one whose KeyPackage the re-key used.
+    ///
+    /// # Errors
+    ///
+    /// As [`join_via_welcome`](Self::join_via_welcome), and
+    /// [`OpenMlsAuthorityError::KeyDivergence`] when the album's history is not the one this
+    /// device was in. `self` is left as it was.
+    #[tracing::instrument(skip_all, fields(album_id = %self.album_id, from_epoch = self.ceiling))]
+    pub fn rejoin_via_welcome(
+        &self,
+        identity: MlsDeviceIdentity,
+        welcome: &SignedHandshake,
+        history_messages: Vec<MlsMessageIn>,
+        directories: &VerifiedDirectories,
+    ) -> Result<Self> {
+        let mut joined = Self::join_via_welcome(identity, welcome, history_messages, directories)?;
+        if joined.album_id != self.album_id {
+            return Err(OpenMlsAuthorityError::Welcome(format!(
+                "it is of album {}",
+                joined.album_id
+            )));
+        }
+        for (version, held) in &self.epochs {
+            // The history came with the Welcome and is what the group commits to.
+            let state = joined
+                .epochs
+                .get_mut(version)
+                .filter(|state| {
+                    state.write_tier_pub == held.write_tier_pub
+                        && state.amk_commitment == held.amk_commitment
+                })
+                .ok_or(OpenMlsAuthorityError::KeyDivergence(*version))?;
+            state.amk = state.amk.or(held.amk);
+            if self.amk_held.contains(version) {
+                joined.amk_held.insert(*version);
+            }
+            if let Some(creates) = self.admissions.creates_of(*version) {
+                joined.admissions.learn(*version, creates.clone());
+            }
+        }
+        joined
+            .admissions
+            .learn(self.ceiling, self.admissions.open().clone());
+        joined.upgraded_from.clone_from(&self.upgraded_from);
+        joined.pending_writes.clone_from(&self.pending_writes);
+        joined.completed_intents.clone_from(&self.completed_intents);
+        tracing::info!(album_id = %joined.album_id, epoch = joined.ceiling, "OpenMLS rejoined after a re-key");
+        Ok(joined)
     }
 
     // ── Write-path guard ─────────────────────────────────────────────────────

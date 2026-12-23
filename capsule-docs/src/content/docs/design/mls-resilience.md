@@ -8,6 +8,7 @@ audit:
   basis: sha256:f732bd02eb6217c00db89842ecadd29b54c0e3435e29560c96d7cce740f2c188
 governs:
   - capsule-core/src/crypto/authority/openmls_authority/resilience.rs
+  - capsule-core/src/crypto/authority/openmls_authority/resilience/**
 ---
 
 MLS assumes that every member sees every commit in one order. Phones go out of coverage, apps are killed between a write and its acknowledgement, and restored backups bring old state back. This page covers the honest failures that the base protocol leaves to the application. Steady state is [](/design/cryptography/mls/), and attacks are [](/design/threat-model/).
@@ -93,13 +94,15 @@ K2 (planned #1359). It runs for an owner's decision, a suspected compromise or a
 
 K3. The new write key goes to the remaining writers only (:rule[design/cryptography/album-keys#M4]).
 
-K4 (planned #1587). A re-key after a compromise replaces **every** member's leaf key. The code commits one self-update, which refreshes the committer's path and leaves the other leaves, the attacker's knowledge of them included.
+K4. A re-key after a compromise, or at the owner's word, replaces **every** leaf in one commit. It removes each other device's leaf and adds the device again from a fresh KeyPackage. The committer's own leaf takes a new encryption key and a new signature key. It is refused before it starts if one device has no fresh KeyPackage, because one leaf left in place leaves the attacker in. A schedule suspects nobody, so its re-key is an ordinary commit.
 
 K5 (planned #1359). If a run stalls, any of the owner's devices recovers the AMKs from the album's escrow ([](/design/backup-recovery/#album-key-escrow)) and drives a clean epoch.
 
+K6. A member whose leaf was replaced comes back by the Welcome. It keeps every AMK it held, whatever the album's history policy gives a newcomer, and refuses an album whose history is not the one it was in. The committer keeps the commit and the Welcome until the ceremony is finished, because a member has no other way back.
+
 :::
 
-:rule[K4] matters: an attacker that holds another member's leaf secrets can process the new commit like that member and compute the new epoch. Until :rule[K4] is built, a re-key protects only against an attacker that lost access before the commit or held only the committer's state.
+:rule[K4] matters: an attacker that holds another member's leaf secrets can process the new commit like that member and compute the new epoch. The device's own key signs the fresh KeyPackage, so an attacker who holds that key as well comes back with it. Revoke the device first ([](/design/cryptography/devices/)).
 
 ## Validation
 
@@ -109,8 +112,9 @@ In `capsule-core/src/crypto/authority/openmls_authority/tests.rs`, against a cha
 - `state_divergence_is_detected_and_reconciled_from_the_chain`, `local_ahead_diverges_or_is_unrecoverable_never_silently_merged`
 - `concurrent_rotation_serializes_and_loser_replays`
 - `rekey_group_makes_precompromise_keys_useless`, `rekey_atomicity_resumes_after_a_mid_ceremony_crash`
+- in `resilience/tests.rs`: `a_rekey_after_a_compromise_shuts_out_whoever_holds_any_leaf`, `a_rekey_is_refused_while_a_member_has_no_fresh_package`, `only_the_owner_replaces_every_leaf`, `an_interrupted_rekey_still_has_the_welcome`, `a_member_comes_back_with_every_key_it_held`
 
-Not tested: anything over a network or a real server chain, and an attacker that holds another member's leaf (:rule[K4]).
+Not tested: anything over a network or a real server chain.
 
 ## Gaps
 

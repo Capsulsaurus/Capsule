@@ -203,8 +203,7 @@ impl MlsDeviceIdentity {
         dsk: Arc<dyn Signer>,
     ) -> Result<Self, OpenMlsAuthorityError> {
         let provider = CapsuleMlsProvider::new()?;
-        let mls_signer = SignatureKeyPair::new(PINNED_CIPHERSUITE.signature_algorithm())
-            .map_err(|e| OpenMlsAuthorityError::Signature(format!("{e:?}")))?;
+        let mls_signer = Self::new_signer()?;
         Ok(Self {
             user_id,
             device_id,
@@ -231,12 +230,26 @@ impl MlsDeviceIdentity {
             .map_err(|e| OpenMlsAuthorityError::Signature(format!("store: {e:?}")))
     }
 
+    /// A new MLS leaf signature key.
+    pub(super) fn new_signer() -> Result<SignatureKeyPair, OpenMlsAuthorityError> {
+        SignatureKeyPair::new(PINNED_CIPHERSUITE.signature_algorithm())
+            .map_err(|e| OpenMlsAuthorityError::Signature(format!("{e:?}")))
+    }
+
     /// The MLS [`CredentialWithKey`] for this device: the credential that names it, with its MLS
     /// Ed25519 leaf key.
     pub(super) fn credential_with_key(&self) -> Result<CredentialWithKey, OpenMlsAuthorityError> {
+        self.credential_for(&self.mls_signer)
+    }
+
+    /// This device's credential with `signer` as its leaf key.
+    pub(super) fn credential_for(
+        &self,
+        signer: &SignatureKeyPair,
+    ) -> Result<CredentialWithKey, OpenMlsAuthorityError> {
         Ok(CredentialWithKey {
             credential: self.leaf_identity().to_credential()?,
-            signature_key: self.mls_signer.to_public_vec().into(),
+            signature_key: signer.to_public_vec().into(),
         })
     }
 

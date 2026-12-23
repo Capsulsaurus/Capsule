@@ -5,12 +5,13 @@
 use std::collections::BTreeSet;
 
 use openmls::group::MlsGroup;
-use openmls::prelude::{KeyPackage, LeafNodeIndex, Proposal, Sender};
+use openmls::prelude::{KeyPackage, LeafNodeIndex, NewSignerBundle, Proposal, Sender};
+use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider as _;
 
 use super::super::admission::AdmittedCreates;
 use super::context::AlbumContext;
-use super::identity::{self, VerifiedKeyPackage};
+use super::identity::{self, MlsDeviceIdentity, VerifiedKeyPackage};
 use super::messages::{LeafSignatures, SignedHandshake};
 use super::provider::CapsuleMlsProvider;
 use super::upgrade::TombstoneMark;
@@ -29,6 +30,9 @@ pub(super) struct CommitPlan {
     /// Whether it commits the proposals this member holds. Any other commit leaves them out, so
     /// that a block is not undone by a proposal of the account it removes.
     pub proposals: bool,
+    /// Whether this device's own leaf takes a new signature key too. A commit always gives it a new
+    /// encryption key.
+    pub fresh_signer: bool,
     /// The freeze it declares, for the one tombstone commit of an upgrade.
     pub tombstone: Option<TombstoneMark>,
 }
@@ -52,6 +56,8 @@ pub(super) struct StagedEpoch {
     leaves: LeafSignatures,
     /// The creates it closes the current epoch over. One recorded after this is late.
     creates: AdmittedCreates,
+    /// The signature key this device's new leaf carries, when the commit replaces it.
+    signer: Option<SignatureKeyPair>,
 }
 
 impl OpenMlsAuthority {
@@ -100,7 +106,11 @@ impl OpenMlsAuthority {
         let adds: Vec<KeyPackage> = plan.adds.into_iter().map(|add| add.key_package).collect();
 
         let provider = &self.identity.provider;
-        let bundle = self
+        let signer = plan
+            .fresh_signer
+            .then(MlsDeviceIdentity::new_signer)
+            .transpose()?;
+        let builder = self
             .group
             .commit_builder()
             .with_aad(aad)
@@ -111,13 +121,23 @@ impl OpenMlsAuthority {
             .propose_group_context_extensions(context.to_extensions()?)
             .map_err(|e| failed("propose context", &e))?
             .load_psks(provider.storage())
-            .map_err(|e| failed("load psks", &e))?
-            .build(
-                provider.rand(),
-                provider.crypto(),
-                &self.identity.mls_signer,
-                |_| true,
-            )
+            .map_err(|e| failed("load psks", &e))?;
+        let (rand, crypto, old) = (
+            provider.rand(),
+            provider.crypto(),
+            &self.identity.mls_signer,
+        );
+        let built = match &signer {
+            None => builder.build(rand, crypto, old, |_| true),
+            Some(signer) => {
+                let new = NewSignerBundle {
+                    signer,
+                    credential_with_key: self.identity.credential_for(signer)?,
+                };
+                builder.build_with_new_signer(rand, crypto, old, new, |_| true)
+            }
+        };
+        let bundle = built
             .map_err(|e| failed("build", &e))?
             .stage_commit(provider)
             .map_err(|e| failed("stage", &e))?;
@@ -159,6 +179,7 @@ impl OpenMlsAuthority {
             context,
             leaves,
             creates,
+            signer,
         });
         Ok(CommitMessages { commit, welcome })
     }
@@ -173,6 +194,10 @@ impl OpenMlsAuthority {
         self.group
             .merge_pending_commit(&self.identity.provider)
             .map_err(|e| OpenMlsAuthorityError::Commit(format!("merge: {e:?}")))?;
+        if let Some(signer) = staged.signer {
+            self.identity.mls_signer = signer;
+            self.identity.store_signer()?;
+        }
         self.keep_leaf_signatures(staged.leaves)?;
         let me = self.identity.leaf_identity();
         self.admissions
