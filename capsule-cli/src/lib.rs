@@ -2313,7 +2313,10 @@ fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
             asset.detail
         );
     }
-    if let Some(line) = syncstore::server_behind_advice(unverified) {
+    for line in syncstore::server_behind_advice(unverified)
+        .into_iter()
+        .chain(syncstore::overdue_advice(unverified))
+    {
         println!("{}", line.yellow());
     }
 }

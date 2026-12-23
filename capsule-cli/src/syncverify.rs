@@ -13,7 +13,7 @@
 
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord, RecordDecodeError};
-use capsule_core::crypto::verify_asset::PendingReason;
+use capsule_core::crypto::verify_asset::{PendingReason, RejectReason};
 use capsule_library::lifecycle::{QuarantineReason, SyncApplyOutcome, VerifiedHead, Workspace};
 use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::sync::{ChangeKind, FeedEntry, fetch_history};
@@ -104,6 +104,16 @@ impl Hold {
             Self::SERVER_BEHIND,
             "the server serves no record that follows the one this device synced before",
         )
+    }
+
+    /// The album is held here, and the epoch the asset is of, or its key, is not.
+    pub(crate) const AWAITING_KEYS: &'static str = "awaiting_keys";
+    /// No key of the album is held here.
+    pub(crate) const UNKNOWN_ALBUM: &'static str = "unknown_album";
+
+    /// Whether the entry waits for a key that another device holds.
+    pub(crate) fn waits_for_a_key(&self) -> bool {
+        [Self::AWAITING_KEYS, Self::UNKNOWN_ALBUM].contains(&self.reason)
     }
 
     /// The reason of [`server_behind`](Self::server_behind).
@@ -247,9 +257,8 @@ impl Judge<'_> {
             Err(SyncApplyOutcome::Pending(reason)) => {
                 let code = match reason {
                     PendingReason::NotAdmitted => "not_admitted",
-                    PendingReason::AmkNotYetLocal | PendingReason::NewerManifestVersion => {
-                        "awaiting_keys"
-                    }
+                    PendingReason::AmkNotYetLocal => Hold::AWAITING_KEYS,
+                    PendingReason::NewerManifestVersion => "newer_manifest_version",
                 };
                 Err(Hold::pending(code, format!("{reason:?}")))
             }
@@ -262,7 +271,7 @@ impl Judge<'_> {
 fn hold_of(reason: &QuarantineReason) -> Hold {
     let detail = format!("{reason:?}");
     match reason {
-        QuarantineReason::UnknownAlbum(_) => Hold::pending("unknown_album", detail),
+        QuarantineReason::UnknownAlbum(_) => Hold::pending(Hold::UNKNOWN_ALBUM, detail),
         QuarantineReason::UnsupportedRecordVersion { .. } => {
             Hold::pending("unsupported_record_version", detail)
         }
@@ -271,9 +280,17 @@ fn hold_of(reason: &QuarantineReason) -> Hold {
             Hold::quarantined("legacy_inherited_device", detail)
         }
         QuarantineReason::Purged(_) => Hold::quarantined("purged", detail),
+        // An epoch the album's ledger here does not name. Another device may have opened it, and its
+        // keys come with the album's escrow.
+        QuarantineReason::Rejected(RejectReason::WrongEpoch) => {
+            Hold::pending(Hold::AWAITING_KEYS, detail)
+        }
         QuarantineReason::Rejected(_)
         | QuarantineReason::Binding(_)
         | QuarantineReason::MalformedSidecar(_)
         | QuarantineReason::SidecarSignature => Hold::quarantined("rejected", detail),
     }
 }
+
+#[cfg(test)]
+mod tests;

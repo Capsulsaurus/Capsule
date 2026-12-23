@@ -3604,6 +3604,48 @@ async fn an_unverified_store_is_judged_when_the_library_opens() {
     );
 }
 
+/// #1586: an asset of an album whose key is not here waits, and the wait is counted from the first
+/// sync that found it, through one that had no library to judge it with. After a week it is
+/// reported, with what brings the key.
+#[tokio::test]
+async fn an_asset_whose_key_does_not_come_is_reported_after_a_week() {
+    let (theirs, mine) = (Scratch::new(), Scratch::new());
+    let (other_ws, asset) = trash_library(&theirs);
+    let (ws, _) = trash_library(&mine);
+    let db = crate::db::test_support::open(&mine.0.join("sync.sqlite")).await;
+    let sync_once = async |library: Option<&Workspace>, seq: u64| {
+        let mut entry = listed(&other_ws, &asset, 0);
+        entry["sync_seq"] = seq.into();
+        let (remote, session) = feed_of(vec![entry]).await;
+        sync_with(&remote, &db, session, library, 10, false, true)
+            .await
+            .expect("the sync")
+    };
+    let first = sync_once(Some(&ws), 1).await;
+    let since = first.unverified[0].waiting_since.clone();
+    assert_eq!(first.unverified[0].reason, "unknown_album");
+    assert!(since.is_some() && !first.unverified[0].overdue);
+
+    let unjudged = sync_once(None, 2).await;
+    assert_eq!(unjudged.unverified[0].reason, "library_not_open");
+    assert_eq!(unjudged.unverified[0].waiting_since, since);
+
+    let began: jiff::Timestamp = since.unwrap().parse().unwrap();
+    let limit = began + syncstore::KEY_WAIT_LIMIT;
+    for (at, overdue) in [
+        (limit - jiff::SignedDuration::from_secs(1), false),
+        (limit, true),
+    ] {
+        let held = syncstore::unverified_at(&db, at).await.expect("reads");
+        assert_eq!(held[0].overdue, overdue);
+        let advice = syncstore::overdue_advice(&held);
+        assert_eq!(
+            advice.is_some_and(|line| line.contains("capsule push")),
+            overdue
+        );
+    }
+}
+
 /// An asset an older build listed, which the server serves from before the head this device took:
 /// no sync can verify it, so once the resync is over it says that the server is behind.
 #[tokio::test]
