@@ -23,8 +23,10 @@
 //! signed. An owner lists an account on the album's roster before fetching its directory.
 //!
 //! Everyone else is answered as for an account that never published: the same status, code and
-//! text, decided before the directory is read, so neither the body nor the time taken says
-//! whether the account exists.
+//! text, decided before the directory is read, so the answer does not say whether the account
+//! exists. The time it takes can: the check reads one album record for each album either account
+//! is listed on, so refusing a caller takes longer for an account on many rosters than for one on
+//! none.
 //!
 //! The roster is the owner's word alone, and an account listed on one has not agreed to it
 //! (#1769).

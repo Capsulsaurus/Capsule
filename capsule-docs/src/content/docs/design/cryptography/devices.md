@@ -107,7 +107,7 @@ D9 (planned #1359). Adding a user to an album adds all of their unrevoked device
 
 D10. The server names the account's anchor beside a directory it serves, in `X-Capsule-Identity-Key`. The first key a reader sees for an account is pinned with its directory, across restarts. From then on the reader refuses another key, a directory that does not verify under the pinned one or names another account, and one that is older than the newest it holds. A pin that cannot be read is an error and not a first contact.
 
-D11. The server serves a directory to the account itself and to an account that shares an album with it: one that is on an album the other is on or once was, either of them possibly as its owner. A former member's directory stays readable to the album, because the album holds what they signed, and the former member can no longer read the others'. Any other caller gets the answer for an account that never published one. The list names every device of the account and when it came and went.
+D11. The server serves a directory to the account itself and to an account that shares an album with it: one that is on an album the other is on or once was, either of them possibly as its owner. A former member's directory stays readable to the album, because the album holds what they signed, and the former member can no longer read the others'. Any other caller gets the answer for an account that never published one, though not in the same time: refusing takes longer for an account listed on many albums. The list names every device of the account and when it came and went.
 
 :::
 
@@ -181,7 +181,7 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 - Who may fetch: `capsule-server/tests/directory.rs::a_stranger_cannot_tell_a_published_directory_from_none`, `accounts_that_share_an_album_fetch_each_others_directory`.
 - Another account's directory: `capsule-library/src/lifecycle/authors/tests.rs::a_changed_identity_key_is_refused_across_a_restart`, `an_older_directory_is_refused`, `an_unreadable_pin_is_never_replaced`.
 - Safety code: `capsule-core/src/crypto/keys/safety_code/tests.rs::a_substituted_key_on_either_side_changes_the_code`, and over the ceremony `capsule-library/src/lifecycle/enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`.
-- Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests` and `capsule-library/src/signers/tbs/backend/smoke.rs`.
+- Hardware: `capsule-core/src/crypto/keys/keystore/tests.rs::hardware_bound_account_refuses_to_unlock_without_the_element`, with a mock element. The tests against a real element are per platform: `capsule-core-swift/Tests/CapsuleHardwareTests`, `capsule-library/src/signers/tbs/backend/smoke.rs` and `capsule-library/src/signers/tpm/smoke.rs`.
 
 ## Gaps
 
