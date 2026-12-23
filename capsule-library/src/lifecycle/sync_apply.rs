@@ -993,8 +993,9 @@ impl<W> std::fmt::Debug for OriginalOpening<W> {
 impl<W: Write> OriginalOpening<W> {
     /// Take up an opening that stopped partway. `held` is the plaintext it wrote, `len` bytes of
     /// it, cut to what [`held_plaintext`](capsule_core::crypto::encryption::held_plaintext)
-    /// allows. The plaintext writer already holds those bytes, so none are written again. `sealed` is given each piece of the ciphertext they came from,
-    /// which is what a download needs to go on after them.
+    /// allows. The plaintext writer already holds those bytes, so none are written again. Returns
+    /// how much ciphertext they came from and the hash state over it, which is what a download
+    /// needs to go on after them.
     ///
     /// Nothing here trusts `held`: bytes that changed on disk seal to other ciphertext, and
     /// [`finish`](Self::finish) refuses the whole.
@@ -1006,23 +1007,19 @@ impl<W: Write> OriginalOpening<W> {
         &mut self,
         mut held: R,
         len: u64,
-        mut sealed: impl FnMut(&[u8]),
-    ) -> std::io::Result<()> {
+    ) -> std::io::Result<(u64, Sha256Hasher)> {
         let mut chunk = vec![0u8; PLAINTEXT_CHUNK];
         for _ in 0..len / PLAINTEXT_CHUNK as u64 {
             held.read_exact(&mut chunk)?;
             let Some(decryptor) = self.decryptor.as_mut() else {
                 break;
             };
-            let ciphertext = decryptor
-                .take_held(&chunk)
+            self.read += decryptor
+                .take_held(&chunk, &mut self.ciphertext_hash)
                 .map_err(|error| std::io::Error::other(error.to_string()))?;
             decryptor.get_mut().skip(&chunk);
-            self.ciphertext_hash.update(&ciphertext);
-            self.read += ciphertext.len() as u64;
-            sealed(&ciphertext);
         }
-        Ok(())
+        Ok((self.read, self.ciphertext_hash.clone()))
     }
 
     /// Check the whole, now that every byte is in, and hand the writer back if it opened.

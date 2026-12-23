@@ -1240,6 +1240,12 @@ pub struct HeldPrefix {
 }
 
 impl HeldPrefix {
+    /// The first `len` bytes of a blob, already hashed into `hasher`.
+    #[must_use]
+    pub fn hashed(len: u64, hasher: Sha256Hasher) -> Self {
+        Self { len, hasher }
+    }
+
     /// Take the next ciphertext bytes the caller holds, in blob order.
     pub fn absorb(&mut self, ciphertext: &[u8]) {
         self.hasher.update(ciphertext);

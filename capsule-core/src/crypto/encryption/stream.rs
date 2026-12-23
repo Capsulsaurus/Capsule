@@ -531,17 +531,23 @@ pub fn decrypt_chunk(
 /// upload send — and re-send, on a resume or a realign — any window of an original without the
 /// ciphertext ever existing in memory or on disk.
 ///
+/// It repeats a sealing and never makes one. `tags` holds the tag of every chunk, in order, as the
+/// pass that checked the whole ciphertext against its recorded address wrote it
+/// ([`rederive_asset`]), and no byte of a chunk whose tag is another is handed out: other plaintext
+/// under that key and nonce would break both.
+///
 /// `plaintext_size` is the size the signed manifest committed to. The reader never reads past
 /// it, and a source shorter than it is an [`io::ErrorKind::UnexpectedEof`] rather than a short
 /// ciphertext.
-pub struct CiphertextReader<R> {
+pub struct CiphertextReader<'t, R> {
     cipher: BlobCipher,
     nonce_prefix: [u8; NONCE_PREFIX_LEN],
     plaintext: R,
     plaintext_size: u64,
+    tags: &'t [[u8; TAG_LEN]],
 }
 
-impl<R> std::fmt::Debug for CiphertextReader<R> {
+impl<R> std::fmt::Debug for CiphertextReader<'_, R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CiphertextReader")
             .field("plaintext_size", &self.plaintext_size)
@@ -549,14 +555,21 @@ impl<R> std::fmt::Debug for CiphertextReader<R> {
     }
 }
 
-impl<R: Read + io::Seek> CiphertextReader<R> {
-    /// A reader over `plaintext`, which holds `plaintext_size` bytes.
-    pub fn new(file_key: &[u8; 32], id: &StreamId, plaintext: R, plaintext_size: u64) -> Self {
+impl<'t, R: Read + io::Seek> CiphertextReader<'t, R> {
+    /// A reader over `plaintext`, which holds `plaintext_size` bytes and sealed to `tags`.
+    pub fn new(
+        file_key: &[u8; 32],
+        id: &StreamId,
+        plaintext: R,
+        plaintext_size: u64,
+        tags: &'t [[u8; TAG_LEN]],
+    ) -> Self {
         Self {
             cipher: blob_cipher(file_key, id).1,
             nonce_prefix: id.nonce_prefix,
             plaintext,
             plaintext_size,
+            tags,
         }
     }
 
@@ -568,7 +581,13 @@ impl<R: Read + io::Seek> CiphertextReader<R> {
 
     /// The ciphertext bytes `[offset, offset + len)`, clamped to the ciphertext's end. Memory is
     /// the returned window plus one chunk.
-    pub fn read_at(&mut self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError::NotTheRecorded`] when a chunk the window touches does not seal to its
+    /// recorded tag, and [`StreamError::Io`] when the plaintext cannot be read. Nothing of the
+    /// window is returned.
+    pub fn read_at(&mut self, offset: u64, len: usize) -> Result<Vec<u8>, StreamError> {
         let total = self.ciphertext_size();
         let end = offset.saturating_add(len as u64).min(total);
         if offset >= end {
@@ -599,6 +618,17 @@ impl<R: Read + io::Seek> CiphertextReader<R> {
             })?;
             let nonce = chunk_nonce(&self.nonce_prefix, counter, index == last_index);
             let ct = self.cipher.seal(&nonce, &pt[..pt_len]);
+            let recorded = self
+                .tags
+                .get(counter as usize)
+                .map(<[u8; TAG_LEN]>::as_slice);
+            if recorded != Some(&ct[pt_len..]) {
+                tracing::warn!(
+                    index,
+                    "a chunk sealed again has another tag than the recorded one; the read is refused"
+                );
+                return Err(StreamError::NotTheRecorded);
+            }
             let ct_start = index * CIPHERTEXT_CHUNK as u64;
             let begin = from.saturating_sub(ct_start) as usize;
             let finish = ((to - ct_start) as usize).min(ct.len());
@@ -625,7 +655,7 @@ impl<R: Read + io::Seek> CiphertextReader<R> {
 /// is opened, and a file with too few or too many chunks fails.
 ///
 /// A decryption that stopped partway is taken up again from the plaintext it wrote: hand each
-/// whole chunk of it back through [`take_held`](Self::take_held), which returns the ciphertext it
+/// whole chunk of it back through [`take_held`](Self::take_held), which hashes the ciphertext it
 /// came from, then feed what follows.
 pub struct StreamDecryptor<W> {
     file_key: [u8; 32],
@@ -682,8 +712,10 @@ impl<W: Write> StreamDecryptor<W> {
     }
 
     /// Take the next chunk as already opened: `plaintext` is what an earlier decryption of this
-    /// blob wrote for it. Returns the bytes of the blob it came from, for a content address over
-    /// the whole, and writes nothing. The first chunk brings the header with it.
+    /// blob wrote for it. The bytes of the blob it came from go into `address`, for a content
+    /// address over the whole, and their count is returned. Nothing is written, and the bytes
+    /// themselves are not handed out: `plaintext` may have changed, and it is sealed here under a
+    /// nonce the blob already uses. The first chunk brings the header with it.
     ///
     /// Only a chunk that is not the last can be taken, before any of the blob was fed
     /// ([`held_plaintext`] says how much of a file qualifies). A chunk that was damaged on disk
@@ -694,33 +726,43 @@ impl<W: Write> StreamDecryptor<W> {
     ///
     /// When `plaintext` is not exactly [`PLAINTEXT_CHUNK`] bytes, or part of the blob was already
     /// fed.
-    pub fn take_held(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, StreamError> {
+    pub fn take_held(
+        &mut self,
+        plaintext: &[u8],
+        address: &mut Sha256Hasher,
+    ) -> Result<u64, StreamError> {
         assert!(
             self.pending.is_empty() && plaintext.len() == PLAINTEXT_CHUNK,
             "held plaintext is taken in whole chunks, before any ciphertext"
         );
-        let taken = self.seal_held(plaintext);
+        let taken = self.seal_held(plaintext, address);
         self.failed |= taken.is_err();
         taken
     }
 
-    fn seal_held(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, StreamError> {
+    fn seal_held(
+        &mut self,
+        plaintext: &[u8],
+        address: &mut Sha256Hasher,
+    ) -> Result<u64, StreamError> {
         if self.failed {
             return Err(StreamError::Auth(self.index));
         }
-        let mut blob = Vec::with_capacity(HEADER_LEN + CIPHERTEXT_CHUNK);
+        let mut taken = 0;
         if self.cipher.is_none() {
             let cipher = blob_cipher(&self.file_key, &self.id).1;
-            blob.extend_from_slice(&cipher.header);
+            let header = cipher.header;
             self.admit(cipher)?;
+            address.update(&header);
+            taken += header.len() as u64;
         }
         let nonce = chunk_nonce(&self.id.nonce_prefix, self.index, false);
         let cipher = self.cipher.as_ref().ok_or(StreamError::Auth(self.index))?;
         let chunk = cipher.seal(&nonce, plaintext);
         self.check_hash(&chunk, false)?;
-        blob.extend_from_slice(&chunk);
+        address.update(&chunk);
         self.advance()?;
-        Ok(blob)
+        Ok(taken + chunk.len() as u64)
     }
 
     /// The writer plaintext goes to.

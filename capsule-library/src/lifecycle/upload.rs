@@ -486,7 +486,7 @@ impl OriginalCiphertext {
 
     /// The ciphertext bytes `[offset, offset + len)`, clamped to the end, cut from whole STREAM
     /// chunks each checked against the tag the verifying pass recorded. Memory is the window
-    /// plus up to three STREAM chunks.
+    /// plus one STREAM chunk.
     ///
     /// # Errors
     ///
@@ -495,57 +495,25 @@ impl OriginalCiphertext {
     /// and none of the window is returned. Any other read failure as it occurred.
     #[tracing::instrument(level = "trace", skip(self), fields(path = %self.path.display()))]
     pub fn read_at(&self, offset: u64, len: usize) -> io::Result<Vec<u8>> {
-        let total = self.size();
-        let end = offset.saturating_add(len as u64).min(total);
-        if offset >= end {
-            return Ok(Vec::new());
-        }
-        let (chunk, header) = (CIPHERTEXT_CHUNK as u64, HEADER_LEN as u64);
-        // The chunks begin after the header. The header is a function of the key and the
-        // recorded values, not of the plaintext, so a window inside it touches no chunk.
-        let chunks = if end <= header {
-            0..0
-        } else {
-            offset.saturating_sub(header) / chunk..(end - header).div_ceil(chunk)
-        };
-        let from = if offset < header {
-            0
-        } else {
-            header + chunks.start * chunk
-        };
-        let to = (header + chunks.end * chunk).min(total);
         let file = fs::File::open(&self.path)?;
-        let mut whole = CiphertextReader::new(&self.file_key, &self.id, file, self.plaintext_size)
-            .read_at(from, (to - from) as usize)?;
-        if whole.len() as u64 != to - from {
-            return Err(io::Error::new(
-                io::ErrorKind::UnexpectedEof,
-                "the original re-derived to fewer bytes than its chunks hold",
-            ));
-        }
-        for index in chunks.clone() {
-            let at = ((header + (index + 1) * chunk).min(total) - from) as usize;
-            let sealed = &whole[at - TAG_LEN..at];
-            let recorded = usize::try_from(index)
-                .ok()
-                .and_then(|index| self.tags.get(index));
-            if recorded.map(<[u8; TAG_LEN]>::as_slice) != Some(sealed) {
-                let reason =
-                    format!("STREAM chunk {index} re-derived to another authentication tag");
-                tracing::warn!(path = %self.path.display(), offset, len, chunk = index, "the original changed on disk since its ciphertext was verified: a re-derived chunk's tag differs; refusing the read");
-                return Err(io::Error::other(OriginalChanged { reason }));
+        CiphertextReader::new(
+            &self.file_key,
+            &self.id,
+            file,
+            self.plaintext_size,
+            &self.tags,
+        )
+        .read_at(offset, len)
+        .map_err(|error| match error {
+            StreamError::Io(io) => io,
+            StreamError::NotTheRecorded => {
+                tracing::warn!(path = %self.path.display(), offset, len, "the original changed on disk since its ciphertext was verified; refusing the read");
+                io::Error::other(OriginalChanged {
+                    reason: "a STREAM chunk re-derived to another authentication tag".to_owned(),
+                })
             }
-        }
-        let start = (offset - from) as usize;
-        whole.truncate(start + (end - offset) as usize);
-        whole.drain(..start);
-        tracing::trace!(
-            offset,
-            len = whole.len(),
-            chunks = chunks.end - chunks.start,
-            "re-derived window checked against its chunk tags"
-        );
-        Ok(whole)
+            other => io::Error::other(other),
+        })
     }
 
     /// How many STREAM chunk tags this original's guard holds: one per chunk of the verified

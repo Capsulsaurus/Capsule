@@ -186,7 +186,7 @@ A1. AES-256-GCM seals user data only with a key derived for that one seal, or wi
 
 A2. One id is sealed under one album key only as often as the bounds above allow. An original, its derivatives and all their rewrites count together; metadata counts apart. A writer counts from the id's signed history and stores no counter. At the bound it refuses the write and says what to do: move to a new epoch, or to a new id. Album and stack documents have 12-byte nonces and no history, and are not counted.
 
-A3. Only tests can choose a nonce. The entry points that take one are built only with the `test-support` feature, which no shipping crate may ask for. Deriving a ciphertext again takes the recorded nonce and is bound to the recorded address (:rule[design/cryptography/encryption#W7]).
+A3. Only tests can choose a nonce. The entry points that take one are built only with the `test-support` feature, which no shipping crate may ask for. Deriving a ciphertext again takes the recorded nonce and releases only what the record of that sealing confirms (:rule[design/cryptography/encryption#W7]).
 
 A4. Every blob carries an HKDF commitment to its key, and AES runs under a subkey of the content key ([](/design/cryptography/encryption/#key-commitment)).
 

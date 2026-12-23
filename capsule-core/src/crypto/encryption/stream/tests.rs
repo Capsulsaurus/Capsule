@@ -36,7 +36,7 @@ fn decrypt_in_pieces(
 }
 
 /// Stopped anywhere, a decryption goes on from the plaintext it wrote: the held chunks seal back
-/// to exactly the ciphertext they came from, and what is written after them completes the file.
+/// to exactly the ciphertext they came from, which only its hash says, and what is written after them completes the file.
 #[test]
 fn a_decryption_resumes_from_the_plaintext_it_wrote() {
     for len in [
@@ -52,12 +52,18 @@ fn a_decryption_resumes_from_the_plaintext_it_wrote() {
             assert!(held <= written && held.is_multiple_of(PLAINTEXT_CHUNK));
             let mut decryptor = StreamDecryptor::new(&KEY, &meta.id(), Vec::new())
                 .with_commitment(meta.key_commitment);
-            let mut sealed = Vec::new();
+            let mut address = Sha256Hasher::new();
+            let mut sealed = 0;
             for chunk in plaintext[..held].chunks(PLAINTEXT_CHUNK) {
-                sealed.extend(decryptor.take_held(chunk).unwrap());
+                sealed += decryptor.take_held(chunk, &mut address).unwrap() as usize;
             }
-            assert_eq!(sealed, ct[..sealed.len()], "{written} of {len}");
-            decryptor.update(&ct[sealed.len()..]).unwrap();
+            address.update(&ct[sealed..]);
+            assert_eq!(
+                address.finalize(),
+                meta.ciphertext_hash,
+                "{written} of {len}"
+            );
+            decryptor.update(&ct[sealed..]).unwrap();
             assert_eq!(
                 decryptor.finish().unwrap(),
                 plaintext[held..],
@@ -83,7 +89,7 @@ fn held_plaintext_that_is_not_the_signers_is_refused() {
     let mut decryptor =
         StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_chunk_hashes(hashes);
     assert!(matches!(
-        decryptor.take_held(&changed),
+        decryptor.take_held(&changed, &mut Sha256Hasher::new()),
         Err(StreamError::Chunk(0))
     ));
     assert!(decryptor.update(&ct).is_err());
@@ -91,7 +97,7 @@ fn held_plaintext_that_is_not_the_signers_is_refused() {
     let mut decryptor =
         StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_commitment(Hash32([7; 32]));
     assert!(matches!(
-        decryptor.take_held(&plaintext[..PLAINTEXT_CHUNK]),
+        decryptor.take_held(&plaintext[..PLAINTEXT_CHUNK], &mut Sha256Hasher::new()),
         Err(StreamError::Header(HeaderError::Disagrees(_)))
     ));
     assert!(decryptor.finish().is_err());
@@ -199,6 +205,14 @@ fn ranged_read_matches_sequential() {
     }
 }
 
+/// The tag that ends each chunk of the blob `ct`.
+fn tags_of(ct: &[u8]) -> Vec<[u8; TAG_LEN]> {
+    ct[BODY..]
+        .chunks(CIPHERTEXT_CHUNK)
+        .map(|chunk| chunk[chunk.len() - TAG_LEN..].try_into().unwrap())
+        .collect()
+}
+
 /// The re-derivation an upload resumes from: every window, at every alignment, is the same
 /// bytes the sequential encryption produced.
 #[test]
@@ -216,7 +230,9 @@ fn ciphertext_reader_windows_match_sequential() {
     ] {
         let plaintext = patterned(size);
         let (_, ct) = encrypt_asset_vec_with_prefix(&KEY, id, &plaintext);
-        let mut reader = CiphertextReader::new(&KEY, &id, Cursor::new(&plaintext), size as u64);
+        let tags = tags_of(&ct);
+        let mut reader =
+            CiphertextReader::new(&KEY, &id, Cursor::new(&plaintext), size as u64, &tags);
         assert_eq!(reader.ciphertext_size(), ct.len() as u64);
 
         // A tiny window re-encrypts a whole chunk per read, so it only runs on tiny inputs.
@@ -251,9 +267,44 @@ fn ciphertext_reader_refuses_a_short_source() {
         &StreamId::without_epoch([0; NONCE_PREFIX_LEN]),
         Cursor::new(&plaintext),
         200,
+        &[],
     );
     let err = reader.read_at(0, HEADER_LEN + 50).unwrap_err();
-    assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    assert!(
+        matches!(&err, StreamError::Io(io) if io.kind() == io::ErrorKind::UnexpectedEof),
+        "{err:?}"
+    );
+}
+
+/// W7: a window is refused, whole, when a chunk it touches seals to another tag than the recorded
+/// one, or has none recorded. So the reader cannot be made to seal something new.
+#[test]
+fn a_window_whose_tags_are_not_the_recorded_ones_is_refused() {
+    let plaintext = patterned(PLAINTEXT_CHUNK * 2 + 9);
+    let size = plaintext.len() as u64;
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let tags = tags_of(&ct);
+    let mut changed = plaintext.clone();
+    changed[PLAINTEXT_CHUNK + 1] ^= 1;
+    let read = |source: &[u8], tags: &[[u8; TAG_LEN]], offset: usize, len| {
+        CiphertextReader::new(&KEY, &meta.id(), Cursor::new(source), size, tags)
+            .read_at(offset as u64, len)
+    };
+
+    let second = BODY + CIPHERTEXT_CHUNK;
+    assert_eq!(read(&changed, &tags, 0, second).unwrap(), ct[..second]);
+    for (source, tags, offset, len) in [
+        (&changed, &tags[..], second, 1),
+        (&changed, &tags[..], second - 1, 2),
+        (&changed, &tags[..], 0, ct.len()),
+        (&plaintext, &tags[..2], ct.len() - 1, 1),
+        (&plaintext, &[], BODY, 1),
+    ] {
+        assert!(matches!(
+            read(source, tags, offset, len),
+            Err(StreamError::NotTheRecorded)
+        ));
+    }
 }
 
 #[test]

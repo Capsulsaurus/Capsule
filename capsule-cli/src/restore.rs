@@ -758,9 +758,8 @@ fn take_up(
 ) -> io::Result<HeldPrefix> {
     let file = OpenOptions::new().read(true).write(true).open(staged)?;
     file.set_len(held)?;
-    let mut prefix = HeldPrefix::default();
-    opening.take_held(&file, held, |sealed| prefix.absorb(sealed))?;
-    Ok(prefix)
+    let (len, hasher) = opening.take_held(&file, held)?;
+    Ok(HeldPrefix::hashed(len, hasher))
 }
 
 /// Plaintext written between two flushes of a staging file: the most a crash costs a resume.
