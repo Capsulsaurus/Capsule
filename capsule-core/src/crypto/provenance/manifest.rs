@@ -278,6 +278,22 @@ pub struct AssetManifest {
 }
 
 impl ManifestCore {
+    /// Whether this manifest obtains the file key the way the manifest it follows allows.
+    ///
+    /// Only the adopting `create` introduces a wrapped key. A later action that keeps the bytes
+    /// repeats the key with them, unchanged, so that the head alone still opens the asset; one
+    /// that replaces the bytes derives its key ([`structural_ok`](AssetManifest::structural_ok)).
+    pub fn keeps_file_key_of(&self, prior: &Self) -> bool {
+        if self.action == Action::Replace {
+            return self.key_mode == KeyMode::Derived;
+        }
+        self.key_mode == prior.key_mode
+            && self.wrapped_file_key == prior.wrapped_file_key
+            && (self.key_mode == KeyMode::Derived
+                || (self.ciphertext_hash, self.nonce_prefix, self.amk_version)
+                    == (prior.ciphertext_hash, prior.nonce_prefix, prior.amk_version))
+    }
+
     /// The canonical bytes both signatures cover.
     pub fn signing_bytes(&self) -> Vec<u8> {
         cbor::to_canonical_vec(self).expect("manifest core serializes")
@@ -310,7 +326,8 @@ impl AssetManifest {
     /// Structural well-formedness independent of any key:
     /// - `prior_provenance_hash` is null **iff** the action is `create`;
     /// - `retention_until` is set only for `delete`;
-    /// - `wrapped_file_key` is present **iff** `key_mode = wrapped`;
+    /// - `wrapped_file_key` is present **iff** `key_mode = wrapped`, which a `replace` never is:
+    ///   its bytes are the client's own, under a derived key;
     /// - `metadata_blob_hash` is present **iff** the action binds a metadata blob
     ///   ([`Action::binds_metadata_blob`] — `create | replace | metadata-update`).
     ///
@@ -329,7 +346,8 @@ impl AssetManifest {
         let core = &self.core;
         let prior_rule = core.prior_provenance_hash.is_none() == core.action.is_create();
         let retention_rule = core.retention_until.is_none() || core.action == Action::Delete;
-        let wrapped_rule = core.wrapped_file_key.is_some() == (core.key_mode == KeyMode::Wrapped);
+        let wrapped_rule = core.wrapped_file_key.is_some() == (core.key_mode == KeyMode::Wrapped)
+            && !(core.action == Action::Replace && core.key_mode == KeyMode::Wrapped);
         let blob_hash_rule = core.metadata_blob_hash.is_some() == core.action.binds_metadata_blob();
         prior_rule && retention_rule && wrapped_rule && blob_hash_rule
     }

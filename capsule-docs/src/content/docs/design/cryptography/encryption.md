@@ -209,7 +209,7 @@ Why does the prefix appear twice, in the salt and in the nonce? In the salt it m
 
 K1. A derived file key is never stored. It comes from the AMK, the file id and the prefix of that one encryption.
 
-K2 (planned #1633). A wrapped file key is for content the client did not author: an adopted drop, whose key the guest chose. The signed manifest carries it with `key_mode = wrapped`. Only the adopting `create` sets it, and a later `replace` uses a derived key. Today every continuation copies it from the head, and nothing checks the action.
+K2. A wrapped file key is for content the client did not author: an adopted drop, whose key the guest chose. The signed manifest carries it with `key_mode = wrapped`. Only the adopting `create` introduces it. A later action that keeps the bytes repeats it unchanged, so the head alone opens the asset and nothing is uploaded again. A `replace` uses a derived key.
 
 K3. The adopter does not rewrite the guest's blob. The manifest's `amk_version` names the AMK that unwraps its key.
 

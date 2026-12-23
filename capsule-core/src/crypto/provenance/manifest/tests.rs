@@ -132,6 +132,28 @@ fn structural_rule_wrapped_file_key_present_iff_wrapped() {
     assert!(!c.sign(&dev(), &wt()).unwrap().structural_ok());
 }
 
+/// A replacement is the client's own content, so its key is derived however consistent the two
+/// wrapped-key fields are.
+#[test]
+fn a_replace_never_carries_a_wrapped_file_key() {
+    for action in [
+        Action::Create,
+        Action::MetadataUpdate,
+        Action::Delete,
+        Action::TrashRestore,
+        Action::Replace,
+    ] {
+        let mut c = valid_core(action);
+        c.key_mode = KeyMode::Wrapped;
+        c.wrapped_file_key = Some(WrappedFileKey(vec![0xAB; WRAPPED_LEN]));
+        assert_eq!(
+            c.sign(&dev(), &wt()).unwrap().structural_ok(),
+            action != Action::Replace,
+            "{action:?}"
+        );
+    }
+}
+
 /// The `metadata_blob_hash` presence-by-action rule: present exactly on
 /// `create | replace | metadata-update`, absent on the other four.
 #[test]

@@ -211,3 +211,83 @@ fn manifest_prior_must_mirror_record_prior() {
     rec.manifest.core.prior_provenance_hash = Some(Hash32([0x77; 32]));
     assert_eq!(chain.append(rec), Err(ChainError::MirrorMismatch));
 }
+
+/// `record` with its manifest core altered before signing.
+fn record_with(
+    action: Action,
+    prior: Option<Hash32>,
+    alter: impl FnOnce(&mut ManifestCore),
+) -> ProvenanceRecord {
+    let mut core = record(action, prior).manifest.core;
+    alter(&mut core);
+    ProvenanceRecord::new(
+        Uuid::from_u128(ASSET),
+        core.sign(&dev(), &wt()).unwrap(),
+        prior,
+    )
+}
+
+fn wrap(core: &mut ManifestCore) {
+    core.key_mode = KeyMode::Wrapped;
+    core.wrapped_file_key = Some(crate::crypto::provenance::WrappedFileKey(vec![0xAB; 60]));
+}
+
+/// The answer `append` and `verify_walk` both give for `next` after `first`.
+fn follows(first: &ProvenanceRecord, next: ProvenanceRecord) -> Result<(), ChainError> {
+    let mut chain = ProvenanceChain::new();
+    chain.append(first.clone()).unwrap();
+    let walked = ProvenanceChain::verify_walk(&[first.clone(), next.clone()]);
+    assert_eq!(chain.append(next), walked);
+    walked
+}
+
+#[test]
+fn only_the_create_introduces_a_wrapped_file_key() {
+    let derived = record(Action::Create, None);
+    let adopted = record_with(Action::Create, None, wrap);
+    let after_derived = Some(derived.record_hash());
+    let after_adopted = Some(adopted.record_hash());
+
+    // An adopted asset keeps its key through every action that keeps its bytes.
+    for action in [Action::MetadataUpdate, Action::Delete, Action::TrashRestore] {
+        assert_eq!(
+            follows(&adopted, record_with(action, after_adopted, wrap)),
+            Ok(())
+        );
+    }
+    // A replacement derives.
+    let replace = record_with(Action::Replace, after_adopted, |core| {
+        core.ciphertext_hash = Hash32([0xDD; 32]);
+    });
+    assert_eq!(follows(&adopted, replace), Ok(()));
+
+    let refused = [
+        // Introduced later.
+        follows(
+            &derived,
+            record_with(Action::MetadataUpdate, after_derived, wrap),
+        ),
+        // Dropped while the bytes stay, which would leave them unopenable.
+        follows(&adopted, record(Action::Delete, after_adopted)),
+        // Another key for the same bytes.
+        follows(
+            &adopted,
+            record_with(Action::MetadataUpdate, after_adopted, |core| {
+                wrap(core);
+                core.wrapped_file_key =
+                    Some(crate::crypto::provenance::WrappedFileKey(vec![1; 60]));
+            }),
+        ),
+        // The key kept for other bytes.
+        follows(
+            &adopted,
+            record_with(Action::MetadataUpdate, after_adopted, |core| {
+                wrap(core);
+                core.ciphertext_hash = Hash32([0xDD; 32]);
+            }),
+        ),
+        // A replacement under a wrapped key.
+        follows(&adopted, record_with(Action::Replace, after_adopted, wrap)),
+    ];
+    assert_eq!(refused, [const { Err(ChainError::FileKeyChanged) }; 5]);
+}

@@ -174,6 +174,10 @@ pub enum ChainError {
     /// A record's manifest prior hash does not mirror the record's prior hash.
     #[error("manifest prior hash does not mirror the record")]
     MirrorMismatch,
+    /// A continuation carries a wrapped file key its predecessor did not, or alters or drops it
+    /// without replacing the bytes.
+    #[error("record changes how the asset's file key is obtained")]
+    FileKeyChanged,
 }
 
 /// An in-memory append-only provenance chain for one asset.
@@ -220,6 +224,13 @@ impl ProvenanceChain {
                 if record.prior_provenance_hash != Some(head) {
                     return Err(ChainError::BrokenLink);
                 }
+                let prior = self
+                    .records
+                    .last()
+                    .expect("a chain with a head has a record");
+                if !record.manifest.core.keeps_file_key_of(&prior.manifest.core) {
+                    return Err(ChainError::FileKeyChanged);
+                }
             }
         }
         self.records.push(record);
@@ -246,6 +257,10 @@ impl ProvenanceChain {
                 }
                 if rec.prior_provenance_hash != expected_prior {
                     return Err(ChainError::BrokenLink);
+                }
+                let prior = &records[i - 1].manifest.core;
+                if !rec.manifest.core.keeps_file_key_of(prior) {
+                    return Err(ChainError::FileKeyChanged);
                 }
             }
             expected_prior = Some(rec.record_hash());
