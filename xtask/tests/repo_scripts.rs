@@ -182,6 +182,7 @@ const PATCH: &str = "@@ -1,2 +1,3 @@\n ## Signatures\n \n+- octocat agrees to CL
 fn signature() -> serde_json::Value {
     serde_json::json!({
         "author": {"login": "Octocat"},
+        "committer": {"login": "web-flow"},
         "parents": [{"sha": "p"}],
         "commit": {
             "message": "docs(cla): I agree to the Capsule CLA, 2026-01-31\n\nbody",
@@ -206,6 +207,14 @@ fn not_signatures() -> Vec<(&'static str, serde_json::Value)> {
         (
             "someone else's commit",
             signature_but("/author/login", "mallory".into()),
+        ),
+        (
+            "a commit someone else made and signed in the author's name",
+            signature_but("/committer/login", "mallory".into()),
+        ),
+        (
+            "a commit whose committer has no account",
+            signature_but("/committer", serde_json::Value::Null),
         ),
         (
             "an unverified commit",
@@ -283,6 +292,9 @@ fn the_signature_itself_is_the_one_unsigned_pull_request_that_passes() {
     let github = Github::new("octocat");
     github.proposed(&signature(), PATCH);
     assert_eq!(github.check().0, Some(0));
+
+    github.proposed(&signature_but("/committer/login", "Octocat".into()), PATCH);
+    assert_eq!(github.check().0, Some(0), "signed with the author's own key");
 
     let rewrites_last_line = "@@ -1 +1,2 @@\n-- hubot agrees to CLA.md, 2026-01-01\n\\ No newline at end of file\n+- hubot agrees to CLA.md, 2026-01-01\n+- octocat agrees to CLA.md, 2026-01-31";
     github.proposed(

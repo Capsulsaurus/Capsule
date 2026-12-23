@@ -105,6 +105,8 @@ app-store grant possible.
 
 O4. The `CLA` check passes a pull request once `master` holds its author's signature: one dated line in the signature
 file, added by a commit of the author's own that GitHub shows as verified and whose message agrees on the same date.
+GitHub verifies who committed, never who is named as author, so the committer must be the author too, or GitHub's own
+editor acting for them.
 Three records of one act are harder to dispute than one. The pull request that adds the signature, and nothing else, is
 the only one that passes without it. The owner and the repository's own bots are exempt. Pull requests
 land as merge commits, because a squash would replace the signer's commit.

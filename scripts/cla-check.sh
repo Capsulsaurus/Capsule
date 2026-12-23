@@ -7,7 +7,9 @@
 #
 # A signature is one line in .github/cla/signatures.md and the commit that added it, and both must
 # say the same thing: the commit is the signer's own, GitHub shows it as verified, its subject is
-# the agreement, and the two carry one date. Exit 0: the author is exempt, or the base branch holds
+# the agreement, and the two carry one date. "Verified" vouches for the committer only, and anyone
+# can write any author, so the committer must be the signer too, or `web-flow`, which is GitHub
+# committing for whoever is signed in to its editor. Exit 0: the author is exempt, or the base branch holds
 # their signature, or the pull request is that signature and nothing else. Exit 1: none of these.
 # Exit 2: the question could not be answered, which is never a pass.
 set -euo pipefail
@@ -56,6 +58,7 @@ signature_in() {
             | capture("^docs\\(cla\\): I agree to the Capsule CLA, (?<date>[0-9]{4}-[0-9]{2}-[0-9]{2})$")
             | .date) as $date
         | select((.author.login // "" | ascii_downcase) == $signer)
+        | select(.committer.login // "" | ascii_downcase | . == $signer or . == "web-flow")
         | select(.commit.verification.verified == true)
         | select((.parents | length) == 1)
         | select([.files[].filename] == [$file])
@@ -96,7 +99,8 @@ if jq -e --arg file "$FILE" '[.[].filename] == [$file]' <<<"$files" >/dev/null; 
     done <<<"$shas"
     cat >&2 <<EOF
 cla-check: this pull request changes only the signature file, but it is not a signature.
-One commit by $author, shown as Verified by GitHub, must add exactly this line at the end:
+One commit by $author, made in GitHub's editor or signed with their own key and shown as Verified,
+must add exactly this line at the end:
     - $author agrees to CLA.md, $(date -u +%F)
 and have exactly this message, with the same date:
     docs(cla): I agree to the Capsule CLA, $(date -u +%F)
