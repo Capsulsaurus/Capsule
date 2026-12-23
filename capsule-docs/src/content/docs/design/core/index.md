@@ -2,9 +2,9 @@
 title: Core
 description: "The stateless Rust every client shares: cryptography, metadata and media"
 audit:
-  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  commit: 2345aa14a0b5798633254bd26ec0f8b5a15a20b7
   date: 2026-12-23
-  digest: sha256:4929fd68d6e8047a21a0950c16d5c66fcf2b5af9f79e2a0962a6a3f87919a122
+  digest: sha256:f89ce21d729318ee81807e938613795fca255a5bd2a453b19a38c09a53611dba
 governs:
   - capsule-core/src/lib.rs
   - capsule-core/Cargo.toml

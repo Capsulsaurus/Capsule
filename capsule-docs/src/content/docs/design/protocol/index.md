@@ -2,9 +2,9 @@
 title: Protocol
 description: The contracts between clients and servers, which no single component owns
 audit:
-  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  commit: 2345aa14a0b5798633254bd26ec0f8b5a15a20b7
   date: 2026-12-23
-  digest: sha256:03db1a003569c98b67447a3bfd839b6c8eaf98d52747aece3028835c5701fb8e
+  digest: sha256:cea4ca2312be7ad3135888a7145fb396770f7a5e4061ccb748ded2295bf32a2c
 governs: none # the pages below govern the code
 ---
 

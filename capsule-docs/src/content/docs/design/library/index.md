@@ -2,9 +2,9 @@
 title: Library
 description: "A client’s local state: the catalog, the files on disk, import and recovery"
 audit:
-  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  commit: 2345aa14a0b5798633254bd26ec0f8b5a15a20b7
   date: 2026-12-23
-  digest: sha256:b8f6360d27ef5ea815e928058a3e1347870a9df04ed3d6791b4f9f0924026109
+  digest: sha256:5bf7fea71fa1a1e4f6c6286ec28d870d8e979346e12df30d41a037be888382fb
 governs:
   - capsule-library/src
   - ptpip-rs/src

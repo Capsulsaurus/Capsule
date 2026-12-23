@@ -2,9 +2,9 @@
 title: Clients
 description: What every client does, and what each platform changes
 audit:
-  commit: 525767c41c831d1e3887d651514000393cb84a9b
+  commit: 2345aa14a0b5798633254bd26ec0f8b5a15a20b7
   date: 2026-12-23
-  digest: sha256:76ebc175e327f6aa4c082a7351607440bdda8da67f6250431a26a9dcc267ede9
+  digest: sha256:52ae5dc142b19c850198cd0a996b71641e5c8fcd75255ac9d7892de145bf4637
 governs: none # the pages below govern the code
 ---
 
