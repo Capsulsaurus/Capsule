@@ -320,8 +320,6 @@ fn list_problem(error: rest::ListUploadLinksError) -> Box<rest::types::CodedProb
         | Refusal::Status401(problem)
         | Refusal::Status403(problem)
         | Refusal::Status413(problem)
-        | Refusal::Status425(problem)
-        | Refusal::Status426(problem)
         | Refusal::Status503(problem) => problem,
     }
 }

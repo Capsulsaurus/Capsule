@@ -1700,7 +1700,11 @@ async fn an_adoption_whose_asset_id_is_not_the_signed_file_id_is_refused_and_kee
 #[tokio::test]
 async fn the_owner_operations_need_a_credential_and_the_guest_path_does_not() {
     let fixture = Fixture::working();
-    for (method, path) in [("POST", "/v1/drops/links"), ("GET", "/v1/drops")] {
+    for (method, path) in [
+        ("POST", "/v1/drops/links"),
+        ("GET", "/v1/drops/links"),
+        ("GET", "/v1/drops"),
+    ] {
         let request = if method == "GET" {
             fixture.client.get(path)
         } else {
@@ -1717,7 +1721,7 @@ async fn the_owner_operations_need_a_credential_and_the_guest_path_does_not() {
     create_drop(
         &fixture,
         &opaque(9),
-        &payload(b'g', 8),
+        &payload(b'g', 64),
         StatusCode::NOT_FOUND,
     )
     .await;

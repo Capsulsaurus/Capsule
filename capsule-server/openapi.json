@@ -21554,49 +21554,6 @@
               }
             }
           },
-          "425": {
-            "description": "Too early",
-            "headers": {
-              "X-Capsule-Protocol-Min": {
-                "description": "The oldest protocol version this server accepts.",
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-                }
-              },
-              "X-Capsule-Protocol-Max": {
-                "description": "The newest protocol version this server accepts.",
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-                }
-              },
-              "X-Capsule-Min-Client-Build": {
-                "description": "The semver client build below which this server will stop answering. Advisory: `0.0.0` when no cutoff has been announced.",
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-                }
-              },
-              "X-Request-Id": {
-                "description": "The UUIDv7 this server minted for the request. Quote it when reporting a failure: it names the request's log lines. Never taken from the client.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CodedProblem"
-                }
-              }
-            }
-          },
           "413": {
             "description": "the request body exceeds the configured limit",
             "headers": {
@@ -21642,49 +21599,6 @@
           },
           "400": {
             "description": "Bad Request; Malformed handshake",
-            "headers": {
-              "X-Capsule-Protocol-Min": {
-                "description": "The oldest protocol version this server accepts.",
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-                }
-              },
-              "X-Capsule-Protocol-Max": {
-                "description": "The newest protocol version this server accepts.",
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-                }
-              },
-              "X-Capsule-Min-Client-Build": {
-                "description": "The semver client build below which this server will stop answering. Advisory: `0.0.0` when no cutoff has been announced.",
-                "required": true,
-                "schema": {
-                  "type": "string",
-                  "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-                }
-              },
-              "X-Request-Id": {
-                "description": "The UUIDv7 this server minted for the request. Quote it when reporting a failure: it names the request's log lines. Never taken from the client.",
-                "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              }
-            },
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CodedProblem"
-                }
-              }
-            }
-          },
-          "426": {
-            "description": "Protocol version unsupported",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -41180,122 +41094,6 @@
         ],
         "description": "Confirmation that a link is live."
       },
-      "UploadLinkResponse": {
-        "properties": {
-          "opaque_id": {
-            "type": "string",
-            "description": "The opaque id: the last path segment of the link's URL."
-          },
-          "crypto_suite_id": {
-            "type": "integer",
-            "maximum": 65535.0,
-            "minimum": 0.0,
-            "format": "uint16",
-            "description": "The suite a drop is sealed under."
-          },
-          "created_at": {
-            "type": "string",
-            "description": "When it was provisioned, RFC 3339."
-          },
-          "expires_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When it stops accepting drops, RFC 3339."
-          },
-          "revoked_at": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "When it was revoked, RFC 3339."
-          },
-          "max_total_bytes": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 0.0,
-            "format": "uint64",
-            "description": "Cumulative bytes it accepts across every drop."
-          },
-          "max_file_count": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "maximum": 4294967295.0,
-            "minimum": 0.0,
-            "format": "uint32",
-            "description": "How many files it accepts."
-          },
-          "max_file_size": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 0.0,
-            "format": "uint64",
-            "description": "The largest single file it accepts."
-          },
-          "single_use": {
-            "type": "boolean",
-            "description": "Whether it ends after its first drop."
-          },
-          "has_passphrase": {
-            "type": "boolean",
-            "description": "Whether a guest must prove it knows a passphrase. The verifier itself is not returned."
-          },
-          "used_bytes": {
-            "type": "integer",
-            "minimum": 0.0,
-            "format": "uint64",
-            "description": "Bytes deposited through it."
-          },
-          "used_files": {
-            "type": "integer",
-            "maximum": 4294967295.0,
-            "minimum": 0.0,
-            "format": "uint32",
-            "description": "Files deposited through it."
-          },
-          "sealed_drop_key": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The sealed private half of its Drop Key, base64, as it was provisioned. Absent for a link\nfrom before the server kept it, through which no drop can be opened."
-          }
-        },
-        "type": "object",
-        "required": [
-          "opaque_id",
-          "crypto_suite_id",
-          "created_at",
-          "single_use",
-          "has_passphrase",
-          "used_bytes",
-          "used_files"
-        ],
-        "description": "One of the caller's upload links."
-      },
-      "UploadLinksResponse": {
-        "properties": {
-          "links": {
-            "items": {
-              "$ref": "#/components/schemas/UploadLinkResponse"
-            },
-            "type": "array",
-            "description": "Every link the caller provisioned, oldest first, whatever its state: a drop that arrived\nbefore its link ended still needs the link's key."
-          }
-        },
-        "type": "object",
-        "required": [
-          "links"
-        ],
-        "description": "The caller's upload links."
-      },
       "ManifestEnvelope": {
         "properties": {
           "crypto_suite_id": {
@@ -42354,6 +42152,122 @@
           "drops"
         ],
         "description": "The owner's pending drops."
+      },
+      "UploadLinkResponse": {
+        "properties": {
+          "opaque_id": {
+            "type": "string",
+            "description": "The opaque id: the last path segment of the link's URL."
+          },
+          "crypto_suite_id": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "format": "uint16",
+            "description": "The suite a drop is sealed under."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "When it was provisioned, RFC 3339."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it stops accepting drops, RFC 3339."
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was revoked, RFC 3339."
+          },
+          "max_total_bytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "Cumulative bytes it accepts across every drop."
+          },
+          "max_file_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "How many files it accepts."
+          },
+          "max_file_size": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "The largest single file it accepts."
+          },
+          "single_use": {
+            "type": "boolean",
+            "description": "Whether it ends after its first drop."
+          },
+          "has_passphrase": {
+            "type": "boolean",
+            "description": "Whether a guest must prove it knows a passphrase. The verifier itself is not returned."
+          },
+          "used_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "Bytes deposited through it."
+          },
+          "used_files": {
+            "type": "integer",
+            "maximum": 4294967295.0,
+            "minimum": 0.0,
+            "format": "uint32",
+            "description": "Files deposited through it."
+          },
+          "sealed_drop_key": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sealed private half of its Drop Key, base64, as it was provisioned. Absent for a link\nfrom before the server kept it, through which no drop can be opened."
+          }
+        },
+        "type": "object",
+        "required": [
+          "opaque_id",
+          "crypto_suite_id",
+          "created_at",
+          "single_use",
+          "has_passphrase",
+          "used_bytes",
+          "used_files"
+        ],
+        "description": "One of the caller's upload links."
+      },
+      "UploadLinksResponse": {
+        "properties": {
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/UploadLinkResponse"
+            },
+            "type": "array",
+            "description": "Every link the caller provisioned, oldest first, whatever its state: a drop that arrived\nbefore its link ended still needs the link's key."
+          }
+        },
+        "type": "object",
+        "required": [
+          "links"
+        ],
+        "description": "The caller's upload links."
       },
       "EscrowedAlbumKeys": {
         "properties": {
