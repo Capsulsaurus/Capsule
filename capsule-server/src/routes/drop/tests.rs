@@ -47,6 +47,10 @@ impl CounterStore for DownCounters {
     fn reset<'a>(&'a self, _: &'a CounterKey) -> StoreFuture<'a, ()> {
         down()
     }
+
+    fn refund<'a>(&'a self, _: &'a crate::counter::Charged) -> StoreFuture<'a, bool> {
+        down()
+    }
 }
 
 fn counters(store: Arc<dyn CounterStore>) -> CounterContext {

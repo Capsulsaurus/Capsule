@@ -187,6 +187,10 @@ impl crate::counter::CounterStore for DownCounters {
     fn reset<'a>(&'a self, _: &'a CounterKey) -> crate::store::StoreFuture<'a, ()> {
         down()
     }
+
+    fn refund<'a>(&'a self, _: &'a crate::counter::Charged) -> crate::store::StoreFuture<'a, bool> {
+        down()
+    }
 }
 
 fn counters(store: std::sync::Arc<dyn crate::counter::CounterStore>) -> CounterContext {

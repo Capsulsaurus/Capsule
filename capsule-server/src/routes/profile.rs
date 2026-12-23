@@ -54,7 +54,7 @@ use crate::auth::{
     sign_in,
 };
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey};
+use crate::counter::CounterContext;
 use crate::store::UserId;
 
 /// The account's own facts, and the credential it opens sessions with.
@@ -454,7 +454,7 @@ pub async fn change_password(
     }
 
     // Charged to the session, as a re-authentication is: a stolen session is what guesses here.
-    let mut charged = sign_in::charge_session(&counters, &credential.session).await?;
+    let mut attempt = sign_in::charge_session(&counters, &credential.session).await?;
 
     // The same method a sign-in takes, so the timing equalization applies here too. The account comes from the credential and never from the request, which is what
     // stops this being a way to test another account's password.
@@ -462,14 +462,16 @@ pub async fn change_password(
         .accounts()
         .authenticate_user(&user, &request.current_password)
         .await
-        .map_err(|error: DirectoryError| {
+    {
+        Ok(Authentication::Granted(_)) => {}
+        Err(error) => {
             tracing::error!(%error, %user, "the account directory could not verify a password");
-            ChangePasswordRejection::Unavailable {
+            sign_in::undecided(&counters, attempt).await;
+            return Err(ChangePasswordRejection::Unavailable {
                 code: error_codes::AUTH_UNAVAILABLE.into(),
-            }
-        })? {
-        Authentication::Granted(_) => {}
-        Authentication::Refused(_) => {
+            });
+        }
+        Ok(Authentication::Refused(_)) => {
             tracing::info!(%user, "a password change was refused: the current password is wrong");
             return Err(ChangePasswordRejection::CurrentPasswordInvalid {
                 code: error_codes::AUTH_CURRENT_PASSWORD_INVALID.into(),
@@ -504,16 +506,14 @@ pub async fn change_password(
     match auth.profiles().read(&user).await {
         Ok(record) => {
             if let Some(email) = record.and_then(|record| record.email) {
-                charged.push(CounterKey::SignInAddress(
-                    auth.account_key().hash_address(&email).as_str().to_owned(),
-                ));
+                attempt.also_ends(&auth.account_key().hash_address(&email));
             }
         }
         Err(error) => {
             tracing::warn!(%error, %user, "an address's run of failures was not cleared");
         }
     }
-    sign_in::succeeded(&counters, &charged).await;
+    sign_in::succeeded(&counters, attempt).await;
 
     // Everything, including this session — then this session again, under the same id. See the
     // operation docs for why a failure here is logged rather than returned.

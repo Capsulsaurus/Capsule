@@ -54,6 +54,9 @@ conformance_cases! {
     a_zero_charge_writes_nothing,
     a_run_of_failures_makes_each_next_attempt_wait_longer,
     a_run_is_forgotten_after_a_quiet_period_and_ended_by_a_reset,
+    a_refund_takes_back_one_charge_and_no_other,
+    a_late_refund_forgives_no_later_charge,
+    a_refunded_attempt_leaves_the_run_as_it_was,
 }
 
 /// The one case that races, on the runtime that lets it.

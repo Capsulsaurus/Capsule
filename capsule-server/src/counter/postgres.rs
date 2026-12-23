@@ -17,7 +17,7 @@
 use jiff::{SignedDuration, Timestamp};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
 
-use super::{Backoff, Budget, COUNTER_STORE, CounterKey, CounterStore, Verdict};
+use super::{Backoff, Budget, COUNTER_STORE, Charged, CounterKey, CounterStore, Verdict};
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
 use crate::store::{StoreError, StoreFuture, deadline};
@@ -352,6 +352,62 @@ impl CounterStore for PostgresCounters {
                 tracing::debug!(counter = key.as_str(), "a counter window was cleared");
             }
             Ok(())
+        })
+    }
+
+    fn refund<'a>(&'a self, charged: &'a Charged) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let key = &charged.key;
+            // The row holds microseconds, so the charge is compared in them.
+            let charged = Charged {
+                at: from_micros(to_micros(charged.at)).unwrap_or(charged.at),
+                ..charged.clone()
+            };
+            let transaction = self
+                .connection
+                .begin()
+                .await
+                .map_err(PORT.failing("beginning a refund"))?;
+            lock_key(&transaction, key).await?;
+            // Whatever the row's window is: nothing reads one that has ended.
+            let held = open_window(&transaction, key, SignedDuration::MAX, charged.at).await?;
+            let Some((hits, opened_at)) = held.and_then(|held| {
+                let hits = u32::try_from(held.hits).unwrap_or(u32::MAX);
+                charged.undone(hits, held.opened_at)
+            }) else {
+                tracing::debug!(counter = key.as_str(), "a charge was not refunded");
+                return Ok(false);
+            };
+            let [kind, scope] = key_values(key);
+            let written = if hits == 0 {
+                statement(
+                    "DELETE FROM rate_counters WHERE kind = $1 AND scope = $2",
+                    [kind, scope],
+                )
+            } else {
+                // The row may be collected as long after its start as it could before.
+                statement(
+                    "UPDATE rate_counters SET hits = $3, opened_at = $4, \
+                       expires_at = expires_at - opened_at + $4 \
+                     WHERE kind = $1 AND scope = $2",
+                    [
+                        kind,
+                        scope,
+                        Value::from(i64::from(hits)),
+                        Value::from(to_micros(opened_at)),
+                    ],
+                )
+            };
+            transaction
+                .execute_raw(written)
+                .await
+                .map_err(PORT.failing("refunding a charge"))?;
+            transaction
+                .commit()
+                .await
+                .map_err(PORT.failing("committing a refund"))?;
+            tracing::debug!(counter = key.as_str(), hits, "a charge was refunded");
+            Ok(true)
         })
     }
 }

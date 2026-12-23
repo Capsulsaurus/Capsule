@@ -39,7 +39,7 @@ flowchart LR
 
 :::rules[How a budget is charged]{complete}
 
-R1. A charge and its decision are one atomic operation. A budget is charged before the work it protects, on every attempt whatever the outcome, so a caller who guesses right on the last try has paid for every try.
+R1. A charge and its decision are one atomic operation. A budget is charged before the work it protects, on every attempt whatever the outcome, so a caller who guesses right on the last try has paid for every try. The one exception is a password check that reaches no decision (:rule[design/authentication#L8]).
 
 R2. A key derived from caller input is built only after the input is validated, or goes to one fixed bucket.
 
@@ -165,7 +165,7 @@ F4. Discovery and the version endpoint answer without the database.
 
 ## Validation
 
-The counter contract runs against both stores: `counter/conformance.rs::concurrent_hits_admit_exactly_the_budget` and `counter/conformance.rs::a_window_admits_exactly_its_budget_and_then_refuses`. `counter/split/tests.rs::only_the_per_chunk_throughput_budgets_are_process_local` pins :rule[R7]. `client_addr/tests.rs::a_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored` and `auth.rs::an_ipv6_source_is_limited_per_slash_64` cover :rule[R4]. `share.rs::a_saturated_limiter_partition_is_a_429_and_not_an_outage` covers :rule[F3]. `storage.rs::the_deep_budget_throttles_the_deep_half_and_keeps_the_structural_one` covers :rule[B7] and `share.rs::served_bytes_are_limited_per_source_and_then_per_link` covers :rule[B8]. `conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route` covers :rule[F2].
+The counter contract runs against both stores: `counter/conformance.rs::concurrent_hits_admit_exactly_the_budget` and `counter/conformance.rs::a_window_admits_exactly_its_budget_and_then_refuses`. A refund takes back one charge and never a later one: `counter/conformance.rs::a_refund_takes_back_one_charge_and_no_other`, `counter/conformance.rs::a_late_refund_forgives_no_later_charge` and `counter/conformance.rs::a_refunded_attempt_leaves_the_run_as_it_was`. `counter/split/tests.rs::only_the_per_chunk_throughput_budgets_are_process_local` pins :rule[R7]. `client_addr/tests.rs::a_spoofed_forwarded_for_from_an_untrusted_peer_is_ignored` and `auth.rs::an_ipv6_source_is_limited_per_slash_64` cover :rule[R4]. `share.rs::a_saturated_limiter_partition_is_a_429_and_not_an_outage` covers :rule[F3]. `storage.rs::the_deep_budget_throttles_the_deep_half_and_keeps_the_structural_one` covers :rule[B7] and `share.rs::served_bytes_are_limited_per_source_and_then_per_link` covers :rule[B8]. `conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route` covers :rule[F2].
 
 `counter/tests.rs::every_key_has_a_documented_budget_and_every_documented_budget_a_key` pins :rule[R8] in both directions, against the code and the table above. The budgets of :rule[B3] to :rule[B6] are covered by `auth.rs::refreshes_are_budgeted_per_lineage`, `revoke.rs::challenges_are_budgeted_per_account`, `oidc.rs::beginning_and_calling_back_are_budgeted_per_source`, `enroll.rs::a_device_add_is_budgeted_at_every_step` and `escrow.rs::recovery_fetches_are_budgeted_per_account`. `store/conformance.rs::relayed_payloads_drain_in_order_and_by_direction` holds the mailbox bound against racing posts.
 

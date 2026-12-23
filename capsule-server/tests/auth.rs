@@ -377,6 +377,42 @@ async fn a_strangers_failures_do_not_stop_an_owner_proving_a_password_again() {
 }
 
 #[tokio::test]
+async fn an_outage_is_not_counted_as_a_wrong_password() {
+    let fixture = Fixture::working();
+    let pair = login(&fixture).await;
+    let bearer = format!("Bearer {}", pair.access_token);
+    let token = pair.device_token.expect("a sign-in returns a device token");
+    let from = |n: u32| format!("203.0.113.{n}");
+    // Past each budget: the address's free failures, the device's ten and the session's five.
+    fixture.accounts.set_unavailable(true);
+    for n in 0..=capsule_server::counter::budgets::SIGN_IN_DEVICE.limit {
+        for device_token in [None, Some(token.as_str())] {
+            login_from(&fixture, &from(n), EMAIL, PASSWORD, device_token)
+                .await
+                .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        fixture
+            .client
+            .post("/v1/auth/reauthenticate")
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+            .json(&json!({ "password": PASSWORD }))
+            .send()
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    fixture.accounts.set_unavailable(false);
+    login_from(&fixture, &from(99), EMAIL, "a guess", Some(&token))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    // And the address still has every free failure it began with.
+    fixture.slow_address(EMAIL).await;
+
+    fixture.client.assert_conformance();
+}
+
+#[tokio::test]
 async fn login_answers_500_when_the_account_directory_cannot_answer() {
     let fixture = Fixture::working();
     fixture.accounts.set_unavailable(true);

@@ -556,16 +556,28 @@ async fn changing_a_password_answers_500_when_the_directory_cannot() {
     let bearer = fixture.bearer().await;
     fixture.accounts.set_unavailable(true);
 
-    let body: Value = change(
+    // Past the session's budget: none of these is a wrong password, so none is counted.
+    for _ in 0..=capsule_server::counter::budgets::SESSION_REAUTH.limit {
+        let body: Value = change(
+            &fixture,
+            &bearer,
+            PASSWORD,
+            NEW_PASSWORD,
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await
+        .json();
+        assert_eq!(body["code"], "error.auth.unavailable");
+    }
+    fixture.accounts.set_unavailable(false);
+    change(
         &fixture,
         &bearer,
         PASSWORD,
         NEW_PASSWORD,
-        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::NO_CONTENT,
     )
-    .await
-    .json();
-    assert_eq!(body["code"], "error.auth.unavailable");
+    .await;
 }
 
 #[tokio::test]

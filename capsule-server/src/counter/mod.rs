@@ -738,6 +738,40 @@ impl Verdict {
     }
 }
 
+/// One admitted charge, as [`CounterStore::refund`] needs it to be taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charged {
+    /// What was charged.
+    pub key: CounterKey,
+    /// When, exactly as the charge was told.
+    pub at: Timestamp,
+    /// The pacing it was charged under through [`CounterStore::back_off`], or `None` for one hit
+    /// against a [`Budget`].
+    pub backoff: Option<Backoff>,
+}
+
+impl Charged {
+    /// What a window opened at `opened_at` and holding `hits` becomes without this charge: the
+    /// hits that are left and the start they count from, or `None` when the charge is not known
+    /// to be in it and nothing may change.
+    ///
+    /// The one copy of the rule both adapters apply, under the lock that guards the window.
+    fn undone(&self, hits: u32, opened_at: Timestamp) -> Option<(u32, Timestamp)> {
+        let left = hits.checked_sub(1)?;
+        match self.backoff {
+            // A window that opened after the charge is a later one and never held it.
+            None => (opened_at <= self.at).then_some((left, opened_at)),
+            // A run starts again at each attempt, so any other start means somebody has tried
+            // since, or a success ended the run this was in. The attempt was admitted, so the
+            // wait before it was over: it is over again, and no shorter than it was.
+            Some(backoff) => (opened_at == self.at).then(|| {
+                let start = self.at.checked_sub(backoff.delay(left)).unwrap_or(self.at);
+                (left, start)
+            }),
+        }
+    }
+}
+
 /// The counter port.
 pub trait CounterStore: std::fmt::Debug + Send + Sync {
     /// Charge one hit against `key`'s budget and decide, as one operation.
@@ -828,6 +862,18 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
     /// consecutive failures, so a success is not merely one more event, it ends the run. It ends a
     /// [`Self::back_off`] run too.
     fn reset<'a>(&'a self, key: &'a CounterKey) -> StoreFuture<'a, ()>;
+
+    /// Take back one admitted charge of one unit, answering whether it did.
+    ///
+    /// For work that ended without the decision the charge pays for. **Only that charge goes**,
+    /// and every other one stays, which is why this is not [`Self::reset`]: whoever can make the
+    /// work fail could otherwise clear a run of real failures. `false` means the charge could not
+    /// be told apart from a later one, because its window ended, the run was reset, or somebody
+    /// has attempted since in a [`Self::back_off`] run. It then stays, so a refund errs towards
+    /// counting and never forgives another caller's attempt.
+    ///
+    /// Call it at most once per charge.
+    fn refund<'a>(&'a self, charged: &'a Charged) -> StoreFuture<'a, bool>;
 }
 
 /// How many simultaneously live windows each [`CounterKey`] variant may hold.
@@ -1508,6 +1554,36 @@ impl CounterStore for InMemoryCounters {
             Ok(())
         })
     }
+
+    fn refund<'a>(&'a self, charged: &'a Charged) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let key = &charged.key;
+            let partition = self.partition(key);
+            let mut windows = lock(&partition.windows);
+            let Some((held, (hits, opened_at))) = windows.get(key).copied().and_then(|held| {
+                let undone = charged.undone(held.hits, held.opened_at)?;
+                Some((held, undone))
+            }) else {
+                tracing::debug!(counter = key.as_str(), "a charge was not refunded");
+                return Ok(false);
+            };
+            if hits == 0 {
+                windows.remove(key);
+            } else {
+                let updated = Window {
+                    hits,
+                    opened_at,
+                    purge_after: charged.backoff.map_or(held.purge_after, |backoff| {
+                        crate::store::deadline(opened_at, backoff.quiet)
+                    }),
+                };
+                windows.insert(key.clone(), updated);
+                partition.note_lapse(updated.purge_after);
+            }
+            tracing::debug!(counter = key.as_str(), hits, "a charge was refunded");
+            Ok(true)
+        })
+    }
 }
 
 /// How many kibibytes `bytes` is charged as: rounded up, so nothing is free.
@@ -1574,14 +1650,49 @@ impl CounterContext {
         self.settle(key, budget, answer)
     }
 
-    /// [`CounterStore::back_off`], answering as [`Self::admit`] does.
+    /// [`Self::admit`], returning the charge so [`Self::refund`] can take it back.
     ///
     /// # Errors
     ///
     /// The [`Refusal`] to render.
-    pub async fn back_off(&self, key: &CounterKey, backoff: Backoff) -> Result<(), Refusal> {
-        let answer = self.counters.back_off(key, backoff, self.clock.now()).await;
-        self.settle(key, Budget::new(backoff.free, backoff.cap), answer)
+    pub async fn admit_refundable(
+        &self,
+        key: CounterKey,
+        budget: Budget,
+    ) -> Result<Charged, Refusal> {
+        let at = self.clock.now();
+        let answer = self.counters.hit(&key, budget, at).await;
+        self.settle(&key, budget, answer)?;
+        Ok(Charged {
+            key,
+            at,
+            backoff: None,
+        })
+    }
+
+    /// [`CounterStore::back_off`], answering as [`Self::admit_refundable`] does.
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn back_off(&self, key: CounterKey, backoff: Backoff) -> Result<Charged, Refusal> {
+        let at = self.clock.now();
+        let answer = self.counters.back_off(&key, backoff, at).await;
+        self.settle(&key, Budget::new(backoff.free, backoff.cap), answer)?;
+        Ok(Charged {
+            key,
+            at,
+            backoff: Some(backoff),
+        })
+    }
+
+    /// Take back a charge whose work reached no decision ([`CounterStore::refund`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::hit`]. The charge then stays.
+    pub async fn refund(&self, charged: &Charged) -> Result<bool, crate::store::StoreError> {
+        self.counters.refund(charged).await
     }
 
     /// The [`Refusal`] a charge or a peek against `key` amounts to.

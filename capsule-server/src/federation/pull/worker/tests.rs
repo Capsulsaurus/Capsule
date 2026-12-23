@@ -96,6 +96,10 @@ impl CounterStore for Faulty {
     fn reset<'a>(&'a self, key: &'a CounterKey) -> StoreFuture<'a, ()> {
         self.inner.reset(key)
     }
+
+    fn refund<'a>(&'a self, charged: &'a crate::counter::Charged) -> StoreFuture<'a, bool> {
+        self.inner.refund(charged)
+    }
 }
 
 /// A [`Puller`] that answers a scripted sequence of reports and records every call.

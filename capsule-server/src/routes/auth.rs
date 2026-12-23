@@ -760,7 +760,7 @@ pub async fn login_user(
 
     sign_in::charge_source(&counters, client.source_key()).await?;
     let address = auth.account_key().hash_address(&request.email);
-    let charged = match sign_in::charge_address(
+    let attempt = match sign_in::charge_address(
         &counters,
         auth.account_key(),
         &address,
@@ -769,7 +769,7 @@ pub async fn login_user(
     )
     .await
     {
-        Ok(charged) => charged,
+        Ok(attempt) => attempt,
         Err(refusal) => {
             if matches!(refusal, Refusal::Limited { .. }) {
                 record_throttled(&auth, &activity, &request.email).await;
@@ -780,18 +780,22 @@ pub async fn login_user(
 
     // The password crosses this line once and never comes back: `authenticate` borrows it, and
     // what returns is a decision.
-    let outcome = auth
+    let outcome = match auth
         .accounts()
         .authenticate(&request.email, &request.password)
         .await
-        .map_err(|error: DirectoryError| {
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
             tracing::error!(%error, "the account directory could not answer a sign-in");
-            LoginRejection::unavailable()
-        })?;
+            sign_in::undecided(&counters, attempt).await;
+            return Err(LoginRejection::unavailable());
+        }
+    };
 
     let user = match outcome {
         Authentication::Granted(user) => {
-            sign_in::succeeded(&counters, &charged).await;
+            sign_in::succeeded(&counters, attempt).await;
             user
         }
         // The account a refusal names goes to that account's activity log and nowhere else: not
@@ -1363,21 +1367,25 @@ pub async fn reauthenticate(
     // Charged to the session and never to the account, so a stranger's failures cannot stop an
     // owner re-proving, and a stolen session's guesses are bounded.
     sign_in::charge_source(&counters, client.source_key()).await?;
-    let charged = sign_in::charge_session(&counters, &credential.session).await?;
+    let attempt = sign_in::charge_session(&counters, &credential.session).await?;
 
     // The account is the credential's, never a request field: this operation must not be usable
     // to test another account's password.
-    let outcome = auth
+    let outcome = match auth
         .accounts()
         .authenticate_user(&user, &request.password)
         .await
-        .map_err(|error: DirectoryError| {
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
             tracing::error!(%error, %user, "the account directory could not answer a re-auth");
-            LoginRejection::unavailable()
-        })?;
+            sign_in::undecided(&counters, attempt).await;
+            return Err(LoginRejection::unavailable());
+        }
+    };
 
     match outcome {
-        Authentication::Granted(_) => sign_in::succeeded(&counters, &charged).await,
+        Authentication::Granted(_) => sign_in::succeeded(&counters, attempt).await,
         Authentication::Refused(_) => {
             tracing::info!(%user, "a re-authentication was refused: the password did not match");
             return Err(LoginRejection::invalid_credentials());

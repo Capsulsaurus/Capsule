@@ -152,6 +152,7 @@ design/authentication	L4	d28e96ddb1813815
 design/authentication	L5	38a42b8374f782b2
 design/authentication	L6	c04af79468e43d5f
 design/authentication	L7	159e231d0d5e39f5
+design/authentication	L8	98f73749d6b57ae6
 design/authentication	M1	60d4fb6acc1d8c33
 design/authentication	M2	357ab5003f8bca4d
 design/authentication	M3	ecb720182a340f68
@@ -1692,7 +1693,7 @@ design/rate-limits	F1	ee15dbae787d5a9b
 design/rate-limits	F2	ce5daef306099aa1
 design/rate-limits	F3	f2b6121826630b69
 design/rate-limits	F4	98bdabed67d26d26
-design/rate-limits	R1	8897f543af648718
+design/rate-limits	R1	cf54e772a22a10cc
 design/rate-limits	R2	9b07e60301747f90
 design/rate-limits	R3	c9744b8bba465204
 design/rate-limits	R4	cedff8bcafeb439e

@@ -24,11 +24,7 @@ impl Door {
         }
     }
 
-    async fn attempt(
-        &self,
-        address: &str,
-        token: Option<&str>,
-    ) -> Result<Vec<CounterKey>, Refusal> {
+    async fn attempt(&self, address: &str, token: Option<&str>) -> Result<Attempt, Refusal> {
         let address = self.keys.hash_address(address);
         charge_address(
             &self.counters,
@@ -43,7 +39,7 @@ impl Door {
     /// Fail at `address` until the next attempt has to wait.
     async fn slow(&self, address: &str) {
         for _ in 0..=budgets::SIGN_IN_ADDRESS.free {
-            self.attempt(address, None).await.expect("admitted");
+            let _failed = self.attempt(address, None).await.expect("admitted");
         }
         assert!(matches!(
             self.attempt(address, None).await,
@@ -58,11 +54,12 @@ const OWNER: &str = "somebody@example.test";
 async fn failures_at_one_address_slow_that_address_alone() {
     let door = Door::new();
     door.slow(OWNER).await;
-    door.attempt("nobody@example.test", None)
+    let _other = door
+        .attempt("nobody@example.test", None)
         .await
         .expect("another address has a run of its own");
     door.clock.advance(SignedDuration::from_secs(1));
-    door.attempt(OWNER, None).await.expect("the wait is over");
+    let _later = door.attempt(OWNER, None).await.expect("the wait is over");
 }
 
 #[tokio::test]
@@ -73,7 +70,8 @@ async fn a_device_that_signed_in_before_does_not_wait_for_strangers() {
     door.slow(OWNER).await;
 
     for _ in 0..budgets::SIGN_IN_DEVICE.limit {
-        door.attempt(OWNER, Some(&token))
+        let _failed = door
+            .attempt(OWNER, Some(&token))
             .await
             .expect("its own budget");
     }
@@ -109,8 +107,8 @@ async fn a_success_ends_every_run_it_was_charged_to() {
     let address = door.keys.hash_address(OWNER);
     let token = door.keys.mint_device_token(&address, door.clock.now());
     door.slow(OWNER).await;
-    let charged = door.attempt(OWNER, Some(&token)).await.expect("admitted");
-    succeeded(&door.counters, &charged).await;
+    let attempt = door.attempt(OWNER, Some(&token)).await.expect("admitted");
+    succeeded(&door.counters, attempt).await;
     door.slow(OWNER).await;
 }
 
@@ -119,12 +117,42 @@ async fn one_session_guesses_a_bounded_number_of_times() {
     let door = Door::new();
     let session = SessionId::new("s1");
     for _ in 0..budgets::SESSION_REAUTH.limit {
-        charge_session(&door.counters, &session)
+        let _failed = charge_session(&door.counters, &session)
             .await
             .expect("admitted");
     }
     assert!(charge_session(&door.counters, &session).await.is_err());
-    charge_session(&door.counters, &SessionId::new("s2"))
+    let _other = charge_session(&door.counters, &SessionId::new("s2"))
         .await
         .expect("another session is not slowed");
+}
+
+#[tokio::test]
+async fn a_check_with_no_decision_costs_no_run_and_forgives_no_failure() {
+    let door = Door::new();
+    let address = door.keys.hash_address(OWNER);
+    let token = door.keys.mint_device_token(&address, door.clock.now());
+    let session = SessionId::new("s1");
+    door.slow(OWNER).await;
+    door.clock.advance(SignedDuration::from_secs(1));
+
+    // However long the outage, the owner may try again at once.
+    for _ in 0..50 {
+        let by_address = door.attempt(OWNER, None).await.expect("on time");
+        undecided(&door.counters, by_address).await;
+        let by_device = door.attempt(OWNER, Some(&token)).await.expect("unspent");
+        undecided(&door.counters, by_device).await;
+        let by_session = charge_session(&door.counters, &session)
+            .await
+            .expect("unspent");
+        undecided(&door.counters, by_session).await;
+    }
+
+    // The failures before the outage still count: the next one waits two seconds, not one.
+    let _failed = door.attempt(OWNER, None).await.expect("on time");
+    door.clock.advance(SignedDuration::from_secs(1));
+    assert!(matches!(
+        door.attempt(OWNER, None).await,
+        Err(Refusal::Limited { .. })
+    ));
 }
