@@ -55,6 +55,7 @@ use crate::auth::{
 };
 use crate::client_addr::ClientAddr;
 use crate::counter::CounterContext;
+use crate::problem::RetryAfterHeader;
 use crate::store::UserId;
 
 /// The account's own facts, and the credential it opens sessions with.
@@ -202,6 +203,9 @@ pub enum ProfileRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -235,6 +239,9 @@ pub enum UpdateProfileRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -284,6 +291,9 @@ pub enum ChangePasswordRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The credential is valid and names an account the directory does not hold.
@@ -302,6 +312,9 @@ pub enum ChangePasswordRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -329,6 +342,7 @@ pub async fn get_profile(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the account directory could not read a profile");
             ProfileRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -375,6 +389,7 @@ pub async fn update_profile(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the account directory could not update a profile");
             UpdateProfileRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -468,6 +483,7 @@ pub async fn change_password(
             tracing::error!(%error, %user, "the account directory could not verify a password");
             sign_in::undecided(&counters, attempt).await;
             return Err(ChangePasswordRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             });
         }
@@ -487,6 +503,7 @@ pub async fn change_password(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the account directory could not change a password");
             ChangePasswordRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })? {

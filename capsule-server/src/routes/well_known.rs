@@ -40,6 +40,7 @@ use serde::{Deserialize, Serialize};
 use crate::attestation::AttestationContext;
 use crate::discovery::revocation::MAX_STALENESS;
 use crate::discovery::{DeprecationAnnouncement, DiscoveryContext};
+use crate::problem::RetryAfterHeader;
 
 /// The discovery surface: what a client or peer can learn without an account.
 #[derive(Tag)]
@@ -311,6 +312,7 @@ pub async fn revoked_jti(
     let published = discovery.revocations().published().await.map_err(|error| {
         tracing::error!(%error, "the revocation list could not be read");
         RevokedJtiError::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_REVOCATIONS_UNAVAILABLE.into(),
         }
     })?;
@@ -340,6 +342,9 @@ pub enum RevokedJtiError {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 

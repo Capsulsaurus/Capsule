@@ -121,6 +121,7 @@ use crate::blob::ContentAddress;
 use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::index::{FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome};
 use crate::ledger::LedgerEvent;
+use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, AssetId, OwnerId};
 use crate::upload::envelope::{GateContext, GateReject, ManifestEnvelope, check_op};
 use crate::upload::{AlbumWriteAccess, UploadContext};
@@ -285,6 +286,9 @@ pub enum OpRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -763,6 +767,7 @@ impl OpRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
         }
     }

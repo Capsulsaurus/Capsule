@@ -9,6 +9,7 @@ use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::health::HealthContext;
+use crate::problem::RetryAfterHeader;
 
 /// What a probe reads when the answer is yes.
 #[derive(Schema, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,9 @@ pub enum ReadinessRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -55,6 +59,7 @@ pub async fn readyz(
         Ok(Json(HealthResponse::ok()))
     } else {
         Err(ReadinessRejection::NotReady {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::STORAGE_UNAVAILABLE.into(),
         })
     }

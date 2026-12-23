@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::{AccessToken, AuthContext};
+use crate::problem::RetryAfterHeader;
 use crate::store::{SessionId, SessionRecord, UserId};
 
 /// The devices surface: which sessions an account has, ending one, and the signed device
@@ -153,6 +154,9 @@ pub enum ListDevicesRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -179,6 +183,9 @@ pub enum RevokeSessionRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -201,6 +208,7 @@ pub async fn list_devices(
         .map_err(|error| {
             tracing::error!(%error, %user, "the session store could not list");
             ListDevicesRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -212,6 +220,7 @@ pub async fn list_devices(
         .map_err(|error| {
             tracing::error!(%error, %user, "the cohort map could not be read");
             ListDevicesRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -272,6 +281,7 @@ pub async fn revoke_session(
         .map_err(|error| {
             tracing::error!(%error, %user, "the session store could not be read for a revoke");
             RevokeSessionRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -289,6 +299,7 @@ pub async fn revoke_session(
         .map_err(|error| {
             tracing::error!(%error, %user, "the session store could not close a session");
             RevokeSessionRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;

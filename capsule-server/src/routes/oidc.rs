@@ -70,6 +70,7 @@ use crate::auth::{
 };
 use crate::client_addr::ClientAddr;
 use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
+use crate::problem::RetryAfterHeader;
 use crate::store::{
     AuthorizationCode, DevicePollSlot, LineageId, OidcDeviceHandle, OidcState,
     PendingAuthorization, PendingDeviceAuthorization, StoreError,
@@ -215,6 +216,9 @@ pub enum OidcAuthorizeRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The pending-ceremony store is at its ceiling. Retryable: ceremonies expire in minutes.
@@ -232,6 +236,9 @@ pub enum OidcAuthorizeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The provider could not be reached, or a store could not answer.
@@ -246,6 +253,9 @@ pub enum OidcAuthorizeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -262,6 +272,9 @@ pub enum OidcCallbackRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The `state` is unknown, already redeemed, or expired. One answer for all three.
@@ -327,6 +340,9 @@ pub enum OidcCallbackRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -353,6 +369,7 @@ impl OidcAuthorizeRejection {
     /// The store refused a write because it is full.
     fn at_capacity() -> Self {
         Self::AtCapacity {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_OIDC_AT_CAPACITY.into(),
         }
     }
@@ -360,6 +377,7 @@ impl OidcAuthorizeRejection {
     /// The identity provider could not answer.
     fn provider_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_OIDC_UNAVAILABLE.into(),
         }
     }
@@ -367,6 +385,7 @@ impl OidcAuthorizeRejection {
     /// A Capsule store could not answer.
     fn store_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -408,12 +427,14 @@ impl OidcCallbackRejection {
 
     fn provider_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_OIDC_UNAVAILABLE.into(),
         }
     }
 
     fn store_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -1062,6 +1083,9 @@ pub enum OidcDeviceRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The pending-device store is at its ceiling. Retryable: ceremonies expire in minutes.
@@ -1071,6 +1095,9 @@ pub enum OidcDeviceRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The provider could not be reached, or a store could not answer — `error.auth.
@@ -1081,6 +1108,9 @@ pub enum OidcDeviceRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1107,18 +1137,21 @@ impl OidcDeviceRejection {
 
     fn at_capacity() -> Self {
         Self::AtCapacity {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_OIDC_AT_CAPACITY.into(),
         }
     }
 
     fn provider_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_OIDC_UNAVAILABLE.into(),
         }
     }
 
     fn store_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -1202,6 +1235,9 @@ pub enum OidcDevicePollRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1250,12 +1286,14 @@ impl OidcDevicePollRejection {
 
     fn provider_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_OIDC_UNAVAILABLE.into(),
         }
     }
 
     fn store_unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }

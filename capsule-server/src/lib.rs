@@ -135,11 +135,6 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // scheme's `401`, the gate's own `426` — because each of those is produced beneath this
         // and passes back up through it. See [`negotiation`].
         .intercept(negotiation::Negotiation::new())
-        // `Retry-After` on every problem that names a retry instant — a `429` from any limiter,
-        // and the upload surface's `503` and `507` (transfer/upload.md, Hostile Clients). Router-
-        // wide for the reason `Negotiation` is: the refusals it reads are produced beneath it on
-        // every surface. See [`problem::RetryAfter`].
-        .intercept(problem::RetryAfter::new())
         // The body-size cap is **not** mounted here. It sits on every group below instead — each
         // group carrying the cap its own operations need — because Kynos refuses two `413`
         // producers on one route, so a router-wide cap would leave no group room for a tighter
@@ -269,9 +264,6 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
                 .intercept(upload::body::LengthlessChunkDeadline::new())
                 .intercept(limits::body_size())
                 .intercept(negotiation::ProtocolGate::new())
-                // `X-Capsule-Committed` on a `409 range_conflict`, lifted from the problem's
-                // body as `Retry-After` is router-wide.
-                .intercept(routes::upload::CommittedOnRefusal::new())
                 .mount(kynos::routes![routes::upload::append_chunk]),
         )
         // Federation's lifecycle: minting, revoking and refreshing the capability a peer pulls
@@ -429,11 +421,8 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
 /// `405`). The body-size cap is not in it: each group carries its own (see [`router`] and
 /// [`limits`]), and the groups' stacks are the opaque last parameter of [`router`]'s type.
 pub type ServerInterceptors = Cons<
-    problem::RetryAfter,
-    Cons<
-        negotiation::Negotiation,
-        Cons<problem::CodedProblems, Cons<request_span::RequestSpan, ()>>,
-    >,
+    negotiation::Negotiation,
+    Cons<problem::CodedProblems, Cons<request_span::RequestSpan, ()>>,
 >;
 
 /// Builds the service the server and the in-process tests both drive.
@@ -511,12 +500,6 @@ pub fn openapi() -> kynos::Result<kynos::openapi::Document> {
     // The same gap for [`request_span::RequestSpan`]'s `X-Request-Id`, which rides every
     // response the router sends, problems and fallbacks included.
     openapi::describe_request_id_header(&mut document);
-    // `Retry-After` is attached to a problem that names a retry instant and to nothing else, so
-    // it is declared there and taken off the success responses Kynos files an interceptor's
-    // headers under.
-    openapi::describe_retry_after_header(&mut document);
-    // The same gap for the chunk route's `X-Capsule-Committed` on a `409 range_conflict`.
-    openapi::describe_refusal_committed_header(&mut document);
     // What every operation shares — negotiation, the bearer scheme, the error contract — as the
     // document's description, from `openapi/contract.md`.
     openapi::describe_contract(&mut document);

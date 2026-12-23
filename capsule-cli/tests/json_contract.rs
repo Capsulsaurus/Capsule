@@ -1640,7 +1640,10 @@ fn library_check_json_reports_repairs_and_lists_the_quarantine() {
         run_document(&scratch, &args)
     };
     insta::assert_snapshot!("library_check_damaged", verb("check", &[]));
-    insta::assert_snapshot!("library_check_repaired", verb("check", &["--content", "--repair"]));
+    insta::assert_snapshot!(
+        "library_check_repaired",
+        verb("check", &["--content", "--repair"])
+    );
     insta::assert_snapshot!("library_quarantine", verb("quarantine", &[]));
 }
 

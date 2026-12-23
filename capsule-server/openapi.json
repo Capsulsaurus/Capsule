@@ -406,6 +406,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -436,14 +445,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
               }
             },
             "content": {
@@ -457,6 +458,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -1029,6 +1039,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -1072,6 +1091,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -1341,6 +1369,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -1427,6 +1461,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -2004,6 +2047,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -2282,6 +2334,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -2583,6 +2641,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -2866,6 +2933,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -3325,6 +3398,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -3814,6 +3893,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -3901,6 +3986,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -4227,6 +4321,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -4673,6 +4773,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -4760,6 +4866,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -5086,6 +5201,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -5552,6 +5673,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -6041,6 +6168,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -6409,6 +6542,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -6994,6 +7133,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -7288,6 +7433,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -7605,6 +7759,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -7734,6 +7894,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -8104,6 +8273,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -8441,6 +8616,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -8725,6 +8909,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -9062,6 +9252,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -9553,6 +9752,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -9596,6 +9804,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -10082,6 +10299,15 @@
           "429": {
             "description": "Too many sign-ins",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -10125,6 +10351,15 @@
           "503": {
             "description": "Sign-in capacity reached; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -10404,6 +10639,12 @@
           "503": {
             "description": "Service Unavailable; Sign-in capacity reached; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -10748,6 +10989,15 @@
           "429": {
             "description": "Too many sign-ins",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -11275,6 +11525,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -11447,6 +11706,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -11933,6 +12201,15 @@
           "429": {
             "description": "Too many sign-ins",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -11976,6 +12253,15 @@
           "503": {
             "description": "Sign-in capacity reached; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -12591,6 +12877,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -12860,6 +13155,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -12946,6 +13247,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -13523,6 +13833,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -13553,14 +13872,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
               }
             },
             "content": {
@@ -13574,6 +13885,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -13853,6 +14173,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -13939,6 +14268,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -14339,6 +14677,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -14425,6 +14772,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -14701,6 +15057,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -15150,6 +15512,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -15734,6 +16102,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -16112,6 +16486,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -16660,6 +17040,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -17168,6 +17554,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -17795,6 +18187,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -17824,14 +18222,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -18292,6 +18682,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -18321,14 +18717,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -18760,6 +19148,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -18789,14 +19183,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -19042,6 +19428,20 @@
           "409": {
             "description": "Range conflict; Too many ranges in flight; Too fragmented; Session not active",
             "headers": {
+              "X-Capsule-Committed": {
+                "description": "On `error.upload.range_conflict`, the session's committed set to re-plan from:\ncomma-separated inclusive byte ranges, as `HEAD` spells it. Absent on every other refusal.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, when the problem carries a `retry_after` instant.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -19069,20 +19469,6 @@
               "X-Request-Id": {
                 "description": "The UUIDv7 this server minted for the request. Quote it when reporting a failure: it names the request's log lines. Never taken from the client.",
                 "required": true,
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
-              },
-              "X-Capsule-Committed": {
-                "description": "On `error.upload.range_conflict`, the session's committed set to re-plan from: comma-separated inclusive byte ranges, as `HEAD` spells it. Absent on every other refusal.",
                 "schema": {
                   "type": "string"
                 }
@@ -19185,6 +19571,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -19214,14 +19609,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -19236,6 +19623,15 @@
           "507": {
             "description": "Insufficient storage",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -19265,14 +19661,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -19528,6 +19916,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -19829,6 +20223,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -19858,14 +20261,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -20121,6 +20516,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -20662,6 +21063,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -21068,6 +21475,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -21609,6 +22022,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -22024,6 +22443,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -22608,6 +23033,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -23057,6 +23488,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -23086,14 +23523,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -23605,6 +24034,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -23634,14 +24072,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -23656,6 +24086,15 @@
           "507": {
             "description": "Insufficient storage",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -23685,14 +24124,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -23914,6 +24345,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -24499,6 +24936,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -25050,6 +25493,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -25729,6 +26178,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -26177,6 +26632,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -27012,6 +27473,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -27627,6 +28097,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -27939,6 +28418,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -28307,6 +28792,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -28943,6 +29434,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -29421,6 +29918,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -29808,6 +30311,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -30169,6 +30678,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -30495,6 +31010,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -30856,6 +31377,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -31172,6 +31699,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -31498,6 +32031,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -31823,6 +32362,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -32266,6 +32811,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -32737,6 +33288,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -33485,6 +34042,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -33844,6 +34407,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -34161,6 +34730,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -34489,6 +35064,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -34811,6 +35392,15 @@
           "503": {
             "description": "Not ready",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -35341,6 +35931,15 @@
           "503": {
             "description": "Revocation list unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -35578,6 +36177,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -35608,14 +36216,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
               }
             },
             "content": {
@@ -35629,6 +36229,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -35868,6 +36477,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -35898,14 +36516,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
               }
             },
             "content": {
@@ -35919,6 +36529,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -36467,6 +37086,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -36497,14 +37125,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
               }
             },
             "content": {
@@ -36518,6 +37138,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -36765,6 +37394,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -37220,6 +37858,15 @@
           "507": {
             "description": "Insufficient storage",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -37249,14 +37896,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -37271,6 +37910,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -37300,14 +37948,6 @@
                 "required": true,
                 "schema": {
                   "type": "string"
-                }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
                 }
               }
             },
@@ -37688,6 +38328,15 @@
           "429": {
             "description": "Too many attempts",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -37774,6 +38423,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -37966,6 +38624,12 @@
           "503": {
             "description": "Service Unavailable; Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "How long to wait before retrying, in seconds or as an HTTP-date",
+                "schema": {
+                  "type": "string"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -38556,6 +39220,15 @@
           "429": {
             "description": "Too many requests",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,
@@ -38586,14 +39259,6 @@
                 "schema": {
                   "type": "string"
                 }
-              },
-              "Retry-After": {
-                "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's `retry_after` instant, measured from the server's clock.",
-                "schema": {
-                  "type": "integer",
-                  "minimum": 0.0,
-                  "format": "uint64"
-                }
               }
             },
             "content": {
@@ -38607,6 +39272,15 @@
           "503": {
             "description": "Service unavailable",
             "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before retrying: the time left until the problem's `retry_after` instant,\nwhere it names one.",
+                "required": true,
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0,
+                  "format": "uint64"
+                }
+              },
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
                 "required": true,

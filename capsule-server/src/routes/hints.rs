@@ -27,6 +27,7 @@ use crate::counter::{CounterContext, CounterKey, Verdict, budgets};
 use crate::federation::hints::{self, HintClaim, HintError};
 use crate::federation::pull::{HintOutcome, JobKey};
 use crate::federation::{FederationContext, PeerId};
+use crate::problem::RetryAfterHeader;
 use crate::routes::federation::FederationTag;
 use crate::store::AlbumId;
 
@@ -137,6 +138,9 @@ pub enum HintRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -155,6 +159,7 @@ impl HintRejection {
 
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_UNAVAILABLE.into(),
         }
     }

@@ -16,12 +16,13 @@
 //!
 //! Before this module the handshake lived in `routes/upload.rs` as a per-route helper: four
 //! operations read the request header, and the response window rode as problem *extension
-//! members* because a Kynos `ApiError` "has no seam for a response header". Meanwhile
+//! members* because a Kynos `ApiError` then had no seam for a response header. Meanwhile
 //! `capsule-sdk/src/upload.rs` reads the window **from headers** — and got `None` every time.
 //! The `426` recovery path the design promises was dead on both ends, and no route outside the
 //! upload surface advertised anything at all.
 //!
-//! Kynos *does* have the seam; it is just not on the error type. An [`Interceptor`]'s three
+//! The window belongs to every response rather than to one failure, so an error's own header
+//! group would be the wrong place for it. An [`Interceptor`]'s three
 //! associated types are its declaration — `Reads` contributes request parameters, `Short`
 //! contributes responses, `Adds` contributes response headers — and an interceptor sees every
 //! response the chain beneath it produces, a short-circuit included. So the window belongs on an

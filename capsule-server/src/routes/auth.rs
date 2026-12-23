@@ -60,7 +60,8 @@ use crate::auth::{
     Registration, TokenKind, VerifiedToken, sign_in,
 };
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey, Refusal, Verdict, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
+use crate::problem::RetryAfterHeader;
 use crate::store::{
     ChallengeToken, LineageId, RevokeAllChallenge, SessionId, SessionRecord, StoreError, UserId,
 };
@@ -168,6 +169,9 @@ pub enum RegisterRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer.
@@ -177,6 +181,9 @@ pub enum RegisterRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -192,6 +199,7 @@ impl RegisterRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -202,23 +210,13 @@ impl RegisterRejection {
             code: error_codes::AUTH_PASSWORD_DISABLED.into(),
         }
     }
-
-    /// The source's budget is spent until `retry_after`.
-    fn rate_limited(retry_after: jiff::Timestamp) -> Self {
-        Self::RateLimited {
-            code: error_codes::AUTH_RATE_LIMITED.into(),
-            retry_after: unix_seconds(retry_after),
-        }
-    }
-
-    /// The limiter's source-address partition is full until, at the latest, `retry_after`.
-    fn at_capacity(retry_after: jiff::Timestamp) -> Self {
-        Self::RateLimited {
-            code: error_codes::AUTH_REGISTRATION_AT_CAPACITY.into(),
-            retry_after: unix_seconds(retry_after),
-        }
-    }
 }
+
+crate::routes::limited_on_accounts!(
+    RegisterRejection,
+    AUTH_RATE_LIMITED,
+    AUTH_REGISTRATION_AT_CAPACITY
+);
 
 /// Charge [`budgets::REGISTRATION_SOURCE`] for one registration attempt from `client`, failing
 /// closed.
@@ -231,23 +229,10 @@ async fn charge_registration_source(
     client: ClientAddr,
 ) -> Result<(), RegisterRejection> {
     let key = CounterKey::RegistrationSource(client.source_key());
-    let budget = budgets::REGISTRATION_SOURCE;
-    let verdict = counters.hit(&key, budget).await.map_err(|error| {
-        if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
-            tracing::warn!(%error, limiter = key.as_str(), "the registration limiter is at capacity");
-            RegisterRejection::at_capacity(retry_after)
-        } else {
-            tracing::error!(%error, limiter = key.as_str(), "the registration limiter could not be reached");
-            RegisterRejection::unavailable()
-        }
-    })?;
-    match verdict {
-        Verdict::Admitted { .. } => Ok(()),
-        Verdict::Limited { retry_after } => {
-            tracing::info!(limiter = key.as_str(), "a registration was rate-limited");
-            Err(RegisterRejection::rate_limited(retry_after))
-        }
-    }
+    counters
+        .admit(&key, budgets::REGISTRATION_SOURCE)
+        .await
+        .map_err(RegisterRejection::from)
 }
 
 /// Credentials, plus the two advisory identifiers a client may volunteer.
@@ -462,6 +447,9 @@ pub enum LoginRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer, so the request neither succeeded nor was refused.
@@ -471,6 +459,9 @@ pub enum LoginRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -489,6 +480,7 @@ impl LoginRejection {
 
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -509,6 +501,9 @@ pub enum RefreshRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The presented token did not verify, had expired, was the wrong kind, or named a session
@@ -532,6 +527,9 @@ pub enum RefreshRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -546,6 +544,7 @@ impl RefreshRejection {
 
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -562,11 +561,15 @@ pub struct LogoutRejection {
     /// The stable catalog code.
     #[problem(extension)]
     code: crate::problem::Code,
+    /// The `Retry-After` header.
+    #[problem(headers)]
+    retry: RetryAfterHeader,
 }
 
 impl LogoutRejection {
     fn unavailable() -> Self {
         Self {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -1461,6 +1464,9 @@ pub enum RevokeChallengeRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A store could not answer.
@@ -1470,6 +1476,9 @@ pub enum RevokeChallengeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1515,6 +1524,9 @@ pub enum RevokeAllRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1559,6 +1571,7 @@ pub async fn revoke_all_challenge(
         .map_err(|error| {
             store_unavailable(&error, "issue a revoke-all challenge");
             RevokeChallengeRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -1610,6 +1623,7 @@ pub async fn revoke_all(
     let claimed = auth.challenges().consume(&token).await.map_err(|error| {
         store_unavailable(&error, "consume a revoke-all challenge");
         RevokeAllRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     })?;
@@ -1629,6 +1643,7 @@ pub async fn revoke_all(
         .map_err(|error| {
             store_unavailable(&error, "read a device directory for a revoke-all");
             RevokeAllRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -1670,6 +1685,7 @@ pub async fn revoke_all(
         .map_err(|error| {
             store_unavailable(&error, "close every session for a revoke-all");
             RevokeAllRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;

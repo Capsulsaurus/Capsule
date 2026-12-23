@@ -32,6 +32,7 @@ use crate::auth::AccessToken;
 use crate::client_addr::ClientAddr;
 use crate::counter::{CounterContext, CounterKey, EnrollmentSpelling, budgets, unix_seconds};
 use crate::enrollment::{EnrollmentContext, MAX_RELAY_BYTES};
+use crate::problem::RetryAfterHeader;
 use crate::store::{
     ChannelId, Direction, DrainOutcome, EnrollmentCode, PendingEnrollment, RelayChannel,
     RelayOutcome, RelayPayload, UserId,
@@ -121,6 +122,9 @@ pub enum IssueRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The session has not proved a credential recently enough.
@@ -139,6 +143,9 @@ pub enum IssueRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -180,6 +187,9 @@ pub enum RedeemRejection {
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A store could not answer.
@@ -189,6 +199,9 @@ pub enum RedeemRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -205,6 +218,9 @@ pub enum RelayRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The direction is not one of the two, or the payload is not carryable.
@@ -234,6 +250,9 @@ pub enum RelayRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -256,6 +275,9 @@ pub enum CloseChannelRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -412,6 +434,7 @@ pub async fn redeem_enrollment_code(
         .map_err(|error| {
             tracing::error!(%error, "the enrollment store could not redeem");
             RedeemRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -438,6 +461,7 @@ pub async fn redeem_enrollment_code(
         .map_err(|error| {
             tracing::error!(%error, "the channel store could not open");
             RedeemRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -533,6 +557,7 @@ pub async fn relay_enrollment_payload(
             Err(RelayRejection::RateLimited {
                 code: error_codes::ENROLLMENT_AT_CAPACITY.into(),
                 retry_after: unix_seconds(crate::store::deadline(now, MAILBOX_RETRY)),
+                retry: RetryAfterHeader::wait(MAILBOX_RETRY),
             })
         }
     }
@@ -699,6 +724,7 @@ impl IssueRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -715,6 +741,7 @@ impl RelayRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }
@@ -731,6 +758,7 @@ impl CloseChannelRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     }

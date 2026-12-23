@@ -33,7 +33,7 @@
 //! | chunk `408` | **added** (#717) — a body cut for stalling or for falling below the minimum sustained rate, never for its total duration (#1041), `error.upload.chunk_timeout`. [`ChunkBody`] bounds the read and nothing after it, so finalization is never cut short by it |
 //! | chunk `409 finalize_in_progress` | **deleted.** Losing the finalize claim is a normal race and the chunk that triggered it was still accepted, so it answers `204`. Telling a client its accepted chunk failed was the Salvo behaviour and it was wrong |
 //! | chunk `500` | kept, narrowed — only a live session whose stage is gone, the one inconsistency the server cannot repair. Bytes a write left outside the committed set are garbage the next write of their range overwrites ([`chunk::write_range`]), and a collaborator failure is a `503` |
-//! | chunk `429` / `503` / `507` | **added** — the account's or its source address's chunk budget, a collaborator that could not answer, and a full disk. Each carries a retry instant, on the body and on `Retry-After` ([`crate::problem::RetryAfter`]) |
+//! | chunk `429` / `503` / `507` | **added** — the account's or its source address's chunk budget, a collaborator that could not answer, and a full disk. Each carries a retry instant, on the body and on `Retry-After` ([`crate::problem::RetryAfterHeader`]) |
 //! | head `200` | kept — [`HeadReply::Progress`], carrying offset, declared length, state, advice and relative expiry on headers, with `Cache-Control: no-store`, and a `failed_processing` session's `error.*` code in `X-Capsule-Upload-Error`. A `Reply` rather than a `NoContent`, because `200 with headers` and `204` are different answers. It starts the finalization of a full, unclaimed session and never waits for it |
 //! | head `400` / `401` / `403` / `404` / `500` | kept, except that a session neither the caller's upload nor filed under the caller is the `404`, not a `403` of this surface's own, and the `500` is a `503` with a retry instant. The `403` left is the bearer scheme's. The `400` is the handshake's, declared by the read gate rather than by this surface; the `426` is gone from `HEAD`, because a read is admitted at any protocol date (issue #404) |
 //! | head `409` | **deleted as unreachable.** `HEAD` reports a state, it does not require one. It would have been declared for free by sharing a rejection type with `DELETE`, which is why they are two types |
@@ -48,17 +48,14 @@
 //!
 //! # Headers on a refusal
 //!
-//! A Kynos `ApiError` renders an RFC 9457 problem and has **no seam for a response header**, so
-//! a refusal says what a client needs in a problem **extension member**, and an interceptor
-//! lifts it onto the header the protocol names: the `committed` set of a `409 range_conflict`
-//! onto `X-Capsule-Committed` ([`CommittedOnRefusal`], on the chunk route alone), and every
-//! `retry_after` onto `Retry-After` ([`crate::problem::RetryAfter`], router-wide). Rendering the
-//! rejection as a plain-JSON `Reply` variant instead would have cost it its `error.*` code — a
-//! worse trade, since the code is what a client switches on.
+//! A refusal says what a client needs twice: in a problem **extension member**, and on the
+//! header the protocol names. The variant declares both, so the document files each header under
+//! the statuses that send it: the `committed` set of a `409 range_conflict` is
+//! `X-Capsule-Committed` ([`RangeConflictHeaders`]), and the wait until a `retry_after` instant
+//! is `Retry-After` ([`crate::problem::RetryAfterHeader`]).
 //!
-//! The `X-Capsule-Protocol-Min`/`-Max` pair is the same pattern: issue #404 moved the handshake
-//! onto [`crate::negotiation`], whose advertising interceptor sits outside every rejection and
-//! stamps the window on all of them. The seam an `ApiError` lacks, an `Interceptor` has.
+//! The `X-Capsule-Protocol-Min`/`-Max` pair rides every response, not one refusal, so
+//! [`crate::negotiation`]'s advertising interceptor stamps it from outside.
 //!
 //! # `409 duplicate_blob` refuses the session, and adopts the blob
 //!
@@ -96,10 +93,10 @@ use uuid::Uuid;
 use crate::auth::AccessToken;
 use crate::blob::{BlobError, ContentAddress};
 use crate::client_addr::ClientAddr;
-use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets, unix_seconds};
 use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::moderation::{self, NotActive};
-use crate::problem::UNAVAILABLE_RETRY;
+use crate::problem::{OptionalRetryAfterHeader, RetryAfterHeader, UNAVAILABLE_RETRY};
 use crate::store::{
     AlbumId, AssetId, BlobRole, Clock, CommittedSet, OwnerId, StoreError, UploadId,
     UploadSessionRecord, UploadSessionStatus, UserId,
@@ -551,6 +548,9 @@ pub enum CreateRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The server's disk is full, so the session's stage could not be created.
@@ -563,6 +563,9 @@ pub enum CreateRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer, so the session neither opened nor was refused.
@@ -575,6 +578,9 @@ pub enum CreateRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -615,9 +621,9 @@ pub enum ChunkRejection {
     /// The range overlaps a range of the session still in flight, or is partly committed.
     /// Nothing was written.
     ///
-    /// Carries the committed set to re-plan from as an extension member, which
-    /// [`CommittedOnRefusal`] lifts onto `X-Capsule-Committed`, and a retry instant when the
-    /// overlap is with a range in flight — a claim that ends when its write returns.
+    /// Carries the committed set to re-plan from, as a member and on `X-Capsule-Committed`, and
+    /// a retry instant when the overlap is with a range in flight — a claim that ends when its
+    /// write returns.
     #[error("the range overlaps one this session has committed or has in flight")]
     #[problem(status = 409, title = "Range conflict")]
     RangeConflict {
@@ -630,6 +636,9 @@ pub enum ChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The committed set and the wait, as headers.
+        #[problem(headers)]
+        headers: RangeConflictHeaders,
     },
 
     /// The session already has its in-flight cap of ranges being written. Nothing was written.
@@ -645,6 +654,9 @@ pub enum ChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// Admitting the range could leave the committed set past its fragment bound. Nothing was
@@ -661,6 +673,9 @@ pub enum ChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header, when there is an instant to wait for.
+        #[problem(headers)]
+        retry: OptionalRetryAfterHeader,
     },
 
     /// The session is finalizing or already terminal; its bytes are settled.
@@ -700,6 +715,9 @@ pub enum ChunkRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The server's disk is full. Nothing of this chunk was kept, so the same chunk at the same
@@ -713,6 +731,9 @@ pub enum ChunkRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer.
@@ -725,71 +746,22 @@ pub enum ChunkRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
-/// The `X-Capsule-Committed` header a refused chunk carries.
-#[derive(HeaderParams)]
-pub struct RefusalCommittedHeader {
-    /// On a `409 error.upload.range_conflict`, the session's committed set to re-plan from, as
-    /// `HEAD` spells it. Absent on every other refusal.
+/// What a `409 range_conflict` says on its headers as well as in its body.
+#[derive(Debug, HeaderParams)]
+pub struct RangeConflictHeaders {
+    /// On `error.upload.range_conflict`, the session's committed set to re-plan from:
+    /// comma-separated inclusive byte ranges, as `HEAD` spells it. Absent on every other refusal.
     #[header(rename = "X-Capsule-Committed")]
-    committed: Option<String>,
-}
-
-/// Lifts a refused chunk's `committed` member onto `X-Capsule-Committed`.
-///
-/// A Kynos `ApiError` has no seam for a response header, so [`ChunkRejection::RangeConflict`]
-/// says *what is committed* in its body, and this says it again where the protocol puts it —
-/// the way [`crate::problem::RetryAfter`] lifts a retry instant. Mounted on the chunk route's
-/// group alone, so it reads only the chunk's own problems; a success passes through untouched,
-/// its body never read.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CommittedOnRefusal;
-
-impl CommittedOnRefusal {
-    /// The interceptor.
-    #[must_use]
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl<C> kynos::middleware::Interceptor<C> for CommittedOnRefusal
-where
-    C: Sync + 'static,
-{
-    type Reads = ();
-    type Adds = RefusalCommittedHeader;
-    /// Never answers on its own.
-    type Short = std::convert::Infallible;
-
-    async fn intercept(
-        &self,
-        request: kynos::http::Request,
-        (): (),
-        _context: &C,
-        next: kynos::middleware::Next<'_, C>,
-    ) -> Result<kynos::middleware::Continued<RefusalCommittedHeader>, std::convert::Infallible>
-    {
-        let mut continued = next.run(request).await;
-        if !crate::problem::is_problem(continued.headers()) {
-            return Ok(continued.with_headers(RefusalCommittedHeader { committed: None }));
-        }
-        let status = continued.status().as_u16();
-        let bytes = match crate::problem::collect(continued.take_body()).await {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                tracing::error!(%error, status, "a chunk refusal could not be read for its committed set");
-                return Ok(continued.with_headers(RefusalCommittedHeader { committed: None }));
-            }
-        };
-        let committed = serde_json::from_slice::<serde_json::Value>(&bytes)
-            .ok()
-            .and_then(|problem| problem.get("committed")?.as_str().map(str::to_owned));
-        continued.set_body(kynos::http::body::Body::from_bytes(bytes));
-        Ok(continued.with_headers(RefusalCommittedHeader { committed }))
-    }
+    committed: String,
+    /// Seconds to wait before retrying, when the problem carries a `retry_after` instant.
+    #[header(rename = "Retry-After")]
+    retry_after: Option<u64>,
 }
 
 /// Why a request about an existing session was refused.
@@ -823,6 +795,9 @@ pub enum SessionRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -868,6 +843,9 @@ pub enum CancelRejection {
         /// When the caller may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -882,6 +860,7 @@ impl CancelRejection {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
             retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 }
@@ -892,9 +871,15 @@ impl From<SessionRejection> for CancelRejection {
     fn from(rejection: SessionRejection) -> Self {
         match rejection {
             SessionRejection::SessionNotFound { code } => Self::SessionNotFound { code },
-            SessionRejection::Unavailable { code, retry_after } => {
-                Self::Unavailable { code, retry_after }
-            }
+            SessionRejection::Unavailable {
+                code,
+                retry_after,
+                retry,
+            } => Self::Unavailable {
+                code,
+                retry_after,
+                retry,
+            },
         }
     }
 }
@@ -910,6 +895,7 @@ impl SessionRejection {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
             retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 }
@@ -992,7 +978,7 @@ pub async fn create_upload(
     )
     .await
     .map_err(|throttled| match throttled {
-        Throttled::Until(retry_after) => CreateRejection::rate_limited(retry_after),
+        Throttled::Until(retry_after, retry) => CreateRejection::rate_limited(retry_after, retry),
         Throttled::Unavailable => CreateRejection::unavailable(upload.clock()),
     })?;
 
@@ -1225,10 +1211,10 @@ pub async fn create_upload(
             cap = budgets::UPLOAD_LIVE_SESSIONS,
             "an upload was refused: the account holds as many live sessions as it may"
         );
-        return Err(CreateRejection::rate_limited(retry_at(
-            upload.clock(),
-            SESSION_CAP_RETRY,
-        )));
+        return Err(CreateRejection::rate_limited(
+            retry_at(upload.clock(), SESSION_CAP_RETRY),
+            RetryAfterHeader::wait(SESSION_CAP_RETRY),
+        ));
     }
 
     // The finalized half of the same rule, and the same key: `(owner_id, hash, album_id)`.
@@ -1377,6 +1363,7 @@ pub async fn create_upload(
                 CreateRejection::StorageFull {
                     code: error_codes::UPLOAD_STORAGE_FULL.into(),
                     retry_after: retry_at(upload.clock(), STORAGE_FULL_RETRY),
+                    retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
                 }
             }
             error => {
@@ -1490,9 +1477,10 @@ pub async fn append_chunk(
     )
     .await
     .map_err(|throttled| match throttled {
-        Throttled::Until(retry_after) => ChunkRejection::RateLimited {
+        Throttled::Until(retry_after, retry) => ChunkRejection::RateLimited {
             code: error_codes::UPLOAD_RATE_LIMITED.into(),
             retry_after,
+            retry,
         },
         Throttled::Unavailable => ChunkRejection::unavailable(upload.clock()),
     })?;
@@ -1627,6 +1615,7 @@ pub async fn append_chunk(
             return Err(ChunkRejection::StorageFull {
                 code: error_codes::UPLOAD_STORAGE_FULL.into(),
                 retry_after: retry_at(upload.clock(), STORAGE_FULL_RETRY),
+                retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
             });
         }
         // A concurrent chunk completed the session while this one waited its turn.
@@ -1985,8 +1974,8 @@ fn active_session_for<'a>(
 /// Why a charge against an upload budget did not admit the request.
 enum Throttled {
     /// The budget is spent, or the limiter is holding as many accounts as it will: wait until
-    /// this Unix second.
-    Until(u64),
+    /// this Unix second, which is this far off.
+    Until(u64, RetryAfterHeader),
     /// The limiter could not answer. Refused rather than waved through.
     Unavailable,
 }
@@ -2015,28 +2004,16 @@ async fn charge(
     key: &CounterKey,
     budget: Budget,
 ) -> Result<(), Throttled> {
-    let verdict = counters.hit(key, budget).await.map_err(|error| {
-        if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
-            tracing::warn!(%error, counter = key.as_str(), "an upload limiter is at capacity");
-            Throttled::Until(unix_seconds(retry_after))
-        } else {
-            tracing::error!(%error, counter = key.as_str(), "an upload limiter could not answer");
-            Throttled::Unavailable
-        }
-    })?;
-    match verdict {
-        Verdict::Admitted { .. } => Ok(()),
-        Verdict::Limited { retry_after } => {
-            tracing::info!(
-                counter = key.as_str(),
-                scope = key.scope(),
-                %retry_after,
-                code = error_codes::UPLOAD_RATE_LIMITED,
-                "an upload request was throttled"
-            );
-            Err(Throttled::Until(unix_seconds(retry_after)))
-        }
-    }
+    counters
+        .admit(key, budget)
+        .await
+        .map_err(|refusal| match refusal {
+            Refusal::Limited { retry_after, now } | Refusal::AtCapacity { retry_after, now } => {
+                let at = unix_seconds(retry_after);
+                Throttled::Until(at, RetryAfterHeader::until(at, now))
+            }
+            Refusal::Unreachable => Throttled::Unavailable,
+        })
 }
 
 /// The body both create replies carry.
@@ -2198,10 +2175,11 @@ impl CreateRejection {
         }
     }
 
-    fn rate_limited(retry_after: u64) -> Self {
+    fn rate_limited(retry_after: u64, retry: RetryAfterHeader) -> Self {
         Self::RateLimited {
             code: error_codes::UPLOAD_RATE_LIMITED.into(),
             retry_after,
+            retry,
         }
     }
 
@@ -2209,6 +2187,7 @@ impl CreateRejection {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
             retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 }
@@ -2268,6 +2247,10 @@ impl ChunkRejection {
         Self::RangeConflict {
             committed: committed.to_header(),
             retry_after: in_flight.then(|| retry_at(clock, IN_FLIGHT_RETRY)),
+            headers: RangeConflictHeaders {
+                committed: committed.to_header(),
+                retry_after: in_flight.then(|| RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after),
+            },
             code: error_codes::UPLOAD_RANGE_CONFLICT.into(),
         }
     }
@@ -2275,6 +2258,7 @@ impl ChunkRejection {
     fn too_many_in_flight(clock: &dyn Clock) -> Self {
         Self::TooManyInFlight {
             retry_after: retry_at(clock, IN_FLIGHT_RETRY),
+            retry: RetryAfterHeader::wait(IN_FLIGHT_RETRY),
             code: error_codes::UPLOAD_TOO_MANY_IN_FLIGHT.into(),
         }
     }
@@ -2282,6 +2266,9 @@ impl ChunkRejection {
     fn too_fragmented(in_flight: bool, clock: &dyn Clock) -> Self {
         Self::TooFragmented {
             retry_after: in_flight.then(|| retry_at(clock, IN_FLIGHT_RETRY)),
+            retry: OptionalRetryAfterHeader {
+                retry_after: in_flight.then(|| RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after),
+            },
             code: error_codes::UPLOAD_TOO_FRAGMENTED.into(),
         }
     }
@@ -2314,6 +2301,7 @@ impl ChunkRejection {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
             retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 }

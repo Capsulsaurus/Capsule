@@ -79,21 +79,22 @@ fn every_rejection_publishes_its_catalog_code() {
     ));
     assert!(matches!(
         OidcAuthorizeRejection::provider_unavailable(),
-        OidcAuthorizeRejection::Unavailable { code } if code == error_codes::AUTH_OIDC_UNAVAILABLE
+        OidcAuthorizeRejection::Unavailable { code, .. } if code == error_codes::AUTH_OIDC_UNAVAILABLE
     ));
     assert!(matches!(
         OidcAuthorizeRejection::store_unavailable(),
-        OidcAuthorizeRejection::Unavailable { code } if code == error_codes::AUTH_UNAVAILABLE
+        OidcAuthorizeRejection::Unavailable { code, .. } if code == error_codes::AUTH_UNAVAILABLE
     ));
     assert!(matches!(
-        OidcAuthorizeRejection::from(Refusal::Limited {
-            retry_after: jiff::Timestamp::UNIX_EPOCH,
-        }),
-        OidcAuthorizeRejection::RateLimited { code, .. } if code == error_codes::AUTH_RATE_LIMITED
-    ));
+           OidcAuthorizeRejection::from(Refusal::Limited {
+               retry_after: jiff::Timestamp::UNIX_EPOCH,
+    now: jiff::Timestamp::UNIX_EPOCH,
+           }),
+           OidcAuthorizeRejection::RateLimited { code, .. } if code == error_codes::AUTH_RATE_LIMITED
+       ));
     assert!(matches!(
         OidcAuthorizeRejection::at_capacity(),
-        OidcAuthorizeRejection::AtCapacity { code } if code == error_codes::AUTH_OIDC_AT_CAPACITY
+        OidcAuthorizeRejection::AtCapacity { code, .. } if code == error_codes::AUTH_OIDC_AT_CAPACITY
     ));
     assert_ne!(
         error_codes::AUTH_OIDC_AT_CAPACITY,
@@ -118,6 +119,6 @@ fn every_rejection_publishes_its_catalog_code() {
     ));
     assert!(matches!(
         OidcCallbackRejection::provider_unavailable(),
-        OidcCallbackRejection::Unavailable { code } if code == error_codes::AUTH_OIDC_UNAVAILABLE
+        OidcCallbackRejection::Unavailable { code, .. } if code == error_codes::AUTH_OIDC_UNAVAILABLE
     ));
 }

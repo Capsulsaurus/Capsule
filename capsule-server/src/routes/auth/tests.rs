@@ -1,4 +1,5 @@
 use super::*;
+use crate::counter::Verdict;
 
 #[test]
 fn a_login_request_never_prints_its_credentials() {
@@ -122,7 +123,7 @@ fn every_rejection_publishes_its_catalog_code() {
     ));
     assert!(matches!(
         LoginRejection::unavailable(),
-        LoginRejection::Unavailable { code } if code == error_codes::AUTH_UNAVAILABLE
+        LoginRejection::Unavailable { code, .. } if code == error_codes::AUTH_UNAVAILABLE
     ));
     assert!(matches!(
         RefreshRejection::session_expired(),
@@ -130,7 +131,7 @@ fn every_rejection_publishes_its_catalog_code() {
     ));
     assert!(matches!(
         RefreshRejection::unavailable(),
-        RefreshRejection::Unavailable { code } if code == error_codes::AUTH_UNAVAILABLE
+        RefreshRejection::Unavailable { code, .. } if code == error_codes::AUTH_UNAVAILABLE
     ));
     assert_eq!(
         LogoutRejection::unavailable().code,
@@ -211,7 +212,7 @@ async fn an_unreachable_registration_limiter_refuses_rather_than_admitting() {
     assert!(
         matches!(
             refused,
-            Err(RegisterRejection::Unavailable { code }) if code == error_codes::AUTH_UNAVAILABLE
+            Err(RegisterRejection::Unavailable { code, .. }) if code == error_codes::AUTH_UNAVAILABLE
         ),
         "{refused:?}"
     );
@@ -229,7 +230,7 @@ async fn a_spent_registration_budget_is_a_rate_limit_with_a_retry_instant() {
     assert!(
         matches!(
             refused,
-            Err(RegisterRejection::RateLimited { code, retry_after })
+            Err(RegisterRejection::RateLimited { code, retry_after, .. })
                 if code == error_codes::AUTH_RATE_LIMITED && retry_after > 0
         ),
         "{refused:?}"
@@ -253,7 +254,7 @@ async fn a_full_registration_partition_is_a_rate_limit_and_not_an_outage() {
     assert!(
         matches!(
             refused,
-            Err(RegisterRejection::RateLimited { code, retry_after })
+            Err(RegisterRejection::RateLimited { code, retry_after, .. })
                 if code == error_codes::AUTH_REGISTRATION_AT_CAPACITY && retry_after > 0
         ),
         "{refused:?}"

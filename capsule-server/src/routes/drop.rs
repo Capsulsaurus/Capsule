@@ -57,13 +57,13 @@ use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
-use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets, unix_seconds};
 use crate::drop::{
     Admission, DropContext, InboxEntry, LinkCaps, LinkProvisionOutcome, UploadLinkRecord, deposit,
     is_opaque_id,
 };
 use crate::moderation::{self, ModerationContext, NotActive};
-use crate::problem::UNAVAILABLE_RETRY;
+use crate::problem::{RetryAfterHeader, UNAVAILABLE_RETRY};
 use crate::routes::upload::{STORAGE_FULL_RETRY, retry_at};
 use crate::store::{
     BlobRole, Clock, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId,
@@ -330,6 +330,9 @@ pub enum LinkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -400,6 +403,9 @@ pub enum DropChunkRejection {
         /// When the guest may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer. Retryable: the guest waits out `Retry-After` and sends
@@ -413,6 +419,9 @@ pub enum DropChunkRejection {
         /// When the guest may retry, as Unix seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -438,6 +447,7 @@ impl DropChunkRejection {
         Self::Unavailable {
             code: error_codes::DROP_CHUNK_UNAVAILABLE.into(),
             retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 
@@ -446,6 +456,7 @@ impl DropChunkRejection {
         Self::StorageFull {
             code: error_codes::DROP_STORAGE_FULL.into(),
             retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+            retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
         }
     }
 
@@ -557,6 +568,9 @@ pub enum DropRejection {
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A store could not answer.
@@ -566,6 +580,9 @@ pub enum DropRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -584,6 +601,9 @@ pub enum InboxReadRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -606,6 +626,9 @@ pub enum DiscardRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -651,6 +674,9 @@ pub enum AdoptRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -835,24 +861,24 @@ async fn charge_drop_limiter(
     key: &CounterKey,
     budget: Budget,
 ) -> Result<(), DropRejection> {
-    let verdict = counters.hit(key, budget).await.map_err(|error| {
-        // A full partition is the limiter working, not a broken store, and a caller told `500`
-        // cannot tell the difference. Fail-closed either way; only the answer differs.
-        if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
-            tracing::warn!(%error, limiter = key.as_str(), "the drop limiter is at capacity");
-            DropRejection::at_capacity(retry_after)
-        } else {
-            tracing::error!(%error, limiter = key.as_str(), "the drop limiter could not be reached");
-            DropRejection::unavailable()
-        }
-    })?;
-    match verdict {
-        Verdict::Admitted { .. } => Ok(()),
-        Verdict::Limited { retry_after } => Err(DropRejection::RateLimited {
-            code: error_codes::DROP_RATE_LIMITED.into(),
-            retry_after: unix_seconds(retry_after),
-        }),
-    }
+    counters
+        .admit(key, budget)
+        .await
+        .map_err(|refusal| match refusal {
+            Refusal::Limited { retry_after, now } => DropRejection::RateLimited {
+                code: error_codes::DROP_RATE_LIMITED.into(),
+                retry_after: unix_seconds(retry_after),
+                retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+            },
+            // A full partition is the limiter working, not a broken store, and a caller told
+            // `500` cannot tell the difference. Fail-closed either way; only the answer differs.
+            Refusal::AtCapacity { retry_after, now } => DropRejection::RateLimited {
+                code: error_codes::DROP_AT_CAPACITY.into(),
+                retry_after: unix_seconds(retry_after),
+                retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+            },
+            Refusal::Unreachable => DropRejection::unavailable(),
+        })
 }
 
 /// Open a drop session through a link.
@@ -1276,6 +1302,9 @@ pub enum DropStatusRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1283,6 +1312,7 @@ impl DropStatusRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }
@@ -1885,6 +1915,7 @@ pub async fn list_inbox(
     let entries = drops.drops().inbox(&owner).await.map_err(|error| {
         tracing::error!(%error, %owner, "the drop store could not read an inbox");
         InboxReadRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     })?;
@@ -1913,6 +1944,7 @@ pub async fn discard_drop(
         .map_err(|error| {
             tracing::error!(%error, %owner, "the drop store could not discard");
             DiscardRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::DROP_UNAVAILABLE.into(),
             }
         })?;
@@ -2032,6 +2064,7 @@ impl LinkRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }
@@ -2046,21 +2079,10 @@ impl DropRejection {
         }
     }
 
-    /// The limiter is holding as many distinct links as it will hold.
-    ///
-    /// A `429` and not the `500` this used to be: the limiter is working as designed and clears
-    /// itself inside the window, so the caller is told to wait rather than told the server is
-    /// broken.
-    fn at_capacity(retry_after: jiff::Timestamp) -> Self {
-        Self::RateLimited {
-            code: error_codes::DROP_AT_CAPACITY.into(),
-            retry_after: unix_seconds(retry_after),
-        }
-    }
-
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }
@@ -2085,6 +2107,7 @@ impl AdoptRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }

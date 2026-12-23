@@ -24,6 +24,7 @@ use kynos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::quota::{QuotaContext, QuotaLimits, classify};
 use crate::store::UserId;
 
@@ -59,6 +60,9 @@ pub enum QuotaRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -75,6 +79,7 @@ pub async fn get_quota(
     let usage = quota.quotas().usage(&user).await.map_err(|error| {
         tracing::error!(%error, %user, "the quota ledger could not answer");
         QuotaRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::QUOTA_UNAVAILABLE.into(),
         }
     })?;

@@ -1622,7 +1622,7 @@ async fn neither_the_completing_chunk_nor_head_waits_for_the_re_hash() {
     head(&fixture, &bearer, &id)
         .await
         .assert_header("x-capsule-upload-status", "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 #[tokio::test]
@@ -2634,8 +2634,9 @@ async fn refused_at_finalization(
 }
 
 /// The default asset's original is indexed at `whole`'s address, and `/storage/verify` says the
-/// server durably holds it — the two facts a client converging on its upload reads.
-async fn assert_indexed_and_durable(fixture: &Fixture, bearer: &str, whole: &[u8]) {
+/// server stores it there — the two facts a client converging on its upload reads. The asset is
+/// still pending, its manifest never sent, so the same answer does not call it durable.
+async fn assert_indexed_and_stored(fixture: &Fixture, bearer: &str, whole: &[u8]) {
     use capsule_server::blob::ContentAddress;
     use capsule_server::index::AssetIndex as _;
     use capsule_server::store::{AssetId, BlobRole};
@@ -2666,10 +2667,13 @@ async fn assert_indexed_and_durable(fixture: &Fixture, bearer: &str, whole: &[u8
         .await
         .assert_status(StatusCode::OK)
         .json();
+    let blob = &verdict["verdicts"][0]["blobs"][0];
     assert_eq!(
-        verdict["verdicts"][0]["durable"], true,
-        "the server durably holds the blob: {verdict}"
+        (&blob["stored"], &blob["indexed"]),
+        (&true.into(), &true.into()),
+        "the server holds the blob: {verdict}"
     );
+    assert_eq!(verdict["verdicts"][0]["durable"], false, "{verdict}");
 }
 
 #[tokio::test]
@@ -2721,7 +2725,7 @@ async fn a_client_that_disconnects_mid_finalize_does_not_strand_its_session() {
     assert_eq!(problem["code"], "error.upload.duplicate_blob");
     assert_eq!(problem["existing_asset"], DEFAULT_ASSET);
 
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 /// Leave `id` the way a process killed mid-finalize leaves it: every byte staged and counted,
@@ -2801,7 +2805,7 @@ async fn a_full_session_nobody_finalized_is_finalized_by_the_replay_of_its_last_
         "the replay is answered with the offset its chunk reached"
     );
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 #[tokio::test]
@@ -2906,7 +2910,7 @@ async fn a_duplicate_create_finalizes_a_full_session_nobody_claimed() {
 
     // Finished after the answer, with no chunk replayed.
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // Asked again, the bytes are held: the finalized tuple is the duplicate it always was.
     create_again(&fixture, &bearer, &whole)
@@ -2931,7 +2935,7 @@ async fn head_finalizes_a_full_session_nobody_claimed_and_reports_it_completed()
 
     // The client polls; the finalization HEAD started reaches its end without it.
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // A later HEAD reads the terminal state and finalizes nothing twice.
     let settled = head(&fixture, &bearer, &id).await;
@@ -3006,7 +3010,7 @@ async fn a_duplicate_create_whose_full_session_will_not_finalize_opens_a_fresh_o
             .assert_status(StatusCode::NO_CONTENT);
     }
     assert_eq!(terminal_status(&fixture, &fresh).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 #[tokio::test]
@@ -3053,7 +3057,7 @@ async fn a_full_session_nobody_claimed_is_finalized_at_boot() {
     assert_eq!(recovery.completed.len(), 1, "{recovery:?}");
     assert!(recovery.failed.is_empty(), "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
     assert_eq!(
         fixture
             .uploads
@@ -3118,7 +3122,7 @@ async fn a_claim_whose_process_died_after_its_commit_is_recovered_at_boot() {
     );
     assert!(recovery.failed.is_empty(), "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // Custody was ledgered and the index write paired with it, as for a live finalization.
     let ledger = verified_ledger(&fixture).await;
@@ -3154,7 +3158,7 @@ async fn a_claim_whose_process_died_before_its_commit_is_recovered_at_boot() {
     assert_eq!(recovery.completed.len(), 1, "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
     assert_eq!(fixture.blobs.staged_len_for_test(&id).await, None);
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 /// A finalizer whose reservation was swept before its commit, and whose ledger then cannot
@@ -3399,7 +3403,7 @@ async fn recover_past_the_commit(died: DiedAfter) {
     );
     assert!(recovery.failed.is_empty(), "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // The index wrote the blob once. Where the dead finalizer's write had committed, the retry
     // was answered as already held — the position it minted is the one the asset keeps.

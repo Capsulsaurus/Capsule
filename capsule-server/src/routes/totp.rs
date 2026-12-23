@@ -63,6 +63,7 @@ use crate::auth::{
     EnrollmentState, TotpCodes, TotpContext, TotpEnrollment,
 };
 use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
+use crate::problem::RetryAfterHeader;
 use crate::routes::auth::TokenResponse;
 use crate::store::UserId;
 
@@ -200,6 +201,9 @@ pub enum EnrollRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer.
@@ -209,6 +213,9 @@ pub enum EnrollRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -246,6 +253,9 @@ pub enum ConfirmRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer.
@@ -255,6 +265,9 @@ pub enum ConfirmRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -289,6 +302,9 @@ pub enum DisableRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer.
@@ -298,6 +314,9 @@ pub enum DisableRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -332,6 +351,9 @@ pub enum VerifyLoginRejection {
         /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer.
@@ -341,6 +363,9 @@ pub enum VerifyLoginRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -414,6 +439,7 @@ pub async fn totp_enroll(
         .map_err(|error| {
             tracing::error!(%error, %user, "a generated second-factor secret is unusable");
             EnrollRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -432,6 +458,7 @@ pub async fn totp_enroll(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not start an enrollment");
             EnrollRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })? {
@@ -477,6 +504,7 @@ pub async fn totp_verify_enrollment(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not answer");
             ConfirmRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -497,6 +525,7 @@ pub async fn totp_verify_enrollment(
             // succeed.
             tracing::error!(%error, %user, "a stored second-factor secret is unusable");
             ConfirmRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -514,6 +543,7 @@ pub async fn totp_verify_enrollment(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not activate");
             ConfirmRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })? {
@@ -564,6 +594,7 @@ pub async fn totp_disable(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not answer");
             DisableRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -581,6 +612,7 @@ pub async fn totp_disable(
         .map_err(|error| {
             tracing::error!(%error, %user, "a stored second-factor secret is unusable");
             DisableRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -600,6 +632,7 @@ pub async fn totp_disable(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not consume a step");
             DisableRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })? {
@@ -618,7 +651,7 @@ pub async fn totp_disable(
         .await
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not remove an enrollment");
-            DisableRejection::Unavailable {
+            DisableRejection::Unavailable { retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;
@@ -679,6 +712,7 @@ pub async fn totp_verify_login(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not answer");
             VerifyLoginRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -701,6 +735,7 @@ pub async fn totp_verify_login(
         .map_err(|error| {
             tracing::error!(%error, %user, "a stored second-factor secret is unusable");
             VerifyLoginRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?
@@ -725,6 +760,7 @@ pub async fn totp_verify_login(
         .map_err(|error: DirectoryError| {
             tracing::error!(%error, %user, "the second-factor store could not consume a step");
             VerifyLoginRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })? {
@@ -780,6 +816,7 @@ pub async fn totp_verify_login(
     .map_err(|error| {
         tracing::error!(%error, %user, "a session could not be opened after a second factor");
         VerifyLoginRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::AUTH_UNAVAILABLE.into(),
         }
     })?;

@@ -71,6 +71,7 @@ use crate::escrow::{
     AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, MalformedEscrow, Replaced,
     admissible, admissible_album_keys,
 };
+use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, UserId};
 
 /// The recovery surface: the one blob a server holds that can reconstruct a library.
@@ -149,6 +150,9 @@ pub enum StoreEscrowRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -165,6 +169,9 @@ pub enum FetchEscrowRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// This account has escrowed nothing.
@@ -183,6 +190,9 @@ pub enum FetchEscrowRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -225,6 +235,7 @@ pub async fn store_escrow(
         .map_err(|error| {
             tracing::error!(%error, %user, "the escrow store could not store");
             StoreEscrowRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
         })?;
@@ -274,6 +285,7 @@ pub async fn fetch_escrow(
         .map_err(|error| {
             tracing::error!(%error, %user, "the escrow store could not answer");
             FetchEscrowRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
         })?
@@ -322,6 +334,9 @@ pub enum FetchSealedIdentityRejection {
         /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// This account has stored no sealed identity.
@@ -340,6 +355,9 @@ pub enum FetchSealedIdentityRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -386,6 +404,7 @@ pub async fn store_sealed_identity(
         .map_err(|error| {
             tracing::error!(%error, %user, "the escrow store could not store a sealed identity");
             StoreEscrowRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
         })?;
@@ -424,7 +443,7 @@ pub async fn fetch_sealed_identity(
         .await
         .map_err(|error| {
             tracing::error!(%error, %user, "the escrow store could not answer for a sealed identity");
-            FetchSealedIdentityRejection::Unavailable {
+            FetchSealedIdentityRejection::Unavailable { retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
         })?
@@ -533,6 +552,9 @@ pub enum StoreAlbumKeysRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -565,6 +587,9 @@ pub enum ListAlbumKeysRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -622,6 +647,7 @@ pub async fn store_album_keys(
         .map_err(|error| {
             tracing::error!(%error, %user, %album, "the escrow store could not store album keys");
             StoreAlbumKeysRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
         })?;
@@ -661,6 +687,7 @@ pub async fn list_album_keys(
         .map_err(|error| {
             tracing::error!(%error, %user, "the escrow store could not list album keys");
             ListAlbumKeysRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ESCROW_UNAVAILABLE.into(),
             }
         })?;

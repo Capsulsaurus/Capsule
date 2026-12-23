@@ -608,7 +608,7 @@ impl Authenticator<ReadBearer, App> for FederationContext {
                     jti = %grant.jti,
                     "the capability store could not be read, so the request was refused closed"
                 );
-                return Err(AuthRejection::unavailable::<ReadBearer>());
+                return Err(crate::problem::auth_unavailable::<ReadBearer>());
             }
         };
         if record.grant() != grant {
@@ -627,7 +627,7 @@ impl Authenticator<ReadBearer, App> for FederationContext {
             Ok(foreseen) => foreseen,
             // Already logged where it failed.
             Err(RequestSignatureError::Unavailable) => {
-                return Err(AuthRejection::unavailable::<ReadBearer>());
+                return Err(crate::problem::auth_unavailable::<ReadBearer>());
             }
             Err(reason) => {
                 tracing::info!(
