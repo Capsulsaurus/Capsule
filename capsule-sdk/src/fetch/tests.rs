@@ -62,6 +62,16 @@ impl BlobSource for ChunkedSource {
             RangeOutcome::Partial { bytes: chunk }
         }
     }
+
+    async fn stream_chunk_hashes(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        self.stream_range(hash, start, max_len, sink).await
+    }
 }
 
 /// A source that always answers a fixed status (for `410`/`403`/pending).

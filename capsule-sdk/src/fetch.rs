@@ -539,6 +539,43 @@ pub trait BlobSource: Sync {
             }
         }
     }
+
+    /// [`stream_range`](Self::stream_range) over the list of chunk hashes the server derives from
+    /// the file at `hash`, which is served beside the blob and is not one itself.
+    ///
+    /// The default has no such list. The file can still be fetched whole.
+    fn stream_chunk_hashes(
+        &self,
+        hash: &str,
+        _start: u64,
+        _max_len: Option<u64>,
+        _sink: &mut RangeSink<'_>,
+    ) -> impl std::future::Future<Output = StreamedRange> + Send {
+        tracing::debug!(hash, "this source serves no chunk hashes");
+        std::future::ready(StreamedRange::Status {
+            status: 404,
+            code: None,
+        })
+    }
+}
+
+/// The chunk-hash lists of a source, as the blobs the fetch loop reads.
+struct ChunkHashLists<'a, B>(&'a B);
+
+impl<B: BlobSource> BlobSource for ChunkHashLists<'_, B> {
+    async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
+        collect_range(self, hash, start, max_len).await
+    }
+
+    async fn stream_range(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        self.0.stream_chunk_hashes(hash, start, max_len, sink).await
+    }
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -1024,8 +1061,8 @@ impl<S: Sleeper, C: MonotonicClock> RangedFetcher<S, C> {
         let expected_len = ChunkHashes::wire_len(plaintext_size);
         let mut wire = Vec::new();
         self.pull(
-            source,
-            &format!("{hash}/chunk-hashes"),
+            &ChunkHashLists(source),
+            hash,
             expected_len,
             self.sink_window(),
             HeldPrefix::default(),
@@ -1630,6 +1667,16 @@ impl HttpBlobSource {
         let client = session.api_client(&api_root(&base_url.into()));
         Self { session, client }
     }
+
+    fn client(&self) -> Result<&rest::Client, StreamedRange> {
+        self.client.as_ref().map_err(|reason| {
+            tracing::error!(%reason, "the blob root is not a server address");
+            StreamedRange::Status {
+                status: 0,
+                code: None,
+            }
+        })
+    }
 }
 
 /// The API root the generated operation paths hang off, for a caller that names the `/v1` root.
@@ -1672,19 +1719,16 @@ pub(crate) async fn collect_range<S: BlobSource>(
     }
 }
 
-/// Stream a generated blob answer into `sink`, or say what refused it.
-pub(crate) async fn stream_blob_answer(
-    answer: Result<
-        rest::ResponseValue<rest::GetBlobStreamResponse>,
-        rest::Error<rest::GetBlobError>,
-    >,
+/// Stream a generated answer of raw bytes into `sink`, or say what refused it.
+pub(crate) async fn stream_blob_answer<A: RangeAnswer>(
+    answer: Result<rest::ResponseValue<A>, rest::Error<A::Refusal>>,
     start: u64,
     sink: &mut RangeSink<'_>,
 ) -> StreamedRange {
-    let mut body = match answer.map(rest::ResponseValue::into_inner) {
+    let mut body = match answer.map(|answer| answer.into_inner().into_parts()) {
         // A server that ignored the `Range` answers from the blob's first byte, which is only
         // what was asked for when that is where the request started.
-        Ok(rest::GetBlobStreamResponse::Status200(_)) if start > 0 => {
+        Ok((200, _)) if start > 0 => {
             tracing::warn!(
                 start,
                 "the server ignored the range and sent the whole blob"
@@ -1694,9 +1738,9 @@ pub(crate) async fn stream_blob_answer(
                 code: None,
             };
         }
-        Ok(answer) => answer.into_body(),
+        Ok((_, body)) => body,
         Err(rest::Error::Api(refusal)) => {
-            let (status, code) = blob_refusal(refusal.into_inner());
+            let (status, code) = A::refusal(refusal.into_inner());
             return StreamedRange::Status { status, code };
         }
         Err(error) => {
@@ -1723,28 +1767,54 @@ pub(crate) async fn stream_blob_answer(
     StreamedRange::Ended
 }
 
-/// The status and the stable code a declared blob refusal carries.
+/// An operation of the contract that answers a range of raw bytes.
+pub(crate) trait RangeAnswer {
+    /// The refusals the contract declares for it.
+    type Refusal: std::error::Error + 'static;
+    /// The status that answered and the unread body.
+    fn into_parts(self) -> (u16, rest::ByteStream);
+    /// The status and the stable code a declared refusal carries.
+    fn refusal(error: Self::Refusal) -> (u16, Option<String>);
+}
+
+/// [`RangeAnswer`] for an operation with the blob route's statuses.
 ///
 /// Exhaustive over the generated enum on purpose: a status the contract adds later is a compile
 /// error here rather than a silent `0` the fetcher would read as a transport failure.
-fn blob_refusal(error: rest::GetBlobError) -> (u16, Option<String>) {
-    let coded =
-        |status: u16, problem: Box<rest::types::CodedProblem>| (status, Some(problem.code.clone()));
-    match error {
-        rest::GetBlobError::Status304 => (304, None),
-        rest::GetBlobError::Status400(problem) => coded(400, problem),
-        rest::GetBlobError::Status401(problem) => coded(401, problem),
-        rest::GetBlobError::Status403(problem) => coded(403, problem),
-        rest::GetBlobError::Status404(problem) => coded(404, problem),
-        rest::GetBlobError::Status409(problem) => coded(409, problem),
-        rest::GetBlobError::Status410(problem) => coded(410, problem),
-        rest::GetBlobError::Status412 => (412, None),
-        rest::GetBlobError::Status413(problem) => coded(413, problem),
-        rest::GetBlobError::Status416(problem) => coded(416, problem),
-        rest::GetBlobError::Status429(problem) => coded(429, problem),
-        rest::GetBlobError::Status503(problem) => coded(503, problem),
-    }
+macro_rules! range_answer {
+    ($answer:ident, $refusal:ident) => {
+        impl RangeAnswer for rest::$answer {
+            type Refusal = rest::$refusal;
+
+            fn into_parts(self) -> (u16, rest::ByteStream) {
+                (self.status().as_u16(), self.into_body())
+            }
+
+            fn refusal(error: Self::Refusal) -> (u16, Option<String>) {
+                let coded = |status: u16, problem: Box<rest::types::CodedProblem>| {
+                    (status, Some(problem.code.clone()))
+                };
+                match error {
+                    rest::$refusal::Status304 => (304, None),
+                    rest::$refusal::Status400(problem) => coded(400, problem),
+                    rest::$refusal::Status401(problem) => coded(401, problem),
+                    rest::$refusal::Status403(problem) => coded(403, problem),
+                    rest::$refusal::Status404(problem) => coded(404, problem),
+                    rest::$refusal::Status409(problem) => coded(409, problem),
+                    rest::$refusal::Status410(problem) => coded(410, problem),
+                    rest::$refusal::Status412 => (412, None),
+                    rest::$refusal::Status413(problem) => coded(413, problem),
+                    rest::$refusal::Status416(problem) => coded(416, problem),
+                    rest::$refusal::Status429(problem) => coded(429, problem),
+                    rest::$refusal::Status503(problem) => coded(503, problem),
+                }
+            }
+        }
+    };
 }
+
+range_answer!(GetBlobStreamResponse, GetBlobError);
+range_answer!(GetBlobChunkHashesStreamResponse, GetBlobChunkHashesError);
 
 impl BlobSource for HttpBlobSource {
     async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
@@ -1758,15 +1828,9 @@ impl BlobSource for HttpBlobSource {
         max_len: Option<u64>,
         sink: &mut RangeSink<'_>,
     ) -> StreamedRange {
-        let client = match &self.client {
+        let client = match self.client() {
             Ok(client) => client,
-            Err(reason) => {
-                tracing::error!(%reason, "the blob root is not a server address");
-                return StreamedRange::Status {
-                    status: 0,
-                    code: None,
-                };
-            }
+            Err(refused) => return refused,
         };
         let range = range_header(start, max_len);
         let answer = self
@@ -1781,6 +1845,38 @@ impl BlobSource for HttpBlobSource {
                 };
                 let hash = hash.to_owned();
                 async move { client.get_blob_stream(hash, params).await }
+            })
+            .await;
+        match answer {
+            Ok(answer) => stream_blob_answer(answer, start, sink).await,
+            Err(error) => session_failure(&error),
+        }
+    }
+
+    async fn stream_chunk_hashes(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        let client = match self.client() {
+            Ok(client) => client,
+            Err(refused) => return refused,
+        };
+        let range = range_header(start, max_len);
+        let answer = self
+            .session
+            .call(client, crate::auth::token_refused, |client| {
+                let params = rest::GetBlobChunkHashesParams {
+                    range: Some(range.clone()),
+                    ..rest::GetBlobChunkHashesParams::from(rest::GetBlobChunkHashesParamsRequired {
+                        x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION
+                            .into(),
+                    })
+                };
+                let hash = hash.to_owned();
+                async move { client.get_blob_chunk_hashes_stream(hash, params).await }
             })
             .await;
         match answer {
