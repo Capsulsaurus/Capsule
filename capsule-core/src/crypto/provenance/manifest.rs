@@ -468,6 +468,7 @@ pub struct DerivativeCore {
     /// because no real `derivative-manifest/v1` has ever been written to any store: derivatives
     /// were unconditionally `DeferredNoCodec` until the decoder landed, and `crate::ml`
     /// constructs no derivative manifest. There is nothing to stay compatible with, so the
+    /// schema string does not move.
     pub nonce_prefix: [u8; 7],
     /// Plaintext bytes of the derivative, which fix how many chunks its blob has.
     pub plaintext_size: u64,
@@ -475,7 +476,7 @@ pub struct DerivativeCore {
     pub key_commitment: Hash32,
     /// The root over the blob's ciphertext chunks.
     pub chunk_root: Hash32,
-    /// Device that generated    /// Device that generated the derivative.
+    /// Device that generated the derivative.
     pub generated_by_device: Uuid,
     /// Generating client version.
     pub generated_by_client: String,
