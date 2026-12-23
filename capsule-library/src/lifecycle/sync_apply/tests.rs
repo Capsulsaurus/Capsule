@@ -1561,6 +1561,51 @@ fn a_history_that_does_not_verify_from_its_create_adopts_nothing() {
     );
 }
 
+/// A write deeper than its record is refused when the asset is adopted from its history, whether
+/// the entry's own record seals the sidecar or an earlier one does. The same write at its record's
+/// depth is adopted.
+#[test]
+fn a_history_holding_a_write_deeper_than_its_record_adopts_nothing() {
+    use capsule_core::metadata::crdt::Stamp;
+
+    for (depth, deleted) in [(3, false), (3, true), (2, false), (2, true)] {
+        let mut pair = pair();
+        let (asset, album) = (pair.asset, pair.album);
+        let device = pair.a.account.device.device_id;
+        pair.a
+            .append_lifecycle(&asset, Action::MetadataUpdate, None, |s, _| {
+                s.caption.set(
+                    "forever".into(),
+                    Stamp::new(depth, "2026-01-01T00:00:00Z", device),
+                );
+            })
+            .unwrap();
+        if deleted {
+            pair.a.soft_delete(&asset, 30).unwrap();
+        }
+        let wire = live_wire(&pair.a, asset);
+        let history = history_of(&pair.a, asset);
+        let plaintext = pair.open_on_b(&wire, last_hash(&history));
+        let (outcome, adoption) = pair
+            .b
+            .adopt_remote_history(entry(album, &wire, None).head(), &history, &plaintext)
+            .unwrap();
+        if depth == 2 {
+            assert_eq!(adoption, Some(Adoption::Adopted), "deleted: {deleted}");
+            continue;
+        }
+        assert!(
+            matches!(
+                &outcome,
+                SyncApplyOutcome::Quarantined(QuarantineReason::MalformedSidecar(_))
+            ),
+            "deleted: {deleted}, {outcome:?}"
+        );
+        assert_eq!(adoption, None);
+        assert!(pair.b.asset(&asset).is_none());
+    }
+}
+
 /// Another asset's history handed over in front of this asset's head is refused, though its
 /// record verifies on its own: the head does not chain onto it.
 #[test]

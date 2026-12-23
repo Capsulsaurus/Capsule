@@ -238,22 +238,59 @@ fn a_device_several_records_behind_catches_up_from_the_history() {
     assert_eq!(head(&pair.a, asset), head(&pair.b, asset));
 }
 
+/// `ws` signs an edit of `asset` whose caption claims the depth `by` past the record's own.
+fn sign_a_deeper_write(ws: &mut Workspace, asset: Uuid, by: u64) {
+    let device = ws.account.device.device_id;
+    let depth = ws.asset(&asset).unwrap().chain.records().len() as u64 + 1 + by;
+    ws.append_lifecycle(&asset, Action::MetadataUpdate, None, |s, _| {
+        s.caption.set(
+            "forever".into(),
+            Stamp::new(depth, "2026-01-01T00:00:00Z", device),
+        );
+    })
+    .unwrap();
+}
+
+/// A held asset several records behind is caught up from the history, where the depth of the
+/// accepted write is known only once the records are placed. One deeper than its record is not
+/// built on; one exactly as deep is.
+#[test]
+fn a_write_deeper_than_its_record_is_not_rebased_onto() {
+    for (by, expected) in [(1, Adoption::Diverged), (0, Adoption::Rebased)] {
+        let (mut pair, _) = adopted_pair();
+        let (asset, album) = (pair.asset, pair.album);
+        pair.b.tag_add(&asset, "b-only").unwrap();
+        let before = head(&pair.b, asset);
+        pair.a.tag_add(&asset, "a-only").unwrap();
+        sign_a_deeper_write(&mut pair.a, asset, by);
+
+        let wire = live_wire(&pair.a, asset);
+        let history = history_of(&pair.a, asset);
+        let prior = pair.a.asset(&asset).unwrap().chain.records()[2].prior_provenance_hash;
+        let (_, adoption) = pair
+            .b
+            .adopt_remote_history(
+                entry(album, &wire, prior).head(),
+                &history,
+                Path::new("/nonexistent"),
+            )
+            .unwrap();
+        assert_eq!(adoption, Some(expected), "{by} past its record");
+        if by > 0 {
+            assert_eq!(head(&pair.b, asset), before);
+            assert_eq!(caption(&pair.b, asset), None);
+        }
+    }
+}
+
 /// A write deeper than its record would win over every later one. The record that carries it is
-/// quarantined, on every path that can tell the depth.
+/// quarantined where it follows a record held here; the other paths have a test each.
 #[test]
 fn a_write_deeper_than_its_record_is_quarantined() {
     let (mut pair, _) = adopted_pair();
     let asset = pair.asset;
     let shared = head(&pair.b, asset);
-    let device = pair.a.account.device.device_id;
-    pair.a
-        .append_lifecycle(&asset, Action::MetadataUpdate, None, |s, _| {
-            s.caption.set(
-                "forever".into(),
-                Stamp::new(3, "2026-01-01T00:00:00Z", device),
-            );
-        })
-        .unwrap();
+    sign_a_deeper_write(&mut pair.a, asset, 1);
     let forged = head_wire(&pair.a, asset);
     let (outcome, adoption) = pair
         .b
