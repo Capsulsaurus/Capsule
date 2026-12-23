@@ -1081,7 +1081,7 @@ struct Ports {
 /// cost rather than a per-request one.
 fn credentials() -> Result<Credentials, BootError> {
     Credentials::new().map_err(|error| BootError::Credentials {
-        detail: error.detail,
+        detail: error.to_string(),
     })
 }
 

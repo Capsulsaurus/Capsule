@@ -44,13 +44,32 @@
 //! [`Credentials::absorb_miss`]) are `async` and the synchronous primitives under them are
 //! private: there is no way left to call Argon2id inline from a handler by accident.
 //!
+//! # A bounded number at once
+//!
+//! Each computation takes 19 MiB and tens of milliseconds of one core, and an unknown address pays
+//! it like a known one, so a sign-in flood could take the server's memory and every blocking
+//! thread the file store needs. [`CONCURRENT_HASHES`] run at once and [`WAITING_HASHES`] more may
+//! wait for one of them. The next is refused at once with [`CredentialError::Busy`], which a route
+//! answers as `503` with `Retry-After`. The place is held by the computation and not by the
+//! request, so disconnecting frees nothing early. The refusal is the same for a known and an
+//! unknown address, because both ask for a place.
+//!
 //! [`Credentials::new`] is the one exception, deliberately: it runs once at startup, before the
 //! server accepts anything, and a composition root that cannot hash should fail there.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 
 use argon2::{Argon2, PasswordHash, PasswordHasher as _, PasswordVerifier as _};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+/// How many Argon2id computations run at once: 76 MiB and four cores at the default parameters.
+pub const CONCURRENT_HASHES: usize = 4;
+
+/// How many more may wait for a place. At tens of milliseconds each the last one waits a fraction
+/// of a second, so a household signing in together is never refused.
+pub const WAITING_HASHES: usize = 16;
 
 /// How many bytes of salt every hash carries.
 ///
@@ -70,10 +89,66 @@ const DECOY_PASSWORD: &[u8] = b"capsule/decoy/there-is-no-such-account";
 /// Never carries the password, the hash, or any part of either: this error is logged, and a
 /// library that put a PHC string in a log line would put every account's salt there with it.
 #[derive(Debug, thiserror::Error)]
-#[error("a stored credential could not be processed: {detail}")]
-pub struct CredentialError {
-    /// The algorithm's own description of the failure.
-    pub detail: String,
+pub enum CredentialError {
+    /// The hash could not be computed or read.
+    #[error("a stored credential could not be processed: {detail}")]
+    Unprocessable {
+        /// The algorithm's own description of the failure.
+        detail: String,
+    },
+
+    /// Every place to compute one is taken, and so is every place to wait. Nothing was computed.
+    #[error("too many password checks are running")]
+    Busy,
+}
+
+impl CredentialError {
+    fn unprocessable(detail: impl Into<String>) -> Self {
+        Self::Unprocessable {
+            detail: detail.into(),
+        }
+    }
+}
+
+/// The places Argon2id computations take; see the module docs.
+#[derive(Debug)]
+struct HashPool {
+    /// One permit per computation running or waiting.
+    admitted: Arc<Semaphore>,
+    /// One permit per computation running.
+    running: Arc<Semaphore>,
+}
+
+impl Default for HashPool {
+    fn default() -> Self {
+        Self {
+            admitted: Arc::new(Semaphore::new(CONCURRENT_HASHES + WAITING_HASHES)),
+            running: Arc::new(Semaphore::new(CONCURRENT_HASHES)),
+        }
+    }
+}
+
+impl HashPool {
+    /// Wait for a place, or refuse at once when nobody else may wait.
+    async fn enter(
+        &self,
+        operation: &'static str,
+    ) -> Result<(OwnedSemaphorePermit, OwnedSemaphorePermit), CredentialError> {
+        let Ok(admitted) = Arc::clone(&self.admitted).try_acquire_owned() else {
+            tracing::warn!(
+                operation,
+                running = CONCURRENT_HASHES,
+                waiting = WAITING_HASHES,
+                "a password check was refused: every place to run or wait is taken"
+            );
+            return Err(CredentialError::Busy);
+        };
+        let running = Arc::clone(&self.running)
+            .acquire_owned()
+            .await
+            .map_err(|error| CredentialError::unprocessable(error.to_string()))?;
+        Ok((admitted, running))
+    }
 }
 
 /// Hashing and checking passwords, at one parameter set.
@@ -86,6 +161,8 @@ pub struct Credentials {
     /// A real Argon2id hash of a password nobody has, so a lookup that found nothing can cost
     /// what a lookup that found something costs.
     decoy: String,
+    /// The places every clone shares.
+    pool: Arc<HashPool>,
     /// What [`Credentials::hold_verification`] holds closed. Shared by every clone, so a test
     /// holding the verifier it handed an adapter holds the adapter's verifications too.
     #[cfg(test)]
@@ -133,6 +210,7 @@ impl Credentials {
         Ok(Self {
             argon,
             decoy,
+            pool: Arc::default(),
             #[cfg(test)]
             gate: std::sync::Arc::default(),
         })
@@ -148,14 +226,14 @@ impl Credentials {
     pub(crate) fn with_reduced_cost() -> Result<Self, CredentialError> {
         use argon2::{Algorithm, Params, Version};
 
-        let params = Params::new(8, 1, 1, None).map_err(|error| CredentialError {
-            detail: error.to_string(),
-        })?;
+        let params = Params::new(8, 1, 1, None)
+            .map_err(|error| CredentialError::unprocessable(error.to_string()))?;
         let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
         let decoy = hash_with(&argon, DECOY_PASSWORD)?;
         Ok(Self {
             argon,
             decoy,
+            pool: Arc::default(),
             gate: std::sync::Arc::default(),
         })
     }
@@ -193,7 +271,8 @@ impl Credentials {
     pub async fn hash(&self, password: &str) -> Result<String, CredentialError> {
         let argon = self.argon.clone();
         let password = password.to_owned();
-        off_runtime("hash", move || hash_with(&argon, password.as_bytes())).await
+        self.off_runtime("hash", move || hash_with(&argon, password.as_bytes()))
+            .await
     }
 
     /// Whether `password` is the one `stored` was made from.
@@ -214,7 +293,8 @@ impl Credentials {
         let this = self.clone();
         let password = password.to_owned();
         let stored = stored.to_owned();
-        off_runtime("verify", move || this.verify_now(&password, &stored)).await
+        self.off_runtime("verify", move || this.verify_now(&password, &stored))
+            .await
     }
 
     /// Spend what a verification costs, having found no account to verify against.
@@ -223,53 +303,83 @@ impl Credentials {
     /// there is nothing to learn from it, and a caller that branched on it would be branching
     /// on whether a decoy password happens to be somebody's. Runs on the blocking pool, like the
     /// verification it stands in for, so the two cost the same *where* they are paid as well.
-    pub async fn absorb_miss(&self, password: &str) {
+    ///
+    /// # Errors
+    ///
+    /// [`CredentialError::Busy`] exactly when [`Self::verify`] would have answered it. A caller
+    /// must pass it on: a miss that answered while a known address was refused would say which
+    /// was which.
+    pub async fn absorb_miss(&self, password: &str) -> Result<(), CredentialError> {
         let this = self.clone();
         let password = password.to_owned();
-        let _ = off_runtime("absorb_miss", move || {
-            this.verify_now(&password, &this.decoy)
-        })
-        .await;
+        match self
+            .off_runtime("absorb_miss", move || {
+                this.verify_now(&password, &this.decoy)
+            })
+            .await
+        {
+            Err(CredentialError::Busy) => Err(CredentialError::Busy),
+            Ok(_) | Err(CredentialError::Unprocessable { .. }) => Ok(()),
+        }
     }
 
     /// [`Self::verify`], on the calling thread.
     fn verify_now(&self, password: &str, stored: &str) -> Result<bool, CredentialError> {
-        let parsed = PasswordHash::new(stored).map_err(|error| CredentialError {
-            detail: format!("the stored hash is not a readable PHC string ({error})"),
+        let parsed = PasswordHash::new(stored).map_err(|error| {
+            CredentialError::unprocessable(format!(
+                "the stored hash is not a readable PHC string ({error})"
+            ))
         })?;
         match self.argon.verify_password(password.as_bytes(), &parsed) {
             Ok(()) => Ok(true),
             Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
-            Err(error) => Err(CredentialError {
-                detail: error.to_string(),
-            }),
+            Err(error) => Err(CredentialError::unprocessable(error.to_string())),
         }
     }
-}
 
-/// Run one Argon2id computation on Tokio's blocking pool and wait for it.
-///
-/// `operation` names it in the trace line, which carries the time it took — the number an
-/// operator reads when sign-in latency moves. A task that panicked or was cancelled is a
-/// [`CredentialError`], so a caller reaches no decision rather than a wrong one.
-async fn off_runtime<T, F>(operation: &'static str, work: F) -> Result<T, CredentialError>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T, CredentialError> + Send + 'static,
-{
-    let started = Instant::now();
-    let outcome = tokio::task::spawn_blocking(work)
+    /// Run one Argon2id computation on Tokio's blocking pool, in a place of its own, and wait for
+    /// it.
+    ///
+    /// `operation` names it in the trace line, which carries the time it took — the number an
+    /// operator reads when sign-in latency moves. A task that panicked or was cancelled is a
+    /// [`CredentialError`], so a caller reaches no decision rather than a wrong one.
+    async fn off_runtime<T, F>(
+        &self,
+        operation: &'static str,
+        work: F,
+    ) -> Result<T, CredentialError>
+    where
+        T: Send + 'static,
+        F: FnOnce() -> Result<T, CredentialError> + Send + 'static,
+    {
+        let place = self.pool.enter(operation).await?;
+        let started = Instant::now();
+        let outcome = tokio::task::spawn_blocking(move || {
+            // The computation holds its place until it ends, whether or not anybody still waits.
+            let _place = place;
+            work()
+        })
         .await
-        .map_err(|error| CredentialError {
-            detail: format!("the credential task did not finish ({error})"),
+        .map_err(|error| {
+            CredentialError::unprocessable(format!("the credential task did not finish ({error})"))
         })?;
-    tracing::trace!(
-        operation,
-        elapsed_ms = started.elapsed().as_millis(),
-        ok = outcome.is_ok(),
-        "an Argon2id computation finished on the blocking pool"
-    );
-    outcome
+        tracing::trace!(
+            operation,
+            elapsed_ms = started.elapsed().as_millis(),
+            ok = outcome.is_ok(),
+            "an Argon2id computation finished on the blocking pool"
+        );
+        outcome
+    }
+
+    /// Take every place, so the next computation is refused until the hold is dropped.
+    #[cfg(test)]
+    pub(crate) fn fill_pool(&self) -> OwnedSemaphorePermit {
+        let all = u32::try_from(CONCURRENT_HASHES + WAITING_HASHES).expect("it is small");
+        Arc::clone(&self.pool.admitted)
+            .try_acquire_many_owned(all)
+            .expect("nothing is running")
+    }
 }
 
 /// Hash `password` under `argon` with a fresh salt.
@@ -278,17 +388,17 @@ fn hash_with(argon: &Argon2<'static>, password: &[u8]) -> Result<String, Credent
     // `ring`'s CSPRNG rather than `password_hash`'s optional `rand` feature: it is already this
     // crate's source of randomness and its key generator, so one binary has one CSPRNG.
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).map_err(
-        |error| CredentialError {
-            detail: format!("the platform could not produce a salt ({error})"),
+        |error| {
+            CredentialError::unprocessable(format!(
+                "the platform could not produce a salt ({error})"
+            ))
         },
     )?;
     // The PHC string carries the salt B64-encoded, so raw bytes in give the same stored form the
     // `SaltString` path produced before password-hash 0.6.
     Ok(argon
         .hash_password_with_salt(password, &bytes)
-        .map_err(|error| CredentialError {
-            detail: error.to_string(),
-        })?
+        .map_err(|error| CredentialError::unprocessable(error.to_string()))?
         .to_string())
 }
 

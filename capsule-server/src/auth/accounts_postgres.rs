@@ -243,13 +243,19 @@ impl PostgresAccounts {
                 // The timing-equalized miss. Refusing here without doing the work would leak the
                 // difference between an unknown address and a wrong password in the response
                 // time, whatever the body said.
-                self.credentials.absorb_miss(password).await;
+                self.credentials
+                    .absorb_miss(password)
+                    .await
+                    .map_err(unavailable)?;
                 return Ok(Authentication::Refused(None));
             }
             Reservation::Locked(user_id) => {
                 // Still absorbed: a locked account that returned instantly would tell an
                 // attacker which addresses they have already spent attempts on.
-                self.credentials.absorb_miss(password).await;
+                self.credentials
+                    .absorb_miss(password)
+                    .await
+                    .map_err(unavailable)?;
                 return Ok(Authentication::Locked(user_id));
             }
             Reservation::Reserved { user_id, stored } => (user_id, stored),
@@ -360,7 +366,10 @@ fn profile_from(row: &sea_orm::QueryResult) -> Result<ProfileRecord, StoreError>
 
 /// A credential fault is a directory fault: no decision was reached.
 fn unavailable(error: CredentialError) -> DirectoryError {
-    tracing::error!(%error, "a stored credential could not be processed");
+    // A full pool was logged where it refused, and is no fault of the row.
+    if !matches!(error, CredentialError::Busy) {
+        tracing::error!(%error, "a stored credential could not be processed");
+    }
     DirectoryError::Unavailable {
         detail: error.to_string(),
     }

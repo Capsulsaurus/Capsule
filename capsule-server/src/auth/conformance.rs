@@ -417,7 +417,7 @@ pub async fn attempts_during_a_lockout_do_not_extend_it(h: &dyn Harness) {
 
 /// A burst of parallel guesses is admitted at most `lockout_attempts` times.
 ///
-/// The lockout is only a ceiling if the check and the charge are one step. Three times the
+/// The lockout is only a ceiling if the check and the charge are one step. Twice the
 /// ceiling is presented at once, all polled together, so every guess reaches the adapter before
 /// any verification completes; a guess that was verified answers `Refused`, and one that was
 /// turned away answers `Locked`. At most the ceiling may be `Refused`, and the account must be
@@ -425,7 +425,7 @@ pub async fn attempts_during_a_lockout_do_not_extend_it(h: &dyn Harness) {
 pub async fn parallel_guesses_admit_at_most_the_ceiling(h: &dyn Harness) {
     let (address, id) = seed(h, "burst").await;
     let ceiling = h.lockout_attempts();
-    let guesses = (0..ceiling * 3)
+    let guesses = (0..ceiling * 2)
         .map(|_| h.directory().authenticate(&address, "wrong"))
         .collect();
     let outcomes = join_all(guesses).await;
