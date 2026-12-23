@@ -66,6 +66,24 @@ fn literals(source: &str) -> BTreeSet<String> {
         .collect()
 }
 
+/// Whether `path` is test code: by a whole directory name or the end of its file name, never by a
+/// part of either, since `attestation` holds `test`.
+fn is_test_code(path: &str) -> bool {
+    const DIRECTORIES: &[&str] = &[
+        "tests",
+        "benches",
+        "fuzz",
+        "examples",
+        "Tests",
+        "UITests",
+        "test",
+        "androidTest",
+    ];
+    path.ends_with("/tests.rs")
+        || path.ends_with("_tests.rs")
+        || path.split('/').any(|part| DIRECTORIES.contains(&part))
+}
+
 /// Rust, Swift and Kotlin sources in git, without tests and the vendored trees.
 fn sources(root: &Path) -> Vec<String> {
     let listed = Command::new("git")
@@ -81,7 +99,7 @@ fn sources(root: &Path) -> Vec<String> {
             !["rawshift/", "ptpip-rs/", "xtask/"]
                 .iter()
                 .any(|tree| path.starts_with(tree))
-                && !path.to_lowercase().contains("test")
+                && !is_test_code(path)
         })
         .map(str::to_string)
         .collect()
@@ -134,4 +152,29 @@ fn the_pattern_knows_a_label_from_other_text() {
     }
     assert!(literals("let x = \"capsule-cli/0.1.0\";").is_empty());
     assert!(literals("/// salted under \"asset-file/v1\"").is_empty());
+}
+
+#[test]
+fn only_test_code_is_left_out() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask has a parent");
+    let scanned = sources(root);
+    for path in [
+        "capsule-core/src/crypto/storage_attestation.rs",
+        "capsule-library/src/library/attestations.rs",
+        "capsule-server/src/attestation/mod.rs",
+        "capsule-server/src/attestation/postgres.rs",
+    ] {
+        assert!(scanned.iter().any(|file| file == path), "{path}");
+    }
+    for path in [
+        "capsule-core/src/crypto/storage_attestation/tests.rs",
+        "capsule-cli/src/escrow_tests.rs",
+        "capsule-core/fuzz/fuzz_targets/storage_attestation.rs",
+        "capsule-swift/App/Tests/AlertRoutingTests.swift",
+        "capsule-android/src/test/kotlin/com/justin13888/capsule/AlertTapTest.kt",
+    ] {
+        assert!(is_test_code(path), "{path}");
+    }
 }
