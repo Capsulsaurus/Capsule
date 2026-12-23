@@ -55,7 +55,8 @@ CLI reference ([](/reference/cli/)) lists them all.
   them.
 - `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
   server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
-  all of them. A backup needs every original in the library, so run it first.
+  all of them, photos in the trash included. A backup needs every original in the library, so run it
+  first.
 
 ## Organize
 

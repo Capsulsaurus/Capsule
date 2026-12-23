@@ -298,7 +298,47 @@ pub async fn restore_entries<B: BlobSource + Sync>(
     entries: Vec<FeedEntry>,
     options: &RestoreOptions,
 ) -> std::io::Result<RestoreSummary> {
-    restore_entries_on(&File::sync_all, workspace, source, entries, options).await
+    let trashed = Trashed::LeftOut;
+    restore_entries_on(
+        &File::sync_all,
+        workspace,
+        source,
+        entries,
+        options,
+        trashed,
+    )
+    .await
+}
+
+/// [`restore_entries`], and the original each deleted head names with them: what a library asks
+/// for to be whole again, since an asset in trash keeps its original until it is purged.
+///
+/// # Errors
+///
+/// As [`restore_entries`].
+pub async fn restore_entries_and_trash<B: BlobSource + Sync>(
+    workspace: &Workspace,
+    source: &B,
+    entries: Vec<FeedEntry>,
+    options: &RestoreOptions,
+) -> std::io::Result<RestoreSummary> {
+    let trashed = Trashed::Restored;
+    restore_entries_on(
+        &File::sync_all,
+        workspace,
+        source,
+        entries,
+        options,
+        trashed,
+    )
+    .await
+}
+
+/// What a run does with an asset whose head is a deletion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trashed {
+    LeftOut,
+    Restored,
 }
 
 /// How a staging file is flushed: [`File::sync_all`], or a test's refusing disk.
@@ -311,6 +351,7 @@ async fn restore_entries_on<B: BlobSource + Sync>(
     source: &B,
     entries: Vec<FeedEntry>,
     options: &RestoreOptions,
+    trashed: Trashed,
 ) -> std::io::Result<RestoreSummary> {
     let staging = options.out.join(STAGING_DIR);
     std::fs::create_dir_all(&staging)?;
@@ -328,7 +369,7 @@ async fn restore_entries_on<B: BlobSource + Sync>(
     };
 
     for head in heads_in_scope(entries, options.scope) {
-        if head.entry.kind == ChangeKind::Deleted {
+        if head.entry.kind == ChangeKind::Deleted && trashed == Trashed::LeftOut {
             tracing::debug!(asset = %head.asset, "restore: the head is a deletion; skipped");
             summary.skipped_deleted += 1;
             continue;
@@ -609,9 +650,10 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
         }
     }
 
-    /// The sealed metadata blob the head commits to, or nothing for a head that binds none.
+    /// The sealed metadata blob the head commits to, or nothing for a head that binds none. A
+    /// deletion binds none: the one its entry names is the asset's last live one.
     async fn fetch_metadata(&self, entry: &FeedEntry) -> Result<Vec<u8>, AssetRestoreFailure> {
-        if entry.metadata_blob.is_empty() {
+        if entry.metadata_blob.is_empty() || entry.kind == ChangeKind::Deleted {
             return Ok(Vec::new());
         }
         let hash = String::from_utf8_lossy(&entry.metadata_blob).into_owned();

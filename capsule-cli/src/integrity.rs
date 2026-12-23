@@ -150,7 +150,7 @@ fn settle(workspace: &mut Workspace, finding: &Finding) -> CheckedFinding {
 pub type FetchedOriginals = HashMap<Uuid, Result<(), String>>;
 
 /// Fetch each `wanted` original from the server behind `source` and put it in its place in the
-/// library. `entries` is a drain of the sync feed.
+/// library, an asset in trash included. `entries` is a drain of the sync feed.
 ///
 /// # Errors
 ///
@@ -168,7 +168,7 @@ pub async fn fetch_originals<B: BlobSource + Sync>(
             .and_then(|id| Uuid::parse_str(id).ok())
             .is_some_and(|id| wanted.contains(&id))
     });
-    let summary = restore::restore_entries(workspace, source, entries, options).await?;
+    let summary = restore::restore_entries_and_trash(workspace, source, entries, options).await?;
     let place = |id: &Uuid| {
         let named = id.to_string();
         let outcome = summary

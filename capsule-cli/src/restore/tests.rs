@@ -1009,6 +1009,7 @@ async fn restore_on_a_disk(
         source,
         fx.entries.clone(),
         &options(out.path(), RestoreScope::Library),
+        Trashed::LeftOut,
     )
     .await
     .expect("the run completes");
@@ -1269,4 +1270,58 @@ async fn a_cache_fetch_brings_evicted_originals_back() {
     );
     assert!(report.failed_run_reason().is_some());
     assert_eq!(fx.workspace.read_plaintext(&fx.assets[0]).unwrap(), sound);
+}
+
+/// An asset in trash still needs its original for a backup, so `cache fetch` brings it back from
+/// the owner's tombstone, and one whose tombstone names no original says so. A restore still
+/// leaves both out.
+#[tokio::test]
+async fn a_cache_fetch_brings_a_trashed_original_back() {
+    let mut fx = fixture("cache-fetch-trash", 2);
+    let (asset, purged) = (fx.assets[0], fx.assets[1]);
+    let sound = fx.workspace.read_plaintext(&asset).unwrap();
+    for (at, id) in fx.assets.iter().enumerate() {
+        fx.workspace.soft_delete(id, 30).unwrap();
+        let head = fx.workspace.asset(id).unwrap().chain.records().last();
+        let mut deleted = fx.entries[at].clone();
+        deleted.kind = ChangeKind::Deleted;
+        deleted.sync_seq = 10 + at as u64;
+        deleted.manifest_cbor =
+            capsule_core::cbor::to_canonical_vec(head.expect("a delete")).unwrap();
+        fx.entries.push(deleted);
+        std::fs::remove_file(fx.workspace.original_path(id).unwrap()).unwrap();
+    }
+    let last = fx.entries.last_mut().unwrap();
+    last.blobs.original = None;
+    last.original_held = false;
+    last.purged = true;
+    let mut absent = vec![asset, purged];
+    absent.sort_unstable();
+    assert_eq!(fx.workspace.assets_without_original(), absent);
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("cache-fetch-trash-out");
+    let run = options(out.path(), RestoreScope::Library);
+    let restored = restore_entries(&fx.workspace, &source, fx.entries.clone(), &run)
+        .await
+        .unwrap();
+    assert_eq!((restored.assets, restored.skipped_deleted), (0, 2));
+    assert_eq!(source.request_count(), 0);
+
+    let fetched = crate::integrity::fetch_originals(
+        &fx.workspace,
+        &source,
+        fx.entries.clone(),
+        &run,
+        &absent.into_iter().collect(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched[&asset], Ok(()));
+    assert_eq!(
+        fetched[&purged],
+        Err("the feed lists no original for this asset".to_owned())
+    );
+    assert_eq!(fx.workspace.read_plaintext(&asset).unwrap(), sound);
+    assert_eq!(fx.workspace.assets_without_original(), vec![purged]);
 }
