@@ -518,6 +518,27 @@ fn a_reclaimed_lane_is_served_again_after_one_stall_bound() {
     assert_ne!(again.id, a1.id, "a re-admitted job gets a fresh grant");
 }
 
+/// At any one instant a lane with queued work is either served or names when it will be, so a run
+/// that asks both of the same instant never ends with work left.
+#[test]
+fn a_paused_lane_is_served_or_names_its_turn_at_every_instant() {
+    let now = Instant::now();
+    let a = key("a");
+    let until = now + STALL;
+    for at in [
+        now,
+        until.checked_sub(Duration::from_nanos(1)).unwrap(),
+        until,
+    ] {
+        let mut queue = queue_of(100, 1);
+        queue.enqueue(&a, job(UploadTier::Index, "a1"));
+        queue.defer(&a, until);
+        let served = queue.next(at).is_some();
+        assert_ne!(served, queue.next_resume(at).is_some());
+        assert_eq!(served, at == until);
+    }
+}
+
 /// A range that fails and is sent again with no byte moving does not restart the bound: only a
 /// byte that moves does.
 #[test]

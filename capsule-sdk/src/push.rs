@@ -942,9 +942,12 @@ async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
     // The quota code each paused lane was refused with.
     let mut paused: Vec<Option<String>> = vec![None; lanes.len()];
     loop {
+        // One instant for both questions: a lane whose pause ends between two reads would be
+        // passed over by the first and no longer waited for by the second, and the run would end
+        // with its bundles unsent.
+        let now = Instant::now();
         let admitted: Vec<_> = {
             let mut queue = shared.queue();
-            let now = Instant::now();
             std::iter::from_fn(|| queue.next(now)).collect()
         };
         for grant in admitted {
@@ -988,7 +991,7 @@ async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
             });
             running.push((grant.id, bundle));
         }
-        let resume = shared.queue().next_resume(Instant::now());
+        let resume = shared.queue().next_resume(now);
         if running.is_empty() && resume.is_none() {
             break;
         }
