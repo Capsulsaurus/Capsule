@@ -97,7 +97,7 @@ case "$platform" in
         ;;
 esac
 
-xtask() { (cd "$root" && cargo run -q -p xtask -- bench-apps "$@"); }
+xtask() { (cd "$root" && cargo run --locked -q -p xtask -- bench-apps "$@"); }
 xtask import --format "$format" --input "$out/report.json" --device "$device" \
     --library-size "$library_size" --out "$out/results.json"
 

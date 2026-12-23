@@ -49,13 +49,10 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.7.0")
 }
 
-// JVM unit tests load the host libcapsule_sdk dylib/so through JNA. The repo root is
-// this module's parent whether it builds standalone (module == Gradle root) or as the
-// app build's `:core` (root == repo) — `rootDir` differs between the two, projectDir
-// does not, so resolve target/ off projectDir.
+// JVM unit tests load the host libcapsule_sdk dylib/so through JNA.
 tasks.withType<Test>().configureEach {
     useJUnitPlatform()
-    systemProperty("jna.library.path", "${projectDir.parentFile}/target/debug")
+    systemProperty("jna.library.path", "$rootDir/target/debug")
 }
 
 // ── FFI wiring ────────────────────────────────────────────────────────
@@ -69,11 +66,6 @@ tasks.withType<Test>().configureEach {
 // configures :core with no Rust toolchain present and must stay that way. Opt in with
 // `-Pcapsule.wireFfi` (the `build-kotlin` / `test-kotlin` mise tasks and the Android
 // app-build CI lane pass it; the lint-only lane does not).
-//
-// projectDir is always this module's dir in both the standalone build (this module is
-// the Gradle root) and the app build (included as `:core`), so the repo root is its
-// parent in either case — unlike `rootDir`, which differs between the two.
-val repoRoot = projectDir.parentFile
 
 val stageUniffiBindings =
     tasks.register<Exec>("stageUniffiBindings") {
@@ -92,12 +84,12 @@ val buildAndroidJniLibs =
     tasks.register<Exec>("buildAndroidJniLibs") {
         description = "Build per-ABI libcapsule_sdk.so via cargo-ndk into src/main/jniLibs"
         group = "ffi"
-        workingDir = repoRoot
+        workingDir = rootDir
         val jniLibsDir = file("src/main/jniLibs")
         val abiArgs = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86").flatMap { listOf("-t", it) }
         commandLine(
             listOf("cargo", "ndk", "-o", jniLibsDir.absolutePath) + abiArgs +
-                listOf("--platform", "26", "build", "-p", "capsule-sdk", "--features", "ffi"),
+                listOf("--platform", "26", "build", "--locked", "-p", "capsule-sdk", "--features", "ffi"),
         )
         outputs.dir(jniLibsDir)
     }

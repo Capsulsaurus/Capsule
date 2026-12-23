@@ -162,10 +162,10 @@ run = "cargo +nightly fmt --check"
 # `--all-targets` lints every unit-test module, integration test, bench and example too, not
 # only lib and bin targets (issue #474).
 [tasks.lint-rust]
-run = "cargo clippy --workspace --all-targets --fix --allow-dirty -- $CLIPPY_FLAGS"
+run = "cargo clippy --locked --workspace --all-targets --fix --allow-dirty -- $CLIPPY_FLAGS"
 
 [tasks.lint-check-rust]
-run = "cargo clippy --workspace --all-targets -- $CLIPPY_FLAGS"
+run = "cargo clippy --locked --workspace --all-targets -- $CLIPPY_FLAGS"
 
 # The rustdoc gate (issues #399, #425): a broken intra-doc link or an ambiguous one is an error,
 # not a warning. `--workspace` with no `-p` list, so a crate is gated the day it is added.
@@ -181,7 +181,7 @@ run = "cargo clippy --workspace --all-targets -- $CLIPPY_FLAGS"
 [tasks.doc-check-rust]
 description = "Rustdoc gate for the whole workspace (intra-doc links, over all items)"
 env = { RUSTDOCFLAGS = "-D warnings" }
-run = "cargo doc --workspace --no-deps --document-private-items"
+run = "cargo doc --locked --workspace --no-deps --document-private-items"
 
 # The rustdoc published to GitHub Pages from master (`.github/workflows/rustdoc-pages.yml`). Public items
 # only, which is what a reader building on the crates can call, and without the sea-orm
@@ -191,7 +191,7 @@ run = "cargo doc --workspace --no-deps --document-private-items"
 [tasks.doc-publish-rust]
 description = "Render the public workspace rustdoc published to GitHub Pages"
 run = [
-  "cargo doc --workspace --no-deps --exclude capsule-server-migration",
+  "cargo doc --locked --workspace --no-deps --exclude capsule-server-migration",
   "printf '<!doctype html><meta http-equiv=\"refresh\" content=\"0; url=capsule_sdk/\"><link rel=\"canonical\" href=\"capsule_sdk/\">\\n' > target/doc/index.html",
 ]
 
@@ -205,10 +205,10 @@ run = [
 # is added to that step. CI selects the `ci` profile via NEXTEST_PROFILE=ci.
 [tasks.test-rust]
 run = [
-  "cargo nextest run --workspace",
-  "cargo nextest run -p capsule-sdk --features ffi",
-  "cargo nextest run -p capsule-sdk --features http3",
-  "cargo test --doc -p capsule-i18n",
+  "cargo nextest run --locked --workspace",
+  "cargo nextest run --locked -p capsule-sdk --features ffi",
+  "cargo nextest run --locked -p capsule-sdk --features http3",
+  "cargo test --locked --doc -p capsule-i18n",
 ]
 
 # The pinned location cells and the location geometry alone, for CI's native arm64 runner: the
@@ -216,7 +216,7 @@ run = [
 # renamed module cannot turn this into a pass.
 [tasks.test-location-cells]
 description = "Location cell tests, to run on each architecture"
-run = "cargo nextest run -p capsule-core --lib domain::location"
+run = "cargo nextest run --locked -p capsule-core --lib domain::location"
 
 # `test-rust` builds every test in the test profile, where `debug_assertions` is on, so a
 # `#[cfg(not(debug_assertions))]` test is compiled out of it and never runs (`#428`). This task
@@ -246,7 +246,7 @@ run = [
     exit 1
   fi
   ''',
-  'cargo nextest run $(printf -- "-p %s " $RELEASE_TEST_CRATES) --cargo-profile release',
+  'cargo nextest run --locked $(printf -- "-p %s " $RELEASE_TEST_CRATES) --cargo-profile release',
 ]
 
 # The container tiers `test-rust` skips (#514): every Postgres adapter conformance suite, the
@@ -275,7 +275,7 @@ run = '''
 set -euo pipefail
 log="${CARGO_TARGET_DIR:-target}/nextest/containers.log"
 mkdir -p "$(dirname "$log")"
-cargo nextest run -p capsule-server -p capsule-e2e \
+cargo nextest run --locked -p capsule-server -p capsule-e2e \
   -E 'test(postgres_conformance)' \
   --no-tests=fail --success-output final 2>&1 | tee "$log"
 if grep -nE 'skipping [^:]+: |skipped: ' "$log" >&2; then
@@ -296,8 +296,8 @@ fi
 [tasks.fuzz-check]
 description = "Type-check every cargo-fuzz target"
 run = [
-  "cargo check --manifest-path capsule-core/fuzz/Cargo.toml --bins",
-  "cargo check --manifest-path capsule-server/fuzz/Cargo.toml --bins",
+  "cargo check --locked --manifest-path capsule-core/fuzz/Cargo.toml --bins",
+  "cargo check --locked --manifest-path capsule-server/fuzz/Cargo.toml --bins",
 ]
 
 [tasks.fuzz]
@@ -310,6 +310,8 @@ set -euo pipefail
 host=$(rustc -vV | sed -n 's/^host: //p')
 for crate in capsule-core capsule-server; do
   pushd "$crate/fuzz" >/dev/null
+  # cargo-fuzz has no `--locked`; this fails on a stale lock file before it can be rewritten.
+  cargo fetch --locked
   for target in $(cargo fuzz list); do
     echo "fuzz: $crate/$target for ${FUZZ_SECONDS:-60}s"
     cargo +nightly fuzz run --target "$host" "$target" -- -max_total_time="${FUZZ_SECONDS:-60}" -max_len=65536
@@ -331,7 +333,7 @@ done
 [tasks.mutants]
 description = "Mutation-test the CRDT, transfer and provenance code (needs cargo-mutants)"
 run = """
-cargo mutants --test-tool nextest --timeout-multiplier 3 \
+cargo mutants --cargo-arg=--locked --test-tool nextest --timeout-multiplier 3 \
   --package capsule-core --package capsule-library --package capsule-sdk \
   --features capsule-core/media-linked-codecs,capsule-core/media-avif-decode \
   --file 'capsule-core/src/metadata/crdt/**' \
@@ -344,10 +346,10 @@ cargo mutants --test-tool nextest --timeout-multiplier 3 \
 """
 
 [tasks.test-coverage-rust]
-run = "cargo llvm-cov nextest --workspace --fail-under-lines 0"
+run = "cargo llvm-cov nextest --locked --workspace --fail-under-lines 0"
 
 [tasks.build-rust]
-run = "cargo build --workspace"
+run = "cargo build --locked --workspace"
 
 # The wasm32 sealing build, type-checked. `build-rust` compiles the host triple only, so nothing
 # in any gate ever built `capsule-core --no-default-features` for wasm32 — which is how an ungated
@@ -358,8 +360,8 @@ run = "cargo build --workspace"
 [tasks.build-check-wasm]
 description = "Type-check the wasm32 sealing surface (capsule-core no-default-features + capsule-wasm)"
 run = [
-  "cargo check -p capsule-core --target wasm32-unknown-unknown --no-default-features",
-  "cargo check -p capsule-wasm --target wasm32-unknown-unknown",
+  "cargo check --locked -p capsule-core --target wasm32-unknown-unknown --no-default-features",
+  "cargo check --locked -p capsule-wasm --target wasm32-unknown-unknown",
 ]
 
 # Boundary gate for the retired architecture (Salvo, GraphQL/gRPC, Progenitor, the legacy
@@ -369,7 +371,7 @@ run = [
 # stateful crate (see `capsule-core`'s crate docs).
 [tasks.architecture-check]
 description = "Verify active-workspace, retired-component and stateless-core boundaries"
-run = "cargo run -q -p xtask -- architecture-check"
+run = "cargo run --locked -q -p xtask -- architecture-check"
 
 # Unit tests live in a sibling file: `foo.rs` ends with `#[cfg(test)] mod tests;` and the tests sit
 # in `foo/tests.rs` (.claude/rules/rust.md). Rejects any inline module under a
@@ -377,18 +379,18 @@ run = "cargo run -q -p xtask -- architecture-check"
 # xtask/src/test_layout.rs.
 [tasks.test-layout-check]
 description = "Verify unit tests live in sibling tests.rs files, never inline modules"
-run = "cargo run -q -p xtask -- test-layout-check"
+run = "cargo run --locked -q -p xtask -- test-layout-check"
 
 # Compile the canonical locales/ catalogs into each platform's native i18n format
 # (Rust bundle, web JSON, Android strings.xml, iOS .xcstrings). See xtask/src/i18n.rs.
 [tasks.i18n]
 description = "Compile locales/ into per-platform i18n files"
-run = "cargo run -q -p xtask -- i18n"
+run = "cargo run --locked -q -p xtask -- i18n"
 
 # Verify the generated i18n files are in sync with locales/ (CI drift gate).
 [tasks.i18n-check]
 description = "Verify generated i18n is in sync with locales/"
-run = "cargo run -q -p xtask -- i18n --check"
+run = "cargo run --locked -q -p xtask -- i18n --check"
 
 # Regression gate: fail on any hardcoded user-facing string literal in the
 # web (JSX), SwiftUI, or Compose surfaces that isn't a catalog key/allowlisted. This
@@ -396,7 +398,7 @@ run = "cargo run -q -p xtask -- i18n --check"
 # which the migration cannot depend on) so it stays locally verifiable.
 [tasks.i18n-guard]
 description = "Fail on hardcoded user-facing literals (web/swift/compose)"
-run = "cargo run -q -p xtask -- i18n-guard"
+run = "cargo run --locked -q -p xtask -- i18n-guard"
 
 # Dependency-licence gate. Fails on any crate whose licence is not allowlisted in
 # deny.toml -- which denies GPL-*/LGPL-*/AGPL-* by omission, so a copyleft crate can
@@ -404,7 +406,7 @@ run = "cargo run -q -p xtask -- i18n-guard"
 # distribution. `--all-features` so wasm/UEFI-only crates are covered too.
 [tasks.license-check]
 description = "Verify every dependency licence is allowlisted in deny.toml"
-run = "cargo deny --all-features check licenses"
+run = "cargo deny --locked --all-features check licenses"
 
 # Dependency-advisory gate. Fails on any RustSec advisory against Cargo.lock that deny.toml
 # does not ignore by id with a reason, on a banned crate, and on a crate from anywhere but
@@ -413,7 +415,7 @@ run = "cargo deny --all-features check licenses"
 # newly published advisory fails the next run.
 [tasks.deny-check]
 description = "Verify Cargo.lock against RustSec advisories, crate bans and crate sources"
-run = "cargo deny --all-features check advisories bans sources"
+run = "cargo deny --locked --all-features check advisories bans sources"
 
 # Dump the Kynos OpenAPI 3.2 document to the committed capsule-server/openapi.json that spargen
 # generates the typed REST client from. The dump is state-free — no
@@ -424,11 +426,11 @@ run = "cargo deny --all-features check advisories bans sources"
 # to point at each stage. The Salvo one is retired; this is now the contract, singular.
 [tasks.openapi-kynos]
 description = "Dump the Kynos OpenAPI 3.2 document to capsule-server/openapi.json"
-run = "cargo run -q -p capsule-server -- gen-openapi"
+run = "cargo run --locked -q -p capsule-server -- gen-openapi"
 
 [tasks.openapi-check-kynos]
 description = "Verify the committed Kynos OpenAPI 3.2 document matches the server"
-run = "cargo run -q -p capsule-server -- gen-openapi --check"
+run = "cargo run --locked -q -p capsule-server -- gen-openapi --check"
 
 # ── Running a server locally ─────────────────────────────────────────────────
 #
@@ -448,7 +450,7 @@ description = "Run the durable Kynos server on Postgres (needs serve-deps, a mig
 # refuses to boot naming it when it is missing (exit 2). With it set it opens the pool, refuses a
 # schema it was not built for until `capsule-server-migration up` has run, and serves. Start `serve-deps`, copy
 # `capsule-server/.env.example` and export it, or use `serve-memory` below.
-run = "cargo run -p capsule-server -- serve"
+run = "cargo run --locked -p capsule-server -- serve"
 
 [tasks.serve-memory]
 description = "Run the server on the in-memory adapters (development only)"
@@ -464,7 +466,7 @@ description = "Run the server on the in-memory adapters (development only)"
 run = """
 JWT_ED25519_DER=${JWT_ED25519_DER:-MC4CAQAwBQYDK2VwBCIEIN6eTvXEL7xMZWHY8rTk7VbQSGSuRkle5MVfiiYUStLF} \
 BLOB_ROOT=${BLOB_ROOT:-./target/capsule-server-blobs} \
-cargo run -p capsule-server -- serve --memory --listen 127.0.0.1:3000
+cargo run --locked -p capsule-server -- serve --memory --listen 127.0.0.1:3000
 """
 
 # The sidecar's shapes, described from the Rust types; the docs build renders them as
@@ -472,11 +474,11 @@ cargo run -p capsule-server -- serve --memory --listen 127.0.0.1:3000
 # than the code. Run after any change to a file it names.
 [tasks.metadata-schema]
 description = "Regenerate the committed sidecar schema from the Rust types"
-run = "cargo run -q -p xtask -- metadata-schema"
+run = "cargo run --locked -q -p xtask -- metadata-schema"
 
 [tasks.metadata-schema-check]
 description = "Verify the committed sidecar schema matches the Rust types"
-run = "cargo run -q -p xtask -- metadata-schema --check"
+run = "cargo run --locked -q -p xtask -- metadata-schema --check"
 
 # Dump the `capsule` command tree to the committed capsule-cli/cli-surface.json that the
 # documentation build renders into `/reference/cli/`. The same shape as the
@@ -486,28 +488,28 @@ run = "cargo run -q -p xtask -- metadata-schema --check"
 # after any change to the argument surface.
 [tasks.cli-surface]
 description = "Dump the capsule command tree to capsule-cli/cli-surface.json"
-run = "cargo run -q -p capsule-cli --bin gen_cli_surface"
+run = "cargo run --locked -q -p capsule-cli --bin gen_cli_surface"
 
 [tasks.cli-surface-check]
 description = "Verify the committed capsule command tree matches the CLI"
-run = "cargo run -q -p capsule-cli --bin gen_cli_surface -- --check"
+run = "cargo run --locked -q -p capsule-cli --bin gen_cli_surface -- --check"
 
 # Regenerate the translated README.<lang>.md files from README.md and the committed
 # per-locale translation data (xtask/translations/readme/). See xtask/src/translate_readme.rs.
 [tasks.translate-readme]
 description = "Generate README.<lang>.md from README.md + translation data"
-run = "cargo run -q -p xtask -- translate-readme"
+run = "cargo run --locked -q -p xtask -- translate-readme"
 
 # Structural drift gate for the README translations: fails when a source block changed
 # but the translations were not regenerated. Key-less and API-free (runs in CI).
 [tasks.translate-readme-check]
 description = "Verify README translations are in sync with README.md"
-run = "cargo run -q -p xtask -- translate-readme --check"
+run = "cargo run --locked -q -p xtask -- translate-readme --check"
 
 # Scaffold/refresh a locale's translation-data file from the current README blocks.
 [tasks.translate-readme-extract]
 description = "Print README translatable blocks as a translation-data scaffold"
-run = "cargo run -q -p xtask -- translate-readme --extract"
+run = "cargo run --locked -q -p xtask -- translate-readme --extract"
 
 # ── FFI: uniffi bindings for Kotlin/Swift ────────────────────────────────────
 # Two uniffi namespaces on one pinned uniffi (0.32.2), and an
@@ -519,10 +521,10 @@ run = "cargo run -q -p xtask -- translate-readme --extract"
 # the `ffi-bindgen` feature adds uniffi's CLI.
 
 [tasks.build-ffi]
-run = "cargo build -p capsule-sdk --features ffi"
+run = "cargo build --locked -p capsule-sdk --features ffi"
 
 [tasks.lint-check-ffi]
-run = "cargo clippy -p capsule-sdk --features ffi --all-targets -- $CLIPPY_FLAGS"
+run = "cargo clippy --locked -p capsule-sdk --features ffi --all-targets -- $CLIPPY_FLAGS"
 
 # ── HTTP/3: capsule-sdk's opt-in `http3` transport ───────────────────────────
 # Off by default, so the workspace rows never compile it; these rows are what fail CI when it stops
@@ -530,15 +532,15 @@ run = "cargo clippy -p capsule-sdk --features ffi --all-targets -- $CLIPPY_FLAGS
 # CAP_NET_ADMIN, and its test is `#[ignore]`d) is deliberately not built here.
 
 [tasks.build-http3]
-run = "cargo build -p capsule-sdk --features http3"
+run = "cargo build --locked -p capsule-sdk --features http3"
 
 [tasks.lint-check-http3]
-run = "cargo clippy -p capsule-sdk --features http3 --all-targets -- $CLIPPY_FLAGS"
+run = "cargo clippy --locked -p capsule-sdk --features http3 --all-targets -- $CLIPPY_FLAGS"
 
 [tasks.doc-check-http3]
 description = "Rustdoc gate for capsule-sdk with the http3 feature"
 env = { RUSTDOCFLAGS = "-D warnings" }
-run = "cargo doc -p capsule-sdk --features http3 --no-deps --document-private-items"
+run = "cargo doc --locked -p capsule-sdk --features http3 --no-deps --document-private-items"
 
 # gen-bindings, verify-examples → mise-tasks/ (shebang scripts).
 
@@ -576,8 +578,8 @@ description = "Build the capsule-sdk FFI and compile capsule-library's tests for
 # The second step compiles (but does not run) capsule-library's test targets, so its
 # `cfg(windows)` test modules - the TBS signer's TPM smoke test among them - build on every PR.
 run = [
-  "cargo build -p capsule-sdk --features ffi --target x86_64-pc-windows-msvc",
-  "cargo test -p capsule-library --no-run --target x86_64-pc-windows-msvc",
+  "cargo build --locked -p capsule-sdk --features ffi --target x86_64-pc-windows-msvc",
+  "cargo test --locked -p capsule-library --no-run --target x86_64-pc-windows-msvc",
 ]
 
 # Sequential: each builds capsule-sdk (and capsule-core under it) into the shared target/ tree.
@@ -611,7 +613,7 @@ run = "bunx biome check ."
 [tasks.build-wasm]
 description = "Build capsule-wasm and emit the browser JS glue for capsule-web"
 run = [
-  "cargo build -p capsule-wasm --target wasm32-unknown-unknown --release",
+  "cargo build --locked -p capsule-wasm --target wasm32-unknown-unknown --release",
   "wasm-bindgen target/wasm32-unknown-unknown/release/capsule_wasm.wasm --out-dir capsule-web/src/generated/wasm --target web",
 ]
 
@@ -623,12 +625,12 @@ run = [
 [tasks.wasm-surface]
 description = "Digest capsule_wasm.d.ts into capsule-wasm/wasm-surface.d.ts"
 depends = ["build-wasm"]
-run = "cargo run -q -p xtask -- wasm-surface"
+run = "cargo run --locked -q -p xtask -- wasm-surface"
 
 [tasks.wasm-surface-check]
 description = "Fail if capsule-wasm/wasm-surface.d.ts is stale against the wasm build"
 depends = ["drop-kat"]
-run = "cargo run -q -p xtask -- wasm-surface --check"
+run = "cargo run --locked -q -p xtask -- wasm-surface --check"
 
 # Generate the deterministic cross-language share-link KAT fixture the bun test reopens (Rust
 # seals via the real issuer crypto; wasm reopens — proving byte-identical interop). Written to the
@@ -644,14 +646,14 @@ run = "cargo run -q -p xtask -- wasm-surface --check"
 [tasks.share-kat]
 description = "Generate the share-link cross-language KAT fixture for the web bun test"
 depends = ["build-wasm"]
-run = "cargo run -q -p xtask -- share-kat"
+run = "cargo run --locked -q -p xtask -- share-kat"
 
 # Generate the deterministic cross-language guest-drop KAT fixture the bun test reproduces: the browser (WASM) seals, and this fixture pins the byte-identical Rust `seal_drop_derand`
 # output + the passphrase abuse-gate proof. Written to the gitignored capsule-web/src/generated/.
 [tasks.drop-kat]
 description = "Generate the guest-drop cross-language KAT fixture for the web bun test"
 depends = ["share-kat"]
-run = "cargo run -q -p xtask -- drop-kat"
+run = "cargo run --locked -q -p xtask -- drop-kat"
 
 # test-web loads the wasm module + both KAT fixtures. Naming `drop-kat` alone is enough: it
 # pulls in `share-kat`, which pulls in `build-wasm`. Listing all three would say nothing extra
@@ -775,6 +777,17 @@ run = "./gradlew test -Pcapsule.wireFfi"
 [tasks.build-kotlin]
 run = "./gradlew build -Pcapsule.wireFfi"
 
+# Gradle resolves every configuration of every project while it writes, so no build has to run. A
+# warm cache would hide parent files that a clean runner needs, hence the refresh. The task only
+# adds: `git diff` afterwards shows exactly the artifacts a bump brought in. A checksum added
+# to a version that already had one is what this file exists to catch, so find out why first.
+[tasks.gradle-checksums]
+description = "Record the checksum of every artifact Gradle resolves, after changing a Gradle dependency"
+run = """
+./gradlew --write-verification-metadata sha256 --refresh-dependencies --no-configuration-cache \
+    -I gradle/verification.init.gradle.kts :android:resolveAapt2ForEveryHost
+"""
+
 # ── Swift ────────────────────────────────────────────────────────────────────
 # Swift tooling is pinned in capsule-swift/mise.toml; capsule-core-swift reuses
 # those pins via `mise -C` while running in its own dir. All Swift tasks live in
@@ -817,7 +830,7 @@ run = "convco check --first-parent --ignore-reverts {{arg(name='base', default='
 # and bump the Android versionCode. See xtask/src/main.rs for the per-format editors.
 [tasks.set-version]
 description = "Write one version into every package (via xtask)"
-run = "cargo run -q -p xtask -- set-version {{arg(name='version')}}"
+run = "cargo run --locked -q -p xtask -- set-version {{arg(name='version')}}"
 
 # Regenerate CHANGELOG.md from Conventional Commits. Pass the version when cutting a
 # release so its section is titled (e.g. `mise run changelog 0.2.0`); the default

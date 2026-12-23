@@ -76,8 +76,8 @@ hooks {
       ["lint-check-md"]       { glob = "**/*.md"; check = "mise run lint-check-md" }
 
       // shellcheck + actionlint + zizmor. The glob is the set the task reads (mise-tasks/lint-check-shell);
-      // it mirrors the `shell` paths filter in ci.yml, which adds mise.toml for the tool pins.
-      ["lint-check-shell"]    { glob = List("mise-tasks/**", "scripts/**", "**/*.sh", ".github/workflows/**", ".github/actions/**", ".github/dependabot.yml", ".github/actionlint.yaml"); check = "mise run lint-check-shell" }
+      // it mirrors the `shell` paths filter in ci.yml.
+      ["lint-check-shell"]    { glob = List("mise-tasks/**", "scripts/**", "**/*.sh", ".github/workflows/**", ".github/actions/**", ".github/dependabot.yml", ".github/actionlint.yaml", "mise.toml", "hk.pkl", "**/*Containerfile", "**/*.gradle.kts"); check = "mise run lint-check-shell" }
 
       // Verify-only (no fixer), so pre-push rather than pre-commit. Mirrors the
       // `docs-truth` paths filter in ci.yml — astro.config.mjs is in it because

@@ -16,4 +16,4 @@ mise run gen-bindings   # builds target/debug/libcapsule_sdk.{so,dylib} and emit
 dest="$here/build/generated-bindings/uniffi/capsule_sdk"
 mkdir -p "$dest"
 cp target/bindings/kotlin/uniffi/capsule_sdk/capsule_sdk.kt "$dest/capsule_sdk.kt"
-echo "staged kotlin bindings into capsule-core-kotlin/ (run: cd capsule-core-kotlin && ./gradlew test)"
+echo "staged kotlin bindings into capsule-core-kotlin/ (run: ./gradlew :core:test)"

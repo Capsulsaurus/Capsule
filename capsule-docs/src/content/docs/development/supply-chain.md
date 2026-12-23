@@ -11,6 +11,8 @@ governs:
   - .github/workflows/ci.yml
   - .github/workflows/release.yml
   - gradle/libs.versions.toml
+  - gradle/verification-metadata.xml
+  - scripts/locked-cargo-check.sh
 ---
 
 A dependency runs with the same access to plaintext and keys as Capsule's own code. This page says how one is admitted
@@ -64,16 +66,20 @@ entry with a tracking issue goes when the issue closes.
 
 E5. Every manifest root has one Dependabot entry that points at a manifest.
 
+N2. Every `cargo` call in CI, the release, the task runner and the build scripts uses `--locked`, so a build that would
+need a different lockfile fails instead of writing one. `cargo fuzz` has no such flag, so `cargo fetch --locked` runs
+before it.
+
+N3. Gradle verifies a SHA-256 checksum for every artifact it resolves, plugins included, and the wrapper verifies the
+Gradle distribution. An artifact with no checksum fails the build. The first checksum is of what was downloaded that day:
+it proves that nothing changed since, not that it was good.
+
 :::
 
 :::rules[Not enforced yet]{complete}
 
 N1 (planned #1488). Advisories in the web, docs, Gradle and Swift dependencies fail CI, and a check that could not answer
 fails too.
-
-N2 (planned #1489). Every `cargo` call in CI and the release uses `--locked`.
-
-N3 (planned #1489). Gradle verifies a checksum for every artifact, and the wrapper for itself.
 
 N4 (planned #1452). Release binaries carry checksums, an SBOM and provenance.
 
@@ -86,6 +92,10 @@ N5 (planned #1490). Review of third-party code is recorded.
 The `rust` and `rust-advisories` jobs of `ci.yml`, and `zizmor` over the workflows. The accepted advisories and their
 reasons are in [`deny.toml`](https://github.com/Capsulsaurus/Capsule/blob/master/deny.toml). Several of them are in the
 cryptography stack and are listed on [](/design/cryptography/).
+
+`scripts/locked-cargo-check.sh`, part of `mise run lint-check-shell`, refuses a `cargo` call without `--locked`. Every
+Gradle command verifies against `gradle/verification-metadata.xml`. After a change to a Gradle dependency,
+`mise run gradle-checksums` adds what is missing, and the added lines are reviewed like any other change.
 
 ## Gaps
 

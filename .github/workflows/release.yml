@@ -105,10 +105,10 @@ jobs:
       # and a C++ compiler, already on every hosted runner image. Its AVIF decode goes
       # through rawshift's gamut codecs (#1320), so the binary links no libdav1d and needs no nasm.
       - name: Build the CLI
-        run: cargo build -p capsule-cli --release --target ${{ matrix.target }}
+        run: cargo build --locked -p capsule-cli --release --target ${{ matrix.target }}
       - name: Build the server
         if: runner.os != 'Windows'
-        run: cargo build -p capsule-server -p capsule-server-migration --release --target ${{ matrix.target }}
+        run: cargo build --locked -p capsule-server -p capsule-server-migration --release --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         shell: bash

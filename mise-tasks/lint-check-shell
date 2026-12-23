@@ -6,6 +6,8 @@
 # commit) with shellcheck: each file under mise-tasks/ and scripts/ whose
 # shebang names a POSIX shell or bash, and every `*.sh`. actionlint then reads
 # .github/workflows/, and runs the same shellcheck over each workflow's `run:` blocks.
+# scripts/locked-cargo-check.sh fails on a cargo call without `--locked`, wherever CI, a task or a
+# release makes one.
 # zizmor audits the workflows and dependabot.yml for security, offline so the result depends on
 # the tree alone (`audit-workflows` adds the online audits). No config
 # file is read, so none can disable an audit. All are pinned in mise.toml [tools]. Verify-only.
@@ -37,6 +39,9 @@ fi
 
 echo ":: shellcheck (${#scripts[@]} scripts)"
 shellcheck "${scripts[@]}"
+
+echo ":: cargo calls pass --locked"
+scripts/locked-cargo-check.sh
 
 echo ":: actionlint (.github/workflows/)"
 actionlint

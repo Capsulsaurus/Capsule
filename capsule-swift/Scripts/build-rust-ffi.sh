@@ -38,13 +38,13 @@ rustup target add "$DEVICE_TARGET" "$SIM_ARM_TARGET" "$SIM_X86_TARGET" \
 for target in "$DEVICE_TARGET" "$SIM_ARM_TARGET" "$SIM_X86_TARGET" \
     "$MAC_ARM_TARGET" "$MAC_X86_TARGET"; do
     echo "▸ Building $CRATE staticlib for $target"
-    cargo build -p "$CRATE" --lib --release --target "$target"
+    cargo build --locked -p "$CRATE" --lib --release --target "$target"
 done
 
 echo "▸ Generating Swift bindings"
 rm -rf "$GEN_DIR"
 mkdir -p "$GEN_DIR"
-cargo run -p "$CRATE" --bin uniffi-bindgen -- \
+cargo run --locked -p "$CRATE" --bin uniffi-bindgen -- \
     generate --library "$REPO_ROOT/target/$DEVICE_TARGET/release/$LIB_NAME" \
     --language swift --out-dir "$GEN_DIR"
 
