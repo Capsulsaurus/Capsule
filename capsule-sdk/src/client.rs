@@ -323,9 +323,9 @@ fn build_client(base_url: &str, session: Session) -> Result<Client, ClientError>
 
     // `with_backend` builds no HTTP client of its own: every request is executed through the
     // backend, so the executing client — and with it the TLS stack, the redirect policy and the
-    // timeouts — is `reqwest_client()`, one layer down.
+    // timeouts — is `reqwest_client`, one layer down.
     let backend: Arc<dyn rest::HttpBackend> = Arc::new(Negotiate::over(Arc::new(RefreshOn401 {
-        inner: crate::net::backend(reqwest_client()),
+        inner: crate::net::backend(reqwest_client(base_url)),
         session,
     })));
     let client = crate::net::generated_client(backend, base_url)
@@ -341,23 +341,17 @@ fn build_client(base_url: &str, session: Session) -> Result<Client, ClientError>
 /// ([`crate::net::http_client`]) — rustls only, carrying the protocol handshake on every request
 /// it sends, the generated operations included.
 ///
-/// **One per process, shared.** A `reqwest::Client` owns a connection pool, and cloning it
+/// **One per process, shared** by every server on the public roots; a server with a private CA of
+/// its own ([`crate::net::trust`]) has one of its own. A `reqwest::Client` owns a connection pool, and cloning it
 /// shares that pool; building a new one throws the pool away. The FFI's escrow verbs construct
 /// a fresh [`AuthenticatedClient`] per call (the API root is a per-call argument), so a
 /// per-client transport would mean a fresh TLS handshake for every escrow read on a device
-/// that does several during one cadence prompt. Nothing here is configured per instance —
-/// `http_client` takes no arguments and its protocol headers are the same on every request —
-/// so there is nothing to vary: the same client serves them all. `Client::with_backend` builds
+/// that does several during one cadence prompt. `Client::with_backend` builds
 /// no client of its own (spargen 0.8), so this is the only `reqwest::Client` an
 /// [`AuthenticatedClient`] touches.
-fn reqwest_client() -> reqwest::Client {
-    static SHARED: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    SHARED
-        .get_or_init(|| {
-            crate::net::http_client()
-                .expect("a default rustls reqwest client is always constructible")
-        })
-        .clone()
+fn reqwest_client(base_url: &str) -> reqwest::Client {
+    crate::net::trust::shared_client(base_url)
+        .expect("a default rustls reqwest client is always constructible")
 }
 
 /// The protocol window on the generated client's transport (issue #674): every response's
@@ -416,12 +410,8 @@ impl rest::HttpBackend for Negotiate {
             }
             let response = inner.execute(request).await?;
             // The window is latched for the origin the request was sent to, because an
-            // `http::Response` carries no final URL (reqwest keeps it private). That assumes the
-            // API answers its operations where the document places them: the SDK's client still
-            // follows redirects, and a cross-origin one would latch the redirect target's window
-            // under this origin. A narrower window there refuses a write locally with a `426`; a
-            // wider one lets through a write this origin's server then refuses with its own. No
-            // write lands that the server would refuse either way.
+            // `http::Response` carries no final URL (reqwest keeps it private). It is that
+            // origin's: no SDK client follows a redirect to another (`net::trust`).
             if let Some(url) = &url {
                 negotiation::observe(url, response.headers());
             }

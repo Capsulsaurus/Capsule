@@ -333,7 +333,7 @@ impl H3Config {
     }
 }
 
-/// The rustls client config the QUIC handshake runs: the pinned `ring` provider, TLS 1.3 only,
+/// The rustls client config the QUIC handshake runs: the SDK's own provider, TLS 1.3 only,
 /// ALPN `h3`, and no early data.
 ///
 /// # Errors
@@ -342,13 +342,12 @@ impl H3Config {
 pub fn client_tls(
     roots: Arc<rustls::RootCertStore>,
 ) -> Result<rustls::ClientConfig, TransportError> {
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .map_err(|e| TransportError::Config(e.to_string()))?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let mut tls =
+        rustls::ClientConfig::builder_with_provider(Arc::new(crate::net::crypto_provider()))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(|e| TransportError::Config(e.to_string()))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
     tls.alpn_protocols = vec![H3_ALPN.as_bytes().to_vec()];
     tls.enable_early_data = false;
     Ok(tls)
@@ -405,6 +404,7 @@ pub struct H3Dialer {
 
 #[derive(Debug)]
 struct DialerInner {
+    config: H3Config,
     client: quinn::ClientConfig,
     windows: Windows,
     dial_timeout: Duration,
@@ -425,11 +425,31 @@ impl H3Dialer {
         client.transport_config(Arc::new(transport_config(config)?));
         Ok(Self {
             inner: Arc::new(DialerInner {
+                config: config.clone(),
                 client,
                 windows: config.windows,
                 dial_timeout: config.dial_timeout,
                 path_silence: config.path_silence(),
             }),
+        })
+    }
+
+    /// The dialer for `origin`: this one, or one that also trusts the CA a user added for that
+    /// server ([`crate::net::trust`]), as the TCP leg's client does.
+    fn trusting(&self, origin: &Origin) -> Result<Self, TransportError> {
+        let anchors = crate::net::trust::anchors_for(&origin.key());
+        if anchors.is_empty() {
+            return Ok(self.clone());
+        }
+        let mut roots = (*self.inner.config.roots).clone();
+        for anchor in anchors {
+            roots
+                .add(anchor)
+                .map_err(|e| TransportError::Config(e.to_string()))?;
+        }
+        Self::new(&H3Config {
+            roots: Arc::new(roots),
+            ..self.inner.config.clone()
         })
     }
 
@@ -1090,7 +1110,7 @@ async fn dial_quic(
             .map_err(|e| TransportError::QuicDial(e.to_string()))?
             .next()
             .ok_or_else(|| TransportError::QuicDial(format!("{host} resolved to no address")))?;
-        dialer.dial(addr, origin.host()).await
+        dialer.trusting(&origin)?.dial(addr, origin.host()).await
     };
     tokio::time::timeout(timeout, dial)
         .await

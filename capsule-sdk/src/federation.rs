@@ -505,7 +505,8 @@ impl Held {
 
 /// A generated client for `base_url` carrying `token` under the bearer scheme.
 fn client_for(base_url: &str, token: &str) -> Result<rest::Client, FederationError> {
-    let http = net::http_client().map_err(|error| FederationError::Transport(error.to_string()))?;
+    let http = net::trust::http_client_for(base_url)
+        .map_err(|error| FederationError::Transport(error.to_string()))?;
     Ok(crate::client::negotiated_client(http, base_url)
         .map_err(FederationError::Transport)?
         .with_bearer(token.to_owned().into()))

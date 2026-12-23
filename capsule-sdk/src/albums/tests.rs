@@ -748,6 +748,19 @@ async fn a_stale_chain_carries_the_head_to_rebase_onto() {
     );
 }
 
+/// An answer the contract does not describe is the server's, not the network's.
+#[tokio::test]
+async fn an_unreadable_lifecycle_answer_is_malformed() {
+    let (server, _) =
+        recording(|_| MockResponse::new(200, "OK").json_body(r#"{"sync_seq":-1}"#.to_owned()))
+            .await;
+    let error = ops_client_for(&server)
+        .apply_op(&restore_op())
+        .await
+        .expect_err("unreadable");
+    assert_eq!(error.kind(), "malformed", "{error:?}");
+}
+
 #[tokio::test]
 async fn a_transient_refusal_is_not_permanent() {
     for (status, reason, code, kind) in [

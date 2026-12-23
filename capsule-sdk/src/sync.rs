@@ -872,8 +872,8 @@ impl SyncConsumer {
 /// A generated client for `base_url` carrying `credential` under the bearer scheme.
 fn build_client(base_url: &str, credential: Bearer) -> Result<rest::Client, SyncError> {
     // The SDK's one HTTP client, so the feed pull carries the protocol handshake.
-    let http =
-        crate::net::http_client().map_err(|error| SyncError::Transport(error.to_string()))?;
+    let http = crate::net::trust::http_client_for(base_url)
+        .map_err(|error| SyncError::Transport(error.to_string()))?;
     let client = crate::client::negotiated_client(http, base_url).map_err(SyncError::Transport)?;
     Ok(credential.attach(client))
 }

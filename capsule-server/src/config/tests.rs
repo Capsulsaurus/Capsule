@@ -559,6 +559,40 @@ fn the_peer_caching_budget_defaults_to_a_quarter_and_may_not_pass_the_whole() {
 }
 
 #[test]
+fn a_private_ca_is_attached_to_one_named_peer() {
+    use crate::federation::PeerId;
+
+    let key = "FEDERATION_PEER_CA_BUNDLES";
+    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
+    assert!(config.peer_ca_bundles.is_empty());
+
+    let mut environment = serveable();
+    environment.insert(
+        key.to_owned(),
+        "Alice.Test=/etc/ca/alice.pem, bob.test=/etc/ca/bob.pem".to_owned(),
+    );
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(
+        config.peer_ca_bundles.into_iter().collect::<Vec<_>>(),
+        [
+            (PeerId::new("alice.test"), "/etc/ca/alice.pem".into()),
+            (PeerId::new("bob.test"), "/etc/ca/bob.pem".into()),
+        ]
+    );
+
+    for refused in [
+        "/etc/ca/everyone.pem",
+        "alice.test=",
+        "https://alice.test=/etc/ca/alice.pem",
+        "alice.test=/a.pem,ALICE.test=/b.pem",
+    ] {
+        environment.insert(key.to_owned(), refused.to_owned());
+        let error = Config::load(&environment, &memory(), Demands::Serve).expect_err(refused);
+        assert!(error.names(key), "{error}");
+    }
+}
+
+#[test]
 fn the_rejected_hash_bounds_default_to_the_design_and_refuse_zero() {
     use std::num::NonZeroU32;
 

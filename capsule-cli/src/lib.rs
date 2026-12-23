@@ -243,6 +243,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
 pub async fn run() -> Result<()> {
     let cli: Cli = cli::parse(tui::is_interactive());
     tracing::trace!("Parsed CLI arguments: {:#?}", cli);
+    remote::RemoteConfig::from_env().trust_configured_ca();
     match cli.command {
         Some(command) => dispatch(command).await,
         // `cli::parse` lets a bare invocation through only on a terminal.

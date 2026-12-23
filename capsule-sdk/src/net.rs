@@ -24,6 +24,7 @@ use tracing::instrument;
 pub mod h3;
 pub mod negotiation;
 pub mod path;
+pub mod trust;
 
 /// The closed connection-class enum, evaluated continuously on-device.
 /// Consumers: sync criteria (small/large reconciliation), staged-upload tier
@@ -1245,7 +1246,8 @@ pub fn protocol_headers() -> reqwest::header::HeaderMap {
 
 /// The builder every SDK transport starts from: rustls only (the SDK's `reqwest` has no
 /// default features and only `rustls`), the bundled webpki roots as the only trust anchors
-/// ([`trust_roots`]), and the protocol handshake as default headers.
+/// ([`trust_roots`]) unless a user added a CA for the server ([`trust::http_client_for`]), the
+/// protocol handshake as default headers, and no redirect followed to another origin.
 ///
 /// One builder rather than one client because [`dial_client`] adds a connect timeout on top
 /// and the auth, sync and typed clients do not; what they share is the handshake, and this is
@@ -1266,25 +1268,51 @@ pub fn http_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_certs_only(trust_roots())
         .default_headers(protocol_headers())
+        .redirect(trust::same_origin_redirects())
         .http1_only()
 }
 
-/// Make `ring` the process's rustls crypto provider, unless the embedding application already
-/// installed one — which is then respected.
+/// The rustls provider every SDK TLS stack runs on: aws-lc-rs, which offers the hybrid
+/// `X25519MLKEM768` key exchange first (rustls's `prefer-post-quantum`), so traffic recorded
+/// today stays closed to whoever breaks X25519 later. HTTPS, HTTP/3 and LAN peering share it.
+#[must_use]
+pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+/// Make [`crypto_provider`] the process's rustls provider, unless the embedding application
+/// already installed one — which is then respected, and named in the log when it offers no
+/// post-quantum key exchange.
 ///
-/// The SDK's reqwest carries no provider of its own (`rustls-no-provider`): client builds link
-/// `ring` alone, as the HTTP/3 leg and LAN peering already do, instead of the aws-lc-rs that
-/// reqwest's `rustls` feature would add to every client binary. reqwest then takes the
-/// process default, and panics building a client without one. Idempotent and cheap, so every
-/// path that builds a reqwest client calls it first, which in this crate is [`http_builder`]:
-/// spargen's `with_backend` builds no client of its own (spargen 0.8), so the generated client
-/// needs no provider beyond the one its backend's client was built with.
+/// The SDK's reqwest carries no provider of its own (`rustls-no-provider`): it takes the process
+/// default, and panics building a client without one. Idempotent and cheap, so every path that
+/// builds a reqwest client calls it first, which in this crate is [`http_builder`]: spargen's
+/// `with_backend` builds no client of its own (spargen 0.8), so the generated client needs no
+/// provider beyond the one its backend's client was built with.
+///
+/// Only a Rust embedder can install one first: a phone app links the SDK's rustls privately and
+/// has no way to reach it.
 pub fn ensure_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // A concurrent first caller may win the race; whichever provider it installed is ring
-        // too, so the loser's error carries nothing to act on.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // A concurrent first caller may win the race; whichever provider it installed is this
+        // one too, so the loser's error carries nothing to act on.
+        let _ = crypto_provider().install_default();
     }
+    static NAMED: std::sync::Once = std::sync::Once::new();
+    NAMED.call_once(|| {
+        let hybrid = rustls::crypto::CryptoProvider::get_default().is_some_and(|provider| {
+            provider
+                .kx_groups
+                .iter()
+                .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+        });
+        if !hybrid {
+            tracing::warn!(
+                "the application's TLS provider offers no post-quantum key exchange; recorded \
+                 traffic is protected by a classical one alone"
+            );
+        }
+    });
 }
 
 /// A generated client over `backend` for `base_url`: the one way this crate constructs one.
@@ -1324,7 +1352,8 @@ pub fn trust_roots() -> Vec<reqwest::Certificate> {
         .clone()
 }
 
-/// The plain SDK client: [`http_builder`], built.
+/// The SDK client for no server in particular: [`http_builder`], built. A client for a server is
+/// [`trust::http_client_for`], which also trusts the CA a user added for it.
 ///
 /// # Errors
 ///

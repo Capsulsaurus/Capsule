@@ -45,7 +45,8 @@ static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Clear every endpoint variable, run `f`, and restore the prior values.
 fn with_clean_env<T>(f: impl FnOnce() -> T) -> T {
-    const VARS: [&str; 5] = [
+    const VARS: [&str; 6] = [
+        "CAPSULE_CA_FILE",
         "CAPSULE_ENDPOINT",
         "CAPSULE_AUTH_ENDPOINT",
         "CAPSULE_SYNC_ENDPOINT",
@@ -127,6 +128,29 @@ fn a_trailing_slash_does_not_double_up() {
     assert_eq!(cfg.auth_endpoint, "http://host:3000/v1/auth");
     assert_eq!(cfg.sync_endpoint, "http://host:3000");
     assert_eq!(cfg.upload_endpoint, "http://host:3000/v1/upload");
+}
+
+/// `CAPSULE_CA_FILE` is trusted for the configured server and no other, and a file that cannot
+/// be used trusts nothing rather than failing a command that may reach no server.
+#[test]
+fn a_ca_file_is_trusted_for_the_configured_server_alone() {
+    use capsule_sdk::net::trust::anchors_for;
+
+    let trust = |file: &str| {
+        let file = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+        with_clean_env(|| {
+            unsafe {
+                std::env::set_var("CAPSULE_ENDPOINT", "https://private.example:8443");
+                std::env::set_var("CAPSULE_CA_FILE", &file);
+            }
+            RemoteConfig::from_env().trust_configured_ca();
+        });
+    };
+    trust("no-such-file.pem");
+    assert!(anchors_for("https://private.example:8443").is_empty());
+    trust("private-ca.pem");
+    assert_eq!(anchors_for("https://private.example:8443/v1/auth").len(), 1);
+    assert!(anchors_for("https://private.example").is_empty());
 }
 
 /// Split deployments (auth behind one ingress, sync behind another) stay expressible.

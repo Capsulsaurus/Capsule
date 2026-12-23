@@ -518,10 +518,10 @@ pub fn verify_hello(
 
 // ── mTLS config (CA-less; accept-any classical verifiers) ─────────────────────
 
-/// The pinned crypto provider (ring), so the peering stack never depends on an ambiguous
-/// process-default `CryptoProvider` when another (aws-lc-rs, via reqwest) is also linked.
+/// The SDK's crypto provider, named rather than taken from the process default, which an
+/// embedding application may have set to another.
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(crate::net::crypto_provider())
 }
 
 /// A fresh per-connection self-signed leaf + key. The certificate carries no trust — the peer's

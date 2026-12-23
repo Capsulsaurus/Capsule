@@ -720,10 +720,12 @@ impl GenerationPool {
         }
     }
 
-    /// A pool of [`http_client`](super::http_client)s: the SDK's one client shape.
+    /// A pool of the SDK's clients for the server at `server_url`
+    /// ([`http_client_for`](super::trust::http_client_for)).
     #[must_use]
-    pub fn sdk() -> Self {
-        Self::new(super::http_client)
+    pub fn sdk(server_url: &str) -> Self {
+        let server_url = server_url.to_owned();
+        Self::new(move || super::trust::http_client_for(&server_url))
     }
 
     /// The generation the held client was built for, if one has been built.

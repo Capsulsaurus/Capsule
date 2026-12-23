@@ -346,6 +346,10 @@ pub struct Config {
     /// after their last reference (`FEDERATION_REJECTED_HASH_TTL_DAYS`, at least 1, default 90).
     /// design/federation/pull.md, Soft-Fail Semantics.
     pub rejected_hash_bounds: crate::federation::rejected_hashes::RejectedHashBounds,
+    /// The PEM bundle of extra trust anchors for each peer behind a private CA
+    /// (`FEDERATION_PEER_CA_BUNDLES`, `peer=path` pairs separated by commas). Each adds to the
+    /// public roots for that peer alone.
+    pub peer_ca_bundles: std::collections::BTreeMap<crate::federation::PeerId, PathBuf>,
     /// The filesystem tree ciphertext blobs are written to. There is no object store.
     pub blob_root: Option<PathBuf>,
     /// The free space of the blob root's volume that uploads may not use (`BLOB_RESERVE`).
@@ -569,6 +573,7 @@ impl fmt::Debug for Config {
             federation_enabled,
             peer_budget_percent,
             rejected_hash_bounds,
+            peer_ca_bundles,
             blob_root,
             blob_reserve,
             quota_limits,
@@ -603,6 +608,7 @@ impl fmt::Debug for Config {
             .field("federation_enabled", federation_enabled)
             .field("peer_budget_percent", peer_budget_percent)
             .field("rejected_hash_bounds", rejected_hash_bounds)
+            .field("peer_ca_bundles", peer_ca_bundles)
             .field("blob_root", blob_root)
             .field("blob_reserve", blob_reserve)
             .field("quota_limits", quota_limits)
@@ -763,6 +769,7 @@ impl Config {
             }
             bounds
         };
+        let peer_ca_bundles = read_peer_ca_bundles(env, &mut faults);
 
         // ── Storage ─────────────────────────────────────────────────────────────────────
         // `UPLOAD_DIR` is the name the retired deployment used, accepted so an operator's
@@ -1147,6 +1154,7 @@ impl Config {
                 federation_enabled,
                 peer_budget_percent,
                 rejected_hash_bounds,
+                peer_ca_bundles,
                 blob_root,
                 blob_reserve,
                 quota_limits,
@@ -1177,6 +1185,43 @@ impl Config {
             Err(ConfigError { faults })
         }
     }
+}
+
+/// The peers `FEDERATION_PEER_CA_BUNDLES` attaches a private CA to, and each one's PEM bundle.
+///
+/// One entry names one peer, so a CA an administrator trusts for one server never vouches for
+/// another. An entry that is not `peer=path`, a peer that is not a host name, and a peer named
+/// twice are each refused. The files are read at boot, not here.
+fn read_peer_ca_bundles(
+    env: &dyn Environment,
+    faults: &mut Vec<ConfigFault>,
+) -> std::collections::BTreeMap<crate::federation::PeerId, PathBuf> {
+    const KEY: &str = "FEDERATION_PEER_CA_BUNDLES";
+    let mut bundles = std::collections::BTreeMap::new();
+    let Some(value) = env.var(KEY) else {
+        return bundles;
+    };
+    let mut refuse = |detail: String| faults.push(ConfigFault::Invalid { key: KEY, detail });
+    for entry in value.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let Some((peer, path)) = entry
+            .split_once('=')
+            .map(|(peer, path)| (peer.trim(), path.trim()))
+            .filter(|(_, path)| !path.is_empty())
+        else {
+            refuse(format!("`{entry}` is not `peer=path`"));
+            continue;
+        };
+        let Ok(peer) = crate::federation::PeerId::parse(peer) else {
+            refuse(format!("`{peer}` is not a peer's host name"));
+            continue;
+        };
+        if bundles.contains_key(&peer) {
+            refuse(format!("`{peer}` is named twice"));
+            continue;
+        }
+        bundles.insert(peer, PathBuf::from(path));
+    }
+    bundles
 }
 
 /// Read the `OIDC_*` settings, or `None` when none of them is set.

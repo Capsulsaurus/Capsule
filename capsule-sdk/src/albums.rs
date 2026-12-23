@@ -203,7 +203,7 @@ impl AlbumTransport {
                     })
                 });
                 (
-                    crate::net::http_client()
+                    crate::net::trust::http_client_for(root)
                         .map_err(|error| AlbumError::Transport(error.to_string()))?,
                     crate::client::Bearer::Provider(provider),
                 )
@@ -520,7 +520,7 @@ pub struct AppliedOp {
 #[derive(Debug, thiserror::Error)]
 pub enum LifecycleOpError {
     /// The request did not complete: the server could not be reached, the session could not
-    /// authorize it, or the response was not one the contract describes.
+    /// authorize it, or the status was not one the contract describes.
     #[error("lifecycle op transport: {0}")]
     Transport(String),
     /// The server refused the op with one of the problems the contract declares.
@@ -728,6 +728,10 @@ fn op_refusal(error: crate::rest::Error<crate::rest::AlbumLifecycleOpError>) -> 
     if let Some(refusal) = crate::client::upgrade_required_of(&error) {
         tracing::warn!("lifecycle op refused: {refusal}");
         return LifecycleOpError::UpgradeRequired(Box::new(refusal));
+    }
+    if let crate::rest::Error::Decode { path, .. } = &error {
+        tracing::warn!(%path, "the lifecycle op's answer could not be read");
+        return LifecycleOpError::Malformed(format!("lifecycle op answer: {path}"));
     }
     let crate::rest::Error::Api(response) = error else {
         tracing::warn!(%error, "lifecycle op did not complete");

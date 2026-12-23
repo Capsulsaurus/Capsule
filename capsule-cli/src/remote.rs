@@ -118,6 +118,36 @@ impl RemoteConfig {
         }
     }
 
+    /// Trust the PEM file `CAPSULE_CA_FILE` names for the servers this configuration reaches,
+    /// and for no other: what a server behind a private CA needs. Called once, before any
+    /// client is built.
+    ///
+    /// A file that cannot be used is reported and nothing is trusted, rather than failing the
+    /// command: most commands reach no server, and the ones that do then refuse the certificate.
+    pub fn trust_configured_ca(&self) {
+        let Some(path) = std::env::var_os("CAPSULE_CA_FILE") else {
+            return;
+        };
+        let path = PathBuf::from(path);
+        let pem = match std::fs::read(&path) {
+            Ok(pem) => pem,
+            Err(error) => {
+                tracing::error!(path = %path.display(), %error, "CAPSULE_CA_FILE could not be read; trusting the public roots alone");
+                return;
+            }
+        };
+        for endpoint in [
+            &self.auth_endpoint,
+            &self.sync_endpoint,
+            &self.upload_endpoint,
+            &self.albums_endpoint,
+        ] {
+            if let Err(error) = capsule_sdk::net::trust::trust_ca(endpoint, &pem) {
+                tracing::error!(path = %path.display(), %endpoint, %error, "CAPSULE_CA_FILE was not trusted for this server");
+            }
+        }
+    }
+
     /// The auth surface hangs off `/v1/auth` on the shared origin.
     fn auth_endpoint_for(base: &str) -> String {
         format!("{base}/v1/auth")

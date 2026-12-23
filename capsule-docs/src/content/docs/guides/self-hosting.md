@@ -106,7 +106,14 @@ HTTP/2 and HTTP/3 on the client side of the proxy are optional; clients fall bac
 Kernel TLS (kTLS) and NIC TLS offload, where you want them, are proxy settings (in nginx,
 `ssl_conf_command Options KTLS;` with `sendfile on;`). The server's own TLS stack is used only for
 the connections it opens: to an OpenID Connect provider and to federated peers. Those trust the
-bundled Mozilla roots plus any `OIDC_CA_BUNDLE`, not the host's certificate store.
+bundled Mozilla roots, not the host's certificate store. `OIDC_CA_BUNDLE` adds a private CA for the
+provider, and `FEDERATION_PEER_CA_BUNDLES=alice.example=/etc/capsule/alice-ca.pem` adds one for that
+peer alone.
+
+If your own server's certificate comes from a private CA, each person points their client at the CA
+file. In the CLI that is `CAPSULE_CA_FILE`, next to `CAPSULE_ENDPOINT`. It is trusted for that server
+only. Clients follow no redirect to another origin, so give people the address the API answers at,
+`https` included.
 
 ### Clock
 

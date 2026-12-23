@@ -12,6 +12,7 @@ governs:
   - capsule-sdk/src/net/h3.rs
   - capsule-sdk/src/net/h3
   - capsule-sdk/src/net/negotiation.rs
+  - capsule-sdk/src/net/trust.rs
   - capsule-server/src/federation/pull/remote.rs
   - capsule-web/src/lib/api.ts
 ---
@@ -128,6 +129,12 @@ T2. The peering channel and QUIC accept only TLS 1.3. Elsewhere clients prefer T
 
 T3. The server's federation pull follows only `https` addresses.
 
+T4. Every connection the SDK opens, over TCP, over QUIC and to a peer, offers the hybrid X25519 and ML-KEM-768 key exchange first. Which one is used is the other end's choice.
+
+T5. A server is trusted on the bundled Mozilla roots, never on the operating system's store. A user may add a CA file for one server, and an administrator one for one named peer. Each adds to the public roots for that server alone, on every transport.
+
+T6. A client follows a redirect only within the origin it asked. Any other is returned as the undeclared status it is, so no credential and no protocol window crosses origins.
+
 :::
 
 Operators should enable hybrid X25519 and ML-KEM key exchange at their proxy. Capsule's HTTP server does not terminate TLS itself.
@@ -142,10 +149,10 @@ A response the generated client cannot decode is a typed error, and an unknown s
 
 ## Validation
 
-`client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers :rule[G4]. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
+`client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers :rule[G4]. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. TLS: `trust/tests.rs::a_client_and_a_server_agree_on_the_hybrid_group` and `net/tests.rs::building_an_sdk_client_installs_the_post_quantum_provider` cover :rule[T4], `trust/tests.rs::a_private_ca_vouches_for_its_own_server_alone`, `transport/tests.rs::a_private_ca_is_trusted_over_quic_for_its_own_server` and `remote/tests.rs::a_private_ca_vouches_for_its_own_peer_alone` cover :rule[T5], and `trust/tests.rs::a_redirect_is_followed_only_within_its_origin` covers :rule[T6]. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
 
 No test fails on a request built outside the generated client. Nothing tests compression, the decoded cap or `425`.
 
 ## Gaps
 
-The planned rules above, and [#1471](https://github.com/Capsulsaurus/Capsule/issues/1471) and [#1263](https://github.com/Capsulsaurus/Capsule/issues/1263).
+The planned rules above, and [#1471](https://github.com/Capsulsaurus/Capsule/issues/1471).

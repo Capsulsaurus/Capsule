@@ -978,6 +978,24 @@ impl From<EscrowStored> for FfiEscrowStored {
 
 // ─── Client (entry point) ────────────────────────────────────────────────────
 
+/// Trust the certificates in the PEM file `pem` for the server at `server_url`, beside the public
+/// ones and for no other server: what a server behind a private CA needs. Call it before building
+/// that server's [`FfiCapsuleClient`]. Returns how many certificates were added.
+///
+/// # Errors
+///
+/// [`FfiError::InvalidArgument`] when the address is not an `https` one or the file holds no
+/// usable certificate.
+#[uniffi::export]
+pub fn trust_server_ca(server_url: String, pem: Vec<u8>) -> Result<u32, FfiError> {
+    let added = crate::net::trust::trust_ca(&server_url, &pem).map_err(|error| {
+        FfiError::InvalidArgument {
+            detail: error.to_string(),
+        }
+    })?;
+    Ok(u32::try_from(added).unwrap_or(u32::MAX))
+}
+
 /// The unauthenticated entry point over the SDK's auth + upload endpoints. Turns
 /// credentials into an [`FfiSession`] handle; the protocol pin and endpoints are
 /// captured once here and reused by every session this client mints.
@@ -1108,7 +1126,7 @@ impl FfiCapsuleClient {
             protocol_version: self.protocol_version.clone(),
             events: TransferEvents::default_channel(),
             path: PathMonitor::new(PathSample::desktop(), LaneWindows::default()),
-            pool: GenerationPool::sdk(),
+            pool: GenerationPool::sdk(&self.upload_base_url),
         })
     }
 }

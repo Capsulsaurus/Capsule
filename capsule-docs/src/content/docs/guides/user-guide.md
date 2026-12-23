@@ -19,7 +19,8 @@ CLI reference ([](/reference/cli/)) lists them all.
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
-   `http://127.0.0.1:3000`.
+   `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
+   `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
 3. Sign in: `capsule auth register` or `capsule auth login`. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.

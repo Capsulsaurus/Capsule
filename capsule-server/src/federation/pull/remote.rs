@@ -27,6 +27,7 @@
 //! declares, and to the caller as the [`Violation`] it was, so it is never mistaken for
 //! something the peer said.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -86,18 +87,19 @@ pub fn origin_of(peer: &PeerId) -> Result<Url, String> {
 
 /// The production HTTP client a pull runs over: rustls, no redirects, HTTPS only, bounded time.
 /// A peer is trusted on the bundled webpki roots, not the host's store, as every Capsule HTTP
-/// client is.
+/// client is, and on `extra`, the anchors the administrator attached to that peer.
 ///
 /// # Errors
 ///
 /// Whatever reqwest reports when it cannot build a TLS stack.
-pub fn egress_client() -> Result<reqwest::Client, reqwest::Error> {
+pub fn egress_client(extra: &[reqwest::Certificate]) -> Result<reqwest::Client, reqwest::Error> {
     let public = webpki_root_certs::TLS_SERVER_ROOT_CERTS
         .iter()
         .map(|der| reqwest::Certificate::from_der(der))
         .collect::<reqwest::Result<Vec<_>>>()?;
     let builder = reqwest::Client::builder()
         .tls_certs_only(public)
+        .tls_certs_merge(extra.iter().cloned())
         .https_only(true)
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
@@ -106,6 +108,53 @@ pub fn egress_client() -> Result<reqwest::Client, reqwest::Error> {
     #[cfg(feature = "test-egress")]
     let builder = test_egress::apply(builder)?;
     builder.build()
+}
+
+/// What executes a pull's requests, per peer: one backend for every peer trusted on the public
+/// roots, and one of its own for each peer an administrator attached a private CA to.
+///
+/// The CA is held by that peer's client alone, so it can vouch for no other server.
+#[derive(Debug, Clone)]
+pub struct PeerBackends {
+    public: Arc<dyn rest::HttpBackend>,
+    private: BTreeMap<PeerId, Arc<dyn rest::HttpBackend>>,
+}
+
+impl PeerBackends {
+    /// Every peer on one backend.
+    pub fn new(public: Arc<dyn rest::HttpBackend>) -> Self {
+        Self {
+            public,
+            private: BTreeMap::new(),
+        }
+    }
+
+    /// The production backends: [`egress_client`] for everyone, and one trusting `anchors[peer]`
+    /// as well for each peer named there.
+    ///
+    /// # Errors
+    ///
+    /// Whatever reqwest reports when it cannot build a TLS stack.
+    pub fn egress(
+        anchors: &BTreeMap<PeerId, Vec<reqwest::Certificate>>,
+    ) -> Result<Self, reqwest::Error> {
+        let backend = |extra: &[reqwest::Certificate]| {
+            egress_client(extra)
+                .map(|http| Arc::new(rest::ReqwestBackend::new(http)) as Arc<dyn rest::HttpBackend>)
+        };
+        Ok(Self {
+            public: backend(&[])?,
+            private: anchors
+                .iter()
+                .map(|(peer, extra)| Ok((peer.clone(), backend(extra)?)))
+                .collect::<Result<_, reqwest::Error>>()?,
+        })
+    }
+
+    /// What executes a request to `peer`.
+    pub fn of(&self, peer: &PeerId) -> Arc<dyn rest::HttpBackend> {
+        self.private.get(peer).unwrap_or(&self.public).clone()
+    }
 }
 
 /// Where a test's peers answer, and the private CA their TLS fronts present: the one seam
