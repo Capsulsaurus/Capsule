@@ -1912,6 +1912,61 @@ async fn a_share_link_stops_when_its_asset_leaves_the_trash() {
     );
 }
 
+/// A purge drops an asset's references while the link's `serves` keeps its bytes from collection, so
+/// the address is one nothing references with bytes behind it. It stays refused: what a takedown or
+/// a delete closed does not open again, and the link's own record still serves.
+#[tokio::test]
+async fn a_share_link_does_not_serve_a_purged_asset_again() {
+    let fixture = Fixture::working();
+    for (asset, tag, held) in [("deleted", 0xa5, false), ("taken-down", 0xa6, true)] {
+        // The clock moves past the access token's life in each turn.
+        let bearer = bearer(&fixture).await;
+        let bytes = [&ciphertext()[..], asset.as_bytes()].concat();
+        let address = published_original(&fixture, asset, &bytes).await;
+        let id = shared_link(&fixture, &bearer, tag, &address).await;
+        assert_eq!(
+            viewed(&fixture, &id, address.as_str()).await,
+            (StatusCode::OK, bytes)
+        );
+        let asset = AssetId::new(asset);
+        if held {
+            fixture
+                .index
+                .set_hold(&asset, Some(ServingHold::Takedown))
+                .await
+                .expect("the hold is placed");
+        }
+        let now = capsule_server::store::Clock::now(&*fixture.clock);
+        trash(&fixture, &asset, Some(now + WINDOW)).await;
+        close_the_window(&fixture);
+        let now = capsule_server::store::Clock::now(&*fixture.clock);
+        let outcome = fixture
+            .index
+            .purge(&asset, now)
+            .await
+            .expect("the index purges");
+        assert!(matches!(outcome, PurgeOutcome::Purged(_)), "{outcome:?}");
+
+        assert!(
+            fixture.blobs.stat(&address).await.expect("stat").is_some(),
+            "the bytes are still there, so the refusal is not about them"
+        );
+        let purged = viewed(&fixture, &id, address.as_str()).await;
+        assert_eq!(purged.0, StatusCode::NOT_FOUND, "{asset} after its purge");
+        assert_eq!(
+            purged,
+            viewed(&fixture, &id, &support::checksum(b"never served")).await,
+            "a purge must not be legible to a viewer"
+        );
+        let record = support::checksum(&payload(tag, 64));
+        assert_eq!(
+            viewed(&fixture, &id, &record).await.0,
+            StatusCode::OK,
+            "the link's own record is no asset's to purge"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_share_link_reaches_no_further_than_its_issuer() {
     // The address of somebody else's asset is not a secret forever, and naming one in `serves`

@@ -19,7 +19,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::client_addr::ProxyTrust;
 use capsule_server::counter::{CounterKey, budgets};
-use jiff::SignedDuration;
+use capsule_server::index::{AssetIndex as _, BlobRecord, PendingAsset};
+use capsule_server::store::{AssetId, BlobRole};
+use jiff::{SignedDuration, Timestamp};
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
 use serde_json::{Value, json};
@@ -44,6 +46,46 @@ async fn store(fixture: &Fixture, bytes: &[u8]) -> ContentAddress {
     address
 }
 
+/// Put `bytes` in the store as the original of the published asset `asset` of the fixture's owner,
+/// and return their address. A link serves no blob that no asset holds.
+async fn original_of(fixture: &Fixture, asset: &str, bytes: &[u8]) -> ContentAddress {
+    let asset_id = AssetId::new(asset);
+    fixture
+        .index
+        .reserve(PendingAsset {
+            asset_id: asset_id.clone(),
+            owner_id: support::owner(),
+            album_id: support::album(),
+            protocol_version: support::PROTOCOL_VERSION.to_owned(),
+            crypto_suite_id: 1,
+            created_at: Timestamp::UNIX_EPOCH,
+        })
+        .await
+        .expect("the index reserves");
+    let (provenance, metadata) = (format!("{asset}-provenance"), format!("{asset}-metadata"));
+    for (role, held) in [
+        (BlobRole::Provenance, provenance.as_bytes()),
+        (BlobRole::Metadata, metadata.as_bytes()),
+        (BlobRole::Original, bytes),
+    ] {
+        let record = BlobRecord {
+            role,
+            address: store(fixture, held).await,
+            size: held.len() as u64,
+            manifest_sha256: None,
+            named: None,
+            amk_version: None,
+            finalized_at: Timestamp::UNIX_EPOCH,
+        };
+        fixture
+            .index
+            .record_blob(&asset_id, record)
+            .await
+            .expect("the index records");
+    }
+    address_of(bytes)
+}
+
 /// Issue a link over the wire.
 async fn issue(fixture: &Fixture, bearer: &str, body: &Value, expect: StatusCode) -> Value {
     fixture
@@ -65,7 +107,7 @@ fn address_of(bytes: &[u8]) -> ContentAddress {
 
 /// A link over one metadata record and one original.
 ///
-/// The original is put straight into the store, standing in for an asset upload. The record
+/// The original is put straight into the store and the index, standing in for an upload. The record
 /// travels in the issue request, as a client sends it (#653).
 async fn live_link(
     fixture: &Fixture,
@@ -74,7 +116,7 @@ async fn live_link(
 ) -> (String, ContentAddress, ContentAddress) {
     let record = payload(b'm', 64);
     let metadata = address_of(&record);
-    let original = store(fixture, &payload(b'o', 512)).await;
+    let original = original_of(fixture, &format!("shared-{tag}"), &payload(b'o', 512)).await;
     let id = opaque(tag);
     issue(
         fixture,
@@ -255,7 +297,7 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
             let asset_id = uuid::Uuid::now_v7();
             let (key, nonce_prefix) = ([tag; 32], [tag; NONCE_PREFIX_LEN]);
             let (_, ciphertext) = encrypt_asset_vec_with_prefix(&key, nonce_prefix, &plaintext);
-            store(&fixture, &ciphertext).await;
+            original_of(&fixture, &asset_id.to_string(), &ciphertext).await;
             material.file_keys.insert(asset_id, key.into());
             shared.push(SharedAsset {
                 asset_id,

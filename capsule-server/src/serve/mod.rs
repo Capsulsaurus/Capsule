@@ -143,6 +143,7 @@ pub use self::authority::{
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetState, BlobReference};
 use crate::loss::ReadFailures;
+use crate::share::ShareRecord;
 use crate::store::{Clock, OwnerId, UserId};
 
 /// The media serving module's collaborators, as one injectable value.
@@ -445,20 +446,22 @@ pub async fn resolve(
     Ok(ServeResolution::Gone)
 }
 
-/// Whether a share link its issuer `issuer` made may serve `address` now (#1372).
+/// Whether the share link `link` may serve `address` now (#1372).
 ///
-/// The issuer cannot lend out more than it could read: an address some asset references is served
-/// only while the issuer is entitled to one that is under no serving hold and is live, or in
-/// trash inside its window. An address **no** asset references is served, because a link also
-/// names its own sealed metadata record, which is no asset's.
+/// The issuer cannot lend out more than it could read: an address is served only while the issuer
+/// is entitled to an asset that references it, is under no serving hold and is live, or in trash
+/// inside its window. An address **no** asset references is refused, whether nothing ever
+/// referenced it or a purge took the reference away: the link's serve set keeps the bytes of a
+/// purged asset from collection, and they must not come back when its row goes. The one exception
+/// is the link's own sealed metadata record, which is no asset's.
 ///
 /// # Errors
 ///
 /// Returns [`ServeUnavailable`] when the index or the authority could not answer.
-#[tracing::instrument(skip(context), fields(%issuer, %address))]
+#[tracing::instrument(skip_all, fields(issuer = %link.owner_id, %address))]
 pub async fn shareable(
     context: &ServeContext,
-    issuer: &UserId,
+    link: &ShareRecord,
     address: &ContentAddress,
 ) -> Result<bool, ServeUnavailable> {
     let references = context
@@ -470,11 +473,14 @@ pub async fn shareable(
             ServeUnavailable("the index could not answer".to_owned())
         })?;
     if references.is_empty() {
-        tracing::trace!("no asset references the shared address");
-        return Ok(true);
+        let own_record = *address == link.metadata;
+        if !own_record {
+            tracing::info!("a shared blob that no asset references any more was refused");
+        }
+        return Ok(own_record);
     }
     let now = context.clock().now();
-    let issuer = OwnerId::new(issuer.as_str());
+    let issuer = OwnerId::new(link.owner_id.as_str());
     let decided =
         decide_over_holders(context, ReadPrincipal::Account(&issuer), references, now).await?;
     let serves =

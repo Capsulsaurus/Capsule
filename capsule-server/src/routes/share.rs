@@ -584,7 +584,7 @@ pub async fn share_blob(
         return Err(ShareRejection::NotFound);
     }
     // A takedown answers the public path like a link that never existed, never `410` (#1372).
-    if !crate::serve::shareable(&serve, &record.owner_id, &address)
+    if !crate::serve::shareable(&serve, &record, &address)
         .await
         .map_err(|error| {
             tracing::error!(%error, "a shared address could not be checked for a serving hold");

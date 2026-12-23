@@ -202,8 +202,9 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync {
     /// holds nothing, so once the last live link naming a blob is gone the blob is collectable
     /// on the collector's ordinary mark-then-sweep terms.
     ///
-    /// Asked about the whole serve set, not only the metadata address: a link may serve a blob
-    /// its issuer prepared for the boundary crossing that no asset row names either.
+    /// Asked about the whole serve set, not only the metadata address. Holding the bytes is not
+    /// serving them: once a purge has dropped an asset's references the link refuses its blobs
+    /// ([`crate::serve::shareable`]).
     fn names_live<'a>(
         &'a self,
         address: &'a ContentAddress,
