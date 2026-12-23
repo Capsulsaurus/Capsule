@@ -38,6 +38,7 @@ The names are a contract: a rebuild assumes exactly these.
 | `index/library.sqlite`                                              | Query index over the sidecars                                        | Plaintext  | Migrated in place                                                               |
 | `index/` (the rest)                                                 | Cached renditions                                                    | Plaintext  | Deletable at any time                                                           |
 | `.library/docs/{albums,stacks}/{uuid}.cbor`                         | Signed label records ([](/design/organization/#labels))              | Plaintext  | Canonical                                                                       |
+| `.library/docs/{albums,stacks}/{uuid}.versions`                     | Hashes of the versions verified (:rule[design/metadata/merge#R9])    | Plaintext  | Lost, an old version is merged and not refused                                  |
 | `.library/staging/`, `.library/purging/`                            | Work in progress                                                     | Plaintext  | Settled on the next open ([](/design/filesystem/maintenance/#scrubbing))        |
 | `.library/` (version, config, lock, key files)                      | Library state; key files are sealed                                  | Mixed      | Canonical                                                                       |
 

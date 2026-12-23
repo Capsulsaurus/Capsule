@@ -141,9 +141,40 @@ fn concurrent_album_edits_converge_through_sealed_records() {
     }
     // Replaying a stale record changes nothing.
     let version = a.album_doc(&album).unwrap().version;
-    a.apply_remote_album_doc(album, &from_a).unwrap();
+    assert_eq!(
+        a.apply_remote_album_doc(album, &from_a).unwrap(),
+        Merged::Stale
+    );
     assert_eq!(a.albums(), vec![(album, name.to_string())]);
     assert_eq!(a.album_doc(&album).unwrap().version, version);
+}
+
+/// A device remembers across a reopen which versions it verified, so an old one is refused
+/// however long ago it was taken. A record that was lost is restored from any version.
+#[test]
+fn an_old_album_record_is_refused_after_a_reopen() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("Trip").unwrap();
+    let oldest = ws.seal_album_doc(&album).unwrap();
+    for name in ["Lisbon", "Porto", "Faro"] {
+        ws.rename_album(album, name).unwrap();
+    }
+    drop(ws);
+    let mut ws = Workspace::open(lib.path(), b"passphrase", crate::lifecycle::FAST_PARAMS).unwrap();
+    let newest = ws.album_doc(&album).unwrap();
+    assert_eq!(newest.version, 4);
+    assert_eq!(
+        ws.apply_remote_album_doc(album, &oldest).unwrap(),
+        Merged::Stale
+    );
+    assert_eq!(ws.album_doc(&album).unwrap(), newest);
+
+    fs::remove_file(album_doc_path(lib.path(), &album)).unwrap();
+    assert_ne!(
+        ws.apply_remote_album_doc(album, &oldest).unwrap(),
+        Merged::Stale
+    );
 }
 
 /// A record signed by another account is refused, and a record sealed for another album

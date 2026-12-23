@@ -468,7 +468,7 @@ impl Workspace {
                 }
             };
             match outcome {
-                Ok(()) => merged += 1,
+                Ok(_) => merged += 1,
                 Err(e) => tracing::warn!(
                     kind = ?doc.kind,
                     doc_id = %doc.doc_id,

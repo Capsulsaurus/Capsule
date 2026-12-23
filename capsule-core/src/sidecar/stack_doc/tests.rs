@@ -63,9 +63,9 @@ fn concurrent_add_and_remove_converge() {
     b.labels.add("hdr".into(), add(DEV_B, 0));
 
     let mut ab = a.clone();
-    ab.merge(&b).unwrap();
+    ab.merge(&b, &SeenVersions::default()).unwrap();
     let mut ba = b;
-    ba.merge(&a).unwrap();
+    ba.merge(&a, &SeenVersions::default()).unwrap();
     assert_eq!(ab.labels, ba.labels);
     assert_eq!(
         ab.labels.value().into_iter().collect::<Vec<_>>(),
@@ -85,10 +85,16 @@ fn an_older_version_changes_nothing_and_a_newer_one_is_held_as_it_is() {
     assert_eq!((second.version, second.replaces), (2, Some(first.hash())));
 
     let mut held = second.clone();
-    assert_eq!(held.merge(&first).unwrap(), Merged::Unchanged);
+    assert_eq!(
+        held.merge(&first, &SeenVersions::default()).unwrap(),
+        Merged::Stale
+    );
     assert_eq!(held, second, "a replayed older version rolls nothing back");
     let mut behind = first;
-    assert_eq!(behind.merge(&second).unwrap(), Merged::Adopted);
+    assert_eq!(
+        behind.merge(&second, &SeenVersions::default()).unwrap(),
+        Merged::Adopted
+    );
     assert_eq!(behind, second);
 }
 
@@ -96,12 +102,18 @@ fn an_older_version_changes_nothing_and_a_newer_one_is_held_as_it_is() {
 fn merge_refuses_another_stack_or_album() {
     let mut doc = StackDocV1::new(STACK, ALBUM);
     assert!(
-        doc.merge(&StackDocV1::new(Uuid::from_u128(1), ALBUM))
-            .is_err()
+        doc.merge(
+            &StackDocV1::new(Uuid::from_u128(1), ALBUM),
+            &SeenVersions::default()
+        )
+        .is_err()
     );
     assert!(
-        doc.merge(&StackDocV1::new(STACK, Uuid::from_u128(2)))
-            .is_err()
+        doc.merge(
+            &StackDocV1::new(STACK, Uuid::from_u128(2)),
+            &SeenVersions::default()
+        )
+        .is_err()
     );
 }
 

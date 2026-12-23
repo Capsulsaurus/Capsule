@@ -6,13 +6,17 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use capsule_core::cbor;
 use capsule_core::crypto::authority::{Authority, ReferenceAuthority};
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::albumstore::{
     AlbumStore, AlbumStoreError, EscrowCoverage, PersistedAlbum, PersistedAuthority,
 };
 use capsule_core::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
 use capsule_core::metadata::crdt::{AddId, OrSet, Stamp};
-use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, normalize_label};
+use capsule_core::sidecar::{
+    ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, SeenVersions, normalize_label,
+};
 use serde_bytes::ByteBuf;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -692,6 +696,38 @@ pub(super) fn read_doc_file(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// Where the versions of the record at `path` that this device has verified are remembered.
+fn seen_path(path: &Path) -> PathBuf {
+    path.with_extension("versions")
+}
+
+/// The versions of the record at `path` verified before. None while the record itself is absent:
+/// a record that was lost is restored from any version, however old.
+pub(super) fn seen_versions(path: &Path) -> Result<SeenVersions> {
+    if !path.exists() {
+        return Ok(SeenVersions::default());
+    }
+    let Some(bytes) = read_doc_file(&seen_path(path))? else {
+        return Ok(SeenVersions::default());
+    };
+    Ok(cbor::from_slice(&bytes).unwrap_or_else(|error| {
+        // It only tells a replay from an edit made apart, so without it the replay is merged.
+        tracing::warn!(%error, path = %path.display(), "the list of verified versions does not decode; starting it again");
+        SeenVersions::default()
+    }))
+}
+
+/// Remember `version` of the record at `path` as verified. After the record is written, never
+/// before: an interruption between the two merges the version once more, which changes nothing.
+pub(super) fn remember_version(path: &Path, version: Hash32) -> Result<()> {
+    let mut seen = seen_versions(path)?;
+    if !seen.insert(version) {
+        return Ok(());
+    }
+    let bytes = cbor::to_canonical_vec(&seen).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+    write_doc_file(&seen_path(path), &bytes)
+}
+
 /// Remove every live add of `label` from `labels` (observed-remove), returning how many.
 pub(super) fn remove_label(labels: &mut OrSet<String>, label: &str) -> usize {
     let targets: Vec<AddId> = labels
@@ -763,10 +799,9 @@ impl Workspace {
         if !doc.verify(&self.directory) {
             doc.sign(self.author(), self.device_signer.as_ref())?;
         }
-        write_doc_file(
-            &album_doc_path(&self.root, &doc.album_id),
-            &doc.to_canonical_vec(),
-        )?;
+        let path = album_doc_path(&self.root, &doc.album_id);
+        write_doc_file(&path, &doc.to_canonical_vec())?;
+        remember_version(&path, doc.version_hash())?;
         if let Some(name) = doc.current_name() {
             let album = self
                 .albums
@@ -839,14 +874,15 @@ impl Workspace {
 
     /// Open a sealed record another device of this account sent for `album_id`, verify it under
     /// the device it names in this account's directory, and merge it into the local one. Every epoch this workspace
-    /// holds is tried, newest first, since the sender may be an epoch ahead or behind.
+    /// holds is tried, newest first, since the sender may be an epoch ahead or behind. A version
+    /// this device verified before, and has since replaced, is refused as [`Merged::Stale`].
     ///
     /// # Errors
     ///
     /// [`LifecycleError::Document`] when no held AMK opens it or it does not decode;
     /// [`LifecycleError::UnverifiedDocument`] when it does not verify. Nothing is merged.
     #[tracing::instrument(skip(self, wire), fields(album_id = %album_id))]
-    pub fn apply_remote_album_doc(&mut self, album_id: Uuid, wire: &[u8]) -> Result<()> {
+    pub fn apply_remote_album_doc(&mut self, album_id: Uuid, wire: &[u8]) -> Result<Merged> {
         let album = self.album(&album_id)?;
         let mut last_err = None;
         let mut opened = None;
@@ -877,19 +913,21 @@ impl Workspace {
     }
 
     /// Merge an already-trusted record into the local one and persist the result.
-    pub(super) fn merge_album_doc(&mut self, remote: &AlbumDocV1) -> Result<()> {
+    pub(super) fn merge_album_doc(&mut self, remote: &AlbumDocV1) -> Result<Merged> {
+        let path = album_doc_path(&self.root, &remote.album_id);
         let mut doc = self.album_doc(&remote.album_id)?;
-        let merged = doc.merge(remote)?;
-        if merged != Merged::Unchanged {
+        let merged = doc.merge(remote, &seen_versions(&path)?)?;
+        if matches!(merged, Merged::Adopted | Merged::Combined) {
             self.store_album_doc(doc)?;
         }
+        remember_version(&path, remote.version_hash())?;
         tracing::info!(
             album_id = %remote.album_id,
             version = remote.version,
             ?merged,
             "album label record merged"
         );
-        Ok(())
+        Ok(merged)
     }
 }
 

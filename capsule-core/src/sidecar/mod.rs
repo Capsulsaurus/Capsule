@@ -31,6 +31,6 @@ pub use sidecar_v1::{
     AiTag, CameraId, CullFlag, Dimensions, Gps, GpsSource, Lqip, SIDECAR_SCHEMA_V1, SidecarV1,
     StackMembership, StackRole,
 };
-pub use signed_doc::{DocError, Merged};
+pub use signed_doc::{DocError, Merged, SeenVersions};
 pub use smart_album::{GpsTerm, LabelContext, LabelLevel};
 pub use stack_doc::{STACK_DOC_SCHEMA_V1, StackDocV1};

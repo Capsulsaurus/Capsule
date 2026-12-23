@@ -11,7 +11,7 @@
 //! [Organization — Labels]: https://docs/design/organization/#labels
 //! [metadata-blob wire format]: https://docs/design/cryptography/encryption/#metadata-blob-wire-format
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
@@ -185,11 +185,33 @@ pub(crate) fn check_history(
     Err(DocError::History(refused))
 }
 
+/// The versions of one document a reader has verified, by hash. With it a reader tells an older
+/// version it already took from one another device made at the same time: neither says anything
+/// false, and only the first is refused.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenVersions(BTreeSet<Hash32>);
+
+impl SeenVersions {
+    /// Remember a verified version. Returns whether it is new.
+    pub fn insert(&mut self, version: Hash32) -> bool {
+        self.0.insert(version)
+    }
+
+    /// Whether the version was verified before.
+    #[must_use]
+    pub fn contains(&self, version: &Hash32) -> bool {
+        self.0.contains(version)
+    }
+}
+
 /// What merging another version of a document into the held one did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Merged {
     /// The other version holds nothing the held one does not. The held one stands.
     Unchanged,
+    /// The other version is one the held one already grew from, handed over again. It is refused
+    /// unread, so nothing in it can undo what replaced it. The held one stands.
+    Stale,
     /// The other version holds everything the held one does. It is held now, with its signature.
     Adopted,
     /// Each held something the other had not seen. The result is a new version on the newer of
@@ -201,6 +223,8 @@ pub enum Merged {
 pub(crate) trait Versioned: Clone {
     /// The version number.
     fn version(&self) -> u64;
+    /// The hash of the version it replaces, `None` for the first.
+    fn replaces(&self) -> Option<Hash32>;
     /// The hash of the version, over its whole encoding.
     fn hash(&self) -> Hash32;
     /// Make this the unsigned version `version`, replacing the one `replaces` hashes to.
@@ -210,8 +234,22 @@ pub(crate) trait Versioned: Clone {
 }
 
 /// What a device that held `held` holds once it has seen `other`, given `joined`, the merge of
-/// what the two say.
-pub(crate) fn settle<D: Versioned>(held: &D, other: &D, joined: D) -> (D, Merged) {
+/// what the two say, and `seen`, the versions it verified before.
+pub(crate) fn settle<D: Versioned>(
+    held: &D,
+    other: &D,
+    joined: D,
+    seen: &SeenVersions,
+) -> (D, Merged) {
+    let incoming = other.hash();
+    if incoming != held.hash() && (held.replaces() == Some(incoming) || seen.contains(&incoming)) {
+        tracing::warn!(
+            held = held.version(),
+            incoming = other.version(),
+            "a document older than the newest verified one was refused"
+        );
+        return (held.clone(), Merged::Stale);
+    }
     let rank = |doc: &D| (doc.version(), doc.hash());
     let newer = if rank(other) > rank(held) {
         other

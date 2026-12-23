@@ -117,6 +117,15 @@ A device may sign many edits before it learns of one accepted record. The depths
 became history. So when it makes them again, it first moves them all to the depth just after the last shared record, and
 the value it held at the end is the one it signs again.
 
+**An old version is not an edit made apart.** Both verify, and a version number cannot tell them apart: two devices that
+edit version 4 each make a version 5. The registers and sets of an old version can take nothing back, but a key this
+build does not know can, and so can an assertion that was removed when an album left its group. So a device keeps a list
+of the versions it verified, and refuses one of those (:rule[R9]). The version and the hash of the one it replaces are
+what lets it (:rule[R3]).
+
+What no reader can detect alone is an old version handed to a device that never saw a newer one. It takes that version
+as the newest and corrects it on the next exchange.
+
 **What it means for people.** Between two edits made apart, the one accepted last wins: the device that syncs later
 re-signs on top. A clock that is wrong changes nothing, and a stamp cannot jump ahead, because its depth is checked
 against the history that carries it.
@@ -149,6 +158,10 @@ R7. A write whose stamp does not parse changes nothing. A depth of zero does not
 
 R8 (planned #1771). A server accepts a document version only if it names the current one, as for an asset chain. No server
 stores these documents yet; devices exchange them sealed, and merge.
+
+R9. A device remembers the hash of every version of a document it has verified. One handed over again, once something
+has replaced it, is stale: it is refused unread and reported as such. A version the device has not seen is an edit made
+apart whatever its number, and is merged.
 
 :::
 
@@ -239,6 +252,7 @@ device's own edit, delete or restore; or the original was replaced.
 - Registers with their logs: `capsule-core/tests/crdt_laws.rs::register_merge_is_commutative_associative_idempotent`, `capsule-core/src/metadata/crdt/lww/tests.rs::the_deeper_write_wins_whatever_the_clocks_say`, `the_log_holds_the_highest_writes_once_each` and `a_stamp_that_does_not_parse_changes_nothing` in the same file.
 - Records: `capsule-core/tests/crdt_laws.rs::album_doc_merge_is_commutative_associative_idempotent`, `stack_doc_merge_is_commutative_associative_idempotent`, `capsule-core/src/sidecar/album_doc/tests.rs::a_history_that_cannot_be_is_refused`, `concurrent_renames_converge_in_one_exchange`.
 - A remove without its add: `capsule-core/src/metadata/crdt/or_set/tests.rs::a_set_with_a_remove_of_an_add_it_never_held_does_not_decode`.
+- An old document: `capsule-core/src/sidecar/album_doc/tests.rs::a_version_taken_before_is_stale_and_a_concurrent_one_is_not`, `capsule-library/src/lifecycle/album/tests.rs::an_old_album_record_is_refused_after_a_reopen`, `capsule-library/src/lifecycle/groups/tests.rs::a_replayed_assertion_does_not_undo_leaving`.
 - Two devices: `capsule-library/src/lifecycle/rebase/tests.rs::two_devices_edit_apart_and_converge`, `a_fast_clock_wins_nothing`, `a_device_several_records_behind_catches_up_from_the_history`, `a_write_deeper_than_its_record_is_quarantined`.
 
 There is no law test for a set whose add id is issued twice, and none that drives two devices through a running server to
@@ -248,5 +262,6 @@ one sidecar: the two-device tests hand the records over themselves.
 
 - Nested unknown keys and the rating log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
 - Album membership on MLS ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
+- A group assertion and the list of its verified versions are held in memory only, so a restart forgets both ([#1770](https://github.com/Capsulsaurus/Capsule/issues/1770)).
 - Documents on a server ([#1771](https://github.com/Capsulsaurus/Capsule/issues/1771)).
 - The CLI applies no other device's record to its library ([#1628](https://github.com/Capsulsaurus/Capsule/issues/1628)).

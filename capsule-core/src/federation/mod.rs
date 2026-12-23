@@ -43,8 +43,8 @@ use crate::crypto::keys::{Author, DeviceDirectory, HybridSignature, Signer};
 use crate::crypto::signed_kind::SignedKind;
 use crate::metadata::crdt::{Lww, Stamp};
 use crate::sidecar::signed_doc::{
-    Merged, REPLACES_KEY, SIGNED_BY_DEVICE, SIGNED_BY_USER, VERSION_KEY, Versioned, check_history,
-    merge_unknown, settle,
+    Merged, REPLACES_KEY, SIGNED_BY_DEVICE, SIGNED_BY_USER, SeenVersions, VERSION_KEY, Versioned,
+    check_history, merge_unknown, settle,
 };
 
 /// A sibling/member hint: where a constituent of the group is *claimed* to live. **Advisory
@@ -289,9 +289,9 @@ impl AlbumGroupAssertion {
 
     /// Merge another version of the **same album's** assertion into this one: the name by its
     /// register, the union of the advisory hints, both sides' unknown keys. What the two make of
-    /// each other is [`Merged`]: a combined assertion is a new, unsigned version. `None`, and
+    /// each other is [`Merged`]: `seen` is the versions verified before, and a combined assertion is a new, unsigned version. `None`, and
     /// nothing changed, when `other` asserts another group.
-    pub fn merge(&mut self, other: &Self) -> Option<Merged> {
+    pub fn merge(&mut self, other: &Self, seen: &SeenVersions) -> Option<Merged> {
         if self.group_id != other.group_id || self.creator != other.creator {
             return None;
         }
@@ -300,9 +300,15 @@ impl AlbumGroupAssertion {
         joined.member_hint.extend(other.member_hint.iter().cloned());
         joined.member_hint = sorted_dedup(joined.member_hint);
         merge_unknown(&mut joined.unknown, &other.unknown);
-        let (settled, merged) = settle(self, other, joined);
+        let (settled, merged) = settle(self, other, joined, seen);
         *self = settled;
         Some(merged)
+    }
+
+    /// The hash that names this version, over its whole encoding.
+    #[must_use]
+    pub fn version_hash(&self) -> Hash32 {
+        hash_bytes(&cbor::to_canonical_vec(self).expect("an assertion serializes"))
     }
 
     /// Begin a change: the assertion becomes the next version, on the signed one it was. One that
@@ -329,8 +335,12 @@ impl Versioned for AlbumGroupAssertion {
         self.version
     }
 
+    fn replaces(&self) -> Option<Hash32> {
+        self.replaces
+    }
+
     fn hash(&self) -> Hash32 {
-        hash_bytes(&cbor::to_canonical_vec(self).expect("an assertion serializes"))
+        self.version_hash()
     }
 
     fn place(&mut self, version: u64, replaces: Hash32) {

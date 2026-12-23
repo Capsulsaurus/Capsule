@@ -74,7 +74,7 @@ use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
 use capsule_core::sidecar::sidecar_v1::{Gps, SidecarV1, StackMembership, StackRole};
-use capsule_core::sidecar::{DocError, LabelError, RegionError};
+use capsule_core::sidecar::{DocError, LabelError, RegionError, SeenVersions};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
@@ -547,6 +547,9 @@ pub struct Workspace {
     /// assertion that the federation feed re-delivers, so it is a cache of reconcilable state,
     /// not key material. Losing it on close costs one reconcile, not access.
     group_assertions: HashMap<Uuid, AlbumGroupAssertion>,
+    /// Every version of each album's group assertion this device signed or verified, kept past a
+    /// [`leave_album_group`](Self::leave_album_group), so an old one handed over again is refused.
+    group_versions: HashMap<Uuid, SeenVersions>,
     /// The open, locked library — its `library.sqlite` is the queryable index the crypto
     /// lifecycle writes through to. Held for the workspace's lifetime so the lock is retained.
     library: Library,

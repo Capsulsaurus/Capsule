@@ -51,7 +51,7 @@ impl Workspace {
             }],
         );
         assertion.sign(&album_id, self.author(), self.device_signer.as_ref())?;
-        self.group_assertions.insert(album_id, assertion);
+        self.hold_assertion(album_id, assertion);
         tracing::info!(%group_id, "album-group: created");
         Ok(AlbumGroupInvite {
             group_id,
@@ -85,7 +85,7 @@ impl Workspace {
             self.account.device.device_id,
         );
         assertion.sign(&album_id, self.author(), self.device_signer.as_ref())?;
-        self.group_assertions.insert(album_id, assertion);
+        self.hold_assertion(album_id, assertion);
         tracing::info!("album-group: joined");
         Ok(())
     }
@@ -101,9 +101,13 @@ impl Workspace {
     pub fn rename_album_group(&mut self, album_id: Uuid, new_name: &str) -> Result<()> {
         let author = self.author();
         let ts = now_rfc3339();
-        let assertion = self.group_assertions.get_mut(&album_id).ok_or_else(|| {
-            LifecycleError::NotFound(format!("group assertion for album {album_id}"))
-        })?;
+        let mut assertion = self
+            .group_assertions
+            .get(&album_id)
+            .cloned()
+            .ok_or_else(|| {
+                LifecycleError::NotFound(format!("group assertion for album {album_id}"))
+            })?;
         if assertion.creator != author.user_id {
             tracing::warn!(%album_id, creator = %assertion.creator, "album-group: rename refused; another account created the group");
             return Err(LifecycleError::NotGroupCreator(assertion.group_id));
@@ -111,6 +115,7 @@ impl Workspace {
         assertion.rename(new_name, ts, author.device_id);
         assertion.sign(&album_id, author, self.device_signer.as_ref())?;
         tracing::info!(%album_id, version = assertion.version, "album-group: renamed");
+        self.hold_assertion(album_id, assertion);
         Ok(())
     }
 
@@ -119,7 +124,8 @@ impl Workspace {
     /// and the other did not, which this device signs when the album is its account's. If the
     /// local user already holds a reconciled assertion for that album it merges in place; otherwise
     /// the peer assertion is adopted verbatim. A peer assertion for a *different* group than an
-    /// existing local one is refused (no cross-talk). Returns whether it was applied.
+    /// existing local one is refused (no cross-talk), and so is a version this device verified
+    /// before and has since replaced or removed. Returns whether it was applied.
     ///
     /// # Errors
     ///
@@ -135,18 +141,33 @@ impl Workspace {
     ) -> Result<bool> {
         self.require_signed(&their_album_id, remote, author)?;
         let own = self.author();
-        let Some(local) = self.group_assertions.get_mut(&their_album_id) else {
-            self.group_assertions.insert(their_album_id, remote.clone());
+        let seen = self
+            .group_versions
+            .get(&their_album_id)
+            .cloned()
+            .unwrap_or_default();
+        let Some(mut local) = self.group_assertions.get(&their_album_id).cloned() else {
+            // Left, and handed over again: an assertion that was removed does not come back.
+            if seen.contains(&remote.version_hash()) {
+                tracing::warn!(%their_album_id, "album-group: an assertion verified before the group was left was refused");
+                return Ok(false);
+            }
+            self.hold_assertion(their_album_id, remote.clone());
             return Ok(true);
         };
-        let Some(merged) = local.merge(remote) else {
+        let Some(merged) = local.merge(remote, &seen) else {
             return Ok(false);
         };
         if merged == Merged::Combined && *author == own.user_id {
             local.sign(&their_album_id, own, self.device_signer.as_ref())?;
         }
         tracing::debug!(%their_album_id, version = local.version, ?merged, "album-group: assertion merged");
-        Ok(true)
+        self.group_versions
+            .entry(their_album_id)
+            .or_default()
+            .insert(remote.version_hash());
+        self.hold_assertion(their_album_id, local);
+        Ok(merged != Merged::Stale)
     }
 
     /// Leave the group from this workspace's `album_id` constituent: **remove the assertion**, so
@@ -251,6 +272,15 @@ impl Workspace {
             blocked,
             assets,
         }
+    }
+
+    /// Hold `assertion` as `album_id`'s, and remember its version as verified.
+    fn hold_assertion(&mut self, album_id: Uuid, assertion: AlbumGroupAssertion) {
+        self.group_versions
+            .entry(album_id)
+            .or_default()
+            .insert(assertion.version_hash());
+        self.group_assertions.insert(album_id, assertion);
     }
 
     /// Refuse an assertion no device of the account `author` signed.

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 
 use capsule_core::metadata::crdt::{AddId, Lww, OrSet, Stamp};
 use capsule_core::sidecar::{
-    AlbumDocV1, Region, RegionShape, Regions, StackDocV1, merge_regions, write_region,
+    AlbumDocV1, Region, RegionShape, Regions, SeenVersions, StackDocV1, merge_regions, write_region,
 };
 use ciborium::value::Value;
 use proptest::prelude::*;
@@ -162,13 +162,13 @@ fn regions_merge(a: &Regions, b: &Regions) -> Regions {
 
 fn album_merge(a: &AlbumDocV1, b: &AlbumDocV1) -> AlbumDocV1 {
     let mut out = a.clone();
-    out.merge(b).expect("same album");
+    out.merge(b, &SeenVersions::default()).expect("same album");
     out
 }
 
 fn stack_merge(a: &StackDocV1, b: &StackDocV1) -> StackDocV1 {
     let mut out = a.clone();
-    out.merge(b).expect("same stack");
+    out.merge(b, &SeenVersions::default()).expect("same stack");
     out
 }
 

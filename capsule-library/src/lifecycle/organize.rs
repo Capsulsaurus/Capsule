@@ -13,7 +13,9 @@ use capsule_core::sidecar::{
 };
 use uuid::Uuid;
 
-use super::album::{read_doc_file, remove_label, stack_doc_path, write_doc_file};
+use super::album::{
+    read_doc_file, remember_version, remove_label, seen_versions, stack_doc_path, write_doc_file,
+};
 use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
 mod trash;
@@ -359,10 +361,9 @@ impl Workspace {
         if !doc.verify(&self.directory) {
             doc.sign(self.author(), self.device_signer.as_ref())?;
         }
-        write_doc_file(
-            &stack_doc_path(&self.root, &doc.stack_id),
-            &doc.to_canonical_vec(),
-        )?;
+        let path = stack_doc_path(&self.root, &doc.stack_id);
+        write_doc_file(&path, &doc.to_canonical_vec())?;
+        remember_version(&path, doc.version_hash())?;
         tracing::debug!(
             stack_id = %doc.stack_id,
             labels = doc.labels.value().len(),
@@ -411,7 +412,8 @@ impl Workspace {
 
     /// Open a sealed stack record another device of this account sent, verify it under the device
     /// it names in this account's directory, and merge it into the local one. Every epoch of `album_id` this
-    /// workspace holds is tried, newest first.
+    /// workspace holds is tried, newest first. A version this device verified before, and has since
+    /// replaced, is refused as [`Merged::Stale`].
     ///
     /// # Errors
     ///
@@ -424,7 +426,7 @@ impl Workspace {
         stack_id: Uuid,
         album_id: Uuid,
         wire: &[u8],
-    ) -> Result<()> {
+    ) -> Result<Merged> {
         let album = self.album(&album_id)?;
         let mut result = Err(LifecycleError::NotFound(format!("album {album_id} keys")));
         for amk in album.amks.values().rev() {
@@ -448,18 +450,20 @@ impl Workspace {
     }
 
     /// Merge an already-trusted stack record into the local one and persist the result.
-    pub(super) fn merge_stack_doc(&mut self, remote: &StackDocV1) -> Result<()> {
+    pub(super) fn merge_stack_doc(&mut self, remote: &StackDocV1) -> Result<Merged> {
+        let path = stack_doc_path(&self.root, &remote.stack_id);
         let mut doc = match self.stack_doc(remote.stack_id) {
             Ok(doc) => doc,
             Err(LifecycleError::NotFound(_)) => StackDocV1::new(remote.stack_id, remote.album_id),
             Err(e) => return Err(e),
         };
-        let merged = doc.merge(remote)?;
-        if merged != Merged::Unchanged {
+        let merged = doc.merge(remote, &seen_versions(&path)?)?;
+        if matches!(merged, Merged::Adopted | Merged::Combined) {
             self.store_stack_doc(doc)?;
         }
+        remember_version(&path, remote.version_hash())?;
         tracing::info!(stack_id = %remote.stack_id, version = remote.version, ?merged, "stack label record merged");
-        Ok(())
+        Ok(merged)
     }
 }
 

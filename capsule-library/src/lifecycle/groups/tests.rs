@@ -323,3 +323,29 @@ fn a_contributor_does_not_rename_the_group() {
     );
     assert_eq!(view.group_name.as_deref(), Some("Lisbon"));
 }
+
+/// An assertion that was removed when its album left the group does not come back when the version
+/// verified before is handed over again.
+#[test]
+fn a_replayed_assertion_does_not_undo_leaving() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("A").unwrap();
+    ws.create_album_group(album, "Trip", "a.tld").unwrap();
+    let author = ws.user_id();
+    let first = ws.album_group_assertion(&album).unwrap().clone();
+    ws.rename_album_group(album, "Lisbon").unwrap();
+    assert!(
+        !ws.merge_album_group_assertion(album, &first, &author)
+            .unwrap(),
+        "older than the held one"
+    );
+    let second = ws.album_group_assertion(&album).unwrap().clone();
+    assert_eq!(second.name(), Some("Lisbon"));
+
+    assert!(ws.leave_album_group(album, false).unwrap());
+    for old in [&first, &second] {
+        assert!(!ws.merge_album_group_assertion(album, old, &author).unwrap());
+    }
+    assert!(ws.album_group_assertion(&album).is_none());
+}

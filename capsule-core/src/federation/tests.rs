@@ -101,17 +101,26 @@ fn renames_on_two_devices_converge() {
     let (mut one, mut two) = (renamed("One", dev(1)), renamed("Two", dev(2)));
     assert_eq!((one.version, one.replaces), (2, Some(base.hash())));
 
-    assert_eq!(one.merge(&two), Some(Merged::Combined));
+    assert_eq!(
+        one.merge(&two, &SeenVersions::default()),
+        Some(Merged::Combined)
+    );
     let one = sign(one);
     assert_eq!(one.version, 3);
-    assert_eq!(two.merge(&one), Some(Merged::Adopted));
+    assert_eq!(
+        two.merge(&one, &SeenVersions::default()),
+        Some(Merged::Adopted)
+    );
     assert_eq!(one, two);
     assert_eq!(one.name(), Some("Two"), "the larger device");
     assert_eq!(one.group_name.superseded[0].value, "One");
 
     // An older version rolls nothing back.
     let mut held = one.clone();
-    assert_eq!(held.merge(&base), Some(Merged::Unchanged));
+    assert_eq!(
+        held.merge(&base, &SeenVersions::default()),
+        Some(Merged::Unchanged)
+    );
     assert_eq!(held, one);
 }
 
@@ -161,7 +170,10 @@ fn merge_unions_hints_and_refuses_a_different_group() {
             unknown: Default::default(),
         }],
     );
-    assert_eq!(a.merge(&b), Some(Merged::Combined));
+    assert_eq!(
+        a.merge(&b, &SeenVersions::default()),
+        Some(Merged::Combined)
+    );
     assert_eq!(a.member_hint.len(), 2, "hints unioned");
     // A merge across a different group id is refused (no cross-talk).
     let wrong = AlbumGroupAssertion::new(
@@ -172,11 +184,11 @@ fn merge_unions_hints_and_refuses_a_different_group() {
         dev(3),
         vec![],
     );
-    assert_eq!(a.merge(&wrong), None);
+    assert_eq!(a.merge(&wrong, &SeenVersions::default()), None);
     // Nor one that names another creator, who would then name the group.
     let mut usurped = b;
     usurped.creator = dev(0xBAD);
-    assert_eq!(a.merge(&usurped), None);
+    assert_eq!(a.merge(&usurped, &SeenVersions::default()), None);
     assert_eq!(a.name(), Some("G"), "the wrong-group merge changed nothing");
 }
 
@@ -519,7 +531,7 @@ proptest! {
         prop_assert!(received.verify(&dev(8), &DeviceDirectory::listing(Author::TEST, &ik)));
         prop_assert_eq!(cbor::to_canonical_vec(&received).unwrap(), wire);
         let mut merged = plain;
-        prop_assert!(merged.merge(&received).is_some());
+        prop_assert!(merged.merge(&received, &SeenVersions::default()).is_some());
         prop_assert_eq!(
             merged.unknown.keys().collect::<Vec<_>>(),
             unknown.keys().collect::<Vec<_>>()

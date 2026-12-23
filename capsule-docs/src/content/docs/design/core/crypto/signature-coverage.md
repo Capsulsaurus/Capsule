@@ -29,7 +29,7 @@ An attacker who cannot forge looks for a valid signature to reuse: on another ob
 - **Clients compare a signed directory time with a time the signer chose** (:rule[design/cryptography/devices#J2]).
 - **The server does not check a derivative manifest's signer** ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
 - **Share records, escrow writes and registration are not signed** ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
-- **A signature shows no freshness.** An older album document verifies as well as the newest ([#1515](https://github.com/Capsulsaurus/Capsule/issues/1515)).
+- **A signature shows no freshness.** An older album document verifies as well as the newest. A device refuses one it verified before (:rule[design/metadata/merge#R9]), but one that has seen nothing newer cannot tell.
 
 ## Rules
 
@@ -165,7 +165,6 @@ Not tested: a leaf binding a receiver must refuse, and a derivative manifest no 
 
 ## Gaps
 
-- [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515): freshness.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header and manifest agreement.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): MLS.
 - [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483), [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): missing checks.

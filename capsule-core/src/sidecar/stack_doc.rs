@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use ciborium::value::Value;
 use uuid::Uuid;
 
-use super::signed_doc::{self, DocError, Merged, Versioned};
+use super::signed_doc::{self, DocError, Merged, SeenVersions, Versioned};
 use crate::crypto::CryptoError;
 use crate::crypto::hash::{Hash32, hash_bytes};
 use crate::crypto::keys::{Amk, Author, DeviceDirectory, DocKind, HybridSignature, Signer};
@@ -110,6 +110,12 @@ impl StackDocV1 {
         Ok(())
     }
 
+    /// The hash that names this version, over its whole encoding.
+    #[must_use]
+    pub fn version_hash(&self) -> Hash32 {
+        hash_bytes(&self.to_canonical_vec())
+    }
+
     /// Begin a change: the record becomes the next version, on the signed one it was. A record
     /// that was never signed is still its first version.
     pub fn revise(&mut self) {
@@ -166,14 +172,15 @@ impl StackDocV1 {
     }
 
     /// Merge another replica of the same stack's record: labels by OR-set union, unknown keys
-    /// by a deterministic fold. What the two make of each other is [`Merged`]: a combined record is
+    /// by a deterministic fold. What the two make of each other is [`Merged`]: `seen` is the versions verified before,
+    /// and a combined record is
     /// a new, unsigned version.
     ///
     /// # Errors
     ///
     /// [`DocError::IdMismatch`] when `other` speaks for another stack, or places the stack in
     /// another album; nothing is merged.
-    pub fn merge(&mut self, other: &Self) -> Result<Merged, DocError> {
+    pub fn merge(&mut self, other: &Self, seen: &SeenVersions) -> Result<Merged, DocError> {
         if other.stack_id != self.stack_id {
             return Err(DocError::IdMismatch {
                 expected: self.stack_id,
@@ -189,7 +196,7 @@ impl StackDocV1 {
         let mut joined = self.clone();
         joined.labels.merge(&other.labels);
         signed_doc::merge_unknown(&mut joined.unknown, &other.unknown);
-        let (settled, merged) = signed_doc::settle(self, other, joined);
+        let (settled, merged) = signed_doc::settle(self, other, joined, seen);
         *self = settled;
         Ok(merged)
     }
@@ -239,8 +246,12 @@ impl Versioned for StackDocV1 {
         self.version
     }
 
+    fn replaces(&self) -> Option<Hash32> {
+        self.replaces
+    }
+
     fn hash(&self) -> Hash32 {
-        hash_bytes(&self.to_canonical_vec())
+        self.version_hash()
     }
 
     fn place(&mut self, version: u64, replaces: Hash32) {

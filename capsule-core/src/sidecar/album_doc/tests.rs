@@ -149,11 +149,59 @@ fn an_older_version_changes_nothing_and_a_newer_one_is_held_as_it_is() {
     let first = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
     let second = renamed(&first, "Lisbon", DEV_B);
     let mut held = second.clone();
-    assert_eq!(held.merge(&first).unwrap(), Merged::Unchanged);
+    assert_eq!(
+        held.merge(&first, &SeenVersions::default()).unwrap(),
+        Merged::Stale
+    );
     assert_eq!(held, second, "a replayed older version rolls nothing back");
     let mut behind = first;
-    assert_eq!(behind.merge(&second).unwrap(), Merged::Adopted);
+    assert_eq!(
+        behind.merge(&second, &SeenVersions::default()).unwrap(),
+        Merged::Adopted
+    );
     assert_eq!(behind, second);
+}
+
+/// The stale version is told from a concurrent one by what the reader has verified, not by its
+/// number: both are version 2, and only the one taken before is refused.
+#[test]
+fn a_version_taken_before_is_stale_and_a_concurrent_one_is_not() {
+    let first = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
+    let mut old = renamed(&first, "Lisbon", DEV_A);
+    old.unknown.insert("cover".into(), Value::Integer(9.into()));
+    let old = signed(old);
+    let mut newest = renamed(&renamed(&old, "Porto", DEV_A), "Faro", DEV_A);
+    newest
+        .unknown
+        .insert("cover".into(), Value::Integer(1.into()));
+    let newest = signed(newest);
+    let mut seen = SeenVersions::default();
+    for version in [&first, &old, &newest] {
+        assert!(seen.insert(version.version_hash()));
+    }
+
+    let mut held = newest.clone();
+    assert_eq!(held.merge(&old, &seen).unwrap(), Merged::Stale);
+    assert_eq!(held, newest, "not even an unknown key of it comes back");
+
+    let mut concurrent = first;
+    concurrent.revise();
+    concurrent.labels.add(
+        "beach".into(),
+        AddId {
+            device: DEV_B,
+            counter: 0,
+        },
+    );
+    let concurrent = signed(concurrent);
+    assert_eq!(concurrent.version, old.version);
+    assert_eq!(held.merge(&concurrent, &seen).unwrap(), Merged::Combined);
+    assert!(held.labels.value().contains("beach"));
+    assert_eq!(held.current_name(), Some("Faro"));
+    assert_eq!(
+        (held.version, held.replaces),
+        (5, Some(newest.version_hash()))
+    );
 }
 
 /// Two devices that meet with no server between them: one exchange is enough, whichever merges
@@ -164,8 +212,14 @@ fn concurrent_renames_converge_in_one_exchange() {
     let on_a = renamed(&first, "A's name", DEV_A);
     let on_b = renamed(&first, "B's name", DEV_B);
     let (mut a, mut b) = (on_a.clone(), on_b.clone());
-    assert_eq!(a.merge(&on_b).unwrap(), Merged::Combined);
-    assert_eq!(b.merge(&on_a).unwrap(), Merged::Combined);
+    assert_eq!(
+        a.merge(&on_b, &SeenVersions::default()).unwrap(),
+        Merged::Combined
+    );
+    assert_eq!(
+        b.merge(&on_a, &SeenVersions::default()).unwrap(),
+        Merged::Combined
+    );
     assert_eq!(a.name, b.name);
     assert_eq!((a.version, b.version), (3, 3));
     assert_eq!(a.current_name(), Some("B's name"));
@@ -174,8 +228,14 @@ fn concurrent_renames_converge_in_one_exchange() {
     // Each signed its own version 3, with one content. Seeing the other's, both hold the same one.
     let (a, b) = (signed(a), signed(b));
     let (mut on_a, mut on_b) = (a.clone(), b.clone());
-    assert_ne!(on_a.merge(&b).unwrap(), Merged::Combined);
-    assert_ne!(on_b.merge(&a).unwrap(), Merged::Combined);
+    assert_ne!(
+        on_a.merge(&b, &SeenVersions::default()).unwrap(),
+        Merged::Combined
+    );
+    assert_ne!(
+        on_b.merge(&a, &SeenVersions::default()).unwrap(),
+        Merged::Combined
+    );
     assert_eq!(on_a, on_b);
 }
 
@@ -183,11 +243,17 @@ fn concurrent_renames_converge_in_one_exchange() {
 fn a_merge_that_changes_nothing_keeps_the_signature() {
     let mut a = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
     let same = a.clone();
-    assert_eq!(a.merge(&same).unwrap(), Merged::Unchanged);
+    assert_eq!(
+        a.merge(&same, &SeenVersions::default()).unwrap(),
+        Merged::Unchanged
+    );
     assert!(a.verify(&DeviceDirectory::listing(Author::TEST, &ik())));
 
     let b = named("Lisbon", "2026-05-31T11:00:00Z", DEV_B);
-    assert_eq!(a.merge(&b).unwrap(), Merged::Combined);
+    assert_eq!(
+        a.merge(&b, &SeenVersions::default()).unwrap(),
+        Merged::Combined
+    );
     assert!(a.signature.is_none(), "a combined record must be signed");
 }
 
@@ -195,7 +261,10 @@ fn a_merge_that_changes_nothing_keeps_the_signature() {
 fn merge_refuses_another_album() {
     let mut a = AlbumDocV1::new(ALBUM);
     let other = AlbumDocV1::new(Uuid::from_u128(0xFFFF));
-    assert!(matches!(a.merge(&other), Err(DocError::IdMismatch { .. })));
+    assert!(matches!(
+        a.merge(&other, &SeenVersions::default()),
+        Err(DocError::IdMismatch { .. })
+    ));
 }
 
 #[test]
