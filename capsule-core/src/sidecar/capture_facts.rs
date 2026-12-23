@@ -14,6 +14,9 @@ use crate::domain::CaptureTzSource;
 /// The longest stored EXIF string, in bytes (K4).
 pub const MAX_EXIF_TEXT_BYTES: usize = 128;
 
+/// The longest caption a write stores, in bytes (L7).
+pub const MAX_CAPTION_BYTES: usize = 4096;
+
 /// The longest stored file name, in bytes (N3).
 pub const MAX_FILE_NAME_BYTES: usize = 255;
 

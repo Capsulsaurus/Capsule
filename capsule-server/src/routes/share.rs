@@ -93,6 +93,8 @@ pub struct IssueShareRequest {
     ///
     /// Opaque to this server. The passphrase never crosses the wire — unwrap is client-side.
     /// Absent for a link with no passphrase, whose scope travels inside the sealed metadata blob.
+    /// It holds one key for each epoch of an album, and 256 KiB is some thousands of them.
+    #[schema(max_length = 262144)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapped_secret: Option<String>,
     /// When the link stops being live, RFC 3339. Absent means no expiry.

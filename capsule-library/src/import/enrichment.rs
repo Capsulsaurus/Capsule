@@ -59,6 +59,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use capsule_core::domain::{GpsDatum, MemberRole};
+use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
 use crate::import::importers::{ExtractedImport, ExtractedMetadata};
@@ -66,13 +67,6 @@ use crate::lifecycle::SidecarEnrichment;
 
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
 pub const FAVORITE_RATING: u8 = 5;
-
-/// The caption bound the [metadata schema] fixes (`caption` ≤ 4096 bytes). A longer
-/// exporter description is truncated on a character boundary rather than dropped: the sidecar
-/// is a copy, and the exporter's own JSON remains the untruncated record.
-///
-/// [metadata schema]: https://docs/design/metadata/#sidecar-schema-v1
-pub const CAPTION_MAX_BYTES: usize = 4096;
 
 /// The folded exporter metadata of a whole export, keyed by **every** source path it covers.
 ///
@@ -157,12 +151,13 @@ pub fn sidecar_enrichment(metadata: &ExtractedMetadata) -> Option<SidecarEnrichm
     (enrichment != SidecarEnrichment::default()).then_some(enrichment)
 }
 
-/// Truncate a description to [`CAPTION_MAX_BYTES`] on a character boundary.
+/// Truncate a description to [`MAX_CAPTION_BYTES`] on a character boundary, rather than drop it:
+/// the sidecar is a copy, and the exporter's own JSON remains the untruncated record.
 fn bounded_caption(text: &str) -> String {
-    if text.len() <= CAPTION_MAX_BYTES {
+    if text.len() <= MAX_CAPTION_BYTES {
         return text.to_string();
     }
-    let mut end = CAPTION_MAX_BYTES;
+    let mut end = MAX_CAPTION_BYTES;
     while !text.is_char_boundary(end) {
         end -= 1;
     }

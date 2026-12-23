@@ -9,7 +9,7 @@ use capsule_core::crypto::provenance::Action;
 use capsule_core::domain::EntryDatum;
 use capsule_core::metadata::crdt::AddId;
 use capsule_core::ml::{AiTagSink, AssetSource, ModelId, Registry};
-use capsule_core::sidecar::{AiTag, Gps, GpsSource, normalize_label};
+use capsule_core::sidecar::{AiTag, Gps, GpsSource, MAX_CAPTION_BYTES, normalize_label};
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -78,8 +78,13 @@ impl Workspace {
     /// An empty `caption` clears it: the register is stamped with `""`, and the index projects
     /// that as no caption. The index row's `caption` column is refreshed by the same
     /// `append_lifecycle` write, so the caption reads back from the catalog without a rebuild.
+    /// One over [`MAX_CAPTION_BYTES`] is [`LifecycleError::CaptionTooLong`]: it is refused whole,
+    /// because a cut would lose words somebody typed.
     #[tracing::instrument(skip(self, caption), fields(asset_id = %asset_id, len = caption.len()))]
     pub fn set_caption(&mut self, asset_id: &Uuid, caption: &str) -> Result<()> {
+        if caption.len() > MAX_CAPTION_BYTES {
+            return Err(LifecycleError::CaptionTooLong(caption.len()));
+        }
         let caption = caption.to_string();
         let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {

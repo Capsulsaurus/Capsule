@@ -1166,6 +1166,7 @@ design/metadata	L3	d1aad9a4daa2cb3a
 design/metadata	L4	991aafbb398d3641
 design/metadata	L5	175191ad18ff0c08
 design/metadata	L6	8d2a3a4c384e2c72
+design/metadata	L7	e28ccaf791ff6011
 design/metadata	N1	cecc42cc2822ab6c
 design/metadata	N2	07a0765cde75d008
 design/metadata	N3	0d01f7c88cbcf5f7
@@ -1211,10 +1212,10 @@ design/metadata/merge	R6	a7cc99ed6ecc9d2b
 design/metadata/merge	R7	182c839129103e10
 design/metadata/merge	R8	cd104e84aab12ea6
 design/metadata/merge	R9	3bec24be827ee14e
-design/metadata/merge	T1	42b7042b2a8d2ae7
-design/metadata/merge	T2	3dd1286c9e18c0d4
-design/metadata/merge	T3	c4e9b1b1ce760071
-design/metadata/merge	T4	77ab8a6fd1c36f4c
+design/metadata/merge	T1	retired	sidecars travel whole (design/metadata/merge#T3); an operation format would be a new design
+design/metadata/merge	T2	retired	sidecars travel whole (design/metadata/merge#T3); an operation format would be a new design
+design/metadata/merge	T3	a21d3dec5bbd4faf
+design/metadata/merge	T4	retired	the group assertion is design/federation/albums#A2, the settings document design/metadata/settings#M2
 design/metadata/merge	W1	32e00dc625f21c7c
 design/metadata/merge	W2	98b3d98668da72f7
 design/metadata/merge	W3	a075d8c0d74c94dc
@@ -1947,11 +1948,11 @@ design/threat-model/schema-rules	C1	6279fc77db2d003e
 design/threat-model/schema-rules	C2	60642aa3cc19c864
 design/threat-model/schema-rules	D1	8172deaa6105c615
 design/threat-model/schema-rules	D2	a3126a0b8f06257c
-design/threat-model/schema-rules	E1	e95e06dda255884f
+design/threat-model/schema-rules	E1	8a7a28143aa10bd7
 design/threat-model/schema-rules	E2	ce13e84a5c4452d2
 design/threat-model/schema-rules	E3	23c7c053169d3119
 design/threat-model/schema-rules	E4	1da1f9c3327a235a
-design/threat-model/schema-rules	E5	681ad578125a129a
+design/threat-model/schema-rules	E5	018cd7a12cee4daf
 design/threat-model/schema-rules	F1	58419b484e3e82da
 design/threat-model/schema-rules	F2	b5c7b48d67fd49c1
 design/threat-model/schema-rules	F3	5ee28428fd37625a
@@ -1988,7 +1989,7 @@ design/threat-model/validation	C6	0dfe3d6a33f54988
 design/threat-model/validation	C7	bbe4411e6ff15a09
 design/threat-model/validation	C8	5a8d37ff7f03a587
 design/threat-model/validation	C9	1401e5655946229c
-design/threat-model/validation	C10	941c47abe3a44c57
+design/threat-model/validation	C10	c9e0d2b3e2673e66
 design/threat-model/validation	C11	7399b039b2369dd9
 design/threat-model/validation	C12	dc54e817ada88d79
 design/threat-model/validation	C13	41430bf31152545a

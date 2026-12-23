@@ -77,7 +77,7 @@ use capsule_core::federation::AlbumGroupAssertion;
 use capsule_core::metadata::crdt::Counter;
 use capsule_core::sharing::{ShareLinkId, ShareLinkRecord};
 use capsule_core::sidecar::sidecar_v1::{Gps, SidecarV1, StackMembership, StackRole};
-use capsule_core::sidecar::{DocError, LabelError, RegionError, SeenVersions};
+use capsule_core::sidecar::{DocError, LabelError, MAX_CAPTION_BYTES, RegionError, SeenVersions};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
@@ -244,6 +244,9 @@ pub enum LifecycleError {
     /// A label (or album name) was refused by the label rule: NFC, trimmed, 1–256 bytes.
     #[error(transparent)]
     InvalidLabel(#[from] LabelError),
+    /// A caption is longer than a sidecar stores. Nothing is appended.
+    #[error("the caption is {0} bytes; the limit is {max}", max = MAX_CAPTION_BYTES)]
+    CaptionTooLong(usize),
     /// A region shape broke the normalized-coordinate contract.
     #[error(transparent)]
     InvalidRegion(#[from] RegionError),

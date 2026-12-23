@@ -80,14 +80,14 @@ fn a_description_maps_to_the_caption() {
 fn an_oversize_description_is_bounded_on_a_char_boundary() {
     // Multi-byte characters straddling the bound: the cut must stay valid UTF-8.
     let m = ExtractedMetadata {
-        description: Some("é".repeat(CAPTION_MAX_BYTES)),
+        description: Some("é".repeat(MAX_CAPTION_BYTES)),
         ..folded()
     };
     let caption = sidecar_enrichment(&m)
         .and_then(|e| e.caption)
         .expect("the description enriches");
-    assert!(caption.len() <= CAPTION_MAX_BYTES);
-    assert!(caption.len() > CAPTION_MAX_BYTES - 4, "cut at the bound");
+    assert!(caption.len() <= MAX_CAPTION_BYTES);
+    assert!(caption.len() > MAX_CAPTION_BYTES - 4, "cut at the bound");
     assert!(caption.chars().all(|c| c == 'é'), "no split character");
 }
 

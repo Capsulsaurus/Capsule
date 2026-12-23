@@ -45,6 +45,7 @@ use crate::upload::UploadContext;
 
 /// The `POST /v1/sync/reannounce` body.
 #[derive(Schema, Serialize, Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct ReannounceRequest {
     /// Each asset's chain-head provenance record, base64 of the exact bytes the client holds:
     /// the same bytes the feed's `manifest_cbor` carries and an upload's `provenance` blob is.

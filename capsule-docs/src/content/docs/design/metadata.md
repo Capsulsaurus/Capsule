@@ -415,6 +415,9 @@ device that made it signs it again.
 L4. A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
 compares them for order. `by` only breaks a tie of depth.
 
+L7. A caption is at most 4,096 bytes. A longer edit is refused whole, because a cut would lose words somebody typed. An
+imported description is cut at a character boundary, because the export still holds it.
+
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
 
 :::
@@ -429,10 +432,10 @@ author and time (the 16 highest by the register order), so a client can offer it
 
 :::
 
-### How Operations Travel
+### How an Edit Travels
 
-A metadata write travels as a whole re-sealed sidecar under a signed `metadata-update`. Sending the operation instead is
-designed and not built: [](/design/metadata/merge/#operations).
+A metadata write travels as a whole re-sealed sidecar under a signed `metadata-update`. Why it is not the operation
+alone is in [](/design/metadata/merge/#how-an-edit-travels).
 
 ### The Library-Settings Document
 
@@ -510,6 +513,7 @@ as-imported fix only, never a pin the user set.
 - Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
 - Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`, `capsule-library/src/lifecycle/integrity/tests.rs::an_older_sidecar_put_back_is_refused_and_rebuilt`.
 - The signer is the manifest's creator: `capsule-library/src/lifecycle/sync_apply/tests.rs::a_sidecar_not_written_with_its_record_is_quarantined`.
+- The caption's bound: `capsule-library/src/lifecycle/metadata/tests.rs::a_caption_over_the_limit_is_refused_and_appends_nothing`.
 - The generated reference: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
 Nothing tests a round trip between readers of two schemas, because there is one.
@@ -518,4 +522,3 @@ Nothing tests a round trip between readers of two schemas, because there is one.
 
 - Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
 - Video facts ([#1777](https://github.com/Capsulsaurus/Capsule/issues/1777)), the platform's screenshot flag ([#1779](https://github.com/Capsulsaurus/Capsule/issues/1779)), and the camera facts of assets imported before they were recorded ([#1778](https://github.com/Capsulsaurus/Capsule/issues/1778)).
-- The caption's 4096-byte bound is documented and not enforced (:rule[design/threat-model/schema-rules#E5]).

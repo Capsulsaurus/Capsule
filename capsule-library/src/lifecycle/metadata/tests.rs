@@ -413,6 +413,25 @@ fn a_bd09_location_edit_is_stored_as_gcj02() {
     assert_eq!(chain_len(&ws, &id), before + 1);
 }
 
+/// L7: a caption of the limit is stored, and a longer one is refused whole and appends nothing.
+#[test]
+fn a_caption_over_the_limit_is_refused_and_appends_nothing() {
+    use capsule_core::sidecar::MAX_CAPTION_BYTES;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF caption limit bytes");
+    let longest = "é".repeat(MAX_CAPTION_BYTES / 2);
+    ws.set_caption(&id, &longest).unwrap();
+    let records = ws.asset(&id).unwrap().chain.records().len();
+
+    let refused = ws.set_caption(&id, &format!("{longest}x"));
+    assert!(matches!(refused, Err(LifecycleError::CaptionTooLong(4097))));
+    let asset = ws.asset(&id).unwrap();
+    assert_eq!(asset.sidecar.caption.get(), Some(&longest));
+    assert_eq!(asset.chain.records().len(), records);
+}
+
 /// The caption and the effective location are projected onto the index row by the same signed
 /// write that records them, and a rebuild from the artifacts on disk projects the same values:
 /// `asset_row_from_state` and `rebuild::signed_asset_row` agree. An empty caption is no caption.

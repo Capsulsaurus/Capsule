@@ -84,6 +84,7 @@ pub struct ProvisionLinkRequest {
     /// The 128-bit opaque id, 32 lowercase hex characters, from the client's CSPRNG.
     pub opaque_id: String,
     /// The Drop Key's public half, base64. Opaque here — the server never decapsulates.
+    #[schema(max_length = 8192)]
     pub drop_pubkey: String,
     /// The suite a drop must be sealed under.
     pub crypto_suite_id: u16,
@@ -107,6 +108,7 @@ pub struct ProvisionLinkRequest {
     /// A verifier and never a passphrase: this is an abuse gate the server checks, which is why
     /// it is stored here at all — unlike a share link's passphrase, which protects decryption
     /// and which the server never sees in any form.
+    #[schema(max_length = 256)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passphrase_verifier: Option<String>,
 }
@@ -139,6 +141,7 @@ pub enum ProvisionLinkReply {
 #[serde(deny_unknown_fields)]
 pub struct CreateDropRequest {
     /// The declared content type, from the link's pinned protocol enum (invariant 27).
+    #[schema(max_length = 255)]
     pub content_type: String,
     /// The ciphertext's total length.
     pub size: u64,
@@ -146,6 +149,7 @@ pub struct CreateDropRequest {
     pub ciphertext_hash: String,
     /// `K` encapsulated to the link's Drop Key, base64. Length fixed by the suite
     /// (invariant 30).
+    #[schema(max_length = 8192)]
     pub kem_ct: String,
     /// The Argon2id **proof** for a passphrase-gated link, base64.
     ///
@@ -156,9 +160,11 @@ pub struct CreateDropRequest {
     /// It gates a **write** and adds no confidentiality — the guest already encrypts every
     /// asset. What it limits is *who may spend the owner's quota*
     /// ([Web Upload](../../../capsule-docs/src/content/docs/design/web-upload.md)).
+    #[schema(max_length = 256)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passphrase_proof: Option<String>,
     /// Guest-supplied and unverified. Advisory only.
+    #[schema(max_length = 255)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_filename: Option<String>,
 }
