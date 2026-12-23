@@ -448,7 +448,7 @@ impl FederationPull {
 
 /// Map a capability refresh refusal that is not an upgrade refusal.
 ///
-/// Exhaustive over the generated enum on purpose, as [`describe`] is: every refusal the contract
+/// Exhaustive over the generated enum on purpose: every refusal the contract
 /// declares carries a coded problem, and a status matched by a catch-all is a code dropped on the
 /// floor — the `409 error.federation.member_not_on_roster` a peer acts on by asking the owner for
 /// a fresh grant was, until #529. A status the contract adds later is a compile error here.

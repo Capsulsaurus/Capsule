@@ -30,6 +30,7 @@ use wasm_bindgen::prelude::*;
     missing_docs,
     unreachable_pub,
     unused_imports,
+    rustdoc::broken_intra_doc_links,
     reason = "generated code"
 )]
 mod rest {
@@ -302,7 +303,7 @@ impl CapsuleApi {
     }
 }
 
-/// [`SignIn`](OUTCOMES), as it is built.
+/// `SignIn` of `OUTCOMES`, as it is built.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum SignIn {
@@ -641,7 +642,7 @@ impl CapsuleApi {
     }
 }
 
-/// [`ChunkReceipt`](OUTCOMES), as it is built.
+/// `ChunkReceipt` of `OUTCOMES`, as it is built.
 #[derive(Serialize)]
 struct ChunkReceipt {
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1832,7 +1832,7 @@ pub async fn restore(
 ///
 /// # Errors
 ///
-/// As [`restore`].
+/// As [`restore()`].
 #[instrument(skip_all)]
 pub async fn fetch_back(
     remote: &RemoteConfig,
