@@ -157,7 +157,19 @@ fn state_error(what: &str) -> impl Fn(io::Error) -> PeerError + '_ {
 /// Write `bytes` to `path` so that a crash leaves either the old file or the new one, and the
 /// new one is on disk when this returns: a temporary file, synced, renamed over `path`, and the
 /// directory synced.
+///
+/// A flush the disk refuses says nothing about which bytes were saved, so the temporary file is
+/// deleted and written again, once. A full disk is not retried.
 pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_durably_flushing(path, bytes, fs::File::sync_all)
+}
+
+/// [`write_durably`] with the flush injected, so a test can refuse one.
+fn write_durably_flushing(
+    path: &Path,
+    bytes: &[u8],
+    mut flush: impl FnMut(&fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("the path has no parent directory"))?;
@@ -168,10 +180,28 @@ pub(crate) fn write_durably(path: &Path, bytes: &[u8]) -> io::Result<()> {
             .and_then(|e| e.to_str())
             .unwrap_or_default()
     ));
-    {
+    let mut write = || {
         let mut file = fs::File::create(&tmp)?;
         file.write_all(bytes)?;
-        file.sync_all()?;
+        flush(&file)
+    };
+    let full = |error: &io::Error| {
+        matches!(
+            error.kind(),
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+        )
+    };
+    let written = write().or_else(|error| {
+        let _ = fs::remove_file(&tmp);
+        if full(&error) {
+            return Err(error);
+        }
+        tracing::warn!(path = %path.display(), %error, "a durable write failed; writing it again once");
+        write()
+    });
+    if let Err(error) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(error);
     }
     fs::rename(&tmp, path)?;
     fs::File::open(dir)?.sync_all()

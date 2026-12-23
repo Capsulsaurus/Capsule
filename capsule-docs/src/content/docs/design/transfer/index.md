@@ -121,7 +121,7 @@ F3 (planned #1592). An `fsync` error on an owner-ledger append seals the segment
 
 F4 (planned #1543). Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
 
-F5 (planned #1593). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
+F5. A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. A disk that is full is not a failed flush: what was flushed is kept for the next attempt.
 
 :::
 

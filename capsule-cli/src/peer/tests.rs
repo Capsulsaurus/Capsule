@@ -1625,3 +1625,27 @@ fn an_unreadable_ledger_skips_nothing_and_shows_no_line() {
     assert!(ledger.is_err());
     assert!(lines_or_none(ledger).is_empty());
 }
+
+/// A bundle whose flush the disk refuses is written again from the start, once. A second refusal
+/// is the caller's error, and nothing is left under either name.
+#[test]
+fn a_refused_flush_is_written_again_once() {
+    let dir = Scratch::new();
+    let path = dir.0.join("bundle.cbor");
+    let refusing = |refusals: usize| {
+        let mut left = refusals;
+        move |file: &fs::File| {
+            if left > 0 {
+                left -= 1;
+                return Err(io::ErrorKind::Other.into());
+            }
+            file.sync_all()
+        }
+    };
+
+    write_durably_flushing(&path, b"bundle", refusing(2)).expect_err("the disk refuses twice");
+    assert_eq!(fs::read_dir(&dir.0).expect("it lists").count(), 0);
+
+    write_durably_flushing(&path, b"bundle", refusing(1)).expect("the second write lands");
+    assert_eq!(fs::read(&path).expect("it reads"), b"bundle");
+}
