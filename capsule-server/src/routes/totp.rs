@@ -103,6 +103,7 @@ impl fmt::Debug for EnrollmentResponse {
 #[serde(deny_unknown_fields)]
 pub struct CodeRequest {
     /// The code the authenticator app is showing.
+    #[schema(min_length = 1)]
     pub totp_code: String,
 }
 
@@ -140,9 +141,11 @@ impl fmt::Debug for SecondFactorChallenge {
 #[serde(deny_unknown_fields)]
 pub struct VerifyLoginRequest {
     /// The challenge issued by `POST /v1/auth/login`.
+    #[schema(min_length = 1)]
     pub mfa_token: String,
 
     /// The code the authenticator app is showing.
+    #[schema(min_length = 1)]
     pub totp_code: String,
 
     /// An advisory device-cohort hash grouping one physical device's re-enrollments.

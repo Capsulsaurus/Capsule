@@ -2,12 +2,10 @@
 //!
 //! # Why this module exists
 //!
-//! Kynos 0.1.0 renders `#[schema(min_length / max_length)]` into the emitted document but does
-//! **not** enforce it on the request path — verified while porting the auth surface: a request
-//! with an empty password reached the handler. The constraints were removed rather than
-//! published as validation the server does not perform, because a generated client trusts the
-//! document. What is added back here is the control that genuinely belongs at this layer and is
-//! genuinely enforced: a cap on how many bytes a request body may be.
+//! A field's length is the schema's: Kynos enforces `#[schema(min_length / max_length)]` in the
+//! `Json` extractor and publishes the same constraint in the document. What is added here is the
+//! control that belongs a layer below: a cap on how many bytes a request body may be, before
+//! any of it is parsed.
 //!
 //! # Kynos already has one
 //!
@@ -48,10 +46,8 @@
 //!
 //! # What it is not
 //!
-//! It is not a per-field length check. Whether the `#[schema]` constraints are re-declared once
-//! Kynos enforces them, or stay a handler concern, is not
-//! decided here: nothing in this module makes the document promise a check the server skips,
-//! which is the property that mattered.
+//! It is not a per-field length check. That is a `#[schema]` constraint on the field, as the
+//! credentials of [`LoginRequest`](crate::routes::auth::LoginRequest) carry.
 
 use std::time::Duration;
 

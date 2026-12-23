@@ -38434,10 +38434,12 @@
         "properties": {
           "email": {
             "type": "string",
+            "minLength": 1,
             "description": "The account's email address."
           },
           "password": {
             "type": "string",
+            "minLength": 1,
             "description": "The account's password.\n\nVerified by the account directory and never retained, logged, or echoed."
           },
           "cohort_hash": {
@@ -38460,7 +38462,7 @@
           "email",
           "password"
         ],
-        "description": "Credentials, plus the two advisory identifiers a client may volunteer.\n\n`Debug` is hand-written. A derived one would print the password into any log line, panic\nmessage or `tracing` field that formatted the request — which is the single worst thing this\nfile could do, and is one `#[derive(Debug)]` away at all times.\nNo `#[schema(min_length = ...)]` on either credential, deliberately. Kynos 0.1.0 publishes a\nstring constraint into the document but does not enforce it on the request path — an empty\npassword reaches the handler — so declaring one would put a promise in the contract that the\nserver does not keep, which is the exact class of drift this rebuild exists to remove. Length\nis a body-size concern and belongs to a limits middleware; it is recorded as owed rather than\nasserted here."
+        "description": "Credentials, plus the two advisory identifiers a client may volunteer.\n\n`Debug` is hand-written. A derived one would print the password into any log line, panic\nmessage or `tracing` field that formatted the request — which is the single worst thing this\nfile could do, and is one `#[derive(Debug)]` away at all times.\nNeither credential may be empty: the `Json` extractor refuses one with `422` before the\nhandler, so it costs no password hash and counts as no attempt."
       },
       "SecondFactorChallenge": {
         "properties": {
@@ -38538,6 +38540,7 @@
         "properties": {
           "password": {
             "type": "string",
+            "minLength": 1,
             "description": "The account's password."
           }
         },
@@ -38685,6 +38688,7 @@
         "properties": {
           "current_password": {
             "type": "string",
+            "minLength": 1,
             "description": "The password currently in use, which authorizes the change.\n\nVerified through the same directory method a sign-in uses, so a locked account is locked\nhere too."
           },
           "new_password": {
@@ -38717,6 +38721,7 @@
         "properties": {
           "totp_code": {
             "type": "string",
+            "minLength": 1,
             "description": "The code the authenticator app is showing."
           }
         },
@@ -38731,10 +38736,12 @@
         "properties": {
           "mfa_token": {
             "type": "string",
+            "minLength": 1,
             "description": "The challenge issued by `POST /v1/auth/login`."
           },
           "totp_code": {
             "type": "string",
+            "minLength": 1,
             "description": "The code the authenticator app is showing."
           },
           "cohort_hash": {
@@ -41375,7 +41382,8 @@
         "properties": {
           "refresh_token": {
             "type": "string",
-            "description": "The refresh token issued by a previous login or refresh.\n\nUnconstrained in the schema for the reason [`LoginRequest`] records: an empty one is a\ntoken that does not verify, which is a 401 the handler already answers correctly."
+            "minLength": 1,
+            "description": "The refresh token issued by a previous login or refresh."
           }
         },
         "type": "object",

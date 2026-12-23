@@ -223,4 +223,4 @@ The planned rules have no tests. `auth.rs::a_locked_account_is_refused_with_423_
 
 ## Gaps
 
-Beyond the planned rules: [#1375](https://github.com/Capsulsaurus/Capsule/issues/1375) (bound concurrent Argon2 work) and [#1274](https://github.com/Capsulsaurus/Capsule/issues/1274) (credential length constraints in the API description).
+Beyond the planned rules: [#1375](https://github.com/Capsulsaurus/Capsule/issues/1375) (bound concurrent Argon2 work).

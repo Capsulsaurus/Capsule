@@ -261,20 +261,18 @@ async fn charge_registration_source(
 /// `Debug` is hand-written. A derived one would print the password into any log line, panic
 /// message or `tracing` field that formatted the request — which is the single worst thing this
 /// file could do, and is one `#[derive(Debug)]` away at all times.
-/// No `#[schema(min_length = ...)]` on either credential, deliberately. Kynos 0.1.0 publishes a
-/// string constraint into the document but does not enforce it on the request path — an empty
-/// password reaches the handler — so declaring one would put a promise in the contract that the
-/// server does not keep, which is the exact class of drift this rebuild exists to remove. Length
-/// is a body-size concern and belongs to a limits middleware; it is recorded as owed rather than
-/// asserted here.
+/// Neither credential may be empty: the `Json` extractor refuses one with `422` before the
+/// handler, so it costs no password hash and counts as no attempt.
 #[derive(Schema, Deserialize)]
 pub struct LoginRequest {
     /// The account's email address.
+    #[schema(min_length = 1)]
     pub email: String,
 
     /// The account's password.
     ///
     /// Verified by the account directory and never retained, logged, or echoed.
+    #[schema(min_length = 1)]
     pub password: String,
 
     /// An advisory device-cohort hash grouping one physical device's re-enrollments.
@@ -308,9 +306,7 @@ impl fmt::Debug for LoginRequest {
 #[derive(Schema, Deserialize)]
 pub struct RefreshRequest {
     /// The refresh token issued by a previous login or refresh.
-    ///
-    /// Unconstrained in the schema for the reason [`LoginRequest`] records: an empty one is a
-    /// token that does not verify, which is a 401 the handler already answers correctly.
+    #[schema(min_length = 1)]
     pub refresh_token: String,
 }
 
@@ -1096,6 +1092,7 @@ pub async fn logout(
 #[serde(deny_unknown_fields)]
 pub struct ReauthenticateRequest {
     /// The account's password.
+    #[schema(min_length = 1)]
     pub password: String,
 }
 

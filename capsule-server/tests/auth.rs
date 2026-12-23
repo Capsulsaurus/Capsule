@@ -1209,6 +1209,43 @@ fn pair_deadline(fixture: &Fixture) -> jiff::Timestamp {
 }
 
 #[tokio::test]
+async fn an_empty_credential_is_refused_before_the_handler() {
+    // The account directory is down, so a request the handler saw would be a `503`.
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.accounts.set_unavailable(true);
+    for (path, body) in [
+        ("/v1/auth/login", json!({ "email": EMAIL, "password": "" })),
+        (
+            "/v1/auth/login",
+            json!({ "email": "", "password": PASSWORD }),
+        ),
+        ("/v1/auth/refresh", json!({ "refresh_token": "" })),
+        ("/v1/auth/reauthenticate", json!({ "password": "" })),
+        (
+            "/v1/auth/password",
+            json!({ "current_password": "", "new_password": "long enough to be admitted" }),
+        ),
+        (
+            "/v1/auth/login/verify-totp",
+            json!({ "mfa_token": "", "totp_code": "000000" }),
+        ),
+        ("/v1/auth/totp/disable", json!({ "totp_code": "" })),
+    ] {
+        let problem: serde_json::Value = fixture
+            .client
+            .post(path)
+            .header("authorization", &bearer)
+            .json(&body)
+            .send()
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
+            .json();
+        assert_eq!(code_of(&problem), "error.request.unprocessable", "{path}");
+    }
+}
+
+#[tokio::test]
 async fn an_unreadable_session_ledger_refuses_rather_than_admits() {
     // Fail closed. The alternative is an authentication bypass that an attacker triggers by
     // loading the store — the ledger would stop being consulted at exactly the moment somebody

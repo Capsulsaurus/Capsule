@@ -161,6 +161,7 @@ pub struct ChangePasswordRequest {
     ///
     /// Verified through the same directory method a sign-in uses, so a locked account is locked
     /// here too.
+    #[schema(min_length = 1)]
     pub current_password: String,
 
     /// The password to replace it with.
