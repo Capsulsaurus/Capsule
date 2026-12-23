@@ -143,8 +143,7 @@ class ServerSessions(
         private fun ffiClient(
             server: ServerAddress,
             deviceToken: String?,
-        ): FfiCapsuleClientInterface =
-            FfiCapsuleClient(server.authBaseUrl, server.uploadBaseUrl, PROTOCOL_VERSION, null, deviceToken)
+        ): FfiCapsuleClientInterface = FfiCapsuleClient(server.authBaseUrl, server.uploadBaseUrl, PROTOCOL_VERSION, null, deviceToken)
     }
 }
 

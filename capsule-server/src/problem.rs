@@ -283,7 +283,7 @@ pub struct RetryAfterHeader {
 /// buffered. The header is the **delta** from the server's own clock to that instant, never
 /// negative: an instant already past is `0`, "retry now".
 ///
-/// A `503` that names no instant gets [`UNAVAILABLE_RETRY`], so an unreachable database is
+/// A `503` that names no instant gets `UNAVAILABLE_RETRY`, so an unreachable database is
 /// answered alike on every operation (design/filesystem/operations.md, S4).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RetryAfter;

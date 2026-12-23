@@ -417,7 +417,7 @@ pub struct ShamirReissue {
 ///
 /// The master key is **unchanged** — this is wrap rotation, not key rotation (SSoT
 /// § On Repeated Failure). [`new_escrow`](Self::new_escrow) wraps the same master key
-/// under [`secret`](Self::secret); no asset blob is touched or re-encrypted.
+/// under the new recovery secret; no asset blob is touched or re-encrypted.
 #[derive(Debug)]
 pub struct GuidedRewrap {
     /// The new escrow blob (already stored on the server), cached locally with the
