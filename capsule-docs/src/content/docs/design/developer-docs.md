@@ -50,6 +50,18 @@ D5. The last section of a page lists its gaps, each a link to an issue.
 
 :::
 
+### Code on a Page
+
+| Written                            | Shown                                                           |
+| ---------------------------------- | --------------------------------------------------------------- |
+| `::source{file="…" symbol="Name"}` | The item as it is in the code, folded, on a line of its own     |
+| `:source[Name]{file="…"}`          | The name in a sentence, opening the item on hover, click or tap |
+| `<path>.rs::<test_name>`           | The test's name, linked to its line                             |
+| `:::background[Title]`             | A folded box marked "?", for what a reader may already know     |
+
+The first three are resolved against the code, so a renamed item or a deleted test fails `check-docs-truth` and the
+build. A test's path may be cut to its end while only one file fits.
+
 ### Rules and References
 
 A rule is cited by its label, from other pages and from code. So a label has to mean the same thing for as long as
@@ -265,7 +277,7 @@ wrong in prose fails nothing: that is what the audit is for.
 ## Validation
 
 - Rule syntax: `capsule-docs/scripts/rules.test.mjs`. The rule lock: `capsule-docs/scripts/rule-lock.test.mjs`.
-  Citations: `capsule-docs/src/lib/remark-references.test.mjs`. Audit stamps: `capsule-docs/scripts/page-audit.test.mjs`.
+  Citations: `capsule-docs/src/lib/remark-references.test.mjs`. Code on a page: `capsule-docs/src/lib/remark-code.test.mjs`. Audit stamps: `capsule-docs/scripts/page-audit.test.mjs`.
 - `mise run check-docs-truth` proves every linked file, anchor, route, rule, embed and `governs` entry exists.
 - `mise run check-docs` formats, lints, tests and builds the site.
 - Version routing: `capsule-docs/src/lib/docs-router.test.mjs`. Generation: `capsule-docs/scripts/gen-reference.test.mjs`.

@@ -2,7 +2,8 @@
  * What a design or development page declares about itself and the code: rule
  * blocks are well formed (lib/rules.mjs), every citation of a rule or an ADR
  * resolves and is written as one (lib/refs.mjs), every
- * `::source` names an item that exists (lib/rust-items.mjs), and every
+ * `::source` and `:source` names an item that exists (lib/rust-items.mjs), every
+ * test named is one (lib/test-names.mjs), and every
  * `governs` entry matches a tracked file (lib/governs.mjs).
  */
 
@@ -12,10 +13,13 @@ import { join } from 'node:path';
 import { adrs } from './lib/adrs.mjs';
 import { rootModules } from './lib/docs-tree.mjs';
 import { governsFindings, pagesGoverning } from './lib/governs.mjs';
+import { stripFences } from './lib/markdown.mjs';
 import { pageSources } from './lib/pages.mjs';
 import { looseRefs, parseRuleRef, refsOf } from './lib/refs.mjs';
 import { ruleFindings, rulesOf } from './lib/rules.mjs';
 import { embedsOf, rustItem } from './lib/rust-items.mjs';
+
+import { testNamesOf, testResolver } from './lib/test-names.mjs';
 
 /**
  * @param {string} root
@@ -46,6 +50,7 @@ export function pageSourceFindings(root, tracked) {
         ]),
     );
     const records = adrs(root);
+    const resolveTest = testResolver(root);
     for (const [slug, source] of pages) {
         for (const { line, message } of ruleFindings(source))
             findings.push(`${slug}:${line}  ${message}`);
@@ -56,6 +61,11 @@ export function pageSourceFindings(root, tracked) {
                 !rustItem(readFileSync(abs, 'utf8'), symbol)
             )
                 findings.push(`${slug}:${line}  no ${symbol} in ${file}`);
+        }
+        for (const { name, line } of testNamesOf(stripFences(source))) {
+            const found = resolveTest(name);
+            if (found && 'error' in found)
+                findings.push(`${slug}:${line}  ${name} ${found.error}`);
         }
         for (const { line, message } of looseRefs(source))
             findings.push(`${slug}:${line}  ${message}`);

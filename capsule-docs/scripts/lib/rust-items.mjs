@@ -61,13 +61,25 @@ export function rustItem(source, symbol) {
     };
 }
 
+/** `:source[SYMBOL]{file="…"}` in a sentence. */
+const INLINE = /(?<![:`]):source\[([^\]]+)\]\{file="([^"]+)"\}/g;
 /** `::source{file="…" symbol="…"}` on a line of its own. */
 const EMBED = /^::source\{file="([^"]+)" symbol="([^"]+)"\}\s*$/gm;
 
 /** @param {string} source */
 export const embedsOf = (source) =>
-    [...source.matchAll(EMBED)].map((match) => ({
-        file: match[1],
-        symbol: match[2],
-        line: source.slice(0, match.index).split('\n').length,
+    [
+        ...[...source.matchAll(EMBED)].map((match) => ({
+            file: match[1],
+            symbol: match[2],
+            index: match.index,
+        })),
+        ...[...source.matchAll(INLINE)].map((match) => ({
+            file: match[2],
+            symbol: match[1],
+            index: match.index,
+        })),
+    ].map(({ index, ...embed }) => ({
+        ...embed,
+        line: source.slice(0, index).split('\n').length,
     }));

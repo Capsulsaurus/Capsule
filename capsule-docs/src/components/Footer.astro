@@ -1,6 +1,7 @@
 ---
 // Starlight Footer override: keeps the default page footer (edit link,
-// pagination) and appends the site footer to every page.
+// pagination) and appends the site footer to every page, and opens a source
+// panel under a resting pointer (src/lib/source-popover.mjs).
 import Default from '@astrojs/starlight/components/Footer.astro';
 import SiteFooter from './SiteFooter.astro';
 import WhyCard from './WhyCard.astro';
@@ -9,3 +10,9 @@ import WhyCard from './WhyCard.astro';
 <WhyCard />
 <Default><slot /></Default>
 <SiteFooter />
+
+<script>
+import { watchSourceRefs } from '../lib/source-popover.mjs';
+
+watchSourceRefs(document);
+</script>

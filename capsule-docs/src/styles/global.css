@@ -679,3 +679,72 @@ header.header {
 .sl-markdown-content details.source-embed summary {
     font-size: var(--sl-text-sm);
 }
+
+/* `:source[…]` in a sentence, and the panel it opens
+   (src/lib/remark-source.mjs). A browser without anchor positioning centres
+   the panel, which is what a popover does by itself. */
+.sl-markdown-content button.source-ref {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    cursor: help;
+}
+
+.sl-markdown-content button.source-ref code {
+    text-decoration: underline dotted;
+    text-underline-offset: 0.2em;
+}
+
+.sl-markdown-content .source-panel {
+    width: max-content;
+    max-width: min(44rem, calc(100vw - 2rem));
+    max-height: min(28rem, 70vh);
+    overflow: auto;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: var(--capsule-radius-card);
+    background: var(--sl-color-bg);
+    color: var(--sl-color-text);
+    font-size: var(--sl-text-sm);
+    box-shadow: var(--sl-shadow-lg);
+}
+
+@supports (position-area: block-end) {
+    .sl-markdown-content .source-panel {
+        inset: auto;
+        margin: 0.3rem 0;
+        position-area: block-end span-inline-end;
+        position-try-fallbacks:
+            flip-block,
+            flip-inline,
+            flip-block flip-inline;
+    }
+}
+
+/* What a reader may already know (src/lib/remark-background.mjs). */
+.sl-markdown-content details.background {
+    padding: 0.6rem 1rem;
+    border: 1px solid var(--sl-color-hairline-light);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg-sidebar);
+    font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content details.background summary {
+    margin: 0;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.sl-markdown-content details.background summary::before {
+    content: "?";
+    display: inline-grid;
+    place-items: center;
+    width: 1.4em;
+    height: 1.4em;
+    margin-inline-end: 0.5em;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    font-size: 0.85em;
+}
