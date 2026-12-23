@@ -1602,6 +1602,16 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
             if owner.receipts_filed > 0 {
                 writeln!(f, "    receipts filed again: {}", owner.receipts_filed)?;
             }
+            if !owner.receipts_refused.is_empty() {
+                writeln!(
+                    f,
+                    "    receipts not filed ({})",
+                    owner.receipts_refused.len()
+                )?;
+                for refused in &owner.receipts_refused {
+                    writeln!(f, "      entry {}: {}", refused.ledger_seq, refused.reason)?;
+                }
+            }
             if !owner.unvouched.is_empty() {
                 writeln!(
                     f,

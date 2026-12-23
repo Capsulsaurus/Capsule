@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::receipts::CustodyReceipt;
 
 use super::rebuild::{PURGE, PURGED};
 use super::{
@@ -355,6 +356,13 @@ impl LedgerKeys {
     /// Whether signatures are checked.
     pub fn checks_signatures(&self) -> bool {
         !self.0.is_empty()
+    }
+
+    /// Whether one of these keys signed `receipt`.
+    pub fn signed(&self, receipt: &CustodyReceipt) -> bool {
+        self.0.iter().any(|key| {
+            key.key_id == receipt.core.server_key_id && receipt.verify_under(&key.public)
+        })
     }
 
     /// Verify `owner`'s scanned ledger as far as these keys allow, against `anchor`.

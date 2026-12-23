@@ -1848,3 +1848,89 @@ async fn a_blob_that_cannot_be_flushed_restores_no_row() {
     );
     assert_eq!(empty.read(&id).await.expect("read"), None);
 }
+
+/// A receipt no signature covers is filed only when this server signed it, and one that cannot be
+/// filed is reported while the rest are: it never ends the pass or becomes the owner's chain head.
+#[tokio::test]
+async fn a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed() {
+    use crate::attestation::{InMemoryReceipts, conformance, sign_receipt};
+
+    let server = Server::new();
+    let alice = conformance::draft("alice", "1", "a", b"one").owner_id;
+    let draft = |case: &str, name: &str| conformance::draft(case, name, "a", name.as_bytes());
+    let held = |receipt| LedgerEvent::Receipt {
+        receipt: Box::new(receipt),
+    };
+    let resigned = |mut receipt: capsule_core::crypto::receipts::CustodyReceipt| {
+        receipt.server_sig = server.signer.sign(&receipt.core.signing_bytes());
+        receipt
+    };
+    let first = sign_receipt(draft("alice", "1"), &server.signer, 1, None);
+    let mut unknown = sign_receipt(draft("alice", "unknown"), &server.signer, 2, None);
+    "custody-receipt/v9".clone_into(&mut unknown.core.version);
+    // Forged: it names the server's key, another key signed it, and it would be the chain head.
+    let mut forged = sign_receipt(draft("alice", "forged"), &server.signer, 90, None);
+    forged.server_sig = device_key().sign(&forged.core.signing_bytes());
+    let events = [
+        first.clone(),
+        sign_receipt(draft("mallory", "theirs"), &server.signer, 2, None),
+        resigned(unknown),
+        forged,
+    ];
+    let mut at_entry = Vec::new();
+    for receipt in events {
+        at_entry.push(server.append(&alice, held(receipt)).await);
+    }
+
+    let receipts = Arc::new(InMemoryReceipts::new());
+    let context = server
+        .rebuild_into(Arc::new(InMemoryAssetIndex::new()))
+        .with_receipts(receipts.clone());
+    for mode in [Mode::DryRun, Mode::Apply] {
+        let report = rebuild(&context, mode).await.expect("the pass goes on");
+        let owner = &report.owners[0];
+        let refused: Vec<u64> = owner
+            .receipts_refused
+            .iter()
+            .map(|refused| refused.ledger_seq)
+            .collect();
+        assert_eq!(refused, at_entry[1..], "{mode:?}: {owner:?}");
+        assert!(report.has_faults());
+        assert_eq!(owner.receipts_filed, usize::from(mode == Mode::Apply));
+    }
+    let next = receipts
+        .issue(draft("alice", "2"), &server.signer)
+        .await
+        .expect("the chain goes on");
+    assert_eq!(next.core.receipt_seq, 2);
+    assert_eq!(
+        next.core.prior_receipt_hash,
+        Some(crate::attestation::chain_hash(&first))
+    );
+}
+
+/// A host that holds no key cannot check a receipt, and files what the links reach.
+#[tokio::test]
+async fn a_host_without_a_key_files_receipts_unchecked() {
+    use crate::attestation::{InMemoryReceipts, conformance, sign_receipt};
+
+    let server = Server::new();
+    let draft = conformance::draft("alice", "1", "a", b"one");
+    let alice = draft.owner_id.clone();
+    let receipt = sign_receipt(draft, &server.signer, 1, None);
+    server
+        .append(
+            &alice,
+            LedgerEvent::Receipt {
+                receipt: Box::new(receipt),
+            },
+        )
+        .await;
+    let mut context = server
+        .rebuild_into(Arc::new(InMemoryAssetIndex::new()))
+        .with_receipts(Arc::new(InMemoryReceipts::new()));
+    context.keys = LedgerKeys::default();
+    let report = rebuild(&context, Mode::Apply).await.expect("a pass");
+    assert_eq!(report.owners[0].receipts_filed, 1);
+    assert!(report.owners[0].receipts_refused.is_empty());
+}

@@ -580,6 +580,10 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
             },
         ],
         receipts_filed: 2,
+        receipts_refused: vec![crate::ledger::rebuild::UnfiledReceipt {
+            ledger_seq: 8,
+            reason: "nobody signed it".to_owned(),
+        }],
     };
     let report = RebuildReport {
         applied: false,
@@ -620,6 +624,8 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         "entry 7 (custody): applied",
         "entry 8 (delete): ignored",
         "receipts filed again: 2",
+        "receipts not filed (1)",
+        "entry 8: nobody signed it",
         "needs a new sync epoch",
         "orphans, left to gc (1)",
         "pulled quota totals that drifted, would rebuild (2)",
@@ -664,6 +670,7 @@ fn a_rebuild_report_names_the_way_out_of_a_caught_rewrite() {
         reanchored,
         unvouched: Vec::new(),
         receipts_filed: 0,
+        receipts_refused: Vec::new(),
     };
     let report = RebuildReport {
         applied: true,

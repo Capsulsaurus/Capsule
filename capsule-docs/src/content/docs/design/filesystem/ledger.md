@@ -85,7 +85,7 @@ The table is closed: it names every kind of entry. "Covered" means that a signat
 | ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
 | `custody`                          | Applied                  | Applied and reported. The manifest it names must still verify (:rule[R4])                             |
 | `indexed`                          | Applied                  | Applied and reported                                                                                  |
-| `receipt`                          | Applied                  | Applied and reported. A receipt carries its own signature                                             |
+| `receipt`                          | Applied                  | Applied and reported if its own signature verifies, else left out and reported (:rule[R11])            |
 | `directory`                        | Applied                  | Applied and reported. The document must still verify                                                  |
 | `lifecycle`, a metadata edit       | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
 | `lifecycle`, a restore from trash  | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
@@ -152,7 +152,9 @@ R5. A manifest that fails, or falls under a version with no usable copy, is repo
 
 R6. An op with no recorded position is replayed only if it chains onto the head reached, and a restore only if no confirmed purge precedes it. The album-wide epoch check (invariant 18) is not re-run.
 
-R10. Every receipt a ledger holds is filed again in the index where it is missing, and the owner's receipt chain goes on from the last one ([](/design/transfer/durability/#custody-receipts)).
+R10. Every receipt a ledger holds, except one :rule[R11] leaves out, is filed again in the index where it is missing, and the owner's receipt chain goes on from the last one ([](/design/transfer/durability/#custody-receipts)).
+
+R11. A receipt from an entry no signature covers is filed only if its own signature verifies, when the host holds the attestation key. One that fails, names another owner or has a version this server does not know is reported and left out, and the pass goes on with the rest.
 
 R7. Quota attribution is recomputed. References need nothing: they are a query over the restored rows.
 
@@ -191,7 +193,7 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 - Chain: `capsule-server/src/ledger/tests.rs::a_torn_frame_in_an_earlier_segment_is_a_hole_not_a_tail`, `capsule-server/src/ledger/replay/tests.rs::an_anchor_exposes_a_boundary_cut_with_or_without_keys`, `capsule-server/src/ledger/tests.rs::two_adapters_on_one_root_appending_concurrently_keep_one_chain`.
 - Signatures: `capsule-server/src/ledger/checkpoint/tests.rs::a_quiet_ledger_is_checkpointed_once_its_entries_are_old_enough`, `capsule-server/src/ledger/replay/tests.rs::an_unvouched_entry_restores_and_never_removes`, `capsule-server/src/ledger/rebuild/tests.rs::an_unsigned_delete_is_reported_and_its_asset_comes_back`.
 - Anchor: `capsule-server/src/ledger/anchored/tests.rs::a_ledger_behind_or_against_its_anchor_takes_no_appends_until_reanchored`, `capsule-server/src/ledger/rebuild/tests.rs::an_anchor_mismatch_is_not_reanchored`.
-- Rebuild: `capsule-server/src/ledger/rebuild/tests.rs::dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_changes_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::a_tampered_ledger_stops_only_its_own_owner`, `capsule-server/src/ledger/rebuild/tests.rs::a_lost_ledger_tail_bumps_the_epoch_and_numbers_the_row_above_the_head`.
+- Rebuild: `capsule-server/src/ledger/rebuild/tests.rs::dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_changes_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::a_tampered_ledger_stops_only_its_own_owner`, `capsule-server/src/ledger/rebuild/tests.rs::a_lost_ledger_tail_bumps_the_epoch_and_numbers_the_row_above_the_head`, `capsule-server/src/ledger/rebuild/tests.rs::a_receipt_that_cannot_be_filed_is_reported_and_the_rest_are_filed`.
 - Purges: `capsule-server/src/ledger/rebuild/tests.rs::a_confirmation_never_confirms_a_concurrent_pass_s_refused_purge`.
 - Re-announce: `capsule-server/src/sync/reannounce/tests.rs::write_authority_is_decided_as_an_upload_decides_it`, `capsule-server/src/sync/reannounce/tests.rs::a_held_delete_restores_its_row_as_a_tombstone`.
 - Not tested: a failing flush on append, and the whole path from a lost disk to a resynced client.
