@@ -56,6 +56,13 @@ spec:
                 secretKeyRef:
                   name: capsule-server
                   key: ATTESTATION_KEY_SEED
+            # A confidential OIDC client's secret. The other OIDC settings go in config.yaml.
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: capsule-server
+                  key: OIDC_CLIENT_SECRET
+                  optional: true
           ports:
             - name: http
               containerPort: 3000

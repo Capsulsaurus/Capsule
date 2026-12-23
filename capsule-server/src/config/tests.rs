@@ -1103,3 +1103,28 @@ fn a_keyword_value_connection_string_keeps_its_service_and_loses_every_credentia
         assert_eq!(redacted_url(conninfo), expected, "{conninfo}");
     }
 }
+
+/// The template is where an operator looks a setting up, so it names every one `config.rs` reads.
+#[test]
+fn the_env_template_names_every_setting() {
+    // Retired names: read to say so, or (`UPLOAD_DIR`) as a fallback for the setting's new one.
+    const RETIRED: [&str; 4] = [
+        "CAPSULE_PROFILE",
+        "CHUNK_READ_TIMEOUT_SECONDS",
+        "UPLOAD_DIR",
+        "VALKEY_URL",
+    ];
+    let template = include_str!("../../.env.example");
+    let missing: Vec<&str> = include_str!("../config.rs")
+        .split('"')
+        .filter(|text| text.contains('_') || *text == "RUST_LOG")
+        .filter(|text| {
+            text.starts_with(|c: char| c.is_ascii_uppercase())
+                && text
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+        })
+        .filter(|name| !RETIRED.contains(name) && !template.contains(&format!("{name}=")))
+        .collect();
+    assert!(missing.is_empty(), "not in .env.example: {missing:?}");
+}

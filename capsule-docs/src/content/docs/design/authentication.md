@@ -112,7 +112,7 @@ T6. Enrolment gates nothing until a code confirms it. It is refused over a confi
 
 T7 (planned #1373). Enrolment requires a fresh credential ([](/design/authorization/#freshness-gated-operations)).
 
-T8. Disabling a factor requires a live code, not only a session.
+T8. Disabling a factor requires a live code, not only a session. Nobody can remove it for someone who lost their authenticator, so that person is locked out of the account ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)).
 
 T9. A code is accepted at most once, by compare-and-set on the highest step used. The confirming code is spent like any other.
 

@@ -133,13 +133,21 @@ An operator can turn the password path off, and one who runs a provider should. 
 
 D1. The server refuses to start with passwords disabled and no provider configured. A provider configured by halves is a startup fault.
 
-D2. Registration, login and password re-authentication are refused before a charge, body validation, a directory lookup or Argon2. A malformed body, an unknown address and a known one get the same answer.
+D2. Registration, login, password re-authentication and password change are refused before a charge, body validation, a directory lookup or Argon2. A malformed body, an unknown address and a known one get the same answer.
 
 D3. Every local account is refused, including one created before the switch. There is no break-glass account, and the operator's recovery is to turn the switch off.
 
 D4. Existing sessions are not revoked. They live out their expiry but cannot prove a password again.
 
 D5. The server's discovery document says whether passwords are accepted and where the provider flow begins. It never publishes the issuer or client id. An unconfigured server answers the begin routes with `404`.
+
+:::
+
+:::caution[Choose the provider before people have accounts]
+Accounts are keyed on issuer and subject (:rule[O11]) and nothing links an existing account to a provider yet ([#1714](https://github.com/Capsulsaurus/Capsule/issues/1714)). Two ordinary changes therefore lock people out:
+
+- **From passwords to provider-only.** Every password account stops working, and its owner's provider sign-in is refused because the address is taken.
+- **To another provider, or a new issuer address.** Everyone is unknown again. They are refused, or get a new empty account if the provider does not mark the address verified.
 
 :::
 
@@ -168,7 +176,7 @@ The remaining work, most valuable first ([#1708](https://github.com/Capsulsaurus
 
 An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
 
-Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked`. Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4], :rule[O14], :rule[O15] or :rule[G7], because they are not built.
+Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4], :rule[O14], :rule[O15] or :rule[G7], because they are not built.
 
 ## Gaps
 

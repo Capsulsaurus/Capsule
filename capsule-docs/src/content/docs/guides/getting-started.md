@@ -27,6 +27,9 @@ cargo run -p capsule-cli -- import ./copies-of-photos --library /tmp/capsule-try
 cargo run -p capsule-cli -- library list --library /tmp/capsule-try
 ```
 
+This library stays local: one that already holds photos cannot be backed up to a server later. To try a server, follow
+the order in [](/guides/user-guide/#set-up).
+
 A library keeps your originals and their metadata **in plaintext on your own disk**, so that it stays readable without
 Capsule ([](/design/filesystem/client/)). Encryption protects what leaves the device. Use your operating system's disk
 encryption for the rest.

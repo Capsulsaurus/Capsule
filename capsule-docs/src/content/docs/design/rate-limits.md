@@ -85,7 +85,7 @@ The number, the window and the argument for each are in the code, which is the o
 
 ::source{file="capsule-server/src/counter/budgets.rs" symbol="PEER_REQUESTS"}
 
-A route without a budget is authenticated and bounded by its structural caps: body size, live sessions, slots and quota.
+A signed-in route without a budget is bounded by its structural caps: body size, live sessions, slots and quota. Four routes that need no session have no budget either: login, token refresh, the provider callback and the device-grant poll. Login is bounded only by the account lockout ([](/design/authentication/#sign-in-limits)). The rules below close that gap.
 
 ## What is missing
 

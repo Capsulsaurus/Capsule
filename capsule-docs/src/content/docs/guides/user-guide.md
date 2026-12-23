@@ -17,10 +17,16 @@ CLI reference ([](/reference/cli/)) lists them all.
    are plaintext. The passphrase, set the first time a command opens the library, protects the
    keys that seal what leaves this machine. The commands below that work on a library also take
    `--library ./photos`.
-2. Sign in to your server: `capsule auth register` or `capsule auth login` (`--oidc` or
-   `--device` for single sign-on).
-3. Set up recovery before importing anything: `capsule auth escrow --library ./photos`, in a
-   terminal. A library that already holds assets is refused. Store the printed recovery secret offline. Without it
+2. Name your server, in every shell that runs a command which talks to it:
+   `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
+   `http://127.0.0.1:3000`.
+3. Sign in: `capsule auth register` or `capsule auth login`. For single sign-on, `capsule auth
+   login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
+   another machine.
+4. Set up recovery **before importing anything**: `capsule auth escrow --library ./photos`, in a
+   terminal. This step also ties the library to your account, so `capsule push` needs it. A library
+   that already holds photos is refused, and can then never be pushed: you would import again into a
+   new one ([#1720](https://github.com/Capsulsaurus/Capsule/issues/1720)). Store the printed recovery secret offline. Without it
    and your passphrase, a lost machine means a lost library, because the server cannot decrypt
    anything.
 

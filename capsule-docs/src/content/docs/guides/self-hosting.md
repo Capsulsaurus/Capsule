@@ -196,7 +196,7 @@ is never buffered beyond one chunk, so memory does not grow with file size.
   your connection's _download_ speed, but every fetch of a preview or original leaves at your
   _upstream_ speed. A chunk is cut only when it stops arriving, never for taking long, and a client
   sizes its chunks to finish in a short target time at the speed it measures, so a slow link uploads
-  at its own rate. Keep the server's stall bound below your proxy's idle timeout, so the server
+  at its own rate. Keep the server's stall bound (`CHUNK_STALL_TIMEOUT_SECONDS`) below your proxy's idle timeout, so the server
   answers a stalled chunk before the proxy cuts it.
 - **Size the disks for originals, not derivatives.** Derivatives are a small fraction of a
   library of RAW files and video. The server keeps each blob once, as the client encrypted it.
@@ -312,6 +312,13 @@ naming every missing variable at once, without:
   database or in the backups of it, and rotate it after a suspected leak, which signs every device
   out.
 
+Two more have defaults that suit only a server on your own machine, and `serve` does not warn about them:
+
+| Variable        | Set it to                                                                                                                     |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `SERVER_DOMAIN` | The public name, such as `capsule.example`. It is the identity in every published record and in authenticator apps            |
+| `API_BASE_URL`  | The public address of the API, with `/v1`, such as `https://capsule.example/v1`. Clients read their sign-in addresses from it |
+
 `SYNC_CURSOR_MAC_KEY` is derived from `JWT_ED25519_DER` when unset, so rotating the token key also
 invalidates outstanding sync cursors unless you set it explicitly. Federation is off unless
 `FEDERATION_ENABLED=true` and `FEDERATION_URL` are set; leave it off.
@@ -325,8 +332,8 @@ Name your reverse proxy so the per-source rate limits see the client rather than
 | `TRUSTED_PROXY_HEADER` | The one forwarding field the server reads: `x-forwarded-for` (the default) or `forwarded` (RFC 7239). Any other value refuses to start. |
 
 Unset, no forwarding header is believed. That is safe, but every client behind the proxy then
-shares the proxy's budget, so one stranger guessing passwords slows sign-in for everyone
-([](/design/authentication/#sign-in-limits)); the server logs a warning when it sees a forwarding
+shares one budget for registration, share links and guest uploads. Password sign-in has no limit per
+source yet, only a lock on the account ([](/design/rate-limits/#what-is-enforced)). The server logs a warning when it sees a forwarding
 header while trusting no hop. The opposite mistake is worse: trusting a hop that does not append
 the client's address lets every client pick its own rate-limit key. The field `TRUSTED_PROXY_HEADER` does not name is ignored whoever sends
 it, so a client cannot choose its own rate-limit key by sending one that your proxy passes on. Name
@@ -343,9 +350,29 @@ and does not write `X-Forwarded-For`.
 A session lasts `SESSION_TTL_DAYS` (default 180) without an access-token issuance, and never
 longer than `SESSION_HARD_CAP_DAYS` (default 365) from sign-in. The server refuses to start if
 either is zero or negative, or if the cap is shorter than the window. See
-[](/design/authentication/#session-expiry-and-revocation). To make your identity
-provider the only way to sign in, set `PASSWORD_AUTH_DISABLED=true`; `serve` then refuses to start
-without a configured provider (`OIDC_ISSUER` and `OIDC_CLIENT_ID`, as in `.env.example`).
+[](/design/authentication/#session-expiry-and-revocation).
+
+### Single sign-on
+
+If you run an identity provider, make it the only way to sign in. Do it before anyone has an account:
+moving existing accounts is not possible yet ([](/design/oidc/#provider-only-deployments)).
+
+| Variable                       | Set it to                                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `OIDC_ISSUER`                  | The provider's issuer address, exactly as its discovery document gives it                                    |
+| `OIDC_CLIENT_ID`               | The one client you registered for Capsule                                                                    |
+| `OIDC_ALLOW_LOOPBACK_REDIRECT` | `true` if anyone uses the CLI. Register `http://127.0.0.1/callback`, for any port                            |
+| `OIDC_REDIRECT_URL`            | The web client's address followed by `/login/oidc-callback`, if anyone uses it. Register the same address    |
+| `OIDC_CLIENT_SECRET`           | The secret, if the client is confidential. It is a secret like the four above, and never goes in a ConfigMap |
+| `PASSWORD_AUTH_DISABLED`       | `true`. `serve` then refuses to start without a provider                                                     |
+
+With neither redirect set, the server starts and **no browser can sign in**: only `capsule auth login --oidc --device`
+works, if the provider offers the device grant. Which client type to register, and what to set at the provider, is in
+[](/design/oidc/#what-the-operator-sets-today).
+
+Someone who loses their authenticator app is locked out, because the server has no way to remove a second factor for
+them ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)). With single sign-on, set the second factor at the provider
+instead of in Capsule.
 
 ## Migrate, then start
 

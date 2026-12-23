@@ -65,9 +65,14 @@ A server that is running prints `listening on <url>` to stdout.
 - `capsule server-info` shows how the server signs people in: whether it has an identity provider
   and whether it refuses passwords. A password sign-in to a server with passwords disabled fails by
   design.
-- Behind a reverse proxy, every client shares the proxy's rate limit until the proxy is named in
-  `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. When several people are rate limited at once, check
-  this first ([](/guides/self-hosting/#configure)).
+- **The CLI connects to `127.0.0.1`.** Set `CAPSULE_ENDPOINT` to your server's address
+  ([](/guides/user-guide/#set-up)).
+- **Single sign-on says the redirect is not allowed.** The server admits none until the operator sets
+  `OIDC_ALLOW_LOOPBACK_REDIRECT` or `OIDC_REDIRECT_URL` ([](/guides/self-hosting/#single-sign-on)).
+- **The account is locked.** Ten wrong passwords lock it for 15 minutes, whoever typed them.
+- Behind a reverse proxy, every client shares the proxy's limits on registration, share links and
+  guest uploads until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
+  single sign-on are for the whole server, and naming the proxy does not change them ([](/guides/self-hosting/#configure)).
 
 ### The index and the blob store disagree
 
@@ -84,6 +89,10 @@ owner ledgers. It changes nothing until you stop `serve` and run `capsule-server
 - **Keep your originals until custody is verified.** Don't delete a source file until `push`
   reports its asset verified, or use `import --move --push`, which deletes each source only after
   its asset is verified.
+- **Every upload fails with `error.upload.device_not_authorized`.** The library was never tied to your
+  account. `capsule auth escrow` does that, and only before the first import. If the library already
+  holds photos, create a new one, run `capsule auth escrow` on it, and import again
+  ([](/guides/user-guide/#set-up)).
 - **A Google Photos export looks incomplete.** Check that every part of the Takeout export was
   downloaded and extracted, and read what the importer cannot guarantee
   ([](/guides/google-photos-migration/#what-the-importer-cannot-guarantee)).
