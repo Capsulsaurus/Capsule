@@ -1059,11 +1059,6 @@ async fn repair_sizes(config: &Config, mode: Mode) -> Result<ExitCode> {
     })
 }
 
-/// Suspend an account's quota, or lift the suspension (#705).
-///
-/// Exits zero whether or not the act changed anything, and says which on stdout: suspending a
-/// suspended account and lifting a suspension that is not there are both the state the operator
-/// asked for, so neither is a failure a wrapper script should retry.
 /// Give `user` limits of its own, or the deployment's with `None`, and answer what it stores.
 async fn limit_account(
     quota: &crate::quota::QuotaContext,
@@ -1093,6 +1088,11 @@ fn limit_text(limit: u64) -> String {
     }
 }
 
+/// Suspend an account's quota, lift the suspension (#705), or set the account's own limits (#1466).
+///
+/// Exits zero whether or not the act changed anything, and says which on stdout: suspending a
+/// suspended account and lifting a suspension that is not there are both the state the operator
+/// asked for, so neither is a failure a wrapper script should retry.
 async fn quota(config: &Config, action: &QuotaAction) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
     let ledger = maintenance.quota.quotas();

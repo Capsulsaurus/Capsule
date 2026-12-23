@@ -677,8 +677,8 @@ async fn a_mirrored_fact_that_disagrees_with_the_signed_manifest_is_reported() {
     // The check the maintenance doc has always listed and neither server performed, because
     // performing it means decoding signed CBOR. It is decodable *here* for a reason that turned
     // out to be simpler than the question sounded: the provenance blob is deliberately
-    // server-visible signed CBOR carrying no plaintext secrets by construction, and the scrub is
-    // read-only and acts on nothing it finds.
+    // server-visible signed CBOR carrying no plaintext secrets by construction, and this check
+    // only reads and acts on nothing it finds.
     let h = Harness::new();
     h.publish("mirrored").await;
     let id = asset_id("mirrored");

@@ -54,6 +54,11 @@
 //! - `000038` (#1242, #1602): `custody_receipts` gains its owner, version, hash and ledger position,
 //!   and may drop its bytes; `custody_receipt_heads`, the row each owner's chain is locked on.
 //! - `000039` (#1366): an index on `drop_inbox.address`, for the collector's reference check.
+//! - `000040` (#1370, #1407): `lost_blobs`, the blobs the server lost and when each was repaired,
+//!   and `scrub_position`, where the deep scrub stopped.
+//! - `000041` (#1598): `applied_manifests.answered_until`, after which the expiry sweep deletes the
+//!   row and a replay is answered from the asset's chain.
+//! - `000042` (#1600): every content address and hash column becomes 32 raw bytes of checked length.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!

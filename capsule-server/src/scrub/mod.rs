@@ -1,4 +1,4 @@
-//! The server-side integrity scrub: it checks, classifies, and acts on one finding only.
+//! The server-side integrity scrub: it checks, classifies, and acts on two findings only.
 //!
 //! # Why it repairs nothing else
 //!
@@ -9,7 +9,8 @@
 //! A blob whose bytes are not its address's is different: the address itself says which side is
 //! wrong, and only a client can put it right. So the scrub quarantines it and records it as lost,
 //! as it records a blob a row names and the store does not hold ([`crate::loss`], #1370). Neither
-//! drops a row or a byte.
+//! drops a row or a byte. A receipt that an unbroken owner ledger lacks is the other: with the
+//! attestation key it is appended there, which only adds ([`crate::attestation::fill`]).
 //!
 //! Every other repair stays with the path that owns it: [`crate::gc`] for orphans, an index
 //! rebuild for a lost index and for a drifted pulled quota total, an operator for quarantines.
@@ -448,7 +449,10 @@ impl ScrubContext {
 
 /// Run one scrub pass.
 ///
-/// Mutates nothing, by construction: every call below is a read.
+/// It writes only this: a deep pass quarantines a blob whose bytes are not its address's and records
+/// where it stopped; a blob that an asset names and the store lacks is recorded as lost, and as
+/// repaired once it is back; and with the attestation key, a receipt the owner ledger lacks is
+/// appended to it, after which the database drops its copy. No asset row changes.
 ///
 /// # Errors
 ///
@@ -582,7 +586,7 @@ async fn rows_resolve_to_blobs(
 /// implementation of manifest parsing is exactly what sharing `capsule_core::validation` exists
 /// to prevent.
 ///
-/// It is also the one place where reading it is clearly *safe*: the scrub is read-only, off the
+/// It is also the one place where reading it is clearly *safe*: this check only reads, is off the
 /// hot path, and acts on nothing it finds. A hot-path parser would be a second authority on what
 /// a manifest says; this is a witness.
 ///
@@ -1071,7 +1075,7 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
 
 /// Check 9: each receipt filed for `owner` is in its ledger, and the owner's own chain is whole.
 ///
-/// The one check that writes: with the attestation key, and into an unbroken ledger, it appends a
+/// The one check that writes to a ledger: with the attestation key, and into an unbroken ledger, it appends a
 /// receipt the ledger lacks. That only adds, and it is what lets the database keep no second copy.
 async fn receipts_agree(
     context: &ScrubContext,
