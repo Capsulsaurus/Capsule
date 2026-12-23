@@ -46,7 +46,7 @@
 //! `message` property a `val message` field would clash with.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use capsule_library::import::UploadPolicy;
@@ -57,7 +57,6 @@ use crate::auth::{AuthClient, AuthError, LoginOutcome, Session};
 use crate::directory::{DirectoryClient, DirectoryError};
 use crate::events::TransferEvents;
 use crate::fetch::{FetchError, HttpBlobSource, RangedFetcher};
-use crate::net::ConnectionClass;
 use crate::net::path::{GenerationPool, PathMonitor, PathSample};
 use crate::push::{
     AssetPushReport, LaneBundle, LanePush, PUSH_BATCH_BUNDLES, PUSH_BYTE_BUDGET, PushError,
@@ -1260,11 +1259,14 @@ impl FfiSession {
     }
 
     /// **Fetch** the blob at content address `hash` (`size` bytes, as the sync feed's
-    /// [`FfiBlobRef`] declares) into the file at `path`, created or truncated.
+    /// [`FfiBlobRef`] declares) into the file at `path`, replacing one already there.
     ///
-    /// The blob streams to disk in bounded `Range` windows, so memory is bounded by one window
-    /// whatever the blob's size, and its content address is checked as it lands. On any error
-    /// the file is removed: a path this returns `Ok` for holds exactly the verified ciphertext.
+    /// The blob streams to disk as it arrives, so memory is bounded whatever its size. It lands
+    /// in `{path}.partial` and is renamed to `path` only once its content address checks out:
+    /// `path` never holds part of a blob, and keeps what it held before on any error. A fetch
+    /// that is cut off, or meets a full disk, leaves the partial, and the next call with the
+    /// same `path` resumes from it, also after the app restarts. A caller that gives up for good
+    /// deletes both files.
     /// A session that cannot authorize the fetch is [`FfiError::Auth`], so the app signs in
     /// again; every other failure is [`FfiError::Fetch`].
     ///
@@ -1284,13 +1286,12 @@ impl FfiSession {
         // A fetch is a request the user is waiting on: the path sizes its range windows (bounded
         // under `adverse`) but never holds it back.
         let class = self.path.plan().class;
-        let result = fetch_to_file(&source, &hash, size, &path, class, &self.events).await;
-        if let Err(error) = &result {
-            tracing::warn!(%hash, %error, "ffi: blob fetch failed; removing the partial file");
-            // Best effort: the file may never have been created.
-            let _ = std::fs::remove_file(&path);
-        }
-        result
+        RangedFetcher::new(class)
+            .with_events(self.events.clone())
+            .fetch_to_file(&source, &hash, size, &path)
+            .await
+            .inspect_err(|error| tracing::warn!(%hash, %error, "ffi: blob fetch failed"))?;
+        Ok(())
     }
 
     /// **Fetch the metadata blob** at content address `hash`, which a sync feed entry names by
@@ -1775,32 +1776,6 @@ fn check_content_address(hash: &str) -> Result<(), FfiError> {
         });
     }
     Ok(())
-}
-
-/// Stream the blob at `hash` from `source` into a fresh file at `path`, synced to disk once
-/// its content address has checked out. Leaves cleanup of a failed fetch to the caller.
-async fn fetch_to_file<B: crate::fetch::BlobSource>(
-    source: &B,
-    hash: &str,
-    size: u64,
-    path: &Path,
-    class: ConnectionClass,
-    events: &TransferEvents,
-) -> Result<(), FfiError> {
-    let local = |action: &str, e: std::io::Error| FfiError::Fetch {
-        code: None,
-        detail: format!("{action} {}: {e}", path.display()),
-    };
-    let file = std::fs::File::create(path).map_err(|e| local("creating", e))?;
-    let mut sink = std::io::BufWriter::new(file);
-    RangedFetcher::new(class)
-        .with_events(events.clone())
-        .fetch_into(source, hash, size, &mut sink)
-        .await?;
-    sink.into_inner()
-        .map_err(|e| local("flushing", e.into_error()))?
-        .sync_all()
-        .map_err(|e| local("syncing", e))
 }
 
 #[cfg(test)]

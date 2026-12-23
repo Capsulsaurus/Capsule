@@ -3,44 +3,41 @@
 //! The network legs are the SDK's: the feed comes from [`crate::remote::restore`]'s fresh drain,
 //! and every blob rides [`RangedFetcher`] over whatever [`BlobSource`] the caller hands in
 //! ([`capsule_sdk::fetch::HttpBlobSource`] in production, a mock in tests). Verification is the
-//! library's: [`Workspace::open_remote_original_from`] runs each entry through the
-//! `verify_asset` chokepoint, decrypts the original under this library's album keys and checks
+//! library's: [`Workspace::begin_remote_original`] runs each entry through the
+//! `verify_asset` chokepoint before its original is fetched, decrypts the original under this library's album keys and checks
 //! the plaintext against the signed sidecar's digest. What this module owns is the orchestration
 //! between them, and the three properties a restore needs on top:
 //!
-//! - **Bounded memory.** An original never sits in memory whole, whatever its size: the fetch
-//!   streams it one `Range` window at a time into its part file on disk
-//!   ([`RangedFetcher::fetch_into`]), and the library decrypts that file into the staging file
-//!   one STREAM chunk at a time. A restore holds a window and a few chunks.
-//! - **Resume without re-fetching.** The part file under `OUT/.capsule-restore/` is where the
-//!   ciphertext lands, each window appended as it arrives. A later run serves that prefix from
-//!   disk and asks the server only for the bytes after it; the fetcher still hashes the whole
-//!   ciphertext against its content address, so a prefix is trusted only once the blob it
-//!   belongs to verifies. A part file whose blob fails that check is removed, so a bad prefix is
-//!   fetched again rather than kept. The production source reads each `Range` whole and hands
-//!   over nothing from a response whose body drops, so a restore always asks for bounded
-//!   windows ([`RESTORE_RANGE_WINDOW`], or the connection class's smaller one): a run that is
-//!   cut off loses at most the window in flight, whatever the connection class.
-//! - **Atomic writes.** An original is decrypted into a temporary file in the staging
-//!   directory, and only once the library has verified it end to end is that file flushed to
-//!   disk and renamed into `OUT`. A file named for the asset in `OUT` is therefore always a
+//! - **One pass, in bounded memory.** The original's ciphertext is hashed and decrypted as it
+//!   arrives ([`RangedFetcher::fetch_rest_into`]) and only its plaintext touches the disk, in a
+//!   staging file. No ciphertext is stored and read again, and whatever the original's size a
+//!   restore holds a few STREAM chunks of it.
+//! - **Resume without re-fetching.** The staging file under `OUT/.capsule-restore/` is named by
+//!   the ciphertext's address, so a later run finds what this one left. It cuts the file back to
+//!   whole chunks, seals them again under the original's own key, which gives back the exact
+//!   ciphertext they came from, and asks the server only for the bytes after it. The content
+//!   address is still checked over every byte, so a prefix is trusted only once the whole blob
+//!   verifies; one that turns out wrong is dropped and the original fetched from its first byte.
+//! - **Atomic writes.** Only once the library has verified an original end to end is its staging
+//!   file flushed to disk and renamed into `OUT`. A file named for the asset in `OUT` is therefore always a
 //!   complete, verified original, and a run that finds one skips the asset without fetching
 //!   anything.
 //!
 //! One asset's failure is that asset's: it is recorded with its reason and the run moves on.
 
-use std::io::{BufWriter, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{self, Seek as _, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use capsule_core::content_type::extension_for;
+use capsule_core::crypto::encryption::held_plaintext;
 use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_library::lifecycle::{
-    LifecycleError, QuarantineReason, RemoteHead, RemoteOriginal, SyncApplyOutcome, Workspace,
+    LifecycleError, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteHead,
+    RemoteOriginal, SyncApplyOutcome, Workspace,
 };
-use capsule_sdk::fetch::{BlobSource, FetchError, RangeOutcome, RangedFetcher};
+use capsule_sdk::fetch::{BlobSource, FetchError, HeldPrefix, RangedFetcher};
 use capsule_sdk::net::{ConnectionClass, StallConfig, SystemClock, TokioSleeper};
 use capsule_sdk::sync::{ChangeKind, FeedEntry};
 use indexmap::IndexMap;
@@ -48,7 +45,7 @@ use serde::Serialize;
 use tracing::instrument;
 use uuid::Uuid;
 
-/// The staging directory under the output directory: part files and temporary writes.
+/// The staging directory under the output directory: originals not yet complete.
 pub const STAGING_DIR: &str = ".capsule-restore";
 
 /// The largest `Range` window a restore asks for (4 MiB): the most a cut-off run re-fetches.
@@ -90,8 +87,7 @@ pub struct RestoreOptions {
 }
 
 impl RestoreOptions {
-    /// The window every blob request of this run asks for. Never open-ended: the production
-    /// source keeps nothing from a response whose body drops, so only whole windows persist.
+    /// The window every blob request of this run asks for. Never open-ended.
     fn window(&self) -> u64 {
         let window = self.range_window.max(1);
         self.connection
@@ -117,7 +113,7 @@ pub enum AssetRestoreStatus {
 pub struct AssetRestoreFailure {
     /// A stable name for where the asset stopped: `no_original`, `awaiting_original`,
     /// `malformed_feed`, `fetch`, `keys_unavailable`, `quarantined`, `undecryptable`,
-    /// `digest_mismatch`, `workspace` or `write`.
+    /// `digest_mismatch`, `workspace`, `write` or `local_storage`.
     pub kind: &'static str,
     /// The server's stable `error.*` code, when it supplied one.
     pub code: Option<String>,
@@ -433,11 +429,22 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             ));
         }
 
-        let metadata = self.fetch_metadata(entry).await?;
-        let (part, ciphertext_hash) = self
-            .fetch_original(&original.ciphertext_hash, original.size, outcome)
-            .await?;
+        // The address names a file on this machine, so it must be one: a feed that hands over
+        // anything but a SHA-256 in lowercase hex never reaches a path.
+        let hash = original.ciphertext_hash.as_str();
+        let address = is_content_address(hash)
+            .then(|| Hash32::from_hex(hash).ok())
+            .flatten()
+            .ok_or_else(|| {
+                AssetRestoreFailure::new(
+                    "malformed_feed",
+                    format!(
+                        "the feed names the original by {hash:?}, which is not a content address"
+                    ),
+                )
+            })?;
 
+        let metadata = self.fetch_metadata(entry).await?;
         // A restore verifies the head the feed serves against the chain position it names: this
         // client holds no earlier record of the asset to place it after. Its signatures, its
         // signer's directory membership and the bytes it commits to are still all checked.
@@ -448,61 +455,137 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             album_id: head.album,
             manifest_cbor: &entry.manifest_cbor,
             metadata_blob: &metadata,
-            original_ciphertext_hash: ciphertext_hash,
+            original_ciphertext_hash: address,
             local_chain_head,
         };
-        let written = self.open_into_out(head.asset, remote, &part);
-        // The part file has served its purpose whatever the verdict: its bytes hashed to their
-        // address, so a later run would only be told the same thing again.
-        remove_part(&part);
-        written
+        let staged = self.staging.join(format!("{hash}.opening"));
+        let mut restarted = false;
+        loop {
+            // Boxed: the attempt holds the whole fetch, which every caller up to the CLI's
+            // dispatch would otherwise carry inline.
+            match Box::pin(self.open_original(remote, hash, original.size, &staged, outcome))
+                .await?
+            {
+                Attempt::Opened { facts, file } => {
+                    let ext = facts
+                        .sidecar
+                        .as_ref()
+                        .map_or("bin", |sidecar| extension_for(&sidecar.content_type));
+                    let target = self.out.join(format!("{}.{ext}", head.asset));
+                    match commit_staged(file, &staged, &target) {
+                        Ok(()) => return Ok(target),
+                        Err(error) if restarted => {
+                            discard_staged(&staged);
+                            return Err(storage_fault(&error));
+                        }
+                        Err(error) => {
+                            tracing::warn!(asset = %head.asset, %error, "restore: the original could not be flushed; starting it over once");
+                        }
+                    }
+                }
+                Attempt::StartOver(failure) if restarted => return Err(failure),
+                Attempt::StartOver(failure) => {
+                    tracing::warn!(asset = %head.asset, error = %failure.message, "restore: starting the original over once");
+                }
+            }
+            discard_staged(&staged);
+            restarted = true;
+        }
     }
 
-    /// Decrypt the verified part file through the library into a staging file, and move it into
-    /// `OUT` only once the library vouches for it. Returns the path written.
-    fn open_into_out(
+    /// Fetch the original into `staged`, decrypting as it arrives and going on from whatever an
+    /// earlier run left there.
+    async fn open_original(
         &self,
-        asset: Uuid,
         remote: RemoteHead<'_>,
-        part: &Path,
-    ) -> Result<PathBuf, AssetRestoreFailure> {
-        let write_failure =
-            |error: std::io::Error| AssetRestoreFailure::new("write", error.to_string());
-        let ciphertext = std::fs::File::open(part).map_err(write_failure)?;
-        let staged = self.staging.join(format!("{asset}.tmp"));
-        let sink = BufWriter::new(std::fs::File::create(&staged).map_err(write_failure)?);
-        let opened = match self
+        hash: &str,
+        size: u64,
+        staged: &Path,
+        outcome: &mut AssetRestoreOutcome,
+    ) -> Result<Attempt, AssetRestoreFailure> {
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(staged)
+            .map_err(|error| write_failure(&error))?;
+        let left = file
+            .metadata()
+            .map_err(|error| write_failure(&error))?
+            .len();
+        let begun = self
             .workspace
-            .open_remote_original_from(remote, ciphertext, sink)
-        {
-            Ok(opened) => opened,
+            .begin_remote_original(remote, StagedOriginal::new(file))
+            .map_err(|error| lifecycle_failure(&error));
+        let mut opening = match begun {
+            Ok(Ok(opening)) => opening,
+            Ok(Err(verdict)) => {
+                discard_staged(staged);
+                return Err(not_opened(verdict));
+            }
+            Err(failure) => {
+                discard_staged(staged);
+                return Err(failure);
+            }
+        };
+        let held = held_plaintext(left, size);
+        let prefix = take_up(&mut opening, staged, held).map_err(|error| write_failure(&error))?;
+        if !prefix.is_empty() {
+            tracing::info!(
+                hash,
+                resumed_from = prefix.len(),
+                "restore: resuming the original from its staging file"
+            );
+        }
+        outcome.resumed_bytes = prefix.len();
+        let resumed = !prefix.is_empty();
+        let mut sink = Counted {
+            inner: &mut opening,
+            bytes: 0,
+        };
+        let fetched = self
+            .fetcher
+            .fetch_rest_into(self.source, hash, size, prefix, &mut sink)
+            .await;
+        outcome.fetched_bytes += sink.bytes;
+        match fetched {
+            Ok(_signals) => {}
+            // Bytes that do not hash to their address are no prefix to resume from.
+            Err(error @ FetchError::IntegrityFailed { .. }) => {
+                let failure = AssetRestoreFailure::fetch("original", &error);
+                if resumed {
+                    return Ok(Attempt::StartOver(failure));
+                }
+                discard_staged(staged);
+                return Err(failure);
+            }
+            Err(FetchError::Sink(error)) if is_failed_flush(&error) => {
+                return Ok(Attempt::StartOver(storage_fault(&error)));
+            }
+            Err(FetchError::Sink(error)) => return Err(write_failure(&error)),
             Err(error) => {
-                discard_staged(&staged);
-                let kind = if matches!(error, LifecycleError::Io(_)) {
-                    "write"
-                } else {
-                    "workspace"
-                };
-                return Err(AssetRestoreFailure::new(kind, error.to_string()));
+                // Nothing to go on from: the original is never coming, or no chunk opened.
+                if error.is_permanent() || std::fs::metadata(staged).is_ok_and(|m| m.len() == 0) {
+                    discard_staged(staged);
+                }
+                return Err(AssetRestoreFailure::fetch("original", &error));
             }
-        };
-        let (facts, sink) = match opened {
-            RemoteOriginal::Opened { facts, plaintext } => (facts, plaintext),
-            other => {
-                discard_staged(&staged);
-                return Err(not_opened(other));
+        }
+        match opening.finish() {
+            Ok(RemoteOriginal::Opened { facts, plaintext }) => Ok(Attempt::Opened {
+                facts,
+                file: plaintext.file,
+            }),
+            Ok(other) => {
+                discard_staged(staged);
+                Err(not_opened(other))
             }
-        };
-        let ext = facts
-            .sidecar
-            .as_ref()
-            .map_or("bin", |sidecar| extension_for(&sidecar.content_type));
-        let target = self.out.join(format!("{asset}.{ext}"));
-        commit_staged(sink, &staged, &target).map_err(|error| {
-            discard_staged(&staged);
-            write_failure(error)
-        })?;
-        Ok(target)
+            Err(error) => {
+                discard_staged(staged);
+                Err(lifecycle_failure(&error))
+            }
+        }
     }
 
     /// The sealed metadata blob the head commits to, or nothing for a head that binds none.
@@ -529,71 +612,125 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
         };
         fetched.map_err(|error| AssetRestoreFailure::fetch("metadata blob", &error))
     }
+}
 
-    /// Fetch the original's ciphertext into its part file, resuming from whatever an earlier
-    /// run left there, and return the part file's path with the content address every byte in
-    /// it was verified against. Holds one `Range` window of the original at a time.
-    async fn fetch_original(
-        &self,
-        hash: &str,
-        size: u64,
-        outcome: &mut AssetRestoreOutcome,
-    ) -> Result<(PathBuf, Hash32), AssetRestoreFailure> {
-        // The address names a file on this machine, so it must be one: a feed that hands over
-        // anything but a SHA-256 in lowercase hex never reaches a path.
-        let address = is_content_address(hash)
-            .then(|| Hash32::from_hex(hash).ok())
-            .flatten()
-            .ok_or_else(|| {
-                AssetRestoreFailure::new(
-                    "malformed_feed",
-                    format!(
-                        "the feed names the original by {hash:?}, which is not a content address"
-                    ),
-                )
-            })?;
-        let part = self.staging.join(format!("{hash}.part"));
-        let write_failure =
-            |error: std::io::Error| AssetRestoreFailure::new("write", error.to_string());
-        let source = ResumingSource::open(self.source, &part, size).map_err(write_failure)?;
-        let mut sink = PartSink::open(&part, source.held_len()).map_err(write_failure)?;
-        if source.held_len() > 0 {
-            tracing::info!(
-                hash,
-                resumed_from = source.held_len(),
-                "restore: resuming the original from its part file"
-            );
-        }
-        let fetched = self
-            .fetcher
-            .fetch_into(&source, hash, size, &mut sink)
-            .await;
-        outcome.resumed_bytes = source.held_len();
-        outcome.fetched_bytes = source.fetched();
-        match fetched {
-            Ok(_signals) => {
-                tracing::debug!(
-                    hash,
-                    size,
-                    "restore: the original's part file is complete and verified"
-                );
-                Ok((part, address))
-            }
-            Err(error) => {
-                // Bytes that do not hash to their address are no prefix to resume from.
-                if matches!(error, FetchError::IntegrityFailed { .. }) {
-                    remove_part(&part);
-                }
-                if let FetchError::Sink(io) = &error {
-                    return Err(AssetRestoreFailure::new(
-                        "write",
-                        format!("extending the original's part file failed: {io}"),
-                    ));
-                }
-                Err(AssetRestoreFailure::fetch("original", &error))
-            }
-        }
+/// How one attempt at an original ended, when it did not fail the asset.
+enum Attempt {
+    /// Verified and decrypted into the staging file, which is not flushed yet.
+    Opened {
+        facts: Box<RemoteAssetFacts>,
+        file: File,
+    },
+    /// What the staging file held cannot be trusted. The failure stands if starting over from
+    /// the first byte ends here again.
+    StartOver(AssetRestoreFailure),
+}
+
+/// Cut the staging file at `staged` back to its first `held` bytes and take them up again.
+fn take_up(
+    opening: &mut OriginalOpening<StagedOriginal>,
+    staged: &Path,
+    held: u64,
+) -> io::Result<HeldPrefix> {
+    let file = OpenOptions::new().read(true).write(true).open(staged)?;
+    file.set_len(held)?;
+    let mut prefix = HeldPrefix::default();
+    opening.take_held(&file, held, |sealed| prefix.absorb(sealed))?;
+    Ok(prefix)
+}
+
+/// Plaintext written between two flushes of a staging file: the most a crash costs a resume.
+const FLUSH_EVERY: u64 = RESTORE_RANGE_WINDOW;
+
+/// The staging file an original is decrypted into: appended to, and flushed every
+/// [`FLUSH_EVERY`] bytes. A flush the disk refuses is reported apart from a write it refuses
+/// ([`is_failed_flush`]), because after it nothing says which bytes were saved.
+struct StagedOriginal {
+    file: File,
+    unflushed: u64,
+}
+
+impl StagedOriginal {
+    fn new(file: File) -> Self {
+        Self { file, unflushed: 0 }
     }
+}
+
+impl Write for StagedOriginal {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        // The cut in `take_up` moved the end, so the position is taken from it, not kept.
+        self.file.seek(SeekFrom::End(0))?;
+        let written = self.file.write(buf)?;
+        self.unflushed += written as u64;
+        if self.unflushed >= FLUSH_EVERY {
+            self.file.sync_data().map_err(failed_flush)?;
+            self.unflushed = 0;
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+/// A flush the disk refused.
+#[derive(Debug, thiserror::Error)]
+#[error("this device's storage failed to save the original: {0}")]
+struct FailedFlush(#[source] io::Error);
+
+/// Mark a refused flush, unless the disk is only full: what was flushed before is then intact.
+fn failed_flush(error: io::Error) -> io::Error {
+    match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => error,
+        _ => io::Error::other(FailedFlush(error)),
+    }
+}
+
+/// Whether `error` is a flush the disk refused.
+fn is_failed_flush(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(<dyn std::error::Error + Send + Sync>::is::<FailedFlush>)
+}
+
+/// Counts the bytes a fetch delivers to `inner`.
+struct Counted<'a, W> {
+    inner: &'a mut W,
+    bytes: u64,
+}
+
+impl<W: Write> Write for Counted<'_, W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes += written as u64;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+fn write_failure(error: &io::Error) -> AssetRestoreFailure {
+    AssetRestoreFailure::new("write", error.to_string())
+}
+
+/// The failure for a disk that refused to flush the original twice.
+fn storage_fault(error: &io::Error) -> AssetRestoreFailure {
+    AssetRestoreFailure::new(
+        "local_storage",
+        format!("this device's storage failed to save the original: {error}"),
+    )
+}
+
+fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {
+    let kind = if matches!(error, LifecycleError::Io(_)) {
+        "write"
+    } else {
+        "workspace"
+    };
+    AssetRestoreFailure::new(kind, error.to_string())
 }
 
 /// The failure for an original the library did not open.
@@ -655,168 +792,19 @@ fn refusal(verdict: &SyncApplyOutcome) -> AssetRestoreFailure {
 pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_sdk::upload::PROTOCOL_MAX_CHUNK;
 
 /// Move a fully written staging file into place as `target`, so that `target` is either absent
-/// or complete: flushed and synced to disk, then renamed (`staging` is under `OUT`, on the same
-/// filesystem, so the rename is atomic).
-fn commit_staged(
-    sink: BufWriter<std::fs::File>,
-    staged: &Path,
-    target: &Path,
-) -> std::io::Result<()> {
-    let file = sink
-        .into_inner()
-        .map_err(std::io::IntoInnerError::into_error)?;
+/// or complete: flushed to disk, then renamed (`staging` is under `OUT`, on the same filesystem,
+/// so the rename is atomic).
+fn commit_staged(file: File, staged: &Path, target: &Path) -> io::Result<()> {
     file.sync_all()?;
     drop(file);
     std::fs::rename(staged, target)?;
     // Persist the rename itself. Best effort: not every platform opens a directory for sync.
     if let Some(parent) = target.parent()
-        && let Ok(dir) = std::fs::File::open(parent)
+        && let Ok(dir) = File::open(parent)
     {
         let _ = dir.sync_all();
     }
     Ok(())
-}
-
-fn remove_part(part: &Path) {
-    match std::fs::remove_file(part) {
-        Ok(()) => tracing::debug!(part = %part.display(), "restore: part file removed"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            tracing::warn!(part = %part.display(), %error, "restore: part file could not be removed");
-        }
-    }
-}
-
-/// A [`BlobSource`] that serves a part file's bytes from disk and the rest from the inner
-/// source, so an interrupted fetch resumes where it stopped. [`PartSink`] is its other half:
-/// the writer that appends the inner source's bytes to the same file.
-///
-/// [`RangedFetcher`] asks for consecutive ranges from offset zero and appends what each returns,
-/// so the bytes below the part file's length are answered from the file without a request, and
-/// the first request that reaches the inner source starts exactly at its end. The fetcher still
-/// hashes the whole blob, so nothing read from the file is trusted on its own. The held prefix
-/// is read from the file one window at a time rather than kept in memory.
-pub struct ResumingSource<'a, B> {
-    inner: &'a B,
-    held: u64,
-    /// A read handle on the part file, for serving the held prefix.
-    reader: Mutex<std::fs::File>,
-    fetched: AtomicU64,
-}
-
-impl<'a, B> ResumingSource<'a, B> {
-    /// Open (or create) the part file at `path` for a blob of `size` bytes. A part file longer
-    /// than the blob cannot be a prefix of it and is started over.
-    pub fn open(inner: &'a B, path: &Path, size: u64) -> std::io::Result<Self> {
-        let part = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        let mut held = part.metadata()?.len();
-        if held > size {
-            tracing::warn!(part = %path.display(), held, size, "restore: part file is longer than its blob; starting over");
-            part.set_len(0)?;
-            held = 0;
-        }
-        let reader = std::fs::File::open(path)?;
-        Ok(Self {
-            inner,
-            held,
-            reader: Mutex::new(reader),
-            fetched: AtomicU64::new(0),
-        })
-    }
-
-    /// Bytes the part file held when it was opened.
-    pub fn held_len(&self) -> u64 {
-        self.held
-    }
-
-    /// The held bytes `start..end`, read from the part file.
-    fn read_held(&self, start: u64, end: u64) -> std::io::Result<Vec<u8>> {
-        use std::io::{Read as _, Seek as _, SeekFrom};
-        let mut reader = self
-            .reader
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        reader.seek(SeekFrom::Start(start))?;
-        // `end - start` is at most one window, which fits in memory by construction.
-        let mut bytes = vec![0; (end - start) as usize];
-        reader.read_exact(&mut bytes)?;
-        Ok(bytes)
-    }
-
-    /// Bytes the inner source delivered.
-    pub fn fetched(&self) -> u64 {
-        self.fetched.load(Ordering::Relaxed)
-    }
-}
-
-impl<B: BlobSource + Sync> BlobSource for ResumingSource<'_, B> {
-    async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
-        let held = self.held_len();
-        if start < held {
-            let end = max_len.map_or(held, |window| start.saturating_add(window).min(held));
-            return match self.read_held(start, end) {
-                Ok(bytes) => RangeOutcome::Partial { bytes },
-                Err(error) => {
-                    // The part file vanished or shrank under us: fail this fetch as a transport
-                    // error would. The next run reopens whatever is left of the file.
-                    tracing::warn!(%error, start, end, "restore: the part file could not be read");
-                    RangeOutcome::Status {
-                        status: 0,
-                        code: None,
-                    }
-                }
-            };
-        }
-        let outcome = self.inner.get_range(hash, start, max_len).await;
-        if let RangeOutcome::Complete { bytes } | RangeOutcome::Partial { bytes } = &outcome
-            && !bytes.is_empty()
-        {
-            self.fetched
-                .fetch_add(bytes.len() as u64, Ordering::Relaxed);
-        }
-        outcome
-    }
-}
-
-/// The streamed fetch's destination: the part file, extended by every byte the fetch receives
-/// beyond the prefix it already held. Each write is synced before the next window is asked
-/// for, so a run that is cut off keeps every window that landed.
-///
-/// The fetch hands over the whole blob from offset zero, the held prefix included (read back
-/// from this same file by [`ResumingSource`]), so the first `skip` bytes are already on disk
-/// and are passed over. A write that fails fails the fetch, rather than leaving a part file
-/// that is not the blob it is named for.
-pub struct PartSink {
-    file: std::fs::File,
-    skip: u64,
-}
-
-impl PartSink {
-    /// Append to the part file at `path`, which already holds the blob's first `held` bytes.
-    pub fn open(path: &Path, held: u64) -> std::io::Result<Self> {
-        let file = std::fs::OpenOptions::new().append(true).open(path)?;
-        Ok(Self { file, skip: held })
-    }
-}
-
-impl Write for PartSink {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let skipped = usize::try_from(self.skip).map_or(buf.len(), |skip| skip.min(buf.len()));
-        self.skip -= skipped as u64;
-        let fresh = &buf[skipped..];
-        if !fresh.is_empty() {
-            self.file.write_all(fresh)?;
-            self.file.sync_data()?;
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.file.flush()
-    }
 }
 
 /// Remove a staging file that will not be renamed into place.

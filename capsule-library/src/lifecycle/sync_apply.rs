@@ -112,7 +112,8 @@ use std::path::Path;
 
 use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::{
-    CIPHERTEXT_CHUNK, StreamDecryptor, StreamError, blob_ciphertext_hash, blob_nonce, open_blob,
+    CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK, StreamDecryptor, StreamError, blob_ciphertext_hash,
+    blob_nonce, open_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::Amk;
@@ -728,35 +729,11 @@ impl Workspace {
         mut ciphertext: R,
         plaintext: W,
     ) -> Result<RemoteOriginal<W>> {
-        let facts = match self.apply_remote_head(entry)? {
-            SyncApplyOutcome::Applied(facts) => facts,
-            refused => return Ok(RemoteOriginal::Refused(refused)),
+        let mut opening = match self.begin_remote_original(entry, plaintext)? {
+            Ok(opening) => opening,
+            Err(refused) => return Ok(refused),
         };
-        // The apply decoded these exact bytes a moment ago, so this cannot fail; answered as a
-        // verdict rather than unwrapped all the same.
-        let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor) else {
-            return Ok(RemoteOriginal::Undecryptable { facts });
-        };
-        let core = &record.manifest.core;
-        let album = self.album(&facts.album_id)?;
-        let file_key = match self.original_file_key(album, core) {
-            Ok(key) => key,
-            Err(error) => {
-                tracing::warn!(asset_id = %facts.asset_id, %error, "open-remote: the file key could not be recovered");
-                return Ok(RemoteOriginal::Undecryptable { facts });
-            }
-        };
-        // One pass over the ciphertext: every byte read is hashed, and fed to the decryptor
-        // until a chunk fails authentication. The rest is still read and hashed, so bytes that
-        // are not the committed ciphertext earn the chokepoint's verdict, not a decrypt failure.
-        let mut ciphertext_hash = Sha256Hasher::new();
-        let mut decryptor = Some(StreamDecryptor::new(
-            &file_key,
-            &core.nonce_prefix,
-            DigestWriter::new(plaintext),
-        ));
         let mut window = vec![0u8; CIPHERTEXT_CHUNK];
-        let mut read: u64 = 0;
         loop {
             let n = match ciphertext.read(&mut window) {
                 Ok(0) => break,
@@ -768,24 +745,136 @@ impl Workspace {
                     )));
                 }
             };
-            ciphertext_hash.update(&window[..n]);
-            read += n as u64;
-            if let Some(open) = decryptor.as_mut() {
-                match open.update(&window[..n]) {
-                    Ok(()) => {}
-                    Err(StreamError::Auth(chunk)) => {
-                        tracing::warn!(asset_id = %facts.asset_id, chunk, "open-remote: a chunk of the original failed authentication");
-                        decryptor = None;
-                    }
-                    Err(StreamError::Io(error)) => {
-                        return Err(LifecycleError::Io(format!(
-                            "writing the original's plaintext: {error}"
-                        )));
-                    }
-                }
-            }
+            opening.write_all(&window[..n]).map_err(|error| {
+                LifecycleError::Io(format!("writing the original's plaintext: {error}"))
+            })?;
         }
-        if ciphertext_hash.finalize() != core.ciphertext_hash {
+        opening.finish()
+    }
+
+    /// Verify a remote head and start opening its original into `plaintext`, for a caller whose
+    /// ciphertext arrives as it is downloaded: write it to the [`OriginalOpening`] and
+    /// [`finish`](OriginalOpening::finish).
+    ///
+    /// The checks are [`open_remote_original_from`](Self::open_remote_original_from)'s, and the
+    /// chokepoint runs here, so an entry that does not apply is refused (`Ok(Err(verdict))`)
+    /// before a byte of its original is fetched.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_remote_original`](Self::open_remote_original): a failure of this workspace.
+    pub fn begin_remote_original<W: Write>(
+        &self,
+        entry: RemoteHead<'_>,
+        plaintext: W,
+    ) -> Result<std::result::Result<OriginalOpening<W>, RemoteOriginal<W>>> {
+        let facts = match self.apply_remote_head(entry)? {
+            SyncApplyOutcome::Applied(facts) => facts,
+            refused => return Ok(Err(RemoteOriginal::Refused(refused))),
+        };
+        // The apply decoded these exact bytes a moment ago, so this cannot fail; answered as a
+        // verdict rather than unwrapped all the same.
+        let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor) else {
+            return Ok(Err(RemoteOriginal::Undecryptable { facts }));
+        };
+        let core = &record.manifest.core;
+        let album = self.album(&facts.album_id)?;
+        let file_key = match self.original_file_key(album, core) {
+            Ok(key) => key,
+            Err(error) => {
+                tracing::warn!(asset_id = %facts.asset_id, %error, "open-remote: the file key could not be recovered");
+                return Ok(Err(RemoteOriginal::Undecryptable { facts }));
+            }
+        };
+        Ok(Ok(OriginalOpening {
+            committed: core.ciphertext_hash,
+            ciphertext_hash: Sha256Hasher::new(),
+            read: 0,
+            decryptor: Some(StreamDecryptor::new(
+                &file_key,
+                &core.nonce_prefix,
+                DigestWriter::new(plaintext),
+            )),
+            facts,
+        }))
+    }
+}
+
+/// A verified head whose original is being opened ([`Workspace::begin_remote_original`]): a
+/// writer that takes the ciphertext in pieces of any size, hashes it and decrypts it in the same
+/// pass.
+///
+/// The plaintext writer holds **unverified** bytes until [`finish`](Self::finish) returns
+/// [`RemoteOriginal::Opened`].
+pub struct OriginalOpening<W> {
+    facts: Box<RemoteAssetFacts>,
+    /// The content address the signed manifest commits to.
+    committed: Hash32,
+    ciphertext_hash: Sha256Hasher,
+    read: u64,
+    /// `None` once a chunk failed to authenticate. The rest is still hashed, so bytes that are
+    /// not the committed ciphertext earn the chokepoint's verdict, not a decrypt failure.
+    decryptor: Option<StreamDecryptor<DigestWriter<W>>>,
+}
+
+impl<W> std::fmt::Debug for OriginalOpening<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginalOpening")
+            .field("asset_id", &self.facts.asset_id)
+            .field("read", &self.read)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W: Write> OriginalOpening<W> {
+    /// Take up an opening that stopped partway. `held` is the plaintext it wrote, `len` bytes of
+    /// it, cut to what [`held_plaintext`](capsule_core::crypto::encryption::held_plaintext)
+    /// allows. The plaintext writer already holds those bytes, so none are written again. `sealed` is given each piece of the ciphertext they came from,
+    /// which is what a download needs to go on after them.
+    ///
+    /// Nothing here trusts `held`: bytes that changed on disk seal to other ciphertext, and
+    /// [`finish`](Self::finish) refuses the whole.
+    ///
+    /// # Errors
+    ///
+    /// When `held` cannot be read, or is shorter than `len`.
+    pub fn take_held<R: Read>(
+        &mut self,
+        mut held: R,
+        len: u64,
+        mut sealed: impl FnMut(&[u8]),
+    ) -> std::io::Result<()> {
+        let mut chunk = vec![0u8; PLAINTEXT_CHUNK];
+        for _ in 0..len / PLAINTEXT_CHUNK as u64 {
+            held.read_exact(&mut chunk)?;
+            let Some(decryptor) = self.decryptor.as_mut() else {
+                break;
+            };
+            let ciphertext = decryptor
+                .take_held(&chunk)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            decryptor.get_mut().skip(&chunk);
+            self.ciphertext_hash.update(&ciphertext);
+            self.read += ciphertext.len() as u64;
+            sealed(&ciphertext);
+        }
+        Ok(())
+    }
+
+    /// Check the whole, now that every byte is in, and hand the writer back if it opened.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Io`] when the last chunk cannot be written.
+    pub fn finish(self) -> Result<RemoteOriginal<W>> {
+        let Self {
+            facts,
+            committed,
+            ciphertext_hash,
+            read,
+            decryptor,
+        } = self;
+        if ciphertext_hash.finalize() != committed {
             tracing::warn!(
                 asset_id = %facts.asset_id,
                 bytes = read,
@@ -827,6 +916,33 @@ impl Workspace {
             "open-remote: original verified and decrypted"
         );
         Ok(RemoteOriginal::Opened { facts, plaintext })
+    }
+}
+
+/// Takes the original's ciphertext. An error is the plaintext writer's; a chunk that does not
+/// authenticate is not one, and is answered by [`OriginalOpening::finish`].
+impl<W: Write> Write for OriginalOpening<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.ciphertext_hash.update(buf);
+        self.read += buf.len() as u64;
+        if let Some(open) = self.decryptor.as_mut() {
+            match open.update(buf) {
+                Ok(()) => {}
+                Err(StreamError::Auth(chunk)) => {
+                    tracing::warn!(asset_id = %self.facts.asset_id, chunk, "open-remote: a chunk of the original failed authentication");
+                    self.decryptor = None;
+                }
+                Err(StreamError::Io(error)) => return Err(error),
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self.decryptor.as_mut() {
+            Some(open) => open.flush(),
+            None => Ok(()),
+        }
     }
 }
 
@@ -1293,6 +1409,12 @@ impl<W> DigestWriter<W> {
             hasher: Sha256Hasher::new(),
             written: 0,
         }
+    }
+
+    /// Count and hash bytes the inner writer already holds, without writing them.
+    fn skip(&mut self, held: &[u8]) {
+        self.hasher.update(held);
+        self.written += held.len() as u64;
     }
 
     /// The inner writer, the SHA-256 of everything written, and its length.

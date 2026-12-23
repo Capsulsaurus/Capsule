@@ -31,6 +31,7 @@ use super::*;
 // One mock server for the whole crate, not one per module: `testmock` replays the real
 // wire — statuses, headers, and the `ApiError` JSON with its stable `error.*` codes — and is
 // shared with the upload, push, album, and directory client tests.
+use crate::net::ConnectionClass;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
 /// The session handle from a login that finished.
@@ -1449,6 +1450,22 @@ async fn blob_server(
     hash: String,
     ranges: Arc<std::sync::Mutex<Vec<Option<u64>>>>,
 ) -> MockServer {
+    let record = move |_start: usize, len: Option<u64>| {
+        if let Ok(mut ranges) = ranges.lock() {
+            ranges.push(len);
+        }
+        None
+    };
+    range_server(blob, hash, record).await
+}
+
+/// A blob mock serving `blob` at `/v1/blob/{hash}` by `Range`. `cut` is told each request's
+/// start and length, and names how many bytes of the answer go out before the connection dies.
+async fn range_server(
+    blob: Vec<u8>,
+    hash: String,
+    cut: impl Fn(usize, Option<u64>) -> Option<usize> + Send + Sync + 'static,
+) -> MockServer {
     MockServer::start(
         move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
             ("POST", "/auth/login") => MockResponse::new(200, "OK").json_body(token_json()),
@@ -1460,19 +1477,89 @@ async fn blob_server(
                     .unwrap_or(("0", ""));
                 let start: usize = range.0.parse().unwrap_or(0);
                 let end: Option<usize> = range.1.parse().ok();
-                if let Ok(mut ranges) = ranges.lock() {
-                    ranges.push(end.map(|e| (e + 1 - start) as u64));
-                }
+                let cut = cut(start, end.map(|e| (e + 1 - start) as u64));
                 let end = end.map_or(blob.len(), |e| (e + 1).min(blob.len()));
                 let mut response = MockResponse::new(206, "Partial Content")
                     .header("Content-Type", "application/octet-stream");
                 response.body = blob[start..end].to_vec();
-                response
+                match cut {
+                    Some(bytes) => response.cut_after(bytes),
+                    None => response,
+                }
             }
             _ => MockResponse::new(404, "Not Found").json_body(r#"{"error":"no route"}"#),
         },
     )
     .await
+}
+
+/// A connection that dies in the middle of a window costs only what had not arrived: the bytes
+/// that landed are kept, and the next request starts right after them.
+#[tokio::test]
+async fn ffi_fetch_blob_to_path_keeps_what_a_dropped_window_delivered() {
+    const LANDED: usize = 300_000;
+    let blob = original_plaintext(1024 * 1024);
+    let hash = capsule_core::crypto::hash::hash_bytes(&blob).to_hex();
+    let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = starts.clone();
+    let server = range_server(blob.clone(), hash.clone(), move |start, _| {
+        let mut seen = seen.lock().ok()?;
+        seen.push(start);
+        (seen.len() == 1).then_some(LANDED)
+    })
+    .await;
+    let session = login(&server).await;
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("original.bin");
+
+    session
+        .fetch_blob_to_path(
+            format!("{}/v1", server.base_url()),
+            hash,
+            blob.len() as u64,
+            path.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(std::fs::read(&path).unwrap(), blob);
+    assert_eq!(*starts.lock().unwrap(), vec![0, LANDED]);
+}
+
+/// A fetch that ends before the blob does leaves a partial the next call resumes from, and
+/// never a file at the path the app asked for.
+#[tokio::test]
+async fn ffi_fetch_blob_to_path_resumes_on_the_next_call() {
+    let blob = original_plaintext(20 * 1024 * 1024);
+    let hash = capsule_core::crypto::hash::hash_bytes(&blob).to_hex();
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("original.bin");
+    let held = crate::fetch::SINK_WINDOW as usize;
+    // What an earlier run of the app left.
+    std::fs::write(crate::fetch::partial_path(&path), &blob[..held]).unwrap();
+    std::fs::write(&path, b"an older file").unwrap();
+
+    let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = starts.clone();
+    let server = range_server(blob.clone(), hash.clone(), move |start, _| {
+        seen.lock().ok()?.push(start);
+        None
+    })
+    .await;
+    login(&server)
+        .await
+        .fetch_blob_to_path(
+            format!("{}/v1", server.base_url()),
+            hash,
+            blob.len() as u64,
+            path.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(*starts.lock().unwrap(), vec![held]);
+    assert_eq!(std::fs::read(&path).unwrap(), blob);
+    assert!(!crate::fetch::partial_path(&path).exists());
 }
 
 /// **The bounded-memory receive.** `fetch_blob_to_path` lands a blob on disk in `Range`

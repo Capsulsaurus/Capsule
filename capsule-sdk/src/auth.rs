@@ -1515,6 +1515,43 @@ impl Session {
         Ok(retried)
     }
 
+    /// The generated client for the API at `root`, sending on this session's connections. It
+    /// carries no credential: [`call`](Self::call) gives it one per call.
+    pub(crate) fn api_client(&self, root: &str) -> Result<rest::Client, String> {
+        crate::client::negotiated_client(self.http.clone(), root)
+    }
+
+    /// Run one generated operation with this session's bearer, refreshing once and calling
+    /// `send` again if the server answers `401`: [`execute`](Self::execute) for the generated
+    /// client.
+    ///
+    /// A failure of the session itself is the outer error, typed, so a caller can tell a sign-in
+    /// that is over from a request the server refused. `send` builds its request each time it is
+    /// called, so a streamed body is never replayed half-read.
+    #[instrument(skip_all)]
+    pub(crate) async fn call<T, E, F, Fut>(
+        &self,
+        client: &rest::Client,
+        send: F,
+    ) -> Result<Result<T, rest::Error<E>>, AuthError>
+    where
+        F: Fn(rest::Client) -> Fut,
+        Fut: Future<Output = Result<T, rest::Error<E>>>,
+    {
+        let token = self.valid_access_token().await?;
+        let answer = send(client.clone().with_bearer(token.clone())).await;
+        match &answer {
+            Err(error) if error.status() == Some(reqwest::StatusCode::UNAUTHORIZED) => {}
+            _ => return Ok(answer),
+        }
+        tracing::info!("a generated call returned 401; refreshing once and retrying");
+        let stale = token.expose_secret().to_string();
+        let fresh = self
+            .ensure_refreshed(RefreshTrigger::Rejected(stale))
+            .await?;
+        Ok(send(client.clone().with_bearer(fresh)).await)
+    }
+
     /// Force a refresh now (single-flight). A no-op on the wire if a concurrent
     /// caller already rotated the token.
     #[instrument(skip_all)]

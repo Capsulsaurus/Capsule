@@ -41,6 +41,8 @@ pub(crate) struct MockResponse {
     pub(crate) delay: std::time::Duration,
     /// The server reads the request and then never answers, holding the connection open.
     pub(crate) hold: bool,
+    /// Send only this much of the declared body, then close the connection.
+    pub(crate) cut: Option<usize>,
 }
 
 impl MockResponse {
@@ -52,7 +54,15 @@ impl MockResponse {
             body: Vec::new(),
             delay: std::time::Duration::ZERO,
             hold: false,
+            cut: None,
         }
+    }
+    /// Declare the whole body and close the connection after its first `bytes`: a transfer that
+    /// dies in the middle.
+    #[cfg(feature = "ffi")]
+    pub(crate) fn cut_after(mut self, bytes: usize) -> Self {
+        self.cut = Some(bytes);
+        self
     }
     /// Answer only after `delay` — a server slow to write and `fsync`, not a link that stalled.
     pub(crate) fn after(mut self, delay: std::time::Duration) -> Self {
@@ -239,7 +249,7 @@ where
         format!("Content-Length: {body_len}\r\nConnection: close\r\n\r\n").as_bytes(),
     );
     if !is_head {
-        out.extend_from_slice(&resp.body);
+        out.extend_from_slice(&resp.body[..resp.cut.unwrap_or(body_len).min(body_len)]);
     }
     let _ = stream.write_all(&out).await;
     let _ = stream.flush().await;

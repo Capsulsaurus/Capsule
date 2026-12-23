@@ -186,7 +186,9 @@ async fn fetch_one(
         {
             Ok(_) => return Ok(i),
             // Another mirror would not help this device's disk.
-            Err(FetchError::Sink(error)) => return Err(error.into()),
+            Err(FetchError::Sink(error) | FetchError::LocalStorage(error)) => {
+                return Err(error.into());
+            }
             Err(error) => {
                 tracing::warn!(dataset = %dataset.name, mirror, %error, "places: mirror failed");
                 last = error;

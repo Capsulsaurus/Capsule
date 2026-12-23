@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use capsule_core::crypto::encryption::{CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK};
 use capsule_core::crypto::primitives::Argon2Params;
+use capsule_sdk::fetch::RangeOutcome;
 use capsule_sdk::sync::{BlobManifest, BlobRef};
 
 use super::*;
@@ -193,6 +195,15 @@ fn options(out: &Path, scope: RestoreScope) -> RestoreOptions {
     }
 }
 
+/// Where a restore into `out` keeps the original addressed by `hash` until it is complete.
+fn staged_original(out: &Scratch, hash: &str) -> PathBuf {
+    out.path().join(STAGING_DIR).join(format!("{hash}.opening"))
+}
+
+/// One STREAM chunk, opened and sealed: what a resume of these tests holds.
+const HELD_PLAINTEXT: u64 = PLAINTEXT_CHUNK as u64;
+const HELD_CIPHERTEXT: u64 = CIPHERTEXT_CHUNK as u64;
+
 /// A server reached the way [`capsule_sdk::fetch::HttpBlobSource`] reaches it: each `Range` is
 /// read whole and answered `Complete`, and a response whose body drops hands over nothing
 /// (`Partial` with no bytes). After `windows` answered requests for `drop_hash`, the next body
@@ -275,12 +286,12 @@ fn a_restore_always_asks_for_bounded_windows() {
 }
 
 /// The resume property over the production source's semantics: an `unmetered` run whose
-/// connection drops mid-original keeps every whole window that landed, and the next run asks
+/// connection drops mid-original keeps every whole chunk that landed, and the next run asks
 /// only for the bytes after them. Time is paused, so the fetcher's backoff after the dropped
 /// body costs nothing.
 #[tokio::test(start_paused = true)]
 async fn an_interrupted_restore_resumes_over_whole_window_responses() {
-    const WINDOW: u64 = 32 * 1024;
+    const WINDOW: u64 = 48 * 1024;
     let fx = fixture("http-resume", 1);
     let out = Scratch::new("http-resume-out");
     let asset = fx.assets[0];
@@ -307,16 +318,13 @@ async fn an_interrupted_restore_resumes_over_whole_window_responses() {
             .all(|(_, max_len)| *max_len == Some(WINDOW)),
         "an unmetered restore still asks for bounded windows"
     );
-    let part = out
-        .path()
-        .join(STAGING_DIR)
-        .join(format!("{}.part", original.ciphertext_hash));
+    let staged = staged_original(&out, &original.ciphertext_hash);
     assert_eq!(
-        std::fs::metadata(&part)
-            .expect("the part file is kept")
+        std::fs::metadata(&staged)
+            .expect("the staging file is kept")
             .len(),
-        2 * WINDOW,
-        "every whole window that landed is on disk"
+        HELD_PLAINTEXT,
+        "every whole chunk that landed is on disk, opened"
     );
 
     let resumed = HttpLikeSource::new(fx.blobs.clone());
@@ -330,18 +338,18 @@ async fn an_interrupted_restore_resumes_over_whole_window_responses() {
             .requests_for(&original.ciphertext_hash)
             .first()
             .copied(),
-        Some((2 * WINDOW, Some(WINDOW))),
-        "the first request for the original starts where the part file ends"
+        Some((HELD_CIPHERTEXT, Some(WINDOW))),
+        "the first request for the original starts where the held chunks end"
     );
-    assert_eq!(restored.resumed_bytes, 2 * WINDOW);
-    assert_eq!(restored.fetched_bytes, original.size - 2 * WINDOW);
+    assert_eq!(restored.resumed_bytes, HELD_CIPHERTEXT);
+    assert_eq!(restored.fetched_bytes, original.size - HELD_CIPHERTEXT);
     assert_eq!(
         restored_bytes(restored),
         fx.workspace
             .read_plaintext(&asset)
             .expect("the library's copy")
     );
-    assert!(!part.exists(), "a verified blob's part file is removed");
+    assert!(!staged.exists(), "a restored original leaves staging");
 }
 
 fn outcome_of(summary: &RestoreSummary, asset: Uuid) -> &AssetRestoreOutcome {
@@ -402,10 +410,7 @@ async fn a_restore_writes_byte_identical_originals() {
     let staged: Vec<_> = std::fs::read_dir(out.path().join(STAGING_DIR))
         .expect("the staging directory exists")
         .collect();
-    assert!(
-        staged.is_empty(),
-        "no part or temporary file is left behind"
-    );
+    assert!(staged.is_empty(), "no temporary file is left behind");
 }
 
 /// Heap accounting for the bounded-memory test: every allocation and free made **on the calling
@@ -528,7 +533,7 @@ fn a_restore_holds_a_window_not_the_original() {
     );
 }
 
-/// The resume property: a run cut off mid-original leaves the bytes it received in a part
+/// The resume property: a run cut off mid-original leaves the chunks it opened in the staging
 /// file, and the next run asks the server only for the bytes after them.
 #[tokio::test]
 async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
@@ -536,7 +541,7 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     let out = Scratch::new("resume-out");
     let asset = fx.assets[0];
     let original = fx.entries[0].blobs.original.clone().expect("an original");
-    let cut_at = original.size / 3;
+    let cut_at = original.size * 2 / 3;
 
     let mut dropping = MockSource::new(fx.blobs.clone());
     dropping.cut = Some((original.ciphertext_hash.clone(), cut_at));
@@ -552,15 +557,12 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     let failed = outcome_of(&first, asset);
     assert_eq!(failed.error.as_ref().expect("a reason").kind, "fetch");
     assert_eq!(failed.fetched_bytes, cut_at);
-    let part = out
-        .path()
-        .join(STAGING_DIR)
-        .join(format!("{}.part", original.ciphertext_hash));
+    let staged = staged_original(&out, &original.ciphertext_hash);
     assert_eq!(
-        std::fs::metadata(&part)
-            .expect("the part file is kept")
+        std::fs::metadata(&staged)
+            .expect("the staging file is kept")
             .len(),
-        cut_at
+        HELD_PLAINTEXT
     );
     assert!(
         failed_run_reason(&first).is_some(),
@@ -580,18 +582,58 @@ async fn an_interrupted_restore_resumes_without_refetching_held_bytes() {
     assert_eq!(restored.status, AssetRestoreStatus::Restored, "{second:#?}");
     assert_eq!(
         resumed.requests_for(&original.ciphertext_hash),
-        vec![cut_at],
-        "the only request for the original starts where the part file ends"
+        vec![HELD_CIPHERTEXT],
+        "the only request for the original starts where the held chunks end"
     );
-    assert_eq!(restored.resumed_bytes, cut_at);
-    assert_eq!(restored.fetched_bytes, original.size - cut_at);
+    assert_eq!(restored.resumed_bytes, HELD_CIPHERTEXT);
+    assert_eq!(restored.fetched_bytes, original.size - HELD_CIPHERTEXT);
     assert_eq!(
         restored_bytes(restored),
         fx.workspace
             .read_plaintext(&asset)
             .expect("the library's copy")
     );
-    assert!(!part.exists(), "a verified blob's part file is removed");
+    assert!(!staged.exists(), "a restored original leaves staging");
+}
+
+/// A held prefix that changed on disk is caught by the content address over the whole, dropped,
+/// and the original fetched again from its first byte in the same run.
+#[tokio::test]
+async fn a_damaged_staging_file_is_dropped_and_the_original_fetched_again() {
+    let fx = fixture("damaged", 1);
+    let out = Scratch::new("damaged-out");
+    let asset = fx.assets[0];
+    let original = fx.entries[0].blobs.original.clone().expect("an original");
+    let staged = staged_original(&out, &original.ciphertext_hash);
+    std::fs::create_dir_all(staged.parent().expect("a directory")).expect("staging");
+    // One chunk that was never the original's, and the torn start of a second.
+    std::fs::write(&staged, vec![0u8; PLAINTEXT_CHUNK + 100]).expect("the staging file writes");
+
+    let source = MockSource::new(fx.blobs.clone());
+    let summary = restore_entries(
+        &fx.workspace,
+        &source,
+        fx.entries.clone(),
+        &options(out.path(), RestoreScope::Library),
+    )
+    .await
+    .expect("the run completes");
+    let restored = outcome_of(&summary, asset);
+    assert_eq!(
+        restored.status,
+        AssetRestoreStatus::Restored,
+        "{summary:#?}"
+    );
+    assert_eq!(
+        source.requests_for(&original.ciphertext_hash),
+        vec![HELD_CIPHERTEXT, 0]
+    );
+    assert_eq!(
+        restored_bytes(restored),
+        fx.workspace
+            .read_plaintext(&asset)
+            .expect("the library's copy")
+    );
 }
 
 /// A restored asset is in place: the next run reports it and sends no request at all.
@@ -778,7 +820,15 @@ async fn a_library_without_the_album_keys_restores_nothing() {
             .expect("the staging directory exists")
             .count(),
         0,
-        "the unopened original leaves no staging or part file behind"
+        "the unopened original leaves nothing in staging"
+    );
+    assert!(
+        fx.entries[0]
+            .blobs
+            .original
+            .iter()
+            .all(|original| source.requests_for(&original.ciphertext_hash).is_empty()),
+        "an original that cannot be opened is not fetched"
     );
     assert_eq!(
         failed_run_reason(&summary).as_deref(),
@@ -786,10 +836,10 @@ async fn a_library_without_the_album_keys_restores_nothing() {
     );
 }
 
-/// Bytes that do not hash to their content address are refused, and their part file is
+/// Bytes that do not hash to their content address are refused, and their staging file is
 /// removed so the next run fetches them afresh rather than resuming from a bad prefix.
 #[tokio::test]
-async fn a_corrupt_blob_is_refused_and_its_part_file_discarded() {
+async fn a_corrupt_blob_is_refused_and_its_staging_file_discarded() {
     let fx = fixture("corrupt", 1);
     let out = Scratch::new("corrupt-out");
     let original = fx.entries[0].blobs.original.clone().expect("an original");
@@ -812,12 +862,7 @@ async fn a_corrupt_blob_is_refused_and_its_part_file_discarded() {
         summary.outcomes[0].error.as_ref().expect("a reason").kind,
         "fetch"
     );
-    assert!(
-        !out.path()
-            .join(STAGING_DIR)
-            .join(format!("{}.part", original.ciphertext_hash))
-            .exists()
-    );
+    assert!(!staged_original(&out, &original.ciphertext_hash).exists());
     assert_eq!(
         present_stems(out.path()).expect("the output reads").len(),
         0
@@ -848,7 +893,7 @@ async fn an_original_awaiting_upload_fails_without_a_request() {
     assert_eq!(source.request_count(), 0);
 }
 
-/// The original's address becomes a part file's name, so an address that is not a SHA-256 in
+/// The original's address becomes a staging file's name, so an address that is not a SHA-256 in
 /// hex never reaches the filesystem: a hostile feed cannot name a path outside staging.
 #[tokio::test]
 async fn an_original_address_that_is_not_a_hash_never_names_a_file() {
@@ -875,23 +920,11 @@ async fn an_original_address_that_is_not_a_hash_never_names_a_file() {
         summary.outcomes[0].error.as_ref().expect("a reason").kind,
         "malformed_feed"
     );
-    assert!(!out.path().join("escaped.part").exists());
+    assert!(!out.path().join("escaped.opening").exists());
     assert!(
         source.requests_for("../../escaped").is_empty(),
         "nothing is requested for it either"
     );
-}
-
-/// A part file longer than its blob cannot be a prefix of it, so it is started over.
-#[tokio::test]
-async fn a_part_file_longer_than_its_blob_is_started_over() {
-    let dir = Scratch::new("long-part");
-    let part = dir.path().join("x.part");
-    std::fs::write(&part, vec![7u8; 32]).expect("the part file writes");
-    let source = MockSource::new(HashMap::new());
-    let persisting = ResumingSource::open(&source, &part, 16).expect("it opens");
-    assert_eq!(persisting.held_len(), 0);
-    assert_eq!(std::fs::metadata(&part).expect("it exists").len(), 0);
 }
 
 /// **The `--json` contract.** One document: the totals, and per asset its status, path and

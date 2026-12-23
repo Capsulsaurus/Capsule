@@ -92,8 +92,8 @@ pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::sync_apply::{
-    Adoption, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead, RemoteOriginal,
-    SyncApplyOutcome, hash_ciphertext_from,
+    Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
+    RemoteOriginal, SyncApplyOutcome, hash_ciphertext_from,
 };
 pub use self::unanchored::{UnanchoredShape, UnanchoredSidecar, unanchored_sidecars};
 pub use self::upload::{

@@ -84,6 +84,24 @@ pub const fn ciphertext_len(plaintext_size: u64) -> u64 {
     plaintext_size + chunk_count(plaintext_size) * TAG_LEN as u64
 }
 
+/// How much of an interrupted decryption's output can be taken up again
+/// ([`StreamDecryptor::take_held`]): of `written` plaintext bytes, those in whole chunks that are
+/// not the last of a `ciphertext_size`-byte ciphertext. What lies past it is cut off and opened
+/// again.
+#[must_use]
+pub const fn held_plaintext(written: u64, ciphertext_size: u64) -> u64 {
+    let before_last = ciphertext_size
+        .div_ceil(CIPHERTEXT_CHUNK as u64)
+        .saturating_sub(1);
+    let whole = written / PLAINTEXT_CHUNK as u64;
+    let taken = if whole < before_last {
+        whole
+    } else {
+        before_last
+    };
+    taken * PLAINTEXT_CHUNK as u64
+}
+
 /// The STREAM-BE32 nonce of chunk `index`: `prefix(7) ‖ counter_be32(4) ‖ last_flag(1)`.
 fn chunk_nonce(nonce_prefix: &[u8; NONCE_PREFIX_LEN], index: u32, is_last: bool) -> [u8; 12] {
     let mut nonce = [0u8; 12];
@@ -335,8 +353,14 @@ impl<R: Read + io::Seek> CiphertextReader<R> {
 /// Plaintext reaches the inner writer chunk by chunk, each chunk authenticated before it is
 /// written; the whole file is authentic only once `finish` returns `Ok`. A caller that writes
 /// to a file must treat it as unverified, and discard it, until then.
+///
+/// A decryption that stopped partway is taken up again from the plaintext it wrote: hand each
+/// whole chunk of it back through [`take_held`](Self::take_held), which returns the ciphertext it
+/// came from, then feed what follows.
 pub struct StreamDecryptor<W> {
-    decryptor: Option<DecryptorBE32<Aes256Gcm>>,
+    /// The cipher, until a chunk fails to authenticate.
+    cipher: Option<Aes256Gcm>,
+    nonce_prefix: [u8; NONCE_PREFIX_LEN],
     pending: Vec<u8>,
     index: u32,
     inner: W,
@@ -356,19 +380,71 @@ impl<W: Write> StreamDecryptor<W> {
     pub fn new(file_key: &[u8; 32], nonce_prefix: &[u8; NONCE_PREFIX_LEN], inner: W) -> Self {
         let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(file_key));
         Self {
-            decryptor: Some(DecryptorBE32::from_aead(
-                cipher,
-                GenericArray::from_slice(nonce_prefix),
-            )),
+            cipher: Some(cipher),
+            nonce_prefix: *nonce_prefix,
             pending: Vec::with_capacity(2 * CIPHERTEXT_CHUNK),
             index: 0,
             inner,
         }
     }
 
+    /// Take the next chunk as already opened: `plaintext` is what an earlier decryption of this
+    /// ciphertext wrote for it. Returns the ciphertext it came from, for a content address over
+    /// the whole, and writes nothing.
+    ///
+    /// Only a chunk that is not the last can be taken, before any ciphertext was fed
+    /// ([`held_plaintext`] says how much of a file qualifies). Nothing here can tell a chunk that
+    /// was damaged on disk: its ciphertext comes out different, and the content address over the
+    /// whole does not match.
+    ///
+    /// # Panics
+    ///
+    /// When `plaintext` is not exactly [`PLAINTEXT_CHUNK`] bytes, or ciphertext was already fed.
+    pub fn take_held(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, StreamError> {
+        assert!(
+            self.pending.is_empty() && plaintext.len() == PLAINTEXT_CHUNK,
+            "held plaintext is taken in whole chunks, before any ciphertext"
+        );
+        let cipher = self.cipher.as_ref().ok_or(StreamError::Auth(self.index))?;
+        let nonce = chunk_nonce(&self.nonce_prefix, self.index, false);
+        let ciphertext = cipher
+            .encrypt(Nonce::from_slice(&nonce), plaintext)
+            .map_err(|_| StreamError::Auth(self.index))?;
+        self.advance()?;
+        Ok(ciphertext)
+    }
+
+    /// The writer plaintext goes to.
+    pub fn get_mut(&mut self) -> &mut W {
+        &mut self.inner
+    }
+
+    /// Move to the next chunk. The counter never wraps: that would reuse a nonce.
+    fn advance(&mut self) -> Result<(), StreamError> {
+        self.index = self
+            .index
+            .checked_add(1)
+            .ok_or(StreamError::Auth(self.index))?;
+        Ok(())
+    }
+
+    /// Open one chunk of the pending ciphertext, or fail for good.
+    fn open(&mut self, len: usize, is_last: bool) -> Result<Vec<u8>, StreamError> {
+        let nonce = chunk_nonce(&self.nonce_prefix, self.index, is_last);
+        let opened = self.cipher.as_ref().and_then(|cipher| {
+            cipher
+                .decrypt(Nonce::from_slice(&nonce), &self.pending[..len])
+                .ok()
+        });
+        opened.ok_or_else(|| {
+            self.cipher = None;
+            StreamError::Auth(self.index)
+        })
+    }
+
     /// Feed the next ciphertext bytes.
     pub fn update(&mut self, mut data: &[u8]) -> Result<(), StreamError> {
-        if self.decryptor.is_none() {
+        if self.cipher.is_none() {
             return Err(StreamError::Auth(self.index));
         }
         while !data.is_empty() {
@@ -376,18 +452,10 @@ impl<W: Write> StreamDecryptor<W> {
             self.pending.extend_from_slice(&data[..take]);
             data = &data[take..];
             while self.pending.len() > CIPHERTEXT_CHUNK {
-                let decryptor = self
-                    .decryptor
-                    .as_mut()
-                    .ok_or(StreamError::Auth(self.index))?;
-                let opened = decryptor.decrypt_next(&self.pending[..CIPHERTEXT_CHUNK]);
-                let Ok(pt) = opened else {
-                    self.decryptor = None;
-                    return Err(StreamError::Auth(self.index));
-                };
+                let pt = self.open(CIPHERTEXT_CHUNK, false)?;
                 self.inner.write_all(&pt)?;
                 self.pending.drain(..CIPHERTEXT_CHUNK);
-                self.index += 1;
+                self.advance()?;
             }
         }
         Ok(())
@@ -395,10 +463,7 @@ impl<W: Write> StreamDecryptor<W> {
 
     /// Open the final chunk and return the inner writer.
     pub fn finish(mut self) -> Result<W, StreamError> {
-        let decryptor = self.decryptor.take().ok_or(StreamError::Auth(self.index))?;
-        let pt = decryptor
-            .decrypt_last(self.pending.as_slice())
-            .map_err(|_| StreamError::Auth(self.index))?;
+        let pt = self.open(self.pending.len(), true)?;
         self.inner.write_all(&pt)?;
         self.inner.flush()?;
         Ok(self.inner)

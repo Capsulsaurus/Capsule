@@ -150,9 +150,12 @@ extension FFISyncDriver {
         }
     }
 
-    /// Fetch `blob` into a fresh file in the staging directory.
+    /// Fetch `blob` into the staging directory, under its content address: a
+    /// fetch that was cut off left its partial beside that name, and the
+    /// session resumes from it. An address that is not one is refused by the
+    /// session before the file system sees it.
     private func fetchStaged(_ blob: FfiBlobRef) async throws -> URL {
-        let staged = stagingDirectory.appending(path: UUID().uuidString)
+        let staged = stagingDirectory.appending(path: blob.ciphertextHash)
         do {
             try await verbs.fetchBlob(hash: blob.ciphertextHash, size: blob.size, to: staged)
         } catch {

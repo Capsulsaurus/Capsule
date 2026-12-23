@@ -48,7 +48,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as BASE64URL;
 use serde::Serialize;
 use tracing::instrument;
 
-use crate::fetch::{BlobSource, RangeOutcome};
+use crate::fetch::{
+    BlobSource, RangeOutcome, RangeSink, StreamedRange, collect_range, range_header,
+    stream_blob_answer,
+};
 use crate::sync::{SyncConsumer, SyncCursor, SyncError, SyncPage};
 use crate::{net, rest};
 
@@ -552,12 +555,16 @@ impl std::fmt::Debug for CapabilityBlobSource {
 
 impl BlobSource for CapabilityBlobSource {
     async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
-        // A zero-length window would be malformed; the fetcher never asks for one when bytes
-        // remain, so it is read as the open-ended remainder.
-        let range = match max_len {
-            Some(len) if len > 0 => format!("bytes={start}-{}", start + len - 1),
-            _ => format!("bytes={start}-"),
-        };
+        collect_range(self, hash, start, max_len).await
+    }
+
+    async fn stream_range(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
         // Signed per range: the fetcher's next range is a new request, and the home server
         // accepts each signature once.
         let signature = match request_signature(
@@ -569,64 +576,21 @@ impl BlobSource for CapabilityBlobSource {
             Ok(signature) => signature,
             Err(error) => {
                 tracing::error!(%error, "a federated blob request could not be signed");
-                return RangeOutcome::Status {
+                return StreamedRange::Status {
                     status: 0,
                     code: None,
                 };
             }
         };
         let params = rest::GetBlobParams {
-            range: Some(range),
+            range: Some(range_header(start, max_len)),
             x_capsule_request_signature: Some(signature),
             ..rest::GetBlobParams::from(rest::GetBlobParamsRequired {
                 x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
             })
         };
-        match self.client.get_blob(hash.to_owned(), params).await {
-            Ok(response) => {
-                let bytes = match response.into_inner() {
-                    rest::GetBlobResponse::Status200(bytes)
-                    | rest::GetBlobResponse::Status206(bytes) => bytes,
-                };
-                RangeOutcome::Complete {
-                    bytes: bytes.to_vec(),
-                }
-            }
-            Err(rest::Error::Api(response)) => {
-                let (status, code) = describe(response.into_inner());
-                RangeOutcome::Status { status, code }
-            }
-            Err(error) => {
-                tracing::debug!(%error, "a federated blob range request failed in transport");
-                RangeOutcome::Status {
-                    status: 0,
-                    code: None,
-                }
-            }
-        }
-    }
-}
-
-/// The status and the stable code a declared blob refusal carries.
-///
-/// Exhaustive over the generated enum on purpose: a status the contract adds later is a compile
-/// error here rather than a silent `0` the fetcher would read as a transport failure.
-fn describe(error: rest::GetBlobError) -> (u16, Option<String>) {
-    let coded =
-        |status: u16, problem: Box<rest::types::CodedProblem>| (status, Some(problem.code.clone()));
-    match error {
-        rest::GetBlobError::Status304 => (304, None),
-        rest::GetBlobError::Status400(problem) => coded(400, problem),
-        rest::GetBlobError::Status401(problem) => coded(401, problem),
-        rest::GetBlobError::Status403(problem) => coded(403, problem),
-        rest::GetBlobError::Status404(problem) => coded(404, problem),
-        rest::GetBlobError::Status409(problem) => coded(409, problem),
-        rest::GetBlobError::Status410(problem) => coded(410, problem),
-        rest::GetBlobError::Status412 => (412, None),
-        rest::GetBlobError::Status413(problem) => coded(413, problem),
-        rest::GetBlobError::Status416(problem) => coded(416, problem),
-        rest::GetBlobError::Status429(problem) => coded(429, problem),
-        rest::GetBlobError::Status503(problem) => coded(503, problem),
+        let answer = self.client.get_blob_stream(hash.to_owned(), params).await;
+        stream_blob_answer(answer, start, sink).await
     }
 }
 
