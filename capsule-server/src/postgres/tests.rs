@@ -564,6 +564,95 @@ mod postgres_conformance {
         );
     }
 
+    /// `000045` revokes every upload link made before it, at the time of the migration unless the
+    /// owner had revoked it already, forgets their passphrase verifiers, and leaves what guests
+    /// sent through them in the inbox with zeroes where the descriptor was not kept (#1511, #1637).
+    #[tokio::test]
+    async fn the_drop_fields_migration_revokes_earlier_links_and_keeps_their_drops() {
+        const NAME: &str = "m20260902_000045_drop_bound_fields";
+        let Some(database) = testing::start("the drop fields migration").await else {
+            return;
+        };
+        let connection = database.connection();
+        roll_back_to_before(connection, NAME)
+            .await
+            .expect("empty tables roll back");
+        connection
+            .execute_unprepared(
+                "INSERT INTO drop_links (opaque_id, owner_id, crypto_suite_id, protocol_version, \
+                   single_use, passphrase_verifier, used_bytes, used_files, revoked_at) VALUES \
+                   ('open', 'ada', 1, '1', false, '\\x0102', 7, 1, NULL), \
+                   ('revoked', 'ada', 1, '1', false, NULL, 0, 0, 41); \
+                 INSERT INTO drop_pending (upload_id, drop_id, opaque_id, owner_id, kem_ct, \
+                   content_type, suggested_filename, size) VALUES \
+                   ('session', 'arriving', 'open', 'ada', '\\x03', 'image/jpeg', 'a.jpg', 5); \
+                 INSERT INTO drop_inbox (drop_id, owner_id, opaque_id, address, size, \
+                   content_type, kem_ct, suggested_filename, received_at, adopting) VALUES \
+                   ('waiting', 'ada', 'open', decode(repeat('0f', 32), 'hex'), 7, 'image/jpeg', \
+                    '\\x04', 'b.jpg', 43, false)",
+            )
+            .await
+            .expect("rows of the old shape");
+        let read = async |sql: &str| {
+            connection
+                .query_all_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    sql.to_owned(),
+                ))
+                .await
+                .expect("a query")
+                .iter()
+                .map(|row| row.try_get_by_index::<String>(0).expect("a text column"))
+                .collect::<Vec<_>>()
+        };
+
+        let before = jiff::Timestamp::now().as_microsecond();
+        server_migration::Migrator::up(connection, None)
+            .await
+            .expect("the migration applies over links and drops");
+        let after = jiff::Timestamp::now().as_microsecond();
+
+        assert_eq!(
+            read(
+                "SELECT concat_ws(' ', opaque_id, revoked_at = created_at, \
+                   passphrase_verifier IS NULL, sealed_drop_key IS NULL, used_bytes, used_files) \
+                 FROM drop_links ORDER BY opaque_id"
+            )
+            .await,
+            ["open t t t 7 1", "revoked f t t 0 0"]
+        );
+        assert_eq!(
+            read("SELECT revoked_at::text FROM drop_links WHERE opaque_id = 'revoked'").await,
+            ["41"],
+            "a revocation keeps its own time"
+        );
+        // The time comes from the database's clock, which is this machine's but is read apart.
+        let slack = 60_000_000;
+        let revoked: i64 = read("SELECT revoked_at::text FROM drop_links WHERE opaque_id = 'open'")
+            .await[0]
+            .parse()
+            .expect("microseconds");
+        assert!(
+            (before - slack..=after + slack).contains(&revoked),
+            "{revoked} is not the time of the migration, {before} to {after}"
+        );
+        for (table, kept) in [
+            ("drop_pending", "arriving open ada 5 03 0 0 00000000000000"),
+            ("drop_inbox", "waiting open ada 7 04 0 0 00000000000000"),
+        ] {
+            assert_eq!(
+                read(&format!(
+                    "SELECT concat_ws(' ', drop_id, opaque_id, owner_id, size, \
+                       encode(kem_ct, 'hex'), plaintext_size, chunk_size, \
+                       encode(nonce_prefix, 'hex')) FROM {table}"
+                ))
+                .await,
+                [kept],
+                "{table}"
+            );
+        }
+    }
+
     /// The versions `ledger` records, oldest first.
     async fn ledger_versions(
         connection: &sea_orm::DatabaseConnection,
