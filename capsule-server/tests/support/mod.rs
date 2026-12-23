@@ -2788,7 +2788,7 @@ impl UploadSessionStore for SwitchableUploads {
         upload: &'a UploadId,
         failure_code: &'a str,
     ) -> StoreFuture<'a, capsule_server::store::UnclaimedFail> {
-        if self.is_down() {
+        if self.refuses_status_write() {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.fail_unclaimed(upload, failure_code)
@@ -2859,6 +2859,8 @@ pub(crate) struct SwallowingBlobs {
     full_next_append: AtomicBool,
     /// Answer the next `begin` as a full disk would, staging nothing.
     full_next_begin: AtomicBool,
+    /// Fail the next commit with `StorageFull`, its stage kept.
+    full_next_commit: AtomicBool,
     /// Whether the store refuses new upload bytes and nothing else, as one below its free-space
     /// reserve does.
     below_reserve: AtomicBool,
@@ -2896,6 +2898,7 @@ impl SwallowingBlobs {
             swallow: AtomicBool::new(false),
             full_next_append: AtomicBool::new(false),
             full_next_begin: AtomicBool::new(false),
+            full_next_commit: AtomicBool::new(false),
             below_reserve: AtomicBool::new(false),
             held_appends: Mutex::new(None),
             held_commits: Mutex::new(None),
@@ -2943,6 +2946,12 @@ impl SwallowingBlobs {
     /// Fail the next `begin` with `ENOSPC`, as a disk with no room for a new stage would.
     pub(crate) fn fill_disk_on_next_begin(&self) {
         self.full_next_begin.store(true, Ordering::SeqCst);
+    }
+
+    /// Fail the next commit with `ENOSPC`, as a disk that filled after the last range landed
+    /// would. The stage stays, as it does when a rename or its directory flush finds no room.
+    pub(crate) fn fill_disk_on_next_commit(&self) {
+        self.full_next_commit.store(true, Ordering::SeqCst);
     }
 
     /// Park every subsequent append until the returned hold releases it.
@@ -3185,6 +3194,11 @@ impl BlobStore for SwallowingBlobs {
         Box::pin(async move {
             if self.degraded.load(Ordering::SeqCst) {
                 return Err(BlobError::Degraded);
+            }
+            if self.full_next_commit.swap(false, Ordering::SeqCst) {
+                return Err(BlobError::StorageFull {
+                    operation: "commit a staged file",
+                });
             }
             let placement = self.inner.commit(upload, address).await?;
             if let Some(hold) = hold {
@@ -5070,6 +5084,7 @@ impl Fixture {
             index_fault.clone(),
             authority.clone(),
             QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
+            dropstore.clone(),
             clock.clone(),
             UploadPolicy::default().with_chunk_pace(chunk_pace.clone()),
         );
@@ -5084,7 +5099,6 @@ impl Fixture {
                 passwords: accounts.clone(),
                 challenges: challenges.clone(),
                 cohorts: cohorts.clone(),
-            dropstore.clone(),
                 tokens: tokens.clone(),
                 account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
@@ -5273,12 +5287,14 @@ impl Fixture {
         let tokens = Arc::new(signer_from(&der, clock.clone()));
         let issued = Arc::new(SwitchableRevocations::new(clock.clone()));
         let quotas = Arc::new(SwitchableQuota::new());
+        let drops = Arc::new(InMemoryDrops::new());
         let upload = UploadContext::new(
             Arc::new(SwitchableUploads::new(clock.clone())),
             blobs.clone(),
             index.clone(),
             authority,
             QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited()),
+            drops.clone(),
             clock.clone(),
             UploadPolicy::default(),
         );
@@ -5287,14 +5303,12 @@ impl Fixture {
                 sessions: Arc::new(SwitchableSessions::new(clock.clone())),
                 accounts: accounts.clone(),
                 registry: accounts.clone(),
-        let drops = Arc::new(InMemoryDrops::new());
                 profiles: accounts.clone(),
                 passwords: accounts,
                 challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
                 cohorts: Arc::new(InMemoryCohorts::new()),
                 tokens: tokens.clone(),
                 account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
-            drops.clone(),
                 clock: clock.clone(),
             }),
             upload: upload.clone(),

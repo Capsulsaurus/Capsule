@@ -314,6 +314,35 @@ async fn a_guest_range_past_the_declared_size_fails_the_session() {
     );
 }
 
+/// A disk that fills after the guest's last chunk landed fails the deposit with the code the probe
+/// reports, files nothing, and gives the link and its owner back what the drop held.
+#[tokio::test]
+async fn a_full_disk_at_the_deposit_commit_is_reported_and_gives_the_link_back() {
+    let fixture = Fixture::with_quota(one_drop());
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'f', 8192);
+    let (id, upload_id) = open_drop(&fixture, &bearer, 48, &bytes).await;
+
+    fixture.blobs.fill_disk_on_next_commit();
+    send(&fixture, &id, &upload_id, &bytes, StatusCode::NO_CONTENT).await;
+    assert_eq!(
+        terminal_status(&fixture, &upload_id).await,
+        "failed_processing"
+    );
+    let status = probed(&fixture, &id, &upload_id).await;
+    assert_eq!(status["error_code"], "error.drop.storage_full");
+    assert_eq!(fixture.blobs.blob_for_test(&checksum(&bytes)).await, None);
+    assert_eq!(fixture.blobs.staged_len_for_test(&upload_id).await, None);
+    assert_eq!(link_totals(&fixture, &id).await, (0, 0));
+    assert_eq!(charged(&fixture).await, 0);
+    assert!(
+        inbox(&fixture, &bearer).await["drops"]
+            .as_array()
+            .expect("drops")
+            .is_empty()
+    );
+}
+
 /// Below the free-space reserve a guest's drop is refused before its link's caps are spent, and
 /// is told to wait.
 #[tokio::test]

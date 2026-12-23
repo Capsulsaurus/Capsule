@@ -97,8 +97,8 @@ use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::moderation::{self, NotActive};
 use crate::problem::{OptionalRetryAfterHeader, RetryAfterHeader, UNAVAILABLE_RETRY};
 use crate::store::{
-    AlbumId, AssetId, BlobRole, CommittedSet, OwnerId, StoreError, UploadId, UploadSessionRecord,
-    UploadSessionStatus, UserId,
+    AlbumId, AssetId, BlobRole, CommittedSet, OwnerId, StoreError, UnclaimedFail, UploadId,
+    UploadSessionRecord, UploadSessionStatus, UserId,
 };
 use crate::upload::advice::{ADVISED_RANGES, Advice, SessionExpiry};
 use crate::upload::body::ChunkBody;
@@ -2235,22 +2235,35 @@ fn new_upload_id() -> UploadId {
     UploadId::new(Uuid::now_v7().to_string())
 }
 
-/// Drop a session's bytes, mark it failed and give its reservation back, for a chunk that
-/// broke the declaration.
+/// Mark a session failed, drop its bytes and give its reservation back, for a chunk that broke
+/// the declaration or could not be made durable.
+///
+/// The status is written first, and a store that does not take it leaves everything as it was:
+/// a session without its stage would refuse every chunk until it expired. A session whose
+/// finalization is claimed is left to its finalizer, which judges the bytes itself.
 async fn abandon_failed(upload: &UploadContext, id: &UploadId, failure_code: &'static str) {
     // Serialised with admission, as a cancellation is: no range is admitted against a session
     // being failed, and one already in flight is never recorded.
     let _turn = chunk::admission_turn(id).await;
+    let failed = match upload.sessions().fail_unclaimed(id, failure_code).await {
+        Ok(UnclaimedFail::Failed(failed)) => failed,
+        Ok(UnclaimedFail::Claimed) => {
+            tracing::debug!(upload_id = %id, failure_code, "a refused chunk's session is claimed or ended; left it");
+            return;
+        }
+        Ok(UnclaimedFail::NotFound) => {
+            tracing::debug!(upload_id = %id, "a failed upload's session was already gone");
+            return;
+        }
+        Err(error) => {
+            tracing::error!(%error, upload_id = %id, "a failed upload's session could not be marked; it stays as it was");
+            return;
+        }
+    };
     if let Err(error) = upload.blobs().abandon(id).await {
         tracing::error!(%error, upload_id = %id, "a failed upload's stage could not be dropped");
     }
-    match upload.sessions().fail_processing(id, failure_code).await {
-        Ok(Some(failed)) => crate::upload::reservation::release_logged(upload, &failed).await,
-        Ok(None) => tracing::debug!(upload_id = %id, "a failed upload's session was already gone"),
-        Err(error) => {
-            tracing::error!(%error, upload_id = %id, "a failed upload's session could not be marked");
-        }
-    }
+    crate::upload::reservation::release_logged(upload, &failed).await;
 }
 
 /// One log line for every store failure, so a support report can name the operation.

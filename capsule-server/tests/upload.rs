@@ -1976,6 +1976,78 @@ async fn a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands()
     );
 }
 
+/// A disk that fills after the last range landed fails the finalization with the code that says
+/// so, commits nothing, and gives the reservation back: the same upload opened again lands.
+#[tokio::test]
+async fn a_full_disk_at_the_finalize_commit_fails_with_storage_full() {
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.blobs.fill_disk_on_next_commit();
+    let code = refused_at_finalization(&fixture, &bearer, &id, 4096, &second).await;
+    assert_eq!(code, "error.upload.storage_full");
+    assert_eq!(fixture.blobs.blob_for_test(&checksum(&whole)).await, None);
+    assert_eq!(fixture.blobs.staged_len_for_test(&id).await, None);
+    let uploader = fixture
+        .uploads
+        .read_for_test(&id)
+        .await
+        .expect("readable")
+        .upload_user_id;
+    let usage = fixture.quotas.usage(&uploader).await.expect("answers");
+    assert_eq!(usage.used, 0, "nothing is stored, so nothing is charged");
+
+    let again = fixture.open_session(&whole, "original", &bearer).await;
+    for (offset, bytes) in [(0, &first), (4096, &second)] {
+        fixture
+            .chunk(&again, offset, bytes, &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(terminal_status(&fixture, &again).await, "completed");
+}
+
+/// A chunk that breaks the declaration ends the session, status first: while the store refuses
+/// that write, the session keeps its stage and still takes the ranges it was opened for.
+#[tokio::test]
+async fn a_refusal_the_store_cannot_record_leaves_the_session_whole() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.uploads.refuse_status_writes(true);
+    let past_the_end = vec![7_u8; 2 * whole.len()];
+    let refused = fixture
+        .chunk(&id, 4096, &past_the_end, &bearer)
+        .send()
+        .await;
+    refused.assert_status(StatusCode::BAD_REQUEST);
+    fixture.uploads.refuse_status_writes(false);
+
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+}
+
 /// A failed flush fails the session, and until a restart the store opens no new one and still
 /// reads (transfer/index.md, F1 and F4).
 #[tokio::test]

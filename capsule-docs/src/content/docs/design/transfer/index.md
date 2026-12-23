@@ -209,7 +209,7 @@ D2. Wall-clock disagreement is never a divergence. Every deadline the server sta
 
 - Write order: `capsule-server/tests/upload.rs::finalization_crash_between_rename_and_commit_leaves_no_dangling_reference` and `capsule-server/tests/upload.rs::a_crash_after_the_ledger_append_leaves_an_entry_and_never_a_row`.
 - Custody and receipt together: `capsule-server/tests/receipts.rs::a_fault_before_the_custody_commit_leaves_neither_row_nor_receipt` and its sibling after the commit.
-- Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
+- Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`, `capsule-server/tests/upload.rs::a_full_disk_at_the_finalize_commit_fails_with_storage_full`, `capsule-server/tests/drops.rs::a_full_disk_at_the_deposit_commit_is_reported_and_gives_the_link_back`.
 - No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
 - Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
 - Repair: `capsule-e2e/tests/case_18_repair_corrupt_blob.rs::e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server`, `capsule-server/tests/upload.rs::a_corrupt_blob_is_uploaded_again_like_any_other`, and the interleavings in `capsule-server/src/loss/tests.rs`.

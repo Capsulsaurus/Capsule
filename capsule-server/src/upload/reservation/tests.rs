@@ -1324,6 +1324,36 @@ async fn a_suspended_owners_guest_drop_gives_its_link_the_slot_back() {
     );
 }
 
+/// A chunk refused after another one completed the drop leaves it to the deposit that was claimed:
+/// its stage, its declaration and its link's slot are the depositor's to spend.
+#[tokio::test]
+async fn a_refused_chunk_leaves_a_claimed_drop_to_its_depositor() {
+    let h = harness();
+    let drops = crate::drop::DropContext::new(Arc::new(InMemoryDrops::new()), h.context.clone());
+    let mut record = session("claimed-drop", UploadSessionStatus::Uploading);
+    record.manifest_envelope = String::new();
+    h.open(record.clone()).await;
+    let link = spent_link(drops.drops(), &record).await;
+    h.context
+        .sessions()
+        .claim_finalize(&record.upload_id)
+        .await
+        .expect("answers");
+
+    crate::drop::deposit::refused(&drops, &record.upload_id, "error.upload.size_exceeded").await;
+
+    assert_eq!(
+        h.status(&record.upload_id).await,
+        (UploadSessionStatus::WaitingForProcessing, None)
+    );
+    let at = Timestamp::from_second(1_800_000_000).expect("in range");
+    assert_eq!(
+        drops.drops().charge(&link, 1, at).await.expect("answers"),
+        Admission::CapExhausted
+    );
+    assert!(!h.unstaged(&record.upload_id).await, "its stage is kept");
+}
+
 #[tokio::test]
 async fn a_pressure_discarded_guest_drop_gives_its_link_the_slot_back() {
     let h = harness();

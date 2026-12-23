@@ -49,7 +49,9 @@ use capsule_i18n::error_codes;
 
 use super::DropContext;
 use crate::blob::{BlobError, ContentAddress};
-use crate::store::{FinalizeClaim, StoreError, UploadId, UploadSessionRecord, UploadSessionStatus};
+use crate::store::{
+    FinalizeClaim, StoreError, UnclaimedFail, UploadId, UploadSessionRecord, UploadSessionStatus,
+};
 use crate::upload::finalize::Recovery;
 
 /// What a deposit did, when it did not fail.
@@ -448,11 +450,24 @@ async fn recompute_hash(
 }
 
 /// Fail a drop session one of its chunks ended: its bytes could not be made durable, or broke its
-/// declaration.
+/// declaration. One whose deposit another chunk already claimed is left to its depositor, which
+/// files the drop or fails it.
 pub(crate) async fn refused(drops: &DropContext, upload: &UploadId, failure_code: &'static str) {
     // Serialised with admission, so no range is admitted against a session being failed.
     let _turn = crate::upload::chunk::admission_turn(upload).await;
-    fail(drops, upload, failure_code).await;
+    let failed = match drops.sessions().fail_unclaimed(upload, failure_code).await {
+        Ok(UnclaimedFail::Failed(failed)) => Some(failed),
+        Ok(UnclaimedFail::Claimed) => {
+            tracing::debug!(%upload, failure_code, "a refused chunk's drop is claimed or ended; left it");
+            return;
+        }
+        Ok(UnclaimedFail::NotFound) => None,
+        Err(error) => {
+            tracing::error!(%upload, %error, "a refused chunk's drop could not be failed; it stays as it was");
+            return;
+        }
+    };
+    give_back(drops, upload, failed.as_deref(), failure_code).await;
 }
 
 /// Leave a claimed session whose drop was not filed terminal: the stage goes, the link gets its
@@ -468,17 +483,29 @@ async fn fail(drops: &DropContext, upload: &UploadId, failure_code: &str) {
             return;
         }
     };
+    give_back(drops, upload, failed.as_ref(), failure_code).await;
+}
+
+/// Give back what a drop that will not be filed held. `failed` is its session, or `None` when
+/// that had already gone. The link comes before the stage: once the stage is gone nothing names
+/// the session again.
+async fn give_back(
+    drops: &DropContext,
+    upload: &UploadId,
+    failed: Option<&UploadSessionRecord>,
+    failure_code: &str,
+) {
+    crate::upload::reservation::refund_link_logged(drops.drops(), upload).await;
     match drops.blobs().abandon(upload).await {
         Ok(dropped) => tracing::debug!(%upload, dropped, "dropped the staged drop"),
         Err(error) => {
             tracing::error!(%upload, %error, "a failed drop's stage could not be dropped");
         }
     }
-    crate::upload::reservation::refund_link_logged(drops.drops(), upload).await;
     if let Some(failed) = failed {
         tracing::info!(%upload, failure_code, "a drop's deposit was refused");
         // The owner's quota last, once the session is no longer live to hold it.
-        crate::upload::reservation::release_logged(drops.upload(), &failed).await;
+        crate::upload::reservation::release_logged(drops.upload(), failed).await;
     } else {
         tracing::debug!(%upload, "a failed drop's session was already gone");
     }
