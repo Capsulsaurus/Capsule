@@ -757,6 +757,14 @@ pub const PUSH_BYTE_BUDGET: u64 = 4 * crate::upload::PROTOCOL_MAX_CHUNK;
 /// at most this many bundles' derivatives in memory.
 pub const PUSH_BATCH_BUNDLES: usize = 4 * crate::upload::queue::MAX_SESSIONS_WINDOW as usize;
 
+/// How long a lane may hold budget with no byte moving before its reservations are revoked
+/// ([`UploadQueue::reclaim_stalled`]).
+///
+/// Above what one request may legitimately hold a range in silence for: the stall bound while it
+/// sends plus the wait for its answer ([`RequestBounds`](crate::net::RequestBounds), 80 s by
+/// default), so a single slow answer is cut by its own request and never by the lane.
+pub const LANE_STALL_AFTER: Duration = Duration::from_mins(2);
+
 /// What every lane of a run shares: the device's one upload queue, and the signal a released
 /// reservation or a finished session sends to the ranges waiting on the budget.
 struct LaneShared {
@@ -841,7 +849,10 @@ impl TransferGate for QueueGate<'_> {
 /// up to the lane's P ranges in flight (`windows.ranges`, never more than the lane client's own
 /// window), lowered by the server's advice. Each lane's
 /// client spends from its lane's shared retry budget, so a failing server costs a bounded number
-/// of retries across all of its bundles.
+/// of retries across all of its bundles. A lane that holds budget for [`LANE_STALL_AFTER`] with
+/// no byte moving is revoked: its bundles return to the front of its queue, the budget goes to
+/// the other lanes, and it is served again one such bound later. A bundle that runs again resumes
+/// the sessions its first run opened.
 ///
 /// Returns each lane's results in the order of its bundles. One bundle's failure is its own:
 /// the others still run.
@@ -853,9 +864,19 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
     budget: u64,
     windows: LaneWindows,
 ) -> Vec<Vec<Result<AssetPushReport, PushError>>> {
-    // No stall reclaim here: each request's own stall bound already cuts a link that stops
-    // moving (`RequestBounds`), and the transfer resumes or fails inside its bundle.
-    let mut queue = UploadQueue::new(budget, Duration::from_secs(3600)).with_windows(windows);
+    push_lanes_within(scheduler, lanes, force, budget, windows, LANE_STALL_AFTER).await
+}
+
+/// [`push_lanes`] under a stall bound of `stall_after`.
+async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
+    scheduler: &StagedScheduler,
+    lanes: &[LanePush<'_, H>],
+    force: bool,
+    budget: u64,
+    windows: LaneWindows,
+    stall_after: Duration,
+) -> Vec<Vec<Result<AssetPushReport, PushError>>> {
+    let mut queue = UploadQueue::new(budget, stall_after).with_windows(windows);
     let mut clients = Vec::with_capacity(lanes.len());
     for (lane_at, lane) in lanes.iter().enumerate() {
         // Each session plans no more ranges than the lane's P lets it reserve; a source that
@@ -865,7 +886,8 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
             lane.client
                 .clone()
                 .with_ranges_window(ranges)
-                .with_lane_retries(queue.lane_retries(&lane.server)),
+                .with_lane_retries(queue.lane_retries(&lane.server))
+                .with_lane_progress(queue.lane_progress(&lane.server)),
         );
         if let Some(cap) = lane.session_cap {
             queue.set_session_cap(&lane.server, cap);
@@ -889,13 +911,12 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
 
     type Running<'f> = std::pin::Pin<
         Box<
-            dyn std::future::Future<
-                    Output = (usize, usize, GrantId, Result<AssetPushReport, PushError>),
-                > + Send
+            dyn std::future::Future<Output = (usize, usize, Result<AssetPushReport, PushError>)>
+                + Send
                 + 'f,
         >,
     >;
-    let mut running: Vec<Running<'_>> = Vec::new();
+    let mut running: Vec<(GrantId, Running<'_>)> = Vec::new();
     loop {
         let admitted: Vec<_> = {
             let mut queue = shared.queue();
@@ -914,7 +935,7 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
                 ranges = grant.ranges,
                 "push: bundle admitted to its lane"
             );
-            running.push(Box::pin(async move {
+            let bundle: Running<'_> = Box::pin(async move {
                 let gate = QueueGate {
                     shared,
                     server: &lane.server,
@@ -929,22 +950,52 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
                     Some(&gate),
                 )
                 .await;
-                (lane_at, bundle_at, grant.id, pushed)
-            }));
+                (lane_at, bundle_at, pushed)
+            });
+            running.push((grant.id, bundle));
         }
-        if running.is_empty() {
+        let resume = shared.queue().next_resume(Instant::now());
+        if running.is_empty() && resume.is_none() {
             break;
         }
-        let (at, (lane_at, bundle_at, grant, pushed)) = std::future::poll_fn(|cx| {
-            for (at, bundle) in running.iter_mut().enumerate() {
+        // Wake to look for a stalled lane while anything runs, and when a paused one may be
+        // served again.
+        let look = (!running.is_empty()).then(|| Instant::now() + stall_after / 4);
+        let wake = [look, resume].into_iter().flatten().min();
+        let finished = std::future::poll_fn(|cx| {
+            for (at, (_, bundle)) in running.iter_mut().enumerate() {
                 if let std::task::Poll::Ready(done) = bundle.as_mut().poll(cx) {
                     return std::task::Poll::Ready((at, done));
                 }
             }
             std::task::Poll::Pending
-        })
-        .await;
-        drop(running.swap_remove(at));
+        });
+        let woken = async {
+            match wake {
+                Some(at) => tokio::time::sleep_until(at.into()).await,
+                None => std::future::pending().await,
+            }
+        };
+        let finished = tokio::select! {
+            biased;
+            finished = finished => Some(finished),
+            () = woken => None,
+        };
+        let Some((at, (lane_at, bundle_at, pushed))) = finished else {
+            let revoked = shared.queue().reclaim_stalled(Instant::now());
+            if !revoked.is_empty() {
+                // Dropping a bundle's future ends its requests; the queue already took its
+                // reservations back and holds its job for the lane's next turn.
+                running.retain(|(grant, _)| !revoked.contains(grant));
+                tracing::warn!(
+                    bundles = revoked.len(),
+                    "push: a stalled lane's bundles were stopped; they run again after the bound"
+                );
+                shared.freed.notify_waiters();
+            }
+            continue;
+        };
+        let (grant, _) = running.swap_remove(at);
         shared.queue().complete(grant, Instant::now());
         shared.freed.notify_waiters();
         if let Err(error) = &pushed {
@@ -952,7 +1003,10 @@ pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
         }
         results[lane_at][bundle_at] = Some(pushed);
     }
-    debug_assert!(shared.queue().is_empty(), "no lane is ever paused here");
+    debug_assert!(
+        shared.queue().is_empty(),
+        "the run ends only when no lane is running or waiting"
+    );
     results
         .into_iter()
         .map(|lane| {

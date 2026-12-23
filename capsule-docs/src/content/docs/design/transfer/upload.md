@@ -140,7 +140,7 @@ H4. A session the caller may not read is the same `404` as one that never existe
 
 H5 (planned #1635). Every reachable failure is a typed rejection, logged with the upload id and code. Today several refusals are not logged.
 
-H6 (planned #1601). A panic in a handler is caught at the router and answered `500` without state. Today the router installs no recovery and the connection dies.
+H6. A panic in a handler is caught at the router and answered `500 error.request.failed`, without state and without a word of the panic. The connection stays up. The contract does not declare it: a panic is a defect, not an answer.
 
 :::
 
@@ -183,7 +183,7 @@ S2. `FailedProcessing` removes the staged bytes and the reservation and keeps th
 
 L1. An unfinished session survives at least 1 hour after its last accepted chunk, or until the 24-hour cap if that comes first, and none outlives 24 hours. Both are advertised as seconds remaining, never as instants.
 
-L2 (planned #1601). Between the two, the server may discard sessions under pressure, least recently progressed first. The discard exists; nothing calls it.
+L2. Between the two, the server discards sessions while its blob store is below its free-space reserve, least recently progressed first, and stops as soon as the store takes new bytes again. It looks once a minute. A session with nothing staged is passed over, since discarding it frees nothing.
 
 L3. Discarded, expired and never-existent sessions are one `404 error.upload.session_not_found`. The client re-creates the session and restarts that blob.
 

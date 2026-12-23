@@ -638,6 +638,36 @@ pub const DEFAULT_LANE_RETRY_BUDGET: u32 = 128;
 /// steadily working lane adds to half its successful requests.
 pub const LANE_SUCCESSES_PER_RETRY: u32 = 2;
 
+/// When anything last moved on one server lane: a piece of a request body handed to the
+/// transport, or bytes of an answer read. Every clone is the same mark, so the client driving the
+/// lane stamps it and the queue holding the lane reads it
+/// ([`UploadQueue::reclaim_stalled`](crate::upload::queue::UploadQueue::reclaim_stalled)).
+///
+/// A slow but live transfer keeps stamping it, however long one range takes; a retry that sends
+/// nothing does not.
+#[derive(Debug, Clone, Default)]
+pub struct LaneProgress(Arc<Mutex<Option<std::time::Instant>>>);
+
+impl LaneProgress {
+    /// Something moved at `now`. An earlier instant than the last mark changes nothing.
+    pub fn mark(&self, now: std::time::Instant) {
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = Some(last.map_or(now, |held| held.max(now)));
+    }
+
+    /// When something last moved, or `None` when nothing has yet.
+    #[must_use]
+    pub fn last(&self) -> Option<std::time::Instant> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// One server lane's shared retry budget (networking doc, Retry Policy Classes: "each server
 /// lane holds one shared retry budget").
 ///
@@ -989,6 +1019,8 @@ enum Phase {
 #[derive(Debug, Clone)]
 pub struct ExchangeProgress {
     phase: std::sync::Arc<std::sync::Mutex<Phase>>,
+    /// The server lane the exchange runs on, told whenever bytes move.
+    lane: LaneProgress,
 }
 
 impl ExchangeProgress {
@@ -999,7 +1031,15 @@ impl ExchangeProgress {
             phase: std::sync::Arc::new(std::sync::Mutex::new(Phase::Waiting {
                 since: tokio::time::Instant::now(),
             })),
+            lane: LaneProgress::default(),
         }
+    }
+
+    /// The same exchange, stamping `lane` whenever its bytes move.
+    #[must_use]
+    pub fn on_lane(mut self, lane: LaneProgress) -> Self {
+        self.lane = lane;
+        self
     }
 
     fn set(&self, phase: Phase) {
@@ -1019,6 +1059,7 @@ impl ExchangeProgress {
 
     /// The body started sending, or a piece of it left, now.
     pub fn on_sent(&self) {
+        self.lane.mark(std::time::Instant::now());
         self.set(Phase::Sending {
             last: tokio::time::Instant::now(),
         });
@@ -1033,6 +1074,7 @@ impl ExchangeProgress {
 
     /// Response bytes arrived — or the head did — now.
     pub fn on_received(&self) {
+        self.lane.mark(std::time::Instant::now());
         self.set(Phase::Receiving {
             last: tokio::time::Instant::now(),
         });

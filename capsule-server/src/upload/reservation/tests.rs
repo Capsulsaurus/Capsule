@@ -1143,6 +1143,59 @@ async fn a_pressure_discard_releases_through_the_one_rule() {
     );
 }
 
+/// Open a session `tag` that last progressed `minutes_ago` with `staged` bytes on the stage.
+async fn stalled(h: &Harness, tag: &str, minutes_ago: i64, staged: u64) -> UploadId {
+    let mut record = session(tag, UploadSessionStatus::Uploading);
+    record.last_progress_at =
+        crate::store::Clock::now(h.clock.as_ref()) - jiff::SignedDuration::from_mins(minutes_ago);
+    record.committed = crate::store::CommittedSet::prefix_of(staged);
+    h.open(record.clone()).await;
+    h.blobs
+        .write_staged(&record.upload_id, 0, &BYTES[..staged as usize])
+        .await
+        .expect("written");
+    record.upload_id
+}
+
+/// L2: a full store takes the least recently progressed session first, and no more than the
+/// space needs. The survival floor holds, and a session with nothing staged is no help.
+#[tokio::test]
+async fn pressure_discards_the_least_recently_progressed_until_writes_are_admitted() {
+    let h = harness();
+    let older = stalled(&h, "older", 180, 10).await;
+    let oldest = stalled(&h, "oldest", 240, 10).await;
+    let newer = stalled(&h, "newer", 90, 10).await;
+    let recent = stalled(&h, "recent", 59, 10).await;
+    let empty = stalled(&h, "empty", 300, 0).await;
+    let relieve = async || {
+        relieve_pressure(&h.context, &InMemoryDrops::new())
+            .await
+            .expect("answers")
+    };
+
+    assert!(
+        relieve().await.is_empty(),
+        "a store with room discards nothing"
+    );
+
+    h.blobs.fill_at(25);
+    assert_eq!(relieve().await, [oldest, older]);
+    assert!(relieve().await.is_empty(), "writes are admitted again");
+
+    h.blobs.fill_at(1);
+    assert_eq!(
+        relieve().await,
+        [newer],
+        "and the floor keeps the last hour's"
+    );
+    for kept in [recent, empty] {
+        assert!(
+            h.sessions.read(&kept).await.expect("answers").is_some(),
+            "{kept} survives"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_pressure_discard_keeps_the_reservation_of_stored_bytes() {
     let h = harness();

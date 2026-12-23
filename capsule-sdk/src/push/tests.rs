@@ -1562,6 +1562,89 @@ async fn a_lanes_ranges_window_lowers_each_sessions_window() {
 }
 
 /// An empty run returns at once, and the run's future can move across threads.
+/// **A stalled lane is revoked and served again.** The first range the server is sent never
+/// gets its answer, well inside the request's own bounds. The lane gives its budget back after
+/// the stall bound, waits one more, and its bundle runs again to the end; the other lane, whose
+/// ranges need that budget, finishes meanwhile.
+#[tokio::test]
+async fn a_stalled_lane_is_revoked_and_runs_again() {
+    const STALL: Duration = Duration::from_millis(400);
+    let (_dir_a, a) = real_bundle();
+    let (_dir_b, b) = real_bundle();
+    let silent = Arc::new(AtomicUsize::new(0));
+    let finished: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let serve = |name: &'static str, stalls: bool| {
+        let (silent, finished) = (silent.clone(), finished.clone());
+        let sessions = AtomicUsize::new(0);
+        MockServer::start(move |req: &MockRequest| {
+            if req.method == "POST" {
+                let id = format!("s-{}", sessions.fetch_add(1, Ordering::SeqCst));
+                return MockResponse::new(201, "Created")
+                    .header("X-Capsule-Offset", "0")
+                    .json_body(format!(
+                        r#"{{"id":{id:?},"upload_url":"/upload/{id}","suggested_chunk_size":262144}}"#
+                    ));
+            }
+            let offset: u64 = req
+                .header("X-Capsule-Offset")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let answer = MockResponse::new(204, "No Content").header(
+                "X-Capsule-Offset",
+                (offset + req.body.len() as u64).to_string(),
+            );
+            if stalls && silent.fetch_add(1, Ordering::SeqCst) == 0 {
+                return answer.after(Duration::from_secs(20));
+            }
+            finished.lock().unwrap().push(name);
+            answer
+        })
+    };
+    let (dead, live) = (serve("dead", true).await, serve("live", false).await);
+    let (dead_client, live_client) = (
+        dead.client(&a.protocol_version),
+        live.client(&b.protocol_version),
+    );
+    let scheduler = StagedScheduler::new(
+        capsule_library::import::UploadPolicy::Full,
+        ConnectionClass::Unmetered,
+    );
+    let held = HashSet::new();
+    let lane = |server: &MockServer, client, bundle| LanePush {
+        server: ServerKey::new(server.base_url()),
+        client,
+        bundles: vec![LaneBundle {
+            bundle,
+            held: &held,
+        }],
+        session_cap: None,
+    };
+    let lanes = [lane(&dead, &dead_client, &a), lane(&live, &live_client, &b)];
+
+    // One byte of budget: the silent range holds all of it.
+    let started = std::time::Instant::now();
+    let results =
+        push_lanes_within(&scheduler, &lanes, false, 1, LaneWindows::new(1, 1), STALL).await;
+    let took = started.elapsed();
+    results[0][0]
+        .as_ref()
+        .expect("the stalled bundle ran again");
+    results[1][0].as_ref().expect("the live lane's bundle");
+    assert!(
+        took >= 2 * STALL,
+        "one bound to notice, one to wait: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "not the server's 20 s: {took:?}"
+    );
+    assert_eq!(
+        *finished.lock().unwrap(),
+        ["live", "live", "live", "dead", "dead", "dead"],
+        "the live lane took the budget the stalled one gave up"
+    );
+}
+
 #[tokio::test]
 async fn an_empty_push_run_returns_nothing() {
     fn assert_send<T: Send>(value: T) -> T {

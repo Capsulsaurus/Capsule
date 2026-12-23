@@ -92,6 +92,7 @@ pub mod moderation;
 pub mod negotiation;
 mod openapi;
 mod page_cache;
+pub mod panics;
 pub mod postgres;
 pub mod problem;
 pub mod quota;
@@ -139,6 +140,10 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
         // scheme's `401`, the gate's own `426` — because each of those is produced beneath this
         // and passes back up through it. See [`negotiation`].
         .intercept(negotiation::Negotiation::new())
+        // Innermost of the router's own: a panic in a group's interceptor, an extractor or a
+        // handler becomes a `500` here, and passes back up through the three above, which code
+        // it, advertise the window on it and stamp its request id. See [`panics`].
+        .intercept(panics::CatchPanics::new())
         // The body-size cap is **not** mounted here. It sits on every group below instead — each
         // group carrying the cap its own operations need — because Kynos refuses two `413`
         // producers on one route, so a router-wide cap would leave no group room for a tighter
@@ -425,8 +430,11 @@ pub fn router() -> Router<App, Propagate, ServerInterceptors, impl Sized> {
 /// `405`). The body-size cap is not in it: each group carries its own (see [`router`] and
 /// [`limits`]), and the groups' stacks are the opaque last parameter of [`router`]'s type.
 pub type ServerInterceptors = Cons<
-    negotiation::Negotiation,
-    Cons<problem::CodedProblems, Cons<request_span::RequestSpan, ()>>,
+    panics::CatchPanics,
+    Cons<
+        negotiation::Negotiation,
+        Cons<problem::CodedProblems, Cons<request_span::RequestSpan, ()>>,
+    >,
 >;
 
 /// Builds the service the server and the in-process tests both drive.

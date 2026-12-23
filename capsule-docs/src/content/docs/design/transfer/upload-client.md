@@ -164,7 +164,7 @@ W4 (planned #1387). Every range in flight reserves its length against one device
 
 W5. Lanes are served round-robin, and a lane serves its lowest tier first and never skips its own head, so one server's originals cannot starve another's index tier.
 
-W6 (planned #1601). A lane with no progress for the stall bound has its reservations revoked: its work returns to the front of its queue and it waits one more bound. The queue implements this; no push calls it.
+W6. A lane that holds budget for the stall bound (2 minutes) while no byte moves on it has its reservations revoked: its work returns to the front of its queue and it waits one more bound. A failed range sent again does not restart the bound, and a lane that only waits, for the budget, a `Retry-After` or a finalization, is not stalled.
 
 W7. A lane's queue is rebuilt from the local index and its own server's truth, never from another's. Losing it loses no work.
 

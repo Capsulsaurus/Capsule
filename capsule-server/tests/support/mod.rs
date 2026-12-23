@@ -2519,6 +2519,7 @@ impl AuthStateStore for SwitchableSessions {
 pub(crate) struct SwitchableUploads {
     inner: InMemoryUploadSessions,
     unavailable: AtomicBool,
+    panics: AtomicBool,
     claim_after_progress: AtomicBool,
     status_writes_refused: AtomicBool,
     /// How many status writes [`Self::refuse_status_writes`] has refused so far.
@@ -2531,10 +2532,17 @@ impl SwitchableUploads {
         Self {
             inner: InMemoryUploadSessions::with_default_ttl(clock),
             unavailable: AtomicBool::new(false),
+            panics: AtomicBool::new(false),
             claim_after_progress: AtomicBool::new(false),
             status_writes_refused: AtomicBool::new(false),
             status_writes_refused_count: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Make every subsequent [`UploadSessionStore::read`] panic, or stop: a defect in a
+    /// handler's own path rather than an outage a port reports.
+    pub(crate) fn panic_on_read(&self, panics: bool) {
+        self.panics.store(panics, Ordering::SeqCst);
     }
 
     /// How many status writes have been refused since the store was built.
@@ -2688,6 +2696,10 @@ impl UploadSessionStore for SwitchableUploads {
     }
 
     fn read<'a>(&'a self, upload: &'a UploadId) -> StoreFuture<'a, Option<UploadSessionRecord>> {
+        assert!(
+            !self.panics.load(Ordering::SeqCst),
+            "the upload store panicked on purpose"
+        );
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }

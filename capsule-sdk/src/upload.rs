@@ -55,9 +55,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::events::{RetryReason, TransferEvent, TransferEvents, millis};
 use crate::net::{
-    ConnectionClass, ExchangeProgress, LaneRetries, PacedBody, RequestBounds, RequestCut,
-    RetryClass, RetryDecision, RetryEngine, RetryVerdict, Sleeper, TokioSleeper, negotiation,
-    within_bounds,
+    ConnectionClass, ExchangeProgress, LaneProgress, LaneRetries, PacedBody, RequestBounds,
+    RequestCut, RetryClass, RetryDecision, RetryEngine, RetryVerdict, Sleeper, TokioSleeper,
+    negotiation, within_bounds,
 };
 
 pub mod advice;
@@ -433,6 +433,8 @@ pub struct UploadTransport {
     auth: UploadAuth,
     /// The per-request stall and response-wait bounds ([`crate::net::within_bounds`]).
     bounds: RequestBounds,
+    /// Stamped whenever a byte of a request on this transport moves.
+    progress: LaneProgress,
 }
 
 impl UploadTransport {
@@ -454,6 +456,7 @@ impl UploadTransport {
             protocol_version: protocol_version.into(),
             auth: UploadAuth::Session(session),
             bounds: RequestBounds::default(),
+            progress: LaneProgress::default(),
         }
     }
 
@@ -476,6 +479,7 @@ impl UploadTransport {
                 token: token.0,
             },
             bounds: RequestBounds::default(),
+            progress: LaneProgress::default(),
         }
     }
 
@@ -486,13 +490,18 @@ impl UploadTransport {
         self
     }
 
+    /// The progress of one exchange on this transport's lane.
+    fn exchange(&self) -> ExchangeProgress {
+        ExchangeProgress::waiting().on_lane(self.progress.clone())
+    }
+
     /// Send an authorized request whose body is small enough to be sent at once: the
     /// response-wait bound runs from the start, then the stall bound over the response body.
     async fn send<F>(&self, build: F) -> Result<reqwest::Response, UploadError>
     where
         F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
     {
-        self.send_tracked(&ExchangeProgress::waiting(), build)
+        self.send_tracked(&self.exchange(), build)
             .await?
             .map_err(|cut| UploadError::Transport(cut.to_string()))
     }
@@ -1737,6 +1746,15 @@ impl UploadClient {
         self
     }
 
+    /// Stamp `progress` whenever a byte of this client's requests moves: the mark the upload
+    /// queue reads to tell a live lane from a stalled one
+    /// ([`UploadQueue::lane_progress`](queue::UploadQueue::lane_progress)).
+    #[must_use]
+    pub fn with_lane_progress(mut self, progress: LaneProgress) -> Self {
+        self.transport.progress = progress;
+        self
+    }
+
     /// The lane retry budget this client spends from.
     #[must_use]
     pub fn lane_retries(&self) -> &LaneRetries {
@@ -2086,7 +2104,7 @@ impl UploadClient {
         let bytes = bytes::Bytes::copy_from_slice(chunk);
         // The stall bound runs while the body is sent, the response-wait bound once it is all
         // sent: a slow link is never cut, a stalled one is.
-        let progress = ExchangeProgress::waiting();
+        let progress = self.transport.exchange();
         let resp = self
             .transport
             .send_tracked(&progress, |http| {

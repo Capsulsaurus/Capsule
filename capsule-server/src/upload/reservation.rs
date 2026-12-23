@@ -496,6 +496,90 @@ pub async fn discard_under_pressure(
     Ok(Some(released))
 }
 
+/// How many sessions one pressure listing reads.
+pub const PRESSURE_BATCH: usize = 64;
+
+/// Discard sessions, least recently progressed first, until the blob store takes new bytes
+/// again. Returns the sessions discarded.
+///
+/// Only a full store is pressure: a degraded one is not helped by freeing space, and one that
+/// admits writes is left alone. A session is a candidate once the survival floor has passed
+/// since it last progressed ([`SURVIVAL_FLOOR`](super::advice::SURVIVAL_FLOOR)), and it is read
+/// again right before its discard, so one that moved since the listing is kept. A session with
+/// nothing staged is passed over: discarding it frees no space. The store is asked again after
+/// each discard, so no more go than the space needs.
+///
+/// # Errors
+///
+/// [`ReleaseError`] when the session store could not list, read or discard a candidate, or a
+/// collaborator could not decide a release. What was already discarded stays discarded.
+#[tracing::instrument(level = "debug", skip(context, drops))]
+pub async fn relieve_pressure(
+    context: &UploadContext,
+    drops: &dyn DropStore,
+) -> Result<Vec<UploadId>, ReleaseError> {
+    let mut discarded = Vec::new();
+    if !under_pressure(context).await {
+        return Ok(discarded);
+    }
+    let horizon = context
+        .clock()
+        .now()
+        .saturating_sub(super::advice::SURVIVAL_FLOOR)
+        .unwrap_or(Timestamp::MIN);
+    // Widened past the candidates that hold nothing, which stay in the listing.
+    let mut passed_over = std::collections::BTreeSet::new();
+    'relief: loop {
+        let candidates = context
+            .sessions()
+            .least_recently_progressed(horizon, passed_over.len() + PRESSURE_BATCH)
+            .await?;
+        let fresh: Vec<_> = candidates
+            .into_iter()
+            .filter(|candidate| !passed_over.contains(candidate))
+            .collect();
+        if fresh.is_empty() {
+            tracing::warn!(
+                discarded = discarded.len(),
+                "the blob store is still full and no more sessions may be discarded"
+            );
+            break;
+        }
+        for candidate in fresh {
+            passed_over.insert(candidate.clone());
+            let Some(record) = context.sessions().read(&candidate).await? else {
+                continue;
+            };
+            if record.committed.covered() == 0 || record.last_progress_at > horizon {
+                tracing::trace!(upload_id = %candidate, "a pressure candidate was passed over");
+                continue;
+            }
+            if discard_under_pressure(context, drops, &candidate)
+                .await?
+                .is_some()
+            {
+                discarded.push(candidate);
+                if !under_pressure(context).await {
+                    break 'relief;
+                }
+            }
+        }
+    }
+    tracing::info!(
+        discarded = discarded.len(),
+        "ran a storage pressure relief pass"
+    );
+    Ok(discarded)
+}
+
+/// Whether the blob store refuses new bytes for want of space.
+async fn under_pressure(context: &UploadContext) -> bool {
+    matches!(
+        context.blobs().admits_writes().await,
+        Err(crate::blob::BlobError::StorageFull { .. })
+    )
+}
+
 /// How many expired reservations one listing reads.
 pub const SWEEP_BATCH: usize = 256;
 
