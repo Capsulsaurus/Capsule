@@ -146,7 +146,9 @@ fn cross_algorithm_ciphertexts_are_rejected_by_length() {
 
 /// The draft's `RandomScalar`: the first 32 bytes of `seed` that are a scalar of the curve.
 fn random_scalar(seed: &[u8]) -> p256::SecretKey {
-    seed.chunks_exact(32)
+    seed.as_chunks::<32>()
+        .0
+        .iter()
         .find_map(|chunk| p256::SecretKey::from_slice(chunk).ok())
         .expect("one candidate is in range")
 }

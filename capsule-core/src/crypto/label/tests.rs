@@ -33,8 +33,8 @@ fn the_check_finds_an_equal_label_and_a_prefix() {
 #[test]
 fn every_label_of_ours_ends_in_a_version() {
     for label in Label::ALL {
-        // The draft that defines X-Wing fixes its label.
-        if *label == Label::XWing {
+        // A draft fixes the text of each KEM combiner's label.
+        if matches!(label, Label::XWing | Label::Mlkem768P256) {
             continue;
         }
         let text = label.as_str();
@@ -60,6 +60,6 @@ fn the_text_of_every_label_is_pinned() {
     let digest = crate::crypto::hash::hash_bytes(all().join("\n").as_bytes());
     assert_eq!(
         digest.to_hex(),
-        "efa453820fc0f7aea4bc77d492cdda4ae0ccb90746beeb12630a2f5876e6769f"
+        "b363ccea3baa84b31ea1857de650895005c5a3bcae0bd8f2dfd9e6cdb79747e9"
     );
 }
