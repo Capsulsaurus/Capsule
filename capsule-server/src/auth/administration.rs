@@ -29,9 +29,10 @@ pub mod postgres;
 
 pub use self::postgres::PostgresAccountLinks;
 use super::directory::{DirectoryError, DirectoryFuture};
+use super::totp::SecondFactorRemoval;
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::gc::Mode;
-use crate::store::{Clock, UserId};
+use crate::store::{AuthStateStore, Clock, StoreError, UserId};
 
 /// How an operator names an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,26 +143,164 @@ pub enum LinkReport {
     },
 }
 
+/// One account whose sessions an operator ended, or would end.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revoked {
+    /// The account.
+    pub user: UserId,
+    /// How many live sessions it had.
+    pub sessions: usize,
+}
+
+/// What [`AccountAdministration::remove_second_factor`] did, or would do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemovalReport {
+    /// No account answers to the selector.
+    NoSuchAccount,
+    /// The account has no second factor, confirmed or pending. Nothing was done.
+    NoSecondFactor(UserId),
+    /// The factor is gone and the account's sessions with it, or would be.
+    Removed(Revoked),
+}
+
+/// The stores an [`AccountAdministration`] acts on. Named rather than ordered, as
+/// [`AuthCollaborators`](crate::auth::AuthCollaborators) is.
+#[derive(Debug, Clone)]
+pub struct AdministrationCollaborators {
+    /// The provider links.
+    pub links: Arc<dyn AccountLinks>,
+    /// The session ledger.
+    pub sessions: Arc<dyn AuthStateStore>,
+    /// The second factors, without their secrets.
+    pub second_factors: Arc<dyn SecondFactorRemoval>,
+    /// Where each act is recorded for the account's owner.
+    pub activity: ActivityContext,
+    /// The clock a write is stamped from.
+    pub clock: Arc<dyn Clock>,
+}
+
 /// The operator's acts on accounts.
 #[derive(Debug, Clone)]
 pub struct AccountAdministration {
     links: Arc<dyn AccountLinks>,
+    sessions: Arc<dyn AuthStateStore>,
+    second_factors: Arc<dyn SecondFactorRemoval>,
     activity: ActivityContext,
     clock: Arc<dyn Clock>,
 }
 
+/// A session store that cannot answer, in the vocabulary every act here fails in.
+fn sessions_unavailable(error: StoreError) -> DirectoryError {
+    DirectoryError::Unavailable {
+        detail: error.to_string(),
+    }
+}
+
 impl AccountAdministration {
     /// The acts over the stores the server serves from.
-    pub fn new(
-        links: Arc<dyn AccountLinks>,
-        activity: ActivityContext,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+    pub fn new(collaborators: AdministrationCollaborators) -> Self {
+        let AdministrationCollaborators {
+            links,
+            sessions,
+            second_factors,
+            activity,
+            clock,
+        } = collaborators;
         Self {
             links,
+            sessions,
+            second_factors,
             activity,
             clock,
         }
+    }
+
+    /// End every session of `user`: the one path every act that signs an account out takes.
+    ///
+    /// It touches no key, directory or data, so the owner signs in again with what they have.
+    async fn end_sessions(&self, user: &UserId, mode: Mode) -> Result<Revoked, DirectoryError> {
+        let sessions = match mode {
+            Mode::DryRun => self.sessions.sessions_for_user(user).await,
+            Mode::Apply => self.sessions.close_all_for_user(user).await,
+        }
+        .map_err(sessions_unavailable)?
+        .len();
+        if mode == Mode::Apply && sessions > 0 {
+            tracing::warn!(%user, sessions, "an operator ended every session of an account");
+            self.activity
+                .record(user, ActivityKind::SessionsRevokedByOperator, None, None)
+                .await;
+        }
+        Ok(Revoked {
+            user: user.clone(),
+            sessions,
+        })
+    }
+
+    /// End every session of the account `selector` names. `None` when there is no such account.
+    ///
+    /// # Errors
+    ///
+    /// [`DirectoryError::Unavailable`] when a store cannot answer.
+    pub async fn revoke_sessions(
+        &self,
+        selector: &AccountSelector,
+        mode: Mode,
+    ) -> Result<Option<Revoked>, DirectoryError> {
+        match self.links.find(selector).await? {
+            Some(account) => self.end_sessions(&account.user_id, mode).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    /// End every session of every account, one account at a time, in id order.
+    ///
+    /// # Errors
+    ///
+    /// [`DirectoryError::Unavailable`] when a store cannot answer. The accounts before the
+    /// failure stay signed out, and running it again reaches the rest.
+    pub async fn revoke_every_session(&self, mode: Mode) -> Result<Vec<Revoked>, DirectoryError> {
+        let users = self
+            .sessions
+            .users_with_sessions()
+            .await
+            .map_err(sessions_unavailable)?;
+        let mut revoked = Vec::with_capacity(users.len());
+        for user in &users {
+            revoked.push(self.end_sessions(user, mode).await?);
+        }
+        Ok(revoked)
+    }
+
+    /// Remove the second factor of the account `selector` names, and end its sessions.
+    ///
+    /// The sessions go first, so a run that fails between the two is finished by running it
+    /// again: a factor that is still there still says there is something to do.
+    ///
+    /// # Errors
+    ///
+    /// [`DirectoryError::Unavailable`] when a store cannot answer.
+    pub async fn remove_second_factor(
+        &self,
+        selector: &AccountSelector,
+        mode: Mode,
+    ) -> Result<RemovalReport, DirectoryError> {
+        let Some(account) = self.links.find(selector).await? else {
+            return Ok(RemovalReport::NoSuchAccount);
+        };
+        let user = account.user_id;
+        if self.second_factors.state(&user).await?.is_none() {
+            return Ok(RemovalReport::NoSecondFactor(user));
+        }
+        let revoked = self.end_sessions(&user, mode).await?;
+        if mode == Mode::Apply {
+            self.second_factors.remove(&user).await?;
+            tracing::warn!(%user, "an operator removed an account's second factor");
+            self.activity
+                .record(&user, ActivityKind::TotpRemovedByOperator, None, None)
+                .await;
+        }
+        Ok(RemovalReport::Removed(revoked))
     }
 
     /// The account `selector` names, or `None`.

@@ -111,7 +111,7 @@ T6. Enrolment gates nothing until a code confirms it. It is refused over a confi
 
 T7. Enrolment requires a fresh credential ([](/design/authorization/#freshness-gated-operations)).
 
-T8. Disabling a factor requires a live code, not only a session. Nobody can remove it for someone who lost their authenticator, so that person is locked out of the account ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)).
+T8. Disabling a factor requires a live code, not only a session. For someone who lost their authenticator, only the operator can remove it, from the server's command line. That ends every session of the account and is recorded in its activity log. It opens no encrypted content (:rule[A1]).
 
 T9. A code is accepted at most once, by compare-and-set on the highest step used. The confirming code is spent like any other.
 
@@ -215,7 +215,7 @@ A directory or session store that cannot answer is a server error, never a refus
 
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.
-- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::a_challenge_opens_one_session_and_a_later_code_reopens_nothing`, `totp.rs::confirming_and_removing_a_factor_are_charged_like_a_sign_in`, `totp.rs::fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
+- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::a_challenge_opens_one_session_and_a_later_code_reopens_nothing`, `totp.rs::confirming_and_removing_a_factor_are_charged_like_a_sign_in`, `totp.rs::fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::an_operator_removes_a_lost_second_factor_and_ends_the_sessions`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
 - Profile: `profile.rs::an_email_cannot_be_changed_through_the_profile` and `profile.rs::a_password_change_ends_every_other_session_and_keeps_this_one`.
 - Refusals: `auth.rs::a_wrong_password_and_an_unknown_account_are_the_same_answer`.
 

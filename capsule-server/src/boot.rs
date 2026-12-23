@@ -61,11 +61,13 @@ use crate::album::{AlbumContext, AlbumStore};
 use crate::app::{App, Modules};
 use crate::attestation::postgres::PostgresReceipts;
 use crate::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey, ReceiptLog};
+use crate::auth::administration::AdministrationCollaborators;
 use crate::auth::oidc::{
     FederatedAccounts, HttpIdentityProvider, IdentityProvider, OidcCollaborators, OidcContext,
     OidcSettings,
 };
-use crate::auth::totp::postgres::PostgresTotp;
+use crate::auth::totp::SecondFactorRemoval;
+use crate::auth::totp::postgres::{PostgresSecondFactorRemoval, PostgresTotp};
 use crate::auth::{
     AccountAdministration, AccountDirectory, AccountKey, AccountLinks, AccountProfiles,
     AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccounts, InMemoryTotp,
@@ -543,9 +545,7 @@ pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootEr
     let (stores, account_stores, adapters) = match config.backends {
         Backends::Memory => {
             warn_in_memory();
-            let account_stores = AccountStores {
-                links: in_memory_accounts(config, &base.clock)?,
-            };
+            let account_stores = AccountStores::in_memory(config, &base.clock)?;
             // A log of its own: the maintenance workers neither finalize nor serve receipts.
             (
                 base.in_memory(Arc::new(InMemoryReceipts::new()), InMemoryFacts::default()),
@@ -564,7 +564,7 @@ pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootEr
             let state = state_stores(config, &connection, &base.clock);
             (
                 base.durable(&connection, &state),
-                AccountStores::durable(&connection),
+                AccountStores::durable(&connection, &state),
                 "the Postgres adapters",
             )
         }
@@ -726,11 +726,13 @@ impl Stores {
             collection = collection.with_attestation(attestation);
         }
         Maintenance {
-            accounts: AccountAdministration::new(
-                accounts.links,
-                ActivityContext::new(self.activity.clone(), self.clock.clone()),
-                self.clock.clone(),
-            ),
+            accounts: AccountAdministration::new(AdministrationCollaborators {
+                links: accounts.links,
+                sessions: accounts.sessions,
+                second_factors: accounts.second_factors,
+                activity: ActivityContext::new(self.activity.clone(), self.clock.clone()),
+                clock: self.clock.clone(),
+            }),
             collection,
             // The same share store as the collector's, so a record the collector keeps for a
             // live link is not one the scrub reports as an orphan (#653).
@@ -1013,15 +1015,28 @@ impl AccountPorts {
 #[derive(Debug)]
 struct AccountStores {
     links: Arc<dyn AccountLinks>,
+    sessions: Arc<dyn AuthStateStore>,
+    second_factors: Arc<dyn SecondFactorRemoval>,
 }
 
 impl AccountStores {
     /// Over the pool alone: a maintenance host holds neither a password verifier nor the
     /// account key.
-    fn durable(connection: &DatabaseConnection) -> Self {
+    fn durable(connection: &DatabaseConnection, state: &PostgresStores) -> Self {
         Self {
             links: Arc::new(PostgresAccountLinks::new(connection.clone())),
+            sessions: state.auth(),
+            second_factors: Arc::new(PostgresSecondFactorRemoval::new(connection.clone())),
         }
+    }
+
+    /// Empty ones, for a command run over the development profile.
+    fn in_memory(config: &Config, clock: &Arc<dyn Clock>) -> Result<Self, BootError> {
+        Ok(Self {
+            links: in_memory_accounts(config, clock)?,
+            sessions: Arc::new(InMemoryAuthState::new(clock.clone(), config.session_ttl)),
+            second_factors: Arc::new(InMemoryTotp::new()),
+        })
     }
 }
 
@@ -1095,16 +1110,22 @@ fn memory_ports(
     facts: InMemoryFacts,
 ) -> Result<Ports, BootError> {
     let accounts = in_memory_accounts(config, clock)?;
+    let sessions = Arc::new(
+        InMemoryAuthState::new(clock.clone(), config.session_ttl)
+            .with_hard_cap(config.session_hard_cap),
+    );
+    let totp = Arc::new(InMemoryTotp::new());
     Ok(Ports {
         accounts: AccountPorts::of(accounts.clone()),
-        account_stores: AccountStores { links: accounts },
-        sessions: Arc::new(
-            InMemoryAuthState::new(clock.clone(), config.session_ttl)
-                .with_hard_cap(config.session_hard_cap),
-        ),
+        account_stores: AccountStores {
+            links: accounts,
+            sessions: sessions.clone(),
+            second_factors: totp.clone(),
+        },
+        sessions,
         challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
         cohorts: Arc::new(InMemoryCohorts::new()),
-        totp: Arc::new(InMemoryTotp::new()),
+        totp,
         albums: facts.albums,
         members: facts.members,
         directories: facts.directories,
@@ -1141,7 +1162,7 @@ fn durable_ports(
             config.lockout_attempts,
             config.lockout_window,
         ))),
-        account_stores: AccountStores::durable(connection),
+        account_stores: AccountStores::durable(connection, state),
         sessions: state.auth(),
         challenges: state.challenges(),
         cohorts: Arc::new(PostgresCohorts::new(db())),

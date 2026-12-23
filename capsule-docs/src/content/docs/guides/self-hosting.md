@@ -386,9 +386,19 @@ ID tokens, as OpenID Connect requires. With one that does not, people can sign i
 refused. Which client type to register, and what to set at the provider, is in
 [](/design/oidc/#what-the-operator-sets-today).
 
-Someone who loses their authenticator app is locked out, because the server has no way to remove a second factor for
-them ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)). With single sign-on, set the second factor at the provider
-instead of in Capsule.
+With single sign-on, set the second factor at the provider instead of in Capsule.
+
+### Helping someone back in
+
+These commands need `DATABASE_URL` and `--blob-root`, and no key. Name the account with `--email` or `--user`. Each
+prints what it would do and writes only with `--apply`. The account's owner sees each one in their activity log.
+
+- `capsule-server account remove-second-factor --email ada@example.org`: for someone who lost their
+  authenticator app. It also signs them out everywhere. Be sure who is asking, because their password alone is
+  enough afterwards.
+- `capsule-server account revoke-sessions --email ada@example.org`: signs one person out everywhere, for a lost
+  device or somebody who has left. They can sign in again unless you also disable them at your identity provider.
+  With `--all` instead of `--email` it signs everybody out.
 
 ## Migrate, then start
 

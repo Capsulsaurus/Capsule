@@ -1640,9 +1640,13 @@ fn empty_account_stores() -> super::AccountStores {
     super::AccountStores {
         links: std::sync::Arc::new(crate::auth::InMemoryAccounts::new(
             super::credentials().expect("the platform hashes"),
-            clock,
+            clock.clone(),
             crate::auth::accounts_memory::MAX_FAILED_ATTEMPTS,
             jiff::SignedDuration::from_mins(15),
         )),
+        sessions: std::sync::Arc::new(crate::store::memory::InMemoryAuthState::with_default_ttl(
+            clock,
+        )),
+        second_factors: std::sync::Arc::new(crate::auth::InMemoryTotp::new()),
     }
 }

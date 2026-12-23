@@ -10,6 +10,7 @@ use color_eyre::eyre::{Result, eyre};
 use super::BackendArgs;
 use crate::auth::administration::{
     AccountAdministration, AccountSelector, IssuerRewrite, LinkReport, ProviderIdentity,
+    RemovalReport, Revoked,
 };
 use crate::gc::Mode;
 use crate::store::UserId;
@@ -59,6 +60,52 @@ pub enum AccountAction {
         #[command(flatten)]
         run: RunArgs,
     },
+
+    /// End every session of one account, or of every account.
+    ///
+    /// For a lost device, a person who has left, or a suspected break-in. A device that is signed
+    /// out keeps what it holds and has to sign in again. No key, device or data is touched, and
+    /// the account can still sign in.
+    RevokeSessions {
+        /// Whose sessions.
+        #[command(flatten)]
+        account: SomeAccounts,
+
+        /// How it runs.
+        #[command(flatten)]
+        run: RunArgs,
+    },
+
+    /// Remove the second factor of an account whose owner lost their authenticator.
+    ///
+    /// Ends every session of the account too. Be sure who is asking: afterwards the password, or
+    /// the provider, is enough to sign in. It opens no encrypted data.
+    RemoveSecondFactor {
+        /// Which account.
+        #[command(flatten)]
+        account: OneAccount,
+
+        /// How it runs.
+        #[command(flatten)]
+        run: RunArgs,
+    },
+}
+
+/// One account by its id or its address, or every account.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct SomeAccounts {
+    /// The account, by its user id.
+    #[arg(long, value_name = "USER_ID")]
+    user: Option<String>,
+
+    /// The account, by the email address it holds.
+    #[arg(long, value_name = "ADDRESS")]
+    email: Option<String>,
+
+    /// Every account on this server.
+    #[arg(long)]
+    all: bool,
 }
 
 /// One account, by its id or its address.
@@ -74,14 +121,18 @@ pub struct OneAccount {
     email: Option<String>,
 }
 
+/// The selector a clap group guarantees one of.
+fn selector(user: Option<&str>, email: Option<&str>) -> Result<AccountSelector> {
+    match (user, email) {
+        (Some(user), _) => Ok(AccountSelector::User(UserId::new(user))),
+        (None, Some(email)) => Ok(AccountSelector::Email(email.to_owned())),
+        (None, None) => Err(eyre!("name the account with --user or --email")),
+    }
+}
+
 impl OneAccount {
-    /// The selector clap's group guarantees one of.
     fn selector(&self) -> Result<AccountSelector> {
-        match (&self.user, &self.email) {
-            (Some(user), _) => Ok(AccountSelector::User(UserId::new(user.as_str()))),
-            (None, Some(email)) => Ok(AccountSelector::Email(email.clone())),
-            (None, None) => Err(eyre!("name the account with --user or --email")),
-        }
+        selector(self.user.as_deref(), self.email.as_deref())
     }
 }
 
@@ -100,7 +151,10 @@ pub struct RunArgs {
 impl AccountAction {
     fn run_args(&self) -> &RunArgs {
         match self {
-            Self::Link { run, .. } | Self::RewriteIssuer { run, .. } => run,
+            Self::Link { run, .. }
+            | Self::RewriteIssuer { run, .. }
+            | Self::RevokeSessions { run, .. }
+            | Self::RemoveSecondFactor { run, .. } => run,
         }
     }
 
@@ -177,6 +231,65 @@ pub(super) async fn perform(
                 .map_err(|error| eyre!("the issuer could not be rewritten: {error}"))?;
             Ok(render_rewrite(from, to, &report, mode))
         }
+        AccountAction::RevokeSessions { account, .. } if account.all => {
+            let revoked = accounts
+                .revoke_every_session(mode)
+                .await
+                .map_err(|error| eyre!("the sessions could not all be ended: {error}"))?;
+            Ok(render_revoked(&revoked, mode))
+        }
+        AccountAction::RevokeSessions { account, .. } => {
+            let selector = selector(account.user.as_deref(), account.email.as_deref())?;
+            let revoked = accounts
+                .revoke_sessions(&selector, mode)
+                .await
+                .map_err(|error| eyre!("the sessions could not be ended: {error}"))?;
+            Ok(match revoked {
+                Some(revoked) => render_revoked(&[revoked], mode),
+                None => no_such_account(&selector),
+            })
+        }
+        AccountAction::RemoveSecondFactor { account, .. } => {
+            let selector = account.selector()?;
+            let report = accounts
+                .remove_second_factor(&selector, mode)
+                .await
+                .map_err(|error| eyre!("the second factor could not be removed: {error}"))?;
+            Ok(render_removal(&selector, &report, mode))
+        }
+    }
+}
+
+fn render_revoked(revoked: &[Revoked], mode: Mode) -> Outcome {
+    let sessions: usize = revoked.iter().map(|account| account.sessions).sum();
+    if sessions == 0 {
+        return Outcome::done("no live session\n".to_owned());
+    }
+    let mut text = String::new();
+    for Revoked { user, sessions } in revoked {
+        let _ = writeln!(
+            text,
+            "{}: {sessions} of {user}",
+            verb(mode, "sessions ended", "would end sessions")
+        );
+    }
+    closed(text, mode)
+}
+
+fn render_removal(selector: &AccountSelector, report: &RemovalReport, mode: Mode) -> Outcome {
+    match report {
+        RemovalReport::NoSuchAccount => no_such_account(selector),
+        RemovalReport::NoSecondFactor(user) => {
+            Outcome::done(format!("no second factor: {user}. Nothing was changed.\n"))
+        }
+        RemovalReport::Removed(Revoked { user, sessions }) => closed(
+            format!(
+                "{}: {user}\n{}: {sessions}\n",
+                verb(mode, "second factor removed", "would remove second factor"),
+                verb(mode, "sessions ended", "would end sessions"),
+            ),
+            mode,
+        ),
     }
 }
 

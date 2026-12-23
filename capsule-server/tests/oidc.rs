@@ -1168,10 +1168,8 @@ async fn a_refused_token_is_one_code_on_the_wire() {
 /// #1714: a password account is not lost when the server moves to provider-only sign-in.
 #[tokio::test]
 async fn an_operators_link_lets_a_password_account_sign_in_through_the_provider() {
-    use capsule_server::activity::{ActivityContext, ActivityKind, ActivityStore};
-    use capsule_server::auth::administration::{
-        AccountAdministration, AccountSelector, LinkReport, ProviderIdentity,
-    };
+    use capsule_server::activity::{ActivityKind, ActivityStore};
+    use capsule_server::auth::administration::{AccountSelector, LinkReport, ProviderIdentity};
     use capsule_server::gc::Mode;
 
     let fixture = Fixture::working();
@@ -1191,11 +1189,7 @@ async fn an_operators_link_lets_a_password_account_sign_in_through_the_provider(
     .await
     .assert_status(StatusCode::CONFLICT);
 
-    let operator = AccountAdministration::new(
-        fixture.accounts.clone(),
-        ActivityContext::new(fixture.activity.clone(), fixture.clock.clone()),
-        fixture.clock.clone(),
-    );
+    let operator = fixture.operator();
     let identity = ProviderIdentity {
         issuer: "https://idp.test".to_owned(),
         subject: "the-same-person".to_owned(),

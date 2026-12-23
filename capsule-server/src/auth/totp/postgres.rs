@@ -35,8 +35,8 @@ use jiff::Timestamp;
 use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, QueryResult, Statement, Value};
 
 use super::{
-    ActivateOutcome, BeginOutcome, ConsumeOutcome, EnrollmentState, TotpEnrollment, TotpSecret,
-    TotpStore,
+    ActivateOutcome, BeginOutcome, ConsumeOutcome, EnrollmentState, SecondFactorRemoval,
+    TotpEnrollment, TotpSecret, TotpStore,
 };
 use crate::auth::account_key::{AccountKey, is_sealed};
 use crate::auth::directory::{DirectoryError, DirectoryFuture};
@@ -331,22 +331,73 @@ impl PostgresTotp {
             ConsumeOutcome::NotEnrolled
         })
     }
+}
 
-    async fn disable_inner(&self, user: &UserId) -> Result<bool, StoreError> {
-        let result = self
-            .connection
-            .execute_raw(Statement::from_sql_and_values(
+/// Delete `user`'s enrolment. Reports whether there was one.
+async fn delete_enrollment(
+    connection: &DatabaseConnection,
+    user: &UserId,
+) -> Result<bool, StoreError> {
+    let result = connection
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM totp_enrollments WHERE user_id = $1",
+            [Value::from(user.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("disabling an enrollment"))?;
+    let removed = result.rows_affected() > 0;
+    if removed {
+        tracing::info!(%user, "a second factor was disabled");
+    }
+    Ok(removed)
+}
+
+/// The operator's [`SecondFactorRemoval`], over the connection alone.
+///
+/// [`PostgresTotp`] needs the key that seals the secrets, which a maintenance host does not hold
+/// and removing a factor does not use.
+#[derive(Debug, Clone)]
+pub struct PostgresSecondFactorRemoval {
+    connection: DatabaseConnection,
+}
+
+impl PostgresSecondFactorRemoval {
+    /// Over the enrolments in `connection`'s database.
+    pub fn new(connection: DatabaseConnection) -> Self {
+        Self { connection }
+    }
+
+    async fn state_inner(&self, user: &UserId) -> Result<Option<EnrollmentState>, StoreError> {
+        self.connection
+            .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "DELETE FROM totp_enrollments WHERE user_id = $1",
+                "SELECT state FROM totp_enrollments WHERE user_id = $1",
                 [Value::from(user.as_str().to_owned())],
             ))
             .await
-            .map_err(PORT.failing("disabling an enrollment"))?;
-        let removed = result.rows_affected() > 0;
-        if removed {
-            tracing::info!(%user, "a second factor was disabled");
-        }
-        Ok(removed)
+            .map_err(PORT.failing("reading an enrollment's state"))?
+            .map(|row| {
+                let state: String = row
+                    .try_get("", "state")
+                    .map_err(PORT.failing("reading an enrollment's state"))?;
+                state_from(&state)
+            })
+            .transpose()
+    }
+}
+
+impl SecondFactorRemoval for PostgresSecondFactorRemoval {
+    fn state<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<EnrollmentState>> {
+        Box::pin(async move { self.state_inner(user).await.map_err(unavailable) })
+    }
+
+    fn remove<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, bool> {
+        Box::pin(async move {
+            delete_enrollment(&self.connection, user)
+                .await
+                .map_err(unavailable)
+        })
     }
 }
 
@@ -377,7 +428,11 @@ impl TotpStore for PostgresTotp {
     }
 
     fn disable<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, bool> {
-        Box::pin(async move { self.disable_inner(user).await.map_err(unavailable) })
+        Box::pin(async move {
+            delete_enrollment(&self.connection, user)
+                .await
+                .map_err(unavailable)
+        })
     }
 }
 

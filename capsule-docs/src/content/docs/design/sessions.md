@@ -20,10 +20,7 @@ After a sign-in, a client works through a session. A session has to survive mont
 
 Tokens leak from devices, from logs and from backups. An attacker with a stolen token must not be able to keep it alive for ever, sign the owner out of every device, or stay undetected. An attacker with a copy of the database must not get a live session.
 
-Two limits apply today:
-
-- A replayed refresh token is refused but not treated as theft. Its lineage stays open ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
-- The operator has no command that ends one account's sessions ([#1440](https://github.com/Capsulsaurus/Capsule/issues/1440)). The only lever is rotating the token key, which signs everybody out.
+One limit applies today. A replayed refresh token is refused but not treated as theft, so its lineage stays open ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
 
 ## Design
 
@@ -113,7 +110,7 @@ R4. An unreadable ledger refuses the request.
 
 R5. That refusal is `503` with `Retry-After`, never `401`.
 
-R6 (planned #1440). A maintenance command closes every session of one account or of all accounts and records it in each activity log. It touches no key, directory or data.
+R6. A maintenance command closes every session of one account or of all accounts and records it in each activity log. It is a dry run by default and touches no key, directory or data. The account can sign in again, so keeping a person out also takes the provider.
 
 :::
 
@@ -123,7 +120,7 @@ A failed write of the last-used time never fails a request, because the credenti
 
 ## Validation
 
-Tokens: `auth.rs::an_access_token_cannot_rotate_a_session` and `auth.rs::refresh_refuses_an_expired_token_a_forgery_and_an_unknown_session_alike`. Rotation and expiry: `auth.rs::a_refresh_token_is_spent_by_the_first_use`, `auth.rs::each_refresh_slides_the_inactivity_window`, `auth.rs::the_hard_cap_survives_rotation`, `auth.rs::the_refresh_token_never_outlives_the_session_it_names`, `auth.rs::a_lowered_sliding_window_ends_an_idle_session_at_its_next_refresh` and `auth.rs::a_lowered_hard_cap_ends_a_lineage_past_it_rather_than_rotating_it`. Revocation: `auth.rs::an_access_token_dies_with_its_session_and_not_with_its_deadline`, `auth.rs::an_unreadable_session_ledger_refuses_rather_than_admits`, `revoke.rs::a_stolen_session_token_cannot_log_the_owner_out_of_everything`, `revoke.rs::a_challenge_is_burned_by_a_failed_attempt` and `devices.rs::another_accounts_session_is_refused_and_not_closed`.
+Tokens: `auth.rs::an_access_token_cannot_rotate_a_session` and `auth.rs::refresh_refuses_an_expired_token_a_forgery_and_an_unknown_session_alike`. Rotation and expiry: `auth.rs::a_refresh_token_is_spent_by_the_first_use`, `auth.rs::each_refresh_slides_the_inactivity_window`, `auth.rs::the_hard_cap_survives_rotation`, `auth.rs::the_refresh_token_never_outlives_the_session_it_names`, `auth.rs::a_lowered_sliding_window_ends_an_idle_session_at_its_next_refresh` and `auth.rs::a_lowered_hard_cap_ends_a_lineage_past_it_rather_than_rotating_it`. Revocation: `auth.rs::an_access_token_dies_with_its_session_and_not_with_its_deadline`, `auth.rs::an_unreadable_session_ledger_refuses_rather_than_admits`, `revoke.rs::a_stolen_session_token_cannot_log_the_owner_out_of_everything`, `revoke.rs::a_challenge_is_burned_by_a_failed_attempt`, `devices.rs::an_operator_ends_one_accounts_sessions_or_everybodys` and `devices.rs::another_accounts_session_is_refused_and_not_closed`.
 
 No test covers rotating the token key. Lineage and reuse have no tests because they are not built.
 

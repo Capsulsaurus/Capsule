@@ -261,7 +261,7 @@ pub enum Command {
         action: PeerAction,
     },
 
-    /// Correct who signs in to an account.
+    /// Link an account to a provider identity, end its sessions, or remove a lost second factor.
     ///
     /// Dry run by default. No act here touches a key, a device or any data, and each applied one
     /// is recorded in the account's activity log, where its owner sees it.

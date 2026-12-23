@@ -164,7 +164,7 @@ Capsule checks that a token is genuine. It does not check who may hold an accoun
 2. Require a phishing-resistant factor, such as a passkey.
 3. Name the redirects in use, and no wildcard. Without one of these two settings no browser sign-in works. The web client needs `OIDC_REDIRECT_URL`, one fixed address. The command line listens on `127.0.0.1` at a port that changes each time, so it needs `OIDC_ALLOW_LOOPBACK_REDIRECT=true` and a provider that admits any loopback port.
 4. Choose the client type to match. The server has one client id. Some providers admit a changing loopback port only for a public client, which PKCE protects without a secret. If only the web client is used, register a confidential client and set `OIDC_CLIENT_SECRET`.
-5. Shorten `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` on the server to the longest a person who has left may keep a session. No operator command ends one account's sessions. Rotating the token key ends everyone's (:rule[design/sessions#T4]).
+5. Shorten `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` on the server to the longest a person who has left may keep a session. When somebody leaves, disable them at the provider and then end their sessions with `capsule-server account revoke-sessions` (:rule[design/sessions#R6]).
 
 ### Hardening Order
 

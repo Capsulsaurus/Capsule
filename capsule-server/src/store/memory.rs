@@ -355,6 +355,21 @@ impl AuthStateStore for InMemoryAuthState {
         })
     }
 
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            Ok(state
+                .sessions
+                .values()
+                .map(|entry| entry.record.user_id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect())
+        })
+    }
+
     fn close_all_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<SessionRecord>> {
         Box::pin(async move {
             let now = self.clock.now();

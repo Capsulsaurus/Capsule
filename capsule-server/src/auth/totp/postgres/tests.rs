@@ -4,10 +4,12 @@ mod postgres_conformance {
 
     use sea_orm::{ConnectionTrait as _, DbBackend, Statement};
 
-    use super::super::{PostgresTotp, SealReport};
+    use super::super::{PostgresSecondFactorRemoval, PostgresTotp, SealReport};
     use crate::auth::AccountKey;
-    use crate::auth::totp::TotpStore;
     use crate::auth::totp::conformance::{self, Harness};
+    use crate::auth::totp::{
+        EnrollmentState, SecondFactorRemoval as _, TotpEnrollment, TotpSecret, TotpStore,
+    };
     use crate::postgres::testing;
     use crate::store::UserId;
 
@@ -50,6 +52,36 @@ mod postgres_conformance {
             0,
             "no enrollment reached the table as text"
         );
+    }
+
+    /// The operator removes a factor whose secret this host has no key to open.
+    #[tokio::test]
+    async fn an_operator_removes_a_factor_without_the_key() {
+        let Some(database) = testing::start("removing a second factor").await else {
+            return;
+        };
+        let user = UserId::new("lost-authenticator");
+        let enrollments = PostgresTotp::new(
+            database.connection().clone(),
+            Arc::new(AccountKey::new(&[1; 32])),
+        );
+        enrollments
+            .begin(TotpEnrollment {
+                user_id: user.clone(),
+                secret: TotpSecret::new("JBSWY3DPEHPK3PXP".to_owned()),
+                state: EnrollmentState::Pending,
+                last_step: None,
+                enrolled_at: jiff::Timestamp::UNIX_EPOCH,
+                activated_at: None,
+            })
+            .await
+            .expect("begins");
+        let operator = PostgresSecondFactorRemoval::new(database.connection().clone());
+        let state = operator.state(&user).await.expect("reads");
+        assert_eq!(state, Some(EnrollmentState::Pending));
+        assert!(operator.remove(&user).await.expect("removes"));
+        assert_eq!(operator.state(&user).await.expect("reads"), None);
+        assert!(!operator.remove(&user).await.expect("removes"));
     }
 
     #[tokio::test]

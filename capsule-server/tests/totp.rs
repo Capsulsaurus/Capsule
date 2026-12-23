@@ -152,6 +152,74 @@ async fn a_wrong_confirming_code_is_403_and_leaves_the_factor_off() {
     assert!(!fixture.totp.is_active(&support::user()));
 }
 
+/// #1715: an owner who lost their authenticator signs in again, and sees what was done.
+#[tokio::test]
+async fn an_operator_removes_a_lost_second_factor_and_ends_the_sessions() {
+    use capsule_server::activity::{ActivityKind, ActivityStore};
+    use capsule_server::auth::administration::{AccountSelector, RemovalReport, Revoked};
+    use capsule_server::gc::Mode;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    enroll_and_confirm(&fixture, &bearer).await;
+    password_login(&fixture)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+
+    let account = AccountSelector::User(support::user());
+    let expected = RemovalReport::Removed(Revoked {
+        user: support::user(),
+        sessions: 1,
+    });
+    let operator = fixture.operator();
+    let dry = operator.remove_second_factor(&account, Mode::DryRun).await;
+    assert_eq!(dry.expect("the stores answer"), expected);
+    assert!(
+        fixture.totp.is_active(&support::user()),
+        "a dry run writes nothing"
+    );
+    fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    let applied = operator.remove_second_factor(&account, Mode::Apply).await;
+    assert_eq!(applied.expect("the stores answer"), expected);
+    fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    password_login(&fixture).await.assert_status(StatusCode::OK);
+
+    let kinds: Vec<_> = fixture
+        .activity
+        .recent(&support::user(), jiff::Timestamp::UNIX_EPOCH, 10)
+        .await
+        .expect("the log answers")
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    for kind in [
+        ActivityKind::TotpRemovedByOperator,
+        ActivityKind::SessionsRevokedByOperator,
+    ] {
+        assert!(kinds.contains(&kind), "{kind:?} is missing from {kinds:?}");
+    }
+
+    let again = operator.remove_second_factor(&account, Mode::Apply).await;
+    assert_eq!(
+        again.expect("the stores answer"),
+        RemovalReport::NoSecondFactor(support::user()),
+        "with no factor left, the new session is not touched"
+    );
+}
+
 #[tokio::test]
 async fn confirming_with_nothing_pending_is_refused() {
     let fixture = Fixture::working();

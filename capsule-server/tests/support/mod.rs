@@ -41,7 +41,8 @@ use capsule_server::album::{
 use capsule_server::app::Modules;
 use capsule_server::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey};
 use capsule_server::auth::administration::{
-    AccountEntry, AccountLinks, AccountSelector, IssuerRewrite, ProviderIdentity,
+    AccountAdministration, AccountEntry, AccountLinks, AccountSelector,
+    AdministrationCollaborators, IssuerRewrite, ProviderIdentity,
 };
 use capsule_server::auth::oidc::{
     AuthorizationRequest, DeviceAuthorization, DevicePoll, FederatedAccounts, FederatedLink,
@@ -2465,6 +2466,13 @@ impl AuthStateStore for SwitchableSessions {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.sessions_for_user(user)
+    }
+
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.users_with_sessions()
     }
 
     fn close_all_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<SessionRecord>> {
@@ -5149,6 +5157,20 @@ impl Fixture {
     /// The server's clock reading, for an assertion about an instant the server computed.
     pub(crate) fn now(&self) -> Timestamp {
         self.clock.now()
+    }
+
+    /// The operator's account commands, over the stores this server serves from.
+    pub(crate) fn operator(&self) -> AccountAdministration {
+        AccountAdministration::new(AdministrationCollaborators {
+            links: self.accounts.clone(),
+            sessions: self.sessions.clone(),
+            second_factors: self.totp.clone(),
+            activity: capsule_server::activity::ActivityContext::new(
+                self.activity.clone(),
+                self.clock.clone(),
+            ),
+            clock: self.clock.clone(),
+        })
     }
 
     /// Spend every hit `budget` allows against `key`, so the next request charging it is refused.

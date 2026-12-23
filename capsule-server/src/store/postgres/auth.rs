@@ -339,6 +339,22 @@ impl AuthStateStore for PostgresAuthState {
         })
     }
 
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>> {
+        Box::pin(async move {
+            self.connection
+                .query_all_raw(statement(
+                    "SELECT user_id FROM auth_sessions WHERE expires_at > $1 \
+                     GROUP BY user_id ORDER BY user_id COLLATE \"C\"",
+                    [Value::from(to_micros(self.clock.now()))],
+                ))
+                .await
+                .map_err(PORT.failing("listing the accounts with a session"))?
+                .iter()
+                .map(|row| column::<String>(PORT, row, "user_id").map(UserId::new))
+                .collect()
+        })
+    }
+
     fn close_all_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<SessionRecord>> {
         Box::pin(async move {
             let now = self.clock.now();

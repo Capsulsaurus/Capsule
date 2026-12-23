@@ -220,6 +220,10 @@ pub trait AuthStateStore: std::fmt::Debug + Send + Sync {
     /// conform rather than serve whatever order it happens to hold.
     fn sessions_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<SessionRecord>>;
 
+    /// Every account with a live session, in id order: who an operator's sign-out of everybody
+    /// reaches.
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>>;
+
     /// Close every session for `user`, returning the records actually removed, oldest first.
     ///
     /// This is the revoke-all ceremony, and the returned length is the number a client is told.

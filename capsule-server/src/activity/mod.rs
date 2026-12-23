@@ -189,11 +189,15 @@ pub enum ActivityKind {
     SealedIdentityFetched,
     /// An operator made a provider identity the one that signs in to the account.
     IdentityLinked,
+    /// The operator ended every session of the account from the command line.
+    SessionsRevokedByOperator,
+    /// The operator removed a second factor its owner had lost.
+    TotpRemovedByOperator,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 26] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -218,6 +222,8 @@ impl ActivityKind {
         Self::EscrowFetched,
         Self::SealedIdentityFetched,
         Self::IdentityLinked,
+        Self::SessionsRevokedByOperator,
+        Self::TotpRemovedByOperator,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -247,6 +253,8 @@ impl ActivityKind {
             Self::EscrowFetched => "escrow.fetched",
             Self::SealedIdentityFetched => "escrow.identity_fetched",
             Self::IdentityLinked => "account.identity_linked",
+            Self::SessionsRevokedByOperator => "sessions.revoked_by_operator",
+            Self::TotpRemovedByOperator => "totp.removed_by_operator",
         }
     }
 

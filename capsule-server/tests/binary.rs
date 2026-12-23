@@ -778,7 +778,7 @@ fn an_operators_account_act_names_one_account_and_fails_when_refused() {
         assert!(stdout.is_empty(), "{args:?}: {stdout}");
     }
 
-    let args = [
+    let rewrite = [
         "account",
         "rewrite-issuer",
         "--from",
@@ -786,9 +786,20 @@ fn an_operators_account_act_names_one_account_and_fails_when_refused() {
         "--to",
         "https://b.test",
     ];
-    let (code, stdout, stderr) = run(&mut operator_act(&args, root.path()));
-    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
-    assert_eq!(stdout.trim(), "no account is linked at https://a.test");
+    let everybody = ["account", "revoke-sessions", "--all", "--apply"];
+    for (args, expected) in [
+        (&rewrite[..], "no account is linked at https://a.test"),
+        (&everybody[..], "no live session"),
+    ] {
+        let (code, stdout, stderr) = run(&mut operator_act(args, root.path()));
+        assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+        assert_eq!(stdout.trim(), expected);
+    }
+
+    let remove = ["account", "remove-second-factor", "--user", "nobody"];
+    let (code, stdout, _) = run(&mut operator_act(&remove, root.path()));
+    assert_eq!(code, Some(1), "{stdout}");
+    assert_eq!(stdout.trim(), "no account: nobody");
 }
 
 #[test]

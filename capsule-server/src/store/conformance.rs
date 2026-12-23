@@ -328,6 +328,14 @@ pub async fn revoke_all_reports_only_sessions_actually_removed(h: &dyn Harness) 
     for record in [&first, &second, &refreshed_away, &untouched] {
         ok(store.open_session(record.clone()).await, "open_session");
     }
+    let signed_in = ok(store.users_with_sessions().await, "users_with_sessions");
+    for user in [&first.user_id, &untouched.user_id] {
+        assert_eq!(
+            signed_in.iter().filter(|held| *held == user).count(),
+            1,
+            "an account with a live session is listed once"
+        );
+    }
     // The refresh path: one session closed individually before the revoke-all runs.
     ok(
         store.close_session(&refreshed_away.session_id).await,
@@ -360,6 +368,9 @@ pub async fn revoke_all_reports_only_sessions_actually_removed(h: &dyn Harness) 
         .is_empty(),
         "a second revoke-all removes nothing and reports nothing"
     );
+    let signed_in = ok(store.users_with_sessions().await, "users_with_sessions");
+    assert!(!signed_in.contains(&first.user_id));
+    assert!(signed_in.contains(&untouched.user_id));
     assert_eq!(
         ok(
             store.sessions_for_user(&untouched.user_id).await,

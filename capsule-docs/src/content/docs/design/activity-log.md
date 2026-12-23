@@ -19,7 +19,7 @@ A log of security events is an attractive target and a possible leak. It must no
 
 **The log can lose events, by design.** An event is written after the action, and a store that cannot record it loses the event and lets the action stand. Events written off the response path are dropped past a bound, and when the server stops. The age and count bounds remove old ones. Coalescing lives in memory, so a restart may write an event again. The operator with the database can read and change the table. It is a record for the user and no proof against the operator.
 
-Today it also lacks events that its design calls for: a lineage revoked for reuse ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)) and an operator's revocation ([#1440](https://github.com/Capsulsaurus/Capsule/issues/1440)).
+Today it also lacks an event that its design calls for: a lineage revoked for reuse ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
 
 ## Design
 
@@ -69,7 +69,7 @@ E2 (planned #1374). A sign-in refused by the address delay is recorded as thrott
 
 E3 (planned #1438). A lineage revoked for reuse records one event per closed session.
 
-E4 (planned #1440). An operator's revocation of every session is recorded.
+E4. An operator's revocation of every session is recorded, and so is a second factor the operator removed.
 
 E5. A provider identity that the operator linked to the account is recorded, once per link or move.
 
@@ -128,4 +128,4 @@ S4. No blob request makes a store write of its own or waits on one.
 
 ## Gaps
 
-:rule[E2] to :rule[E4].
+:rule[E2] and :rule[E3].

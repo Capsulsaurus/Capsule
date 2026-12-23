@@ -5,7 +5,8 @@ use crate::activity::{ActivityStore, InMemoryActivity};
 use crate::auth::accounts_memory::{InMemoryAccounts, MAX_FAILED_ATTEMPTS};
 use crate::auth::credential::Credentials;
 use crate::auth::registry::AccountRegistry;
-use crate::store::memory::ManualClock;
+use crate::auth::totp::InMemoryTotp;
+use crate::store::memory::{InMemoryAuthState, ManualClock};
 
 struct Harness {
     operator: AccountAdministration,
@@ -23,11 +24,13 @@ fn harness() -> Harness {
     ));
     let activity = Arc::new(InMemoryActivity::new());
     Harness {
-        operator: AccountAdministration::new(
-            accounts.clone(),
-            ActivityContext::new(activity.clone(), clock.clone()),
+        operator: AccountAdministration::new(AdministrationCollaborators {
+            links: accounts.clone(),
+            sessions: Arc::new(InMemoryAuthState::with_default_ttl(clock.clone())),
+            second_factors: Arc::new(InMemoryTotp::new()),
+            activity: ActivityContext::new(activity.clone(), clock.clone()),
             clock,
-        ),
+        }),
         accounts,
         activity,
     }
