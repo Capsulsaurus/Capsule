@@ -31,6 +31,9 @@ pub(crate) struct CapsuleMlsProvider {
     storage: MemoryStorage,
 }
 
+/// The whole storage at one moment, group secrets included.
+pub(super) struct StorageSnapshot(HashMap<Vec<u8>, Vec<u8>>);
+
 impl CapsuleMlsProvider {
     /// Instantiate a fresh provider with empty storage. Fails only if the libcrux crypto
     /// backend cannot initialise (mirrors `LibcruxProvider::new`).
@@ -41,6 +44,26 @@ impl CapsuleMlsProvider {
             crypto,
             storage: MemoryStorage::default(),
         })
+    }
+
+    /// A copy of the whole storage, for [`restore`](Self::restore) to go back to.
+    pub(super) fn snapshot(&self) -> Result<StorageSnapshot, OpenMlsAuthorityError> {
+        self.storage
+            .values
+            .read()
+            .map(|values| StorageSnapshot(values.clone()))
+            .map_err(|_| OpenMlsAuthorityError::Persist("storage lock poisoned".into()))
+    }
+
+    /// Put the storage back as it was at `snapshot`.
+    pub(super) fn restore(&self, snapshot: StorageSnapshot) -> Result<(), OpenMlsAuthorityError> {
+        *self
+            .storage
+            .values
+            .write()
+            .map_err(|_| OpenMlsAuthorityError::Persist("storage lock poisoned".into()))? =
+            snapshot.0;
+        Ok(())
     }
 
     /// Serialize the entire storage keyspace to bytes (the durable group-state blob). A fresh

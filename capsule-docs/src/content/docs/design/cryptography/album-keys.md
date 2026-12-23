@@ -119,13 +119,23 @@ MLS prefixes the label with `MLS 1.0` and a space and uses it for nothing else, 
 
 Whoever opens an epoch draws its write-tier key, so being allowed to commit is being allowed to write.
 
-:::rules[Committers]{complete planned="#1476"}
+::source{file="capsule-core/src/crypto/authority/openmls_authority/context.rs" symbol="AlbumContext"}
 
-C1. Members refuse a commit unless its leaf is bound ([](/design/cryptography/mls/#identity-binding)) to the album's owner, or to a writer whose commit only adds or removes the writer's own leaves or updates its own leaf.
+The context is under the group's key schedule. Two members who held different ones would share no key, so nobody can be shown a role map of their own.
+
+:::rules[Committers]{complete}
+
+C1. Members refuse a commit unless its leaf is bound ([](/design/cryptography/mls/#identity-binding)) to the album's owner, or to a writer. A writer's commit only adds, removes or updates leaves of its own account, or commits a proposal of :rule[C2].
 
 C2. Role changes, and adding or removing another user, are the owner's alone. A reader's change to its own devices is a proposal that an owner or writer commits.
 
-C3. The owner's commits carry the role map in a group-context extension. Members judge a committer by that and never by the server, whose owner-signed roster mirrors it.
+C3. The group context holds the owner, the role of every other account and the history policy, and every commit writes it again. Members judge a commit by the context they already hold and never by the server, whose owner-signed roster mirrors it. The owner and the policy never change, and only the owner changes a role.
+
+C4. A commit is judged whole before it is merged: who made it, what it does, the epoch it attests and every leaf it brings. This holds for a commit that removes a member and for the freeze of an upgrade as well. A refused commit changes nothing, and can be presented again.
+
+C5. A member keeps another's proposal only if it changes the devices of its author's own account. A commit that removes an account leaves out every open proposal, so the account does not come back by one.
+
+C6. A joiner has no earlier context to judge by. It refuses a Welcome whose signer may not commit, or a group in which some leaf's account has no role.
 
 :::
 
@@ -159,13 +169,13 @@ In an album without a group, the owner's device attests the new epoch under the 
 
 - Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
 - Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `write_tier_distribution_must_match_the_chain_attestation`.
+- Committers: `capsule-core/src/crypto/authority/openmls_authority/accept/tests.rs::a_commit_beyond_the_role_of_its_committer_changes_nothing`, `a_commit_that_attests_another_epoch_is_refused_before_it_is_merged`, `a_writer_adds_and_removes_only_its_own_devices`, `a_writer_commits_a_readers_change_to_its_own_devices`, `a_block_leaves_out_the_proposals_of_the_account_it_removes`, `a_refused_commit_can_be_presented_again` and `a_joiner_refuses_an_inviter_who_may_not_invite_and_an_account_with_no_role`; `openmls_authority/context/tests.rs::only_the_owner_changes_the_devices_of_another_account`.
 - Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`, `capsule-library/src/lifecycle/album/tests.rs::a_recovery_keeps_a_refused_authority_beside_the_healthy_albums`.
 
-Not tested, because unbuilt: the sender checks of :rule[M1], a reader in the group (:rule[M4]), and committer roles.
+Not tested, because unbuilt: the sender checks of :rule[M1] and a reader in the group (:rule[M4]).
 
 ## Gaps
 
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): albums on MLS.
 - [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
-- [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles in the group context.
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key-history commitment (:adr[0036]).

@@ -105,7 +105,7 @@ O3 (planned #1586). A pending asset whose key does not arrive within a timeout i
 
 Two implementations answer them. `ReferenceAuthority` is an epoch ledger signed by the owner's admin key, with no MLS in it, and every production album uses it. `OpenMlsAuthority` answers from a live group and is built for hosts and not for the browser. "Attested" on these pages means attested by the album's authority, whichever it is.
 
-They do not offer the same thing. The ledger's "chain verifies" checks the admin key's signature on every epoch, and that the ceiling is the highest one attested. The group's checks that the group runs the pinned suite, is active and has a consistent ceiling. It relies on OpenMLS having validated each commit, and nothing yet checks that the committer was entitled to it ([](/design/cryptography/album-keys/#who-may-commit)).
+They do not offer the same thing. The ledger's "chain verifies" checks the admin key's signature on every epoch, and that the ceiling is the highest one attested. The group's checks that the group runs the pinned suite, is active and has a consistent ceiling. It relies on OpenMLS having validated each commit, and on the committer having been judged before the merge ([](/design/cryptography/album-keys/#who-may-commit)).
 
 :::rules[Authority]{complete}
 
@@ -163,5 +163,5 @@ The negative cases are the point of this page, and each rejection has a test.
 ## Gaps
 
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): closed epochs.
-- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): the MLS authority and its committer checks.
+- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): the MLS authority in production.
 - [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483): the directory in force at receipt.

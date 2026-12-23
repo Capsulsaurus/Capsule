@@ -25,13 +25,11 @@ use openmls::prelude::{MlsMessageIn, MlsMessageOut, ProcessedMessageContent, Sen
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::accept::{Accepted, Expected};
 use super::commit::CommitPlan;
 use super::identity::LeafIdentity;
 use super::messages::{MlsAppPayload, SignedHandshake};
-use super::{
-    CommitAad, OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest, describe_content,
-    parse_commit_aad, protocol_message,
-};
+use super::{OpenMlsAuthority, OpenMlsAuthorityError, Result, describe_content};
 use crate::ambient::IdSource;
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::VerifiedDirectories;
@@ -54,7 +52,7 @@ pub struct AlbumStateSummary {
 }
 
 /// The freeze marker an `AlbumTombstone` commit carries in its authenticated data (inside
-/// [`CommitAad::Tombstone`]). Every receiving member recomputes `frozen_state_hash` over its own
+/// [`CommitAad`](super::CommitAad)). Every receiving member recomputes `frozen_state_hash` over its own
 /// state and compares — mismatch aborts the upgrade.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TombstoneMark {
@@ -133,6 +131,7 @@ impl OpenMlsAuthority {
         deadline: jiff::SignedDuration,
     ) -> Result<UpgradeProposal> {
         self.ensure_not_tombstoned()?;
+        self.require_owner(self.identity.user_id)?;
         if let Some(q) = &self.quiescence {
             return Err(OpenMlsAuthorityError::Upgrade(format!(
                 "album is already quiescing under upgrade intent {}",
@@ -179,11 +178,15 @@ impl OpenMlsAuthority {
         message: MlsMessageIn,
         directories: &VerifiedDirectories,
     ) -> Result<SignedUpgradeIntent> {
-        let protocol = protocol_message(message)?;
-        let processed = self
-            .group
-            .process_message(&self.identity.provider, protocol)
-            .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("{e:?}")))?;
+        self.atomically(|group| group.take_upgrade_intent(message, directories))
+    }
+
+    fn take_upgrade_intent(
+        &mut self,
+        message: MlsMessageIn,
+        directories: &VerifiedDirectories,
+    ) -> Result<SignedUpgradeIntent> {
+        let processed = self.open_message(message)?;
         let sender = processed.sender().clone();
         let signed = match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
@@ -209,6 +212,7 @@ impl OpenMlsAuthority {
             .ok_or(OpenMlsAuthorityError::NoDirectory(proposer))?;
         signed.verify(directory, self.album_id)?;
         self.require_sent_by_proposer(&sender, &signed.intent)?;
+        self.require_owner(proposer)?;
         if let Some(q) = &self.quiescence {
             if q.intent_id != signed.intent.intent_id {
                 return Err(OpenMlsAuthorityError::Upgrade(format!(
@@ -264,8 +268,7 @@ impl OpenMlsAuthority {
     }
 
     /// **Step 4 (admin).** Freeze the album with an `AlbumTombstone` commit: compute the
-    /// `frozen_state_hash` over `summary`, attach it (with the terminal epoch's write-tier
-    /// attestation) to the commit's authenticated data, advance the group one terminal epoch, and
+    /// `frozen_state_hash` over `summary`, attach it to the commit's authenticated data, advance the group one terminal epoch, and
     /// mark the album tombstoned. Requires an in-flight quiescence ([`propose_upgrade`](Self::propose_upgrade)).
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
     pub fn commit_tombstone(&mut self, summary: &AlbumStateSummary) -> Result<TombstoneOutcome> {
@@ -309,56 +312,16 @@ impl OpenMlsAuthority {
         summary: &AlbumStateSummary,
         directories: &VerifiedDirectories,
     ) -> Result<()> {
-        let protocol = protocol_message(handshake.message()?)?;
-        let processed = self
-            .group
-            .process_message(&self.identity.provider, protocol)
-            .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("{e:?}")))?;
-        let aad = processed.aad().to_vec();
-        match processed.into_content() {
-            ProcessedMessageContent::StagedCommitMessage(staged) => {
-                let (write_tier, mark) = match parse_commit_aad(&aad)? {
-                    CommitAad::Tombstone { write_tier, mark } => (write_tier, mark),
-                    CommitAad::WriteTier(_) => {
-                        return Err(OpenMlsAuthorityError::Upgrade(
-                            "expected an AlbumTombstone commit, got an ordinary commit".into(),
-                        ));
-                    }
-                };
-                self.verify_new_leaves(&staged, &handshake.leaves, directories)?;
-                // Verify BEFORE merging: a self-update tombstone leaves the member list unchanged,
-                // so the local hash is stable across the merge. On mismatch we drop the staged
-                // commit (never merge) — the album stays at its prior epoch.
-                let local_hash = self.frozen_state_hash(summary)?;
-                if local_hash != mark.frozen_state_hash {
-                    tracing::warn!(album_id = %self.album_id, intent_id = %mark.intent_id, "tombstone frozen-state hash mismatch; aborting upgrade");
-                    return Err(OpenMlsAuthorityError::FrozenStateMismatch);
-                }
-                self.group
-                    .merge_staged_commit(&self.identity.provider, *staged)
-                    .map_err(|e| {
-                        OpenMlsAuthorityError::Upgrade(format!("tombstone merge: {e:?}"))
-                    })?;
-                self.keep_leaf_signatures(handshake.leaves.clone())?;
-                let version = self.ingest_current_epoch(
-                    WriteTierIngest::Attested(write_tier.write_tier_pub),
-                    false,
-                )?;
-                if write_tier.amk_version != version.0 {
-                    return Err(OpenMlsAuthorityError::Upgrade(format!(
-                        "tombstone attests epoch {}, but advances the group to {}",
-                        write_tier.amk_version, version.0
-                    )));
-                }
+        match self.accept_commit(handshake, directories, Expected::Tombstone(summary))? {
+            Accepted::Epoch(_, Some(mark)) => {
                 self.tombstoned = Some(mark.intent_id);
                 self.completed_intents.insert(mark.intent_id);
                 tracing::info!(album_id = %self.album_id, intent_id = %mark.intent_id, "tombstone accepted; album frozen for upgrade");
                 Ok(())
             }
-            other => Err(OpenMlsAuthorityError::UnexpectedMessage(format!(
-                "expected a commit, got {}",
-                describe_content(&other)
-            ))),
+            Accepted::Epoch(..) | Accepted::Evicted => Err(OpenMlsAuthorityError::Upgrade(
+                "the commit froze nothing".into(),
+            )),
         }
     }
 
@@ -426,17 +389,20 @@ impl OpenMlsAuthority {
         Ok(members)
     }
 
+    /// Only the owner upgrades an album.
+    fn require_owner(&self, user: Uuid) -> Result<()> {
+        if user != self.context.owner {
+            return Err(OpenMlsAuthorityError::NotEntitled(format!(
+                "account {user} upgrades the album and is not its owner"
+            )));
+        }
+        Ok(())
+    }
+
     /// Refuse an intent relayed by anyone but its proposer: the sender's leaf, verified when it
     /// entered the group, must be the proposing device's.
     fn require_sent_by_proposer(&self, sender: &Sender, intent: &UpgradeIntent) -> Result<()> {
-        let leaf = match sender {
-            Sender::Member(index) => self.group.member_at(*index),
-            _ => None,
-        }
-        .ok_or_else(|| {
-            OpenMlsAuthorityError::Upgrade("the upgrade intent's sender is not a member".into())
-        })?;
-        let sent_by = LeafIdentity::of(&leaf.credential)?;
+        let (_, sent_by) = self.sender_of(sender)?;
         if (sent_by.user_id, sent_by.device_id) != (intent.proposer_user, intent.proposer_device) {
             tracing::warn!(album_id = %self.album_id, intent_id = %intent.intent_id, "upgrade intent sent by another leaf than its proposer's; refused");
             return Err(OpenMlsAuthorityError::Upgrade(

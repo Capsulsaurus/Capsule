@@ -34,10 +34,10 @@ mod openmls_authority;
 pub use openmls_authority::{
     AddOutcome, AlbumHistoryBundle, AlbumKeyDistribution, AlbumStateSummary, AmkHistoryEntry,
     BlockOutcome, CommitHash, DEFAULT_UPGRADE_DEADLINE, HistoryPolicy, LostCommitTracker,
-    MlsDeviceIdentity, OpenMlsAuthority, OpenMlsAuthorityError, PINNED_CIPHERSUITE_ID,
-    ReconcileOutcome, RekeyOutcome, RekeyReason, RemoveOutcome, ServerChainView, SignedHandshake,
-    SignedKeyPackage, SignedUpgradeIntent, TombstoneOutcome, UpgradeIntent, UpgradeLineage,
-    UpgradeProposal, WriteTierDistribution,
+    MlsDeviceIdentity, OpenMlsAuthority, OpenMlsAuthorityError, OwnChange, PINNED_CIPHERSUITE_ID,
+    ProposalsOutcome, ReconcileOutcome, RekeyOutcome, RekeyReason, RemoveOutcome, ServerChainView,
+    SignedHandshake, SignedKeyPackage, SignedUpgradeIntent, TombstoneOutcome, UpgradeIntent,
+    UpgradeLineage, UpgradeProposal, WriteTierDistribution,
 };
 pub use reference::{LedgerEntry, ReferenceAuthority, SignedEpochLedger};
 use uuid::Uuid;

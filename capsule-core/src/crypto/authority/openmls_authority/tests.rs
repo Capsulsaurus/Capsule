@@ -9,8 +9,8 @@
 //! exchange real MLS messages by value (the server-side delivery-service transport is out of
 //! scope for this change).
 
+use openmls::prelude::MlsMessageIn;
 use openmls::prelude::tls_codec::Deserialize as _;
-use openmls::prelude::{KeyPackage, MlsMessageIn};
 
 use super::*;
 use crate::ambient::testing::TestIds;
@@ -19,6 +19,7 @@ use crate::crypto::hash;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::{DeviceDirectory, HybridSigningKey, VerifiedDirectories};
+use crate::crypto::membership::MemberRole;
 use crate::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use crate::crypto::provenance::{ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore};
 use crate::crypto::signed_kind::SignedKind;
@@ -29,9 +30,9 @@ const CIPHERTEXT: &[u8] = b"the asset ciphertext bytes";
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
 /// A device with a deterministic DSK, plus a fresh MLS identity around it.
-struct Device {
-    user_id: Uuid,
-    device_id: Uuid,
+pub(super) struct Device {
+    pub(super) user_id: Uuid,
+    pub(super) device_id: Uuid,
     dsk: HybridSigningKey,
 }
 
@@ -63,12 +64,14 @@ fn list(set: &mut VerifiedDirectories, user_id: Uuid, entries: Vec<DeviceEntry>)
 }
 
 /// The verified directories of every device this test made.
-fn known() -> VerifiedDirectories {
+pub(super) fn known() -> VerifiedDirectories {
     known_except(Some)
 }
 
 /// [`known`], with each entry changed or left out by `edit`.
-fn known_except(edit: impl Fn(DeviceEntry) -> Option<DeviceEntry>) -> VerifiedDirectories {
+pub(super) fn known_except(
+    edit: impl Fn(DeviceEntry) -> Option<DeviceEntry>,
+) -> VerifiedDirectories {
     let mut set = VerifiedDirectories::new();
     LISTED.with_borrow(|listed| {
         for (user_id, entries) in listed {
@@ -82,7 +85,7 @@ fn known_except(edit: impl Fn(DeviceEntry) -> Option<DeviceEntry>) -> VerifiedDi
 }
 
 impl Device {
-    fn new(user: u128, device: u128, seed: u8) -> Self {
+    pub(super) fn new(user: u128, device: u128, seed: u8) -> Self {
         let device = Self {
             user_id: Uuid::from_u128(user),
             device_id: Uuid::from_u128(device),
@@ -113,14 +116,14 @@ impl Device {
         }
     }
 
-    fn identity(&self) -> MlsDeviceIdentity {
+    pub(super) fn identity(&self) -> MlsDeviceIdentity {
         MlsDeviceIdentity::with_dsk(self.user_id, self.device_id, Arc::new(self.dsk.clone()))
             .unwrap()
     }
 }
 
 /// A message that crosses the wire between two devices of a test.
-trait Relayed {
+pub(super) trait Relayed {
     /// What the receiver takes.
     type In;
     fn relay(self) -> Self::In;
@@ -144,23 +147,21 @@ impl Relayed for SignedHandshake {
 }
 
 /// Deliver a message over its real wire form.
-fn to_in<M: Relayed>(m: M) -> M::In {
+pub(super) fn to_in<M: Relayed>(m: M) -> M::In {
     m.relay()
 }
 
 /// Drive an `add_member` + `join_via_welcome` handshake between `admin` and a fresh joiner,
 /// returning the joined authority. Only valid when `admin` is the sole existing member (no other
 /// members need the commit relayed).
-fn add_and_join(
-    admin: &mut OpenMlsAuthority,
-    joiner: &Device,
-    policy: HistoryPolicy,
-) -> OpenMlsAuthority {
+pub(super) fn add_and_join(admin: &mut OpenMlsAuthority, joiner: &Device) -> OpenMlsAuthority {
     let identity = joiner.identity();
     let key_package = identity.key_package().unwrap();
-    let outcome = admin.add_member(&key_package, &known()).unwrap();
+    let outcome = admin
+        .add_member(&key_package, MemberRole::Writer, &known())
+        .unwrap();
     let history: Vec<MlsMessageIn> = outcome.key_delivery.into_iter().map(to_in).collect();
-    OpenMlsAuthority::join_via_welcome(identity, &to_in(outcome.welcome), history, policy, &known())
+    OpenMlsAuthority::join_via_welcome(identity, &to_in(outcome.welcome), history, &known())
         .unwrap()
 }
 
@@ -405,7 +406,7 @@ fn four_ceremony_round_trip_converges_all_member_views() {
 
     // Ceremony 1 — add user Bob.
     let bob_dev = Device::new(0x2, 0x22, 2);
-    let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &bob_dev);
     assert_converged(&[&admin, &bob]);
     assert_eq!(admin.epoch_ceiling(), AmkVersion(2));
 
@@ -413,7 +414,9 @@ fn four_ceremony_round_trip_converges_all_member_views() {
     let carol_dev = Device::new(0x3, 0x33, 3);
     let carol_identity = carol_dev.identity();
     let carol_kp = carol_identity.key_package().unwrap();
-    let add = admin.add_member(&carol_kp, &known()).unwrap();
+    let add = admin
+        .add_member(&carol_kp, MemberRole::Writer, &known())
+        .unwrap();
     // Existing member Bob applies the commit, then the AMK broadcast.
     bob.process_commit(&to_in(add.commit.clone()), &known())
         .unwrap();
@@ -421,14 +424,9 @@ fn four_ceremony_round_trip_converges_all_member_views() {
         bob.process_key_delivery(to_in(m.clone())).unwrap();
     }
     let history: Vec<MlsMessageIn> = add.key_delivery.into_iter().map(to_in).collect();
-    let carol = OpenMlsAuthority::join_via_welcome(
-        carol_identity,
-        &to_in(add.welcome),
-        history,
-        HistoryPolicy::Full,
-        &known(),
-    )
-    .unwrap();
+    let carol =
+        OpenMlsAuthority::join_via_welcome(carol_identity, &to_in(add.welcome), history, &known())
+            .unwrap();
     assert_eq!(admin.epoch_ceiling(), AmkVersion(3));
     assert_converged(&[&admin, &bob, &carol]);
 
@@ -516,7 +514,7 @@ fn welcome_full_history_delivers_every_prior_amk() {
         .unwrap();
 
     let bob_dev = Device::new(0x2, 0x22, 2);
-    let bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let bob = add_and_join(&mut admin, &bob_dev);
     // Bob joined at epoch 4 (the add advanced it); full history means every prior AMK is held.
     for v in 1..=admin.epoch_ceiling().0 {
         assert_eq!(
@@ -552,7 +550,7 @@ fn welcome_capped_history_delivers_only_last_n_epochs() {
     assert_eq!(admin.epoch_ceiling(), AmkVersion(3));
 
     let bob_dev = Device::new(0x2, 0x22, 2);
-    let bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Capped(2));
+    let bob = add_and_join(&mut admin, &bob_dev);
     // Bob joined at epoch 4; capped(2) entitles epochs {3, 4} — the current one plus one prior.
     let ceiling = admin.epoch_ceiling().0;
     assert_eq!(ceiling, 4);
@@ -583,13 +581,13 @@ fn history_policy_is_consistent_across_adds() {
     admin.advance_epoch(true).unwrap(); // epoch 2
 
     // Add Bob; capture the prior-epoch AMK set he holds.
-    let bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let bob_prior: Vec<u32> = (1..bob.epoch_ceiling().0)
         .filter(|v| bob.has_amk(AmkVersion(*v)))
         .collect();
 
     // Add Carol at the *same* ceiling, different device/order; capture her prior-epoch AMK set.
-    let carol = add_and_join(&mut admin, &Device::new(0x3, 0x33, 3), HistoryPolicy::Full);
+    let carol = add_and_join(&mut admin, &Device::new(0x3, 0x33, 3));
     let carol_prior: Vec<u32> = (1..carol.epoch_ceiling().0)
         .filter(|v| carol.has_amk(AmkVersion(*v)))
         .collect();
@@ -621,7 +619,7 @@ fn joiner_adopts_epoch_ceiling_from_chain_and_rejects_beyond() {
     admin.advance_epoch(true).unwrap();
     admin.advance_epoch(true).unwrap(); // ceiling 3
 
-    let bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let ceiling = bob.epoch_ceiling();
     assert_eq!(
         ceiling,
@@ -653,7 +651,7 @@ fn replaying_a_commit_is_rejected_and_state_is_unchanged() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     let rot = admin.rotate_epoch().unwrap();
     bob.process_commit(&to_in(rot.commit.clone()), &known())
@@ -678,7 +676,7 @@ fn own_message_echoed_back_is_an_unexpected_message_and_changes_nothing() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let _bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let _bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let epoch = admin.epoch_ceiling();
 
     // An echoed key delivery (an application message) is refused on the key-delivery path.
@@ -755,14 +753,14 @@ fn leaf_binding_is_enforced_against_the_device_directory() {
             ..bob.entry()
         }],
     );
-    let rejected = admin.add_member(&kp, &tampered_dir);
+    let rejected = admin.add_member(&kp, MemberRole::Writer, &tampered_dir);
     assert!(
         matches!(rejected, Err(OpenMlsAuthorityError::Binding(_))),
         "a leaf not bound to the directory's device DSK must be rejected"
     );
 
     // The correctly-bound leaf is admitted.
-    let ok = add_and_join(&mut admin, &bob, HistoryPolicy::Full);
+    let ok = add_and_join(&mut admin, &bob);
     assert!(ok.admin_chain_verifies());
 }
 
@@ -813,10 +811,14 @@ fn a_member_refuses_a_commit_that_adds_an_unverified_leaf() {
         let mut admin =
             OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full)
                 .unwrap();
-        let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+        let mut bob = add_and_join(&mut admin, &bob_dev);
         let before = (bob.mls_epoch(), bob.epoch_ceiling(), bob.member_count());
         let add = admin
-            .add_member(&mallory.identity().key_package().unwrap(), &known())
+            .add_member(
+                &mallory.identity().key_package().unwrap(),
+                MemberRole::Writer,
+                &known(),
+            )
             .unwrap();
         let refused = bob.process_commit(&to_in(add.commit), &directories);
         assert!(
@@ -847,18 +849,13 @@ fn a_joiner_refuses_a_welcome_into_a_group_with_an_unverified_leaf() {
         let mut admin =
             OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full)
                 .unwrap();
-        add_and_join(&mut admin, &mallory, HistoryPolicy::Full);
+        add_and_join(&mut admin, &mallory);
         let bob = bob_dev.identity();
         let add = admin
-            .add_member(&bob.key_package().unwrap(), &known())
+            .add_member(&bob.key_package().unwrap(), MemberRole::Writer, &known())
             .unwrap();
-        let refused = OpenMlsAuthority::join_via_welcome(
-            bob,
-            &to_in(add.welcome),
-            Vec::new(),
-            HistoryPolicy::Full,
-            &directories,
-        );
+        let refused =
+            OpenMlsAuthority::join_via_welcome(bob, &to_in(add.welcome), Vec::new(), &directories);
         assert!(
             matches!(
                 refused.as_ref().err(),
@@ -872,63 +869,6 @@ fn a_joiner_refuses_a_welcome_into_a_group_with_an_unverified_leaf() {
             refused.err()
         );
     }
-}
-
-/// A leaf whose credential is no binding at all is refused by a member and by a joiner.
-#[test]
-fn a_leaf_without_a_binding_is_refused_on_both_paths() {
-    use openmls::prelude::BasicCredential;
-
-    let album = Uuid::from_u128(0x0B33);
-    let mut admin = OpenMlsAuthority::create_album(
-        Device::new(0x1, 0x11, 1).identity(),
-        album,
-        HistoryPolicy::Full,
-    )
-    .unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
-
-    let bare = Device::new(0x6, 0x66, 6).identity();
-    bare.store_signer().unwrap();
-    let mut credential = bare.credential_with_key().unwrap();
-    credential.credential = BasicCredential::new(b"mallory".to_vec()).into();
-    let bundle = KeyPackage::builder()
-        .leaf_node_capabilities(pinned_capabilities())
-        .build(
-            PINNED_CIPHERSUITE,
-            &bare.provider,
-            &bare.mls_signer,
-            credential,
-        )
-        .unwrap();
-    // The admin is dishonest: it stages the leaf without the check `add_member` makes.
-    let key_package = bundle.key_package().clone();
-    let messages = admin
-        .stage(CommitPlan {
-            adds: vec![identity::VerifiedKeyPackage {
-                leaf_sig: bare.sign_leaf(key_package.leaf_node()).unwrap(),
-                who: bare.leaf_identity(),
-                key_package,
-            }],
-            ..CommitPlan::default()
-        })
-        .unwrap();
-
-    assert!(matches!(
-        bob.process_commit(&to_in(messages.commit), &known()),
-        Err(OpenMlsAuthorityError::Binding(_))
-    ));
-    let joined = OpenMlsAuthority::join_via_welcome(
-        bare,
-        &to_in(messages.welcome.unwrap()),
-        Vec::new(),
-        HistoryPolicy::Full,
-        &known(),
-    );
-    assert!(matches!(
-        joined.err(),
-        Some(OpenMlsAuthorityError::Binding(_))
-    ));
 }
 
 /// The device that adds a leaf refuses a revoked one too.
@@ -945,7 +885,11 @@ fn a_revoked_device_is_not_added() {
         entry.revoked_at = Some("2026-06-01T00:00:00Z".into());
         Some(entry)
     });
-    let refused = admin.add_member(&bob.identity().key_package().unwrap(), &revoked);
+    let refused = admin.add_member(
+        &bob.identity().key_package().unwrap(),
+        MemberRole::Writer,
+        &revoked,
+    );
     assert!(
         matches!(refused.err(), Some(OpenMlsAuthorityError::RevokedDevice(id)) if id == bob.device_id)
     );
@@ -961,7 +905,7 @@ fn concurrent_commits_converge_without_divergence() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let start_epoch = admin.mls_epoch();
     assert_eq!(start_epoch, bob.mls_epoch());
 
@@ -1000,7 +944,7 @@ fn removed_member_cannot_obtain_subsequent_amks() {
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
     let bob_dev = Device::new(0x2, 0x22, 2);
-    let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &bob_dev);
     let shared_epoch = admin.epoch_ceiling();
     assert!(bob.has_amk(shared_epoch));
 
@@ -1050,7 +994,7 @@ fn write_tier_signing_requires_explicit_distribution() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     // Admin rotates; Bob processes ONLY the commit (key delivery still in flight).
     let rot = admin.rotate_epoch().unwrap();
@@ -1105,7 +1049,7 @@ fn write_tier_distribution_must_match_the_chain_attestation() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     let rot = admin.rotate_epoch().unwrap();
     let new_epoch = bob.process_commit(&to_in(rot.commit), &known()).unwrap();
@@ -1139,11 +1083,7 @@ fn export_import_state_round_trips_and_can_continue() {
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Capped(3))
             .unwrap();
     admin.advance_epoch(true).unwrap();
-    let _bob = add_and_join(
-        &mut admin,
-        &Device::new(0x2, 0x22, 2),
-        HistoryPolicy::Capped(3),
-    );
+    let _bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let ceiling = admin.epoch_ceiling();
 
     let blob = admin.export_state().unwrap();
@@ -1235,7 +1175,7 @@ fn upgrade_idempotency_no_second_fork_after_resume() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     // Steps 1–2: propose + quiesce.
     let proposal = admin
@@ -1290,7 +1230,7 @@ fn upgrade_aborts_on_divergent_frozen_state() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     let proposal = admin
         .propose_upgrade(
@@ -1332,7 +1272,7 @@ fn upgrade_forks_and_replays_stranded_writes() {
     let bob_dev = Device::new(0x2, 0x22, 2);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &bob_dev);
 
     // Steps 1–2: propose + quiesce. A hypothetical *target* crypto_suite_id proves the ceremony is
     // suite-parametric even though only 0x0001 is implemented today.
@@ -1390,7 +1330,7 @@ fn upgrade_forks_and_replays_stranded_writes() {
         "fork mints AMK_v1"
     );
     // Members migrate into the fork (standard add/join).
-    let bob_fork = add_and_join(&mut fork_admin, &bob_dev, HistoryPolicy::Full);
+    let bob_fork = add_and_join(&mut fork_admin, &bob_dev);
 
     // Step 6: replay the stranded write, re-encoded against the fork. Assert none was lost.
     let queued = bob.take_pending_writes();
@@ -1489,7 +1429,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     let proposal = admin
         .propose_upgrade(
@@ -1618,7 +1558,7 @@ fn state_divergence_is_detected_and_reconciled_from_the_chain() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let start = admin.mls_epoch();
     assert_eq!(start, bob.mls_epoch());
 
@@ -1669,7 +1609,7 @@ fn local_ahead_diverges_or_is_unrecoverable_never_silently_merged() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let server_epoch = admin.mls_epoch();
 
     // Bob commits locally; the server never persists it (bob is now ahead).
@@ -1714,7 +1654,7 @@ fn lost_commit_recovery_is_idempotent_and_converges() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     // A second, independent view of bob at the same epoch (via persistence round-trip).
     let mut bob2 =
@@ -1786,7 +1726,7 @@ fn concurrent_rotation_serializes_and_loser_replays() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
     let start = admin.mls_epoch();
 
     // Both stage a rotation against the same epoch; the delivery service picks the admin's.
@@ -1822,7 +1762,7 @@ fn rekey_group_makes_precompromise_keys_useless() {
     let admin_dev = Device::new(0x1, 0x11, 1);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
 
     let compromised_epoch = admin.epoch_ceiling();
     let compromised_key = admin
@@ -1914,11 +1854,15 @@ fn e2e_case_8_album_upgrade_ceremony() {
     // A three-member album at some history.
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &bob_dev);
     // Add Carol; existing member Bob processes the commit + deliveries.
     let carol_identity = carol_dev.identity();
     let add = admin
-        .add_member(&carol_identity.key_package().unwrap(), &known())
+        .add_member(
+            &carol_identity.key_package().unwrap(),
+            MemberRole::Writer,
+            &known(),
+        )
         .unwrap();
     bob.process_commit(&to_in(add.commit.clone()), &known())
         .unwrap();
@@ -1926,14 +1870,9 @@ fn e2e_case_8_album_upgrade_ceremony() {
         bob.process_key_delivery(to_in(m.clone())).unwrap();
     }
     let history: Vec<MlsMessageIn> = add.key_delivery.into_iter().map(to_in).collect();
-    let mut carol = OpenMlsAuthority::join_via_welcome(
-        carol_identity,
-        &to_in(add.welcome),
-        history,
-        HistoryPolicy::Full,
-        &known(),
-    )
-    .unwrap();
+    let mut carol =
+        OpenMlsAuthority::join_via_welcome(carol_identity, &to_in(add.welcome), history, &known())
+            .unwrap();
     assert_converged(&[&admin, &bob, &carol]);
 
     // Step 1–2: admin initiates the upgrade; both members quiesce.
@@ -2005,8 +1944,8 @@ fn e2e_case_8_album_upgrade_ceremony() {
         HistoryPolicy::Full,
     )
     .unwrap();
-    let _fork_bob = add_and_join(&mut fork_admin, &bob_dev, HistoryPolicy::Full);
-    let fork_carol = add_and_join(&mut fork_admin, &carol_dev, HistoryPolicy::Full);
+    let _fork_bob = add_and_join(&mut fork_admin, &bob_dev);
+    let fork_carol = add_and_join(&mut fork_admin, &carol_dev);
     // The `upgraded_from` continuity pointer is held by the fork founder (a manifest-layer link,
     // not MLS group state that joiners inherit).
     assert_eq!(fork_admin.upgraded_from().unwrap().intent_id, intent_id);
@@ -2031,15 +1970,16 @@ fn e2e_case_8_album_upgrade_ceremony() {
 /// Join a second device belonging to an **existing** member's user, relaying the add commit to
 /// `others` so every view stays converged. `add_and_join` cannot do this: it assumes the admin is
 /// the group's only member.
-fn add_and_join_relaying(
+pub(super) fn add_and_join_relaying(
     admin: &mut OpenMlsAuthority,
     joiner: &Device,
     others: &mut [&mut OpenMlsAuthority],
-    policy: HistoryPolicy,
 ) -> OpenMlsAuthority {
     let identity = joiner.identity();
     let key_package = identity.key_package().unwrap();
-    let outcome = admin.add_member(&key_package, &known()).unwrap();
+    let outcome = admin
+        .add_member(&key_package, MemberRole::Writer, &known())
+        .unwrap();
     for other in others.iter_mut() {
         other
             .process_commit(&to_in(outcome.commit.clone()), &known())
@@ -2049,7 +1989,7 @@ fn add_and_join_relaying(
         }
     }
     let history: Vec<MlsMessageIn> = outcome.key_delivery.into_iter().map(to_in).collect();
-    OpenMlsAuthority::join_via_welcome(identity, &to_in(outcome.welcome), history, policy, &known())
+    OpenMlsAuthority::join_via_welcome(identity, &to_in(outcome.welcome), history, &known())
         .unwrap()
 }
 
@@ -2070,13 +2010,8 @@ fn per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tie
     // Bob joins with two devices — one user, two leaves.
     let bob_a_dev = Device::new(0x2, 0x22, 2);
     let bob_b_dev = Device::new(0x2, 0x23, 4);
-    let mut bob_a = add_and_join(&mut admin, &bob_a_dev, HistoryPolicy::Full);
-    let bob_b = add_and_join_relaying(
-        &mut admin,
-        &bob_b_dev,
-        &mut [&mut bob_a],
-        HistoryPolicy::Full,
-    );
+    let mut bob_a = add_and_join(&mut admin, &bob_a_dev);
+    let bob_b = add_and_join_relaying(&mut admin, &bob_b_dev, &mut [&mut bob_a]);
     assert_converged(&[&admin, &bob_a, &bob_b]);
 
     let before = admin.epoch_ceiling();
@@ -2158,7 +2093,7 @@ fn blocking_a_non_member_is_a_no_op_and_burns_no_epoch() {
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
     let bob_dev = Device::new(0x2, 0x22, 2);
-    let _bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let _bob = add_and_join(&mut admin, &bob_dev);
 
     let first = admin.block_user(bob_dev.user_id).unwrap();
     assert!(!first.already_absent());
@@ -2207,10 +2142,9 @@ fn after_a_block_only_the_rotated_write_tier_authorizes_new_writes() {
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
     let bob_dev = Device::new(0x2, 0x22, 2);
-    let mut bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+    let mut bob = add_and_join(&mut admin, &bob_dev);
     let carol_dev = Device::new(0x3, 0x33, 3);
-    let mut carol =
-        add_and_join_relaying(&mut admin, &carol_dev, &mut [&mut bob], HistoryPolicy::Full);
+    let mut carol = add_and_join_relaying(&mut admin, &carol_dev, &mut [&mut bob]);
 
     let before = admin.epoch_ceiling();
     let stale_write_tier = admin.write_tier_signing_key(before).unwrap().clone();
@@ -2269,7 +2203,7 @@ fn an_upgrade_intent_is_bound_to_its_album() {
             HistoryPolicy::Full,
         )
         .unwrap();
-        let bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+        let bob = add_and_join(&mut admin, &bob_dev);
         (admin, bob)
     };
     let (mut admin_a, _bob_a) = make(0xA);
@@ -2321,13 +2255,8 @@ fn an_upgrade_intent_is_accepted_only_from_its_proposers_leaf() {
     let album = Uuid::from_u128(0xA);
     let mut admin =
         OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
-    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
-    let mut carol = add_and_join_relaying(
-        &mut admin,
-        &Device::new(0x3, 0x33, 3),
-        &mut [&mut bob],
-        HistoryPolicy::Full,
-    );
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2));
+    let mut carol = add_and_join_relaying(&mut admin, &Device::new(0x3, 0x33, 3), &mut [&mut bob]);
     let proposal = propose(&mut admin);
     let relayed = bob
         .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(

@@ -1,19 +1,19 @@
 //! Making a commit. Every ceremony opens its epoch through [`stage`](OpenMlsAuthority::stage) and
-//! [`merge_staged`](OpenMlsAuthority::merge_staged), so what a commit must carry (the new epoch's
-//! write key in its authenticated data, and a hybrid signature for every leaf it brings) is
-//! attached in one place.
+//! [`merge_staged`](OpenMlsAuthority::merge_staged), so what a commit must carry (the album context
+//! of the new epoch, and a hybrid signature for every leaf it brings) is attached in one place.
 
 use std::collections::BTreeSet;
 
 use openmls::group::MlsGroup;
-use openmls::prelude::{KeyPackage, LeafNodeIndex};
+use openmls::prelude::{KeyPackage, LeafNodeIndex, Proposal, Sender};
 use openmls_traits::OpenMlsProvider as _;
 
+use super::context::AlbumContext;
 use super::identity::{self, VerifiedKeyPackage};
 use super::messages::{LeafSignatures, SignedHandshake};
 use super::provider::CapsuleMlsProvider;
 use super::upgrade::TombstoneMark;
-use super::{CommitAad, OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest};
+use super::{CommitAad, OpenMlsAuthority, OpenMlsAuthorityError, Result, Roles};
 use crate::crypto::keys::{AmkVersion, HybridSigningKey};
 
 /// What a commit does besides opening an epoch, which every commit does.
@@ -23,6 +23,11 @@ pub(super) struct CommitPlan {
     pub adds: Vec<VerifiedKeyPackage>,
     /// The leaves it removes.
     pub removals: Vec<LeafNodeIndex>,
+    /// The role map it puts in place, when it changes it.
+    pub roles: Option<Roles>,
+    /// Whether it commits the proposals this member holds. Any other commit leaves them out, so
+    /// that a block is not undone by a proposal of the account it removes.
+    pub proposals: bool,
     /// The freeze it declares, for the one tombstone commit of an upgrade.
     pub tombstone: Option<TombstoneMark>,
 }
@@ -40,14 +45,17 @@ pub(super) struct CommitMessages {
 pub(super) struct StagedEpoch {
     /// The write key minted for the epoch.
     write_tier: HybridSigningKey,
+    /// The album context the commit puts in place.
+    context: AlbumContext,
     /// The signatures of the leaves the commit brings.
     leaves: LeafSignatures,
 }
 
 impl OpenMlsAuthority {
     /// Build and stage the commit `plan` describes, without merging it: mint the epoch's write
-    /// key, attest its public half in the authenticated data, give this device a fresh leaf, and
-    /// sign that leaf with the device key. A failure leaves no commit pending.
+    /// key, attest its public half in the album context, give this device a fresh leaf, and sign
+    /// that leaf with the device key. It is then judged as every other member will judge it. A
+    /// failure leaves no commit pending.
     pub(super) fn stage(&mut self, plan: CommitPlan) -> Result<CommitMessages> {
         if self.staged.is_some() {
             return Err(OpenMlsAuthorityError::Commit(
@@ -66,19 +74,22 @@ impl OpenMlsAuthority {
             OpenMlsAuthorityError::Commit(format!("{step}: {e:?}"))
         };
         let write_tier = HybridSigningKey::generate();
-        let attestation = self.next_write_tier_attestation(&write_tier)?;
-        let aad = match plan.tombstone {
-            Some(mark) => CommitAad::Tombstone {
-                write_tier: attestation,
-                mark,
-            },
-            None => CommitAad::WriteTier(attestation),
+        let context = AlbumContext {
+            roles: plan.roles.unwrap_or_else(|| self.context.roles.clone()),
+            amk_version: self.next_version()?,
+            write_tier_pub: write_tier.verifying_key(),
+            ..self.context.clone()
+        };
+        let aad = CommitAad {
+            tombstone: plan.tombstone,
         };
         let aad = crate::cbor::to_canonical_vec(&aad)
             .map_err(|e| OpenMlsAuthorityError::Message(format!("commit aad encode: {e}")))?;
-        let removals: BTreeSet<u32> = plan.removals.iter().map(LeafNodeIndex::u32).collect();
         let mut leaves = LeafSignatures::default();
         leaves.extend(plan.adds.iter().map(|add| add.leaf_sig.clone()));
+        if plan.proposals {
+            leaves.extend(self.proposed_leaves.clone().into_entries());
+        }
         let adds: Vec<KeyPackage> = plan.adds.into_iter().map(|add| add.key_package).collect();
 
         let provider = &self.identity.provider;
@@ -87,8 +98,11 @@ impl OpenMlsAuthority {
             .commit_builder()
             .with_aad(aad)
             .force_self_update(true)
+            .consume_proposal_store(plan.proposals)
             .propose_adds(adds)
             .propose_removals(plan.removals)
+            .propose_group_context_extensions(context.to_extensions()?)
+            .map_err(|e| failed("propose context", &e))?
             .load_psks(provider.storage())
             .map_err(|e| failed("load psks", &e))?
             .build(
@@ -102,13 +116,23 @@ impl OpenMlsAuthority {
             .map_err(|e| failed("stage", &e))?;
 
         // OpenMLS drew this leaf's keys while it built the commit, so it is signed only now.
-        let own_leaf = self
+        let staged = self
             .group
             .pending_commit()
-            .and_then(|commit| commit.update_path_leaf_node())
-            .ok_or_else(|| {
-                OpenMlsAuthorityError::Commit("the commit carries no leaf of its own".into())
-            })?;
+            .ok_or_else(|| OpenMlsAuthorityError::Commit("no commit is pending".into()))?;
+        self.judge_commit(staged, self.group.own_leaf_index())?;
+        let own_leaf = staged.update_path_leaf_node().ok_or_else(|| {
+            OpenMlsAuthorityError::Commit("the commit carries no leaf of its own".into())
+        })?;
+        // The leaves the commit takes out of the tree: those it removes, and those it replaces.
+        let mut gone = BTreeSet::from([self.group.own_leaf_index().u32()]);
+        for queued in staged.queued_proposals() {
+            match (queued.proposal(), queued.sender()) {
+                (Proposal::Remove(remove), _) => gone.insert(remove.removed().u32()),
+                (Proposal::Update(_), Sender::Member(index)) => gone.insert(index.u32()),
+                _ => false,
+            };
+        }
         leaves.extend([self.identity.sign_leaf(own_leaf)?]);
 
         let (commit, welcome, _group_info) = bundle.into_messages();
@@ -116,17 +140,18 @@ impl OpenMlsAuthority {
             .map(|welcome| {
                 // A joiner verifies every leaf, so it gets every signature: those of the leaves
                 // that stay, and those of the ones this commit brings.
-                let own = self.group.own_leaf_index();
-                let staying = leaf_hashes(&self.group, |index| {
-                    index != own && !removals.contains(&index.u32())
-                })?;
+                let staying = leaf_hashes(&self.group, |index| !gone.contains(&index.u32()))?;
                 let mut all = self.leaf_sigs.of(&staying);
                 all.extend(leaves.clone().into_entries());
                 SignedHandshake::new(&welcome, all)
             })
             .transpose()?;
         let commit = SignedHandshake::new(&commit, leaves.clone())?;
-        self.staged = Some(StagedEpoch { write_tier, leaves });
+        self.staged = Some(StagedEpoch {
+            write_tier,
+            context,
+            leaves,
+        });
         Ok(CommitMessages { commit, welcome })
     }
 
@@ -141,7 +166,7 @@ impl OpenMlsAuthority {
             .merge_pending_commit(&self.identity.provider)
             .map_err(|e| OpenMlsAuthorityError::Commit(format!("merge: {e:?}")))?;
         self.keep_leaf_signatures(staged.leaves)?;
-        self.ingest_current_epoch(WriteTierIngest::Minted(staged.write_tier), true)
+        self.enter_epoch(staged.context, Some(staged.write_tier), true)
     }
 
     /// Drop this member's own pending commit, and the keys minted for an epoch that will not be.

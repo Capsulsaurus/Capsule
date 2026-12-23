@@ -196,7 +196,7 @@ design/authorization	R2	0cd32d7cb81d9191
 design/authorization	R3	a0ba72c8e9be00b3
 design/authorization	R4	487147512da13954
 design/authorization	R5	a0c5ef98f3c2cfa2
-design/authorization	R6	f12a60746e01d6b9
+design/authorization	R6	ea623b723c019777
 design/authorization	R7	0126be4386488111
 design/authorization	R8	f99a5a319b2cc20c
 design/authorization	W1	b887db7a7001fa90
@@ -428,9 +428,12 @@ design/cryptography/album-keys	A1	94deb6a6aac242fc
 design/cryptography/album-keys	A2	4ab456417c7d19bd
 design/cryptography/album-keys	A3	06ab26cf8b0b8f8c
 design/cryptography/album-keys	A4	c42fb3ba3dbe7745
-design/cryptography/album-keys	C1	ed6e052d5a6d13ac
+design/cryptography/album-keys	C1	0bd30005d4e9ad2b
 design/cryptography/album-keys	C2	29ad9429c2fc97ed
-design/cryptography/album-keys	C3	3e9c608aaf5850a4
+design/cryptography/album-keys	C3	78c856f47f8a7d0a
+design/cryptography/album-keys	C4	8ce241ac65bd0cf3
+design/cryptography/album-keys	C5	f2164079f0ef2f7a
+design/cryptography/album-keys	C6	38c95c3dc7f478f0
 design/cryptography/album-keys	E1	d7e244ceeff3b6b8
 design/cryptography/album-keys	E2	c833b11dec940b79
 design/cryptography/album-keys	E3	0828d2e21678e98e
@@ -567,7 +570,7 @@ design/cryptography/mls	B1	f8554ec54c17a9c9
 design/cryptography/mls	B2	91bd0d1ea78b4744
 design/cryptography/mls	B3	f25faf848195057c
 design/cryptography/mls	B4	9fe659e05f3613f8
-design/cryptography/mls	H1	82e7d6592743e710
+design/cryptography/mls	H1	d5c9d05dd82a0a81
 design/cryptography/mls	H2	da0e3b6fadb20fd6
 design/cryptography/mls	H3	9b5cc1f324e2c37a
 design/cryptography/mls	O1	98af3058f2cdfd6f

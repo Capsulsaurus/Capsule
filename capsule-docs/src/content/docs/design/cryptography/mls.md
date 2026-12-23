@@ -25,8 +25,7 @@ The server may reorder, withhold and replay. A member may send any message the p
 
 - **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
 - **Commits, messages and the GroupInfo are signed with Ed25519 alone.** A member who can forge it can send as another member ([#1783](https://github.com/Capsulsaurus/Capsule/issues/1783)). Someone outside the group cannot, because those messages are encrypted to it.
-- **Nothing checks that a committer was entitled to commit** ([](/design/cryptography/album-keys/#who-may-commit)), or that a key delivery came from the committer ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
-- **The history policy is told to the joiner, not bound into the group.**
+- **Nothing checks that a key delivery came from the committer** ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 - **MLS secrecy does not extend to photos** ([](#forward-secrecy--post-compromise-security)).
 
 ## Ciphersuite Binding
@@ -70,7 +69,7 @@ B4. The directory a leaf is verified against is itself verified under its user's
 
 ## Membership Operations
 
-A commit also carries, in its authenticated data, the public half of the new epoch's write-tier key. Members learn it from the commit itself, under the committer's leaf signature, and so no message can substitute another.
+Every commit also writes the album context again: the owner, the roles, the history policy and the public half of the new epoch's write-tier key. It is an extension of the group context, so members learn it from the commit itself and a joiner from its Welcome, and no other message can substitute it. Members judge a commit by it before they merge ([](/design/cryptography/album-keys/#who-may-commit)).
 
 ```mermaid title="Adding Bob (planned in production)"
 sequenceDiagram
@@ -149,7 +148,7 @@ A key receipt and the write key are per epoch. The history bundle is sent at joi
 
 :::rules[History]{complete planned="#1359"}
 
-H1. `history_policy` is fixed per album at creation. `Full` is the default and gives every AMK since the first. `Capped(n)` gives the newest _n_ epochs, the joined one included, and older assets show placeholders.
+H1. `history_policy` is fixed per album at creation, in the group context. `Full` is the default and gives every AMK since the first. `Capped(n)` gives the newest _n_ epochs, the joined one included, and older assets show placeholders.
 
 H2. Changing the policy takes an album upgrade.
 
@@ -183,12 +182,13 @@ All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 - Removal: `removed_member_cannot_obtain_subsequent_amks`, `per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tier`.
 - Concurrency: `concurrent_commits_converge_without_divergence`.
 
-Not tested: a delivery from another leaf, and a commit its sender was not entitled to. Neither check is built.
+- Entitlement: [](/design/cryptography/album-keys/#validation).
+
+Not tested: a delivery from another leaf, because the check is not built.
 
 ## Gaps
 
 - [#1783](https://github.com/Capsulsaurus/Capsule/issues/1783): commits, messages and the GroupInfo under a hybrid signature.
 - [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums in production.
 - [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
-- [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles.
 - [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key history in the group context.
