@@ -8,6 +8,9 @@ governs:
   - LICENSE
   - CLA.md
   - CCLA.md
+  - .github/cla/signatures.md
+  - .github/workflows/cla.yml
+  - scripts/cla-check.sh
 ---
 
 Capsule is AGPL software that its owner also wants to ship through app stores. Apple's terms add restrictions that the
@@ -99,6 +102,12 @@ Justin Chung. Contributors keep the copyright in what they contribute.
 O3. Every contribution arrives under [`CLA.md`](https://github.com/Capsulsaurus/Capsule/blob/master/CLA.md) or
 [`CCLA.md`](https://github.com/Capsulsaurus/Capsule/blob/master/CCLA.md), whose relicensing clause keeps the
 app-store grant possible.
+
+O4. The `CLA` check passes a pull request once `master` holds its author's signature: one dated line in the signature
+file, added by a commit of the author's own that GitHub shows as verified and whose message agrees on the same date.
+Three records of one act are harder to dispute than one. The pull request that adds the signature, and nothing else, is
+the only one that passes without it. The owner and the repository's own bots are exempt. Pull requests
+land as merge commits, because a squash would replace the signer's commit.
 
 :::
 
@@ -227,15 +236,17 @@ What the geocoder's attribution-only datasets are licensed under, besides the pu
 
 ## Validation
 
-`mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI. `mise run
-deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by
-review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
+`mise run license-check` runs the allowlist and the exceptions offline, inside `check-rust` and CI.
+`mise run deny-check` runs advisories, bans (:rule[T2]) and sources in CI, and fails the build too. The `CLA` workflow
+runs `scripts/cla-check.sh` for :rule[O4], and `xtask/tests/repo_scripts.rs` tests it against each way a commit can fall
+short. The rest of :rule[O3], :rule[W3] to :rule[W6] and :rule[L4] are held by review. `NOTICE` is in the repository; a gate that it ships with every artifact is part of
 [#1452](https://github.com/Capsulsaurus/Capsule/issues/1452).
 
 ## Gaps
 
 - `CLA.md` names Google Play beside Apple as a store whose terms conflict with the AGPL. This page finds no such conflict.
-- No CLA signature is recorded beyond the pull-request checkbox; a bot comes before outside contributions ([#1450](https://github.com/Capsulsaurus/Capsule/issues/1450)).
+- The `CLA` check runs but is not yet a required check of `master`: that is a repository setting.
+- A contributor under the Corporate CLA fails the `CLA` check, and the owner clears the pull request by hand.
 - `capsule-web` has no AGPL section 13 source link, so self-hosters carry that duty ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
 - No SBOM for release binaries; the third-party part of `NOTICE` is kept by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
 - No gate reads the pinned release manifests ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).

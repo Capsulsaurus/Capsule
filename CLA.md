@@ -72,7 +72,9 @@ You agree to notify Us of any facts or circumstances of which you become aware t
 
 ## 11. Signing
 
-By opening a pull request against the Work and confirming the Contributor Checklist in the pull request template, You indicate Your agreement to these terms for that Contribution and all future Contributions.
+You sign this Agreement by adding one dated line that names Your GitHub account to the [signature file](.github/cla/signatures.md), in a commit of Your own that GitHub shows as verified and whose message states, with the same date, that You agree. The text You agree to is this file as it stands in that commit. Your signature covers all Your present and future Contributions.
+
+No Contribution is accepted from a Contributor whose signature is not in that file, except one made under a [Corporate CLA](CCLA.md).
 
 If You are contributing on behalf of a company, have an authorized signatory execute the [Corporate CLA](CCLA.md) instead; the Corporate CLA governs Contributions made by that company's designated employees.
 
