@@ -62,7 +62,7 @@ fn sign(key: &HybridSigningKey, core: StorageAttestationCore) -> StorageAttestat
 }
 
 #[test]
-fn a_signed_attestation_verify_under_the_pinned_key_and_round_trips() {
+fn a_signed_attestation_verifies_under_the_pinned_key_and_round_trips() {
     let key = key(1);
     let attestation = sign(&key, core(NONCE));
     let decoded = StorageAttestation::from_canonical_cbor(&attestation.to_canonical_cbor())
