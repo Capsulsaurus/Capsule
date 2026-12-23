@@ -50,7 +50,7 @@ B4 (planned #1617). Receiving files from another app needs no opt-in, as long as
 
 B5 (planned #1380). On Apple platforms the library root is excluded from device backup.
 
-B6. On Android the manifest declares both rule files, `fullBackupContent` for API 26 to 30 and `dataExtractionRules` for 31 and later, for cloud backup and device transfer alike, each excluding every domain. `allowBackup="false"` alone is not enough: from API 31 it does not stop a transfer between devices.
+B6. On Android the manifest declares both rule files, `fullBackupContent` for API 26 to 30 and `dataExtractionRules` for 31 and later, the latter for cloud backup, device transfer and the transfer to an iPhone alike, each excluding every domain. `allowBackup="false"` alone is not enough: from API 31 it does not stop a transfer between devices.
 
 B7. Recovery is Capsule's own ([](/design/backup-recovery/)) and never relies on a system backup.
 

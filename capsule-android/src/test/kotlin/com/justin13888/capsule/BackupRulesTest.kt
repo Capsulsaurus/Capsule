@@ -9,8 +9,8 @@ import kotlin.test.assertTrue
 
 /**
  * What the app tells Android's backup: nothing it stores leaves the device, by cloud backup or by a
- * transfer to a new device. Read from the sources the APK is built from; that the platform obeys
- * them is its documented behaviour and needs a device to see.
+ * transfer to a new device, an iPhone included. Read from the sources the APK is built from; that
+ * the platform obeys them is its documented behaviour and needs a device to see.
  */
 class BackupRulesTest {
     /** Every place the platform lets a rule name. `root` holds the library's no-backup directory. */
@@ -51,7 +51,8 @@ class BackupRulesTest {
     @Test
     fun `Android 12 and later neither back up nor transfer anything`() {
         val sections = parse("res/xml/data_extraction_rules.xml").children()
-        assertEquals(listOf("cloud-backup", "device-transfer"), sections.map { it.tagName })
+        assertEquals(listOf("cloud-backup", "device-transfer", "cross-platform-transfer"), sections.map { it.tagName })
+        assertEquals("ios", sections.last().getAttribute("platform"))
         sections.forEach(::assertExcludesEverything)
     }
 
