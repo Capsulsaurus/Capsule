@@ -69,9 +69,15 @@ fn an_unmapped_status_still_gets_a_code() {
 #[test]
 fn a_retry_after_header_is_the_wait_left() {
     let now = jiff::Timestamp::from_second(1_700_000_000).unwrap();
-    assert_eq!(RetryAfterHeader::until(1_700_000_060, now).retry_after, 60);
+    let after = |millis| now + jiff::SignedDuration::from_millis(millis);
+    assert_eq!(RetryAfterHeader::until(after(60_000), now).retry_after, 60);
     assert_eq!(
-        RetryAfterHeader::until(1_699_999_999, now).retry_after,
+        RetryAfterHeader::until(after(59_001), now).retry_after,
+        60,
+        "part of a second is waited out whole"
+    );
+    assert_eq!(
+        RetryAfterHeader::until(after(-1_000), now).retry_after,
         0,
         "an instant already past is \"retry now\""
     );

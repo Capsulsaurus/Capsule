@@ -82,7 +82,7 @@ use crate::upload::queue::{
 };
 use crate::upload::{
     BlobRole, CreateUploadRequest, ManifestEnvelope, SourceChanged, SourceIdentity, TransferGate,
-    UploadClient, UploadError, UploadOutcome, UploadSource,
+    UploadClient, UploadError, UploadOutcome, UploadSource, is_quota_refusal,
 };
 use crate::verify::{AssetQuery, StorageVerifyClient, VerifyError};
 
@@ -496,6 +496,16 @@ pub enum PushError {
         #[source]
         source: Box<UploadError>,
     },
+    /// The asset was not sent: another on its lane met the account's quota, so the lane was paused
+    /// (`error.quota.exceeded`, `error.quota.suspended`). Nothing of it was refused; it goes on
+    /// the next push after the user frees space or the operator lifts the suspension.
+    #[error("asset {asset_id}: not sent, because the account may store nothing more ({code})")]
+    QuotaPaused {
+        /// The asset that was held back.
+        asset_id: String,
+        /// The quota code the lane was refused with.
+        code: String,
+    },
     /// The scheduler planned a blob the bundle does not contain — an internal inconsistency
     /// between [`staged_asset`] and [`bundle_blobs`], surfaced rather than panicked on.
     #[error("asset {asset_id}: planned blob {hash} is not part of its upload bundle")]
@@ -545,7 +555,14 @@ impl PushError {
         match self {
             Self::Album(_) => "album",
             Self::Upload(UploadError::SourceChanged(_)) => "source_changed",
+            Self::Upload(error) if error.error_code().is_some_and(is_quota_refusal) => "quota",
+            Self::Upload(error)
+                if error.error_code() == Some(capsule_i18n::error_codes::UPLOAD_STALE_REVIVAL) =>
+            {
+                "stale_revival"
+            }
             Self::Upload(_) => "upload",
+            Self::QuotaPaused { .. } => "quota",
             Self::CreateRefused { .. } => "create_refused",
             Self::UnknownBlob { .. } => "unknown_blob",
             Self::Verify(_) => "verify_unavailable",
@@ -560,6 +577,7 @@ impl PushError {
     pub fn error_code(&self) -> Option<&str> {
         match self {
             Self::CreateRefused { source, .. } => source.error_code(),
+            Self::QuotaPaused { code, .. } => Some(code),
             Self::Upload(UploadError::UpgradeRequired { .. }) => {
                 Some(capsule_i18n::error_codes::PROTOCOL_VERSION_UNSUPPORTED)
             }
@@ -854,8 +872,9 @@ impl TransferGate for QueueGate<'_> {
 /// the other lanes, and it is served again one such bound later. A bundle that runs again resumes
 /// the sessions its first run opened.
 ///
-/// Returns each lane's results in the order of its bundles. One bundle's failure is its own:
-/// the others still run.
+/// Returns each lane's results in the order of its bundles. One bundle's failure is its own and
+/// the others still run, except a quota refusal: it is the account's, so the lane is paused and
+/// the bundles it had not started are [`PushError::QuotaPaused`]. Those already running finish.
 #[instrument(skip_all, fields(lanes = lanes.len(), budget, sessions = windows.sessions, ranges = windows.ranges, force))]
 pub async fn push_lanes<H: std::hash::BuildHasher + Sync>(
     scheduler: &StagedScheduler,
@@ -917,6 +936,8 @@ async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
         >,
     >;
     let mut running: Vec<(GrantId, Running<'_>)> = Vec::new();
+    // The quota code each paused lane was refused with.
+    let mut paused: Vec<Option<String>> = vec![None; lanes.len()];
     loop {
         let admitted: Vec<_> = {
             let mut queue = shared.queue();
@@ -929,6 +950,16 @@ async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
             let queued = lane.bundles[bundle_at];
             let client = &clients[lane_at];
             let shared = &shared;
+            if let Some(code) = paused[lane_at].clone() {
+                let asset_id = queued.bundle.asset_id.to_string();
+                tracing::info!(server = %lane.server, %asset_id, %code, "push: bundle not sent; its lane is paused by the account's quota");
+                let held_back = Err(PushError::QuotaPaused { asset_id, code });
+                running.push((
+                    grant.id,
+                    Box::pin(std::future::ready((lane_at, bundle_at, held_back))),
+                ));
+                continue;
+            }
             tracing::info!(
                 server = %lane.server,
                 asset_id = %queued.bundle.asset_id,
@@ -999,6 +1030,9 @@ async fn push_lanes_within<H: std::hash::BuildHasher + Sync>(
         shared.queue().complete(grant, Instant::now());
         shared.freed.notify_waiters();
         if let Err(error) = &pushed {
+            if let Some(code) = error.error_code().filter(|code| is_quota_refusal(code)) {
+                paused[lane_at].get_or_insert_with(|| code.to_owned());
+            }
             tracing::warn!(server = %lanes[lane_at].server, kind = error.kind(), %error, "push: a bundle on the lane failed");
         }
         results[lane_at][bundle_at] = Some(pushed);

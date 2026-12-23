@@ -64,7 +64,7 @@ The client re-plans from the committed set it reads, never from its own record o
 
 :::rules[Recovery]{complete}
 
-R1 (planned #1635). Every non-success answer is classified before anything is retried ([](/design/networking-adverse/#retry-policy-classes)). A code with a row above takes that row's action whatever its status; any other is classified by its status. Today the client has no handling for the quota, `replace_incomplete` and `stale_revival` rows, and ends a blob on a finalize `unavailable`.
+R1. Every non-success answer is classified before anything is retried ([](/design/networking-adverse/#retry-policy-classes)). A code with a row above takes that row's action whatever its status; any other is classified by its status. A finalization that failed with a code that asks for a wait is waited out, then the session is re-created.
 
 R2. Every wait charges the transfer's recovery cap and its lane's shared retry budget, so a server that never stops failing ends the transfer with its last status and code.
 

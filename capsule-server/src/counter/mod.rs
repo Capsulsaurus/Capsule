@@ -1829,14 +1829,6 @@ pub fn capacity_retry_after(now: Timestamp, budget: Budget) -> Timestamp {
     crate::store::deadline(now, budget.window)
 }
 
-/// `at` as Unix seconds for a `retry_after` extension member.
-///
-/// Saturating at zero, as every other deadline on this surface does: a clock before the epoch is
-/// a misconfiguration, and "retry now" is the safe reading of one.
-pub fn unix_seconds(at: Timestamp) -> u64 {
-    u64::try_from(at.as_second()).unwrap_or(0)
-}
-
 pub mod budgets;
 pub mod conformance;
 pub mod postgres;

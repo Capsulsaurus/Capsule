@@ -1456,6 +1456,68 @@ async fn a_lanes_session_cap_bounds_its_window() {
     );
 }
 
+/// **A quota refusal pauses the lane.** It is the account's, not the asset's: the next asset's
+/// session is never opened, and both failures name the state the user can fix.
+#[tokio::test]
+async fn a_quota_refusal_pauses_the_rest_of_its_lane() {
+    let (_dir_a, a) = real_bundle();
+    let (_dir_b, b) = real_bundle();
+    let creates = Arc::new(AtomicUsize::new(0));
+    let seen = creates.clone();
+    let server = MockServer::start(move |_: &MockRequest| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        MockResponse::api_error(
+            403,
+            "Forbidden",
+            error_codes::QUOTA_EXCEEDED,
+            "this upload would cross the account's storage limit",
+        )
+    })
+    .await;
+    let client = server.client(&a.protocol_version);
+    let scheduler = StagedScheduler::new(
+        capsule_library::import::UploadPolicy::Full,
+        ConnectionClass::Unmetered,
+    );
+    let held = HashSet::new();
+    let lanes = [LanePush {
+        server: ServerKey::new(server.base_url()),
+        client: &client,
+        bundles: vec![
+            LaneBundle {
+                bundle: &a,
+                held: &held,
+            },
+            LaneBundle {
+                bundle: &b,
+                held: &held,
+            },
+        ],
+        session_cap: None,
+    }];
+    let results = push_lanes(&scheduler, &lanes, false, 1 << 20, LaneWindows::new(1, 1)).await;
+
+    let errors: Vec<&PushError> = results[0]
+        .iter()
+        .map(|result| result.as_ref().expect_err("nothing was stored"))
+        .collect();
+    assert!(matches!(errors[0], PushError::Upload(_)), "{:?}", errors[0]);
+    assert!(
+        matches!(errors[1], PushError::QuotaPaused { asset_id, .. } if *asset_id == b.asset_id.to_string()),
+        "{:?}",
+        errors[1]
+    );
+    for error in errors {
+        assert_eq!(error.kind(), "quota");
+        assert_eq!(error.error_code(), Some(error_codes::QUOTA_EXCEEDED));
+    }
+    assert_eq!(
+        creates.load(Ordering::SeqCst),
+        1,
+        "one session was asked for"
+    );
+}
+
 /// How long [`push_original_under`]'s server holds each range's answer.
 const RANGE_DELAY: Duration = Duration::from_millis(200);
 

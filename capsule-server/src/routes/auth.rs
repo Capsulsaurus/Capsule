@@ -166,7 +166,7 @@ pub enum RegisterRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        /// How long to wait before retrying, in seconds. Repeated on `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -444,7 +444,7 @@ pub enum LoginRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        /// How long to wait before retrying, in seconds. Repeated on `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -498,7 +498,7 @@ pub enum RefreshRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        /// How long to wait before retrying, in seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -1461,7 +1461,7 @@ pub enum RevokeChallengeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        /// How long to wait before retrying, in seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.

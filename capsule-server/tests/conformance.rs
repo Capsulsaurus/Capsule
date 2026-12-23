@@ -5740,8 +5740,8 @@ async fn drops_block(
     fixture.chunk_pace.reset();
     client
         .patch(&chunk_path)
-        .header("x-capsule-offset", "512")
-        .header("x-capsule-checksum", &checksum(&dropped))
+        .header("x-capsule-offset", "0")
+        .header("x-capsule-checksum", &checksum(b"other bytes"))
         .body("application/octet-stream", dropped.clone())
         .send()
         .await

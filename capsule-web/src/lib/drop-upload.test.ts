@@ -288,7 +288,7 @@ describe('uploadDrop — waiting out 503 and 507', () => {
         new Response(
             JSON.stringify({
                 code,
-                retry_after: NOW_MS / 1000 + 300,
+                retry_after: 300,
             }),
             {
                 status,
@@ -648,15 +648,15 @@ describe('retryDelayMs', () => {
         expect(retryDelayMs(at, null, NOW_MS)).toBe(120_000);
     });
 
-    test('falls back to the body instant, then to the outage wait', () => {
-        expect(retryDelayMs(null, NOW_MS / 1000 + 45, NOW_MS)).toBe(45_000);
+    test('falls back to the body wait, then to the outage wait', () => {
+        expect(retryDelayMs(null, 45, NOW_MS)).toBe(45_000);
         expect(retryDelayMs(null, null, NOW_MS)).toBe(30_000);
         expect(retryDelayMs('soon', null, NOW_MS)).toBe(30_000);
     });
 
     test('clamps to at least a second and at most the ceiling', () => {
         expect(retryDelayMs('0', null, NOW_MS)).toBe(1000);
-        expect(retryDelayMs(null, NOW_MS / 1000 - 60, NOW_MS)).toBe(1000);
+        expect(retryDelayMs(null, 0, NOW_MS)).toBe(1000);
         expect(retryDelayMs('86400', null, NOW_MS)).toBe(MAX_WAIT_MS);
     });
 });

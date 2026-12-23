@@ -793,6 +793,7 @@ fn every_upload_answer_waits_recovers_or_ends_the_transfer() {
         (429, Some(error_codes::UPLOAD_RATE_LIMITED), Retryable),
         (503, Some(error_codes::UPLOAD_UNAVAILABLE), Retryable),
         (507, Some(error_codes::UPLOAD_STORAGE_FULL), Retryable),
+        (409, Some(error_codes::UPLOAD_REPLACE_INCOMPLETE), Retryable),
         (
             500,
             Some(error_codes::UPLOAD_STORAGE_INCONSISTENT),
@@ -822,6 +823,9 @@ fn every_upload_answer_waits_recovers_or_ends_the_transfer() {
         // Ends the transfer: every other `4xx`, coded or not.
         (400, None, Terminal),
         (403, Some(error_codes::QUOTA_EXCEEDED), Terminal),
+        // The caller has to act first, so not even a transient status makes it a wait.
+        (503, Some(error_codes::QUOTA_SUSPENDED), Terminal),
+        (503, Some(error_codes::UPLOAD_STALE_REVIVAL), Terminal),
         (409, Some(error_codes::UPLOAD_SESSION_NOT_ACTIVE), Terminal),
         (413, Some(error_codes::UPLOAD_CHUNK_TOO_LARGE), Terminal),
         (
@@ -2240,6 +2244,38 @@ async fn a_session_lost_to_a_storage_failure_is_recreated_and_sent_again() {
     assert!(matches!(outcome, UploadOutcome::Completed { .. }));
     assert_eq!(creates.load(Ordering::SeqCst), 2, "re-created once");
     assert_eq!(patches.load(Ordering::SeqCst), 2, "the blob was sent again");
+}
+
+/// **A finalization that failed for now.** An outage, a full disk or a bundle still landing at the
+/// commit fails the session, not the blob: the client waits and sends it again.
+#[tokio::test]
+async fn a_finalization_that_failed_for_now_is_tried_again() {
+    for code in [
+        error_codes::UPLOAD_UNAVAILABLE,
+        error_codes::UPLOAD_STORAGE_FULL,
+        error_codes::UPLOAD_REPLACE_INCOMPLETE,
+    ] {
+        let creates = Arc::new(AtomicUsize::new(0));
+        let c = creates.clone();
+        let (inner, _heads) =
+            finalizing_server(vec![("failed_processing", Some(code)), ("completed", None)]);
+        let server = MockServer::start(move |req: &MockRequest| {
+            if req.method == "POST" {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+            inner(req)
+        })
+        .await;
+
+        let outcome = server
+            .client(PROTOCOL)
+            .upload(&request(8192), &vec![2u8; 8192])
+            .await
+            .unwrap_or_else(|error| panic!("{code}: the second session lands: {error}"));
+
+        assert!(matches!(outcome, UploadOutcome::Completed { .. }), "{code}");
+        assert_eq!(creates.load(Ordering::SeqCst), 2, "{code}: re-created once");
+    }
 }
 
 /// A server that never recovers ends the transfer with its own code, inside the budget.

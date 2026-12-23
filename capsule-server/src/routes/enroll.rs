@@ -30,7 +30,7 @@ use uuid::Uuid;
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::AccessToken;
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey, EnrollmentSpelling, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, EnrollmentSpelling, budgets};
 use crate::enrollment::{EnrollmentContext, MAX_RELAY_BYTES};
 use crate::problem::RetryAfterHeader;
 use crate::store::{
@@ -119,7 +119,7 @@ pub enum IssueRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        /// How long to wait before retrying, in seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -183,7 +183,7 @@ pub enum RedeemRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An **upper** bound: one limiter window,
+        /// How long to wait before retrying, in seconds. An **upper** bound: one limiter window,
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
@@ -215,7 +215,7 @@ pub enum RelayRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        /// How long to wait before retrying, in seconds. An upper bound: one limiter window.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -553,10 +553,9 @@ pub async fn relay_enrollment_payload(
         RelayOutcome::NoChannel => Err(RelayRejection::no_channel()),
         RelayOutcome::Full => {
             tracing::warn!("a relay mailbox is full");
-            let now = enrollment.clock().now();
             Err(RelayRejection::RateLimited {
                 code: error_codes::ENROLLMENT_AT_CAPACITY.into(),
-                retry_after: unix_seconds(crate::store::deadline(now, MAILBOX_RETRY)),
+                retry_after: RetryAfterHeader::wait(MAILBOX_RETRY).retry_after,
                 retry: RetryAfterHeader::wait(MAILBOX_RETRY),
             })
         }

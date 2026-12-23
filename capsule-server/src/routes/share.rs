@@ -51,7 +51,7 @@ use crate::activity::{ActivityContext, ActivityKind, Served as ServedTo};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey, Refusal, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::moderation::{self, ModerationContext, NotActive};
 use crate::problem::RetryAfterHeader;
 use crate::quota::{QuotaContext, WriteClass};
@@ -283,7 +283,7 @@ pub enum ShareRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An **upper** bound: one limiter window,
+        /// How long to wait before retrying, in seconds. An **upper** bound: one limiter window,
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
@@ -901,8 +901,8 @@ impl From<Refusal> for ShareRejection {
         match refusal {
             Refusal::Limited { retry_after, now } => Self::RateLimited {
                 code: error_codes::SHARE_RATE_LIMITED.into(),
-                retry_after: unix_seconds(retry_after),
-                retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+                retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                retry: RetryAfterHeader::until(retry_after, now),
             },
             Refusal::AtCapacity { retry_after, now } => Self::at_capacity(retry_after, now),
             Refusal::Unreachable => Self::unavailable(),
@@ -928,8 +928,8 @@ impl ShareRejection {
     fn at_capacity(retry_after: jiff::Timestamp, now: jiff::Timestamp) -> Self {
         Self::RateLimited {
             code: error_codes::SHARE_AT_CAPACITY.into(),
-            retry_after: unix_seconds(retry_after),
-            retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+            retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+            retry: RetryAfterHeader::until(retry_after, now),
         }
     }
 }

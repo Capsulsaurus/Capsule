@@ -92,13 +92,13 @@ use uuid::Uuid;
 use crate::auth::AccessToken;
 use crate::blob::{BlobError, ContentAddress};
 use crate::client_addr::ClientAddr;
-use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets, unix_seconds};
+use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets};
 use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::moderation::{self, NotActive};
 use crate::problem::{OptionalRetryAfterHeader, RetryAfterHeader, UNAVAILABLE_RETRY};
 use crate::store::{
-    AlbumId, AssetId, BlobRole, Clock, CommittedSet, OwnerId, StoreError, UploadId,
-    UploadSessionRecord, UploadSessionStatus, UserId,
+    AlbumId, AssetId, BlobRole, CommittedSet, OwnerId, StoreError, UploadId, UploadSessionRecord,
+    UploadSessionStatus, UserId,
 };
 use crate::upload::advice::{ADVISED_RANGES, Advice, SessionExpiry};
 use crate::upload::body::ChunkBody;
@@ -507,6 +507,24 @@ pub enum CreateRejection {
         code: crate::problem::Code,
     },
 
+    /// A `replace`'s manifest arrived before a member it names: the server does not hold those
+    /// bytes yet. Nothing was opened; the client uploads the rest of the bundle, then retries.
+    #[error("the bundle is not complete: {field} names a blob the server does not hold")]
+    #[problem(status = 409, title = "Bundle incomplete")]
+    ReplaceIncomplete {
+        /// The manifest field naming the missing member. Carried by `Display` as the `detail`.
+        field: &'static str,
+        /// How long to wait before retrying, in seconds.
+        #[problem(extension)]
+        retry_after: u64,
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
+    },
+
     /// The declared size would cross the account's hard quota limit.
     ///
     /// The **only** hard enforcement point. Once a session is open the declared size is the
@@ -536,7 +554,7 @@ pub enum CreateRejection {
     /// The account opened sessions faster than its budget allows, or already holds as many live
     /// sessions as the server keeps for one account.
     ///
-    /// `Retry-After` carries the wait; `retry_after` repeats it in the body as Unix seconds, the
+    /// `Retry-After` carries the wait; `retry_after` repeats it in the body, the
     /// spelling every other `429` on this server uses.
     #[error("too many upload sessions")]
     #[problem(status = 429, title = "Too many requests")]
@@ -544,7 +562,7 @@ pub enum CreateRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -559,7 +577,7 @@ pub enum CreateRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -574,7 +592,7 @@ pub enum CreateRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -629,7 +647,7 @@ pub enum ChunkRejection {
         /// The session's committed set, as `X-Capsule-Committed` spells it.
         #[problem(extension)]
         committed: String,
-        /// When the caller may retry, as Unix seconds — only when the overlap is in flight.
+        /// How long to wait before retrying, in seconds — only when the overlap is in flight.
         #[problem(extension)]
         retry_after: Option<u64>,
         /// The stable catalog code.
@@ -647,7 +665,7 @@ pub enum ChunkRejection {
     #[error("this session already has its cap of ranges in flight")]
     #[problem(status = 409, title = "Too many ranges in flight")]
     TooManyInFlight {
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The stable catalog code.
@@ -666,7 +684,7 @@ pub enum ChunkRejection {
     #[error("this range would leave the session with too many committed fragments")]
     #[problem(status = 409, title = "Too fragmented")]
     TooFragmented {
-        /// When the caller may retry, as Unix seconds — only when other ranges are in flight.
+        /// How long to wait before retrying, in seconds — only when other ranges are in flight.
         #[problem(extension)]
         retry_after: Option<u64>,
         /// The stable catalog code.
@@ -733,7 +751,7 @@ pub enum ChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -749,7 +767,7 @@ pub enum ChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -764,7 +782,7 @@ pub enum ChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -813,7 +831,7 @@ pub enum SessionRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -861,7 +879,7 @@ pub enum CancelRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -871,16 +889,24 @@ pub enum CancelRejection {
 }
 
 impl CancelRejection {
+    /// The refusal's stable code, for its log line.
+    fn code(&self) -> &'static str {
+        let (Self::SessionNotFound { code, .. }
+        | Self::SessionNotActive { code, .. }
+        | Self::Unavailable { code, .. }) = self;
+        code.as_str()
+    }
+
     fn not_active() -> Self {
         Self::SessionNotActive {
             code: error_codes::UPLOAD_SESSION_NOT_ACTIVE.into(),
         }
     }
 
-    fn unavailable(clock: &dyn Clock) -> Self {
+    fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
-            retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry_after: RetryAfterHeader::wait(UNAVAILABLE_RETRY).retry_after,
             retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
@@ -906,16 +932,22 @@ impl From<SessionRejection> for CancelRejection {
 }
 
 impl SessionRejection {
+    /// The refusal's stable code, for its log line.
+    fn code(&self) -> &'static str {
+        let (Self::SessionNotFound { code, .. } | Self::Unavailable { code, .. }) = self;
+        code.as_str()
+    }
+
     fn not_found() -> Self {
         Self::SessionNotFound {
             code: error_codes::UPLOAD_SESSION_NOT_FOUND.into(),
         }
     }
 
-    fn unavailable(clock: &dyn Clock) -> Self {
+    fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
-            retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry_after: RetryAfterHeader::wait(UNAVAILABLE_RETRY).retry_after,
             retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
@@ -934,16 +966,16 @@ pub(crate) const STORAGE_FULL_RETRY: jiff::SignedDuration = jiff::SignedDuration
 /// one fsync and one record — whether or not the request that took it is still waiting.
 const IN_FLIGHT_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_secs(1);
 
+/// How long a client whose manifest arrived before the rest of its bundle is told to wait.
+///
+/// Five seconds: the members are usually finalizing already, which takes seconds.
+const REPLACE_INCOMPLETE_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_secs(5);
+
 /// How long a client at the live-session cap is told to wait.
 ///
 /// One minute: a session leaves the count when it finalizes, is cancelled, or expires, and a
 /// client at the cap is usually one whose own transfers are about to finish.
 const SESSION_CAP_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_mins(1);
-
-/// `after` from now, as the Unix seconds a `retry_after` member carries.
-pub(crate) fn retry_at(clock: &dyn Clock, after: jiff::SignedDuration) -> u64 {
-    unix_seconds(crate::store::deadline(clock.now(), after))
-}
 
 // ===========================================================================================
 // Operations
@@ -980,14 +1012,46 @@ pub async fn create_upload(
     client: ClientAddr,
     Json(request): Json<CreateUploadRequest>,
 ) -> Result<WithHeaders<CreateReply, CreateHeaders>, CreateRejection> {
-    let uploader = credential.user.clone();
+    let uploader = credential.user;
+    let asset = request.manifest_envelope.file_id.clone();
+    open_session(
+        &uploader,
+        upload,
+        &attestation,
+        &quota,
+        &moderation,
+        &counters,
+        &client,
+        request,
+    )
+    .await
+    // No session exists yet, so the refusal is named by the account and the asset.
+    .inspect_err(|refusal| {
+        tracing::info!(%uploader, %asset, code = refusal.code(), %refusal, "a create was refused");
+    })
+}
 
+/// [`create_upload`], whose every refusal that logs.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the operation's own collaborators, one argument each"
+)]
+async fn open_session(
+    uploader: &UserId,
+    upload: UploadContext,
+    attestation: &crate::attestation::AttestationContext,
+    quota: &crate::quota::QuotaContext,
+    moderation: &crate::moderation::ModerationContext,
+    counters: &CounterContext,
+    client: &ClientAddr,
+    request: CreateUploadRequest,
+) -> Result<WithHeaders<CreateReply, CreateHeaders>, CreateRejection> {
     // The account's session budget, then its source address's (#718), both charged before
     // anything is read on its behalf, so a flood of creations costs the flooder rather than the
     // stores behind this check. The account goes first so a request its own budget refuses
     // spends nothing of the address's, which other accounts behind it share.
     charge_both(
-        &counters,
+        counters,
         (
             &CounterKey::UploadSessions(uploader.clone()),
             budgets::UPLOAD_SESSIONS,
@@ -999,22 +1063,22 @@ pub async fn create_upload(
     )
     .await
     .map_err(|throttled| match throttled {
-        Throttled::Until(retry_after, retry) => CreateRejection::rate_limited(retry_after, retry),
-        Throttled::Unavailable => CreateRejection::unavailable(upload.clock()),
+        Throttled::Until(retry) => CreateRejection::rate_limited(retry),
+        Throttled::Unavailable => CreateRejection::unavailable(),
     })?;
 
     // Account standing, checked before anything is reserved. A suspension removes the
     // ability to *write*, so refusing here — before a session exists, before a quota is charged
     // — is what keeps a suspended account from leaving half-built state behind that a
     // reinstatement would then have to reconcile.
-    match moderation::require_active(&moderation, &uploader, "open an upload session").await {
+    match moderation::require_active(moderation, uploader, "open an upload session").await {
         Ok(()) => {}
         Err(NotActive::Suspended) => {
             return Err(CreateRejection::AccountSuspended {
                 code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
             });
         }
-        Err(NotActive::Unavailable) => return Err(CreateRejection::unavailable(upload.clock())),
+        Err(NotActive::Unavailable) => return Err(CreateRejection::unavailable()),
     }
 
     // Invariant 6, first half: this surface has no way to check an album it was not given.
@@ -1029,11 +1093,11 @@ pub async fn create_upload(
         quiescing_under,
     } = upload
         .authority()
-        .album_write_access(&uploader, &album)
+        .album_write_access(uploader, &album)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the write authority could not answer for an album");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         })?
     else {
         tracing::info!(%uploader, %album, "an upload was refused: no write capability");
@@ -1041,7 +1105,7 @@ pub async fn create_upload(
     };
     tracing::debug!(%uploader, %owner, ?role, %album, "the album admits this upload");
     // The namespace is the authority's answer; a declared owner may only agree with it.
-    resolve_owner(&uploader, &owner, request.owner_id.as_deref())?;
+    resolve_owner(uploader, &owner, request.owner_id.as_deref())?;
 
     // Upgrade quiescence (versioning.md step 2). An album whose members have stopped
     // writing and are draining accepts **only** the ceremony's own writes, so a stale client that
@@ -1106,11 +1170,11 @@ pub async fn create_upload(
         .map_err(CreateRejection::from_gate)?;
     let Some(device_added_at) = upload
         .authority()
-        .device_added_at(&uploader, device)
+        .device_added_at(uploader, device)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the write authority could not answer for a device");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         })?
     else {
         tracing::info!(%uploader, %device, "an upload was refused: unknown device");
@@ -1165,11 +1229,11 @@ pub async fn create_upload(
     // use.
     let live = upload
         .sessions()
-        .sessions_for_uploader(&uploader)
+        .sessions_for_uploader(uploader)
         .await
         .map_err(|error| {
             store_unavailable(&error, "list an uploader's sessions");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         })?;
     // A session the finish below refused is terminal now, and is neither handed back nor counted
     // against the cap: the client is given a fresh one to send its bytes again.
@@ -1180,7 +1244,7 @@ pub async fn create_upload(
         // the last request it makes about these bytes (#830). Started, never awaited: the answer
         // is the session as it stands, `waiting_for_processing`, and the client reads the
         // outcome from `HEAD`.
-        let finished = finish_if_full(&upload, &attestation, existing).await;
+        let finished = finish_if_full(&upload, attestation, existing).await;
         match finished {
             None | Some(Ok(finalize::Started::Claimed(_) | finalize::Started::AlreadyClaimed)) => {
                 // A finish moved the session past `Uploading`, and its expiry headers are the
@@ -1205,7 +1269,7 @@ pub async fn create_upload(
             // The claim could not be taken: the session is still full and unclaimed, and the
             // client's retry starts it.
             Some(Err(_)) => {
-                return Err(CreateRejection::unavailable(upload.clock()));
+                return Err(CreateRejection::unavailable());
             }
             // Gone between the listing and the claim: the bytes are not held, so the create
             // carries on and opens a session to receive them again.
@@ -1232,11 +1296,12 @@ pub async fn create_upload(
             cap = budgets::UPLOAD_LIVE_SESSIONS,
             "an upload was refused: the account holds as many live sessions as it may"
         );
-        return Err(CreateRejection::rate_limited(
-            retry_at(upload.clock(), SESSION_CAP_RETRY),
-            RetryAfterHeader::wait(SESSION_CAP_RETRY),
-        ));
+        return Err(CreateRejection::rate_limited(RetryAfterHeader::wait(
+            SESSION_CAP_RETRY,
+        )));
     }
+
+    require_replaced_members(&upload, &request).await?;
 
     // The finalized half of the same rule, and the same key: `(owner_id, hash, album_id)`.
     // Both scopes sit in `find_by_address`'s signature rather than in a caller's discipline —
@@ -1246,7 +1311,7 @@ pub async fn create_upload(
     let address = ContentAddress::parse(&request.hash).map_err(|error| {
         // Unreachable: invariant 3 has already run. Cheap guard on an earlier check's promise.
         tracing::error!(%error, "a gate-passed hash is not a content address");
-        CreateRejection::unavailable(upload.clock())
+        CreateRejection::unavailable()
     })?;
     // The asset the manifest names — "the same id across the bundle's members".
     let asset_id = AssetId::new(&request.manifest_envelope.file_id);
@@ -1256,7 +1321,7 @@ pub async fn create_upload(
         .await
         .map_err(|error| {
             store_unavailable(&error, "look up a duplicate blob");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         })?;
     // A row is not the bytes: an address whose blob is lost is not a duplicate, and an ordinary
     // session is what restores it (#1370).
@@ -1264,7 +1329,7 @@ pub async fn create_upload(
         Some(existing) => {
             let stat = upload.blobs().stat(&address).await.map_err(|error| {
                 tracing::error!(%error, %address, "the blob store could not answer for a duplicate");
-                CreateRejection::unavailable(upload.clock())
+                CreateRejection::unavailable()
             })?;
             if stat.is_none() {
                 tracing::info!(%owner, existing_asset = %existing, %address, "the store lost these bytes; taking them again");
@@ -1299,7 +1364,7 @@ pub async fn create_upload(
         .await
         .map_err(|error| {
             store_unavailable(&error, "reserve an asset row");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         })? {
         // A new bundle, or a sibling session of one already open. Both are the normal case.
         crate::index::Reservation::Created(_) | crate::index::Reservation::Joined(_) => {}
@@ -1319,7 +1384,7 @@ pub async fn create_upload(
     if let Some(existing) = adopting {
         let adoption = crate::upload::adopt::Adoption {
             owner: &owner,
-            uploader: &uploader,
+            uploader,
             asset_id: &asset_id,
             role: request.blob_role.into(),
             address: &address,
@@ -1327,7 +1392,7 @@ pub async fn create_upload(
             protocol_version: &protocol_pin,
             authority: &authority,
         };
-        match crate::upload::adopt::adopt(&upload, &attestation, adoption).await {
+        match crate::upload::adopt::adopt(&upload, attestation, adoption).await {
             Ok(
                 outcome @ (crate::upload::adopt::Adopted::Recorded { .. }
                 | crate::upload::adopt::Adopted::AlreadyHeld
@@ -1339,9 +1404,16 @@ pub async fn create_upload(
             // Nothing to adopt: the bytes are gone from the store. An ordinary session puts
             // them back, which is the only repair a dangling reference has.
             Ok(crate::upload::adopt::Adopted::Missing) => {}
-            // The asset already names other bytes under this singular role, so telling the
-            // client it now holds these would be false. Finalization's answer to the same
-            // contradiction.
+            // The asset's recorded manifest names other bytes for this role, so the manifest and
+            // the blob disagree: finalization's answer to the same contradiction.
+            Ok(crate::upload::adopt::Adopted::NotNamed) => {
+                return Err(CreateRejection::Invalid {
+                    detail: "the asset's manifest names another blob for this role".to_owned(),
+                    code: error_codes::UPLOAD_ENVELOPE_REJECTED.into(),
+                });
+            }
+            // The asset already holds other bytes under this singular role, so telling the
+            // client it now holds these would be false.
             Ok(crate::upload::adopt::Adopted::Conflict) => {
                 return Err(CreateRejection::from_gate(GateReject::EnvelopeMismatch(
                     "blob_role",
@@ -1357,7 +1429,7 @@ pub async fn create_upload(
             }
             Err(failure) => {
                 tracing::warn!(%failure, %asset_id, "a duplicate create could not adopt the blob");
-                return Err(CreateRejection::unavailable(upload.clock()));
+                return Err(CreateRejection::unavailable());
             }
         }
     }
@@ -1365,15 +1437,14 @@ pub async fn create_upload(
     // Before the quota is charged, so a session the disk could not take charges nothing.
     upload.blobs().admits_writes().await.map_err(|error| {
         tracing::warn!(%error, %owner, "a session was refused: the blob root takes no writes");
-        CreateRejection::from_blob_store(&error, upload.clock())
+        CreateRejection::from_blob_store(&error)
     })?;
 
     // Quota's one hard enforcement point. After the duplicate check and the
     // reservation, because a refused duplicate must not be charged; before the stage, because a
     // refusal must not leave bytes. The reserved-but-unpublished row a refusal leaves behind
     // publishes nothing and is the discard worker's, exactly as an abandoned session's is.
-    let charged = match crate::quota::reserve_upload(&quota, &uploader, &address, request.size)
-        .await
+    let charged = match crate::quota::reserve_upload(quota, uploader, &address, request.size).await
     {
         Ok(
             charge @ (crate::quota::UploadCharge::Admitted
@@ -1387,7 +1458,7 @@ pub async fn create_upload(
         }
         Err(error) => {
             store_unavailable(&error, "charge an upload against its quota");
-            return Err(CreateRejection::unavailable(upload.clock()));
+            return Err(CreateRejection::unavailable());
         }
     };
 
@@ -1397,7 +1468,7 @@ pub async fn create_upload(
     // scrub reclaims; a session with no stage would make every chunk a `500` until it expired.
     upload.blobs().begin(&upload_id).await.map_err(|error| {
         tracing::error!(%error, upload_id = %upload_id, "the stage could not be opened");
-        CreateRejection::from_blob_store(&error, upload.clock())
+        CreateRejection::from_blob_store(&error)
     })?;
 
     let record = UploadSessionRecord {
@@ -1419,7 +1490,7 @@ pub async fn create_upload(
         // validated. It is never re-encoded into manifest bytes: the manifest is stored verbatim.
         manifest_envelope: serde_json::to_string(&request.manifest_envelope).map_err(|error| {
             tracing::error!(%error, "the validated envelope could not be stored");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         })?,
         committed: CommittedSet::default(),
         // Fixed for the session's life, whatever later sessions are given.
@@ -1434,7 +1505,7 @@ pub async fn create_upload(
     let headers = CreateHeaders::of(&upload, &record, false);
     upload.sessions().open(record).await.map_err(|error| {
         store_unavailable(&error, "open an upload session");
-        CreateRejection::unavailable(upload.clock())
+        CreateRejection::unavailable()
     })?;
 
     // An `AlreadyAttributed` charge leans on an attribution somebody else's session made, and
@@ -1442,15 +1513,7 @@ pub async fn create_upload(
     // the session is visible to a release's live-session check: see
     // [`crate::upload::reservation`] for why the two second reads together close the race.
     if charged == crate::quota::UploadCharge::AlreadyAttributed {
-        recharge_after_open(
-            &upload,
-            &quota,
-            &upload_id,
-            &uploader,
-            &address,
-            request.size,
-        )
-        .await?;
+        recharge_after_open(&upload, quota, &upload_id, uploader, &address, request.size).await?;
     }
 
     tracing::info!(
@@ -1488,14 +1551,45 @@ pub async fn append_chunk(
     body: ChunkBody,
 ) -> Result<WithHeaders<NoContent, OffsetHeader>, ChunkRejection> {
     let id = UploadId::new(path.id);
+    let offset = headers.offset.clone();
+    append(
+        &id,
+        &credential.user,
+        upload,
+        attestation,
+        headers,
+        &counters,
+        &client,
+        body,
+    )
+    .await
+    .inspect_err(|refusal| {
+        tracing::info!(upload_id = %id, ?offset, code = refusal.code(), %refusal, "a chunk was refused");
+    })
+}
 
+/// [`append_chunk`], whose every refusal that logs with the upload id.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the operation's own collaborators, one argument each"
+)]
+async fn append(
+    id: &UploadId,
+    caller: &UserId,
+    upload: UploadContext,
+    attestation: crate::attestation::AttestationContext,
+    headers: ChunkHeaders,
+    counters: &CounterContext,
+    client: &ClientAddr,
+    body: ChunkBody,
+) -> Result<WithHeaders<NoContent, OffsetHeader>, ChunkRejection> {
     // The account's chunk budget, then its source address's (#718), before the session is
     // read: a client hammering the head of a session it does not hold pays for that as much as
     // one hammering its own. Ordered as the create's are, for the same reason.
     charge_both(
-        &counters,
+        counters,
         (
-            &CounterKey::UploadChunks(credential.user.clone()),
+            &CounterKey::UploadChunks(caller.clone()),
             budgets::UPLOAD_CHUNKS,
         ),
         (
@@ -1505,21 +1599,21 @@ pub async fn append_chunk(
     )
     .await
     .map_err(|throttled| match throttled {
-        Throttled::Until(retry_after, retry) => ChunkRejection::RateLimited {
+        Throttled::Until(retry) => ChunkRejection::RateLimited {
             code: error_codes::UPLOAD_RATE_LIMITED.into(),
-            retry_after,
+            retry_after: retry.retry_after,
             retry,
         },
-        Throttled::Unavailable => ChunkRejection::unavailable(upload.clock()),
+        Throttled::Unavailable => ChunkRejection::unavailable(),
     })?;
 
     let record = upload
         .sessions()
-        .read(&id)
+        .read(id)
         .await
         .map_err(|error| {
             store_unavailable(&error, "read an upload session");
-            ChunkRejection::unavailable(upload.clock())
+            ChunkRejection::unavailable()
         })?
         .ok_or_else(ChunkRejection::session_not_found)?;
 
@@ -1529,10 +1623,10 @@ pub async fn append_chunk(
     // A guest drop's session is the link owner's too, but it is not an album upload: finalizing
     // it here would fail it on its absent envelope and drop the guest's bytes. It is answered as
     // unknown, which on this surface it is.
-    if record.upload_user_id != credential.user || record.is_guest_drop() {
+    if record.upload_user_id != *caller || record.is_guest_drop() {
         tracing::info!(
             upload_id = %id,
-            caller = %credential.user,
+            %caller,
             offset = ?headers.offset,
             code = error_codes::UPLOAD_SESSION_NOT_FOUND,
             "a chunk was refused: not an album upload of this caller's"
@@ -1595,11 +1689,11 @@ pub async fn append_chunk(
         // client's replay, duplicate create or `HEAD`, or else the next boot; this client is
         // told to come back.
         tracing::error!(upload_id = %id, error = %join, "the chunk task did not finish");
-        ChunkRejection::unavailable(upload.clock())
+        ChunkRejection::unavailable()
     })?
     .map_err(|error| {
         store_unavailable(&error, "append a chunk");
-        ChunkRejection::unavailable(upload.clock())
+        ChunkRejection::unavailable()
     })?;
 
     if let Some(started) = landed.finalized {
@@ -1610,7 +1704,7 @@ pub async fn append_chunk(
             // unclaimed, so the client's resend of it — or its `HEAD` — starts the finish.
             Err(failure) => {
                 tracing::warn!(upload_id = %id, %failure, "a full session's finalization could not be claimed");
-                return Err(ChunkRejection::unavailable(upload.clock()));
+                return Err(ChunkRejection::unavailable());
             }
         }
     }
@@ -1622,30 +1716,26 @@ pub async fn append_chunk(
             committed,
             in_flight,
         } => {
-            return Err(ChunkRejection::range_conflict(
-                &committed,
-                in_flight,
-                upload.clock(),
-            ));
+            return Err(ChunkRejection::range_conflict(&committed, in_flight));
         }
         chunk::Accepted::TooManyInFlight => {
-            return Err(ChunkRejection::too_many_in_flight(upload.clock()));
+            return Err(ChunkRejection::too_many_in_flight());
         }
         chunk::Accepted::TooFragmented { in_flight } => {
-            return Err(ChunkRejection::too_fragmented(in_flight, upload.clock()));
+            return Err(ChunkRejection::too_fragmented(in_flight));
         }
         chunk::Accepted::NotAligned => return Err(ChunkRejection::chunk_not_aligned()),
         chunk::Accepted::SizeExceeded => {
             // A declared size the bytes exceed is a client that has lost track of its own
             // upload; resuming would keep failing, so the session goes.
-            abandon_failed(&upload, &id, error_codes::UPLOAD_SIZE_EXCEEDED).await;
+            abandon_failed(&upload, id, error_codes::UPLOAD_SIZE_EXCEEDED).await;
             return Err(ChunkRejection::size_exceeded());
         }
         chunk::Accepted::StorageInconsistent => {
             return Err(ChunkRejection::storage_inconsistent());
         }
         chunk::Accepted::StorageFailed => {
-            abandon_failed(&upload, &id, error_codes::UPLOAD_STORAGE_FAILED).await;
+            abandon_failed(&upload, id, error_codes::UPLOAD_STORAGE_FAILED).await;
             return Err(ChunkRejection::StorageFailed {
                 code: error_codes::UPLOAD_STORAGE_FAILED.into(),
             });
@@ -1653,7 +1743,7 @@ pub async fn append_chunk(
         chunk::Accepted::StorageFull => {
             return Err(ChunkRejection::StorageFull {
                 code: error_codes::UPLOAD_STORAGE_FULL.into(),
-                retry_after: retry_at(upload.clock(), STORAGE_FULL_RETRY),
+                retry_after: RetryAfterHeader::wait(STORAGE_FULL_RETRY).retry_after,
                 retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
             });
         }
@@ -1792,7 +1882,7 @@ async fn recharge_after_open(
         },
         Err(error) => {
             store_unavailable(&error, "re-charge an opened upload against its quota");
-            CreateRejection::unavailable(upload.clock())
+            CreateRejection::unavailable()
         }
     };
     tracing::info!(%upload_id, "an opened session could not be charged; undoing it");
@@ -1821,7 +1911,7 @@ async fn reread_finished(
         }
         Err(error) => {
             store_unavailable(&error, "re-read a finished session");
-            Err(CreateRejection::unavailable(upload.clock()))
+            Err(CreateRejection::unavailable())
         }
     }
 }
@@ -1846,8 +1936,22 @@ pub async fn head_upload(
     Inject(attestation): Inject<crate::attestation::AttestationContext>,
     Path(path): Path<UploadPath>,
 ) -> Result<WithHeaders<HeadReply, HeadHeaders>, SessionRejection> {
-    let mut record = session_for(&upload, &path, &credential.user).await?;
-    if let Some(started) = finish_if_full(&upload, &attestation, &record).await {
+    report(&upload, &attestation, &path, &credential.user)
+        .await
+        .inspect_err(|refusal| {
+            tracing::info!(upload_id = %path.id, code = refusal.code(), %refusal, "a session read was refused");
+        })
+}
+
+/// [`head_upload`], whose every refusal that logs with the upload id.
+async fn report(
+    upload: &UploadContext,
+    attestation: &crate::attestation::AttestationContext,
+    path: &UploadPath,
+    caller: &UserId,
+) -> Result<WithHeaders<HeadReply, HeadHeaders>, SessionRejection> {
+    let mut record = session_for(upload, path, caller).await?;
+    if let Some(started) = finish_if_full(upload, attestation, &record).await {
         // Whatever the start did, the record now says so — claimed, or still full and unclaimed
         // when the claim could not be taken — and that is the answer, not the start's shape.
         if let Err(failure) = started {
@@ -1859,7 +1963,7 @@ pub async fn head_upload(
             .await
             .map_err(|error| {
                 store_unavailable(&error, "re-read a finalized session");
-                SessionRejection::unavailable(upload.clock())
+                SessionRejection::unavailable()
             })?
             .ok_or_else(SessionRejection::not_found)?;
     }
@@ -1894,7 +1998,20 @@ pub async fn cancel_upload(
     Inject(upload): Inject<UploadContext>,
     Path(path): Path<UploadPath>,
 ) -> Result<NoContent, CancelRejection> {
-    let record = session_for(&upload, &path, &credential.user).await?;
+    cancel(&upload, &path, &credential.user)
+        .await
+        .inspect_err(|refusal| {
+            tracing::info!(upload_id = %path.id, code = refusal.code(), %refusal, "a cancellation was refused");
+        })
+}
+
+/// [`cancel_upload`], whose every refusal that logs with the upload id.
+async fn cancel(
+    upload: &UploadContext,
+    path: &UploadPath,
+    caller: &UserId,
+) -> Result<NoContent, CancelRejection> {
+    let record = session_for(upload, path, caller).await?;
 
     if !record.status.is_active() || record.status == UploadSessionStatus::WaitingForProcessing {
         return Err(CancelRejection::not_active());
@@ -1913,14 +2030,14 @@ pub async fn cancel_upload(
     }
     upload.sessions().discard(&id).await.map_err(|error| {
         store_unavailable(&error, "discard a cancelled session");
-        CancelRejection::unavailable(upload.clock())
+        CancelRejection::unavailable()
     })?;
     drop(turn);
 
     // The reservation goes back, unless the stored bytes or another of the uploader's sessions
     // still hold it. Best-effort and logged rather than fatal: the session is already gone, so
     // failing the response here would tell a client its cancellation did not happen when it did.
-    crate::upload::reservation::release_logged(&upload, &record).await;
+    crate::upload::reservation::release_logged(upload, &record).await;
 
     tracing::info!(upload_id = %id, "cancelled an upload session");
     Ok(NoContent)
@@ -1956,7 +2073,7 @@ async fn session_for(
         .await
         .map_err(|error| {
             store_unavailable(&error, "read an upload session");
-            SessionRejection::unavailable(upload.clock())
+            SessionRejection::unavailable()
         })?
         .ok_or_else(SessionRejection::not_found)?;
 
@@ -1995,6 +2112,47 @@ fn resolve_owner(
     }
 }
 
+/// Refuse a `replace`'s manifest while the store lacks a member it names (transfer/upload.md, R2).
+///
+/// Finalization asks again under its claim, because a member can be collected in between; here it
+/// spares the client the upload of a manifest that could not be applied. Any other create passes.
+async fn require_replaced_members(
+    upload: &UploadContext,
+    request: &CreateUploadRequest,
+) -> Result<(), CreateRejection> {
+    let envelope = &request.manifest_envelope;
+    if envelope.action != "replace"
+        || crate::store::BlobRole::from(request.blob_role) != crate::store::BlobRole::Provenance
+    {
+        return Ok(());
+    }
+    for (field, hash) in [
+        ("original_blob_hash", &envelope.original_blob_hash),
+        ("metadata_blob_hash", &envelope.metadata_blob_hash),
+    ] {
+        // The gate has required both; one that is not an address is refused as any other hash is.
+        let address = hash.as_deref().map(ContentAddress::parse);
+        let Some(Ok(address)) = address else {
+            return Err(CreateRejection::from_gate(GateReject::EnvelopeMismatch(
+                field,
+            )));
+        };
+        let held = upload.blobs().stat(&address).await.map_err(|error| {
+            tracing::error!(%error, %address, "the blob store could not answer for a replace's member");
+            CreateRejection::unavailable()
+        })?;
+        if held.is_none() {
+            return Err(CreateRejection::ReplaceIncomplete {
+                field,
+                retry_after: RetryAfterHeader::wait(REPLACE_INCOMPLETE_RETRY).retry_after,
+                code: error_codes::UPLOAD_REPLACE_INCOMPLETE.into(),
+                retry: RetryAfterHeader::wait(REPLACE_INCOMPLETE_RETRY),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The uploader's live session for this `(owner, hash, album)` tuple, if one is open.
 fn active_session_for<'a>(
     mut live: impl Iterator<Item = &'a UploadSessionRecord>,
@@ -2013,8 +2171,8 @@ fn active_session_for<'a>(
 /// Why a charge against an upload budget did not admit the request.
 enum Throttled {
     /// The budget is spent, or the limiter is holding as many accounts as it will: wait until
-    /// this Unix second, which is this far off.
-    Until(u64, RetryAfterHeader),
+    /// this long.
+    Until(RetryAfterHeader),
     /// The limiter could not answer. Refused rather than waved through.
     Unavailable,
 }
@@ -2048,8 +2206,7 @@ async fn charge(
         .await
         .map_err(|refusal| match refusal {
             Refusal::Limited { retry_after, now } | Refusal::AtCapacity { retry_after, now } => {
-                let at = unix_seconds(retry_after);
-                Throttled::Until(at, RetryAfterHeader::until(at, now))
+                Throttled::Until(RetryAfterHeader::until(retry_after, now))
             }
             Refusal::Unreachable => Throttled::Unavailable,
         })
@@ -2102,6 +2259,24 @@ fn store_unavailable(error: &StoreError, doing: &'static str) {
 }
 
 impl CreateRejection {
+    /// The refusal's stable code, for its log line.
+    fn code(&self) -> &'static str {
+        let (Self::UpgradeQuiescing { code, .. }
+        | Self::AccountSuspended { code, .. }
+        | Self::ProtocolUnsupported { code, .. }
+        | Self::Invalid { code, .. }
+        | Self::Forbidden { code, .. }
+        | Self::FileTooLarge { code, .. }
+        | Self::DuplicateBlob { code, .. }
+        | Self::QuotaExceeded { code, .. }
+        | Self::QuotaSuspended { code, .. }
+        | Self::RateLimited { code, .. }
+        | Self::StorageFull { code, .. }
+        | Self::Unavailable { code, .. }
+        | Self::ReplaceIncomplete { code, .. }) = self;
+        code.as_str()
+    }
+
     /// The upload would cross the hard quota limit.
     fn quota_exceeded() -> Self {
         Self::QuotaExceeded {
@@ -2210,37 +2385,55 @@ impl CreateRejection {
         }
     }
 
-    fn rate_limited(retry_after: u64, retry: RetryAfterHeader) -> Self {
+    fn rate_limited(retry: RetryAfterHeader) -> Self {
         Self::RateLimited {
             code: error_codes::UPLOAD_RATE_LIMITED.into(),
-            retry_after,
+            retry_after: retry.retry_after,
             retry,
         }
     }
 
-    fn unavailable(clock: &dyn Clock) -> Self {
+    fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
-            retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry_after: RetryAfterHeader::wait(UNAVAILABLE_RETRY).retry_after,
             retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 
     /// The blob store will not take a session's bytes: a full disk is its own answer, and
     /// anything else is an outage.
-    fn from_blob_store(error: &BlobError, clock: &dyn Clock) -> Self {
+    fn from_blob_store(error: &BlobError) -> Self {
         match error {
             BlobError::StorageFull { .. } => Self::StorageFull {
                 code: error_codes::UPLOAD_STORAGE_FULL.into(),
-                retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+                retry_after: RetryAfterHeader::wait(STORAGE_FULL_RETRY).retry_after,
                 retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
             },
-            _ => Self::unavailable(clock),
+            _ => Self::unavailable(),
         }
     }
 }
 
 impl ChunkRejection {
+    /// The refusal's stable code, for its log line.
+    fn code(&self) -> &'static str {
+        let (Self::Invalid { code, .. }
+        | Self::SessionNotFound { code, .. }
+        | Self::RangeConflict { code, .. }
+        | Self::TooManyInFlight { code, .. }
+        | Self::TooFragmented { code, .. }
+        | Self::SessionNotActive { code, .. }
+        | Self::QuotaSuspended { code, .. }
+        | Self::ChunkTooLarge { code, .. }
+        | Self::StorageInconsistent { code, .. }
+        | Self::StorageFailed { code, .. }
+        | Self::RateLimited { code, .. }
+        | Self::StorageFull { code, .. }
+        | Self::Unavailable { code, .. }) = self;
+        code.as_str()
+    }
+
     fn invalid(code: &'static str, detail: &str) -> Self {
         Self::Invalid {
             detail: detail.to_owned(),
@@ -2291,10 +2484,10 @@ impl ChunkRejection {
         )
     }
 
-    fn range_conflict(committed: &CommittedSet, in_flight: bool, clock: &dyn Clock) -> Self {
+    fn range_conflict(committed: &CommittedSet, in_flight: bool) -> Self {
         Self::RangeConflict {
             committed: committed.to_header(),
-            retry_after: in_flight.then(|| retry_at(clock, IN_FLIGHT_RETRY)),
+            retry_after: in_flight.then(|| RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after),
             headers: RangeConflictHeaders {
                 committed: committed.to_header(),
                 retry_after: in_flight.then(|| RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after),
@@ -2303,17 +2496,17 @@ impl ChunkRejection {
         }
     }
 
-    fn too_many_in_flight(clock: &dyn Clock) -> Self {
+    fn too_many_in_flight() -> Self {
         Self::TooManyInFlight {
-            retry_after: retry_at(clock, IN_FLIGHT_RETRY),
+            retry_after: RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after,
             retry: RetryAfterHeader::wait(IN_FLIGHT_RETRY),
             code: error_codes::UPLOAD_TOO_MANY_IN_FLIGHT.into(),
         }
     }
 
-    fn too_fragmented(in_flight: bool, clock: &dyn Clock) -> Self {
+    fn too_fragmented(in_flight: bool) -> Self {
         Self::TooFragmented {
-            retry_after: in_flight.then(|| retry_at(clock, IN_FLIGHT_RETRY)),
+            retry_after: in_flight.then(|| RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after),
             retry: OptionalRetryAfterHeader {
                 retry_after: in_flight.then(|| RetryAfterHeader::wait(IN_FLIGHT_RETRY).retry_after),
             },
@@ -2345,10 +2538,10 @@ impl ChunkRejection {
         }
     }
 
-    fn unavailable(clock: &dyn Clock) -> Self {
+    fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::UPLOAD_UNAVAILABLE.into(),
-            retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry_after: RetryAfterHeader::wait(UNAVAILABLE_RETRY).retry_after,
             retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }

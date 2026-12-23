@@ -288,7 +288,7 @@ pub enum ChangePasswordRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        /// How long to wait before retrying, in seconds. Repeated on `Retry-After`.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.

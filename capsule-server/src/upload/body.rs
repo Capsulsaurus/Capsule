@@ -40,7 +40,7 @@
 //!
 //! [`LengthlessChunkDeadline`] closes that path. Mounted **outside** the body-size cap on the two
 //! chunk groups only, it reads a length-less body itself, under the same pace and up to just
-//! past the same cap, and hands the bytes on. When the body is cut it hands on an empty body and
+//! past the chunk maximum, and hands the bytes on. When the body is cut it hands on an empty body and
 //! a [`ChunkReadExpired`] marker instead, and this extractor answers the marker with the same
 //! `408`. One status with one producer, so the interceptor declares nothing of its own; and
 //! still nothing past the body read is bounded, because the interceptor stops timing the moment
@@ -317,8 +317,8 @@ impl DataSource for Body {
 
 /// Read `body` until it ends, fails, holds more than `limit` bytes, or is cut under `pace`.
 ///
-/// Stopping just past `limit` keeps the buffer bounded and still leaves the body-size cap
-/// inside something to refuse with its own `413`. A zero stall bound cuts before `body` is
+/// Stopping just past `limit` keeps the buffer bounded and still leaves the caller a body to
+/// refuse for its size. A zero stall bound cuts before `body` is
 /// polled at all: configuration refuses zero, so no deployment reaches that arm; it is what lets
 /// one in-process server — whose request bodies are always whole — produce the refusal it
 /// documents (see [`super::policy::ChunkReadPace`]).
@@ -365,6 +365,12 @@ pub async fn read_paced<B: DataSource>(mut body: B, pace: ChunkPace, limit: u64)
     }
 }
 
+/// [`read_paced`], buffering no more of a chunk than one frame past the protocol's maximum
+/// (transfer/upload.md, H3): the handler refuses what is past it as too large.
+async fn read_chunk<B: DataSource>(body: B, pace: ChunkPace) -> PacedRead {
+    read_paced(body, pace, super::chunk::MAX_CHUNK_BYTES).await
+}
+
 impl<C> FromRequest<C> for ChunkBody
 where
     C: Provides<UploadContext> + Sync,
@@ -383,7 +389,7 @@ where
         let expired = parts.extensions.get::<ChunkReadExpired>().copied();
         let read = match expired {
             Some(ChunkReadExpired { cut, received }) => PacedRead::Cut { cut, received },
-            None => read_paced(body, pace, crate::limits::MAX_REQUEST_BODY_BYTES).await,
+            None => read_chunk(body, pace).await,
         };
         let bytes = match read {
             PacedRead::Whole(bytes) => bytes,
@@ -416,7 +422,11 @@ where
         };
         // The bytes are whole; the media type and the description stay `OpaqueBody`'s.
         let body = OpaqueBody::<OctetStream>::from_request(parts, Body::from_bytes(bytes), context)
-            .await?;
+            .await
+            .map_err(ChunkBodyRejection::from)
+            .inspect_err(
+                |rejection| tracing::info!(%path, %rejection, "a chunk was refused: its body is not a chunk"),
+            )?;
         tracing::trace!(
             %path,
             bytes = body.bytes().len(),
@@ -480,7 +490,7 @@ where
         let upload: UploadContext = context.provide();
         let pace = upload.policy().chunk_pace();
         let (mut parts, body) = request.into_parts();
-        let body = match read_paced(body, pace, crate::limits::MAX_REQUEST_BODY_BYTES).await {
+        let body = match read_chunk(body, pace).await {
             // A read that failed hands on what arrived before it, as the cap's own reader does:
             // the extractor beneath sees a short body and says so.
             PacedRead::Whole(bytes) | PacedRead::Failed(bytes) => {

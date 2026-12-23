@@ -57,17 +57,15 @@ use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
-use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets, unix_seconds};
+use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets};
 use crate::drop::{
     Admission, DropContext, InboxEntry, LinkCaps, LinkProvisionOutcome, UploadLinkRecord, deposit,
     is_opaque_id,
 };
 use crate::moderation::{self, ModerationContext, NotActive};
 use crate::problem::{RetryAfterHeader, UNAVAILABLE_RETRY};
-use crate::routes::upload::{STORAGE_FULL_RETRY, retry_at};
-use crate::store::{
-    BlobRole, Clock, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId,
-};
+use crate::routes::upload::STORAGE_FULL_RETRY;
+use crate::store::{BlobRole, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId};
 use crate::upload::body::ChunkBody;
 use crate::upload::chunk::{self, parse_checksum, parse_offset};
 
@@ -400,7 +398,7 @@ pub enum DropChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the guest may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -416,7 +414,7 @@ pub enum DropChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the guest may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -426,6 +424,19 @@ pub enum DropChunkRejection {
 }
 
 impl DropChunkRejection {
+    /// The refusal's stable code, for its log line.
+    fn code(&self) -> &'static str {
+        match self {
+            // Coded by the layer above, which every codeless problem passes through.
+            Self::NotFound => error_codes::REQUEST_NOT_FOUND,
+            Self::Malformed { code, .. }
+            | Self::Refused { code, .. }
+            | Self::Internal { code }
+            | Self::StorageFull { code, .. }
+            | Self::Unavailable { code, .. } => code.as_str(),
+        }
+    }
+
     /// The chunk's headers or body are unusable.
     fn malformed(detail: &str) -> Self {
         Self::Malformed {
@@ -443,19 +454,19 @@ impl DropChunkRejection {
     }
 
     /// A collaborator could not answer; the guest retries after a short wait.
-    fn unavailable(clock: &dyn Clock) -> Self {
+    fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::DROP_CHUNK_UNAVAILABLE.into(),
-            retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry_after: RetryAfterHeader::wait(UNAVAILABLE_RETRY).retry_after,
             retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 
     /// The disk is full; the guest retries once space has had time to come back.
-    fn storage_full(clock: &dyn Clock) -> Self {
+    fn storage_full() -> Self {
         Self::StorageFull {
             code: error_codes::DROP_STORAGE_FULL.into(),
-            retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+            retry_after: RetryAfterHeader::wait(STORAGE_FULL_RETRY).retry_after,
             retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
         }
     }
@@ -564,7 +575,7 @@ pub enum DropRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An **upper** bound: one limiter window,
+        /// How long to wait before retrying, in seconds. An **upper** bound: one limiter window,
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
@@ -580,7 +591,7 @@ pub enum DropRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the guest may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -882,15 +893,15 @@ async fn charge_drop_limiter(
         .map_err(|refusal| match refusal {
             Refusal::Limited { retry_after, now } => DropRejection::RateLimited {
                 code: error_codes::DROP_RATE_LIMITED.into(),
-                retry_after: unix_seconds(retry_after),
-                retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+                retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                retry: RetryAfterHeader::until(retry_after, now),
             },
             // A full partition is the limiter working, not a broken store, and a caller told
             // `500` cannot tell the difference. Fail-closed either way; only the answer differs.
             Refusal::AtCapacity { retry_after, now } => DropRejection::RateLimited {
                 code: error_codes::DROP_AT_CAPACITY.into(),
-                retry_after: unix_seconds(retry_after),
-                retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+                retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                retry: RetryAfterHeader::until(retry_after, now),
             },
             Refusal::Unreachable => DropRejection::unavailable(),
         })
@@ -989,7 +1000,7 @@ pub async fn create_drop(
     // Before a cap is reserved, so a drop the disk could not take costs the link nothing.
     drops.blobs().admits_writes().await.map_err(|error| {
         tracing::warn!(%error, "a drop was refused: the blob root takes no writes");
-        DropRejection::from_blob_store(&error, drops.clock())
+        DropRejection::from_blob_store(&error)
     })?;
 
     let now = drops.clock().now();
@@ -1070,7 +1081,7 @@ pub async fn create_drop(
     if let Err(error) = drops.blobs().begin(&upload_id).await {
         tracing::error!(%error, "the blob store could not stage a drop");
         undo_create(&drops, &path.opaque_id, &record).await;
-        return Err(DropRejection::from_blob_store(&error, drops.clock()));
+        return Err(DropRejection::from_blob_store(&error));
     }
     if let Err(error) = drops.sessions().open(record.clone()).await {
         tracing::error!(%error, "the upload session store could not open a drop");
@@ -1134,28 +1145,39 @@ pub async fn append_drop_chunk(
     Headers(headers): Headers<DropChunkHeaders>,
     body: ChunkBody,
 ) -> Result<WithHeaders<NoContent, DropOffsetHeader>, DropChunkRejection> {
-    if !is_opaque_id(&path.opaque_id) {
+    let id = UploadId::new(&path.upload_id);
+    append(drops, &path.opaque_id, &id, headers, body)
+        .await
+        .inspect_err(|refusal| {
+            tracing::info!(upload_id = %id, code = refusal.code(), %refusal, "a drop chunk was refused");
+        })
+}
+
+/// [`append_drop_chunk`], whose every refusal that logs with the upload id.
+async fn append(
+    drops: DropContext,
+    opaque_id: &str,
+    id: &UploadId,
+    headers: DropChunkHeaders,
+    body: ChunkBody,
+) -> Result<WithHeaders<NoContent, DropOffsetHeader>, DropChunkRejection> {
+    if !is_opaque_id(opaque_id) {
         return Err(DropChunkRejection::NotFound);
     }
 
-    let link = drops
-        .drops()
-        .resolve(&path.opaque_id)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "the drop store could not resolve a link");
-            DropChunkRejection::unavailable(drops.clock())
-        })?;
+    let link = drops.drops().resolve(opaque_id).await.map_err(|error| {
+        tracing::error!(%error, "the drop store could not resolve a link");
+        DropChunkRejection::unavailable()
+    })?;
     // A revoked link stops accepting chunks for sessions already open under it. That is the
     // point of revoking: a guest mid-upload is exactly who the owner is revoking against.
     let Some(link) = link.filter(|link| link.is_live_for_chunks_at(drops.clock().now())) else {
         return Err(DropChunkRejection::NotFound);
     };
 
-    let id = UploadId::new(&path.upload_id);
-    let record = drops.sessions().read(&id).await.map_err(|error| {
+    let record = drops.sessions().read(id).await.map_err(|error| {
         tracing::error!(%error, "the upload session store could not answer for a drop");
-        DropChunkRejection::unavailable(drops.clock())
+        DropChunkRejection::unavailable()
     })?;
     // The session must belong to *this* link's owner, or a guest holding one link could append
     // to another's session by guessing its id — and it must be a drop: the owner's own album
@@ -1212,11 +1234,11 @@ pub async fn append_drop_chunk(
         // recovery; a full session it left unclaimed is deposited by the guest's replay — so the
         // guest is told to wait and resend, as the album route tells its client.
         tracing::error!(error = %join, "the drop chunk task did not finish");
-        DropChunkRejection::unavailable(drops.clock())
+        DropChunkRejection::unavailable()
     })?
     .map_err(|error| {
         tracing::error!(%error, "a drop chunk could not be appended");
-        DropChunkRejection::unavailable(drops.clock())
+        DropChunkRejection::unavailable()
     })?;
 
     let committed = match landed {
@@ -1237,6 +1259,8 @@ pub async fn append_drop_chunk(
             return Err(DropChunkRejection::refused("the chunk is not aligned"));
         }
         chunk::Accepted::SizeExceeded => {
+            // As on the album path: the declaration is broken, so the session goes.
+            deposit::refused(&drops, id, error_codes::UPLOAD_SIZE_EXCEEDED).await;
             return Err(DropChunkRejection::refused(
                 "the chunk would exceed the declared size",
             ));
@@ -1248,14 +1272,14 @@ pub async fn append_drop_chunk(
         // inconsistency is not.
         chunk::Accepted::StorageFull => {
             tracing::warn!("a drop chunk met a full disk");
-            return Err(DropChunkRejection::storage_full(drops.clock()));
+            return Err(DropChunkRejection::storage_full());
         }
         chunk::Accepted::StorageInconsistent => {
             tracing::error!("a drop's stage and its session disagree");
             return Err(DropChunkRejection::internal());
         }
         chunk::Accepted::StorageFailed => {
-            deposit::storage_failed(&drops, &id).await;
+            deposit::refused(&drops, id, error_codes::UPLOAD_STORAGE_FAILED).await;
             return Err(DropChunkRejection::Internal {
                 code: error_codes::UPLOAD_STORAGE_FAILED.into(),
             });
@@ -2159,11 +2183,11 @@ impl DropRejection {
 
     /// The blob store will not take a drop's bytes: a full disk is a wait, anything else an
     /// outage.
-    fn from_blob_store(error: &crate::blob::BlobError, clock: &dyn Clock) -> Self {
+    fn from_blob_store(error: &crate::blob::BlobError) -> Self {
         match error {
             crate::blob::BlobError::StorageFull { .. } => Self::StorageFull {
                 code: error_codes::DROP_STORAGE_FULL.into(),
-                retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+                retry_after: RetryAfterHeader::wait(STORAGE_FULL_RETRY).retry_after,
                 retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
             },
             _ => Self::unavailable(),

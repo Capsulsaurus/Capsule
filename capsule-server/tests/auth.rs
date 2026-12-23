@@ -267,7 +267,7 @@ async fn failures_make_the_next_sign_in_wait_and_never_lock_the_account() {
 
     let refused = login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None).await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_rate_limited(&refused, &fixture);
+    assert_rate_limited(&refused);
 
     // The correct password works the moment the wait is over, and ends the run.
     fixture.clock.advance(SignedDuration::from_secs(1));
@@ -344,7 +344,7 @@ async fn sign_ins_are_limited_per_source_whatever_address_they_try() {
     }
     let refused = login_from(&fixture, "203.0.113.7", EMAIL, PASSWORD, None).await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_rate_limited(&refused, &fixture);
+    assert_rate_limited(&refused);
     login_from(&fixture, "203.0.113.8", EMAIL, PASSWORD, None)
         .await
         .assert_status(StatusCode::OK);
@@ -373,7 +373,7 @@ async fn a_strangers_failures_do_not_stop_an_owner_proving_a_password_again() {
     }
     let refused = reauthenticate(PASSWORD).await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_rate_limited(&refused, &fixture);
+    assert_rate_limited(&refused);
 }
 
 #[tokio::test]
@@ -1804,31 +1804,24 @@ async fn register_from(fixture: &Fixture, peer: &str, email: &str) -> kynos::tes
         .await
 }
 
-/// A `429` names its retry instant twice: as `retry_after` in the body and as a `Retry-After`
-/// delay from the server's clock, and both name the same instant.
-fn assert_rate_limited(response: &kynos::test::TestResponse, fixture: &Fixture) {
-    assert_told_to_wait(response, fixture, "error.auth.rate_limited");
+/// A `429` names its wait twice, as `retry_after` in the body and as `Retry-After`, and both are
+/// the same seconds.
+fn assert_rate_limited(response: &kynos::test::TestResponse) {
+    assert_told_to_wait(response, "error.auth.rate_limited");
 }
 
-/// A `429` carrying `code`, whose `retry_after` member and `Retry-After` header name one instant.
-fn assert_told_to_wait(response: &kynos::test::TestResponse, fixture: &Fixture, code: &str) {
+/// A `429` carrying `code`, whose `retry_after` member and `Retry-After` header name one wait.
+fn assert_told_to_wait(response: &kynos::test::TestResponse, code: &str) {
     let body = response.json::<serde_json::Value>();
     assert_eq!(code_of(&body), code);
-    let instant = body["retry_after"]
-        .as_u64()
-        .expect("a wait names its retry instant");
-    let now = u64::try_from(fixture.clock.now().as_second()).expect("a post-epoch clock");
+    let member = body["retry_after"].as_u64().expect("a wait names itself");
     let header = response
         .header("retry-after")
         .expect("and repeats it on Retry-After")
         .parse::<u64>()
         .expect("in delta-seconds");
     assert!(header > 0, "a wait is never zero seconds from now");
-    assert_eq!(
-        header,
-        instant - now,
-        "the header and the member name one instant"
-    );
+    assert_eq!(header, member, "the header and the member name one wait");
 }
 
 #[tokio::test]
@@ -1855,7 +1848,7 @@ async fn registration_is_rate_limited_per_source_address() {
 
     let refused = register_from(&fixture, "203.0.113.7", "one-more@example.test").await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_rate_limited(&refused, &fixture);
+    assert_rate_limited(&refused);
 
     // Nothing was created by the refused attempt, so the address is still free from elsewhere —
     // and another source has a budget of its own.
@@ -1883,7 +1876,7 @@ async fn an_ipv6_source_is_limited_per_slash_64() {
     }
     let refused = register_from(&fixture, "2001:db8:1:2::ffff", "v6-more@example.test").await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_rate_limited(&refused, &fixture);
+    assert_rate_limited(&refused);
 
     // The neighbouring /64 is another source.
     register_from(&fixture, "2001:db8:1:3::1", "v6-more@example.test")
@@ -1904,7 +1897,7 @@ async fn a_full_registration_limiter_is_a_429_and_not_an_outage() {
         .assert_status(StatusCode::OK);
     let refused = register_from(&fixture, "203.0.113.8", "second@example.test").await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_told_to_wait(&refused, &fixture, "error.auth.registration_at_capacity");
+    assert_told_to_wait(&refused, "error.auth.registration_at_capacity");
 
     fixture.client.assert_conformance();
 }

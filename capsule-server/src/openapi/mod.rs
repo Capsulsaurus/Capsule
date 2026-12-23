@@ -133,17 +133,29 @@ const EXTRAS: &[Extra] = &[
         members: PROTOCOL_RANGE,
     },
     Extra {
-        component: "DuplicateBlobProblem",
+        component: "UploadCreateConflictProblem",
         operation: "create_upload",
         status: 409,
-        members: &[Member {
-            name: "existing_asset",
-            json_type: "string",
-            format: None,
-            description: "The asset already holding these exact bytes in the same album. \
-                          Structured so a client merges rather than re-parsing a sentence.",
-            nullable: false,
-        }],
+        members: &[
+            Member {
+                name: "existing_asset",
+                json_type: "string",
+                format: None,
+                description: "On `error.upload.duplicate_blob`, the asset already holding these \
+                              exact bytes in the same album. Structured so a client merges \
+                              rather than re-parsing a sentence. Absent on every other conflict.",
+                nullable: true,
+            },
+            Member {
+                name: "retry_after",
+                json_type: "integer",
+                format: Some("uint64"),
+                description: "How long to wait before retrying, in seconds; the `Retry-After` \
+                              header carries the same wait. Set on \
+                              `error.upload.replace_incomplete`.",
+                nullable: true,
+            },
+        ],
     },
     Extra {
         component: "UploadChunkConflictProblem",
@@ -164,8 +176,8 @@ const EXTRAS: &[Extra] = &[
                 name: "retry_after",
                 json_type: "integer",
                 format: Some("uint64"),
-                description: "When the caller may retry, as Unix seconds; the `Retry-After` \
-                              header carries the same instant as a delay. Set on \
+                description: "How long to wait before retrying, in seconds; the `Retry-After` \
+                              header carries the same wait. Set on \
                               `error.upload.too_many_in_flight`, and on `range_conflict` and \
                               `too_fragmented` when a range of the session is in flight.",
                 nullable: true,
@@ -395,8 +407,8 @@ const DROP_CREATE_RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
     format: Some("uint64"),
-    description: "When the guest may retry, as Unix seconds; the `Retry-After` header carries \
-                  the same instant as a delay. The guest waits, then opens the drop again.",
+    description: "How long to wait before retrying, in seconds; the `Retry-After` header carries \
+                  the same wait. The guest waits, then opens the drop again.",
     nullable: false,
 }];
 
@@ -409,8 +421,8 @@ const DROP_CHUNK_RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
     format: Some("uint64"),
-    description: "When the guest may retry, as Unix seconds; the `Retry-After` header carries \
-                  the same instant as a delay. The guest waits, then resends the same chunk at \
+    description: "How long to wait before retrying, in seconds; the `Retry-After` header carries \
+                  the same wait. The guest waits, then resends the same chunk at \
                   the same offset.",
     nullable: false,
 }];
@@ -423,8 +435,8 @@ const UPLOAD_RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
     format: Some("uint64"),
-    description: "When the caller may retry, as Unix seconds; the `Retry-After` header carries \
-                  the same instant as a delay. The client waits, then resumes from `HEAD` at the \
+    description: "How long to wait before retrying, in seconds; the `Retry-After` header carries \
+                  the same wait. The client waits, then resumes from `HEAD` at the \
                   authoritative offset.",
     nullable: false,
 }];
@@ -437,11 +449,11 @@ const UPLOAD_RETRY_AFTER: &[Member] = &[Member {
 const RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
-    // `counter::unix_seconds` returns a `u64`, so the document says so. It is bounded well under
-    // `i64::MAX` by construction — it is a wall-clock second derived from a live budget window —
-    // which is the property that matters, per this field's own documentation.
+    // A `u64` in the code, so the document says so. It is bounded well under `i64::MAX` by
+    // construction — no budget window comes near it — which is the property that matters, per
+    // this field's own documentation.
     format: Some("uint64"),
-    description: "When the caller may retry, as Unix seconds. From the limiter's own window \
+    description: "How long to wait before retrying, in seconds. From the limiter's own window \
                   when a budget is spent, and an upper bound of one window when the limiter \
                   is at capacity.",
     nullable: false,

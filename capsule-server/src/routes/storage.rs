@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use crate::attestation::{AttestationContext, sign_storage_attestation};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
-use crate::counter::{CounterKey, Refusal, budgets, unix_seconds};
+use crate::counter::{CounterKey, Refusal, budgets};
 use crate::problem::RetryAfterHeader;
 use crate::store::{AssetId, OwnerId};
 use crate::verify::{AssetQuery, MAX_ASSETS_PER_REQUEST, MAX_BLOBS_PER_ASSET, VerifyContext};
@@ -170,14 +170,14 @@ pub enum VerifyRejection {
     ///
     /// Shares the deep scan's budget and code: signing is priced like a deep scan, and the two
     /// are one allowance of expensive verification per account. `retry_after` repeats the
-    /// `Retry-After` instant in the body as Unix seconds.
+    /// `Retry-After` wait in the body.
     #[error("too many signed or deep storage checks")]
     #[problem(status = 429, title = "Too many requests")]
     RateLimited {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
         /// The `Retry-After` header.
@@ -269,8 +269,8 @@ pub async fn verify_storage(
                     tracing::info!(%owner, %retry_after, "a signed verify was throttled");
                     VerifyRejection::RateLimited {
                         code: error_codes::STORAGE_DEEP_RATE_LIMITED.into(),
-                        retry_after: unix_seconds(retry_after),
-                        retry: RetryAfterHeader::until(unix_seconds(retry_after), now),
+                        retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                        retry: RetryAfterHeader::until(retry_after, now),
                     }
                 }
                 Refusal::Unreachable => VerifyRejection::unavailable(),

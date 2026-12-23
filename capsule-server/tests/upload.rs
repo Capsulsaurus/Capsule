@@ -930,6 +930,40 @@ async fn create_for_adopter(
         .await
 }
 
+/// An adoption is held to the check finalization makes: the asset's recorded manifest names other
+/// bytes for the role, so the two disagree and the answer is finalization's.
+#[tokio::test]
+async fn an_adoption_the_assets_manifest_contradicts_is_an_envelope_rejection() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    finalize_original(&fixture, &bearer, &first, &second).await;
+
+    // The adopter's manifest lands first, naming an original that is not these bytes.
+    let mut body = create_request(&fixture.clock, b"a create manifest", "provenance");
+    body["manifest_envelope"]["file_id"] = ADOPTER.into();
+    body["manifest_envelope"]["original_blob_hash"] = checksum(b"other bytes").into();
+    body["manifest_envelope"]["metadata_blob_hash"] = checksum(b"a metadata blob").into();
+    let manifest = support::sign_provenance_body(&mut body);
+    let id = fixture.open_session_with(&body, &bearer).await;
+    fixture
+        .chunk(&id, 0, &manifest, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(
+        fixture.uploads.terminal_for_test(&id).await.status.as_str(),
+        "completed"
+    );
+
+    let refusal = create_for_adopter(&fixture, &bearer, &whole, "original").await;
+    refusal.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        code(&refusal.json::<serde_json::Value>()),
+        "error.upload.envelope_rejected"
+    );
+}
+
 #[tokio::test]
 async fn a_second_asset_refused_as_a_duplicate_adopts_the_blob() {
     // #672: the client resolves the `409` as a merge and never uploads these bytes, so the
@@ -1373,6 +1407,35 @@ async fn a_chunk_past_the_declared_size_fails_the_session() {
         None,
         "a failed session's bytes are dropped"
     );
+}
+
+/// The declaration is checked before the overlap: a range that is both is past the size, and ends
+/// the session, rather than a conflict the client would re-plan from for ever.
+#[tokio::test]
+async fn a_range_past_the_declared_size_fails_the_session_even_where_it_overlaps() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    let too_much = payload(b'd', 12 * 1024);
+    let response = fixture.chunk(&id, 0, &too_much, &bearer).send().await;
+    response.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        code(&response.json::<serde_json::Value>()),
+        "error.upload.size_exceeded"
+    );
+    let record = fixture
+        .uploads
+        .read_for_test(&id)
+        .await
+        .expect("the session is retained as a receipt");
+    assert_eq!(record.status.as_str(), "failed_processing");
 }
 
 #[tokio::test]
@@ -1841,7 +1904,7 @@ async fn a_store_that_cannot_answer_is_a_coded_503_with_retry_after() {
 
     let chunking = fixture.chunk(&id, 0, &first, &bearer).send().await;
     chunking.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&chunking, &fixture, "error.upload.unavailable");
+    assert_waits(&chunking, "error.upload.unavailable");
 
     let creating = fixture
         .client
@@ -1852,29 +1915,23 @@ async fn a_store_that_cannot_answer_is_a_coded_503_with_retry_after() {
         .send()
         .await;
     creating.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&creating, &fixture, "error.upload.unavailable");
+    assert_waits(&creating, "error.upload.unavailable");
 }
 
-/// The refusal carries `code`, a `retry_after` instant, and a `Retry-After` delay that is the
-/// same instant measured from the server's clock.
-fn assert_waits(response: &kynos::test::TestResponse, fixture: &Fixture, expected: &str) {
+/// The refusal carries `code` and its wait in seconds, as `retry_after` and as `Retry-After`: a
+/// duration, so a client whose clock is wrong waits as long as any other
+/// (transfer/index.md, D2).
+fn assert_waits(response: &kynos::test::TestResponse, expected: &str) {
     let body = response.json::<serde_json::Value>();
     assert_eq!(code(&body), expected);
-    let instant = body["retry_after"]
-        .as_u64()
-        .expect("a wait names its retry instant");
-    let now = u64::try_from(fixture.now().as_second()).expect("a post-epoch clock");
+    let member = body["retry_after"].as_u64().expect("a wait names itself");
     let header = response
         .header("retry-after")
         .expect("and repeats it on Retry-After")
         .parse::<u64>()
         .expect("in delta-seconds");
     assert!(header > 0, "a wait is never zero seconds from now");
-    assert_eq!(
-        header,
-        instant - now,
-        "the header and the member name one instant"
-    );
+    assert_eq!(header, member, "the header and the member name one wait");
 }
 
 // ===========================================================================================
@@ -1891,7 +1948,7 @@ async fn a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands()
     fixture.blobs.fill_disk_on_next_append();
     let full = fixture.chunk(&id, 0, &first, &bearer).send().await;
     full.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&full, &fixture, "error.upload.storage_full");
+    assert_waits(&full, "error.upload.storage_full");
     assert_eq!(
         fixture.blobs.staged_len_for_test(&id).await,
         Some(0),
@@ -1965,7 +2022,7 @@ async fn a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one
     };
     let refused = create().await;
     refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&refused, &fixture, "error.upload.unavailable");
+    assert_waits(&refused, "error.upload.unavailable");
 
     fixture.blobs.set_degraded(false);
     create().await.assert_status(StatusCode::CREATED);
@@ -1988,7 +2045,7 @@ async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
     fixture.blobs.set_below_reserve(true);
     let refused = fixture.chunk(&id, 4096, &second, &bearer).send().await;
     refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&refused, &fixture, "error.upload.storage_full");
+    assert_waits(&refused, "error.upload.storage_full");
     // Other bytes: a create for the same ones answers the session already open.
     let other = whole.iter().rev().copied().collect::<Vec<_>>();
     let refused = fixture
@@ -2000,7 +2057,7 @@ async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
         .send()
         .await;
     refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&refused, &fixture, "error.upload.storage_full");
+    assert_waits(&refused, "error.upload.storage_full");
 
     fixture.blobs.set_below_reserve(false);
     fixture
@@ -2027,7 +2084,7 @@ async fn a_full_disk_at_creation_is_a_507_that_leaves_no_session() {
         .send()
         .await;
     response.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&response, &fixture, "error.upload.storage_full");
+    assert_waits(&response, "error.upload.storage_full");
 
     // And the retry opens a fresh session rather than finding a half-made one.
     fixture
@@ -2316,7 +2373,7 @@ async fn a_spent_budget_is_a_429_with_retry_after_on_both_writes() {
         .await;
     let chunking = fixture.chunk(&id, 0, &first, &bearer).send().await;
     chunking.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&chunking, &fixture, "error.upload.rate_limited");
+    assert_waits(&chunking, "error.upload.rate_limited");
 
     fixture
         .spend_budget(
@@ -2333,7 +2390,7 @@ async fn a_spent_budget_is_a_429_with_retry_after_on_both_writes() {
         .send()
         .await;
     creating.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&creating, &fixture, "error.upload.rate_limited");
+    assert_waits(&creating, "error.upload.rate_limited");
 
     // The window passes, and the account is admitted again.
     fixture.clock.advance(jiff::SignedDuration::from_mins(1));
@@ -2388,11 +2445,11 @@ async fn a_spent_source_budget_is_a_429_on_both_writes_and_spares_another_addres
         .send()
         .await;
     chunking.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&chunking, &fixture, "error.upload.rate_limited");
+    assert_waits(&chunking, "error.upload.rate_limited");
 
     let creating = create("203.0.113.9").send().await;
     creating.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&creating, &fixture, "error.upload.rate_limited");
+    assert_waits(&creating, "error.upload.rate_limited");
 
     // The same account from another address is admitted on both writes: the create finds the
     // session it already holds, and the chunk lands.
@@ -2471,7 +2528,7 @@ async fn an_account_at_its_live_session_cap_is_a_429_but_may_still_resume() {
         .send()
         .await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&refused, &fixture, "error.upload.rate_limited");
+    assert_waits(&refused, "error.upload.rate_limited");
 
     // The session it already holds is handed back, not refused.
     let resumed: serde_json::Value = fixture

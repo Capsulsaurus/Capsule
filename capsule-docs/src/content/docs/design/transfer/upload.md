@@ -48,7 +48,7 @@ A `replace` changes an asset that is already visible, so it must not be seen hal
 
 R1. A replace is applied as one act when its manifest lands. Its other members commit bytes and change nothing observable.
 
-R2 (planned #1635). The manifest therefore lands last, the protocol's only ordering rule. One that arrives before a member it names is refused `409 error.upload.replace_incomplete` and retried. Today the session fails with `error.upload.replace_incomplete` in `HEAD`; no `409` is answered, and no client builds a replace.
+R2. The manifest therefore lands last, the protocol's only ordering rule. A create for one whose named members the server does not hold is refused `409 error.upload.replace_incomplete` with `Retry-After`, and retried. A member lost after that fails the session with the same code in `HEAD`.
 
 R3. Stale-chain and epoch checks (invariants 17 and 18 of [](/design/threat-model/validation/#server-side-validation-invariants)) run inside the critical section that re-points the roles.
 
@@ -106,7 +106,7 @@ C2. Declared size, hash, offsets and quota all count the whole blob from its fir
 
 C3. A chunk is `application/octet-stream`, non-empty, at most 16 MiB, and starts and ends on the 4 KiB grid, except that the last may end at the declared size.
 
-C4 (planned #1635). A range past the declared size is refused, writes nothing, and fails the session: its declaration is broken. Today an overlapping range is refused as a conflict first, without failing the session.
+C4. A range past the declared size is refused, writes nothing, and fails the session: its declaration is broken. This is decided before any overlap, so such a range is never answered as a conflict.
 
 C5. Every chunk carries its SHA-256, which the server verifies before it writes.
 
@@ -134,11 +134,11 @@ H1. A session never wedges. A failed or partial write releases its claim and com
 
 H2. Creation and chunk writes are rate-limited per account, then per source address, and live sessions per account are capped ([](/design/rate-limits/)). A request the account budget refuses spends nothing of the address's. The source address is the one trusted proxies resolve.
 
-H3 (planned #1635). A chunk body is cut when it stalls or falls below a minimum sustained rate, never for its total duration, and commits nothing. A body is never buffered past the chunk maximum, and a connection that sends headers too slowly or idles is closed. Today a body is buffered to the 32 MiB transport cap before this check.
+H3. A chunk body is cut when it stalls or falls below a minimum sustained rate, never for its total duration, and commits nothing. A body is never buffered past the chunk maximum, and a connection that sends headers too slowly or idles is closed.
 
 H4. A session the caller may not read is the same `404` as one that never existed. An upload id is never authority by itself. A session belongs to its uploader's account, not to an access token, so a refresh does not end an upload.
 
-H5 (planned #1635). Every reachable failure is a typed rejection, logged with the upload id and code. Today several refusals are not logged.
+H5. Every reachable failure is a typed rejection, logged with the upload id and code.
 
 H6. A panic in a handler is caught at the router and answered `500 error.request.failed`, without state and without a word of the panic. The connection stays up. The contract does not declare it: a panic is a defect, not an answer.
 
@@ -171,7 +171,7 @@ stateDiagram-v2
 
 :::rules[States]{complete}
 
-S1 (planned #1635). `WaitingForProcessing` is neither evictable nor cancellable and always reaches a terminal state. Today a claimed session still expires at the cap and is swept.
+S1. `WaitingForProcessing` is neither evictable nor cancellable and always reaches a terminal state. A claimed session does not expire: when its finalizer is gone, a pass that runs once a minute finishes it. Its outcome stays readable for at least an hour.
 
 S2. `FailedProcessing` removes the staged bytes and the reservation and keeps the status record.
 
@@ -254,7 +254,7 @@ F8. The owner ledger entry is durable before the index is touched ([](/design/fi
 
 F9. Index rows and receipt commit in one transaction. It decides device, album and write membership again under the locks their own writers take, so a write and a change to its authority have one order.
 
-F10 (planned #1635). In that transaction a manifest and each blob it names are compared, whichever lands second; a disagreement is `error.upload.envelope_rejected`. An adoption is held to the same check. Today an adoption fails with `envelope_mismatch`.
+F10. In that transaction a manifest and each blob it names are compared, whichever lands second; a disagreement is `error.upload.envelope_rejected`. An adoption is held to the same check.
 
 F11. A refusal there writes no row and no receipt and resolves the ledger entry as refused, and the collector takes the blob. Only a write that would change a row is refused: one already held, or an op already applied, is answered as such.
 
@@ -346,7 +346,7 @@ Clients branch on `error.*` codes ([](/design/i18n/#server-error-codes)), never 
 
 :::rules[Server faults]{complete}
 
-X1 (planned #1635). A full disk is `507 error.upload.storage_full` and a store outage `503 error.upload.unavailable`, both with `Retry-After`. `500 error.upload.storage_inconsistent` is kept for a state the server cannot explain and is logged at `ERROR`. Today a full disk at the finalize commit is recorded as `unavailable`, and the session list sends no `Retry-After`.
+X1. A full disk is `507 error.upload.storage_full` and a store outage `503 error.upload.unavailable`, both with `Retry-After`. `500 error.upload.storage_inconsistent` is kept for a state the server cannot explain and is logged at `ERROR`. A finalization that met either records the same code.
 
 X2. Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
 

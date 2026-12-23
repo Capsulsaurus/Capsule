@@ -94,7 +94,7 @@ interface ProblemBody {
     retryAfter: number | null;
 }
 
-/** Read a rejection's stable `error.*` code and `retry_after` instant, where it carries them. */
+/** Read a rejection's stable `error.*` code and `retry_after` seconds, where it carries them. */
 async function readProblem(res: Response): Promise<ProblemBody> {
     try {
         const text = await res.text();
@@ -143,8 +143,8 @@ export const MAX_WAIT_MS = 10 * 60_000;
 /**
  * How long to wait before resending a refused chunk, in milliseconds.
  *
- * `Retry-After` first (delta-seconds, or an HTTP date), then the body's `retry_after` instant
- * (Unix seconds), then {@link DEFAULT_WAIT_MS}; clamped to `[1 s, MAX_WAIT_MS]`.
+ * `Retry-After` first (delta-seconds, or an HTTP date), then the body's `retry_after`
+ * (the same seconds), then {@link DEFAULT_WAIT_MS}; clamped to `[1 s, MAX_WAIT_MS]`.
  */
 export function retryDelayMs(
     header: string | null,
@@ -161,7 +161,7 @@ export function retryDelayMs(
             if (Number.isFinite(at)) ms = at - nowMs;
         }
     }
-    if (ms === null && retryAfter !== null) ms = retryAfter * 1000 - nowMs;
+    if (ms === null && retryAfter !== null) ms = retryAfter * 1000;
     if (ms === null || !Number.isFinite(ms)) ms = DEFAULT_WAIT_MS;
     return Math.min(Math.max(ms, 1000), MAX_WAIT_MS);
 }

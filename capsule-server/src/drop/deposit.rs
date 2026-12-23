@@ -447,11 +447,12 @@ async fn recompute_hash(
     Ok(hasher.finalize().to_hex())
 }
 
-/// Fail a drop session whose bytes the store could not make durable, claimed or not.
-pub(crate) async fn storage_failed(drops: &DropContext, upload: &UploadId) {
+/// Fail a drop session one of its chunks ended: its bytes could not be made durable, or broke its
+/// declaration.
+pub(crate) async fn refused(drops: &DropContext, upload: &UploadId, failure_code: &'static str) {
     // Serialised with admission, so no range is admitted against a session being failed.
     let _turn = crate::upload::chunk::admission_turn(upload).await;
-    fail(drops, upload, error_codes::UPLOAD_STORAGE_FAILED).await;
+    fail(drops, upload, failure_code).await;
 }
 
 /// Leave a claimed session whose drop was not filed terminal: the stage goes, the link gets its

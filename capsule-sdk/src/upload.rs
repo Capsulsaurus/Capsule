@@ -1235,11 +1235,30 @@ enum ChunkAck {
     Backoff(WaitAsked),
 }
 
-/// Whether `code` is one of the three answers that mean "wait, then resume".
+/// Whether `code` is one of the answers that mean "wait, then ask again": the three that a
+/// transfer resumes after, and a manifest that arrived before the rest of its bundle.
 fn asks_to_wait(code: &str) -> bool {
-    code == error_codes::UPLOAD_RATE_LIMITED
+    code == error_codes::UPLOAD_REPLACE_INCOMPLETE
+        || code == error_codes::UPLOAD_RATE_LIMITED
         || code == error_codes::UPLOAD_UNAVAILABLE
         || code == error_codes::UPLOAD_STORAGE_FULL
+}
+
+/// Whether `code` ends the transfer whatever status carries it: the caller has to act before the
+/// same bytes can land — free quota, or read the asset again and rebase.
+fn needs_the_caller(code: &str) -> bool {
+    is_quota_refusal(code) || code == error_codes::UPLOAD_STALE_REVIVAL
+}
+
+/// Whether `code` says the account may store nothing more until its quota changes.
+pub(crate) fn is_quota_refusal(code: &str) -> bool {
+    code == error_codes::QUOTA_EXCEEDED || code == error_codes::QUOTA_SUSPENDED
+}
+
+/// Whether a finalization that failed with `code` failed for now: nothing is wrong with the
+/// blob, so a session opened after a wait can land it.
+fn failed_for_now(code: &str) -> bool {
+    code == error_codes::UPLOAD_STORAGE_FAILED || asks_to_wait(code)
 }
 
 /// Whether the client recovery matrix names an action for `code` that the upload loop takes
@@ -1261,7 +1280,9 @@ fn recovery_names_action(code: &str) -> bool {
 ///
 /// A code the recovery matrix names an action for keeps that action ([`RetryVerdict::Recover`]),
 /// whatever the status. A code that asks for a wait (`rate_limited`, `unavailable`,
-/// `storage_full`) is [`RetryVerdict::Retryable`] whatever the status. Every other answer is
+/// `storage_full`, `replace_incomplete`) is [`RetryVerdict::Retryable`] whatever the status, and
+/// one only the caller can act on (a quota refusal, `stale_revival`) is
+/// [`RetryVerdict::Terminal`]. Every other answer is
 /// classified by its status: any `5xx`, `408`, `425` and `429` are retryable, coded or not —
 /// a proxy's bare `502`, or a `500 storage_inconsistent` alike — and every other `4xx` ends the
 /// transfer. A `HEAD` answer has no body by HTTP's rules, so there the status is all there is.
@@ -1269,6 +1290,7 @@ fn upload_answer_verdict(status: u16, code: Option<&str>) -> RetryVerdict {
     match code {
         Some(code) if recovery_names_action(code) => RetryVerdict::Recover,
         Some(code) if asks_to_wait(code) => RetryVerdict::Retryable,
+        Some(code) if needs_the_caller(code) => RetryVerdict::Terminal,
         _ => RetryVerdict::of_status(status, false),
     }
 }
@@ -1461,10 +1483,10 @@ enum Settled {
     /// The session went away (`404`) before it reached finalization: re-create it, as for
     /// `session_not_found`.
     Lost,
-    /// The server could not make the session's bytes durable (`storage_failed`) and dropped
-    /// them: wait, then re-create the session and send the blob again. Carries the refusal,
+    /// The server failed the session for a reason that passes ([`failed_for_now`]) and dropped its
+    /// bytes: wait, then re-create the session and send the blob again. Carries the refusal,
     /// which ends the transfer when no budget is left for that.
-    StorageFailed(WaitAsked),
+    FailedForNow(WaitAsked),
 }
 
 /// What opening a session for a blob found.
@@ -2424,10 +2446,12 @@ impl UploadClient {
                         return Ok(self.merged(request, asset_ref));
                     }
                 }
-                Settled::StorageFailed(refusal) => {
-                    let wait = recovery
-                        .server_wait(refusal, "re-create after a server storage failure")?;
-                    tracing::warn!(%session_id, ?wait, "the server lost the session to a storage failure; waiting, then sending the blob again");
+                Settled::FailedForNow(refusal) => {
+                    let wait = recovery.server_wait(
+                        refusal,
+                        "re-create after a finalization that failed for now",
+                    )?;
+                    tracing::warn!(%session_id, ?wait, "the server failed the session for now; waiting, then sending the blob again");
                     self.sleeper.sleep(wait).await;
                     cursor.step.cause(0, size);
                     cursor.step.recreate = true;
@@ -3019,8 +3043,8 @@ impl UploadClient {
                         "the server refused session {session_id} at finalization ({})",
                         info.error_code.as_deref().unwrap_or("no code given")
                     );
-                    if info.error_code.as_deref() == Some(error_codes::UPLOAD_STORAGE_FAILED) {
-                        return Ok(Settled::StorageFailed(WaitAsked {
+                    if info.error_code.as_deref().is_some_and(failed_for_now) {
+                        return Ok(Settled::FailedForNow(WaitAsked {
                             status: 200,
                             code: info.error_code,
                             message,

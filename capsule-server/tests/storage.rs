@@ -903,14 +903,13 @@ async fn signing_spends_the_deep_budget_and_a_throttled_signed_request_is_a_429(
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
     let body = refused.json::<Value>();
     assert_eq!(body["code"], "error.storage.deep_rate_limited");
-    let instant = body["retry_after"].as_u64().expect("a retry instant");
-    let now = u64::try_from(fixture.now().as_second()).expect("a post-epoch clock");
+    let member = body["retry_after"].as_u64().expect("a wait");
     let header = refused
         .header("retry-after")
         .expect("and Retry-After")
         .parse::<u64>()
         .expect("delta-seconds");
-    assert_eq!(header, instant - now);
+    assert_eq!(header, member);
 
     // A deep request past it still answers, structurally, as before.
     let body = verify(

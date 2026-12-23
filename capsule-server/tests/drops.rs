@@ -231,26 +231,19 @@ async fn chunk_at(
         .await
 }
 
-/// The refusal carries `code`, a `retry_after` instant, and a `Retry-After` delay that is the
-/// same instant measured from the server's clock — what the guest's browser waits out.
-fn assert_waits(response: &kynos::test::TestResponse, fixture: &Fixture, expected: &str) {
+/// The refusal carries `code` and its wait in seconds, as `retry_after` and as the `Retry-After`
+/// the guest's browser waits out.
+fn assert_waits(response: &kynos::test::TestResponse, expected: &str) {
     let body = response.json::<Value>();
     assert_eq!(body["code"], expected);
-    let instant = body["retry_after"]
-        .as_u64()
-        .expect("a wait names its retry instant");
-    let now = u64::try_from(fixture.now().as_second()).expect("a post-epoch clock");
+    let member = body["retry_after"].as_u64().expect("a wait names itself");
     let header = response
         .header("retry-after")
         .expect("and repeats it on Retry-After")
         .parse::<u64>()
         .expect("in delta-seconds");
     assert!(header > 0, "a wait is never zero seconds from now");
-    assert_eq!(
-        header,
-        instant - now,
-        "the header and the member name one instant"
-    );
+    assert_eq!(header, member, "the header and the member name one wait");
 }
 
 /// A full disk under a guest's chunk is the album path's `507`, under the drop surface's own
@@ -267,7 +260,7 @@ async fn a_full_disk_under_a_guest_chunk_is_a_507_and_the_retry_lands() {
     fixture.blobs.fill_disk_on_next_append();
     let full = chunk_at(&fixture, &id, upload_id, 0, &bytes).await;
     full.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&full, &fixture, "error.drop.storage_full");
+    assert_waits(&full, "error.drop.storage_full");
     assert_eq!(
         fixture.blobs.staged_len_for_test(upload_id).await,
         Some(0),
@@ -289,6 +282,35 @@ async fn a_full_disk_under_a_guest_chunk_is_a_507_and_the_retry_lands() {
             .len(),
         1,
         "the retry at the same offset completes the drop"
+    );
+}
+
+/// A guest's range past the declared size ends the session, as an album upload's does, and the link
+/// gets its caps back.
+#[tokio::test]
+async fn a_guest_range_past_the_declared_size_fails_the_session() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'f', 4096);
+    let (id, upload_id) = open_drop(&fixture, &bearer, 47, &bytes).await;
+
+    chunk_at(&fixture, &id, &upload_id, 0, &payload(b'f', 8192))
+        .await
+        .assert_status(StatusCode::CONFLICT);
+    let record = fixture
+        .uploads
+        .read_for_test(&upload_id)
+        .await
+        .expect("the session is retained");
+    assert_eq!(record.status.as_str(), "failed_processing");
+    assert_eq!(
+        record.failure_code.as_deref(),
+        Some("error.upload.size_exceeded")
+    );
+    assert_eq!(
+        fixture.blobs.staged_len_for_test(&upload_id).await,
+        None,
+        "its bytes are dropped"
     );
 }
 
@@ -330,13 +352,13 @@ async fn an_outage_under_a_guest_chunk_is_a_503_and_the_retry_lands() {
     fixture.dropstore.set_unavailable(true);
     let down = chunk_at(&fixture, &id, &upload_id, 0, &bytes).await;
     down.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&down, &fixture, "error.drop.chunk_unavailable");
+    assert_waits(&down, "error.drop.chunk_unavailable");
     fixture.dropstore.set_unavailable(false);
 
     fixture.uploads.set_unavailable(true);
     let down = chunk_at(&fixture, &id, &upload_id, 0, &bytes).await;
     down.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&down, &fixture, "error.drop.chunk_unavailable");
+    assert_waits(&down, "error.drop.chunk_unavailable");
     fixture.uploads.set_unavailable(false);
 
     send(&fixture, &id, &upload_id, &bytes, StatusCode::NO_CONTENT).await;

@@ -251,24 +251,27 @@ pub(crate) const UNAVAILABLE_RETRY: jiff::SignedDuration = jiff::SignedDuration:
 /// The `Retry-After` header of a refusal that says when to come back, in delta-seconds
 /// (RFC 9110 §10.2.3).
 ///
-/// A failure that carries a retry instant in its `retry_after` member says it here too, where
-/// HTTP clients look (transfer/upload.md, Hostile Clients): the member is the instant, and this
-/// is how far off it is by the server's own clock when the refusal was made.
+/// A failure that carries a wait in its `retry_after` member says it here too, where HTTP clients
+/// look (transfer/upload.md, Hostile Clients). Both are the one duration, measured on the server's
+/// own clock when the refusal was made, so a client whose clock is wrong waits as long as any
+/// other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, kynos::prelude::HeaderParams)]
 pub struct RetryAfterHeader {
-    /// Seconds to wait before retrying: the time left until the problem's `retry_after` instant,
-    /// where it names one.
+    /// Seconds to wait before retrying: what the problem's `retry_after` member says, where it has
+    /// one.
     #[header(rename = "Retry-After")]
     pub retry_after: u64,
 }
 
 impl RetryAfterHeader {
-    /// The wait from `now` until `instant`, both in Unix seconds. An instant already past is
-    /// `0`, "retry now".
+    /// The wait from `now` until `instant`, rounded up so a caller that waits it out is never
+    /// early. An instant already past is `0`, "retry now".
     #[must_use]
-    pub fn until(instant: u64, now: jiff::Timestamp) -> Self {
+    pub fn until(instant: jiff::Timestamp, now: jiff::Timestamp) -> Self {
+        let left = instant.duration_since(now);
+        let seconds = left.as_secs() + i64::from(left.subsec_nanos() > 0);
         Self {
-            retry_after: instant.saturating_sub(crate::counter::unix_seconds(now)),
+            retry_after: u64::try_from(seconds).unwrap_or(0),
         }
     }
 
@@ -290,7 +293,7 @@ impl RetryAfterHeader {
 /// [`RetryAfterHeader`] on a failure that names a retry instant only sometimes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, kynos::prelude::HeaderParams)]
 pub struct OptionalRetryAfterHeader {
-    /// Seconds to wait before retrying, when the problem carries a `retry_after` instant.
+    /// Seconds to wait before retrying, when the problem carries a `retry_after`.
     #[header(rename = "Retry-After")]
     pub retry_after: Option<u64>,
 }
