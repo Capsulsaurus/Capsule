@@ -150,11 +150,25 @@ fn entry_of(asset: &AssetState) -> Option<TrashEntry> {
     })
 }
 
-/// Remove `path` if it exists. A missing file is not an error: a purge that is retried after a
-/// partial one finds some files already gone.
 /// Where a purge that has begun is recorded: `.library/purging/{uuid}`, outside the media
 /// shards, where a client that predates it could take the file for an original.
 const PURGING_DIR: &str = "purging";
+
+/// Where an original on its way back from the server is held, below the library's root: a whole one
+/// as `{asset}.{ext}`, and one still arriving under [`FETCH_STAGING_DIR`].
+const FETCH_DIR: &str = ".library/fetch";
+
+/// The directory, inside the one a fetch writes to, that holds decrypted originals still arriving
+/// ([`fetch_staging_name`]).
+pub const FETCH_STAGING_DIR: &str = ".capsule-restore";
+
+/// The name of the file `asset_id`'s original at `ciphertext_hash` is decrypted into while it
+/// arrives. A fetch that was cut off leaves it there, and a later one goes on from it. It leads
+/// with the asset, so a purge finds it whichever original it is a part of.
+#[must_use]
+pub fn fetch_staging_name(asset_id: &Uuid, ciphertext_hash: &str) -> String {
+    format!("{asset_id}.{ciphertext_hash}.opening")
+}
 
 fn purge_marker(root: &Path, asset_id: &Uuid) -> PathBuf {
     let dir = root.join(".library").join(PURGING_DIR);
@@ -169,6 +183,8 @@ fn remove_marker(marker: &Path) {
     }
 }
 
+/// Remove `path` if it exists. A missing file is not an error: a purge that is retried after a
+/// partial one finds some files already gone.
 fn remove_if_present(path: &Path, removed: &mut usize) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => {
@@ -185,6 +201,38 @@ fn remove_if_present(path: &Path, removed: &mut usize) -> Result<()> {
 }
 
 impl Workspace {
+    /// The directory `capsule` fetches originals of this library into before each is put in its
+    /// place. A purge clears an asset's files from it.
+    #[must_use]
+    pub fn fetch_dir(&self) -> PathBuf {
+        self.root.join(FETCH_DIR)
+    }
+
+    /// Remove the decrypted copies a fetch of `asset_id` left in [`fetch_dir`](Self::fetch_dir),
+    /// whole or cut off: every file there whose name leads with the asset.
+    fn remove_fetched(&self, asset_id: &Uuid, removed: &mut usize) -> Result<()> {
+        let named = |path: &Path| {
+            let name = path.file_name().and_then(|name| name.to_str())?;
+            Uuid::parse_str(name.split('.').next()?).ok()
+        };
+        let whole = self.fetch_dir();
+        for dir in [whole.join(FETCH_STAGING_DIR), whole] {
+            let failed = |e| LifecycleError::Io(format!("purge: listing {}: {e}", dir.display()));
+            let entries = match fs::read_dir(&dir) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => return Err(failed(error)),
+            };
+            for entry in entries {
+                let path = entry.map_err(failed)?.path();
+                if named(&path) == Some(*asset_id) {
+                    remove_if_present(&path, removed)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Soft-delete: emit a `delete` record carrying a signed retention window.
     pub fn soft_delete(&mut self, asset_id: &Uuid, retain_days: i64) -> Result<()> {
         // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h — the
@@ -395,6 +443,7 @@ impl Workspace {
         if let Some(ext) = ext {
             remove_if_present(&dir.join(format!("{simple}.{ext}")), &mut removed)?;
         }
+        self.remove_fetched(asset_id, &mut removed)?;
         #[cfg(test)]
         super::super::import::inject_write_fault(super::super::import::WriteFault::PurgeSidecar)?;
 

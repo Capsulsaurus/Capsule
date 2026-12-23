@@ -40,6 +40,7 @@ The names are a contract: a rebuild assumes exactly these.
 | `.library/docs/{albums,stacks}/{uuid}.cbor`                         | Signed label records ([](/design/organization/#labels))              | Plaintext  | Canonical                                                                       |
 | `.library/docs/{albums,stacks}/{uuid}.versions`                     | Hashes of the versions verified (:rule[design/metadata/merge#R9])    | Plaintext  | Lost, an old version is merged and not refused                                  |
 | `.library/staging/`, `.library/purging/`, `.library/commits/`       | Work in progress                                                     | Plaintext  | Settled on the next open ([](/design/filesystem/maintenance/#scrubbing))        |
+| `.library/fetch/`                                                   | Originals on their way back from the server, decrypted               | Plaintext  | Taken up by the next fetch, removed by a purge                                  |
 | `.library/superseded/`                                              | Originals a `replace` displaced ([](/design/transfer/durability/))   | Plaintext  | Irreplaceable until released                                                    |
 | `.library/` (version, config, lock, key files)                      | Library state; key files are sealed                                  | Mixed      | Canonical                                                                       |
 

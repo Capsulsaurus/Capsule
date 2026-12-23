@@ -13,7 +13,7 @@
 //!   staging file. No ciphertext is stored and read again, and whatever the original's size a
 //!   restore holds a few STREAM chunks of it.
 //! - **Resume without re-fetching.** The staging file under `OUT/.capsule-restore/` is named by
-//!   the ciphertext's address, so a later run finds what this one left. It cuts the file back to
+//!   the asset and the ciphertext's address, so a later run finds what this one left. It cuts the file back to
 //!   whole chunks, seals them again under the original's own key, which gives back the exact
 //!   ciphertext they came from, and asks the server only for the bytes after it. The content
 //!   address is still checked over every byte, so a prefix is trusted only once the whole blob
@@ -35,7 +35,7 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_library::lifecycle::{
     LifecycleError, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteHead,
-    RemoteOriginal, SyncApplyOutcome, Workspace,
+    RemoteOriginal, SyncApplyOutcome, Workspace, fetch_staging_name,
 };
 use capsule_sdk::fetch::{BlobSource, FetchError, HeldPrefix, RangedFetcher};
 use capsule_sdk::net::{ConnectionClass, StallConfig, SystemClock, TokioSleeper};
@@ -46,7 +46,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 /// The staging directory under the output directory: originals not yet complete.
-pub const STAGING_DIR: &str = ".capsule-restore";
+pub use capsule_library::lifecycle::FETCH_STAGING_DIR as STAGING_DIR;
 
 /// The largest `Range` window a restore asks for (4 MiB): the most a cut-off run re-fetches.
 pub const RESTORE_RANGE_WINDOW: u64 = 4 * 1024 * 1024;
@@ -515,7 +515,7 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
             original_ciphertext_hash: address,
             local_chain_head,
         };
-        let staged = self.staging.join(format!("{hash}.opening"));
+        let staged = self.staging.join(fetch_staging_name(&head.asset, hash));
         let mut restarted = false;
         loop {
             // Boxed: the attempt holds the whole fetch, which every caller up to the CLI's

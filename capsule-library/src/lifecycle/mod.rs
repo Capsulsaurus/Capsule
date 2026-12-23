@@ -95,7 +95,9 @@ pub use self::import::ReadBackSource;
 pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
-pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};
+pub use self::organize::{
+    FETCH_STAGING_DIR, FeedDrain, PurgeOutcome, TrashEntry, fetch_staging_name,
+};
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::sync_apply::{

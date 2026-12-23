@@ -91,7 +91,7 @@ E4. A delete the server has not indexed never expires on the device, since no wi
 
 P1. A purge before `retention_until` first appends the signed shorter-retention `delete`, so the server agrees that the purge is due.
 
-P2. A purge removes the original, the sidecar, every derivative and cache entry, and the index row with its stack memberships. The original goes first, so a failure part way leaves the asset in the trash and not its bytes behind a missing row.
+P2. A purge removes the original, the sidecar, every derivative and cache entry, whatever a fetch of the original left decrypted in `.library/fetch/`, and the index row with its stack memberships. The original goes first, so a failure part way leaves the asset in the trash and not its bytes behind a missing row.
 
 P3. The provenance chain stays and is the tombstone, with no second file. A kept chain headed by a `delete`, with no sidecar and no original, is a purge and survives an index rebuild. Any other head with a lost sidecar is damage.
 
