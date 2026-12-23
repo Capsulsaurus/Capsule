@@ -490,7 +490,8 @@ impl Release {
 fn a_release_gets_an_sbom_for_each_binary_archive_and_checksums_for_every_file() {
     let release = Release::new();
     release.archive("capsule-v1", &["capsule", "LICENSE", "NOTICE"]);
-    release.archive("other-v1", &["index.html", "LICENSE", "NOTICE"]);
+    release.archive("capsule-web-v1", &["index.html", "LICENSE", "NOTICE"]);
+    fs::write(release.dist().join("capsule-web-v1.sha256"), "").expect("the test sets this up");
     let (code, message) = release.complete();
     assert_eq!(code, Some(0), "{message}");
 
@@ -505,7 +506,8 @@ fn a_release_gets_an_sbom_for_each_binary_archive_and_checksums_for_every_file()
         [
             "capsule-v1.spdx.json",
             "capsule-v1.tar.gz",
-            "other-v1.tar.gz"
+            "capsule-web-v1.sha256",
+            "capsule-web-v1.tar.gz"
         ]
     );
 }
@@ -535,4 +537,72 @@ fn a_release_archive_without_its_licences_or_its_crate_list_is_refused() {
     release.archive("capsule-v1", &["capsule", "LICENSE", "NOTICE"]);
     fs::write(release.dist().join("stray"), "").expect("the test sets this up");
     assert_eq!(release.complete().0, Some(1), "a file nobody expected");
+}
+
+/// A stand-in for `curl` that serves the files under `$ANSWERS/site`, `index.html` at `/`, and
+/// fails when there is no site.
+const FAKE_CURL: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+[ -d "$ANSWERS/site" ] || exit 7
+while [ $# -gt 1 ]; do
+    if [ "$1" = -o ]; then out=$2; fi
+    shift
+done
+path=${1#https://photos.example}
+if [ "$path" = / ]; then path=/index.html; fi
+if [ -f "$ANSWERS/site$path" ]; then cp "$ANSWERS/site$path" "$out"; printf 200; else : >"$out"; printf 404; fi
+"#;
+
+#[test]
+fn a_site_passes_only_when_it_serves_the_published_web_client() {
+    let dir = tempfile::tempdir().expect("the test sets this up");
+    executable(dir.path(), "curl", FAKE_CURL);
+    let site = dir.path().join("site");
+    fs::create_dir(&site).expect("the test sets this up");
+    fs::write(site.join("index.html"), "page").expect("the test sets this up");
+    fs::write(site.join("app.js"), "code").expect("the test sets this up");
+    let sums = Command::new("sha256sum")
+        .args(["app.js", "index.html"])
+        .current_dir(&site)
+        .output()
+        .expect("the test sets this up");
+    let manifest = dir.path().join("manifest");
+    let text = format!(
+        "# built by\n{}",
+        String::from_utf8(sums.stdout).expect("the test sets this up")
+    );
+    fs::write(&manifest, text).expect("the test sets this up");
+    let check = |manifest: &Path, pages: &[&str]| {
+        let mut args = vec![
+            "check",
+            manifest.to_str().expect("the test sets this up"),
+            "https://photos.example/",
+        ];
+        args.extend(pages);
+        run_with_fakes(&root().join("scripts/web-bundle.sh"), &args, dir.path())
+    };
+    assert_eq!(check(&manifest, &[]).0, Some(0));
+
+    // A page that is not the client's, though every listed file is.
+    fs::write(site.join("share"), "other").expect("the test sets this up");
+    let (code, message) = check(&manifest, &["/share"]);
+    assert_eq!(code, Some(1));
+    assert!(message.contains("differs: /share"), "{message}");
+
+    fs::write(site.join("app.js"), "other code").expect("the test sets this up");
+    let (code, message) = check(&manifest, &[]);
+    assert_eq!(code, Some(1));
+    assert!(message.contains("differs: /app.js"), "{message}");
+
+    fs::remove_file(site.join("app.js")).expect("the test sets this up");
+    let (code, message) = check(&manifest, &[]);
+    assert_eq!(code, Some(1));
+    assert!(message.contains("missing: /app.js"), "{message}");
+
+    let empty = dir.path().join("empty");
+    fs::write(&empty, "").expect("the test sets this up");
+    assert_eq!(check(&empty, &[]).0, Some(2), "not a manifest");
+
+    fs::remove_dir_all(&site).expect("the test sets this up");
+    assert_eq!(check(&manifest, &[]).0, Some(2), "nothing answered");
 }

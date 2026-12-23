@@ -154,6 +154,41 @@ jobs:
           path: ${{ env.ASSET }}
           if-no-files-found: error
 
+  # The web client, whose published hashes let anyone check what a server serves (share links design
+  # page, rule L2). No cache: what is published comes from the commit and the pinned tools alone.
+  web-bundle:
+    name: Build the web client
+    needs: detect
+    if: ${{ needs.detect.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.3" # as in ci.yml
+          no-cache: true
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - name: Set up mise (task runner + wasm-bindgen)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: "cargo:wasm-bindgen-cli"
+          cache: false
+      - name: Build
+        run: mise run web-bundle -- "$VERSION" dist
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: capsule-web
+          path: dist/*
+          if-no-files-found: error
+
   # One architecture's image, pushed by digest with no tag, so nothing can pull it by name until
   # `image-publish`. What is tested is the pushed digest, not a local copy of it.
   image-build:
@@ -250,7 +285,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [detect, build, image-build]
+    needs: [detect, build, web-bundle, image-build]
     if: ${{ needs.detect.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     # Only this job can sign for the release's files: `build` runs every dependency's build script.

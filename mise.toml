@@ -683,6 +683,10 @@ depends = ["build-wasm"]
 run = "bunx tsc --noEmit -p ."
 
 # build-web bundles the guest share viewer, which imports the generated wasm glue.
+[tasks.web-bundle]
+description = "Build the web client as a release publishes it: mise run web-bundle -- VERSION OUTDIR"
+run = "scripts/web-bundle.sh build"
+
 [tasks.build-web]
 dir = "capsule-web"
 depends = ["build-wasm"]

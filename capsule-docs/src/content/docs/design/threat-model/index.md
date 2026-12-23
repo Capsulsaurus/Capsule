@@ -216,8 +216,9 @@ Stated so that nobody relies on them.
 
 N1. Reads by a compromised device, and every ciphertext it took before re-keying (:rule[A1]).
 
-N2. A hostile server's browser code (:rule[A3]). A reproducible web-bundle hash would narrow it, and no release publishes one
-([#1470](https://github.com/Capsulsaurus/Capsule/issues/1470)).
+N2. A hostile server's browser code (:rule[A3]). The published hashes of the web client narrow it
+(:rule[design/share-links#L2]): they catch a server that serves everyone the same altered code, and not one that singles
+out a visitor.
 
 N3. Traffic analysis: sizes, timing, and which addresses a client fetches.
 

@@ -60,6 +60,13 @@ sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify capsule-v*.tar.gz --repo Capsulsaurus/Capsule
 ```
 
+The web client is published too, with a list of the hash of every file in it. To see whether a
+server serves that client unchanged, run this from a checkout of the repository:
+
+```sh
+scripts/web-bundle.sh check capsule-web-v*.sha256 https://photos.example
+```
+
 ## Server container image
 
 <CardGrid>

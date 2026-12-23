@@ -5,7 +5,8 @@
 #
 #   SYFT=/path/to/syft scripts/release-assets.sh DIST
 #
-# DIST holds the archives release.yml built, and nothing else. It gains `<archive>.spdx.json` and
+# DIST holds the archives release.yml built and the web client's manifest (scripts/web-bundle.sh),
+# and nothing else. It gains `<archive>.spdx.json` and
 # `SHA256SUMS`, which `sha256sum -c` reads. The binaries are built with cargo-auditable, so each
 # names its own dependencies: the SBOM is read out of what is shipped, not out of a lockfile.
 set -euo pipefail
@@ -16,9 +17,10 @@ die() { echo "release-assets: $*" >&2; exit 1; }
 
 shopt -s nullglob
 archives=(*.tar.gz *.zip)
+manifests=(capsule-web-*.sha256)
 others=(*)
 [ ${#archives[@]} -gt 0 ] || die "no archive in $1"
-[ ${#archives[@]} -eq ${#others[@]} ] || die "$1 holds more than archives: ${others[*]}"
+[ $((${#archives[@]} + ${#manifests[@]})) -eq ${#others[@]} ] || die "$1 holds a file nobody expected: ${others[*]}"
 
 for archive in "${archives[@]}"; do
     case "$archive" in
