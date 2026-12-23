@@ -96,6 +96,20 @@ fn size_from(value: i64) -> Result<u64, StoreError> {
     u64::try_from(value).map_err(|_| PORT.undecodable(format!("{value} is not a byte count")))
 }
 
+/// A limit as the column holds it. "Unlimited" is the largest value the column has, and every
+/// larger limit is that too: no account reaches either.
+fn limit_to_column(limit: u64) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX)
+}
+
+/// A limit as the port speaks it.
+pub(crate) fn limit_from(value: i64) -> Result<u64, StoreError> {
+    if value == i64::MAX {
+        return Ok(QuotaLimits::unlimited().hard_limit);
+    }
+    size_from(value)
+}
+
 /// The account's total and crossing, read through `connection`.
 ///
 /// One statement with scalar subqueries rather than several round trips, so the total and the
@@ -117,7 +131,10 @@ async fn usage_of<C: ConnectionTrait>(
                COALESCE((SELECT pulled FROM quota_usage WHERE user_id = $1), 0)::bigint \
                  AS pulled, \
                (SELECT over_since FROM quota_usage WHERE user_id = $1) AS over_since, \
-               (SELECT suspended_since FROM quota_usage WHERE user_id = $1) AS suspended_since",
+               (SELECT suspended_since FROM quota_usage WHERE user_id = $1) AS suspended_since, \
+               (SELECT soft_limit FROM quota_usage WHERE user_id = $1) AS soft_limit, \
+               (SELECT hard_limit FROM quota_usage WHERE user_id = $1) AS hard_limit, \
+               (SELECT grace_micros FROM quota_usage WHERE user_id = $1) AS grace_micros",
             [Value::from(user.as_str().to_owned())],
         ))
         .await
@@ -131,12 +148,27 @@ async fn usage_of<C: ConnectionTrait>(
     let pulled: i64 = read.try_get("", "pulled").map_err(&failed)?;
     let over_since: Option<i64> = read.try_get("", "over_since").map_err(&failed)?;
     let suspended_since: Option<i64> = read.try_get("", "suspended_since").map_err(&failed)?;
+    let own: [Option<i64>; 3] = [
+        read.try_get("", "soft_limit").map_err(&failed)?,
+        read.try_get("", "hard_limit").map_err(&failed)?,
+        read.try_get("", "grace_micros").map_err(&failed)?,
+    ];
+    let own_limits = match own {
+        // The table's own constraint keeps the three together.
+        [Some(soft), Some(hard), Some(grace)] => Some(QuotaLimits::new(
+            limit_from(soft)?,
+            limit_from(hard)?,
+            jiff::SignedDuration::from_micros(grace),
+        )),
+        _ => None,
+    };
     let (attributed, pulled) = (size_from(attributed)?, size_from(pulled)?);
     tracing::trace!(%user, attributed, pulled, "an account's usage");
     Ok(StoredUsage {
         used: attributed.saturating_add(pulled),
         over_since: over_since.map(instant_from).transpose()?,
         suspended_since: suspended_since.map(instant_from).transpose()?,
+        own_limits,
     })
 }
 
@@ -752,6 +784,61 @@ impl QuotaStore for PostgresQuota {
                 .await
                 .map_err(PORT.failing("lifting an account's quota suspension"))?;
             Ok(lifted.rows_affected() == 1)
+        })
+    }
+
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            let grace = own
+                .map(|own| i64::try_from(own.grace_window.as_micros()))
+                .transpose()
+                .map_err(|_| StoreError::Rejected {
+                    store: PORT.store,
+                    detail: "the grace window is past what a BIGINT column holds".to_owned(),
+                })?;
+            let transaction = begin(&self.connection).await?;
+            // The upsert holds the account's row until commit, as a charge does, so the total
+            // read below misses no charge that has committed.
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO quota_usage \
+                       (user_id, over_since, soft_limit, hard_limit, grace_micros) \
+                     VALUES ($1, NULL, $2, $3, $4) \
+                     ON CONFLICT (user_id) DO UPDATE SET soft_limit = EXCLUDED.soft_limit, \
+                       hard_limit = EXCLUDED.hard_limit, grace_micros = EXCLUDED.grace_micros",
+                    [
+                        Value::from(user.as_str().to_owned()),
+                        Value::from(own.map(|own| limit_to_column(own.soft_limit))),
+                        Value::from(own.map(|own| limit_to_column(own.hard_limit))),
+                        Value::from(grace),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("setting an account's limits"))?;
+            let usage = usage_of(&transaction, user).await?;
+            let over = usage.used >= usage.limits(defaults).hard_limit;
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "UPDATE quota_usage SET over_since = \
+                       CASE WHEN $2 THEN COALESCE(over_since, $3) END \
+                     WHERE user_id = $1",
+                    [
+                        Value::from(user.as_str().to_owned()),
+                        Value::from(over),
+                        Value::from(to_micros(at)),
+                    ],
+                ))
+                .await
+                .map_err(PORT.failing("moving an account's over-limit clock"))?;
+            commit(transaction).await
         })
     }
 

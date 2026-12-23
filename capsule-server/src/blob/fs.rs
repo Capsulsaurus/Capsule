@@ -47,8 +47,8 @@ use super::address::{
     is_shard_segment, quarantine_dir, shard_dir,
 };
 use super::{
-    BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, Placement, QuarantineReason,
-    QuarantinedBlob, RootFaults, check_upload_id, window,
+    BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, FreeSpaceReserve, Placement,
+    QuarantineReason, QuarantinedBlob, RootFaults, check_upload_id, window,
 };
 use crate::store::UploadId;
 
@@ -157,6 +157,8 @@ pub struct FilesystemBlobStore {
     /// A directory that already exists proves nothing: a process that died between creating it
     /// and flushing its parent left it in the page cache only.
     flushed_shards: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
+    /// The free space new uploads may not use.
+    reserve: FreeSpaceReserve,
 }
 
 impl FilesystemBlobStore {
@@ -188,11 +190,55 @@ impl FilesystemBlobStore {
             fail_flush: std::sync::Mutex::new(None),
             faults: RootFaults::default(),
             flushed_shards: std::sync::Mutex::default(),
+            reserve: FreeSpaceReserve::Bytes(0),
         };
         store.sync_dir(&store.root).await?;
 
         tracing::info!(root = %store.root.display(), "opened the blob store");
         Ok(store)
+    }
+
+    /// This store, keeping `reserve` free of new uploads. A store opened without one keeps
+    /// nothing back.
+    #[must_use]
+    pub fn keeping_free(mut self, reserve: FreeSpaceReserve) -> Self {
+        self.reserve = reserve;
+        self
+    }
+
+    /// Refuse `incoming` upload bytes that would leave less free than the reserve.
+    ///
+    /// A volume that cannot be measured refuses nothing: the write itself then says what is wrong.
+    async fn check_reserve(&self, incoming: u64) -> Result<(), BlobError> {
+        if self.reserve == FreeSpaceReserve::Bytes(0) {
+            return Ok(());
+        }
+        let root = self.root.clone();
+        let volume = match tokio::task::spawn_blocking(move || super::reserve::volume(&root)).await
+        {
+            Ok(Ok(volume)) => volume,
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "the blob root's free space could not be read");
+                return Ok(());
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the blob root's free space could not be read");
+                return Ok(());
+            }
+        };
+        if self.reserve.admits(volume, incoming) {
+            return Ok(());
+        }
+        tracing::warn!(
+            root = %self.root.display(),
+            available = volume.available,
+            reserve = self.reserve.on(volume.total),
+            incoming,
+            "the blob root is below its free-space reserve; new upload bytes are refused"
+        );
+        Err(BlobError::StorageFull {
+            operation: "keep the free-space reserve",
+        })
     }
 
     /// The mark a failed flush leaves on this root, for the other writers under it.
@@ -454,13 +500,17 @@ impl FilesystemBlobStore {
 
 impl BlobStore for FilesystemBlobStore {
     fn admits_writes(&self) -> BlobFuture<'_, ()> {
-        Box::pin(async move { self.check_not_degraded() })
+        Box::pin(async move {
+            self.check_not_degraded()?;
+            self.check_reserve(0).await
+        })
     }
 
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         Box::pin(async move {
             check_upload_id(upload)?;
             self.check_not_degraded()?;
+            self.check_reserve(0).await?;
             let path = self.staged_path(upload);
             let file = tokio::fs::File::create(&path)
                 .await
@@ -481,6 +531,8 @@ impl BlobStore for FilesystemBlobStore {
         Box::pin(async move {
             check_upload_id(upload)?;
             self.check_not_degraded()?;
+            self.check_reserve(u64::try_from(bytes.len()).unwrap_or(u64::MAX))
+                .await?;
             // Never `create`: a stage that is gone was abandoned with its session, and a write
             // that recreated it would leave an orphan no session names.
             let mut file = match tokio::fs::OpenOptions::new()

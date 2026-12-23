@@ -159,6 +159,7 @@ impl Backends {
     fn environment(&self) -> Vec<(String, String)> {
         vec![
             ("DATABASE_URL".to_owned(), self.database_url.clone()),
+            ("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned()),
             ("JWT_ED25519_DER".to_owned(), JWT_ED25519_DER.to_owned()),
             (
                 "ATTESTATION_KEY_SEED".to_owned(),

@@ -291,6 +291,32 @@ async fn a_full_disk_under_a_guest_chunk_is_a_507_and_the_retry_lands() {
     );
 }
 
+/// Below the free-space reserve a guest's drop is refused before its link's caps are spent, and
+/// is told to wait.
+#[tokio::test]
+async fn a_drop_below_the_free_space_reserve_is_a_507_and_costs_the_link_nothing() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'r', 4096);
+    let id = opaque(41);
+    // One drop is all the link has, so a refusal that spent it would show.
+    provision(
+        &fixture,
+        &bearer,
+        &link_body(&id, json!({ "single_use": true })),
+        StatusCode::CREATED,
+    )
+    .await;
+
+    fixture.blobs.set_below_reserve(true);
+    let refused = create_drop(&fixture, &id, &bytes, StatusCode::INSUFFICIENT_STORAGE).await;
+    assert_eq!(refused["code"], "error.drop.storage_full");
+    assert!(refused["retry_after"].as_u64().is_some());
+
+    fixture.blobs.set_below_reserve(false);
+    create_drop(&fixture, &id, &bytes, StatusCode::CREATED).await;
+}
+
 /// A store that cannot answer under a guest's chunk is a `503` with a wait, not a `500`: the
 /// guest's browser can tell an outage it should wait out from a server that is broken.
 #[tokio::test]

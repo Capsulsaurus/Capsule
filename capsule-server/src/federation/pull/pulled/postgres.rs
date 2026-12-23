@@ -170,7 +170,9 @@ impl PulledBlobCharge for Uncharged {
 const SUBSCRIBER_USAGE: &str = "\
     SELECT s.subscriber_id, \
            COALESCE(SUM(u.size), 0)::BIGINT AS used, \
-           COALESCE(SUM(u.size) FILTER (WHERE u.added), 0)::BIGINT AS added \
+           COALESCE(SUM(u.size) FILTER (WHERE u.added), 0)::BIGINT AS added, \
+           (SELECT q.hard_limit FROM quota_usage q WHERE q.user_id = s.subscriber_id) \
+             AS hard_limit \
     FROM federation_subscriptions s \
     LEFT JOIN LATERAL ( \
         SELECT b.address, MAX(b.size) AS size, \
@@ -238,9 +240,13 @@ impl PulledBlobCharge for PeerBudgetCharge {
                     let subscriber = crate::store::UserId::new(subscriber);
                     let used: u64 = count_from(used, "byte count")?;
                     let added: u64 = count_from(added, "byte count")?;
-                    tracing::trace!(%job, %subscriber, used, added, budget = self.budget.limit(), "a subscriber's caching budget on the peer");
+                    let own: Option<i64> = row.try_get("", "hard_limit").map_err(&failed)?;
+                    let budget = self
+                        .budget
+                        .for_account(own.map(crate::quota::postgres::limit_from).transpose()?);
+                    tracing::trace!(%job, %subscriber, used, added, budget = budget.limit(), "a subscriber's caching budget on the peer");
                     if refusal.is_none() {
-                        refusal = self.budget.refusal(&subscriber, &job.peer, used, added);
+                        refusal = budget.refusal(&subscriber, &job.peer, used, added);
                     }
                 }
                 if refusal.is_some() {

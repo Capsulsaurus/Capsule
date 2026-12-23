@@ -35,6 +35,7 @@
 //! | create `400 error.drop.malformed` | invariants 27 and 30 |
 //! | create `403 error.quota.exceeded` | invariant 29, charged to the **link owner** |
 //! | create `403 error.quota.suspended` | the link owner's quota is suspended by the operator (#705) |
+//! | create `507 error.drop.storage_full` | the server's disk is full or below its free-space reserve; no cap was spent. Carries a `retry_after` |
 //! | create `429 error.drop.rate_limited` / `error.drop.at_capacity` | invariant 31: the per-source or per-link budget is spent, or its limiter partition is full, with a `retry_after` |
 //! | adopt `404` / `409` | the row is not the caller's, or another adoption holds it |
 //! | chunk `507 error.drop.storage_full` | the server's disk is full; nothing of the chunk was kept, so the same chunk at the same offset lands later. Carries a `retry_after`, and so `Retry-After` |
@@ -558,6 +559,18 @@ pub enum DropRejection {
         retry_after: u64,
     },
 
+    /// The server's disk is full, or below its free-space reserve. No cap was spent.
+    #[error("the server has no space left for this drop")]
+    #[problem(status = 507, title = "Insufficient storage")]
+    StorageFull {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the guest may retry, as Unix seconds.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// A store could not answer.
     #[error("the drop could not be accepted")]
     #[problem(status = 500, title = "Internal server error")]
@@ -944,6 +957,12 @@ pub async fn create_drop(
         }
     }
 
+    // Before a cap is reserved, so a drop the disk could not take costs the link nothing.
+    drops.blobs().admits_writes().await.map_err(|error| {
+        tracing::warn!(%error, "a drop was refused: the blob root takes no writes");
+        DropRejection::from_blob_store(&error, drops.clock())
+    })?;
+
     let now = drops.clock().now();
     let admission = drops
         .drops()
@@ -980,13 +999,14 @@ pub async fn create_drop(
         tracing::error!(%error, %owner, "the quota ledger could not answer for a drop");
         DropRejection::unavailable()
     })?;
-    let state = crate::quota::classify(usage, now, quota.limits());
+    let limits = usage.limits(quota.limits());
+    let state = crate::quota::classify(usage, now, limits);
     if !crate::quota::admits(
         state,
         crate::quota::WriteClass::Upload,
         usage.used,
         request.size,
-        quota.limits(),
+        limits,
     ) {
         // The reservation goes back: a drop the quota refused never happened, and leaving the
         // cap spent would let a full account burn a guest's link down.
@@ -1064,7 +1084,7 @@ pub async fn create_drop(
     if let Err(error) = drops.blobs().begin(&upload_id).await {
         tracing::error!(%error, "the blob store could not stage a drop");
         refund(&drops, &path.opaque_id, request.size).await;
-        return Err(DropRejection::unavailable());
+        return Err(DropRejection::from_blob_store(&error, drops.clock()));
     }
 
     tracing::info!(%owner, size = request.size, "a guest opened a drop session");
@@ -2067,6 +2087,18 @@ impl DropRejection {
     fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::DROP_UNAVAILABLE.into(),
+        }
+    }
+
+    /// The blob store will not take a drop's bytes: a full disk is a wait, anything else an
+    /// outage.
+    fn from_blob_store(error: &crate::blob::BlobError, clock: &dyn Clock) -> Self {
+        match error {
+            crate::blob::BlobError::StorageFull { .. } => Self::StorageFull {
+                code: error_codes::DROP_STORAGE_FULL.into(),
+                retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+            },
+            _ => Self::unavailable(),
         }
     }
 }

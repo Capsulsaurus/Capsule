@@ -8049,7 +8049,7 @@
   },
   "error.drop.storage_full": {
     "message": "The server is out of storage space. Uploading will resume once space is freed.",
-    "context": "HTTP 507 on PATCH /d/{opaque-id}/{upload-id}: the server's disk is full (ENOSPC). Nothing of the chunk was kept, so the guest's browser waits per Retry-After, then resends the same chunk at the same offset. Not the link owner's quota: that is error.quota.exceeded. The drop counterpart of error.upload.storage_full."
+    "context": "HTTP 507 on POST /d/{opaque-id} and PATCH /d/{opaque-id}/{upload-id}: the server's disk is full or below its free-space reserve. Nothing was kept and no link cap was spent, so the guest's browser waits per Retry-After, then opens the drop again or resends the same chunk at the same offset. Not the link owner's quota: that is error.quota.exceeded. The drop counterpart of error.upload.storage_full."
   },
   "error.drop.unavailable": {
     "message": "Capsule couldn't reach the upload service. Please try again.",

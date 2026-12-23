@@ -43,7 +43,9 @@ use base64::engine::general_purpose::{STANDARD as BASE64, STANDARD_NO_PAD as BAS
 use jiff::SignedDuration;
 
 use crate::auth::oidc::{ClientSecret, RedirectPolicy};
+use crate::blob::FreeSpaceReserve;
 use crate::client_addr::{DEFAULT_TRUSTED_PROXY_HEADER, ProxyTrust};
+use crate::quota::{DEFAULT_GRACE_WINDOW, QuotaLimits};
 use crate::sync::CURSOR_KEY_LEN;
 
 /// The bind address a deployment gets without saying anything.
@@ -364,6 +366,16 @@ pub struct Config {
     pub rejected_hash_bounds: crate::federation::rejected_hashes::RejectedHashBounds,
     /// The filesystem tree ciphertext blobs are written to. There is no object store.
     pub blob_root: Option<PathBuf>,
+    /// The free space of the blob root's volume that uploads may not use (`BLOB_RESERVE`).
+    /// Defaults to the larger of 2% of the volume and 4 GiB (design/quota.md, E6).
+    pub blob_reserve: FreeSpaceReserve,
+    /// What an account may hold unless an operator gave it limits of its own
+    /// (`QUOTA_HARD_LIMIT`, `QUOTA_SOFT_LIMIT`, `QUOTA_GRACE_DAYS`; design/quota.md, T4).
+    ///
+    /// A durable `serve` with password registration open refuses to start without a hard limit
+    /// (T5): otherwise anyone who can reach it can fill its disk. `unlimited` is a value an
+    /// operator has to write.
+    pub quota_limits: QuotaLimits,
     /// The Postgres URL every durable port is on.
     pub database_url: Option<String>,
     /// The PKCS#8 Ed25519 private key access and refresh tokens are signed with.
@@ -571,6 +583,8 @@ impl fmt::Debug for Config {
             peer_budget_percent,
             rejected_hash_bounds,
             blob_root,
+            blob_reserve,
+            quota_limits,
             database_url,
             signing_key_der,
             sync_cursor_mac_key,
@@ -602,6 +616,8 @@ impl fmt::Debug for Config {
             .field("peer_budget_percent", peer_budget_percent)
             .field("rejected_hash_bounds", rejected_hash_bounds)
             .field("blob_root", blob_root)
+            .field("blob_reserve", blob_reserve)
+            .field("quota_limits", quota_limits)
             .field("database_url", &database_url.as_deref().map(redacted_url))
             .field(
                 "signing_key_der",
@@ -771,6 +787,10 @@ impl Config {
                 );
                 Some(legacy)
             });
+        let blob_reserve = parse_size(env, "BLOB_RESERVE", &mut faults)
+            .map_or(FreeSpaceReserve::Default, FreeSpaceReserve::Bytes);
+        let quota_hard_limit = parse_limit(env, "QUOTA_HARD_LIMIT", &mut faults);
+        let quota_limits = read_quota(env, quota_hard_limit, &mut faults);
         let database_url = env.var("DATABASE_URL");
         // Valkey is retired (ADR-0015): the state it held is on `DATABASE_URL`. A deployment's
         // environment that still names it is told so rather than refused, because nothing about
@@ -1099,6 +1119,17 @@ impl Config {
                             key: "ATTESTATION_KEY_SEED",
                         });
                     }
+                    // Open registration with no limit is a disk anyone can fill, so the
+                    // operator says which they meant. A development `--memory` server is not
+                    // asked, and one that refuses passwords registers nobody by itself.
+                    if !password_auth_disabled
+                        && quota_hard_limit.is_none()
+                        && env.var("QUOTA_HARD_LIMIT").is_none()
+                    {
+                        faults.push(ConfigFault::Missing {
+                            key: "QUOTA_HARD_LIMIT",
+                        });
+                    }
                 }
             }
         }
@@ -1113,6 +1144,8 @@ impl Config {
                 peer_budget_percent,
                 rejected_hash_bounds,
                 blob_root,
+                blob_reserve,
+                quota_limits,
                 database_url,
                 signing_key_der,
                 sync_cursor_mac_key,
@@ -1325,6 +1358,112 @@ fn parse_timeout(
         }
         Some(seconds) => std::time::Duration::from_secs(seconds),
     }
+}
+
+/// Read `key` as a size: whole bytes, or a whole number of `MiB`, `GiB` or `TiB`.
+fn parse_size(
+    env: &dyn Environment,
+    key: &'static str,
+    faults: &mut Vec<ConfigFault>,
+) -> Option<u64> {
+    let raw = env.var(key)?;
+    match size_of(&raw) {
+        Ok(size) => Some(size),
+        Err(detail) => {
+            faults.push(ConfigFault::Invalid { key, detail });
+            None
+        }
+    }
+}
+
+/// Read `key` as a quota limit: a size, or `unlimited`.
+fn parse_limit(
+    env: &dyn Environment,
+    key: &'static str,
+    faults: &mut Vec<ConfigFault>,
+) -> Option<u64> {
+    let raw = env.var(key)?;
+    match limit_of(&raw) {
+        Ok(limit) => Some(limit),
+        Err(detail) => {
+            faults.push(ConfigFault::Invalid { key, detail });
+            None
+        }
+    }
+}
+
+/// The deployment's default limits, over a hard limit already read.
+///
+/// The soft limit warns before the hard one refuses, so it defaults to a share of it
+/// ([`soft_limit_of`]) and may not pass it.
+fn read_quota(
+    env: &dyn Environment,
+    hard: Option<u64>,
+    faults: &mut Vec<ConfigFault>,
+) -> QuotaLimits {
+    let grace = parse_days(env, "QUOTA_GRACE_DAYS", DEFAULT_GRACE_WINDOW, faults);
+    let hard = hard.unwrap_or(QuotaLimits::unlimited().hard_limit);
+    let soft = parse_limit(env, "QUOTA_SOFT_LIMIT", faults).unwrap_or_else(|| soft_limit_of(hard));
+    if soft > hard {
+        faults.push(ConfigFault::Invalid {
+            key: "QUOTA_SOFT_LIMIT",
+            detail: "it is larger than QUOTA_HARD_LIMIT, so it would never warn".to_owned(),
+        });
+    }
+    QuotaLimits::new(soft, hard, grace)
+}
+
+/// The soft limit an operator who set only a hard one gets: 80% of it.
+#[must_use]
+pub fn soft_limit_of(hard: u64) -> u64 {
+    if hard == QuotaLimits::unlimited().hard_limit {
+        hard
+    } else {
+        hard / 100 * 80 + hard % 100 * 80 / 100
+    }
+}
+
+/// `raw` as a quota limit: a size, or `unlimited`.
+///
+/// # Errors
+///
+/// What is wrong with it, for an operator to read.
+pub fn limit_of(raw: &str) -> Result<u64, String> {
+    if raw.trim() == "unlimited" {
+        return Ok(QuotaLimits::unlimited().hard_limit);
+    }
+    size_of(raw).map_err(|detail| format!("{detail}, or `unlimited`"))
+}
+
+/// `raw` as a whole number of bytes, `MiB`, `GiB` or `TiB`.
+///
+/// # Errors
+///
+/// What is wrong with it, for an operator to read.
+pub fn size_of(raw: &str) -> Result<u64, String> {
+    let text = raw.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (digits, unit) = text.split_at(split);
+    let shift = match unit.trim() {
+        "" => Some(0),
+        "MiB" => Some(20),
+        "GiB" => Some(30),
+        "TiB" => Some(40),
+        _ => None,
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .zip(shift)
+        .and_then(|(count, shift): (u64, u32)| count.checked_mul(1 << shift))
+        .ok_or_else(|| {
+            format!(
+                "`{raw}` is not a size: write a whole number of bytes, or one followed by \
+                 `MiB`, `GiB` or `TiB`"
+            )
+        })
 }
 
 /// Read `key` as a positive whole number of days, or `default` when unset.

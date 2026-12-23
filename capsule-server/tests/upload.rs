@@ -1914,6 +1914,45 @@ async fn a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one
     create().await.assert_status(StatusCode::CREATED);
 }
 
+/// Below the free-space reserve a new session and a new range both wait, and the session that was
+/// open finishes once there is room.
+#[tokio::test]
+async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.blobs.set_below_reserve(true);
+    let refused = fixture.chunk(&id, 4096, &second, &bearer).send().await;
+    refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
+    assert_waits(&refused, &fixture, "error.upload.storage_full");
+    let (_, _, other) = blob();
+    let refused = fixture
+        .client
+        .post("/v1/upload")
+        .header("authorization", &bearer)
+        .header("x-capsule-protocol", PROTOCOL_VERSION)
+        .json(&create_request(&fixture.clock, &other, "thumbnail"))
+        .send()
+        .await;
+    refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
+    assert_waits(&refused, &fixture, "error.upload.storage_full");
+
+    fixture.blobs.set_below_reserve(false);
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+}
+
 #[tokio::test]
 async fn a_full_disk_at_creation_is_a_507_that_leaves_no_session() {
     let fixture = Fixture::working();

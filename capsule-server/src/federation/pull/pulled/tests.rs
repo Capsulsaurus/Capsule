@@ -56,6 +56,18 @@ fn a_budget_is_its_share_of_the_hard_limit() {
 }
 
 #[test]
+fn an_account_with_its_own_hard_limit_has_its_own_budget() {
+    let budget = PeerCachingBudget::of_hard_limit(1_000, 25);
+    assert_eq!(budget.for_account(None), budget);
+    assert_eq!(budget.for_account(Some(400)).limit(), 100);
+    assert_eq!(
+        PeerCachingBudget::bytes(7).for_account(Some(400)).limit(),
+        7,
+        "a budget that is not a share of anything stays as it is"
+    );
+}
+
+#[test]
 fn only_growth_past_the_budget_is_refused() {
     let budget = PeerCachingBudget::bytes(100);
     let (user, peer) = (UserId::new("u"), PeerId::new("home.test"));

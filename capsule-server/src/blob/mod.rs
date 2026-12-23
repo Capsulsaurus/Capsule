@@ -110,6 +110,7 @@ pub mod conformance;
 pub mod faults;
 pub mod fs;
 pub mod memory;
+pub mod reserve;
 pub mod root;
 
 use std::fmt;
@@ -122,6 +123,7 @@ pub use self::address::{ContentAddress, MalformedAddress};
 pub use self::faults::RootFaults;
 pub use self::fs::FilesystemBlobStore;
 pub use self::memory::InMemoryBlobStore;
+pub use self::reserve::FreeSpaceReserve;
 pub use self::root::{RootError, RootLock};
 use crate::store::UploadId;
 
@@ -278,7 +280,8 @@ pub struct QuarantinedBlob {
 /// Every method is total over its inputs — absence is `None` or `false`, never an error — so the
 /// recovery paths that walk a damaged store keep walking.
 pub trait BlobStore: fmt::Debug + Send + Sync {
-    /// Whether the store takes new bytes now: `Ok`, or [`BlobError::Degraded`].
+    /// Whether the store takes new bytes now: `Ok`, [`BlobError::Degraded`], or
+    /// [`BlobError::StorageFull`] below the free-space reserve ([`reserve`]).
     ///
     /// Asked before a session is opened, so a client is told to wait rather than handed a session
     /// whose first write fails.

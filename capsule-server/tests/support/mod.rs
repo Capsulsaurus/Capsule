@@ -2686,6 +2686,9 @@ pub(crate) struct SwallowingBlobs {
     full_next_append: AtomicBool,
     /// Answer the next `begin` as a full disk would, staging nothing.
     full_next_begin: AtomicBool,
+    /// Whether the store refuses new upload bytes and nothing else, as one below its free-space
+    /// reserve does.
+    below_reserve: AtomicBool,
     /// Park every append until the test lets it go, the way [`Self::hold_puts`] parks a `put`.
     held_appends: Mutex<Option<PutHold>>,
     /// Park every commit, *after* it has landed, until the test lets it go.
@@ -2720,6 +2723,7 @@ impl SwallowingBlobs {
             swallow: AtomicBool::new(false),
             full_next_append: AtomicBool::new(false),
             full_next_begin: AtomicBool::new(false),
+            below_reserve: AtomicBool::new(false),
             held_appends: Mutex::new(None),
             held_commits: Mutex::new(None),
             held_staged_reads: Mutex::new(None),
@@ -2810,6 +2814,11 @@ impl SwallowingBlobs {
         hold
     }
 
+    /// Take the disk below its free-space reserve, or back above it.
+    pub(crate) fn set_below_reserve(&self, below: bool) {
+        self.below_reserve.store(below, Ordering::SeqCst);
+    }
+
     /// Make every subsequent `put` fail, or stop.
     pub(crate) fn set_puts_unavailable(&self, unavailable: bool) {
         self.puts_unavailable.store(unavailable, Ordering::SeqCst);
@@ -2871,6 +2880,11 @@ impl SwallowingBlobs {
 impl BlobStore for SwallowingBlobs {
     fn admits_writes(&self) -> BlobFuture<'_, ()> {
         Box::pin(async move {
+            if self.below_reserve.load(Ordering::SeqCst) {
+                return Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                });
+            }
             if self.degraded.load(Ordering::SeqCst) {
                 return Err(BlobError::Degraded);
             }
@@ -2903,6 +2917,20 @@ impl BlobStore for SwallowingBlobs {
         }
         if self.degraded.load(Ordering::SeqCst) {
             return Box::pin(async move { Err(BlobError::Degraded) });
+        }
+        if self.below_reserve.load(Ordering::SeqCst) {
+            return Box::pin(async move {
+                Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                })
+            });
+        }
+        if self.below_reserve.load(Ordering::SeqCst) {
+            return Box::pin(async move {
+                Err(BlobError::StorageFull {
+                    operation: "keep the free-space reserve",
+                })
+            });
         }
         if self.full_next_append.swap(false, Ordering::SeqCst) {
             return Box::pin(async move {
@@ -3759,6 +3787,19 @@ impl QuotaStore for SwitchableQuota {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.unsuspend(user)
+    }
+
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a UserId,
+        own: Option<QuotaLimits>,
+        defaults: QuotaLimits,
+        at: Timestamp,
+    ) -> StoreFuture<'a, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.set_limits(user, own, defaults, at)
     }
 
     fn pulled_drift(&self) -> StoreFuture<'_, Vec<PulledDrift>> {

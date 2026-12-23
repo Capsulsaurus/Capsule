@@ -285,7 +285,10 @@ fn the_quota_acts_are_maintenance_commands_that_carry_their_backend() {
         let Command::Quota { action } = cli.command else {
             panic!("{act}: that is the subcommand that was parsed")
         };
-        let (QuotaAction::Suspend { user, .. } | QuotaAction::Unsuspend { user, .. }) = action;
+        let (QuotaAction::Suspend { user, .. } | QuotaAction::Unsuspend { user, .. }) = action
+        else {
+            panic!("{act}: that is the act that was parsed")
+        };
         assert_eq!(user, "user-1", "{act}");
     }
 }

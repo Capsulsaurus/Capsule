@@ -105,6 +105,41 @@ async fn an_upload_is_charged_at_session_creation() {
     );
 }
 
+/// An operator's limit for one account is the one its uploads and its snapshot answer to, and
+/// clearing it puts the deployment's back.
+#[tokio::test]
+async fn an_accounts_own_limit_replaces_the_deployments() {
+    let fixture = Fixture::with_quota(limits());
+    let bearer = token(&fixture).await;
+    let account = user();
+    let set = |own| {
+        fixture
+            .quotas
+            .set_limits(&account, own, limits(), fixture.clock.now())
+    };
+
+    set(Some(QuotaLimits::new(100, 200, DEFAULT_GRACE_WINDOW)))
+        .await
+        .expect("limits are set");
+    let problem = open(
+        &fixture,
+        &bearer,
+        &payload(b'o', 8192),
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    assert_eq!(problem["code"], "error.quota.exceeded");
+    let body = snapshot(&fixture, &bearer).await;
+    assert_eq!(
+        (&body["soft_limit"], &body["hard_limit"]),
+        (&json!(100), &json!(200))
+    );
+
+    set(None).await.expect("limits are cleared");
+    open(&fixture, &bearer, &payload(b'o', 8192), StatusCode::CREATED).await;
+    assert_eq!(snapshot(&fixture, &bearer).await["hard_limit"], 12_288);
+}
+
 /// The hard limit is the one enforcement point, and it refuses at creation.
 #[tokio::test]
 async fn an_upload_past_the_hard_limit_is_refused_at_creation() {

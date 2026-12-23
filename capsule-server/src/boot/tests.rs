@@ -146,6 +146,7 @@ fn durable_environment(root: &std::path::Path) -> BTreeMap<String, String> {
             "DATABASE_URL".to_owned(),
             "postgres://127.0.0.1:1/capsule".to_owned(),
         ),
+        ("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned()),
         // A durable deployment supplies its own attestation identity rather than having one
         // derived from the token signer; `config` refuses without it.
         (
@@ -404,6 +405,7 @@ async fn a_durable_backend_with_oidc_configured_goes_on_to_the_probes() {
             "DATABASE_URL".to_owned(),
             "postgres://127.0.0.1:1/capsule".to_owned(),
         ),
+        ("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned()),
         (
             "ATTESTATION_KEY_SEED".to_owned(),
             base64::Engine::encode(
@@ -937,6 +939,16 @@ impl crate::quota::QuotaStore for DriftedQuota {
         self.inner.unsuspend(user)
     }
 
+    fn set_limits<'a>(
+        &'a self,
+        user: &'a crate::store::UserId,
+        own: Option<crate::quota::QuotaLimits>,
+        defaults: crate::quota::QuotaLimits,
+        at: jiff::Timestamp,
+    ) -> crate::store::StoreFuture<'a, ()> {
+        self.inner.set_limits(user, own, defaults, at)
+    }
+
     fn pulled_drift(&self) -> crate::store::StoreFuture<'_, Vec<crate::quota::PulledDrift>> {
         let drift = self.drift.clone();
         Box::pin(async move { Ok(drift) })
@@ -1462,6 +1474,7 @@ async fn a_durable_maintenance_command_without_a_database_url_refuses_by_name() 
             "DATABASE_URL".to_owned(),
             "postgres://127.0.0.1:1/capsule".to_owned(),
         ),
+        ("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned()),
     ]
     .into_iter()
     .collect();

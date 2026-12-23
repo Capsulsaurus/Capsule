@@ -337,7 +337,7 @@ Clients branch on `error.*` codes ([](/design/i18n/#server-error-codes)), never 
 
 X1 (planned #1635). A full disk is `507 error.upload.storage_full` and a store outage `503 error.upload.unavailable`, both with `Retry-After`. `500 error.upload.storage_inconsistent` is kept for a state the server cannot explain and is logged at `ERROR`. Today a full disk at the finalize commit is recorded as `unavailable`, and the session list sends no `Retry-After`.
 
-X2 (planned #1467). Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
+X2. Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
 
 X3. A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` (:rule[design/transfer#F1]).
 
@@ -359,4 +359,4 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 
 ## Gaps
 
-Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

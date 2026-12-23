@@ -257,6 +257,8 @@ mod postgres_conformance {
         let quotas = crate::quota::PostgresQuota::new(database.connection().clone());
         charged_to_quota(&budgeted, &subscriptions, &quotas).await;
 
+        an_accounts_own_limit_sets_its_budget(&database, &blobs, &subscriptions, &quotas).await;
+
         held_blobs_outlive_the_durable_collector(&store, &blobs, database.connection()).await;
         a_claimed_blob_missing_from_the_blob_store_is_a_fault(&store, &blobs).await;
 
@@ -588,6 +590,55 @@ mod postgres_conformance {
 
     /// A written page charges every subscriber's `quota_used` (#1162), lapsed ones too; a page
     /// the budget refuses charges nobody; an unsubscribe releases one subscriber only.
+    async fn an_accounts_own_limit_sets_its_budget(
+        database: &testing::TestDatabase,
+        blobs: &Arc<InMemoryBlobStore>,
+        subscriptions: &PostgresSubscriptions,
+        quotas: &crate::quota::PostgresQuota,
+    ) {
+        use crate::quota::{QuotaLimits, QuotaStore as _};
+
+        let store = PostgresPulledAlbums::new(database.connection().clone(), blobs.clone())
+            .with_charge(Arc::new(PeerBudgetCharge::new(
+                PeerCachingBudget::of_hard_limit(1_000_000, 50),
+            )));
+        let job = JobKey::new(PeerId::new("home.own.test"), AlbumId::new("own-a"));
+        let account = UserId::new("own-limit");
+        subscribe(subscriptions, &account, &job).await;
+        let limits = |own| {
+            quotas.set_limits(
+                &account,
+                own,
+                QuotaLimits::unlimited(),
+                jiff::Timestamp::UNIX_EPOCH,
+            )
+        };
+
+        let held: &[u8] = b"forty bytes would not fit half of twenty";
+        let grace = jiff::SignedDuration::from_hours(1);
+        limits(Some(QuotaLimits::new(20, 20, grace)))
+            .await
+            .expect("limits are set");
+        let refused = store
+            .commit(&job, None, page(1, &[held]))
+            .await
+            .expect("commit");
+        let Committed::OverBudget(over) = refused else {
+            panic!("half of the account's own 20 bytes is 10: {refused:?}");
+        };
+        assert_eq!(over.budget, 10);
+
+        limits(None).await.expect("limits are cleared");
+        assert_eq!(
+            store
+                .commit(&job, None, page(1, &[held]))
+                .await
+                .expect("commit"),
+            Committed::Written,
+            "half of the deployment's million holds it"
+        );
+    }
+
     async fn charged_to_quota(
         store: &PostgresPulledAlbums,
         subscriptions: &PostgresSubscriptions,

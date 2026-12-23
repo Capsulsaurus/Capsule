@@ -619,6 +619,8 @@ struct Stores {
     /// The expired-state sweeper: run by `serve` on a tick and by every applied `gc` pass.
     /// `None` on the in-memory arm, whose adapters purge as they go.
     expiry: Option<Arc<ExpirySweeper>>,
+    /// The deployment's default limits, which every worker and the application charge under.
+    quota_limits: QuotaLimits,
 }
 
 impl Stores {
@@ -653,7 +655,7 @@ impl Stores {
                     self.quotas.clone(),
                     self.blobs.clone(),
                     self.uploads.clone(),
-                    QuotaLimits::unlimited(),
+                    self.quota_limits,
                 ),
             )
             .with_expiry_sweep(self.expiry.clone()),
@@ -692,11 +694,7 @@ impl Stores {
                 keys,
                 self.clock.clone(),
             ),
-            quota: QuotaContext::new(
-                self.quotas.clone(),
-                self.clock.clone(),
-                QuotaLimits::unlimited(),
-            ),
+            quota: QuotaContext::new(self.quotas.clone(), self.clock.clone(), self.quota_limits),
             peers: PeerAdministration::new(
                 self.peers.clone(),
                 self.capabilities.clone(),
@@ -768,6 +766,8 @@ struct Base {
     clock: Arc<dyn Clock>,
     blobs: Arc<FilesystemBlobStore>,
     ledger: Arc<FilesystemLedger>,
+    /// What an account may hold when no operator set limits of its own.
+    quota_limits: QuotaLimits,
     /// What one source peer's pulled albums may hold for one local account.
     pulled_budget: PeerCachingBudget,
     /// How much the rejected-hash table holds, and for how long.
@@ -809,6 +809,7 @@ impl Base {
             clock: self.clock,
             blobs: self.blobs,
             ledger: self.ledger,
+            quota_limits: self.quota_limits,
         }
     }
 
@@ -847,6 +848,7 @@ impl Base {
             clock: self.clock,
             blobs: self.blobs,
             ledger: self.ledger,
+            quota_limits: self.quota_limits,
         }
     }
 }
@@ -862,15 +864,18 @@ async fn base(config: &Config, clock: Arc<dyn Clock>) -> Result<Base, BootError>
         .blob_root
         .clone()
         .ok_or(BootError::Missing { key: "BLOB_ROOT" })?;
-    let blobs =
-        Arc::new(
-            FilesystemBlobStore::open(&root)
-                .await
-                .map_err(|error| BootError::BlobRoot {
-                    root: root.display().to_string(),
-                    detail: error.to_string(),
-                })?,
-        );
+    let blobs = Arc::new(
+        FilesystemBlobStore::open(&root)
+            .await
+            .map_err(|error| BootError::BlobRoot {
+                root: root.display().to_string(),
+                detail: error.to_string(),
+            })?
+            .keeping_free(config.blob_reserve),
+    );
+    if let Err(error) = crate::blob::BlobStore::admits_writes(blobs.as_ref()).await {
+        tracing::warn!(%error, root = %root.display(), "the blob root takes no new uploads");
+    }
     let faults = blobs.faults();
     // The owner ledger lives under the blob root, beside the blobs it accounts for, on both
     // backends: it is what makes the index rebuildable, so a deployment without it would be one
@@ -884,13 +889,9 @@ async fn base(config: &Config, clock: Arc<dyn Clock>) -> Result<Base, BootError>
             })?
             .sharing(faults),
     );
-    // Every deployment runs `QuotaLimits::unlimited()` until limits are configurable, as the
-    // quota contexts below do, so the budget is the configured share of that same hard limit:
-    // a figure nothing reaches today, on the same predicate a limited deployment runs.
-    let pulled_budget = PeerCachingBudget::of_hard_limit(
-        QuotaLimits::unlimited().hard_limit,
-        config.peer_budget_percent,
-    );
+    let quota_limits = config.quota_limits;
+    let pulled_budget =
+        PeerCachingBudget::of_hard_limit(quota_limits.hard_limit, config.peer_budget_percent);
     tracing::debug!(
         percent = config.peer_budget_percent,
         bytes = pulled_budget.limit(),
@@ -907,6 +908,7 @@ async fn base(config: &Config, clock: Arc<dyn Clock>) -> Result<Base, BootError>
         clock,
         blobs,
         ledger,
+        quota_limits,
         pulled_budget,
         rejected_bounds,
     })
@@ -1108,10 +1110,8 @@ fn compose(
     let uploads = stores.uploads.clone();
     let marks = stores.marks.clone();
     let quotas = stores.quotas.clone();
-    // Unlimited, which is what a self-hosted deployment runs. A configurable ceiling is a
-    // quota policy this change does not own; `QuotaLimits` already takes one. One context, so
-    // the upload module restores a reservation under the same limits the quota module charges.
-    let quota = QuotaContext::new(quotas.clone(), clock.clone(), QuotaLimits::unlimited());
+    // One context, so the upload module restores a reservation under the same limits the quota module charges.
+    let quota = QuotaContext::new(quotas.clone(), clock.clone(), stores.quota_limits);
     let shares = stores.shares.clone();
     let issued = stores.capabilities.clone();
     let peers = stores.peers.clone();

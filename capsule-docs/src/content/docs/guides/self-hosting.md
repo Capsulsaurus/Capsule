@@ -17,13 +17,11 @@ You build the server from source. It stores only ciphertext and never decodes me
 
 Read this before the rest. Each of these is designed and **not built**, and the sections below do not rely on it.
 
-| Not built                           | What that means for you                                       | Issue                                                        |
-| ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
-| A quota on new accounts             | Anyone who can register can fill your disk                    | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
-| A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
-| Sealing of second-factor secrets    | A leaked database or backup discloses them                    | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
-| A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
-| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
+| Not built                           | What that means for you                              | Issue                                                        |
+| ----------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
+| Sealing of second-factor secrets    | A leaked database or backup discloses them           | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
+| A clock check                       | The server neither detects nor reports a wrong clock | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
+| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it            | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 
 ## What you need
 
@@ -300,12 +298,13 @@ Configuration is environment only. `capsule-server/.env.example` is a starting t
 page names the variables an operator must decide. A durable server refuses to start (exit 2),
 naming every missing variable at once, without:
 
-| Variable               | Purpose                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `DATABASE_URL`         | PostgreSQL connection                                                         |
-| `BLOB_ROOT`            | Blob directory                                                                |
-| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                  |
-| `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key |
+| Variable               | Purpose                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | PostgreSQL connection                                                                                |
+| `BLOB_ROOT`            | Blob directory                                                                                       |
+| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                                         |
+| `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key                        |
+| `QUOTA_HARD_LIMIT`     | What one account may store, such as `100GiB`, or `unlimited`. Not needed when passwords are disabled |
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every
@@ -325,6 +324,24 @@ Two more have defaults that suit only a server on your own machine, and `serve` 
 `SYNC_CURSOR_MAC_KEY` is derived from `JWT_ED25519_DER` when unset, so rotating the token key also
 invalidates outstanding sync cursors unless you set it explicitly. Federation is off unless
 `FEDERATION_ENABLED=true` and `FEDERATION_URL` are set; leave it off.
+
+### Storage limits
+
+`QUOTA_HARD_LIMIT` bounds each account. Anyone who can register can fill a disk that has no limit, so
+`unlimited` is a value you have to write, and the log repeats it at every start. Clients warn at
+`QUOTA_SOFT_LIMIT` (80% of the hard limit unless set), and `QUOTA_GRACE_DAYS` (14) is how long an
+account past its hard limit may still change metadata. Deleting always works.
+
+```sh
+capsule-server quota set-limit USER_ID --hard 500GiB
+capsule-server quota clear-limit USER_ID
+```
+
+`BLOB_RESERVE` is free space on the blob volume that uploads may not use, by default the larger of 2%
+of the volume and 4 GiB. Below it new uploads wait, while uploads already received finish and deleting
+still works. On a volume smaller than that, set it lower or nothing can be uploaded.
+
+### Reverse proxy addresses
 
 Name your reverse proxy so the per-source rate limits see the client rather than the proxy.
 

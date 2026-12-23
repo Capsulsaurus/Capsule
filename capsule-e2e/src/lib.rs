@@ -214,6 +214,7 @@ impl Server {
     pub async fn boot_durable(blob_root: TempDir, backends: &DurableBackends) -> Self {
         let mut env: BTreeMap<String, String> = BTreeMap::new();
         env.insert("DATABASE_URL".to_owned(), backends.database_url.clone());
+        env.insert("QUOTA_HARD_LIMIT".to_owned(), "unlimited".to_owned());
         env.insert(
             "ATTESTATION_KEY_SEED".to_owned(),
             ATTESTATION_KEY_SEED.to_owned(),

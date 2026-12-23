@@ -139,7 +139,7 @@ F9. A resumed download re-reads the prefix it holds and lands by rename only aft
 
 :::rules[Full disk]{complete}
 
-F10 (planned #1467). The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
+F10. The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
 
 F11 (planned #1635). A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
 
@@ -217,4 +217,4 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 
 ## Gaps
 
-Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

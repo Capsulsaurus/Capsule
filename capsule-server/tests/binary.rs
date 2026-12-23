@@ -74,6 +74,10 @@ fn server(args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_capsule-server"));
     for key in [
         "BLOB_ROOT",
+        "BLOB_RESERVE",
+        "QUOTA_HARD_LIMIT",
+        "QUOTA_SOFT_LIMIT",
+        "QUOTA_GRACE_DAYS",
         "UPLOAD_DIR",
         "DATABASE_URL",
         // Retired (ADR-0015), but still read for the warning that it is ignored: a developer's
@@ -719,6 +723,36 @@ fn an_operator_suspends_and_unsuspends_an_accounts_quota() {
     assert_eq!(stdout.trim(), "quota was not suspended: user-1");
 }
 
+#[test]
+fn an_operator_sets_and_clears_an_accounts_own_limit() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let (code, stdout, stderr) = run(&mut operator_act(
+        &["quota", "set-limit", "user-1", "--hard", "2GiB"],
+        root.path(),
+    ));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(
+        stdout.trim(),
+        "quota limit set: user-1 has a limit of its own: 2147483648 bytes; it stores 0 bytes"
+    );
+    let (code, stdout, stderr) = run(&mut operator_act(
+        &["quota", "clear-limit", "user-1"],
+        root.path(),
+    ));
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stdout.contains("the deployment's limit: none"), "{stdout}");
+
+    for wrong in [
+        &["--hard", "2GB"][..],
+        &["--hard", "1GiB", "--soft", "2GiB"],
+    ] {
+        let mut args = vec!["quota", "set-limit", "user-1"];
+        args.extend_from_slice(wrong);
+        let (code, _, stderr) = run(&mut operator_act(&args, root.path()));
+        assert_ne!(code, Some(0), "{wrong:?}: {stderr}");
+    }
+}
+
 /// `<args…>` over `root`, in the development profile, holding no key material.
 fn operator_act(args: &[&str], root: &std::path::Path) -> Command {
     let root = root.display().to_string();
@@ -954,10 +988,11 @@ mod postgres_conformance {
 
     impl Backends {
         /// The settings a durable process needs on top of its blob root and signing key.
-        fn environment(&self) -> [(&str, &str); 2] {
+        fn environment(&self) -> [(&str, &str); 3] {
             [
                 ("DATABASE_URL", self.database_url.as_str()),
                 ("ATTESTATION_KEY_SEED", EXAMPLE_SEED),
+                ("QUOTA_HARD_LIMIT", "unlimited"),
             ]
         }
     }
@@ -1126,6 +1161,7 @@ fn sigterm_before_the_listener_binds_stops_cleanly() {
         )
         .env("JWT_ED25519_DER", EXAMPLE_DER)
         .env("ATTESTATION_KEY_SEED", EXAMPLE_SEED)
+        .env("QUOTA_HARD_LIMIT", "unlimited")
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()

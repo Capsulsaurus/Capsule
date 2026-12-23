@@ -236,6 +236,38 @@ async fn a_commit_whose_directory_flush_failed_is_replaced_by_the_next() {
     );
 }
 
+/// Below the reserve only new upload bytes are refused. What finishes an upload, records one or
+/// frees space still runs.
+#[tokio::test]
+async fn below_the_reserve_only_new_upload_bytes_are_refused() {
+    let mut temp = TempStore::open().await;
+    let upload = UploadId::new("in-flight");
+    temp.store.begin(&upload).await.expect("begin");
+    temp.store
+        .write_staged(&upload, 0, b"staged")
+        .await
+        .expect("above the reserve a range lands");
+
+    temp.store.reserve = FreeSpaceReserve::Bytes(u64::MAX);
+    let full = |result: Result<(), BlobError>| {
+        assert!(
+            matches!(result, Err(BlobError::StorageFull { .. })),
+            "{result:?}"
+        );
+    };
+    full(temp.store.admits_writes().await);
+    full(temp.store.begin(&UploadId::new("new")).await);
+    full(temp.store.write_staged(&upload, 6, b"more").await.map(drop));
+
+    let address = address("aa");
+    temp.store.commit(&upload, &address).await.expect("commit");
+    temp.store
+        .put(&address, b"metadata")
+        .await
+        .expect("a put lands");
+    assert!(temp.store.remove(&address).await.expect("remove"));
+}
+
 /// An `ENOSPC` from any operation is the port's `StorageFull`, never a backend detail.
 #[test]
 fn a_full_filesystem_is_storage_full_wherever_it_is_met() {

@@ -289,11 +289,47 @@ pub enum Command {
     },
 }
 
-/// The two quota acts an operator performs.
+/// The quota acts an operator performs.
 #[derive(Debug, Subcommand)]
 pub enum QuotaAction {
     /// Suspend an account's quota. Suspending a suspended account keeps the first instant.
     Suspend {
+        /// The account, by its user id.
+        #[arg(value_name = "USER_ID")]
+        user: String,
+
+        /// Where state lives.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
+    /// Hold an account to limits of its own, in place of the deployment's. Setting them again
+    /// replaces all of them.
+    SetLimit {
+        /// The account, by its user id.
+        #[arg(value_name = "USER_ID")]
+        user: String,
+
+        /// The most it may store: bytes, or a whole number of MiB, GiB or TiB, or `unlimited`.
+        #[arg(long, value_name = "SIZE", value_parser = crate::config::limit_of)]
+        hard: u64,
+
+        /// Where it is warned. Defaults to 80% of the hard limit.
+        #[arg(long, value_name = "SIZE", value_parser = crate::config::limit_of)]
+        soft: Option<u64>,
+
+        /// How many days past the hard limit it may still change metadata. Defaults to the
+        /// deployment's `QUOTA_GRACE_DAYS`.
+        #[arg(long, value_name = "N")]
+        grace_days: Option<u16>,
+
+        /// Where state lives.
+        #[command(flatten)]
+        backend: BackendArgs,
+    },
+
+    /// Put an account back on the deployment's limits.
+    ClearLimit {
         /// The account, by its user id.
         #[arg(value_name = "USER_ID")]
         user: String,
@@ -319,7 +355,10 @@ impl QuotaAction {
     /// Where state lives, whichever act.
     fn backend(&self) -> &BackendArgs {
         match self {
-            Self::Suspend { backend, .. } | Self::Unsuspend { backend, .. } => backend,
+            Self::Suspend { backend, .. }
+            | Self::Unsuspend { backend, .. }
+            | Self::SetLimit { backend, .. }
+            | Self::ClearLimit { backend, .. } => backend,
         }
     }
 }
@@ -643,6 +682,12 @@ async fn prepare(
     config: &Config,
     stop: stop::Stop,
 ) -> Result<(Assembled, BoundServer<crate::App>)> {
+    if config.quota_limits.hard_limit == crate::quota::QuotaLimits::unlimited().hard_limit {
+        tracing::warn!(
+            "accounts have no storage limit (QUOTA_HARD_LIMIT): anyone who can register can fill \
+             the disk"
+        );
+    }
     let assembled = assemble(config).await?;
     // Awaited, and before the recovery: the recovery reads the sessions this pairs with stages.
     scrub_staged_uploads(&assembled.app).await;
@@ -953,6 +998,35 @@ async fn repair_sizes(config: &Config, mode: Mode) -> Result<ExitCode> {
 /// Exits zero whether or not the act changed anything, and says which on stdout: suspending a
 /// suspended account and lifting a suspension that is not there are both the state the operator
 /// asked for, so neither is a failure a wrapper script should retry.
+/// Give `user` limits of its own, or the deployment's with `None`, and answer what it stores.
+async fn limit_account(
+    quota: &crate::quota::QuotaContext,
+    user: &str,
+    own: Option<crate::quota::QuotaLimits>,
+) -> Result<u64> {
+    let user = UserId::new(user);
+    let ledger = quota.quotas();
+    ledger
+        .set_limits(&user, own, quota.limits(), quota.clock().now())
+        .await
+        .map_err(|error| eyre!("the quota ledger could not set {user}'s limits: {error}"))?;
+    tracing::info!(%user, limits = ?own, "an operator changed an account's quota limits");
+    Ok(ledger
+        .usage(&user)
+        .await
+        .map_err(|error| eyre!("the quota ledger could not read {user}: {error}"))?
+        .used)
+}
+
+/// A limit, as an operator reads it.
+fn limit_text(limit: u64) -> String {
+    if limit == crate::quota::QuotaLimits::unlimited().hard_limit {
+        "none".to_owned()
+    } else {
+        format!("{limit} bytes")
+    }
+}
+
 async fn quota(config: &Config, action: &QuotaAction) -> Result<ExitCode> {
     let maintenance = maintenance(config).await?;
     let ledger = maintenance.quota.quotas();
@@ -991,6 +1065,36 @@ async fn quota(config: &Config, action: &QuotaAction) -> Result<ExitCode> {
                 tracing::info!(%user, "an operator unsuspended an account whose quota was not suspended");
                 format!("quota was not suspended: {user}")
             }
+        }
+        QuotaAction::SetLimit {
+            user,
+            hard,
+            soft,
+            grace_days,
+            ..
+        } => {
+            let soft = soft.unwrap_or_else(|| crate::config::soft_limit_of(*hard));
+            if soft > *hard {
+                return Err(eyre!(
+                    "--soft is larger than --hard, so it would never warn"
+                ));
+            }
+            let grace = grace_days.map_or(maintenance.quota.limits().grace_window, |days| {
+                jiff::SignedDuration::from_hours(24 * i64::from(days))
+            });
+            let own = crate::quota::QuotaLimits::new(soft, *hard, grace);
+            let used = limit_account(&maintenance.quota, user, Some(own)).await?;
+            format!(
+                "quota limit set: {user} has a limit of its own: {}; it stores {used} bytes",
+                limit_text(*hard)
+            )
+        }
+        QuotaAction::ClearLimit { user, .. } => {
+            let used = limit_account(&maintenance.quota, user, None).await?;
+            format!(
+                "quota limit cleared: {user} is on the deployment's limit: {}; it stores {used} bytes",
+                limit_text(maintenance.quota.limits().hard_limit)
+            )
         }
     };
     println!("{report}");
