@@ -564,13 +564,16 @@ mod postgres_conformance {
             let blobs = Arc::new(InMemoryBlobStore::new());
             let clock = Arc::new(ManualClock::default());
             let scrubber = ScrubContext::new(
-                index.clone(),
+                crate::gc::References::new(
+                    index.clone(),
+                    Arc::new(InMemoryUploadSessions::new(
+                        clock.clone(),
+                        jiff::SignedDuration::from_hours(24),
+                    )),
+                    Arc::new(crate::drop::InMemoryDrops::new()),
+                    Arc::new(InMemoryShares::new()),
+                ),
                 blobs.clone(),
-                Arc::new(InMemoryUploadSessions::new(
-                    clock.clone(),
-                    jiff::SignedDuration::from_hours(24),
-                )),
-                Arc::new(InMemoryShares::new()),
                 clock.clone(),
             )
             .with_quotas(quotas.clone());

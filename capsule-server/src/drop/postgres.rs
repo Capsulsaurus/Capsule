@@ -529,6 +529,21 @@ impl DropStore for PostgresDrops {
         })
     }
 
+    fn holds<'a>(&'a self, address: &'a ContentAddress) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            Ok(self
+                .connection
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 AS held FROM drop_inbox WHERE address = $1 LIMIT 1",
+                    [Value::from(address.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("asking whether a drop holds a blob"))?
+                .is_some())
+        })
+    }
+
     fn inbox<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<InboxEntry>> {
         Box::pin(async move {
             // Oldest first, ties broken by the id's own bytes so the order is total and is the

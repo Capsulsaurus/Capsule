@@ -7,11 +7,16 @@
 //! collector run from cron — one process per pass — can only ever mark and never sweep. One
 //! table, one row per marked address, is the whole of what fixes that.
 //!
-//! # Every operation is one statement
+//! # Every operation but the sweep is one statement
 //!
-//! Each method is a single statement whose row count or `RETURNING` value decides the answer,
+//! Every other method is a single statement whose row count or `RETURNING` value decides the answer,
 //! so none of them has a read-then-write window: `mark` is an upsert, `unmark` a `DELETE`, and
-//! the two reads are plain `SELECT`s. Nothing here needs a transaction.
+//! the two reads are plain `SELECT`s.
+//!
+//! [`CollectionStore::sweep`] is a transaction that locks the address's row for as long as the
+//! removal takes. `unmark` deletes that row, so it waits for the sweep and a write that unmarks
+//! first cannot run inside one. Only a sweep's own connection is held meanwhile, and the collector
+//! sweeps one blob at a time.
 //!
 //! # Re-marking re-stamps, as the in-memory store does
 //!
@@ -29,9 +34,11 @@
 //! every collation in practice; pinning it is what makes that a guarantee rather than a hope.
 
 use jiff::Timestamp;
-use sea_orm::{ConnectionTrait as _, DatabaseConnection, DbBackend, Statement, Value};
+use sea_orm::{
+    ConnectionTrait as _, DatabaseConnection, DbBackend, Statement, TransactionTrait as _, Value,
+};
 
-use super::CollectionStore;
+use super::{CollectionStore, Swept};
 use crate::blob::ContentAddress;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, to_micros};
@@ -117,6 +124,52 @@ impl CollectionStore for PostgresCollection {
                 tracing::info!(%address, "a blob's collection mark was removed");
             }
             Ok(removed)
+        })
+    }
+
+    fn sweep<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        marked_by: Timestamp,
+        keep: StoreFuture<'a, bool>,
+        removal: StoreFuture<'a, ()>,
+    ) -> StoreFuture<'a, Swept> {
+        Box::pin(async move {
+            let failed = PORT.failing("sweeping a blob");
+            let transaction = self.connection.begin().await.map_err(&failed)?;
+            let marked = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT 1 AS marked FROM collection_marks \
+                     WHERE address = $1 AND marked_at <= $2 FOR UPDATE",
+                    [
+                        Value::from(address.as_str().to_owned()),
+                        Value::from(to_micros(marked_by)),
+                    ],
+                ))
+                .await
+                .map_err(&failed)?
+                .is_some();
+            if !marked {
+                return Ok(Swept::Unmarked);
+            }
+            // An error from here on rolls back, which gives the mark up as it was.
+            let swept = if keep.await? {
+                Swept::Kept
+            } else {
+                removal.await?;
+                Swept::Removed
+            };
+            transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "DELETE FROM collection_marks WHERE address = $1",
+                    [Value::from(address.as_str().to_owned())],
+                ))
+                .await
+                .map_err(&failed)?;
+            transaction.commit().await.map_err(&failed)?;
+            Ok(swept)
         })
     }
 

@@ -69,7 +69,7 @@ I3. A chunk is acknowledged only after it is durably committed: the server fsync
 
 I4. Finalize re-hashes before commit. The server recomputes the content hash over the staged bytes and re-runs the envelope checks before the blob takes its address. A mismatch is corruption, never retried by the server.
 
-I5 (planned #1367). An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The order is built; a concurrent collector, and a commit onto an address whose directory sync failed, still break it.
+I5. An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The collector cannot remove it in between (:rule[design/filesystem/server#GC5]).
 
 I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
 
@@ -217,4 +217,4 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 
 ## Gaps
 
-Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

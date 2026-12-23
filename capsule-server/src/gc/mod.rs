@@ -19,7 +19,7 @@
 //! A **pulled album's metadata blob** is the third (#1141). The egress pull worker writes each
 //! pulled page's metadata blobs into the same blob store and records each job's claim on them
 //! (`federation_pulled_metadata_blobs`), and neither the index nor a share link names them. A
-//! collector given the claims ([`CollectionContext::with_held_blobs`]) asks [`HeldBlobs::holds`]
+//! collector given the claims ([`References::with_held_blobs`]) asks [`HeldBlobs::holds`]
 //! for a blob nothing else references, and treats a held blob as live: never marked, never
 //! swept, and unmarked if a mark is found on it. The puller puts a blob before its claim
 //! commits, so the sweep itself goes through [`HeldBlobs::sweep_unless_held`], which asks again
@@ -29,6 +29,17 @@
 //! "could not ask" is never read as "unreferenced". A job forgotten (its `federation_pulled_albums`
 //! row deleted, cascading to its claims) holds nothing, and its blobs fall back to the ordinary
 //! mark-then-sweep.
+//!
+//! A **guest's drop** waiting for review and an **upload session** that has not ended are the last
+//! two (#1366): the bytes of the first wait for a person, and those of the second may be committed
+//! and about to be indexed. [`References`] asks all five, for this module and for the scrub.
+//!
+//! # A write takes the mark away first
+//!
+//! A write that is about to name an address takes its mark away before it places or looks at the
+//! blob ([`ClaimedBlobs`]), and a sweep holds the mark from its last look at the references to the
+//! end of the removal ([`CollectionStore::sweep`]). So a sweep is wholly before the write, which
+//! then finds nothing there and stores the bytes again, or it does not happen (#1367).
 //!
 //! A **tombstoned** asset still holds its references. Deleting is not purging: the bytes stay
 //! until the retention window the user signed into the delete manifest has passed, which is
@@ -129,7 +140,6 @@ use crate::blob::{BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetRow, PurgeOutcome, purge_refusal};
 use crate::ledger::LedgerEvent;
 pub use crate::ledger::rebuild::{PURGE as PURGE_ACTION, PURGED as PURGED_ACTION};
-use crate::share::ShareStore;
 use crate::store::{AssetId, StoreError, StoreFuture, UploadSessionStore};
 
 /// How long a blob must sit at zero references before it is swept.
@@ -220,6 +230,17 @@ pub struct PurgeReport {
     pub unrecorded: Vec<AssetId>,
 }
 
+/// What [`CollectionStore::sweep`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Swept {
+    /// The blob is gone.
+    Removed,
+    /// Something keeps the blob, so its mark was taken away.
+    Kept,
+    /// The address carries no mark that old: a write claimed it.
+    Unmarked,
+}
+
 /// Where the collectable marks live.
 ///
 /// A port of its own rather than a field on the blob store, because the mark is the collector's
@@ -231,6 +252,19 @@ pub trait CollectionStore: std::fmt::Debug + Send + Sync {
 
     /// Cancel `address`'s mark. `false` if it was not marked.
     fn unmark<'a>(&'a self, address: &'a ContentAddress) -> crate::store::StoreFuture<'a, bool>;
+
+    /// Remove `address` if its mark is at or before `marked_by` and `keep` still answers `false`.
+    ///
+    /// The mark is held from before `keep` is asked until `removal` is done, so
+    /// [`Self::unmark`] waits for the whole of it, and an address unmarked before this began is
+    /// not removed (#1367). The mark goes in every case but an error, which leaves it.
+    fn sweep<'a>(
+        &'a self,
+        address: &'a ContentAddress,
+        marked_by: Timestamp,
+        keep: StoreFuture<'a, bool>,
+        removal: StoreFuture<'a, ()>,
+    ) -> StoreFuture<'a, Swept>;
 
     /// When `address` was marked, if it is.
     ///
@@ -306,12 +340,10 @@ pub trait HeldBlobs: std::fmt::Debug + Send + Sync {
 /// The collector's collaborators.
 #[derive(Debug, Clone)]
 pub struct CollectionContext {
-    index: Arc<dyn AssetIndex>,
+    references: References,
     blobs: Arc<dyn BlobStore>,
     marks: Arc<dyn CollectionStore>,
     quotas: Arc<dyn crate::quota::QuotaStore>,
-    /// The share links, whose live serve sets hold blobs no asset row names (#653).
-    shares: Arc<dyn ShareStore>,
     clock: Arc<dyn crate::store::Clock>,
     grace_window: SignedDuration,
     /// Set by [`Self::with_progress_sweep`]; `None` runs no sweep.
@@ -320,46 +352,29 @@ pub struct CollectionContext {
     attestation: Option<AttestationContext>,
     /// Set by [`Self::with_activity_sweep`]; `None` sweeps no activity events.
     activity: Option<Arc<dyn ActivityStore>>,
-    /// Set by [`Self::with_held_blobs`]; `None` counts no pulled-album claim as a reference.
-    held: Option<Arc<dyn HeldBlobs>>,
 }
 
 impl CollectionContext {
     /// Assembles the collector.
     pub fn new(
-        index: Arc<dyn AssetIndex>,
+        references: References,
         blobs: Arc<dyn BlobStore>,
         marks: Arc<dyn CollectionStore>,
         quotas: Arc<dyn crate::quota::QuotaStore>,
-        shares: Arc<dyn ShareStore>,
         clock: Arc<dyn crate::store::Clock>,
         grace_window: SignedDuration,
     ) -> Self {
         Self {
-            index,
+            references,
             blobs,
             marks,
             quotas,
-            shares,
             clock,
             grace_window,
             progress: None,
             attestation: None,
             activity: None,
-            held: None,
         }
-    }
-
-    /// The same collector, counting every claim `held` answers for as a reference (#1141).
-    ///
-    /// A builder rather than a constructor argument, unlike the share links: the pulled-album
-    /// store is federation's, and a collector over a blob store no puller writes has no claims to
-    /// ask about. Every assembly whose blob store a puller writes must call it, which `boot` does
-    /// on both arms (`serve` and `gc` alike).
-    #[must_use]
-    pub fn with_held_blobs(mut self, held: Arc<dyn HeldBlobs>) -> Self {
-        self.held = Some(held);
-        self
     }
 
     /// The same collector, ledgering every purge it applies through `attestation` (#767).
@@ -396,7 +411,7 @@ impl CollectionContext {
 
     /// The index that says what is referenced.
     pub fn index(&self) -> &dyn AssetIndex {
-        self.index.as_ref()
+        self.references.index().as_ref()
     }
 
     /// Where the collectable marks live.
@@ -544,26 +559,14 @@ async fn visit(
     mode: Mode,
     report: &mut CollectionReport,
 ) -> Result<(), StoreError> {
-    let references = context.index.reference_count(address).await?;
-    // A live share link is a reference too (#653): its sealed metadata record has no asset row,
-    // and a blob a link serves must outlive the link's ability to serve it. Asked only when no
-    // asset holds the blob, which is the rare case, so the ordinary blob costs one query.
-    let shared = references == 0 && context.shares.names_live(address, now).await?;
-    // A pulled album's claim is a reference too (#1141), asked last for the same reason. An
-    // error here fails the pass: a claim that could not be read is never assumed absent.
-    let held = references == 0 && !shared && held_by(context.held.as_ref(), address).await?;
+    // An error here fails the pass: a reference that could not be read is never assumed absent.
+    let kept = context.references.keeping(address, now).await?;
     let marked_since = context.marks.marked_since(address).await?;
 
-    if references > 0 || shared || held {
+    if let Some(reference) = kept {
         // Live. If it was marked, a reference reappeared during the window and the mark goes.
         if marked_since.is_some() {
-            tracing::info!(
-                %address,
-                references,
-                shared,
-                held,
-                "a mark was cancelled: a reference reappeared"
-            );
+            tracing::info!(%address, ?reference, "a mark was cancelled: a reference reappeared");
             if mode.applies() {
                 context.marks.unmark(address).await?;
             }
@@ -587,41 +590,23 @@ async fn visit(
         return Ok(());
     }
 
-    // Past the window at zero references. The count, the links and the pulled-album claims were
-    // just re-read, which is the re-confirmation the contract asks for — the arm above is what
-    // fires when any of them disagrees.
-    tracing::info!(%address, marked_since = %since, "sweeping an unreferenced blob");
+    // Past the window at zero references.
     if mode.applies() {
-        let removal: StoreFuture<'_, ()> = Box::pin(async move {
-            context
-                .blobs
-                .remove(address)
-                .await
-                .map(drop)
-                .map_err(|error| StoreError::Unavailable {
-                    store: "blobs",
-                    detail: error.to_string(),
-                })
-        });
-        // A pulled album's commit puts its metadata blob before its claim commits, so the claim
-        // is asked once more under the exclusion that keeps such a commit out until the removal
-        // is done (#1141). A claim found there is a reference that appeared during the window.
-        let held = if let Some(held) = context.held.as_ref() {
-            held.sweep_unless_held(address, removal).await?
-        } else {
-            removal.await?;
-            false
-        };
-        if held {
-            tracing::info!(
-                %address,
-                "a mark was cancelled: a pulled album claimed the blob as it was swept"
-            );
-            context.marks.unmark(address).await?;
-            report.unmarked.push(address.clone());
-            return Ok(());
+        match sweep(context, address, since, now).await? {
+            Swept::Removed => {
+                tracing::info!(%address, marked_since = %since, "swept an unreferenced blob");
+            }
+            Swept::Kept => {
+                tracing::info!(%address, "a mark was cancelled: a reference appeared as the blob was swept");
+                report.unmarked.push(address.clone());
+                return Ok(());
+            }
+            Swept::Unmarked => {
+                tracing::info!(%address, "a write claimed the blob before it was swept");
+                report.unmarked.push(address.clone());
+                return Ok(());
+            }
         }
-        context.marks.unmark(address).await?;
         // The credit belongs **here**, to the sweep, and after the removal.
         //
         // After, because crediting bytes that are still on disk would let a failed sweep refund
@@ -639,6 +624,50 @@ async fn visit(
     }
     report.swept.push(address.clone());
     Ok(())
+}
+/// Remove `address`, marked at `since`, unless something names it after all.
+///
+/// The references are asked once more while the mark is held, which keeps out every write of this
+/// server ([`ClaimedBlobs`]). A pulled album's commit has an exclusion of its own (#1141), because
+/// it commits its claim in the transaction that puts the blob, so its claim is asked last, inside
+/// that one.
+async fn sweep(
+    context: &CollectionContext,
+    address: &ContentAddress,
+    since: Timestamp,
+    now: Timestamp,
+) -> Result<Swept, StoreError> {
+    let keep: StoreFuture<'_, bool> =
+        Box::pin(async move { Ok(context.references.keeping(address, now).await?.is_some()) });
+    let pulled = std::sync::atomic::AtomicBool::new(false);
+    let claimed = &pulled;
+    let removal: StoreFuture<'_, ()> = Box::pin(async move {
+        let remove: StoreFuture<'_, ()> = Box::pin(async move {
+            context
+                .blobs
+                .remove(address)
+                .await
+                .map(drop)
+                .map_err(|error| StoreError::Unavailable {
+                    store: "blobs",
+                    detail: error.to_string(),
+                })
+        });
+        match context.references.pulled() {
+            Some(held) => {
+                let held = held.sweep_unless_held(address, remove).await?;
+                claimed.store(held, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+            None => remove.await,
+        }
+    });
+    let swept = context.marks.sweep(address, since, keep, removal).await?;
+    Ok(if pulled.load(std::sync::atomic::Ordering::SeqCst) {
+        Swept::Kept
+    } else {
+        swept
+    })
 }
 
 /// Report every address an asset references that the store does not hold.
@@ -669,7 +698,7 @@ pub async fn dangling(
         if held {
             continue;
         }
-        if context.index.reference_count(address).await? > 0 {
+        if context.references.index().reference_count(address).await? > 0 {
             tracing::error!(
                 %address,
                 "a committed row references a blob the store does not hold: integrity error"
@@ -719,7 +748,7 @@ pub async fn purge_expired(
     let now = context.clock.now();
     let mut report = PurgeReport::default();
 
-    for row in context.index.tombstoned(limit).await? {
+    for row in context.references.index().tombstoned(limit).await? {
         // The same rule the index re-checks under the row lock. A tombstone with no signed
         // retention is never purged: absent is not "immediately", and reading it that way would
         // purge exactly the assets whose delete manifest the server failed to project a field
@@ -770,7 +799,7 @@ pub async fn purge_expired(
         // lock, because a restore that committed since the listing must keep its bytes. So the
         // purge is logged once the re-check has answered, not before: a line saying "purging"
         // for an asset the re-check then kept would be a false record of a deletion.
-        match context.index.purge(&row.asset_id, now).await? {
+        match context.references.index().purge(&row.asset_id, now).await? {
             PurgeOutcome::Purged(_) => {
                 tracing::info!(
                     asset = %row.asset_id,
@@ -881,11 +910,15 @@ async fn ledger_purge(
     }
 }
 
+pub mod claimed;
 pub mod conformance;
 pub mod memory;
 pub mod postgres;
+pub mod references;
 
+pub use self::claimed::ClaimedBlobs;
 pub use self::postgres::PostgresCollection;
+pub use self::references::{Reference, References};
 
 #[cfg(test)]
 mod tests;

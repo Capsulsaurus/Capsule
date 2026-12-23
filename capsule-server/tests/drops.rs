@@ -776,6 +776,33 @@ async fn discarding_removes_a_drop_and_is_only_the_owners() {
     );
 }
 
+/// #1366: however long the owner takes, an applied collection leaves a waiting drop's bytes.
+#[tokio::test]
+async fn a_drop_nobody_reviewed_outlives_every_collection() {
+    use capsule_server::blob::{BlobStore as _, ContentAddress};
+    use capsule_server::gc::{CollectionContext, DEFAULT_GRACE_WINDOW, Mode, collect};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let bytes = payload(b'w', 4096);
+    deposit(&fixture, &bearer, 1, &bytes).await;
+    let collection = CollectionContext::new(
+        fixture.references(),
+        fixture.blobs.clone(),
+        fixture.marks.clone(),
+        fixture.quotas.clone(),
+        fixture.clock.clone(),
+        DEFAULT_GRACE_WINDOW,
+    );
+    for _ in 0..3 {
+        let report = collect(&collection, Mode::Apply).await.expect("a pass");
+        assert!(report.marked.is_empty(), "{report:?}");
+        fixture.clock.advance(SignedDuration::from_hours(24 * 10));
+    }
+    let address = ContentAddress::parse(&checksum(&bytes)).expect("an address");
+    assert!(fixture.blobs.stat(&address).await.expect("stat").is_some());
+}
+
 #[tokio::test]
 async fn an_adoption_promotes_the_drop_and_empties_the_inbox_row() {
     // Invariant 32. The bytes are already committed, so this is a promotion in place rather

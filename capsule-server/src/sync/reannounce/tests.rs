@@ -584,13 +584,16 @@ async fn a_derivative_head_walks_back_to_the_manifest_naming_the_metadata() {
 async fn scrub_classes(server: &Server) -> Vec<&'static str> {
     use crate::scrub::{Depth, ScrubContext, scrub};
     let context = ScrubContext::new(
-        server.index.clone(),
+        crate::gc::References::new(
+            server.index.clone(),
+            Arc::new(InMemoryUploadSessions::new(
+                server.clock.clone(),
+                jiff::SignedDuration::from_hours(24),
+            )),
+            Arc::new(crate::drop::InMemoryDrops::new()),
+            Arc::new(crate::share::InMemoryShares::default()),
+        ),
         server.blobs.clone(),
-        Arc::new(InMemoryUploadSessions::new(
-            server.clock.clone(),
-            jiff::SignedDuration::from_hours(24),
-        )),
-        Arc::new(crate::share::InMemoryShares::default()),
         server.clock.clone(),
     );
     scrub(&context, Depth::Structural)

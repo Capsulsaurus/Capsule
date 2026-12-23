@@ -245,15 +245,15 @@ R10 (planned #1369). :rule[T5] covers every `fsync` and rename site, and the dee
 
 **Critical.** A sweep that has confirmed zero references unlinks a blob as a finalization commits onto it, or the reference check misses a holder. A fresh index row and receipt then name nothing.
 
-**Why the checks miss it.** Share links and pulled albums are asked separately; inbox drops are not, and no lock orders an ordinary commit against the sweep. **What would show it:** The scrub's row-to-blob check; a verify that answers not stored after a receipt.
+**Why the checks miss it.** Nothing re-reads the bytes at the moment of the sweep, and five separate stores can hold a reference. **What would show it:** The scrub's row-to-blob check; a verify that answers not stored after a receipt.
 
 :::rules[Mitigation]{complete}
 
-R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, tested by :rule[T5] interleavings. A schema test fails on any column holding a content address that the reference check does not read and that is not exempt with a reason.
+R11. A lock per address orders the sweep and the commit (:rule[design/filesystem/server#GC5]), and the kill-anywhere suite collects without a grace window beside every phase. A schema test fails on any column holding a content address that the reference check does not read and that is not exempt with a reason.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/filesystem/server/#deletion-and-garbage-collection).
+**Status.** Mitigated. **Owner:** [](/design/filesystem/server/#deletion-and-garbage-collection).
 
 ### Registers ordered by self-asserted time
 

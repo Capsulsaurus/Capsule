@@ -106,7 +106,7 @@ use crate::federation::{
 };
 use crate::gc::memory::InMemoryCollection;
 use crate::gc::postgres::PostgresCollection;
-use crate::gc::{CollectionContext, CollectionStore, HeldBlobs};
+use crate::gc::{ClaimedBlobs, CollectionContext, CollectionStore, HeldBlobs, References};
 use crate::health::{BlobRootReady, DatabaseReady, HealthContext, ReadinessCheck};
 use crate::index::AssetIndex;
 use crate::index::authority::InMemoryFacts;
@@ -591,6 +591,9 @@ struct Stores {
     /// The share links: read by the application, and by the collector, which must not sweep a
     /// blob a live link serves (#653). Here rather than in [`Ports`] so both are one store.
     shares: Arc<dyn ShareStore>,
+    /// The upload links and the drops waiting for review: read by the application, and by the
+    /// collector, which must not sweep a drop nobody has looked at (#1366).
+    drops: Arc<dyn DropStore>,
     /// The capability store, which **is** the revocation list `revoked-jti` serves: one object,
     /// handed to discovery as the list, to federation as the store, and to the operator's peer
     /// commands as what a block cascades over (#476). Here so all three are one store.
@@ -637,12 +640,20 @@ impl Stores {
         keys: LedgerKeys,
         purge_signer: Option<AttestationContext>,
     ) -> Maintenance {
-        let mut collection = CollectionContext::new(
+        // One value for the collector and the scrub, so a blob the collector keeps is not one the
+        // scrub reports as an orphan (#653, #1141, #1366).
+        let references = References::new(
             self.index.clone(),
+            self.uploads.clone(),
+            self.drops.clone(),
+            self.shares.clone(),
+        )
+        .with_held_blobs(self.held.clone());
+        let mut collection = CollectionContext::new(
+            references.clone(),
             self.blobs.clone(),
             self.marks.clone(),
             self.quotas.clone(),
-            self.shares.clone(),
             self.clock.clone(),
             grace_window,
         )
@@ -665,31 +676,18 @@ impl Stores {
         ))
         // An account that stopped recording keeps its expired activity rows until a sweep
         // deletes them, so `gc --apply` does (#1112).
-        .with_activity_sweep(self.activity.clone())
-        // The pull worker writes pulled metadata blobs into the same blob store, and no asset
-        // row names them, so the collector must count the pulled albums' claims (#1141).
-        .with_held_blobs(self.held.clone());
+        .with_activity_sweep(self.activity.clone());
         if let Some(attestation) = purge_signer.clone() {
             collection = collection.with_attestation(attestation);
         }
         Maintenance {
             collection,
-            // The same share store as the collector's, so a record the collector keeps for a
-            // live link is not one the scrub reports as an orphan (#653).
-            //
             // Check 6 reads the owner ledgers under the same blob root the server appends to.
-            scrub: ScrubContext::new(
-                self.index.clone(),
-                self.blobs.clone(),
-                self.uploads.clone(),
-                self.shares.clone(),
-                self.clock.clone(),
-            )
-            .with_ledger(self.ledger.clone(), keys.clone())
-            .with_receipts(self.receipts.clone(), purge_signer)
-            .with_held_blobs(self.held.clone())
-            // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
-            .with_quotas(self.quotas.clone()),
+            scrub: ScrubContext::new(references, self.blobs.clone(), self.clock.clone())
+                .with_ledger(self.ledger.clone(), keys.clone())
+                .with_receipts(self.receipts.clone(), purge_signer)
+                // Check 8 audits the same quota ledger the rebuild's reconcile repairs (#1183).
+                .with_quotas(self.quotas.clone()),
             rebuild: RebuildContext::new(
                 self.index.clone(),
                 self.blobs.clone(),
@@ -800,6 +798,7 @@ impl Base {
             // pull holds for an account as the durable ledger's usage statement does.
             quotas: Arc::new(InMemoryQuota::new().with_pulled(pulled.clone())),
             shares: Arc::new(InMemoryShares::new()),
+            drops: Arc::new(InMemoryDrops::new()),
             capabilities: Arc::new(InMemoryCapabilities::new(self.clock.clone())),
             peers: Arc::new(InMemoryPeers::new()),
             pulled: pulled.clone(),
@@ -831,6 +830,7 @@ impl Base {
             marks: Arc::new(PostgresCollection::new(connection.clone())),
             quotas: Arc::new(PostgresQuota::new(connection.clone())),
             shares: Arc::new(PostgresShares::new(connection.clone())),
+            drops: Arc::new(PostgresDrops::new(connection.clone())),
             capabilities: Arc::new(PostgresCapabilities::new(
                 connection.clone(),
                 self.clock.clone(),
@@ -974,7 +974,6 @@ struct Ports {
     escrow: Arc<dyn EscrowStore>,
     enrollments: Arc<dyn EnrollmentStore>,
     channels: Arc<dyn ChannelStore>,
-    drops: Arc<dyn DropStore>,
     counters: Arc<dyn CounterStore>,
     /// The egress pull worker's schedule, leases and circuits: expiring state on the durable
     /// pool (#964). Built on both arms whether or not the deployment federates, and read only
@@ -1031,7 +1030,6 @@ fn memory_ports(
         escrow: Arc::new(InMemoryEscrow::new()),
         enrollments: Arc::new(InMemoryEnrollments::with_default_ttl(clock.clone())),
         channels: Arc::new(InMemoryChannels::with_default_ttl(clock.clone())),
-        drops: Arc::new(InMemoryDrops::new()),
         counters: Arc::new(InMemoryCounters::new()),
         pull_jobs: Arc::new(InMemoryPullJobs::new()),
         oidc_authorizations: Arc::new(InMemoryOidcAuthorizations::with_default_ttl(clock.clone())),
@@ -1070,7 +1068,6 @@ fn durable_ports(
         escrow: Arc::new(PostgresEscrow::new(db())),
         enrollments: state.enrollments(),
         channels: state.channels(),
-        drops: Arc::new(PostgresDrops::new(db())),
         counters: Arc::new(SplitCounters::new(
             Arc::new(InMemoryCounters::new()),
             Arc::new(PostgresCounters::new(db())),
@@ -1111,7 +1108,11 @@ fn compose(
     let root = stores.root.clone();
     let ledger = stores.ledger.clone();
     let clock = stores.clock.clone();
-    let blobs = stores.blobs.clone();
+    // A write of the application takes an address from the collector before it names it (#1367).
+    let blobs: Arc<dyn crate::blob::BlobStore> = Arc::new(ClaimedBlobs::new(
+        stores.blobs.clone(),
+        stores.marks.clone(),
+    ));
     let index = stores.index.clone();
     let uploads = stores.uploads.clone();
     let marks = stores.marks.clone();
@@ -1119,6 +1120,7 @@ fn compose(
     // One context, so the upload module restores a reservation under the same limits the quota module charges.
     let quota = QuotaContext::new(quotas.clone(), clock.clone(), stores.quota_limits);
     let shares = stores.shares.clone();
+    let drops = stores.drops.clone();
     let issued = stores.capabilities.clone();
     let peers = stores.peers.clone();
     let subscriptions = stores.subscriptions.clone();
@@ -1150,7 +1152,6 @@ fn compose(
         escrow,
         enrollments,
         channels,
-        drops,
         counters,
         pull_jobs,
         oidc_authorizations,

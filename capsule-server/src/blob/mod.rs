@@ -378,6 +378,15 @@ pub trait BlobStore: fmt::Debug + Send + Sync {
     /// "Storage Verification"), and the lookup the shard costs nothing extra for.
     fn stat<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>>;
 
+    /// [`Self::stat`] for a caller about to record a reference to a blob it did not just write: it
+    /// also keeps the collector from removing the blob before the reference commits (#1367).
+    ///
+    /// A plain store has no collector, so this is `stat`; the application's store is
+    /// [`crate::gc::ClaimedBlobs`].
+    fn claim<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Option<BlobStat>> {
+        self.stat(address)
+    }
+
     /// Read up to `len` bytes of `address` starting at `offset`.
     ///
     /// Clamped, not refused: a window past the end yields what exists, which is what a `Range`

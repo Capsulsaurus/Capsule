@@ -138,7 +138,7 @@ pub async fn adopt(
     // The size is the store's, never the request's: a receipt attests to what the server holds.
     let Some(stat) = context
         .blobs()
-        .stat(adoption.address)
+        .claim(adoption.address)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the blob store could not answer for an adopted blob");

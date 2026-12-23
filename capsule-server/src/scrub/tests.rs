@@ -15,7 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use super::*;
 use crate::blob::{InMemoryBlobStore, QuarantineReason};
 use crate::index::memory::InMemoryAssetIndex;
-use crate::index::{BlobRecord, PendingAsset};
+use crate::index::{AssetIndex as _, BlobRecord, PendingAsset};
 use crate::share::InMemoryShares;
 use crate::store::memory::{InMemoryUploadSessions, ManualClock};
 use crate::store::{AlbumId, OwnerId, SystemClock, UploadId};
@@ -132,10 +132,13 @@ impl Harness {
         let shares = Arc::new(InMemoryShares::new());
         let clock = Arc::new(ManualClock::default());
         let context = ScrubContext::new(
-            index.clone(),
+            References::new(
+                index.clone(),
+                uploads,
+                Arc::new(crate::drop::InMemoryDrops::new()),
+                shares.clone(),
+            ),
             blobs.clone(),
-            uploads,
-            shares.clone(),
             clock.clone(),
         );
         Self {
@@ -430,7 +433,8 @@ async fn a_blob_a_pulled_album_holds_is_not_an_orphan() {
         }],
         "a scrub not given the claims reports it"
     );
-    let context = h.context.clone().with_held_blobs(pulled);
+    let mut context = h.context.clone();
+    context.references = context.references.with_held_blobs(pulled);
     let report = scrub(&context, Depth::Structural).await.expect("a pass");
     assert!(report.is_clean(), "{:?}", report.findings);
 }

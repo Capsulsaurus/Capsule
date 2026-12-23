@@ -2575,11 +2575,10 @@ async fn finalization_crash_between_rename_and_commit_leaves_no_dangling_referen
     //    what a first pass should do — and it is what makes "an orphan GC collects" true rather
     //    than a hope.
     let collection = CollectionContext::new(
-        fixture.index.clone(),
+        fixture.references(),
         fixture.blobs.clone(),
         fixture.marks.clone(),
         fixture.quotas.clone(),
-        fixture.shares.clone(),
         fixture.clock.clone(),
         capsule_server::gc::DEFAULT_GRACE_WINDOW,
     );
@@ -4612,11 +4611,10 @@ async fn owes_nothing(fixture: &Fixture, id: &str, request: &serde_json::Value) 
     };
     assert_ne!(used().await, 0);
     let collector = CollectionContext::new(
-        fixture.index.clone(),
+        fixture.references(),
         fixture.blobs.clone(),
         fixture.marks.clone(),
         fixture.quotas.clone(),
-        fixture.shares.clone(),
         fixture.clock.clone(),
         capsule_server::gc::DEFAULT_GRACE_WINDOW,
     );

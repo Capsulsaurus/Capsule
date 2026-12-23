@@ -141,13 +141,13 @@ D5. No key, token, caption, file name or plaintext hash appears in the output.
 
 Jobs run from the operator's timer, not inside `serve` ([](/guides/self-hosting/#maintenance)).
 
-| Job             | Cadence     | Alert                         | State                                                                                                      |
-| --------------- | ----------- | ----------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                                                                      |
-| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | :rule[design/filesystem/operations#K5]: every run starts at the first blob                                 |
-| `gc --apply`    | Daily       | 72 h without success          | Built. **Not before [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366) where guests can upload** |
-| `purge --apply` | Daily       | Non-zero                      | Built                                                                                                      |
-| `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384)                                               |
+| Job             | Cadence     | Alert                         | State                                                                      |
+| --------------- | ----------- | ----------------------------- | -------------------------------------------------------------------------- |
+| `scrub`         | Daily       | Non-zero, or 48 h without one | Built                                                                      |
+| `scrub --deep`  | Daily slice | Any blob unread for 30 days   | :rule[design/filesystem/operations#K5]: every run starts at the first blob |
+| `gc --apply`    | Daily       | 72 h without success          | Built.                                                                     |
+| `purge --apply` | Daily       | Non-zero                      | Built                                                                      |
+| `doctor --json` | Hourly      | Exit not 0                    | [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384)               |
 
 ## Validation
 

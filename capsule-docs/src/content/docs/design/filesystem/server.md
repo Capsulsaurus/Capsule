@@ -24,8 +24,6 @@ The server holds ciphertext blobs and a key-free index that maps assets to them.
 
 Two systems must agree, a filesystem and a database, and no transaction spans them. A crash, a full disk or a race can leave them apart in two ways, and only one is dangerous. A blob with no row wastes space. A row with no blob is a lost photo. Every rule below is arranged so that a fault produces the first and never the second, and so that a doubt keeps bytes rather than removing them.
 
-Two limits apply today: the collector can still race a commit (:rule[GC5]), and a guest's photo waiting for review can be collected (:rule[GC3]).
-
 ## Blob Store Layout
 
 ```text
@@ -169,11 +167,11 @@ GC1. A blob is referenced by a committed row of any role, a superseded record no
 
 GC2. Zero references marks; a sweep needs the grace window and zero again. A reference that reappears cancels the mark, and a reference that cannot be read fails the pass.
 
-GC3 (planned #1366). A guest drop awaiting review, and an upload session that is not terminal and declared the hash, are references too. Today neither is asked, so an applied collection can remove a guest's photo before it is reviewed.
+GC3. A guest drop awaiting review, and an upload session that is not terminal and declared the hash, are references too. The sessions are asked before the inbox, and the index again after both, because a reference moves in that order and is written at its new place before the old one is given up.
 
 GC4. The sweep and a federation pull's commit exclude each other per address.
 
-GC5 (planned #1367). So do the sweep, from its re-confirmation through its unlink, and an upload's finalization, from its commit through its index transaction. Today they do not, and a sweep can remove bytes a receipt is about to name.
+GC5. A write that is about to name an address deletes the address's mark first, and a sweep holds that mark, as a locked row, from its re-confirmation through its unlink. So the sweep is over before the write looks at the store, or it finds no mark and removes nothing. A new mark needs a new grace window. A crash leaves no lock behind. A grace window of zero gives this up for writes that open no upload session.
 
 GC6. A mismatch is never resolved by deletion. An unreferenced blob is an orphan for the collector; a row naming a missing blob is a loud error, reported and left.
 
@@ -240,8 +238,9 @@ Every write is structurally validated before any state is persisted ([](/design/
 - Collection: `capsule-server/src/gc/tests.rs::an_orphan_is_marked_then_swept_after_the_window`, `capsule-server/src/gc/tests.rs::a_reference_reappearing_during_the_window_cancels_the_mark`, `capsule-server/src/gc/tests.rs::a_dangling_reference_is_reported_and_never_deleted`, `capsule-server/src/gc/tests.rs::a_claim_that_cannot_be_read_fails_the_pass_closed`.
 - Purge: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`.
 - One process, and the filesystem probe: `capsule-server/tests/binary.rs::a_blob_root_has_one_serving_process`, `capsule-server/src/blob/root/tests.rs::a_lock_that_can_be_taken_twice_is_refused`, `capsule-server/src/blob/root/tests.rs::the_filesystems_the_guide_rules_out_are_refused_and_the_supported_ones_are_not`.
-- Not tested: a sweep interleaved with a finalization, and a hostile filesystem.
+- Sweep against write: `capsule-server/src/gc/conformance.rs::an_unmark_waits_for_the_sweep`, `capsule-server/src/gc/tests.rs::a_write_claims_a_marked_address_from_the_collector`, `capsule-server/tests/drops.rs::a_drop_nobody_reviewed_outlives_every_collection`, and `capsule-e2e/tests/kill_anywhere.rs`, which collects without a window beside every killed phase.
+- Not tested: a hostile filesystem.
 
 ## Gaps
 
-Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), drops and sessions as references [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).
+Loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).

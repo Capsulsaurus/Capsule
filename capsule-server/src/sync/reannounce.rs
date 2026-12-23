@@ -498,7 +498,7 @@ async fn assemble(
         }
         match upload
             .blobs()
-            .stat(address)
+            .claim(address)
             .await
             .map_err(|error| Unavailable(format!("stat a named blob: {error}")))?
         {
@@ -654,7 +654,7 @@ async fn advance(
         let metadata = match core.metadata_blob_hash {
             Some(hash) if action == OpAction::MetadataUpdate => {
                 let address = address_of(hash)?;
-                let stat = context.upload.blobs().stat(&address).await;
+                let stat = context.upload.blobs().claim(&address).await;
                 match stat.map_err(|error| Unavailable(format!("stat a metadata blob: {error}")))? {
                     Some(stat) => Some(OpBlob {
                         address,

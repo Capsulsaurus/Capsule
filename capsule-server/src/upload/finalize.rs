@@ -561,7 +561,7 @@ async fn locate<'a>(
     }
     let committed = context
         .blobs()
-        .stat(address)
+        .claim(address)
         .await
         .map_err(blob_unavailable("stat the session's content address"))?;
     match committed {
@@ -1177,7 +1177,7 @@ async fn named_blob(
         .map_err(|_| FinalizeFailure::EnvelopeRejected(GateReject::EnvelopeMismatch(field)))?;
     let present = context
         .blobs()
-        .stat(&address)
+        .claim(&address)
         .await
         .map_err(blob_unavailable("stat a blob a replace names"))?;
     let Some(present) = present else {

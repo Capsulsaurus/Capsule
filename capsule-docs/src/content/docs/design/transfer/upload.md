@@ -237,7 +237,7 @@ F5 (planned #1357). Each blob's header is compared with the manifest that names 
 
 F6. The stage is renamed onto its content address and the directory synced before anything names it.
 
-F7 (planned #1367). When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. The replacement is built; the hold is not.
+F7. When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. The hold is :rule[design/filesystem/server#GC5].
 
 F8. The owner ledger entry is durable before the index is touched ([](/design/filesystem/ledger/)).
 
@@ -359,4 +359,4 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 
 ## Gaps
 
-Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

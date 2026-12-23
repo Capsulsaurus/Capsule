@@ -22,7 +22,7 @@
 use capsule_core::crypto::hash::hash_bytes;
 use jiff::{SignedDuration, Timestamp};
 
-use super::CollectionStore;
+use super::{CollectionStore, Swept};
 use crate::blob::ContentAddress;
 use crate::store::StoreError;
 
@@ -224,6 +224,92 @@ pub async fn the_listing_is_in_address_order(h: &dyn Harness) {
 }
 
 // ===========================================================================================
+// Sweeping (#1367)
+// ===========================================================================================
+
+/// Sweep `blob`, marked by `at(10)`, with a store that keeps it or not, and answer what happened
+/// and whether the removal ran.
+async fn sweep(h: &dyn Harness, blob: &ContentAddress, keep: bool) -> (Swept, bool) {
+    let removed = std::sync::atomic::AtomicBool::new(false);
+    let ran = &removed;
+    let swept = ok(
+        h.marks()
+            .sweep(
+                blob,
+                at(10),
+                Box::pin(async move { Ok(keep) }),
+                Box::pin(async move {
+                    ran.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                }),
+            )
+            .await,
+        "sweep a blob",
+    );
+    (swept, removed.into_inner())
+}
+
+/// A sweep removes what is still marked and still unreferenced, and nothing else, and takes the
+/// mark away whichever it was.
+pub async fn a_sweep_needs_the_mark_and_no_reference(h: &dyn Harness) {
+    let blob = address("sweep", "a");
+    assert_eq!(sweep(h, &blob, false).await, (Swept::Unmarked, false));
+    ok(h.marks().mark(&blob, at(20)).await, "mark it later");
+    assert_eq!(
+        sweep(h, &blob, false).await,
+        (Swept::Unmarked, false),
+        "a mark that was made again since it was read starts a new window"
+    );
+    ok(h.marks().mark(&blob, at(10)).await, "mark it");
+    assert_eq!(sweep(h, &blob, true).await, (Swept::Kept, false));
+    assert_eq!(since(h, &blob).await, None);
+    ok(h.marks().mark(&blob, at(10)).await, "mark it");
+    assert_eq!(sweep(h, &blob, false).await, (Swept::Removed, true));
+    assert_eq!(since(h, &blob).await, None);
+}
+
+/// A write that unmarks an address waits for the sweep of it that is under way, so it sees the
+/// store as the sweep leaves it.
+pub async fn an_unmark_waits_for_the_sweep(h: &dyn Harness) {
+    let blob = address("sweep-race", "a");
+    ok(h.marks().mark(&blob, at(10)).await, "mark it");
+    let order = std::sync::Mutex::new(Vec::new());
+    let note = |what: &'static str| {
+        order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(what);
+    };
+    let (note, begun) = (&note, tokio::sync::Notify::new());
+    let entered = &begun;
+    let sweep = h.marks().sweep(
+        &blob,
+        at(10),
+        Box::pin(async move { Ok(false) }),
+        Box::pin(async move {
+            entered.notify_one();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            note("removed");
+            Ok(())
+        }),
+    );
+    let write = async {
+        entered.notified().await;
+        assert!(
+            !ok(h.marks().unmark(&blob).await, "unmark it"),
+            "the sweep took the mark"
+        );
+        note("claimed");
+    };
+    let (swept, ()) = tokio::join!(sweep, write);
+    assert_eq!(ok(swept, "sweep"), Swept::Removed);
+    assert_eq!(
+        order.into_inner().expect("not poisoned"),
+        ["removed", "claimed"]
+    );
+}
+
+// ===========================================================================================
 // Shared references (#672)
 // ===========================================================================================
 
@@ -274,11 +360,15 @@ pub async fn a_shared_blob_survives_purging_one_holder(
     let blobs = Arc::new(InMemoryBlobStore::new());
     let clock = Arc::new(SteppedClock(std::sync::Mutex::new(at(0))));
     let context = super::CollectionContext::new(
-        index.clone(),
+        super::References::new(
+            index.clone(),
+            Arc::new(crate::store::memory::InMemoryUploadSessions::with_default_ttl(clock.clone())),
+            Arc::new(crate::drop::InMemoryDrops::new()),
+            Arc::new(crate::share::InMemoryShares::new()),
+        ),
         blobs.clone(),
         marks,
         Arc::new(crate::quota::InMemoryQuota::new()),
-        Arc::new(crate::share::InMemoryShares::new()),
         clock.clone(),
         super::DEFAULT_GRACE_WINDOW,
     )
@@ -452,6 +542,8 @@ pub async fn run_all(h: &dyn Harness) {
     a_mark_after_an_unmark_is_a_fresh_mark(h).await;
     marks_do_not_leak_between_addresses(h).await;
     the_listing_is_in_address_order(h).await;
+    a_sweep_needs_the_mark_and_no_reference(h).await;
+    an_unmark_waits_for_the_sweep(h).await;
 }
 
 #[cfg(test)]

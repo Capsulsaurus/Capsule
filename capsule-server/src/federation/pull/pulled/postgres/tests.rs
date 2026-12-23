@@ -518,19 +518,27 @@ mod postgres_conformance {
 
         let clock = Arc::new(ManualClock::new(jiff::Timestamp::now()));
         let context = CollectionContext::new(
-            Arc::new(crate::index::postgres::PostgresAssetIndex::new(
-                connection.clone(),
-            )),
+            crate::gc::References::new(
+                Arc::new(crate::index::postgres::PostgresAssetIndex::new(
+                    connection.clone(),
+                )),
+                Arc::new(
+                    crate::store::memory::InMemoryUploadSessions::with_default_ttl(clock.clone()),
+                ),
+                Arc::new(crate::drop::postgres::PostgresDrops::new(
+                    connection.clone(),
+                )),
+                Arc::new(crate::share::postgres::PostgresShares::new(
+                    connection.clone(),
+                )),
+            )
+            .with_held_blobs(Arc::new(store.clone())),
             blobs.clone(),
             Arc::new(crate::gc::PostgresCollection::new(connection.clone())),
             Arc::new(crate::quota::PostgresQuota::new(connection.clone())),
-            Arc::new(crate::share::postgres::PostgresShares::new(
-                connection.clone(),
-            )),
             clock.clone(),
             DEFAULT_GRACE_WINDOW,
-        )
-        .with_held_blobs(Arc::new(store.clone()));
+        );
         let three_days = jiff::SignedDuration::from_hours(72);
 
         let report = collect(&context, Mode::Apply).await.expect("a pass");

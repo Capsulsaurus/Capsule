@@ -107,6 +107,21 @@ fn entry(case: &str, drop: &str, owner: &UserId, received: Timestamp) -> InboxEn
     }
 }
 
+/// A drop holds its address from its filing until it is adopted or discarded, claimed or not.
+pub async fn a_drop_holds_its_address_until_it_leaves(h: &dyn Harness) {
+    let case = "holds";
+    let alice = user(case, "alice");
+    let waiting = entry(case, "drop", &alice, at(0));
+    let holds = async || ok(h.drops().holds(&waiting.address).await, "ask for a holder");
+    assert!(!holds().await);
+    ok(h.drops().deposit(waiting.clone()).await, "deposit");
+    assert!(holds().await);
+    ok(h.drops().claim(&alice, &waiting.drop_id).await, "claim").expect("claimed");
+    assert!(holds().await, "an adoption under way still needs the bytes");
+    ok(h.drops().settle(&waiting.drop_id).await, "settle");
+    assert!(!holds().await);
+}
+
 /// Provision `record`, expecting it to be recorded.
 async fn provision(h: &dyn Harness, record: UploadLinkRecord) {
     assert_eq!(
@@ -860,6 +875,7 @@ pub async fn run_all(h: &dyn Harness) {
     a_released_row_can_be_claimed_again(h).await;
     a_settled_row_leaves_the_inbox(h).await;
     a_discard_is_the_owners(h).await;
+    a_drop_holds_its_address_until_it_leaves(h).await;
     redepositing_a_held_drop_id_replaces_the_entry(h).await;
     instants_read_back_at_microsecond_precision(h).await;
 }

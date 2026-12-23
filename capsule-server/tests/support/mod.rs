@@ -1438,6 +1438,16 @@ impl DropStore for SwitchableDrops {
         }
     }
 
+    fn holds<'a>(
+        &'a self,
+        address: &'a capsule_server::blob::ContentAddress,
+    ) -> StoreFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.holds(address)
+    }
+
     fn inbox<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<InboxEntry>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
@@ -4669,6 +4679,16 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
+    /// What keeps a blob, over this server's own stores, as the collector is wired by `boot`.
+    pub(crate) fn references(&self) -> capsule_server::gc::References {
+        capsule_server::gc::References::new(
+            self.index.clone(),
+            self.uploads.clone(),
+            self.dropstore.clone(),
+            self.shares.clone(),
+        )
+    }
+
     /// A server whose collaborators all work, with one account, one writable album and one
     /// directory device seeded.
     pub(crate) fn working() -> Self {
@@ -4758,6 +4778,11 @@ impl Fixture {
         let members = Arc::new(SwitchableMembership::new(moderation.clone()));
         let quotas = Arc::new(SwitchableQuota::new());
         let marks = Arc::new(InMemoryCollection::new());
+        // As `boot` wires it: a write takes its address from the collector first (#1367).
+        let claimed = Arc::new(capsule_server::gc::ClaimedBlobs::new(
+            blobs.clone(),
+            marks.clone(),
+        ));
         // The log the index appends custody receipts to in finalization's one critical section
         // (#693): the attestation context serves from the same one.
         let receipts = index.receipts();
@@ -4818,7 +4843,7 @@ impl Fixture {
             // a delegating pass-through, which is what every other case sees.
             upload: UploadContext::new(
                 uploads.clone(),
-                blobs.clone(),
+                claimed.clone(),
                 index_fault.clone(),
                 authority.clone(),
                 QuotaContext::new(quotas.clone(), clock.clone(), quota_limits),
@@ -4886,11 +4911,11 @@ impl Fixture {
                 clock.clone(),
             ),
             moderation: ModerationContext::new(moderation.clone()),
-            share: ShareContext::new(shares.clone(), blobs.clone(), clock.clone()),
+            share: ShareContext::new(shares.clone(), claimed.clone(), clock.clone()),
             drops: DropContext::new(
                 dropstore.clone(),
                 uploads.clone(),
-                blobs.clone(),
+                claimed.clone(),
                 clock.clone(),
             ),
             counters: CounterContext::new(counters.clone(), clock.clone()),

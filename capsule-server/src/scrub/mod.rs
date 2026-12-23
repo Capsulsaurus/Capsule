@@ -48,14 +48,13 @@ use capsule_core::crypto::hash::Sha256Hasher;
 
 use crate::attestation::{AttestationContext, ReceiptLog, fill};
 use crate::blob::{BlobStore, ContentAddress};
-use crate::gc::HeldBlobs;
-use crate::index::{AssetIndex, AssetState};
+use crate::gc::References;
+use crate::index::AssetState;
 use crate::ledger::manifest::ManifestFault;
 use crate::ledger::replay::{self, LedgerKeys, Resolution};
 use crate::ledger::{ChainFault, OwnerLedger};
 use crate::quota::{PulledDrift, QuotaStore};
-use crate::share::ShareStore;
-use crate::store::{AssetId, BlobRole, Clock, OwnerId, StoreError, UploadSessionStore, UserId};
+use crate::store::{AssetId, BlobRole, Clock, OwnerId, StoreError, UserId};
 
 /// How many bytes to hash at a time when re-hashing a blob.
 const HASH_WINDOW: usize = 1024 * 1024;
@@ -338,17 +337,12 @@ impl ScrubReport {
 /// The scrub's collaborators.
 #[derive(Debug, Clone)]
 pub struct ScrubContext {
-    index: Arc<dyn AssetIndex>,
+    references: References,
     blobs: Arc<dyn BlobStore>,
-    uploads: Arc<dyn UploadSessionStore>,
-    /// The share links, whose live serve sets hold blobs no asset row names (#653).
-    shares: Arc<dyn ShareStore>,
     /// What "live" is judged against.
     clock: Arc<dyn Clock>,
     /// The owner ledgers and the keys they verify under, for check 6. `None` skips the check.
     ledger: Option<(Arc<dyn OwnerLedger>, LedgerKeys)>,
-    /// The pulled albums' claims on metadata blobs (#1141). `None` counts none as a reference.
-    held: Option<Arc<dyn HeldBlobs>>,
     /// The receipt log, for check 9, and what appends a receipt the ledger lacks (#1602).
     receipts: Option<(Arc<dyn ReceiptLog>, Option<AttestationContext>)>,
     /// The quota ledger, for check 8 (#1183). `None` skips the check.
@@ -360,32 +354,15 @@ impl ScrubContext {
     ///
     /// Takes the same share store the collector reads, so the two agree on what an orphan is:
     /// a blob the collector keeps for a live link is not one the scrub reports for it.
-    pub fn new(
-        index: Arc<dyn AssetIndex>,
-        blobs: Arc<dyn BlobStore>,
-        uploads: Arc<dyn UploadSessionStore>,
-        shares: Arc<dyn ShareStore>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+    pub fn new(references: References, blobs: Arc<dyn BlobStore>, clock: Arc<dyn Clock>) -> Self {
         Self {
-            index,
+            references,
             blobs,
-            uploads,
-            shares,
             clock,
             ledger: None,
             receipts: None,
-            held: None,
             quotas: None,
         }
-    }
-
-    /// Count every claim `held` answers for as a reference, as the collector does (#1141), so a
-    /// pulled metadata blob the collector keeps is not one the scrub reports as an orphan.
-    #[must_use]
-    pub fn with_held_blobs(mut self, held: Arc<dyn HeldBlobs>) -> Self {
-        self.held = Some(held);
-        self
     }
 
     /// Also run check 6 over `ledger`, verifying under `keys`.
@@ -464,7 +441,7 @@ async fn rows_resolve_to_blobs(
 ) -> Result<(), StoreError> {
     let mut after: Option<AssetId> = None;
     loop {
-        let rows = context.index.rows(after.as_ref(), 256).await?;
+        let rows = context.references.index().rows(after.as_ref(), 256).await?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -574,7 +551,7 @@ async fn mirrored_facts_agree(
 ) -> Result<(), StoreError> {
     let mut after: Option<AssetId> = None;
     loop {
-        let rows = context.index.rows(after.as_ref(), 256).await?;
+        let rows = context.references.index().rows(after.as_ref(), 256).await?;
         if rows.is_empty() {
             return Ok(());
         }
@@ -794,12 +771,13 @@ async fn blobs_are_referenced(
             .await
             .map_err(blob_failure)?;
         for entry in &page.entries {
-            // The collector's own three questions, in its order (`gc::visit`): a live share
-            // link and a pulled album's claim are references too, each asked only when nothing
-            // before it holds the blob.
-            if context.index.reference_count(&entry.address).await? == 0
-                && !context.shares.names_live(&entry.address, now).await?
-                && !crate::gc::held_by(context.held.as_ref(), &entry.address).await?
+            // The collector's own question, so the scrub calls an orphan only what a collection
+            // would mark.
+            if context
+                .references
+                .keeping(&entry.address, now)
+                .await?
+                .is_none()
             {
                 report.findings.push(Finding::Orphan {
                     address: entry.address.clone(),
@@ -871,7 +849,7 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
     report.ledger_links_only = !keys.checks_signatures();
     let owners = crate::ledger::owners_to_verify(
         ledger.owners().await.map_err(ledger_failure)?,
-        context.index.anchored_owners().await?,
+        context.references.index().anchored_owners().await?,
     );
     let filed = match &context.receipts {
         Some((receipts, _)) => receipts.owners(false).await?,
@@ -883,7 +861,7 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
         let scan = ledger.scan(&owner).await.map_err(ledger_failure)?;
         // The head the index recorded: without it a tail cut at an entry boundary reads as a
         // shorter, valid ledger.
-        let anchor = context.index.ledger_head(&owner).await?;
+        let anchor = context.references.index().ledger_head(&owner).await?;
         let chain = keys.verify(&owner, &scan, anchor);
         let intact = chain.fault.is_none();
         if let Some(fault) = chain.fault {
@@ -908,7 +886,7 @@ async fn ledger_agrees(context: &ScrubContext, report: &mut ScrubReport) -> Resu
                 continue;
             }
             let asset = AssetId::new(record.asset_id.as_str());
-            if context.index.read(&asset).await?.is_none() {
+            if context.references.index().read(&asset).await?.is_none() {
                 report.findings.push(Finding::LedgerEntryUnindexed {
                     owner: owner.clone(),
                     ledger_seq: record.ledger_seq,
@@ -989,7 +967,7 @@ async fn inventory(context: &ScrubContext, report: &mut ScrubReport) -> Result<(
     }
 
     for upload in context.blobs.staged().await.map_err(blob_failure)? {
-        if context.uploads.read(&upload).await?.is_none() {
+        if context.references.uploads().read(&upload).await?.is_none() {
             report.findings.push(Finding::StaleStage { upload });
         }
     }

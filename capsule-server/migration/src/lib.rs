@@ -53,6 +53,7 @@
 //!   server's clock is judged against at boot.
 //! - `000042` (#1242, #1602): `custody_receipts` gains its owner, version, hash and ledger position,
 //!   and may drop its bytes; `custody_receipt_heads`, the row each owner's chain is locked on.
+//! - `000043` (#1366): an index on `drop_inbox.address`, for the collector's reference check.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -192,6 +193,7 @@ migrations![
     m20260902_000040_quota_overrides,
     m20260902_000041_recorded_instants,
     m20260902_000042_receipt_chains,
+    m20260902_000043_inbox_by_address,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

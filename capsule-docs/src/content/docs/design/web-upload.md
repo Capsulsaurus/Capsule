@@ -24,10 +24,9 @@ The server must not read what guests send. A guest must not read the library or 
 
 **The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for share links ([](/design/share-links/)).
 
-The feature has four further limits today:
+The feature has three further limits today:
 
 - **A link with a passphrase refuses every honest guest**, because the browser and the server encode the proof differently ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). The proof is also static, so a captured one could be replayed ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)), and no native client provisions a passphrase.
-- **The garbage collector does not know the inbox.** A drop that waits longer than the grace window can be deleted before it is reviewed ([#1366](https://github.com/Capsulsaurus/Capsule/issues/1366)).
 - No client offers review and adoption. Only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)), and adoption holds the whole drop in memory ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
 - The key wrap does not bind the descriptor it belongs to ([#1511](https://github.com/Capsulsaurus/Capsule/issues/1511)).
 
@@ -136,7 +135,7 @@ G4. A deposit that fails before it is filed gives the link its reservation back.
 
 G5. The guest reads the outcome through a probe that answers one `404` for everything but the link's own drop.
 
-G6 (planned #1366). An inbox row is a reference source for the garbage collector.
+G6. An inbox row is a reference source for the garbage collector.
 
 :::
 

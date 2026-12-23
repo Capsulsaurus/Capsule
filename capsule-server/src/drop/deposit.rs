@@ -273,7 +273,7 @@ async fn commit(
         None => {
             let committed = drops
                 .blobs()
-                .stat(&address)
+                .claim(&address)
                 .await
                 .map_err(blob_unavailable("stat the drop's content address"))?;
             if committed.is_none_or(|stat| stat.size != record.total_size) {
