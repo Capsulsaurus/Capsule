@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:7ec786335299b6fbf0e2607b8067c01afddafff12092a6099ab03abe2b06d12f
-  basis: sha256:622eac256b1df683a6a3284c0850366c60aab4d24c067e68c03d694ef862b16f
+  basis: sha256:e780fb554b5ddcdda57f3aa0c9ab3718d6f7b952c6bb42f31dfff587618141aa
 governs:
   - capsule-library/src/lifecycle/organize/trash.rs
   - capsule-sdk/src/albums/op_wire.rs

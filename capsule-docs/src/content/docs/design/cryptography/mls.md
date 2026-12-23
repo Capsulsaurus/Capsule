@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:21bda3ceff3742fde9bf9139b2a9e8bfdb7dd77259086618cbf01a14517e0ce5
-  basis: sha256:bb1c409a9d2271bacede6f09fa0c792aafccc14bc3efe055bc938da778f6f6f7
+  basis: sha256:a9a54b0578a26f44e560a217ec9a12c69b5460858cc11f29f4fd7c80aaaaf6df
   review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/authority/openmls_authority/mod.rs

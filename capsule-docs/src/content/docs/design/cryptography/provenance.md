@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:7d3c81cce7e27a153a508bdea7a86f7c98eea4d180b7bf9d36e776ae061ecf17
-  basis: sha256:df35f37793b411ebfa8b9943e3ac746f09b471b6c092e3344c9cf97cdd5f6f98
+  basis: sha256:24eb7b752529edd49d46417e27364e1316ff5d6660493a6392867ce7f2e220c6
   review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/provenance/**

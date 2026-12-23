@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:f821f80e297e936b55458eb9ea9fba5402d4053ee06ed41f4478b8228a93a9d2
-  basis: sha256:49852eb3193a8293f513e6f89c9ad695b8b5beca9b4a55b4fa740298a7e11a82
+  basis: sha256:e249084e7b7cfc88dbb64dfa65a126267f0824d70741d276540107472fe4eb6e
 governs:
   - capsule-library/src/import/camera
   - ptpip-rs/src

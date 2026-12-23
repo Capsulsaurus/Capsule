@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:0b98888a7afa9584430948cf3bdc977728ca256fb21724070f0af129627463ea
-  basis: sha256:d39e131f697adf4b1f13dda88d864b00e5e62e3d39216a06fc48f4715bc43e18
+  basis: sha256:d827497f6d20ee9d737c74536f8685f420c82c256b42d3d75bb4b04b1f1b602b
 governs:
   - capsule-core/src/validation/**
   - capsule-core/src/cbor/**

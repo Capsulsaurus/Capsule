@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:a991c0a7330d34fff75e13a94a9115dc810b879ed503a1b96eaef3cba20ef6e3
-  basis: sha256:0a29d048881e8fc134918c3b2cca3224bdd87b0c1377463cad935c0faf125af3
+  basis: sha256:094436b962546f469439bd884d9c277d31295f3c8501f752fb9f135fef0ac5dc
 governs:
   - capsule-core/src/sidecar/planned.rs
 ---

@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:8dd6e35e17872e4e7eb40ee8c65d4a94314cc570dc8232f5ca9705af10a9f074
-  basis: sha256:8811c79a39ec68276f8cb106a1aa5ad01418548bb7d14a4232ba92d53a145de0
+  basis: sha256:32486ddd3f918385aa7e7ab689f012e805e6a7e94d3db2a319bb5351ef88fb44
   review: "the section is not final: the choice of primitives, the key hierarchy and the post-quantum review are still open"
 governs:
   - capsule-core/src/crypto/primitives.rs

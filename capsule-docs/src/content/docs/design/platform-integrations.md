@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:0d8916548ae0bff99a00cbe6908fbabddbf1f8e04147607dff8d2ad79ff07dd7
-  basis: sha256:cce650ca28b7ad7fd243c66ec9d839ae35fb7a6d7b6329655f883eba5447ca75
+  basis: sha256:120920ff9aa0d581df37f29519ff71cc4075d5ed02c42adc2db26d2c68beab58
 governs:
   - capsule-android/src/main/AndroidManifest.xml
   - capsule-android/src/main/kotlin/com/justin13888/capsule/workspace/WorkspaceGraph.kt

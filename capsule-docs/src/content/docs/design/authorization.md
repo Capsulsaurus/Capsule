@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:9015e9ef3ccc79b787eec1cfa26b35180cef949cd59c35c9263040f086cec0a7
-  basis: sha256:11ba337705f16683e393f9bd7309830001a0571f96a978ba849cf31b75358983
+  basis: sha256:c3123ed7c14056d940ca507957f90427660ffbfbb4b6f31d379e0731bbf71d8e
 governs:
   - capsule-core/src/crypto/provenance/action.rs
   - capsule-core/src/crypto/verify_asset.rs

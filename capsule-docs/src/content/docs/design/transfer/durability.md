@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:b86c3b7da1e726296f1854885a15d000f2b6927eeb53c4145058ba0fce5999cd
-  basis: sha256:afeacc0127693782470bb0ae7732bd75774581ea4a470fb8192124de181c062f
+  basis: sha256:f3ce14c64e3c42dee33503af2c9309e32ec98c1a897c3be5af372ab164260141
 governs:
   - capsule-library/src/library/storage_verify.rs
   - capsule-library/src/library/key_pins.rs

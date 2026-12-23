@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:c992a7ba1abd308fb602f40e065ab80549a36a35a2b56ec8689479d6903a3220
-  basis: sha256:13531d6bfc02277a4cb099fa3ed34da28bb3fa5dee9fef7efc92f656db1f85dd
+  basis: sha256:a4b8320b39aafb1bae247735f83c4ace50affe14eee44178b5ba6af6ec7fcc32
 governs:
   - capsule-core/src/metadata/crdt/**
   - capsule-core/src/sidecar/region.rs

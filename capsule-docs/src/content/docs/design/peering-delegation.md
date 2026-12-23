@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:75791caa446a9c18556058f80f565e49b3a8510133c7b474d55b844c5c66a6d0
-  basis: sha256:644f6d70506abe9aada55f550ba822b781f7b188b28d623474855c5f33d08a77
+  basis: sha256:d2126ed2da963bbbe414a92d3c46959fef12e056504cc8cf6948978f6bb1fe03
 governs:
   - capsule-sdk/src/peering/delegation.rs
   - capsule-cli/src/peer.rs

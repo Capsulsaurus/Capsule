@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:39d94bd88e5873e4ec1eaf609c269274701937aefabc6aab8b10bbd50fd7ce0c
-  basis: sha256:825bf0993a59823380f7dc0ba7315fb5b216d3193ad71b61e4a57a206828cb4a
+  basis: sha256:8e21c5501bd143542207bb5af6eb69270922e820d49d73c3e4d12fc62a0a1f01
 governs:
   - capsule-library/src/library/scrub.rs
   - capsule-library/src/library/rebuild.rs

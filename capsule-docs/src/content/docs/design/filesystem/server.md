@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:cff74d24d76fc3103f5d5c04e47a017925fe7db0088cec647e388af79b3d8d40
-  basis: sha256:e8477eabf6ce5efbbba0c3f35a3ae4f28d9fc2f3e705c114c7b180d80c91a555
+  basis: sha256:1f90b3ab72d789704e6f93fcff38658623241887eaa369cf974d00bf8142fef0
 governs:
   - capsule-server/src/blob
   - capsule-server/src/gc

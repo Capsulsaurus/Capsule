@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:eb0bd932a984152e17c0dcb85a9ff0134e69d0cd7c1ba4ede5d18c8422dd67af
-  basis: sha256:faf20092c70b208ff6ab41a1881cf658325dcdccbdf3a6a5c19093dd51ab7992
+  basis: sha256:d6bf044902ae7df623edb615677e08b079a327f30dae7456bc0c93a84ea588db
 governs:
   - capsule-server/src/moderation
   - capsule-server/src/routes/moderation.rs

@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:46d9586255dcc149c2b72a3ce1b72e4ab95b1fbfacd0ea9b24d64107f3d8e875
-  basis: sha256:385b2da8047b1b32cfa4adacb8e529086abe204be49e2cd3d7c2a7d076796649
+  basis: sha256:6e64e28bf661fd980d6812249a3bf219785be4f77a49fdebad7dd6bc6b13b8d9
 governs:
   - capsule-core/src/crypto/keys/keystore.rs
   - capsule-core/src/crypto/verify_asset.rs

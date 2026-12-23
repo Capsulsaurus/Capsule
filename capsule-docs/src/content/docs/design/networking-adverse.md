@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:061fc68033c48bb19fe82158a2568b249f18929e3b5f7ddf2de8bf844dcba55f
-  basis: sha256:77e3fca6a18e88d3be405187eb1b81d757070c51a3bfb11eeb2b0f081a274cf7
+  basis: sha256:f94216022ce8c9918b7f146702a90919bc5ec5ad3d3cf536e77d6be9c730197a
 governs:
   - capsule-sdk/src/net.rs
   - capsule-sdk/src/upload/advice.rs

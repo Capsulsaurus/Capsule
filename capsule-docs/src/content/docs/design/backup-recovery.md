@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:05bb53a1ecb3896c3381ca60c759ca30969960b659f062b3c843da450d56a7ef
-  basis: sha256:22c9d7181d798f182ed1e7ef07a1d23ff05db12bae6a00b9df68e71abeb53dcc
+  basis: sha256:839da627eceb573ef7bbc7a641d72c23b90a1e59060d648d3f83af86bc852dd6
 governs:
   - capsule-core/src/backup
   - capsule-core/src/crypto/pwkdf.rs

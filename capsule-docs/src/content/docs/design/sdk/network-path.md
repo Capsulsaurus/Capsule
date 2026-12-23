@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:dcce2a8cdf637d55c6136ccbc9ec960b19da82ba48c75fbcdd04d8cbfdf09208
-  basis: sha256:b5ede58ca739668c72f7d949b376beeefda173524ff94183ab728ff0b46796b7
+  basis: sha256:1e4da824526b667b7d846ed20ca9755112aacbd89e2bdc90e371fb898d86fc63
 governs:
   - capsule-sdk/src/lib.rs
   - capsule-sdk/src/client.rs

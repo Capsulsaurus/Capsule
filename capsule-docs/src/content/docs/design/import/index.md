@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:2f9e370c9f9129163b98c217727e7714de67c55cf07b377b6b897171f97a8e24
-  basis: sha256:0629ccab64aad973eb6ebd194ce1bea0dcddcf8df70ace3873276bbdac494460
+  basis: sha256:edca78b897663de7108effb1dc29a204e1969a54d73d6a673525ffd6e836801c
 governs: none # a pointer to the pages that bind the import code
 ---
 

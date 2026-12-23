@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:33d19d46460ea7e4401a75f24ff537913e902736189e6ff69d4bef3198df9cb7
-  basis: sha256:437092499f30ea26018ca5b8289050cfb8f9eed41658a230e0f6adefe8ce4284
+  basis: sha256:fcec53443182b79751431aef1e6bb45a83b659085898bc6e4ded6c9fbd21dcf1
 governs: none # nothing is built; the tool adds its own directory here
 ---
 

@@ -34,6 +34,13 @@ test('ignores the prose of a needed page: only its rules bind', () => {
     expect(reworded).toBe(basis('one'));
 });
 
+test('ignores where a link in a needed rule leads', () => {
+    expect(basis('See [](/design/x/#old).')).toBe(basis('See [](/design/y/).'));
+    expect(basis('See [](/design/x/).')).not.toBe(
+        basis('Never [](/design/x/).'),
+    );
+});
+
 test('ignores the audit stamp of a needed page', () => {
     const stamped = stampAudit(page('one'), AT);
     expect(pageBasis('design/a', () => stamped, PAGES)).toBe(basis('one'));

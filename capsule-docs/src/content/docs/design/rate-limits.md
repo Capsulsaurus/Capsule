@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:93f0dedccf76a72a0f42d40d0dfd43adc6df4606cd9449023849bf7a029023ac
-  basis: sha256:948479286cf1a2756c24f92044b8116626a0518253c11fa0bd7fdb38b4a05322
+  basis: sha256:18d305d00d3a9302cf4670ff2051fa87447f62eb145ffb3d689a249d9deccaca
 governs:
   - capsule-server/src/counter
   - capsule-server/src/client_addr.rs

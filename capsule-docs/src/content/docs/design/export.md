@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:c24381e8ea406a9fdea57d15ba838f3edaf5a4efb01da2014bace1af7c20e6cf
-  basis: sha256:df874feb44b7faa7de740d6d2c56b038735220172ec7c68f1e55f348e8c595d5
+  basis: sha256:d5695e1691911bb5087ff186b84f02816620d8526182be116495da17c6ccfef2
 governs: none # nothing is built; the code will be in capsule-library, beside restore
 ---
 

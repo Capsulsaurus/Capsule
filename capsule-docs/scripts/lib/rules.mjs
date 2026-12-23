@@ -104,12 +104,16 @@ export function ruleBlocks(source) {
 }
 
 /**
- * A digest of every rule on a page: its label and whole text.
+ * A digest of every rule on a page: its label and whole text, without where
+ * its links lead. A heading that moves asks for nothing new.
  *
  * @param {string} source
  */
 export function rulesDigest(source) {
-    const rules = [...ruleTexts(source)];
+    const rules = [...ruleTexts(source)].map(([label, text]) => [
+        label,
+        text.replace(/\]\([^)]*\)/g, ']()'),
+    ]);
     return `sha256:${createHash('sha256').update(JSON.stringify(rules)).digest('hex')}`;
 }
 

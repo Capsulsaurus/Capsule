@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:529bc3ac669cbba4e8d5e18a80f0525bcc0b0bd3e717393e8d35ebc0628330f2
-  basis: sha256:6573f448a5201888e7cde9bb843b0ed96e668257a3ffbef74cf9010f5d766933
+  basis: sha256:eff68499e86fedca548ac4f475befd51d9a5e7783f2c34ed78494d893a4f5e8f
 governs:
   - capsule-core/src/content_type.rs
   - capsule-core/src/media

@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:cc0dfc2178e5db1c26902eb6ec0bb36ddd5262d81b876953fdaca9d1d9c7419a
-  basis: sha256:549804cea05626fdb65c920e7d1a923603ce1c8ba870050e99dfcb28788d8221
+  basis: sha256:a32af6c9f56bcf30ecb2bd0372e8d44e0726e8153cb928f8fddf6958f246a4e9
 governs:
   - capsule-core/src/sidecar/smart_album.rs
 ---

@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:5bbf484acda6ca2dced9d4ae05a64248f38a3a0dc350904b1677b2ff0e843d34
-  basis: sha256:b2a5368db28826fc16d84a07f30e7067c4b17106298d738fb0472de2bd24ad86
+  basis: sha256:8530bf48e9f4738afe427105ac4333ea5a4363d8be277111b51d78eb8031d229
 governs:
   - capsule-server/src/federation/mod.rs
   - capsule-server/src/federation/capability.rs

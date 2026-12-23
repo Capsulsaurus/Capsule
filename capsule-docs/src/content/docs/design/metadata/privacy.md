@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:033bf9bfde3837b5045f30f26a470da0087773b2e4e5950eae94885c9f9d42ea
-  basis: sha256:bec177e0f75a3c606dfc1e8739461f471338c23bf5209eb85dffb0e7035b143e
+  basis: sha256:fb01c80f7b3fe257532cc8f49d9acfbdbf7f4eca50f917f6603dce7c23dfb0f9
 governs:
   - capsule-core/src/sidecar/export.rs
   - capsule-core/src/sharing/**

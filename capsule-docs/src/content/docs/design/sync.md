@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:207d7347889c4ce07efb3c5da1158c23eb2b1bcfca049b9a2c69fc681443fe57
-  basis: sha256:b488bb0639bf263996d72ef709a0807aba34f9097946626ec396c9c3acd1be01
+  basis: sha256:71859f0125dcbd5a86710521213dbea91d04a7a835822d985b6dacb9b24a3f4c
 governs:
   - capsule-server/src/sync
   - capsule-server/src/routes/sync.rs

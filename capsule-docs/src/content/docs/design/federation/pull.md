@@ -5,7 +5,7 @@ audit:
   commit: 525767c41c831d1e3887d651514000393cb84a9b
   date: 2026-12-23
   digest: sha256:fbe674d79111f75b31836d0a51ea7b0b8f120f72ebb7bf1792dc0cb616c796cb
-  basis: sha256:9c7ccc270c2f93cbad56b82b7629bf123b6bf045d9e09cc8c7eb00bfd75ae2e3
+  basis: sha256:b6b292e7b2fdc7aacb321d1e4606d18d2896cd5368274c92d85bceff94812ba1
 governs:
   - capsule-server/src/federation/pull.rs
   - capsule-server/src/federation/pull
