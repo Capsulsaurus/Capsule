@@ -211,6 +211,10 @@ pub trait AuthStateStore: std::fmt::Debug + Send + Sync {
 
     /// Close `presented` and open `successor` in its place, as one step.
     ///
+    /// `successor` is stored with the [`SessionRecord::authenticated_at`] that `presented` holds
+    /// at that moment and not the one the caller read: a re-authentication may have landed in
+    /// between, and rotating it away would ask the person for the credential again.
+    ///
     /// Returns whether it did. `false` means `presented` was not live, and then nothing was
     /// opened. No other operation sees a moment with neither session or with both, so of two
     /// refreshes racing on one token exactly one rotates and the other finds the successor, and

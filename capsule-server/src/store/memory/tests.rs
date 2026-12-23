@@ -35,6 +35,7 @@ conformance_cases! {
     a_past_cap_lineage_does_not_hide_a_live_one,
     restoring_a_session_keeps_its_original_deadline,
     a_lineage_is_read_through_its_live_session,
+    a_rotation_keeps_a_re_authentication_it_did_not_read,
     upload_session_round_trips_every_field,
     uploader_listing_is_ordered_and_scoped,
     a_pending_address_is_uploader_scoped_and_ends_with_the_session,

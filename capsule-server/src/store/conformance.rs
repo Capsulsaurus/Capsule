@@ -579,6 +579,37 @@ pub async fn a_session_rotates_once(h: &dyn Harness) {
     );
 }
 
+/// A re-authentication that lands after a refresh read the session, and before it rotates it,
+/// survives the rotation.
+pub async fn a_rotation_keeps_a_re_authentication_it_did_not_read(h: &dyn Harness) {
+    let store = h.auth();
+    let read = session("rotate-fresh", "a", "user", 0);
+    ok(store.open_session(read.clone()).await, "open it");
+    let proved = read.authenticated_at + SignedDuration::from_secs(90);
+    present(
+        ok(
+            store.mark_authenticated(&read.session_id, proved).await,
+            "re-authenticate",
+        ),
+        "the live session it marks",
+    );
+
+    let successor = successor_of(&read, "next");
+    assert!(ok(
+        store
+            .rotate_session(&read.session_id, successor.clone())
+            .await,
+        "rotate it"
+    ));
+    assert_eq!(
+        ok(store.read_session(&successor.session_id).await, "read it"),
+        Some(SessionRecord {
+            authenticated_at: proved,
+            ..successor
+        })
+    );
+}
+
 /// Closing a lineage ends every session of it and no other sign-in's, and a rotation that lost
 /// to it opens nothing.
 pub async fn closing_a_lineage_ends_its_sessions_and_no_others(h: &dyn Harness) {
@@ -2373,6 +2404,7 @@ pub async fn run_all(h: &dyn Harness) {
     restoring_a_session_keeps_its_original_deadline(h).await;
     a_lineage_is_read_through_its_live_session(h).await;
     a_session_rotates_once(h).await;
+    a_rotation_keeps_a_re_authentication_it_did_not_read(h).await;
     closing_a_lineage_ends_its_sessions_and_no_others(h).await;
 
     upload_session_round_trips_every_field(h).await;

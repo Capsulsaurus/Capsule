@@ -335,7 +335,7 @@ impl AuthStateStore for InMemoryAuthState {
     fn rotate_session<'a>(
         &'a self,
         presented: &'a SessionId,
-        successor: SessionRecord,
+        mut successor: SessionRecord,
     ) -> StoreFuture<'a, bool> {
         Box::pin(async move {
             let now = self.clock.now();
@@ -347,6 +347,7 @@ impl AuthStateStore for InMemoryAuthState {
                 return Ok(false);
             };
             state.unindex(&closed.record.user_id, presented);
+            successor.authenticated_at = closed.record.authenticated_at;
             tracing::debug!(session = %presented, successor = %successor.session_id, "rotated session");
             state.insert(successor, expires_at);
             Ok(true)

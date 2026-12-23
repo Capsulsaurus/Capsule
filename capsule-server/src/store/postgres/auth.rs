@@ -324,14 +324,15 @@ impl AuthStateStore for PostgresAuthState {
     fn rotate_session<'a>(
         &'a self,
         presented: &'a SessionId,
-        successor: SessionRecord,
+        mut successor: SessionRecord,
     ) -> StoreFuture<'a, bool> {
         Box::pin(async move {
             let transaction = self.hold(&successor.user_id).await?;
             let now = self.clock.now();
             let closed = transaction
-                .execute_raw(statement(
-                    "DELETE FROM auth_sessions WHERE session_id = $1 AND expires_at > $2",
+                .query_one_raw(statement(
+                    "DELETE FROM auth_sessions WHERE session_id = $1 AND expires_at > $2 \
+                     RETURNING authenticated_at",
                     [
                         Value::from(presented.as_str().to_owned()),
                         Value::from(to_micros(now)),
@@ -339,10 +340,11 @@ impl AuthStateStore for PostgresAuthState {
                 ))
                 .await
                 .map_err(PORT.failing("closing a rotated session"))?;
-            if closed.rows_affected() == 0 {
+            let Some(closed) = closed else {
                 tracing::debug!(session = %presented, "rotate found no live session");
                 return Ok(false);
-            }
+            };
+            successor.authenticated_at = instant(PORT, &closed, "authenticated_at")?;
             let expires_at = self.expires_at(&successor, now);
             store(&transaction, successor, expires_at, "rotated").await?;
             transaction
