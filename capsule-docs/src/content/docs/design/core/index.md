@@ -21,45 +21,45 @@ Every client links it. The server links it without the MLS and media features, a
 
 ## Cryptography
 
-| Page | Owns |
-| --- | --- |
-| [](/design/cryptography/) | Overview |
-| [](/design/cryptography/primitives/) | Cryptographic primitives; Constructions; Version identifiers |
-| [](/design/cryptography/keys/) | Key hierarchy; Account roots and recovery |
-| [](/design/cryptography/devices/) | Device keys; Device directory; Safety codes |
-| [](/design/cryptography/album-keys/) | Album keys; Key delivery; Rotation |
-| [](/design/cryptography/write-authorization/) | Write authorization |
-| [](/design/cryptography/encryption/) | Asset and metadata encryption |
-| [](/design/cryptography/mls/) | MLS membership; Ciphersuite binding |
-| [](/design/cryptography/comments/) | Comments |
-| [](/design/cryptography/provenance/) | Provenance chains; Signed manifests |
-| [](/design/core/crypto/envelopes/) | Key envelopes |
-| [](/design/core/crypto/payloads/) | Payload inventory; Plaintext release |
-| [](/design/core/crypto/signature-coverage/) | Signature coverage |
-| [](/design/mls-resilience/) | MLS resilience |
+| Page                                          | Owns                                                         |
+| --------------------------------------------- | ------------------------------------------------------------ |
+| [](/design/cryptography/)                     | Overview                                                     |
+| [](/design/cryptography/primitives/)          | Cryptographic primitives; Constructions; Version identifiers |
+| [](/design/cryptography/keys/)                | Key hierarchy; Account roots and recovery                    |
+| [](/design/cryptography/devices/)             | Device keys; Device directory; Safety codes                  |
+| [](/design/cryptography/album-keys/)          | Album keys; Key delivery; Rotation                           |
+| [](/design/cryptography/write-authorization/) | Write authorization                                          |
+| [](/design/cryptography/encryption/)          | Asset and metadata encryption                                |
+| [](/design/cryptography/mls/)                 | MLS membership; Ciphersuite binding                          |
+| [](/design/cryptography/comments/)            | Comments                                                     |
+| [](/design/cryptography/provenance/)          | Provenance chains; Signed manifests                          |
+| [](/design/core/crypto/envelopes/)            | Key envelopes                                                |
+| [](/design/core/crypto/payloads/)             | Payload inventory; Plaintext release                         |
+| [](/design/core/crypto/signature-coverage/)   | Signature coverage                                           |
+| [](/design/mls-resilience/)                   | MLS resilience                                               |
 
 ## Metadata
 
-| Page | Owns |
-| --- | --- |
-| [](/design/metadata/) | CRDTs; Identifiers; Geolocation; Sidecar schema |
-| [](/design/metadata/merge/) | Merge rules; Register order |
-| [](/design/metadata/privacy/) | Export stripping; Coarse location |
-| [](/design/metadata/settings/) | Library settings document |
+| Page                           | Owns                                            |
+| ------------------------------ | ----------------------------------------------- |
+| [](/design/metadata/)          | CRDTs; Identifiers; Geolocation; Sidecar schema |
+| [](/design/metadata/merge/)    | Merge rules; Register order                     |
+| [](/design/metadata/privacy/)  | Export stripping; Coarse location               |
+| [](/design/metadata/settings/) | Library settings document                       |
 
 ## Media
 
-| Page | Owns |
-| --- | --- |
-| [](/design/thumbnails/) | LQIP; Thumbnail and preview formats |
-| [](/design/core/media/derivative-versions/) | Derivative generator versions; Re-optimisation policy |
-| [](/design/core/media/jxl-archival-research/) | Overview |
+| Page                                          | Owns                                                  |
+| --------------------------------------------- | ----------------------------------------------------- |
+| [](/design/thumbnails/)                       | LQIP; Thumbnail and preview formats                   |
+| [](/design/core/media/derivative-versions/)   | Derivative generator versions; Re-optimisation policy |
+| [](/design/core/media/jxl-archival-research/) | Overview                                              |
 
 ## Intelligence & Alerts
 
-| Page | Owns |
-| --- | --- |
-| [](/design/ai/) | Engine integration; Pinned model releases; Model identities; Embedding provenance |
-| [](/design/notifications/) | Alerts; Delivery; Wake tier |
+| Page                       | Owns                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------- |
+| [](/design/ai/)            | Engine integration; Pinned model releases; Model identities; Embedding provenance |
+| [](/design/notifications/) | Alerts; Delivery; Wake tier                                                       |
 
 <!-- map:end -->
