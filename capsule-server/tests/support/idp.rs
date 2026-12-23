@@ -533,6 +533,10 @@ fn device_code_response(state: &State, form: &BTreeMap<String, String>) -> (u16,
     (200, body.to_string())
 }
 
+/// How long before it mints a token the provider says the person presented a credential, in
+/// seconds: a cookie answered, which is what `auth_time` exists to report.
+pub(crate) const AUTHENTICATED_AGO: i64 = 1234;
+
 /// An ID token for `subject`, signed as `tamper` says.
 fn mint_id_token(
     state: &State,
@@ -551,6 +555,7 @@ fn mint_id_token(
         // the key-cache ceiling, and a five-minute token would expire under it.
         "exp": now + 3 * 3600,
         "iat": now,
+        "auth_time": now - AUTHENTICATED_AGO,
     });
     if let Some(nonce) = nonce {
         claims["nonce"] = serde_json::json!(nonce);

@@ -152,6 +152,74 @@ async fn a_wrong_confirming_code_is_403_and_leaves_the_factor_off() {
     assert!(!fixture.totp.is_active(&support::user()));
 }
 
+/// #1715: an owner who lost their authenticator signs in again, and sees what was done.
+#[tokio::test]
+async fn an_operator_removes_a_lost_second_factor_and_ends_the_sessions() {
+    use capsule_server::activity::{ActivityKind, ActivityStore};
+    use capsule_server::auth::administration::{AccountSelector, RemovalReport, Revoked};
+    use capsule_server::gc::Mode;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    enroll_and_confirm(&fixture, &bearer).await;
+    password_login(&fixture)
+        .await
+        .assert_status(StatusCode::ACCEPTED);
+
+    let account = AccountSelector::User(support::user());
+    let expected = RemovalReport::Removed(Revoked {
+        user: support::user(),
+        sessions: 1,
+    });
+    let operator = fixture.operator();
+    let dry = operator.remove_second_factor(&account, Mode::DryRun).await;
+    assert_eq!(dry.expect("the stores answer"), expected);
+    assert!(
+        fixture.totp.is_active(&support::user()),
+        "a dry run writes nothing"
+    );
+    fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    let applied = operator.remove_second_factor(&account, Mode::Apply).await;
+    assert_eq!(applied.expect("the stores answer"), expected);
+    fixture
+        .client
+        .get("/v1/auth/profile")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    password_login(&fixture).await.assert_status(StatusCode::OK);
+
+    let kinds: Vec<_> = fixture
+        .activity
+        .recent(&support::user(), jiff::Timestamp::UNIX_EPOCH, 10)
+        .await
+        .expect("the log answers")
+        .into_iter()
+        .map(|event| event.kind)
+        .collect();
+    for kind in [
+        ActivityKind::TotpRemovedByOperator,
+        ActivityKind::SessionsRevokedByOperator,
+    ] {
+        assert!(kinds.contains(&kind), "{kind:?} is missing from {kinds:?}");
+    }
+
+    let again = operator.remove_second_factor(&account, Mode::Apply).await;
+    assert_eq!(
+        again.expect("the stores answer"),
+        RemovalReport::NoSecondFactor(support::user()),
+        "with no factor left, the new session is not touched"
+    );
+}
+
 #[tokio::test]
 async fn confirming_with_nothing_pending_is_refused() {
     let fixture = Fixture::working();
@@ -168,6 +236,23 @@ async fn confirming_with_nothing_pending_is_refused() {
         .assert_status(StatusCode::CONFLICT)
         .json();
     assert_eq!(body["code"], "error.auth.totp_not_pending");
+}
+
+#[tokio::test]
+async fn a_stale_session_cannot_bind_an_authenticator() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.clock.advance(SignedDuration::from_mins(6));
+    let refused: Value = fixture
+        .client
+        .post("/v1/auth/totp/enroll")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN)
+        .json();
+    assert_eq!(refused["code"], "error.auth.credential_stale");
+    assert!(fixture.totp.secret_of(&support::user()).is_none());
 }
 
 #[tokio::test]
@@ -459,6 +544,102 @@ async fn an_expired_challenge_is_refused() {
     assert_eq!(body["code"], "error.auth.totp_challenge_invalid");
 }
 
+/// Send one code to `path`, with a bearer or as part of a challenge.
+async fn send_code(
+    fixture: &Fixture,
+    path: &str,
+    bearer: &str,
+    body: Value,
+) -> kynos::test::TestResponse {
+    fixture
+        .client
+        .post(path)
+        .header("authorization", bearer)
+        .header("accept", "application/json")
+        .json(&body)
+        .send()
+        .await
+}
+
+#[tokio::test]
+async fn a_challenge_opens_one_session_and_a_later_code_reopens_nothing() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    enroll_and_confirm(&fixture, &bearer).await;
+    let step = SignedDuration::from_secs(i64::try_from(STEP_SECONDS).expect("in range"));
+    fixture.clock.advance(step);
+    let challenge: Value = password_login(&fixture).await.json();
+    let complete = |code: String| json!({ "mfa_token": challenge["mfa_token"], "totp_code": code });
+    const LOGIN: &str = "/v1/auth/login/verify-totp";
+    send_code(&fixture, LOGIN, "", complete(current_code(&fixture)))
+        .await
+        .assert_status(StatusCode::OK);
+
+    // A fresh, correct code on the spent challenge.
+    fixture.clock.advance(step);
+    let body: Value = send_code(&fixture, LOGIN, "", complete(current_code(&fixture)))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED)
+        .json();
+    assert_eq!(body["code"], "error.auth.totp_challenge_invalid");
+}
+
+#[tokio::test]
+async fn confirming_and_removing_a_factor_are_charged_like_a_sign_in() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture
+        .client
+        .post("/v1/auth/totp/enroll")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    let wrong = json!({ "totp_code": "000000" });
+    for _ in 0..5 {
+        send_code(
+            &fixture,
+            "/v1/auth/totp/verify-enrollment",
+            &bearer,
+            wrong.clone(),
+        )
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    }
+    // One budget for the ceremony, whichever of the two routes it is spent on.
+    for path in ["/v1/auth/totp/verify-enrollment", "/v1/auth/totp/disable"] {
+        let refused = send_code(&fixture, path, &bearer, wrong.clone()).await;
+        refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+        refused.assert_header("retry-after", "300");
+        let body: Value = refused.json();
+        assert_eq!(body["code"], "error.auth.rate_limited", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn fresh_challenges_do_not_buy_an_account_more_than_ten_codes_an_hour() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    enroll_and_confirm(&fixture, &bearer).await;
+    // The confirming code was the first. Four per challenge, so no challenge is spent.
+    let mut answers = Vec::new();
+    for _ in 0..3 {
+        let challenge: Value = password_login(&fixture).await.json();
+        for _ in 0..4 {
+            let refused = send_code(
+                &fixture,
+                "/v1/auth/login/verify-totp",
+                "",
+                json!({ "mfa_token": challenge["mfa_token"], "totp_code": "000000" }),
+            )
+            .await;
+            answers.push(refused.status());
+        }
+    }
+    assert_eq!(answers[..9], [StatusCode::UNAUTHORIZED; 9]);
+    assert_eq!(answers[9..], [StatusCode::TOO_MANY_REQUESTS; 3]);
+}
+
 #[tokio::test]
 async fn five_wrong_codes_exhaust_one_challenge_and_not_the_account() {
     // Keyed on the challenge, deliberately: a per-account key would let anyone who knows an
@@ -526,7 +707,7 @@ async fn a_second_factor_store_outage_fails_the_sign_in_closed() {
 
     let body: Value = password_login(&fixture)
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(body["code"], "error.auth.unavailable");
 }

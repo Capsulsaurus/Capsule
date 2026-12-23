@@ -143,7 +143,9 @@ pub enum ActivityKind {
     SignInPassword,
     /// A password sign-in was refused: the password was wrong for this account.
     SignInPasswordRefused,
-    /// A password sign-in was refused because this account is locked.
+    /// A password sign-in was refused because this account was locked. No account is locked any
+    /// more (ADR-0024): the server writes [`Self::SignInThrottled`], and this names rows an older
+    /// one wrote.
     SignInLocked,
     /// A sign-in completed its second factor and opened a session.
     SignInSecondFactor,
@@ -183,11 +185,27 @@ pub enum ActivityKind {
     /// [`DETACHED_COALESCE_WINDOW`], and one with no subject for the peers past
     /// [`MAX_NAMED_SERVED_PER_ACCOUNT`].
     PeerServed,
+    /// The master-key escrow was served to a session of the account.
+    EscrowFetched,
+    /// The sealed identity was served to a session of the account.
+    SealedIdentityFetched,
+    /// An operator made a provider identity the one that signs in to the account.
+    IdentityLinked,
+    /// The operator ended every session of the account from the command line.
+    SessionsRevokedByOperator,
+    /// The operator removed a second factor its owner had lost.
+    TotpRemovedByOperator,
+    /// A sign-in was refused before its password was checked, because too many had failed at the
+    /// address or on the device.
+    SignInThrottled,
+    /// A spent refresh token was presented again, so every session of its sign-in was closed; one
+    /// event per session.
+    LineageRevoked,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 28] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -209,6 +227,13 @@ impl ActivityKind {
         Self::DropLinkRevoked,
         Self::ShareLinkServed,
         Self::PeerServed,
+        Self::EscrowFetched,
+        Self::SealedIdentityFetched,
+        Self::IdentityLinked,
+        Self::SessionsRevokedByOperator,
+        Self::TotpRemovedByOperator,
+        Self::SignInThrottled,
+        Self::LineageRevoked,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -235,6 +260,13 @@ impl ActivityKind {
             Self::DropLinkRevoked => "drop_link.revoked",
             Self::ShareLinkServed => "share_link.served",
             Self::PeerServed => "peer.served",
+            Self::EscrowFetched => "escrow.fetched",
+            Self::SealedIdentityFetched => "escrow.identity_fetched",
+            Self::IdentityLinked => "account.identity_linked",
+            Self::SessionsRevokedByOperator => "sessions.revoked_by_operator",
+            Self::TotpRemovedByOperator => "totp.removed_by_operator",
+            Self::SignInThrottled => "sign_in.throttled",
+            Self::LineageRevoked => "session.lineage_revoked",
         }
     }
 

@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">Capsule non è riuscito a leggere la richiesta di aggiornamento dell\'album.</string>
     <string name="error_album_upgrade_not_found">Questo album non è tuo o non esiste.</string>
     <string name="error_album_upgrade_proposer">Solo un dispositivo amministratore di questo account può aggiornare un album.</string>
-    <string name="error_auth_account_locked">Questo account è bloccato dopo troppi tentativi di accesso non riusciti.</string>
+    <string name="error_auth_at_capacity">Troppe persone stanno usando questa funzione in questo momento. Riprova tra poco.</string>
+    <string name="error_auth_credential_stale">Conferma la tua identità accedendo di nuovo, poi riprova.</string>
     <string name="error_auth_current_password_invalid">Questa non è la tua password attuale.</string>
     <string name="error_auth_invalid_credentials">E-mail o password non validi.</string>
-    <string name="error_auth_oidc_address_taken">Esiste già un account con questo indirizzo e-mail. Accedi invece con la sua password.</string>
+    <string name="error_auth_oidc_address_taken">Esiste già un account con questo indirizzo e-mail e non è collegato a questo accesso. Accedi con la sua password se questo server lo consente, oppure chiedi a chi gestisce il server di collegare l’account.</string>
     <string name="error_auth_oidc_at_capacity">Ci sono già troppi accessi in corso. Riprova tra un momento.</string>
     <string name="error_auth_oidc_device_denied">L\'accesso è stato rifiutato dal tuo provider di identità.</string>
     <string name="error_auth_oidc_device_expired">Il codice di accesso è scaduto o è già stato usato. Ricomincia.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">L\'accesso senza browser non è disponibile con il provider di identità di questo server.</string>
     <string name="error_auth_oidc_exchange_failed">Il tuo provider di identità non ha accettato l\'accesso. Riprova.</string>
     <string name="error_auth_oidc_not_configured">Il Single Sign-On non è configurato su questo server.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Il provider di identità non ha confermato un nuovo accesso a questo account. Riprova e accedi come la stessa persona.</string>
     <string name="error_auth_oidc_redirect_invalid">Questo accesso non può tornare a questa app.</string>
     <string name="error_auth_oidc_state_invalid">Questo accesso è scaduto. Ricomincia.</string>
     <string name="error_auth_oidc_token_invalid">Non è stato possibile verificare la risposta del tuo provider di identità.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">La richiesta è stata inviata troppo presto. Riprova.</string>
     <string name="error_request_too_large">La richiesta era troppo grande per essere accettata.</string>
     <string name="error_request_unauthenticated">Accedi di nuovo.</string>
+    <string name="error_request_unavailable">Capsule non è riuscito a verificare il tuo accesso in questo momento. Riprova.</string>
     <string name="error_request_unprocessable">Una parte della richiesta non era valida.</string>
     <string name="error_request_unsupported_media_type">Capsule non è riuscito a leggere questo tipo di contenuto.</string>
     <string name="error_share_at_capacity">Al momento questo server sta gestendo troppi link condivisi. Riprova tra poco.</string>

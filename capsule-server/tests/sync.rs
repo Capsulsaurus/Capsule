@@ -807,7 +807,7 @@ async fn an_unreachable_index_is_a_coded_failure_not_an_empty_page() {
     publish(&fixture, "unreachable").await;
 
     fixture.index.set_unavailable(true);
-    let body = page(&fixture, &bearer, "", StatusCode::INTERNAL_SERVER_ERROR).await;
+    let body = page(&fixture, &bearer, "", StatusCode::SERVICE_UNAVAILABLE).await;
     assert_eq!(body["code"], "error.sync.unavailable");
     fixture.index.set_unavailable(false);
 
@@ -1298,7 +1298,7 @@ async fn a_store_that_cannot_answer_the_album_question_is_an_outage() {
         &fixture,
         &bob,
         &format!("album_id={}", album()),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(body["code"], "error.sync.unavailable");
@@ -1309,7 +1309,7 @@ async fn a_store_that_cannot_answer_the_album_question_is_an_outage() {
         &fixture,
         &owner_bearer,
         &format!("album_id={}", album()),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await;
     assert_eq!(body["code"], "error.sync.unavailable");

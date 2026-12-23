@@ -39,6 +39,10 @@
 //! the algorithm changed, and this paragraph is the record of that trade rather than a comment
 //! somebody later mistakes for a bug.
 //!
+//! One limit has the other shape: a failed sign-in makes the next one wait, longer each time
+//! ([`Backoff`], [`CounterStore::back_off`]). It is one row per key like the rest, counted and
+//! decided in one step.
+//!
 //! # The map of windows is bounded, twice — and partitioned, so the bounds are not shared
 //!
 //! A counter's *key* is frequently derived from something a caller sent — a share-link id, a
@@ -65,7 +69,7 @@
 //! path's window is an hour long, so it is the cheapest of them to hold saturated. Under a single ceiling, a flood against that one surface would refuse a
 //! **first** key to every other: a first-time share view, a first enrollment redemption after a
 //! reboot, the first OIDC sign-in of the day. Each of those maps a counter error to a fail-closed
-//! `500`/`503`, so the weakest surface would decide the availability of all four.
+//! `503`, so the weakest surface would decide the availability of all four.
 //!
 //! So the store holds one partition per variant, each with [`CounterKey::ceiling`] sized from
 //! that variant's own window and its own plausible rate of *distinct* keys — see the constants
@@ -87,7 +91,7 @@
 //! it has not already locked out.
 //!
 //! Those callers are told `429` with an `error.*_at_capacity` code and a `retry_after`, **not**
-//! the `500 error.*_unavailable` a broken store renders. The refusal is fail-closed either way;
+//! the `503 error.*_unavailable` a broken store renders. The refusal is fail-closed either way;
 //! what changes is that a client can back off instead of reporting an outage, and an operator
 //! paged on `5xx` can tell "saturated by design" from "the store is down" without reading a
 //! server-side `WARN` and inferring it. The distinction is the whole reason the ceiling refusal
@@ -142,8 +146,6 @@ use crate::store::{StoreFuture, UserId};
 /// counters — and the one that mattered was whichever the *attacker* did not hit.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CounterKey {
-    /// Failed sign-in attempts for one account.
-    LoginAttempts(UserId),
     /// Enrollment-code redemptions presenting one [`EnrollmentSpelling`], deployment-wide
     /// (issue #528).
     ///
@@ -180,7 +182,7 @@ pub enum CounterKey {
     ///
     /// Keyed as [`Self::ShareSource`] is.
     DropSource(String),
-    /// Deep storage verifications for one account.
+    /// Kibibytes re-read by one account's deep storage verifications, and its signed verdicts.
     DeepVerify(UserId),
     /// Upload sessions opened by one account (transfer/upload.md, Hostile Clients).
     ///
@@ -236,8 +238,7 @@ pub enum CounterKey {
     /// keyed on one is a map an unauthenticated caller grows a row at a time. Every refusal goes
     /// to [`Self::OidcAuthorizeRefused`] instead.
     ///
-    /// A per-source key is the better one and is waiting on the same missing fact as
-    /// [`Self::RegistrationSource`].
+    /// [`Self::OidcBeginSource`] is charged first, so no one address can spend this bucket.
     OidcAuthorize(String),
     /// Every OIDC authorize whose redirect the policy refused, in one bucket.
     ///
@@ -338,6 +339,71 @@ pub enum CounterKey {
     /// Keyed on the authenticated owner: every mint writes a capability row, and nothing else
     /// bounds how many an account can write.
     CapabilityMints(UserId),
+    /// Codes checked for one account, over every route that checks one (T5).
+    ///
+    /// Beside [`Self::SecondFactor`], which bounds one ceremony: a caller who holds the password
+    /// mints a fresh challenge at will, and only a key that ignores the challenge bounds that.
+    /// Reached only behind the password or a session, so a stranger cannot spend it.
+    SecondFactorAccount(UserId),
+    /// The one session a second-factor challenge may open, keyed on the challenge (T3).
+    ///
+    /// A one-hit budget as long as the challenge lives is exactly "already used", for the reason
+    /// [`Self::FederatedReportNonce`] is: charging it is the decision, so two codes racing on one
+    /// challenge open one session.
+    SecondFactorSpent(String),
+    /// Authenticator enrolments begun by one account.
+    SecondFactorEnrolment(UserId),
+    /// Passwords presented from one source address: sign-in, re-authentication and password
+    /// change (L2).
+    SignInSource(String),
+    /// The run of failed sign-ins against one presented address (L3), keyed on its keyed hash and
+    /// never on an account.
+    ///
+    /// So the store holds no addresses, and an address nobody registered is slowed exactly like
+    /// one somebody did (L4). Charged through [`CounterStore::back_off`], not
+    /// [`CounterStore::hit`].
+    SignInAddress(String),
+    /// Failed sign-ins presenting one sign-in device token (L5), keyed on the token's id.
+    SignInDevice(String),
+    /// Wrong passwords presented on one session, by re-authentication and password change (L6).
+    SessionReauth(String),
+    /// Ciphertext served to one source address through share links, in kibibytes.
+    ///
+    /// Keyed as [`Self::ShareSource`] is, in a partition of its own because the two count
+    /// different things.
+    ShareSourceBytes(String),
+    /// Ciphertext served through one share link, in kibibytes. Keyed on the opaque id.
+    ShareLinkBytes(String),
+    /// Token refreshes of one sign-in's lineage (design/sessions.md, L4).
+    ///
+    /// Keyed on the lineage a verified refresh token carries, so the key is one this server
+    /// signed. A stolen token and the honest client share the budget, and every other sign-in
+    /// keeps its own.
+    RefreshLineage(String),
+    /// Challenges issued to one account for signing out everywhere.
+    SignOutChallenge(UserId),
+    /// Provider sign-ins begun from one source address, by redirect or by device code.
+    ///
+    /// Keyed as [`Self::ShareSource`] is, and charged before [`Self::OidcAuthorize`],
+    /// [`Self::OidcAuthorizeRefused`] and [`Self::OidcDevice`], so one address cannot spend the
+    /// buckets everybody shares.
+    OidcBeginSource(String),
+    /// Provider callbacks presented from one source address, whether their `state` is known or
+    /// not.
+    OidcCallbackSource(String),
+    /// Enrollment codes issued to one account.
+    EnrollmentIssue(UserId),
+    /// Enrollment codes presented from one source address.
+    ///
+    /// Keyed as [`Self::ShareSource`] is, and charged before [`Self::EnrollmentRedemption`],
+    /// which is one bucket for the deployment.
+    EnrollmentRedeemSource(String),
+    /// Payloads relayed through one enrollment channel, posted or drained.
+    ///
+    /// Keyed on the channel once it is known to be live, so a made-up handle mints no key.
+    EnrollmentRelay(String),
+    /// Fetches of one account's master-key escrow and sealed identity, counted together.
+    RecoveryFetch(UserId),
 }
 
 /// Which of the two spellings an enrollment code was presented in.
@@ -374,7 +440,6 @@ impl CounterKey {
     /// The name this key travels under, for a log field.
     pub fn as_str(&self) -> &'static str {
         match self {
-            Self::LoginAttempts(_) => "login_attempts",
             Self::EnrollmentRedemption(_) => "enrollment_redemption",
             Self::EnrollmentRedemptionMalformed => "enrollment_redemption_malformed",
             Self::ShareLink(_) => "share_link",
@@ -403,6 +468,23 @@ impl CounterKey {
             Self::PeerPullErrors(_) => "peer_pull_errors",
             Self::PeerPullCpu(_) => "peer_pull_cpu",
             Self::CapabilityMints(_) => "capability_mints",
+            Self::RecoveryFetch(_) => "recovery_fetch",
+            Self::EnrollmentRelay(_) => "enrollment_relay",
+            Self::EnrollmentRedeemSource(_) => "enrollment_redeem_source",
+            Self::EnrollmentIssue(_) => "enrollment_issue",
+            Self::OidcCallbackSource(_) => "oidc_callback_source",
+            Self::OidcBeginSource(_) => "oidc_begin_source",
+            Self::SignOutChallenge(_) => "sign_out_challenge",
+            Self::RefreshLineage(_) => "refresh_lineage",
+            Self::ShareLinkBytes(_) => "share_link_bytes",
+            Self::ShareSourceBytes(_) => "share_source_bytes",
+            Self::SessionReauth(_) => "session_reauth",
+            Self::SignInDevice(_) => "sign_in_device",
+            Self::SignInAddress(_) => "sign_in_address",
+            Self::SignInSource(_) => "sign_in_source",
+            Self::SecondFactorEnrolment(_) => "second_factor_enrolment",
+            Self::SecondFactorSpent(_) => "second_factor_spent",
+            Self::SecondFactorAccount(_) => "second_factor_account",
         }
     }
 
@@ -414,7 +496,6 @@ impl CounterKey {
     /// and a [`Slot`] rather than a number, so it cannot name a partition the store lacks.
     fn partition_slot(&self) -> Slot {
         match self {
-            Self::LoginAttempts(_) => Slot::LoginAttempts,
             Self::EnrollmentRedemption(_) => Slot::EnrollmentRedemption,
             Self::EnrollmentRedemptionMalformed => Slot::EnrollmentRedemptionMalformed,
             Self::ShareLink(_) => Slot::ShareLink,
@@ -443,6 +524,23 @@ impl CounterKey {
             Self::PeerPullErrors(_) => Slot::PeerPullErrors,
             Self::PeerPullCpu(_) => Slot::PeerPullCpu,
             Self::CapabilityMints(_) => Slot::CapabilityMints,
+            Self::RecoveryFetch(_) => Slot::RecoveryFetch,
+            Self::EnrollmentRelay(_) => Slot::EnrollmentRelay,
+            Self::EnrollmentRedeemSource(_) => Slot::EnrollmentRedeemSource,
+            Self::EnrollmentIssue(_) => Slot::EnrollmentIssue,
+            Self::OidcCallbackSource(_) => Slot::OidcCallbackSource,
+            Self::OidcBeginSource(_) => Slot::OidcBeginSource,
+            Self::SignOutChallenge(_) => Slot::SignOutChallenge,
+            Self::RefreshLineage(_) => Slot::RefreshLineage,
+            Self::ShareLinkBytes(_) => Slot::ShareLinkBytes,
+            Self::ShareSourceBytes(_) => Slot::ShareSourceBytes,
+            Self::SessionReauth(_) => Slot::SessionReauth,
+            Self::SignInDevice(_) => Slot::SignInDevice,
+            Self::SignInAddress(_) => Slot::SignInAddress,
+            Self::SignInSource(_) => Slot::SignInSource,
+            Self::SecondFactorEnrolment(_) => Slot::SecondFactorEnrolment,
+            Self::SecondFactorSpent(_) => Slot::SecondFactorSpent,
+            Self::SecondFactorAccount(_) => Slot::SecondFactorAccount,
         }
     }
 
@@ -457,19 +555,26 @@ impl CounterKey {
     /// ceiling is a shared fate, and [`ceilings`] for each number's arithmetic.
     pub fn ceiling(&self) -> usize {
         match self {
-            Self::LoginAttempts(_) => ceilings::LOGIN_ATTEMPTS,
             Self::EnrollmentRedemption(_) => ceilings::ENROLLMENT_REDEMPTION,
             Self::EnrollmentRedemptionMalformed => ceilings::ENROLLMENT_REDEMPTION_MALFORMED,
-            Self::ShareLink(_) => ceilings::SHARE_LINK,
+            Self::ShareLink(_) | Self::ShareLinkBytes(_) => ceilings::SHARE_LINK,
             Self::DropLink(_) => ceilings::DROP_LINK,
-            Self::ShareSource(_) | Self::DropSource(_) | Self::RegistrationSource(_) => {
-                ceilings::SOURCE_ADDRESS
-            }
+            Self::ShareSource(_)
+            | Self::EnrollmentRedeemSource(_)
+            | Self::OidcCallbackSource(_)
+            | Self::OidcBeginSource(_)
+            | Self::ShareSourceBytes(_)
+            | Self::SignInSource(_)
+            | Self::DropSource(_)
+            | Self::RegistrationSource(_) => ceilings::SOURCE_ADDRESS,
             Self::UploadSessionsSource(_) => ceilings::UPLOAD_SESSIONS_SOURCE,
             Self::UploadChunksSource(_) => ceilings::UPLOAD_CHUNKS_SOURCE,
-            Self::DeepVerify(_) => ceilings::DEEP_VERIFY,
+            Self::DeepVerify(_)
+            | Self::RecoveryFetch(_)
+            | Self::EnrollmentIssue(_)
+            | Self::SignOutChallenge(_) => ceilings::DEEP_VERIFY,
             Self::UploadSessions(_) | Self::UploadChunks(_) => ceilings::UPLOADING_ACCOUNT,
-            Self::SecondFactor(_) => ceilings::SECOND_FACTOR,
+            Self::SecondFactor(_) | Self::SecondFactorSpent(_) => ceilings::SECOND_FACTOR,
             Self::OidcAuthorize(_) => ceilings::OIDC_AUTHORIZE,
             Self::OidcAuthorizeRefused => ceilings::OIDC_AUTHORIZE_REFUSED,
             Self::OidcDevice => ceilings::OIDC_DEVICE,
@@ -485,6 +590,13 @@ impl CounterKey {
             Self::FederatedHints(_) => ceilings::FEDERATED_HINTS,
             Self::FederatedHintNonce(_) => ceilings::FEDERATED_HINT_NONCE,
             Self::CapabilityMints(_) => ceilings::CAPABILITY_MINTS,
+            Self::EnrollmentRelay(_) => ceilings::ENROLLMENT_RELAY,
+            Self::SessionReauth(_) | Self::RefreshLineage(_) => ceilings::SESSION_REAUTH,
+            Self::SignInDevice(_) => ceilings::SIGN_IN_DEVICE,
+            Self::SignInAddress(_) => ceilings::SIGN_IN_ADDRESS,
+            Self::SecondFactorAccount(_) | Self::SecondFactorEnrolment(_) => {
+                ceilings::SECOND_FACTOR_ACCOUNT
+            }
         }
     }
 
@@ -492,8 +604,12 @@ impl CounterKey {
     /// that carries it. Paired with [`Self::as_str`], which names the kind.
     pub fn scope(&self) -> &str {
         match self {
-            Self::LoginAttempts(user)
+            Self::SecondFactorEnrolment(user)
+            | Self::SecondFactorAccount(user)
             | Self::DeepVerify(user)
+            | Self::RecoveryFetch(user)
+            | Self::EnrollmentIssue(user)
+            | Self::SignOutChallenge(user)
             | Self::UploadSessions(user)
             | Self::UploadChunks(user)
             | Self::CapabilityMints(user) => user.as_str(),
@@ -517,6 +633,18 @@ impl CounterKey {
             | Self::FederatedRequestNonce(scope)
             | Self::FederatedHints(scope)
             | Self::FederatedHintNonce(scope)
+            | Self::SecondFactorSpent(scope)
+            | Self::SignInSource(scope)
+            | Self::SignInAddress(scope)
+            | Self::SignInDevice(scope)
+            | Self::SessionReauth(scope)
+            | Self::ShareSourceBytes(scope)
+            | Self::ShareLinkBytes(scope)
+            | Self::RefreshLineage(scope)
+            | Self::OidcBeginSource(scope)
+            | Self::OidcCallbackSource(scope)
+            | Self::EnrollmentRedeemSource(scope)
+            | Self::EnrollmentRelay(scope)
             | Self::RegistrationSource(scope) => scope,
             // The two unit variants are each **one** global bucket by construction — that is why
             // they are unit variants rather than a scoped one carrying a sentinel string (see
@@ -551,6 +679,43 @@ impl Budget {
     }
 }
 
+/// How a run of failures makes the next attempt wait.
+///
+/// The first `free` failures cost nothing. The one after them makes the next attempt wait
+/// `first`, and each one after that doubles the wait, up to `cap`. A run nothing adds to for
+/// `quiet` is forgotten.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backoff {
+    /// How many failures cost no wait.
+    pub free: u32,
+    /// The first wait.
+    pub first: SignedDuration,
+    /// The longest one.
+    pub cap: SignedDuration,
+    /// How long after its last failure a run is forgotten. At least `cap`.
+    pub quiet: SignedDuration,
+}
+
+impl Backoff {
+    /// How long after the `failures`-th failure the next attempt may be made.
+    #[must_use]
+    pub fn delay(self, failures: u32) -> SignedDuration {
+        let Some(doublings) = failures.checked_sub(self.free + 1) else {
+            return SignedDuration::ZERO;
+        };
+        // Past thirty doublings the cap has long decided it, whatever the first wait is.
+        self.first
+            .checked_mul(1_i32 << doublings.min(30))
+            .map_or(self.cap, |delay| delay.min(self.cap))
+    }
+
+    /// When an attempt after `failures`, the last at `last`, may be made, if `at` is before it.
+    fn not_before(self, failures: u32, last: Timestamp, at: Timestamp) -> Option<Timestamp> {
+        let earliest = crate::store::deadline(last, self.delay(failures));
+        (at < earliest).then_some(earliest)
+    }
+}
+
 /// Whether the caller may proceed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
@@ -570,6 +735,40 @@ impl Verdict {
     /// Whether the caller may proceed.
     pub fn admits(self) -> bool {
         matches!(self, Self::Admitted { .. })
+    }
+}
+
+/// One admitted charge, as [`CounterStore::refund`] needs it to be taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Charged {
+    /// What was charged.
+    pub key: CounterKey,
+    /// When, exactly as the charge was told.
+    pub at: Timestamp,
+    /// The pacing it was charged under through [`CounterStore::back_off`], or `None` for one hit
+    /// against a [`Budget`].
+    pub backoff: Option<Backoff>,
+}
+
+impl Charged {
+    /// What a window opened at `opened_at` and holding `hits` becomes without this charge: the
+    /// hits that are left and the start they count from, or `None` when the charge is not known
+    /// to be in it and nothing may change.
+    ///
+    /// The one copy of the rule both adapters apply, under the lock that guards the window.
+    fn undone(&self, hits: u32, opened_at: Timestamp) -> Option<(u32, Timestamp)> {
+        let left = hits.checked_sub(1)?;
+        match self.backoff {
+            // A window that opened after the charge is a later one and never held it.
+            None => (opened_at <= self.at).then_some((left, opened_at)),
+            // A run starts again at each attempt, so any other start means somebody has tried
+            // since, or a success ended the run this was in. The attempt was admitted, so the
+            // wait before it was over: it is over again, and no shorter than it was.
+            Some(backoff) => (opened_at == self.at).then(|| {
+                let start = self.at.checked_sub(backoff.delay(left)).unwrap_or(self.at);
+                (left, start)
+            }),
+        }
     }
 }
 
@@ -627,6 +826,24 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
         at: Timestamp,
     ) -> StoreFuture<'a, Verdict>;
 
+    /// Take the next attempt of `key`'s run of failures, or say when it may be made.
+    ///
+    /// The other shape a limit has here: not so many per window, but a wait that grows with the
+    /// run ([`Backoff`]). An attempt is counted **as a failure when it is made**, and
+    /// [`Self::reset`] ends the run when it turns out to have succeeded, so a parallel burst
+    /// cannot get past the wait and a dropped request is not a free guess. An attempt before its
+    /// time is refused and **not** counted, or anybody could hold the wait at its longest by
+    /// hammering.
+    ///
+    /// Checking and counting are one operation, as they are in [`Self::hit`], and the errors are
+    /// the same. A key is charged through this or through [`Self::charge`], never both.
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict>;
+
     /// The verdict a hit *would* get, without charging one.
     ///
     /// Returns a [`Verdict`] and not a count, deliberately: handing back a number is handing
@@ -642,8 +859,21 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
     /// Clear `key`'s window.
     ///
     /// What a *successful* sign-in does to a failed-attempt counter: the policy counts
-    /// consecutive failures, so a success is not merely one more event, it ends the run.
+    /// consecutive failures, so a success is not merely one more event, it ends the run. It ends a
+    /// [`Self::back_off`] run too.
     fn reset<'a>(&'a self, key: &'a CounterKey) -> StoreFuture<'a, ()>;
+
+    /// Take back one admitted charge of one unit, answering whether it did.
+    ///
+    /// For work that ended without the decision the charge pays for. **Only that charge goes**,
+    /// and every other one stays, which is why this is not [`Self::reset`]: whoever can make the
+    /// work fail could otherwise clear a run of real failures. `false` means the charge could not
+    /// be told apart from a later one, because its window ended, the run was reset, or somebody
+    /// has attempted since in a [`Self::back_off`] run. It then stays, so a refund errs towards
+    /// counting and never forgives another caller's attempt.
+    ///
+    /// Call it at most once per charge.
+    fn refund<'a>(&'a self, charged: &'a Charged) -> StoreFuture<'a, bool>;
 }
 
 /// How many simultaneously live windows each [`CounterKey`] variant may hold.
@@ -652,14 +882,6 @@ pub trait CounterStore: std::fmt::Debug + Send + Sync {
 /// up for headroom. The budget bounds hits **per key**; it says nothing about how many keys
 /// exist, so the key rate is the assumption each number is built on and each is written down.
 pub mod ceilings {
-    /// [`CounterKey::LoginAttempts`](super::CounterKey::LoginAttempts) — 15-minute window, keyed
-    /// on an account.
-    ///
-    /// 900 s × ~1 account entering a failure window per second = 900. Rounded to ten thousand:
-    /// the key is an account id, so the true bound is the size of the directory, and a
-    /// deployment large enough to exceed this has other numbers to raise first.
-    pub const LOGIN_ATTEMPTS: usize = 10_000;
-
     /// [`CounterKey::EnrollmentRedemption`](super::CounterKey::EnrollmentRedemption) — keyed on
     /// one of the two [`EnrollmentSpelling`](super::EnrollmentSpelling)s, so two windows.
     ///
@@ -698,7 +920,7 @@ pub mod ceilings {
     /// [`CounterKey::DeepVerify`](super::CounterKey::DeepVerify) — 1-hour window, keyed on an
     /// authenticated account.
     ///
-    /// Bounded by the directory, as `LOGIN_ATTEMPTS` is, and reached only by accounts that asked
+    /// Bounded by the directory, as [`DEEP_VERIFY`] is, and reached only by accounts that asked
     /// for a deep scan in the last hour.
     pub const DEEP_VERIFY: usize = 10_000;
 
@@ -706,7 +928,7 @@ pub mod ceilings {
     /// [`CounterKey::UploadChunks`](super::CounterKey::UploadChunks) — 1-minute windows, keyed on
     /// an authenticated account.
     ///
-    /// Bounded by the directory, as `LOGIN_ATTEMPTS` is: only an account that uploaded in the
+    /// Bounded by the directory, as [`DEEP_VERIFY`] is: only an account that uploaded in the
     /// last minute holds a window, and no caller can mint a key without an account. Each variant
     /// is its own partition at this size.
     pub const UPLOADING_ACCOUNT: usize = 10_000;
@@ -783,7 +1005,7 @@ pub mod ceilings {
     ///
     /// Not caller-controlled: a peer origin reaches either key only off a capability this
     /// server minted, so the true bound is the size of the peer list an operator pinned. Ten
-    /// thousand is the same rounding as [`LOGIN_ATTEMPTS`], and for the same reason — a
+    /// thousand is the same rounding as [`DEEP_VERIFY`], and for the same reason — a
     /// deployment federating with more peers than that has other numbers to raise first.
     pub const PEER_ORIGIN: usize = 10_000;
 
@@ -845,15 +1067,43 @@ pub mod ceilings {
     pub const FEDERATED_HINT_NONCE: usize = 100_000;
 
     /// [`CounterKey::CapabilityMints`](super::CounterKey::CapabilityMints) — 1-hour window, keyed
-    /// on an authenticated account. Bounded by the directory, as `LOGIN_ATTEMPTS` is.
+    /// on an authenticated account. Bounded by the directory, as [`DEEP_VERIFY`] is.
     pub const CAPABILITY_MINTS: usize = 10_000;
+
+    /// [`CounterKey::SecondFactorAccount`](super::CounterKey::SecondFactorAccount) and
+    /// [`CounterKey::SecondFactorEnrolment`](super::CounterKey::SecondFactorEnrolment) — 1-hour
+    /// windows, keyed on an authenticated account and so bounded by the directory, as
+    /// [`DEEP_VERIFY`] is.
+    pub const SECOND_FACTOR_ACCOUNT: usize = 10_000;
+
+    /// [`CounterKey::SignInAddress`](super::CounterKey::SignInAddress) — 24-hour quiet period,
+    /// keyed on whatever string a caller presents.
+    ///
+    /// Caller-controlled, so the source budget is what bounds it: one address starts at most
+    /// 5,760 runs a day ([`budgets::SIGN_IN_SOURCE`](super::budgets::SIGN_IN_SOURCE)), and
+    /// 200,000 is 34 sources doing nothing else all day. Full, it refuses an address it holds no
+    /// run for, and a device that has signed in before never asks it.
+    pub const SIGN_IN_ADDRESS: usize = 200_000;
+
+    /// [`CounterKey::SignInDevice`](super::CounterKey::SignInDevice) — 24-hour window, keyed on a
+    /// token this server signed after a sign-in, so bounded by the devices that have signed in.
+    pub const SIGN_IN_DEVICE: usize = 10_000;
+
+    /// [`CounterKey::SessionReauth`](super::CounterKey::SessionReauth) — 15-minute window, keyed
+    /// on a live session, so bounded by the directory.
+    pub const SESSION_REAUTH: usize = 10_000;
+
+    /// [`CounterKey::EnrollmentRelay`](super::CounterKey::EnrollmentRelay) — one-minute window,
+    /// keyed on a live channel, so bounded by the codes redeemed in ten minutes
+    /// ([`ENROLLMENT_REDEMPTION`](super::budgets::ENROLLMENT_REDEMPTION)).
+    pub const ENROLLMENT_RELAY: usize = 10_000;
 }
 
 /// A deterministic in-memory adapter.
 ///
 /// Windows are purged as they lapse, and each [`CounterKey`] variant is bounded in a partition of
 /// its own; see the module docs.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct InMemoryCounters {
     /// Set by [`InMemoryCounters::with_ceiling`], and then the ceiling of **every** partition.
     /// `None` in production, where each variant carries its own.
@@ -899,7 +1149,6 @@ macro_rules! partition_slots {
 }
 
 partition_slots!(
-    LoginAttempts,
     EnrollmentRedemption,
     EnrollmentRedemptionMalformed,
     ShareLink,
@@ -928,6 +1177,23 @@ partition_slots!(
     PeerPullErrors,
     PeerPullCpu,
     CapabilityMints,
+    RecoveryFetch,
+    EnrollmentRelay,
+    EnrollmentRedeemSource,
+    EnrollmentIssue,
+    OidcCallbackSource,
+    OidcBeginSource,
+    SignOutChallenge,
+    RefreshLineage,
+    ShareLinkBytes,
+    ShareSourceBytes,
+    SessionReauth,
+    SignInDevice,
+    SignInAddress,
+    SignInSource,
+    SecondFactorEnrolment,
+    SecondFactorSpent,
+    SecondFactorAccount,
 );
 
 /// One variant's windows, behind that variant's own lock, with a lock-free hint of when the
@@ -974,6 +1240,15 @@ impl Partition {
 /// The partitioned window map: one independently locked map per [`CounterKey`] variant,
 /// indexed by [`CounterKey::partition_index`].
 type Partitions = [Partition; PARTITION_COUNT];
+
+impl Default for InMemoryCounters {
+    fn default() -> Self {
+        Self {
+            ceiling_override: None,
+            windows: std::array::from_fn(|_| Partition::default()),
+        }
+    }
+}
 
 impl InMemoryCounters {
     /// An empty set of counters, each variant bounded by its own [`CounterKey::ceiling`].
@@ -1024,6 +1299,36 @@ impl InMemoryCounters {
         self.ceiling_override.unwrap_or_else(|| key.ceiling())
     }
 
+    /// Refuse `key` when its partition holds `occupancy` windows and none of them is its own.
+    ///
+    /// Only a key with no window yet can be refused, and only by its own partition's occupancy. A
+    /// key already being counted keeps being counted, and another variant's flood is not visible
+    /// here at all.
+    fn room_for(
+        &self,
+        key: &CounterKey,
+        held: bool,
+        occupancy: usize,
+    ) -> Result<(), crate::store::StoreError> {
+        let ceiling = self.ceiling_for(key);
+        if held || occupancy < ceiling {
+            return Ok(());
+        }
+        tracing::warn!(
+            counter = key.as_str(),
+            windows = occupancy,
+            ceiling,
+            "a counter partition is full; a hit was refused rather than counted"
+        );
+        Err(crate::store::StoreError::Rejected {
+            store: COUNTER_STORE,
+            detail: format!(
+                "{ceiling} open windows is the ceiling for `{}`",
+                key.as_str()
+            ),
+        })
+    }
+
     /// `key`'s partition. Infallible: [`CounterKey::partition_index`] is a [`Slot`]'s
     /// discriminant, and [`PARTITION_COUNT`] is counted from the same declaration.
     fn partition(&self, key: &CounterKey) -> &Partition {
@@ -1044,6 +1349,18 @@ impl InMemoryCounters {
         partition
             .next_lapse_ms
             .store(next_lapse_ms, Ordering::Relaxed);
+    }
+
+    /// [`Self::purge_others`], traced under the key whose write did it.
+    fn sweep_others(&self, key: &CounterKey, own: usize, now: Timestamp) {
+        let swept = self.purge_others(own, now);
+        if swept > 0 {
+            tracing::trace!(
+                counter = key.as_str(),
+                swept,
+                "a hit collected lapsed windows from other partitions"
+            );
+        }
     }
 
     /// Purge every partition except `own` that holds a lapsed window and that nobody else
@@ -1133,14 +1450,7 @@ impl CounterStore for InMemoryCounters {
         Box::pin(async move {
             let own = key.partition_index();
             let partition = self.partition(key);
-            let swept = self.purge_others(own, at);
-            if swept > 0 {
-                tracing::trace!(
-                    counter = key.as_str(),
-                    swept,
-                    "a hit collected lapsed windows from other partitions"
-                );
-            }
+            self.sweep_others(key, own, at);
 
             // Everything from here is under this key's partition lock alone: the charge and the
             // decision stay one critical section, and no other variant's caller waits on it.
@@ -1148,26 +1458,8 @@ impl CounterStore for InMemoryCounters {
             Self::purge(partition, &mut windows, at);
 
             let held = windows.get(key).copied();
-            let ceiling = self.ceiling_for(key);
             let occupancy = windows.len();
-            // Only a key with no window yet can be refused, and only by its own partition's
-            // occupancy. A key already being counted keeps being counted, and another variant's
-            // flood is not visible here at all.
-            if held.is_none() && occupancy >= ceiling {
-                tracing::warn!(
-                    counter = key.as_str(),
-                    windows = occupancy,
-                    ceiling,
-                    "a counter partition is full; a hit was refused rather than counted"
-                );
-                return Err(crate::store::StoreError::Rejected {
-                    store: COUNTER_STORE,
-                    detail: format!(
-                        "{ceiling} open windows is the ceiling for `{}`",
-                        key.as_str()
-                    ),
-                });
-            }
+            self.room_for(key, held.is_some(), occupancy)?;
             let (decision, live) = verdict(held, units, budget, at);
 
             match decision {
@@ -1205,6 +1497,41 @@ impl CounterStore for InMemoryCounters {
         })
     }
 
+    fn back_off<'a>(
+        &'a self,
+        key: &'a CounterKey,
+        backoff: Backoff,
+        at: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        Box::pin(async move {
+            self.sweep_others(key, key.partition_index(), at);
+            let partition = self.partition(key);
+            let mut windows = lock(&partition.windows);
+            Self::purge(partition, &mut windows, at);
+
+            let run = windows.get(key).copied();
+            if let Some(retry_after) =
+                run.and_then(|run| backoff.not_before(run.hits, run.opened_at, at))
+            {
+                tracing::info!(counter = key.as_str(), %retry_after, "a delay engaged");
+                return Ok(Verdict::Limited { retry_after });
+            }
+            self.room_for(key, run.is_some(), windows.len())?;
+            // The window opens again at every failure, so its start is when the last one was.
+            let failures = run.map_or(0, |run| run.hits).saturating_add(1);
+            let updated = Window {
+                hits: failures,
+                opened_at: at,
+                purge_after: crate::store::deadline(at, backoff.quiet),
+            };
+            windows.insert(key.clone(), updated);
+            partition.note_lapse(updated.purge_after);
+            Ok(Verdict::Admitted {
+                remaining: backoff.free.saturating_sub(failures),
+            })
+        })
+    }
+
     fn peek<'a>(
         &'a self,
         key: &'a CounterKey,
@@ -1227,6 +1554,42 @@ impl CounterStore for InMemoryCounters {
             Ok(())
         })
     }
+
+    fn refund<'a>(&'a self, charged: &'a Charged) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let key = &charged.key;
+            let partition = self.partition(key);
+            let mut windows = lock(&partition.windows);
+            let Some((held, (hits, opened_at))) = windows.get(key).copied().and_then(|held| {
+                let undone = charged.undone(held.hits, held.opened_at)?;
+                Some((held, undone))
+            }) else {
+                tracing::debug!(counter = key.as_str(), "a charge was not refunded");
+                return Ok(false);
+            };
+            if hits == 0 {
+                windows.remove(key);
+            } else {
+                let updated = Window {
+                    hits,
+                    opened_at,
+                    purge_after: charged.backoff.map_or(held.purge_after, |backoff| {
+                        crate::store::deadline(opened_at, backoff.quiet)
+                    }),
+                };
+                windows.insert(key.clone(), updated);
+                partition.note_lapse(updated.purge_after);
+            }
+            tracing::debug!(counter = key.as_str(), hits, "a charge was refunded");
+            Ok(true)
+        })
+    }
+}
+
+/// How many kibibytes `bytes` is charged as: rounded up, so nothing is free.
+#[must_use]
+pub fn kibibytes(bytes: u64) -> u32 {
+    u32::try_from(bytes.div_ceil(1024)).unwrap_or(u32::MAX)
 }
 
 /// The counter module's collaborators.
@@ -1255,6 +1618,104 @@ impl CounterContext {
         budget: Budget,
     ) -> Result<Verdict, crate::store::StoreError> {
         self.counters.hit(key, budget, self.clock.now()).await
+    }
+
+    /// Charge one hit and answer only what a route has to refuse with, already logged.
+    ///
+    /// The three refusals every limited route owes: over budget, a full partition (F3), and a
+    /// store that could not answer, which refuses too (F1).
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn admit(&self, key: &CounterKey, budget: Budget) -> Result<(), Refusal> {
+        self.settle(key, budget, self.hit(key, budget).await)
+    }
+
+    /// [`Self::admit`] for a request that costs `bytes` of the kibibytes `budget` counts.
+    ///
+    /// All or nothing, and a window nothing has been charged to admits any cost
+    /// ([`CounterStore::charge`]).
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn admit_bytes(
+        &self,
+        key: &CounterKey,
+        bytes: u64,
+        budget: Budget,
+    ) -> Result<(), Refusal> {
+        let answer = self.charge(key, kibibytes(bytes), budget).await;
+        self.settle(key, budget, answer)
+    }
+
+    /// [`Self::admit`], returning the charge so [`Self::refund`] can take it back.
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn admit_refundable(
+        &self,
+        key: CounterKey,
+        budget: Budget,
+    ) -> Result<Charged, Refusal> {
+        let at = self.clock.now();
+        let answer = self.counters.hit(&key, budget, at).await;
+        self.settle(&key, budget, answer)?;
+        Ok(Charged {
+            key,
+            at,
+            backoff: None,
+        })
+    }
+
+    /// [`CounterStore::back_off`], answering as [`Self::admit_refundable`] does.
+    ///
+    /// # Errors
+    ///
+    /// The [`Refusal`] to render.
+    pub async fn back_off(&self, key: CounterKey, backoff: Backoff) -> Result<Charged, Refusal> {
+        let at = self.clock.now();
+        let answer = self.counters.back_off(&key, backoff, at).await;
+        self.settle(&key, Budget::new(backoff.free, backoff.cap), answer)?;
+        Ok(Charged {
+            key,
+            at,
+            backoff: Some(backoff),
+        })
+    }
+
+    /// Take back a charge whose work reached no decision ([`CounterStore::refund`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::hit`]. The charge then stays.
+    pub async fn refund(&self, charged: &Charged) -> Result<bool, crate::store::StoreError> {
+        self.counters.refund(charged).await
+    }
+
+    /// The [`Refusal`] a charge or a peek against `key` amounts to.
+    fn settle(
+        &self,
+        key: &CounterKey,
+        budget: Budget,
+        answer: Result<Verdict, crate::store::StoreError>,
+    ) -> Result<(), Refusal> {
+        match answer {
+            Ok(Verdict::Admitted { .. }) => Ok(()),
+            // The store logged it, with the key's name.
+            Ok(Verdict::Limited { retry_after }) => Err(Refusal::Limited { retry_after }),
+            Err(error) => Err(
+                if let Some(retry_after) = self.capacity_refusal(&error, budget) {
+                    tracing::warn!(%error, limiter = key.as_str(), "a limiter is at capacity");
+                    Refusal::AtCapacity { retry_after }
+                } else {
+                    tracing::error!(%error, limiter = key.as_str(), "a limiter could not be reached");
+                    Refusal::Unreachable
+                },
+            ),
+        }
     }
 
     /// Charge `units` and decide: the weighted [`Self::hit`] (see [`CounterStore::charge`]).
@@ -1299,7 +1760,7 @@ impl CounterContext {
     ///
     /// `Some(retry_after)` when the partition was full — the limiter working as designed, which
     /// a route renders `429 error.*_at_capacity` — and `None` when the store could not answer at
-    /// all, which stays a `500`. One method rather than a predicate plus a clock read at three
+    /// all, which stays a `503`. One method rather than a predicate plus a clock read at three
     /// call sites, because the half that is easy to forget is the deadline.
     ///
     /// The refusal is fail-closed either way; this decides only the answer.
@@ -1312,11 +1773,28 @@ impl CounterContext {
     }
 }
 
+/// Why [`CounterContext::admit`] did not let a request through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The key's budget is spent until `retry_after`.
+    Limited {
+        /// When the window ends.
+        retry_after: Timestamp,
+    },
+    /// The key's partition is full until, at the latest, `retry_after`.
+    AtCapacity {
+        /// When every window open now has ended.
+        retry_after: Timestamp,
+    },
+    /// The counter store could not answer.
+    Unreachable,
+}
+
 /// Whether a [`CounterStore`] failure was the partition ceiling rather than a broken store.
 ///
 /// The two failures arrive as one `Result::Err` and mean opposite things to a caller: a full
 /// partition is the limiter working as designed and clears on its own within the window, while
-/// anything else is a store that could not answer. A route that renders both as `500` tells a
+/// anything else is a store that could not answer. A route that renders both as `503` tells a
 /// client to report an outage and tells an operator to go looking for one, so every route that
 /// charges a caller-influenced key asks this and answers `429 error.*_at_capacity` when it is
 /// true.

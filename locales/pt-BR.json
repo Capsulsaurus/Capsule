@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "Esta conta está bloqueada após muitas tentativas de login sem sucesso.",
+  "error.auth.at_capacity": {
+    "message": "Muitas pessoas estão usando isso agora. Tente novamente em instantes.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "Confirme que é você entrando novamente e tente outra vez.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "Essa não é a sua senha atual.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Já existe uma conta com esse endereço de e-mail aqui. Entre com a senha dela.",
+    "message": "Já existe uma conta com esse endereço de e-mail aqui, e ela não está vinculada a este login. Entre com a senha dela, se este servidor permitir, ou peça a quem administra o servidor para vincular a conta.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Há muitos logins em andamento no momento. Tente novamente em instantes.",
@@ -9788,6 +9793,11 @@
     "message": "O login único não está configurado neste servidor.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "Esse login não pode retornar a este app.",
@@ -10323,6 +10333,11 @@
     "message": "Entre novamente.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "O Capsule não conseguiu verificar seu login agora. Tente novamente.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "Parte dessa solicitação não fez sentido.",

@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "由於登入失敗次數過多，此帳號已被鎖定。",
+  "error.auth.at_capacity": {
+    "message": "目前使用的人太多，請稍後再試。",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "請重新登入以確認是您本人，然後再試一次。",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "這不是您目前的密碼。",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "此處已有使用該電子郵件地址的帳號。請改用該帳號的密碼登入。",
+    "message": "此處已有使用該電子郵件地址的帳號，且未與此登入方式連結。如果此伺服器允許，請使用該帳號的密碼登入，或請伺服器的管理者連結該帳號。",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "目前正在進行的登入過多，請稍後再試。",
@@ -9788,6 +9793,11 @@
     "message": "此伺服器尚未設定單一登入。",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "您的身分提供者未確認對此帳號的重新登入。請再試一次，並以同一身分登入。",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "此次登入無法返回此 App。",
@@ -10323,6 +10333,11 @@
     "message": "請重新登入。",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule 暫時無法核實你的登入狀態，請重試。",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "該請求中有部分內容無法解讀。",

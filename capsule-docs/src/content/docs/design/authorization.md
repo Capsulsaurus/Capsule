@@ -10,6 +10,7 @@ governs:
   - capsule-core/src/crypto/provenance/action.rs
   - capsule-core/src/crypto/verify_asset.rs
   - capsule-core/src/crypto/membership.rs
+  - capsule-server/src/auth/freshness.rs
   - capsule-server/src/membership
   - capsule-server/src/routes/ops.rs
   - capsule-server/src/routes/roster.rs
@@ -161,17 +162,17 @@ A session token alone must not authorize an operation that would let a thief kee
 
 F1. Issuing an enrollment code requires a fresh credential. Otherwise a stolen session enrolls its own device.
 
-F2 (planned #1373). Beginning TOTP enrolment requires one. Otherwise a thief binds an authenticator and locks the owner out.
+F2. Beginning TOTP enrolment requires one. Otherwise a thief binds an authenticator and locks the owner out.
 
-F3 (planned #1373). Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
+F3. Storing or replacing the master-key escrow or the sealed identity requires one. Otherwise a thief overwrites the recovery path.
 
-F4. A refresh carries the credential instant forward and never resets it. Re-authentication by password resets it, and so does changing the password, which proves the current one. Re-authentication through a provider is planned (:rule[design/oidc#O15]), and until :rule[design/oidc#O14] is built a provider cookie counts as fresh.
+F4. A refresh carries the credential instant forward and never resets it. Re-authentication resets it, by password or through a provider (:rule[design/oidc#O15]), and so does changing the password, which proves the current one. A provider sign-in is as fresh as the provider says it is (:rule[design/oidc#O14]).
 
 F5. A stale session is refused with a code that tells the client to prove a credential again.
 
 :::
 
-::source{file="capsule-server/src/enrollment/mod.rs" symbol="FRESH_AUTH_WINDOW"}
+::source{file="capsule-server/src/auth/freshness.rs" symbol="FRESH_AUTH_WINDOW"}
 
 ## Rate Limits
 
@@ -183,7 +184,7 @@ An index or ledger that cannot answer refuses the write and applies nothing. The
 
 ## Validation
 
-Client: `verify_asset/tests.rs::accept_valid_non_create_chaining_to_head`, `verify_asset/tests.rs::reject_reader_signed_no_write_capability`, `verify_asset/tests.rs::reject_removed_writer_wrong_epoch_key`, `verify_asset/tests.rs::reject_unknown_device` and `verify_asset/tests.rs::reject_forged_chain_stale_prior`. Write surface: `ops.rs::a_manifest_that_does_not_chain_is_a_stale_revival`, `ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`, `ops.rs::an_unknown_action_is_refused`, `ops.rs::a_restore_after_the_retention_window_is_refused`, `ops.rs::a_reader_a_former_member_and_a_stranger_cannot_apply_an_op` and `ops.rs::a_members_op_is_checked_against_the_members_own_directory`. Roster: `roster.rs::a_roster_not_attested_by_a_live_owner_device_is_refused`, `roster.rs::a_version_far_above_the_held_one_is_refused_and_the_next_roster_still_applies` and `roster.rs::a_removal_that_does_not_advance_the_epoch_is_refused_and_revokes_nobody`. Freshness: `enroll.rs::a_stolen_session_token_cannot_start_a_device_add`. The whole lifecycle runs in `capsule-e2e/tests/case_07_lifecycle.rs`.
+Client: `verify_asset/tests.rs::accept_valid_non_create_chaining_to_head`, `verify_asset/tests.rs::reject_reader_signed_no_write_capability`, `verify_asset/tests.rs::reject_removed_writer_wrong_epoch_key`, `verify_asset/tests.rs::reject_unknown_device` and `verify_asset/tests.rs::reject_forged_chain_stale_prior`. Write surface: `ops.rs::a_manifest_that_does_not_chain_is_a_stale_revival`, `ops.rs::a_replayed_manifest_returns_the_same_response_and_writes_nothing`, `ops.rs::an_unknown_action_is_refused`, `ops.rs::a_restore_after_the_retention_window_is_refused`, `ops.rs::a_reader_a_former_member_and_a_stranger_cannot_apply_an_op` and `ops.rs::a_members_op_is_checked_against_the_members_own_directory`. Roster: `roster.rs::a_roster_not_attested_by_a_live_owner_device_is_refused`, `roster.rs::a_version_far_above_the_held_one_is_refused_and_the_next_roster_still_applies` and `roster.rs::a_removal_that_does_not_advance_the_epoch_is_refused_and_revokes_nobody`. Freshness: `enroll.rs::a_stolen_session_token_cannot_start_a_device_add`, `totp.rs::a_stale_session_cannot_bind_an_authenticator` and `escrow.rs::a_stale_session_cannot_overwrite_the_recovery_path`. The whole lifecycle runs in `capsule-e2e/tests/case_07_lifecycle.rs`.
 
 Nothing tests the planned rules.
 

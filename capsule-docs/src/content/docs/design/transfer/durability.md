@@ -105,7 +105,7 @@ E5. A blob the collector has marked, or one under a moderation hold, is stored b
 
 E6. `deep` is absent when no scan ran, which a client distinguishes from `intact`. A throttled blob reports `rate_limited` and still gets its structural verdict.
 
-E7 (planned #1442). A deep check spends the account's budget by bytes re-read ([](/design/authorization/#rate-limits)). Today it counts requests.
+E7. A deep check spends the account's budget by bytes re-read ([](/design/authorization/#rate-limits)).
 
 E8 (planned #1598). A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
 
@@ -155,7 +155,7 @@ S1. The client draws a fresh 32-byte nonce per request. The signature covers it,
 
 S2. The attestation's version and fields keep it from being mistaken for a receipt, which the same key signs.
 
-S3. Signing spends the deep-verify budget once. A throttled signed request is refused whole with `429`, never downgraded to an unsigned answer.
+S3. Signing spends 64 MiB of the deep-verify budget. A throttled signed request is refused whole with `429`, never downgraded to an unsigned answer.
 
 S4. The client accepts it only if the signature verifies under a pinned key, the nonce is its own, and the verdicts answer exactly the assets and hashes asked about, in order. It acts on the verdicts inside the signed core.
 

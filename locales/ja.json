@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "サインインの失敗が多すぎるため、このアカウントはロックされています。",
+  "error.auth.at_capacity": {
+    "message": "現在、利用者が多すぎます。しばらくしてからもう一度お試しください。",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "もう一度サインインして本人確認を行ってから、再試行してください。",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "現在のパスワードが正しくありません。",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "そのメールアドレスのアカウントはすでに存在します。代わりにそのアカウントのパスワードでサインインしてください。",
+    "message": "そのメールアドレスのアカウントはすでに存在し、このサインイン方法にはリンクされていません。このサーバーで許可されている場合はそのアカウントのパスワードでサインインするか、サーバーの管理者にアカウントのリンクを依頼してください。",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "進行中のサインインが多すぎます。しばらくしてからもう一度お試しください。",
@@ -9788,6 +9793,11 @@
     "message": "このサーバーではシングルサインオンが設定されていません。",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "ID プロバイダーがこのアカウントへの新たなサインインを確認しませんでした。もう一度、同じユーザーとしてサインインしてください。",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "そのサインインはこのアプリに戻ることができません。",
@@ -10323,6 +10333,11 @@
     "message": "もう一度サインインしてください。",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule は現在サインイン状態を確認できませんでした。もう一度お試しください。",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "そのリクエストの一部が正しくありません。",

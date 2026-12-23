@@ -4,7 +4,7 @@
 //! server just sent is one its own description predicts. The other direction — every response
 //! the description promises has been produced by *some* test — is
 //! `every_declared_response_is_exercised` in `conformance.rs`, and it is why the unhappy paths
-//! below are as thorough as the happy ones: a 423 nothing produces is exactly a declared-but-
+//! below are as thorough as the happy ones: a 429 nothing produces is exactly a declared-but-
 //! unreachable status, the defect pointing the other way.
 //!
 //! Nothing here needs a container. The session store is the deterministic in-memory
@@ -13,12 +13,14 @@
 
 mod support;
 
+use capsule_server::activity::{ActivityKind, ActivityStore as _};
 use capsule_server::auth::{ACCESS_TOKEN_TTL, TokenKind};
+use capsule_server::counter::budgets;
 use capsule_server::routes::auth::TokenResponse;
-use capsule_server::store::{AuthStateStore, Clock, SessionId};
+use capsule_server::store::{AuthStateStore, Clock, LineageId, SessionId};
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{EMAIL, Fixture, PASSWORD, SESSION_HARD_CAP, SESSION_TTL, user};
 
 /// Post a JSON body to `path`, as a well-formed client would.
@@ -233,24 +235,179 @@ async fn a_wrong_password_and_an_unknown_account_are_the_same_answer() {
     fixture.client.assert_conformance();
 }
 
+/// Sign in from `address`, presenting `device_token` if there is one.
+async fn login_from(
+    fixture: &Fixture,
+    address: &str,
+    email: &str,
+    password: &str,
+    device_token: Option<&str>,
+) -> kynos::test::TestResponse {
+    let mut body = json!({ "email": email, "password": password });
+    if let Some(token) = device_token {
+        body["device_token"] = json!(token);
+    }
+    fixture
+        .client
+        .post("/v1/auth/login")
+        .header("accept", "application/json")
+        .peer(std::net::SocketAddr::new(
+            address.parse().expect("a test address"),
+            40_000,
+        ))
+        .json(&body)
+        .send()
+        .await
+}
+
 #[tokio::test]
-async fn a_locked_account_is_refused_with_423_and_says_so() {
-    // A status that must be declared, not merely rendered. It is reachable — lockout is
-    // account state the directory owns, not a counter — so it is documented rather than deleted,
-    // and a correct password still gets it, which is exactly why it must be distinguishable
-    // from a 401.
+async fn failures_make_the_next_sign_in_wait_and_never_lock_the_account() {
     let fixture = Fixture::working();
-    fixture.accounts.lock(EMAIL);
+    fixture.slow_address(EMAIL).await;
 
-    let body: serde_json::Value = post_json!(
-        fixture.client,
-        "/v1/auth/login",
-        json!({ "email": EMAIL, "password": PASSWORD })
+    let refused = login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_rate_limited(&refused, &fixture);
+
+    // The correct password works the moment the wait is over, and ends the run.
+    fixture.clock.advance(SignedDuration::from_secs(1));
+    login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None)
+        .await
+        .assert_status(StatusCode::OK);
+    fixture.slow_address(EMAIL).await;
+
+    fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn an_unknown_address_is_slowed_exactly_like_a_known_one() {
+    let fixture = Fixture::working();
+    let mut answers = Vec::new();
+    for email in [EMAIL, "nobody@example.test"] {
+        fixture.slow_address(email).await;
+        let refused = login_from(&fixture, "203.0.113.9", email, "a guess", None).await;
+        refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+        let mut body: serde_json::Value = refused.json();
+        body.as_object_mut()
+            .expect("a problem is an object")
+            .remove(capsule_server::problem::REQUEST_ID_MEMBER);
+        answers.push(body);
+    }
+    assert_eq!(
+        answers[0], answers[1],
+        "a wait must not say an account exists"
+    );
+}
+
+#[tokio::test]
+async fn a_device_that_has_signed_in_before_gets_in_while_strangers_are_slowed() {
+    let fixture = Fixture::working();
+    let token = login(&fixture)
+        .await
+        .device_token
+        .expect("a password sign-in returns a device token");
+    fixture.slow_address(EMAIL).await;
+
+    login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, None)
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    login_from(&fixture, "203.0.113.9", EMAIL, PASSWORD, Some(&token))
+        .await
+        .assert_status(StatusCode::OK);
+
+    // Bound to its address: at another one it is worth nothing.
+    fixture.slow_address("nobody@example.test").await;
+    login_from(
+        &fixture,
+        "203.0.113.9",
+        "nobody@example.test",
+        "a guess",
+        Some(&token),
     )
-    .assert_status(StatusCode::LOCKED)
-    .json();
+    .await
+    .assert_status(StatusCode::TOO_MANY_REQUESTS);
+}
 
-    assert_eq!(code_of(&body), "error.auth.account_locked");
+#[tokio::test]
+async fn sign_ins_are_limited_per_source_whatever_address_they_try() {
+    let fixture = Fixture::working();
+    for n in 0..capsule_server::counter::budgets::SIGN_IN_SOURCE.limit {
+        login_from(
+            &fixture,
+            "203.0.113.7",
+            &format!("sweep-{n}@example.test"),
+            "a guess",
+            None,
+        )
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    let refused = login_from(&fixture, "203.0.113.7", EMAIL, PASSWORD, None).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_rate_limited(&refused, &fixture);
+    login_from(&fixture, "203.0.113.8", EMAIL, PASSWORD, None)
+        .await
+        .assert_status(StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_strangers_failures_do_not_stop_an_owner_proving_a_password_again() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.slow_address(EMAIL).await;
+    let reauthenticate = |password: &'static str| {
+        fixture
+            .client
+            .post("/v1/auth/reauthenticate")
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+            .json(&json!({ "password": password }))
+            .send()
+    };
+    reauthenticate(PASSWORD).await.assert_status(StatusCode::OK);
+
+    for _ in 0..capsule_server::counter::budgets::SESSION_REAUTH.limit {
+        reauthenticate("a guess")
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    let refused = reauthenticate(PASSWORD).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_rate_limited(&refused, &fixture);
+}
+
+#[tokio::test]
+async fn an_outage_is_not_counted_as_a_wrong_password() {
+    let fixture = Fixture::working();
+    let pair = login(&fixture).await;
+    let bearer = format!("Bearer {}", pair.access_token);
+    let token = pair.device_token.expect("a sign-in returns a device token");
+    let from = |n: u32| format!("203.0.113.{n}");
+    // Past each budget: the address's free failures, the device's ten and the session's five.
+    fixture.accounts.set_unavailable(true);
+    for n in 0..=capsule_server::counter::budgets::SIGN_IN_DEVICE.limit {
+        for device_token in [None, Some(token.as_str())] {
+            login_from(&fixture, &from(n), EMAIL, PASSWORD, device_token)
+                .await
+                .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+        }
+        fixture
+            .client
+            .post("/v1/auth/reauthenticate")
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+            .json(&json!({ "password": PASSWORD }))
+            .send()
+            .await
+            .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    fixture.accounts.set_unavailable(false);
+    login_from(&fixture, &from(99), EMAIL, "a guess", Some(&token))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    // And the address still has every free failure it began with.
+    fixture.slow_address(EMAIL).await;
 
     fixture.client.assert_conformance();
 }
@@ -265,7 +422,7 @@ async fn login_answers_500_when_the_account_directory_cannot_answer() {
         "/v1/auth/login",
         json!({ "email": EMAIL, "password": PASSWORD })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
 
     assert_eq!(code_of(&body), "error.auth.unavailable");
@@ -293,7 +450,7 @@ async fn login_answers_500_when_the_session_cannot_be_opened() {
         "/v1/auth/login",
         json!({ "email": EMAIL, "password": PASSWORD })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 
     fixture.client.assert_conformance();
 }
@@ -546,35 +703,161 @@ async fn a_lowered_hard_cap_ends_a_lineage_past_it_rather_than_rotating_it() {
     fixture.client.assert_conformance();
 }
 
-#[tokio::test]
-async fn a_refresh_token_is_spent_by_the_first_use() {
-    let fixture = Fixture::working();
-
-    let first: TokenResponse = post_json!(
-        fixture.client,
-        "/v1/auth/login",
-        json!({ "email": EMAIL, "password": PASSWORD })
-    )
-    .assert_status(StatusCode::OK)
-    .json();
-
+/// Present `token` to the refresh route.
+async fn present_refresh(fixture: &Fixture, token: &str) -> kynos::test::TestResponse {
     post_json!(
         fixture.client,
         "/v1/auth/refresh",
-        json!({ "refresh_token": first.refresh_token })
+        json!({ "refresh_token": token })
     )
-    .assert_status(StatusCode::OK);
+}
 
-    let replayed: serde_json::Value = post_json!(
-        fixture.client,
-        "/v1/auth/refresh",
-        json!({ "refresh_token": first.refresh_token })
-    )
-    .assert_status(StatusCode::UNAUTHORIZED)
-    .json();
+/// The account's events of `kind`, each with its subject.
+async fn subjects_of(fixture: &Fixture, kind: ActivityKind) -> Vec<Option<String>> {
+    fixture.activity_settled().await;
+    fixture
+        .activity
+        .recent(&user(), jiff::Timestamp::MIN, 1_000)
+        .await
+        .expect("the in-memory log reads")
+        .into_iter()
+        .filter(|event| event.kind == kind)
+        .map(|event| event.subject)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_replayed_refresh_token_ends_its_lineage_and_no_other() {
+    let fixture = Fixture::working();
+    let first = login(&fixture).await;
+    let elsewhere = login(&fixture).await;
+    let stolen: TokenResponse = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let live = fixture
+        .tokens
+        .verify(&stolen.refresh_token, TokenKind::Refresh)
+        .expect("verifies")
+        .session;
+
+    // Past the retry window, the spent token appearing again means two parties hold it.
+    fixture.clock.advance(SignedDuration::from_secs(61));
+    let replayed: serde_json::Value = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED)
+        .json();
     assert_eq!(code_of(&replayed), "error.auth.session_expired");
 
+    present_refresh(&fixture, &stolen.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked).await,
+        [Some(live.as_str().to_owned())],
+        "one event for the one session closed"
+    );
+    present_refresh(&fixture, &elsewhere.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
+
     fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn a_prompt_retry_of_a_refresh_answers_with_the_same_successor() {
+    let fixture = Fixture::working();
+    let first = login(&fixture).await;
+    let session_of = |pair: &TokenResponse| {
+        fixture
+            .tokens
+            .verify(&pair.refresh_token, TokenKind::Refresh)
+            .expect("verifies")
+            .session
+    };
+    let lost: TokenResponse = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+
+    fixture.clock.advance(SignedDuration::from_secs(60));
+    let retried: TokenResponse = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(session_of(&retried), session_of(&lost));
+
+    // Once the successor has itself been refreshed the first token is a copy, however soon.
+    present_refresh(&fixture, &retried.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
+    present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked)
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_that_reads_inside_a_password_change_is_not_a_replay() {
+    let fixture = Fixture::working();
+    let pair = login(&fixture).await;
+    // Long after the sign-in, so the retry window excuses nothing.
+    fixture.clock.advance(SignedDuration::from_mins(10));
+
+    fixture.sessions.miss_next_read();
+    let refreshed: TokenResponse = present_refresh(&fixture, &pair.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked)
+            .await
+            .is_empty(),
+        "the token was never spent"
+    );
+
+    // It is spent now, like any other.
+    let session = |token: &str| {
+        fixture
+            .tokens
+            .verify(token, TokenKind::Refresh)
+            .expect("verifies")
+            .session
+    };
+    assert_ne!(
+        session(&refreshed.refresh_token),
+        session(&pair.refresh_token)
+    );
+    fixture.clock.advance(SignedDuration::from_secs(61));
+    present_refresh(&fixture, &pair.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_refresh_token_of_a_signed_out_lineage_is_only_refused() {
+    let fixture = Fixture::working();
+    let first = login(&fixture).await;
+    fixture
+        .client
+        .post("/v1/auth/logout")
+        .header("authorization", &format!("Bearer {}", first.access_token))
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked)
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -669,13 +952,23 @@ async fn refresh_refuses_an_expired_token_a_forgery_and_an_unknown_session_alike
     // A token this server never signed.
     let stranger = support::signer(fixture.clock.clone());
     let forged = stranger
-        .issue(&user(), &SessionId::new("whatever"), SESSION_TTL)
+        .issue(
+            &user(),
+            &SessionId::new("whatever"),
+            &LineageId::new("l"),
+            SESSION_TTL,
+        )
         .expect("the stranger signs");
 
     // A correctly signed token naming a session the store does not hold.
     let orphan = fixture
         .tokens
-        .issue(&user(), &SessionId::new("never-opened"), SESSION_TTL)
+        .issue(
+            &user(),
+            &SessionId::new("never-opened"),
+            &LineageId::new("l"),
+            SESSION_TTL,
+        )
         .expect("the server's signer signs");
 
     for candidate in [forged.refresh_token, orphan.refresh_token] {
@@ -728,6 +1021,7 @@ async fn refresh_refuses_a_token_whose_subject_does_not_own_the_session() {
         .issue(
             &capsule_server::store::UserId::new("somebody-else"),
             &session,
+            &LineageId::new("l"),
             SESSION_TTL,
         )
         .expect("the server's signer signs");
@@ -763,7 +1057,7 @@ async fn refresh_answers_500_when_the_session_store_cannot_answer() {
         "/v1/auth/refresh",
         json!({ "refresh_token": pair.refresh_token })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
 
@@ -959,7 +1253,7 @@ async fn logout_answers_500_when_the_session_store_cannot_answer() {
         .header("authorization", &format!("Bearer {}", pair.access_token))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE)
         .json();
     assert_eq!(code_of(&body), "error.auth.unavailable");
 
@@ -1209,43 +1503,75 @@ fn pair_deadline(fixture: &Fixture) -> jiff::Timestamp {
 }
 
 #[tokio::test]
+async fn an_empty_credential_is_refused_before_the_handler() {
+    // The account directory is down, so a request the handler saw would be a `503`.
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.accounts.set_unavailable(true);
+    for (path, body) in [
+        ("/v1/auth/login", json!({ "email": EMAIL, "password": "" })),
+        (
+            "/v1/auth/login",
+            json!({ "email": "", "password": PASSWORD }),
+        ),
+        ("/v1/auth/refresh", json!({ "refresh_token": "" })),
+        ("/v1/auth/reauthenticate", json!({ "password": "" })),
+        (
+            "/v1/auth/password",
+            json!({ "current_password": "", "new_password": "long enough to be admitted" }),
+        ),
+        (
+            "/v1/auth/login/verify-totp",
+            json!({ "mfa_token": "", "totp_code": "000000" }),
+        ),
+        ("/v1/auth/totp/disable", json!({ "totp_code": "" })),
+    ] {
+        let problem: serde_json::Value = fixture
+            .client
+            .post(path)
+            .header("authorization", &bearer)
+            .json(&body)
+            .send()
+            .await
+            .assert_status(StatusCode::UNPROCESSABLE_ENTITY)
+            .json();
+        assert_eq!(code_of(&problem), "error.request.unprocessable", "{path}");
+    }
+}
+
+#[tokio::test]
 async fn an_unreadable_session_ledger_refuses_rather_than_admits() {
     // Fail closed. The alternative is an authentication bypass that an attacker triggers by
     // loading the store — the ledger would stop being consulted at exactly the moment somebody
-    // wanted it not to be.
-    //
-    // The status is `401` and it is knowingly the wrong one: the honest answer is `503`, and
-    // `AuthRejection` is Kynos's type with 401 and 403 and nothing else. What keeps it from
-    // misleading a client is the operation below it — a client that answers this by refreshing
-    // gets `error.auth.unavailable`, which is the truth.
+    // wanted it not to be. And never as a `401`, which would tell a client its good session is
+    // over.
     let fixture = Fixture::working();
     let pair = fixture.login().await;
     let bearer = format!("Bearer {}", pair.access_token);
 
     fixture.sessions.set_unavailable(true);
-    fixture
+    let refused = fixture
         .client
         .get("/v1/quota")
         .header("authorization", &bearer)
         .send()
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    refused.assert_header("retry-after", "30");
+    let problem: serde_json::Value = refused.json();
+    assert_eq!(code_of(&problem), "error.request.unavailable");
 
-    let problem: serde_json::Value = fixture
+    let refused = fixture
         .client
         .post("/v1/auth/refresh")
         .header("accept", "application/json")
         .json(&json!({ "refresh_token": pair.refresh_token }))
         .send()
-        .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
-        .json();
-    assert_eq!(
-        code_of(&problem),
-        "error.auth.unavailable",
-        "the refusal at the door says nothing, so the operation a client retries on has to say \
-         it is an outage and not an expiry"
-    );
+        .await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    refused.assert_header("retry-after", "30");
+    let problem: serde_json::Value = refused.json();
+    assert_eq!(code_of(&problem), "error.auth.unavailable");
 
     // And it recovers on its own the moment the store does.
     fixture.sessions.set_unavailable(false);
@@ -1456,7 +1782,7 @@ async fn registration_answers_500_when_the_registry_cannot_answer() {
         "/v1/auth/register",
         json!({ "email": "outage@example.test", "password": "correct horse battery staple" })
     )
-    .assert_status(StatusCode::INTERNAL_SERVER_ERROR)
+    .assert_status(StatusCode::SERVICE_UNAVAILABLE)
     .json();
     assert_eq!(code_of(&problem), "error.auth.unavailable");
 
@@ -1631,12 +1957,11 @@ async fn an_oidc_only_server_refuses_an_existing_account_its_correct_password() 
 
 #[tokio::test]
 async fn an_oidc_only_server_refuses_before_the_account_directory_is_asked() {
-    // The directory is down and the account locked, and the answer is still the switch's rather
-    // than an outage or a lockout: the refusal comes before any password reaches a directory, so
-    // no Argon2 runs and no account's existence or lockout state is disclosed.
+    // The directory is down, and the answer is still the switch's rather than an outage: the
+    // refusal comes before any password reaches a directory, so no Argon2 runs and no account's
+    // existence is disclosed.
     let fixture = Fixture::without_passwords();
     fixture.accounts.set_unavailable(true);
-    fixture.accounts.lock(EMAIL);
 
     for body in [
         json!({ "email": EMAIL, "password": PASSWORD }),
@@ -1707,4 +2032,31 @@ async fn server_info_says_whether_passwords_are_accepted() {
 
         fixture.client.assert_conformance();
     }
+}
+
+#[tokio::test]
+async fn refreshes_are_budgeted_per_lineage() {
+    let fixture = Fixture::working();
+    let mut pair = login(&fixture).await;
+    let other = login(&fixture).await;
+    for _ in 0..budgets::REFRESH_LINEAGE.limit {
+        pair = present_refresh(&fixture, &pair.refresh_token)
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+    }
+    let refused = present_refresh(&fixture, &pair.refresh_token).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.header("retry-after").is_some());
+    assert_eq!(refused.json::<Value>()["code"], "error.auth.rate_limited");
+
+    // Another sign-in of the same account keeps its own, and the refused one lost nothing: its
+    // token still works once the window is over.
+    present_refresh(&fixture, &other.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
+    fixture.clock.advance(budgets::REFRESH_LINEAGE.window);
+    present_refresh(&fixture, &pair.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
 }

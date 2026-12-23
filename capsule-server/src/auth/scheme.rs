@@ -6,12 +6,12 @@
 //! credential read out of a header the description does not mention is a guard the description
 //! cannot see. Taking [`Auth<AccessToken>`](kynos::security::auth::Auth) as a handler argument
 //! *is* the enforcement and *is* the declaration — it adds the scheme to the operation's
-//! `security`, adds 401 and 403 to its responses, and fills the `WWW-Authenticate` challenge
+//! `security`, adds 401, 403 and 503 to its responses, and fills the `WWW-Authenticate` challenge
 //! from the scheme itself, so the string on the wire and the string in the document are one
 //! string. The Salvo tree had none of that: `get_token_from_headers` read the header by hand and
 //! the `security(("bearer" = []))` annotation beside it was a second, unchecked statement.
 //!
-//! # The three refusals, and why one of them is a 403
+//! # The refusals, and why one of them is a 403
 //!
 //! | What arrived | Answer |
 //! | --- | --- |
@@ -19,8 +19,9 @@
 //! | A token that does not verify, or has expired | 401 |
 //! | A token naming a session the ledger no longer holds | **401** |
 //! | A live, correctly signed **refresh** token | **403** |
+//! | Any token, while the ledger cannot be read | **503** |
 //!
-//! The last row is a deliberate change from Salvo, which answered 401 with the message
+//! The refresh-token row is a deliberate change from Salvo, which answered 401 with the message
 //! `"Invalid token: Invalid scopes. Expected [AccessToken], got [RefreshToken]"`. A refresh
 //! token is not an unauthenticated caller — it is a valid credential that is insufficient for
 //! this operation, which is precisely RFC 9110's distinction and precisely what
@@ -52,20 +53,9 @@
 //! being consulted at exactly the moment an attacker wanted it not to be, and an attacker who
 //! can load the store chooses that moment. So an unreadable ledger refuses.
 //!
-//! **The status it refuses with is wrong, knowingly.** The honest answer is `503`: the server
-//! cannot say the credential is invalid, only that it could not check. [`AuthRejection`] is
-//! Kynos's type and carries `401` and `403` and nothing else, so `401` is what an
-//! [`Authenticator`] can render. Two things keep that from being a lie a client acts on badly:
-//!
-//! 1. Every refusal here logs at `error` with the store's own reason, so an operator sees an
-//!    outage rather than a spike in bad credentials.
-//! 2. A client that answers a `401` by refreshing reaches [`crate::routes::auth::refresh_token`],
-//!    which is Capsule's own route with Capsule's own error enum, and *that* renders `500`
-//!    with `error.auth.unavailable` — so the client learns the truth one hop later and backs
-//!    off instead of prompting for a password.
-//!
-//! This wants an upstream Kynos seam: a framework rejection that can carry a Capsule status and
-//! a Capsule `error.*` code.
+//! It refuses with `503` and `Retry-After`, never `401`: the server cannot say the credential is
+//! invalid, only that it could not check, and a client told `401` would drop a good session and
+//! prompt for a password. The refusal logs at `error` with the store's own reason.
 //!
 //! ## The touch is coalesced, and the coalescing window is a staleness window
 //!
@@ -85,14 +75,10 @@
 //! A touch that *fails* does not fail the request. The authoritative read already succeeded, so
 //! the credential is good; losing the activity stamp degrades a listing and nothing else.
 //!
-//! # What these refusals do not carry
+//! # Where these refusals get their code
 //!
-//! An `error.*` code. `AuthRejection` renders a problem document with a `detail` and nothing
-//! else, and the type is Kynos's — there is no seam for an extension member. Every rejection
-//! this crate *owns* carries its code; these two are the framework's and do not. Recorded here
-//! rather than worked around, because the workaround — emitting Capsule's own 401 beside the
-//! framework's — would mean an operation with two different 401 bodies, one of which would not
-//! carry the `WWW-Authenticate` header the document declares as required.
+//! [`AuthRejection`] is Kynos's type and has no member for an `error.*` code, so
+//! [`CodedProblems`](crate::problem::CodedProblems) adds the per-status one on the way out.
 
 use jiff::SignedDuration;
 use kynos::error::rejection::AuthRejection;
@@ -126,6 +112,8 @@ pub struct AuthenticatedSession {
     pub user: crate::store::UserId,
     /// The session it was issued against, confirmed live in the ledger.
     pub session: crate::store::SessionId,
+    /// The lineage that session belongs to, for a ceremony that outlives a rotation.
+    pub lineage: crate::store::LineageId,
     /// When the user last presented a credential on this session's lineage.
     ///
     /// What a freshness gate reads. Deliberately not moved by a refresh, so a gate
@@ -137,12 +125,21 @@ pub struct AuthenticatedSession {
     pub last_active_at: jiff::Timestamp,
 }
 
+impl AuthenticatedSession {
+    /// Whether the credential behind this session is recent enough at `now` for an operation that
+    /// could lose the account ([`super::freshness`]).
+    #[must_use]
+    pub fn is_fresh(&self, now: jiff::Timestamp) -> bool {
+        super::freshness::is_fresh(self.authenticated_at, now)
+    }
+}
+
 /// A Capsule access token, presented as an RFC 6750 bearer credential.
 ///
 /// The credential a handler receives is an [`AuthenticatedSession`] — the account, the session
 /// the token named, and the ledger's own facts about it — and never the token itself.
 #[derive(SecurityScheme)]
-#[security(bearer(format = "JWT"))]
+#[security(bearer(format = "JWT"), unavailable)]
 #[security(
     name = "bearer",
     credential = AuthenticatedSession,
@@ -194,8 +191,7 @@ impl<C: Sync> Authenticator<AccessToken, C> for AuthContext {
             }
 
             // Fail closed. An authenticator that stops consulting the ledger when the ledger is
-            // unreachable is an authenticator an attacker turns off. The status is `401` because
-            // it is the only refusal this trait can render — see the module docs.
+            // unreachable is an authenticator an attacker turns off.
             Err(error) => {
                 tracing::error!(
                     %error,
@@ -203,7 +199,7 @@ impl<C: Sync> Authenticator<AccessToken, C> for AuthContext {
                     session_id = %verified.session,
                     "the session ledger could not be read, so the request was refused closed"
                 );
-                return Err(AuthRejection::unauthenticated());
+                return Err(AuthRejection::unavailable::<AccessToken>());
             }
         };
 
@@ -231,6 +227,7 @@ impl<C: Sync> Authenticator<AccessToken, C> for AuthContext {
         Ok(AuthenticatedSession {
             user: verified.user,
             session: verified.session,
+            lineage: record.lineage,
             authenticated_at: record.authenticated_at,
             last_active_at: record.last_active_at,
         })

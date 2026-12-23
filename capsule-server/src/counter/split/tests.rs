@@ -18,7 +18,7 @@ fn only_the_per_chunk_throughput_budgets_are_process_local() {
         assert!(is_process_local(key), "{} is counted locally", key.as_str());
     }
     let shared = [
-        CounterKey::LoginAttempts(UserId::new("u1")),
+        CounterKey::CapabilityMints(UserId::new("u1")),
         CounterKey::UploadSessions(UserId::new("u1")),
         CounterKey::UploadSessionsSource("203.0.113.7".to_owned()),
         CounterKey::SecondFactor("challenge".to_owned()),
@@ -49,7 +49,7 @@ async fn a_hit_is_charged_to_the_store_its_key_routes_to() {
     let at = Timestamp::UNIX_EPOCH;
 
     let chunk = CounterKey::UploadChunks(UserId::new("u1"));
-    let login = CounterKey::LoginAttempts(UserId::new("u1"));
+    let login = CounterKey::CapabilityMints(UserId::new("u1"));
     assert!(
         split
             .hit(&chunk, budget, at)

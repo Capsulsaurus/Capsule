@@ -49,13 +49,13 @@ class SignInFailure(
  * The app's one server session: signs in with a handle and password, finishes a sign-in
  * that wants a second-factor code, and holds the signed-in session for the screens.
  *
- * No token is ever seen here: the SDK keeps them inside the session handle, so a session
+ * No session token is ever seen here: the SDK keeps them inside the session handle, so a session
  * lasts as long as the process does and the next launch signs in again. The address
  * signed in to last is remembered in [addresses] so the form can offer it.
  */
 class ServerSessions(
     private val addresses: ServerAddressStore,
-    private val connect: (ServerAddress) -> FfiCapsuleClientInterface = ::ffiClient,
+    private val connect: (ServerAddress, String?) -> FfiCapsuleClientInterface = ::ffiClient,
 ) {
     private val signedIn = MutableStateFlow<SignedIn?>(null)
 
@@ -74,7 +74,7 @@ class ServerSessions(
         log.info("sign-in: starting against ${server.origin}")
         val client =
             try {
-                connect(server)
+                connect(server, addresses.deviceToken(server))
             } catch (error: FfiException) {
                 throw error.asFailure()
             }
@@ -112,6 +112,7 @@ class ServerSessions(
 
     private fun adopt(next: SignedIn) {
         addresses.save(next.server)
+        next.session.deviceToken()?.let { addresses.saveDeviceToken(next.server, it) }
         val previous = signedIn.value
         signedIn.value = next
         // The session signed in over is released, which also ends its transfer feed.
@@ -139,14 +140,27 @@ class ServerSessions(
 
         private val log: Logger = Logger.getLogger("capsule.workspace")
 
-        private fun ffiClient(server: ServerAddress): FfiCapsuleClientInterface =
-            FfiCapsuleClient(server.authBaseUrl, server.uploadBaseUrl, PROTOCOL_VERSION, null)
+        private fun ffiClient(
+            server: ServerAddress,
+            deviceToken: String?,
+        ): FfiCapsuleClientInterface = FfiCapsuleClient(server.authBaseUrl, server.uploadBaseUrl, PROTOCOL_VERSION, null, deviceToken)
     }
 }
 
-/** Where the address signed in to last is kept. */
+/**
+ * Where the address signed in to last is kept, and beside it the device token each server
+ * returned: it opens nothing, and keeps this device from waiting at sign-in while strangers
+ * guess at its address.
+ */
 interface ServerAddressStore {
     fun load(): ServerAddress?
 
     fun save(address: ServerAddress)
+
+    fun deviceToken(server: ServerAddress): String?
+
+    fun saveDeviceToken(
+        server: ServerAddress,
+        token: String,
+    )
 }

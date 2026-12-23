@@ -463,16 +463,28 @@ fn version_blob(salt: &[u8; 32], params: Argon2Params) -> Vec<u8> {
     .into_bytes()
 }
 
+/// Refuse an artifact sealed under a suite this build does not implement, by name.
+fn known_suite(suite: Option<u16>) -> Result<(), BackupError> {
+    if suite == Some(CRYPTO_SUITE_ID) {
+        return Ok(());
+    }
+    let found = suite.map_or_else(|| "unnamed".to_owned(), |found| found.to_string());
+    Err(BackupError::Format(format!(
+        "crypto suite {found} is not one this build supports ({CRYPTO_SUITE_ID})"
+    )))
+}
+
 fn parse_version(blob: &[u8]) -> Result<([u8; 32], Argon2Params), BackupError> {
     let text =
         std::str::from_utf8(blob).map_err(|_| BackupError::Format("VERSION not utf8".into()))?;
     let mut salt = None;
     let (mut mem, mut t, mut p) = (None, None, None);
-    let mut format = None;
+    let (mut format, mut suite) = (None, None);
     for line in text.lines() {
         if let Some((k, v)) = line.split_once('=') {
             match k {
                 "artifact_format" => format = v.parse::<u16>().ok(),
+                "crypto_suite_id" => suite = v.parse::<u16>().ok(),
                 "wrap_salt" => {
                     salt = Hash32::from_hex(v).ok().map(|h| h.0);
                 }
@@ -496,6 +508,7 @@ fn parse_version(blob: &[u8]) -> Result<([u8; 32], Argon2Params), BackupError> {
             "artifact format {found} is {side} than the one this build supports ({ARTIFACT_FORMAT_VERSION})"
         )));
     }
+    known_suite(suite)?;
     Ok((
         salt.ok_or(BackupError::Format("VERSION missing wrap_salt".into()))?,
         Argon2Params {
@@ -1050,6 +1063,8 @@ impl BackupArtifact {
                 manifest.core.artifact_version
             )));
         }
+
+        known_suite(Some(manifest.core.crypto_suite_id))?;
 
         // (3) Per-entry content hashes.
         for entry in &manifest.core.entries {

@@ -61,15 +61,18 @@ use crate::album::{AlbumContext, AlbumStore};
 use crate::app::{App, Modules};
 use crate::attestation::postgres::PostgresReceipts;
 use crate::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey, ReceiptLog};
+use crate::auth::administration::AdministrationCollaborators;
 use crate::auth::oidc::{
     FederatedAccounts, HttpIdentityProvider, IdentityProvider, OidcCollaborators, OidcContext,
     OidcSettings,
 };
-use crate::auth::totp::postgres::PostgresTotp;
+use crate::auth::totp::SecondFactorRemoval;
+use crate::auth::totp::postgres::{PostgresSecondFactorRemoval, PostgresTotp};
 use crate::auth::{
-    AccountDirectory, AccountProfiles, AccountRegistry, AuthCollaborators, AuthContext,
-    Credentials, InMemoryAccounts, InMemoryTotp, PasswordChange, PostgresAccounts, SessionTokens,
-    TotpCodes, TotpContext, TotpStore,
+    AccountAdministration, AccountDirectory, AccountKey, AccountLinks, AccountProfiles,
+    AccountRegistry, AuthCollaborators, AuthContext, Credentials, InMemoryAccounts, InMemoryTotp,
+    PasswordChange, PostgresAccountLinks, PostgresAccounts, SessionTokens, TotpCodes, TotpContext,
+    TotpStore,
 };
 use crate::blob::FilesystemBlobStore;
 use crate::config::{Backends, Config};
@@ -250,6 +253,8 @@ pub struct Maintenance {
     pub peers: PeerAdministration,
     /// The moderation store, for the operator's report queue (`moderation reports`, #476).
     pub moderation: Arc<dyn ModerationStore>,
+    /// The operator's acts on accounts (`account …`), over the accounts the server signs in.
+    pub accounts: AccountAdministration,
 }
 
 /// A server, ready to serve.
@@ -417,8 +422,8 @@ pub async fn assemble(config: &Config) -> Result<Assembled, BootError> {
 
 /// [`assemble`] on `clock` rather than the system clock.
 ///
-/// The seam exists for the tests: a property that depends on time passing — a lockout window
-/// decaying — is asserted by moving a [`crate::store::memory::ManualClock`] rather than by
+/// The seam exists for the tests: a property that depends on time passing — a session
+/// expiring — is asserted by moving a [`crate::store::memory::ManualClock`] rather than by
 /// sleeping across the window on a loaded machine (#784). Production reaches it only through
 /// [`assemble`], with the [`SystemClock`].
 async fn assemble_on(config: &Config, clock: Arc<dyn Clock>) -> Result<Assembled, BootError> {
@@ -439,10 +444,51 @@ async fn assemble_on(config: &Config, clock: Arc<dyn Clock>) -> Result<Assembled
             let connection = open_durable_database(config).await?;
             let state = state_stores(config, &connection, &base.clock);
             let stores = base.durable(&connection, &state);
-            let ports = durable_ports(config, &stores.clock, &connection, &state)?;
+            let account_key = account_key(config)?;
+            seal_second_factors(&connection, &account_key).await?;
+            let ports = durable_ports(&stores.clock, &connection, &state, account_key)?;
             compose(config, stores, ports, "the Postgres adapters")
         }
     }
+}
+
+/// The keys derived from `ACCOUNT_SECRET_KEY`.
+fn account_key(config: &Config) -> Result<Arc<AccountKey>, BootError> {
+    let master = config.account_secret_key.ok_or(BootError::Missing {
+        key: "ACCOUNT_SECRET_KEY",
+    })?;
+    Ok(Arc::new(AccountKey::new(&master)))
+}
+
+/// Seal the second-factor secrets an earlier server stored as text, before anything reads one.
+///
+/// A secret this key does not open is an account whose owner cannot sign in, and every such
+/// account is the same mistake: the wrong `ACCOUNT_SECRET_KEY`. It is an `ERROR` and not a
+/// refusal, because everybody else can.
+async fn seal_second_factors(
+    connection: &DatabaseConnection,
+    key: &Arc<AccountKey>,
+) -> Result<(), BootError> {
+    let report = PostgresTotp::new(connection.clone(), key.clone())
+        .seal_legacy()
+        .await
+        .map_err(|error| BootError::Database {
+            detail: error.to_string(),
+        })?;
+    if report.sealed > 0 {
+        tracing::info!(
+            sealed = report.sealed,
+            "sealed second-factor secrets held as text"
+        );
+    }
+    if report.unopenable > 0 {
+        tracing::error!(
+            accounts = report.unopenable,
+            "second-factor secrets do not open under ACCOUNT_SECRET_KEY; those accounts cannot \
+             finish a sign-in until the key they were sealed under is restored"
+        );
+    }
+    Ok(())
 }
 
 /// Say, at `WARN` and on every start, that this process runs on the in-memory adapters.
@@ -496,12 +542,14 @@ async fn open_durable_database(config: &Config) -> Result<sea_orm::DatabaseConne
 /// used, and one it lacks only leaves `purge --apply` refusing.
 pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootError> {
     let base = base(config, Arc::new(SystemClock)).await?;
-    let (stores, adapters) = match config.backends {
+    let (stores, account_stores, adapters) = match config.backends {
         Backends::Memory => {
             warn_in_memory();
+            let account_stores = AccountStores::in_memory(config, &base.clock)?;
             // A log of its own: the maintenance workers neither finalize nor serve receipts.
             (
                 base.in_memory(Arc::new(InMemoryReceipts::new()), InMemoryFacts::default()),
+                account_stores,
                 "the in-memory adapters",
             )
         }
@@ -514,12 +562,21 @@ pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootEr
         Backends::Durable => {
             let connection = open_durable_database(config).await?;
             let state = state_stores(config, &connection, &base.clock);
-            (base.durable(&connection, &state), "the Postgres adapters")
+            (
+                base.durable(&connection, &state),
+                AccountStores::durable(&connection, &state),
+                "the Postgres adapters",
+            )
         }
     };
     let purge_signer = purge_attestation(config, &stores);
     let ledgers_purges = purge_signer.is_some();
-    let maintenance = stores.maintenance(config.grace_window, ledger_keys(config), purge_signer);
+    let maintenance = stores.maintenance(
+        config.grace_window,
+        ledger_keys(config),
+        purge_signer,
+        account_stores,
+    );
     tracing::info!(
         blob_root = %stores.root.display(),
         grace_window = %config.grace_window,
@@ -631,6 +688,7 @@ impl Stores {
         grace_window: jiff::SignedDuration,
         keys: LedgerKeys,
         purge_signer: Option<AttestationContext>,
+        accounts: AccountStores,
     ) -> Maintenance {
         let mut collection = CollectionContext::new(
             self.index.clone(),
@@ -668,6 +726,13 @@ impl Stores {
             collection = collection.with_attestation(attestation);
         }
         Maintenance {
+            accounts: AccountAdministration::new(AdministrationCollaborators {
+                links: accounts.links,
+                sessions: accounts.sessions,
+                second_factors: accounts.second_factors,
+                activity: ActivityContext::new(self.activity.clone(), self.clock.clone()),
+                clock: self.clock.clone(),
+            }),
             collection,
             // The same share store as the collector's, so a record the collector keeps for a
             // live link is not one the scrub reports as an orphan (#653).
@@ -946,6 +1011,35 @@ impl AccountPorts {
     }
 }
 
+/// The stores the operator's account acts write, beyond [`Stores`].
+#[derive(Debug)]
+struct AccountStores {
+    links: Arc<dyn AccountLinks>,
+    sessions: Arc<dyn AuthStateStore>,
+    second_factors: Arc<dyn SecondFactorRemoval>,
+}
+
+impl AccountStores {
+    /// Over the pool alone: a maintenance host holds neither a password verifier nor the
+    /// account key.
+    fn durable(connection: &DatabaseConnection, state: &PostgresStores) -> Self {
+        Self {
+            links: Arc::new(PostgresAccountLinks::new(connection.clone())),
+            sessions: state.auth(),
+            second_factors: Arc::new(PostgresSecondFactorRemoval::new(connection.clone())),
+        }
+    }
+
+    /// Empty ones, for a command run over the development profile.
+    fn in_memory(config: &Config, clock: &Arc<dyn Clock>) -> Result<Self, BootError> {
+        Ok(Self {
+            links: in_memory_accounts()?,
+            sessions: Arc::new(InMemoryAuthState::new(clock.clone(), config.session_ttl)),
+            second_factors: Arc::new(InMemoryTotp::new()),
+        })
+    }
+}
+
 /// Every application port beyond [`Stores`], chosen by one backend arm.
 ///
 /// The two arms differ **only** in what they put here; [`compose`] builds the seventeen module
@@ -954,6 +1048,7 @@ impl AccountPorts {
 #[derive(Debug)]
 struct Ports {
     accounts: AccountPorts,
+    account_stores: AccountStores,
     sessions: Arc<dyn AuthStateStore>,
     challenges: Arc<dyn ChallengeStore>,
     cohorts: Arc<dyn CohortStore>,
@@ -986,8 +1081,13 @@ struct Ports {
 /// cost rather than a per-request one.
 fn credentials() -> Result<Credentials, BootError> {
     Credentials::new().map_err(|error| BootError::Credentials {
-        detail: error.detail,
+        detail: error.to_string(),
     })
+}
+
+/// The development profile's accounts.
+fn in_memory_accounts() -> Result<Arc<InMemoryAccounts>, BootError> {
+    Ok(Arc::new(InMemoryAccounts::new(credentials()?)))
 }
 
 /// The development profile's ports: every deterministic in-crate adapter.
@@ -1001,20 +1101,23 @@ fn memory_ports(
     receipts: Arc<InMemoryReceipts>,
     facts: InMemoryFacts,
 ) -> Result<Ports, BootError> {
+    let accounts = in_memory_accounts()?;
+    let sessions = Arc::new(
+        InMemoryAuthState::new(clock.clone(), config.session_ttl)
+            .with_hard_cap(config.session_hard_cap),
+    );
+    let totp = Arc::new(InMemoryTotp::new());
     Ok(Ports {
-        accounts: AccountPorts::of(Arc::new(InMemoryAccounts::new(
-            credentials()?,
-            clock.clone(),
-            config.lockout_attempts,
-            config.lockout_window,
-        ))),
-        sessions: Arc::new(
-            InMemoryAuthState::new(clock.clone(), config.session_ttl)
-                .with_hard_cap(config.session_hard_cap),
-        ),
+        accounts: AccountPorts::of(accounts.clone()),
+        account_stores: AccountStores {
+            links: accounts,
+            sessions: sessions.clone(),
+            second_factors: totp.clone(),
+        },
+        sessions,
         challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
         cohorts: Arc::new(InMemoryCohorts::new()),
-        totp: Arc::new(InMemoryTotp::new()),
+        totp,
         albums: facts.albums,
         members: facts.members,
         directories: facts.directories,
@@ -1036,10 +1139,10 @@ fn memory_ports(
 /// The one exception is the per-chunk throughput budgets, which [`SplitCounters`] counts in this
 /// process; every other counter, the replay nonces among them, is the shared Postgres count.
 fn durable_ports(
-    config: &Config,
     clock: &Arc<dyn Clock>,
     connection: &DatabaseConnection,
     state: &PostgresStores,
+    account_key: Arc<AccountKey>,
 ) -> Result<Ports, BootError> {
     let db = || connection.clone();
     Ok(Ports {
@@ -1047,13 +1150,12 @@ fn durable_ports(
             db(),
             credentials()?,
             clock.clone(),
-            config.lockout_attempts,
-            config.lockout_window,
         ))),
+        account_stores: AccountStores::durable(connection, state),
         sessions: state.auth(),
         challenges: state.challenges(),
         cohorts: Arc::new(PostgresCohorts::new(db())),
-        totp: Arc::new(PostgresTotp::new(db())),
+        totp: Arc::new(PostgresTotp::new(db(), account_key)),
         albums: Arc::new(PostgresAlbums::new(db())),
         members: Arc::new(PostgresMembership::new(db())),
         directories: Arc::new(PostgresDeviceDirectory::new(db())),
@@ -1149,6 +1251,7 @@ fn compose(
         oidc_authorizations,
         oidc_devices,
         mut readiness,
+        account_stores,
     } = ports;
     readiness.push(Arc::new(BlobRootReady::new(root.clone())));
     // One context for the request budgets and the pull worker's per-peer budgets: one store.
@@ -1307,6 +1410,7 @@ fn compose(
             challenges,
             cohorts,
             tokens: tokens.clone(),
+            account_key: account_key(config)?,
             clock: clock.clone(),
         })
         // The same switch the discovery record above publishes, read from the same field.
@@ -1369,7 +1473,8 @@ fn compose(
         },
         enrollment: EnrollmentContext::new(enrollments, channels, clock.clone()),
         moderation: ModerationContext::new(moderation),
-        share: ShareContext::new(shares, blobs.clone(), clock.clone()),
+        share: ShareContext::new(shares, blobs.clone(), clock.clone())
+            .with_served_budgets(config.share_served),
         drops: DropContext::new(drops, uploads.clone(), blobs.clone(), clock.clone()),
         counters,
         activity: ActivityContext::new(activity, clock.clone()),
@@ -1396,6 +1501,7 @@ fn compose(
             config.grace_window,
             ledger_keys(config),
             Some(attestation),
+            account_stores,
         ),
     })
 }

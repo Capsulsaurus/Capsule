@@ -252,7 +252,7 @@ fn map_error(error: rest::Error<rest::ReannounceManifestsError>) -> SyncError {
                 | Refusal::Status422(problem)
                 | Refusal::Status425(problem)
                 | Refusal::Status426(problem)
-                | Refusal::Status500(problem) => (
+                | Refusal::Status503(problem) => (
                     Some(problem.code.clone()),
                     problem.detail.clone().unwrap_or_default(),
                 ),

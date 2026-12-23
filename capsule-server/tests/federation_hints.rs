@@ -133,7 +133,7 @@ async fn a_verified_hint_is_answered_the_same_whatever_became_of_it() {
     fixture.hints.answer(HintOutcome::Unavailable);
     assert_refused(
         &hint(&fixture, &signed(&pair)).await,
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
         "error.federation.unavailable",
     );
 }

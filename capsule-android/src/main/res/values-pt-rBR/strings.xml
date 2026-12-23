@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">O Capsule não conseguiu ler essa solicitação de atualização do álbum.</string>
     <string name="error_album_upgrade_not_found">Esse álbum não é seu ou não existe.</string>
     <string name="error_album_upgrade_proposer">Somente um dispositivo administrador desta conta pode atualizar um álbum.</string>
-    <string name="error_auth_account_locked">Esta conta está bloqueada após muitas tentativas de login sem sucesso.</string>
+    <string name="error_auth_at_capacity">Muitas pessoas estão usando isso agora. Tente novamente em instantes.</string>
+    <string name="error_auth_credential_stale">Confirme que é você entrando novamente e tente outra vez.</string>
     <string name="error_auth_current_password_invalid">Essa não é a sua senha atual.</string>
     <string name="error_auth_invalid_credentials">E-mail ou senha inválidos.</string>
-    <string name="error_auth_oidc_address_taken">Já existe uma conta com esse endereço de e-mail aqui. Entre com a senha dela.</string>
+    <string name="error_auth_oidc_address_taken">Já existe uma conta com esse endereço de e-mail aqui, e ela não está vinculada a este login. Entre com a senha dela, se este servidor permitir, ou peça a quem administra o servidor para vincular a conta.</string>
     <string name="error_auth_oidc_at_capacity">Há muitos logins em andamento no momento. Tente novamente em instantes.</string>
     <string name="error_auth_oidc_device_denied">O login foi recusado no seu provedor de identidade.</string>
     <string name="error_auth_oidc_device_expired">Esse código de login expirou ou já foi usado. Comece novamente.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">Não é possível entrar sem um navegador com o provedor de identidade deste servidor.</string>
     <string name="error_auth_oidc_exchange_failed">Seu provedor de identidade não aceitou esse login. Tente novamente.</string>
     <string name="error_auth_oidc_not_configured">O login único não está configurado neste servidor.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Seu provedor de identidade não confirmou um novo login nesta conta. Tente novamente e entre como a mesma pessoa.</string>
     <string name="error_auth_oidc_redirect_invalid">Esse login não pode retornar a este app.</string>
     <string name="error_auth_oidc_state_invalid">Esse login expirou. Comece novamente.</string>
     <string name="error_auth_oidc_token_invalid">Não foi possível verificar a resposta do seu provedor de identidade.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">Essa solicitação foi enviada cedo demais. Tente novamente.</string>
     <string name="error_request_too_large">Essa solicitação era grande demais para ser aceita.</string>
     <string name="error_request_unauthenticated">Entre novamente.</string>
+    <string name="error_request_unavailable">O Capsule não conseguiu verificar seu login agora. Tente novamente.</string>
     <string name="error_request_unprocessable">Parte dessa solicitação não fez sentido.</string>
     <string name="error_request_unsupported_media_type">O Capsule não conseguiu ler esse tipo de conteúdo.</string>
     <string name="error_share_at_capacity">Este servidor está lidando com muitos links compartilhados no momento. Tente novamente em breve.</string>

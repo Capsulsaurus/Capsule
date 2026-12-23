@@ -1928,10 +1928,11 @@
     <string name="error_album_upgrade_malformed">Capsule n\'a pas pu lire cette demande de mise à niveau d\'album.</string>
     <string name="error_album_upgrade_not_found">Cet album ne vous appartient pas ou n\'existe pas.</string>
     <string name="error_album_upgrade_proposer">Seul un appareil administrateur de ce compte peut mettre à niveau un album.</string>
-    <string name="error_auth_account_locked">Ce compte est verrouillé après un trop grand nombre de tentatives de connexion infructueuses.</string>
+    <string name="error_auth_at_capacity">Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant.</string>
+    <string name="error_auth_credential_stale">Confirmez votre identité en vous reconnectant, puis réessayez.</string>
     <string name="error_auth_current_password_invalid">Ce n\'est pas votre mot de passe actuel.</string>
     <string name="error_auth_invalid_credentials">E-mail ou mot de passe incorrect.</string>
-    <string name="error_auth_oidc_address_taken">Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe.</string>
+    <string name="error_auth_oidc_address_taken">Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte.</string>
     <string name="error_auth_oidc_at_capacity">Trop de connexions sont déjà en cours. Veuillez réessayer dans un instant.</string>
     <string name="error_auth_oidc_device_denied">La connexion a été refusée auprès de votre fournisseur d\'identité.</string>
     <string name="error_auth_oidc_device_expired">Ce code de connexion a expiré ou a déjà été utilisé. Recommencez.</string>
@@ -1940,6 +1941,7 @@
     <string name="error_auth_oidc_device_unsupported">La connexion sans navigateur n\'est pas disponible avec le fournisseur d\'identité de ce serveur.</string>
     <string name="error_auth_oidc_exchange_failed">Votre fournisseur d\'identité n\'a pas accepté cette connexion. Réessayez.</string>
     <string name="error_auth_oidc_not_configured">L\'authentification unique n\'est pas configurée sur ce serveur.</string>
+    <string name="error_auth_oidc_not_reauthenticated">Votre fournisseur d’identité n’a pas confirmé une nouvelle connexion à ce compte. Réessayez en vous connectant avec la même identité.</string>
     <string name="error_auth_oidc_redirect_invalid">Cette connexion ne peut pas revenir vers cette app.</string>
     <string name="error_auth_oidc_state_invalid">Cette connexion a expiré. Recommencez.</string>
     <string name="error_auth_oidc_token_invalid">La réponse de votre fournisseur d\'identité n\'a pas pu être vérifiée.</string>
@@ -2047,6 +2049,7 @@
     <string name="error_request_too_early">Cette requête a été envoyée trop tôt. Veuillez réessayer.</string>
     <string name="error_request_too_large">Cette requête était trop volumineuse pour être acceptée.</string>
     <string name="error_request_unauthenticated">Veuillez vous reconnecter.</string>
+    <string name="error_request_unavailable">Capsule n\'a pas pu vérifier votre connexion pour le moment. Veuillez réessayer.</string>
     <string name="error_request_unprocessable">Une partie de cette requête est incohérente.</string>
     <string name="error_request_unsupported_media_type">Capsule n\'a pas pu lire ce type de contenu.</string>
     <string name="error_share_at_capacity">Ce serveur gère trop de liens partagés en ce moment. Veuillez réessayer sous peu.</string>

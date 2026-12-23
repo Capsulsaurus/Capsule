@@ -2,14 +2,14 @@
 //!
 //! # Why this is a port and not a function
 //!
-//! Answering "is this person who they say they are" needs the account row, the stored password
-//! hash and the failed-attempt count, all of which live in Postgres. Nothing else in the three
+//! Answering "is this person who they say they are" needs the account row and the stored password
+//! hash, both of which live in Postgres. Nothing else in the three
 //! ported auth operations touches a database, so this is the whole of the server's dependency
 //! on one — and keeping it behind a trait is what lets the surface be tested without a
 //! container, exactly as [`AuthStateStore`](crate::store::AuthStateStore) does for session
 //! state.
 //!
-//! # Why the outcome is three values and not a hash
+//! # Why the outcome is two values and not a hash
 //!
 //! The obvious shape returns the stored password hash and verifies above the port. It was
 //! rejected: a password hash that crosses this boundary is a secret in a type that does not
@@ -19,7 +19,6 @@
 //! decision:
 //!
 //! - [`Authentication::Granted`] — the password matched.
-//! - [`Authentication::Locked`] — the account exists and is refusing attempts.
 //! - [`Authentication::Refused`] — no such account, **or** the wrong password.
 //!
 //! The last one is deliberately a single variant. The Salvo tree already went to the trouble of
@@ -29,10 +28,9 @@
 //! # The refused account, named for the owner's log only
 //!
 //! A refusal carries the account it was charged against — `Some` for a wrong password, `None`
-//! for an address no credential answers to — and a lockout always names its account. Both exist
-//! for one reader: the account activity log (design/activity-log.md), which records a refused or
-//! locked sign-in against the account it was attempted on. They are **not** an input to the
-//! response. A route maps `Refused(_)` onto one answer whatever it holds, and records the event
+//! for an address no credential answers to. It exists for one reader: the account activity log
+//! (design/activity-log.md), which records a refused sign-in against the account it was attempted
+//! on. It is **not** an input to the response. A route maps `Refused(_)` onto one answer whatever it holds, and records the event
 //! off the response path, so neither the body nor the time it takes says whether an address
 //! exists. A route that branched its answer on the id would be the enumeration oracle this port
 //! was shaped to prevent; the HTTP tests compare a wrong password and an unknown address
@@ -40,14 +38,9 @@
 //!
 //! # What is deliberately absent
 //!
-//! **No attempt counter.** [`Authentication::Locked`] is account state the adapter owns —
-//! the Salvo lockout is a column on the user row, not a windowed counter — so this port
-//! records nothing and windows nothing. That is also why the login route charges no
-//! `CounterKey::LoginAttempts`: the per-account ceiling is this lockout, reserved atomically
-//! with the account row, and a second counter keyed on the account the refusal names would
-//! stall a known address and not an unknown one — a timing difference the port exists to
-//! deny. Rate limiting *is* a counter, it has no port anywhere in this crate yet; see
-//! `routes::auth` for what that costs the ported surface today.
+//! **No attempt counter.** Nothing here counts, slows or locks: no account is ever locked
+//! (ADR-0024). What bounds guessing is charged by the route before it asks, keyed on what was
+//! presented and never on whether it exists ([`super::sign_in`]).
 
 use std::fmt;
 use std::future::Future;
@@ -65,21 +58,13 @@ pub type DirectoryFuture<'a, T> =
 
 /// What the directory decided about a presented credential.
 ///
-/// Not a `Result`: none of the three is an error. A refused password is a normal answer to a
+/// Not a `Result`: neither is an error. A refused password is a normal answer to a
 /// normal question, and modelling it as a failure is what leads to a `?` that turns a
 /// credential rejection into a 500.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Authentication {
     /// The credential matched this account.
     Granted(UserId),
-    /// The account is refusing attempts after too many failures.
-    ///
-    /// Distinct from [`Self::Refused`] because it is the one refusal a *correct* password also
-    /// receives, so the user needs telling — a client that showed "wrong password" here would
-    /// send them round a loop that cannot succeed.
-    ///
-    /// Names the locked account, for its activity log only (module docs).
-    Locked(UserId),
     /// No such account, or the wrong password. One variant on purpose — see the module docs.
     ///
     /// `Some` names the account whose password was wrong, `None` an address no credential
@@ -110,23 +95,18 @@ pub enum DirectoryError {
 
 /// Who exists, and whether a presented password is theirs.
 ///
-/// One operation. A directory that also listed accounts, created them or changed passwords
+/// One question. A directory that also listed accounts, created them or changed passwords
 /// would be the grab-bag state trait rebuilt one method at a time; registration and
 /// password change are their own surfaces and will bring their own contracts.
 pub trait AccountDirectory: fmt::Debug + Send + Sync {
     /// Decide whether `password` authenticates the account named by `email`.
     ///
     /// The adapter owns credential verification end to end: the lookup, the constant-time
-    /// comparison, the timing-equalized miss, and the failed-attempt bookkeeping that makes
-    /// [`Authentication::Locked`] eventually true. `password` is borrowed and must not be
+    /// comparison and the timing-equalized miss. `password` is borrowed and must not be
     /// retained, logged, or included in any error this returns.
     ///
-    /// The bookkeeping must **reserve** an attempt — check the lockout and charge the failure as
-    /// one atomic step — before verifying anything (#510). An adapter that reads the count,
-    /// verifies, and only then records the failure admits every guess in a parallel burst, so
-    /// the lockout is no ceiling at all; the conformance suite presents such a burst and
-    /// asserts at most the ceiling is verified. The hash itself must not run on an async
-    /// worker: [`Credentials`](super::credential::Credentials) moves it to the blocking pool.
+    /// The hash must not run on an async worker: [`Credentials`](super::credential::Credentials)
+    /// moves it to the blocking pool.
     fn authenticate<'a>(
         &'a self,
         email: &'a str,
@@ -142,11 +122,18 @@ pub trait AccountDirectory: fmt::Debug + Send + Sync {
     /// any authenticated session.
     ///
     /// Every other obligation of [`Self::authenticate`] applies unchanged — constant-time
-    /// comparison, timing-equalized miss, failed-attempt bookkeeping — because a caller who can
+    /// comparison, timing-equalized miss — because a caller who can
     /// guess here has exactly what a caller who can guess at sign-in has.
     fn authenticate_user<'a>(
         &'a self,
         user: &'a UserId,
         password: &'a str,
     ) -> DirectoryFuture<'a, Authentication>;
+
+    /// Which account holds the address `email`, if any.
+    ///
+    /// For the activity log only: a sign-in refused before its password was checked is recorded
+    /// against the account it was aimed at. **An answer to a caller must never depend on it**, in
+    /// its body or in its time.
+    fn account_at<'a>(&'a self, email: &'a str) -> DirectoryFuture<'a, Option<UserId>>;
 }

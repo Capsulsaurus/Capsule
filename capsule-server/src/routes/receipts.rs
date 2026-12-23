@@ -71,7 +71,7 @@ pub enum ReceiptRejection {
 
     /// A collaborator could not answer.
     #[error("the custody receipt could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

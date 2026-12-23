@@ -17,7 +17,7 @@
 //! | --- | --- |
 //! | `200` | kept |
 //! | `401` | kept, and now the framework's |
-//! | `500` | kept, with `error.quota.unavailable` |
+//! | `503` | kept, with `error.quota.unavailable` |
 
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
@@ -54,7 +54,7 @@ pub struct QuotaResponse {
 pub enum QuotaRejection {
     /// The ledger could not answer.
     #[error("the quota could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

@@ -335,6 +335,27 @@ fn push_takes_the_path_snapshot_from_flags() {
     assert_eq!(path.flags(), crate::cache::PathFlags::default());
 }
 
+/// `capsule auth reauth` proves one credential: a password, or the identity provider.
+#[test]
+fn auth_reauth_takes_a_password_or_the_provider() {
+    for accepted in [
+        &["capsule", "auth", "reauth"][..],
+        &["capsule", "auth", "reauth", "--password-stdin", "--json"][..],
+        &["capsule", "auth", "reauth", "--oidc", "--no-browser"][..],
+    ] {
+        assert!(try_parse_from(false, accepted.iter().copied()).is_ok());
+    }
+    for refused in [
+        &["capsule", "auth", "reauth", "--oidc", "--password-stdin"][..],
+        &["capsule", "auth", "reauth", "--no-browser"][..],
+    ] {
+        assert!(
+            try_parse_from(false, refused.iter().copied()).is_err(),
+            "{refused:?}"
+        );
+    }
+}
+
 /// `capsule auth activity` takes an optional limit and the `--json` switch.
 #[test]
 fn auth_activity_parses_its_limit_and_json() {

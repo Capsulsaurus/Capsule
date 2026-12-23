@@ -4,7 +4,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::*;
-use crate::counter::{CounterStore, InMemoryCounters};
+use crate::counter::{Backoff, Budget, CounterStore, InMemoryCounters, Verdict};
 use crate::store::memory::ManualClock;
 use crate::store::{StoreError, StoreFuture};
 
@@ -32,11 +32,24 @@ impl CounterStore for DownCounters {
         down()
     }
 
+    fn back_off<'a>(
+        &'a self,
+        _: &'a CounterKey,
+        _: Backoff,
+        _: Timestamp,
+    ) -> StoreFuture<'a, Verdict> {
+        down()
+    }
+
     fn peek<'a>(&'a self, _: &'a CounterKey, _: Budget, _: Timestamp) -> StoreFuture<'a, Verdict> {
         down()
     }
 
     fn reset<'a>(&'a self, _: &'a CounterKey) -> StoreFuture<'a, ()> {
+        down()
+    }
+
+    fn refund<'a>(&'a self, _: &'a crate::counter::Charged) -> StoreFuture<'a, bool> {
         down()
     }
 }

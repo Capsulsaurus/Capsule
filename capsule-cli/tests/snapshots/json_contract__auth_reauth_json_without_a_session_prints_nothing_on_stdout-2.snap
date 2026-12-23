@@ -1,0 +1,10 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"auth\", \"reauth\", \"--oidc\", \"--no-browser\", \"--json\"])"
+---
+status: 1
+--- stdout ---
+
+--- stderr ---
+Error: 
+   0: Could not confirm it is you: not authenticated

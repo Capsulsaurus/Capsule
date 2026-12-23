@@ -127,7 +127,7 @@ async fn reading_a_profile_answers_500_when_the_directory_cannot() {
     let bearer = fixture.bearer().await;
     fixture.accounts.set_unavailable(true);
 
-    let body: Value = get(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR)
+    let body: Value = get(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE)
         .await
         .json();
     assert_eq!(body["code"], "error.auth.unavailable");
@@ -276,7 +276,7 @@ async fn editing_a_profile_answers_500_when_the_directory_cannot() {
         &fixture,
         &bearer,
         &json!({ "display_name": "Ada" }),
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::SERVICE_UNAVAILABLE,
     )
     .await
     .json();
@@ -485,27 +485,69 @@ async fn changing_a_password_to_itself_is_refused() {
 }
 
 #[tokio::test]
-async fn a_locked_account_cannot_change_its_password() {
-    // The same directory method decides a sign-in and a change, so the lockout applies to both.
-    // A path around it would be a path around the lockout.
+async fn a_session_guesses_the_current_password_a_bounded_number_of_times() {
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    fixture.accounts.lock(EMAIL);
+    for _ in 0..capsule_server::counter::budgets::SESSION_REAUTH.limit {
+        change(
+            &fixture,
+            &bearer,
+            "a guess",
+            NEW_PASSWORD,
+            StatusCode::FORBIDDEN,
+        )
+        .await;
+    }
 
     let body: Value = change(
         &fixture,
         &bearer,
         PASSWORD,
         NEW_PASSWORD,
-        StatusCode::LOCKED,
+        StatusCode::TOO_MANY_REQUESTS,
     )
     .await
     .json();
-    assert_eq!(body["code"], "error.auth.account_locked");
+    assert_eq!(body["code"], "error.auth.rate_limited");
     assert_eq!(
         fixture.accounts.password_of(EMAIL).as_deref(),
-        Some(PASSWORD)
+        Some(PASSWORD),
+        "nothing was changed"
     );
+
+    // Signing in again is another session, and a success on it clears its own count.
+    let bearer = fixture.bearer().await;
+    change(
+        &fixture,
+        &bearer,
+        PASSWORD,
+        NEW_PASSWORD,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_password_change_ends_the_wait_at_the_address() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.slow_address(EMAIL).await;
+    change(
+        &fixture,
+        &bearer,
+        PASSWORD,
+        NEW_PASSWORD,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    fixture
+        .client
+        .post("/v1/auth/login")
+        .header("accept", "application/json")
+        .json(&json!({ "email": EMAIL, "password": NEW_PASSWORD }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
 }
 
 #[tokio::test]
@@ -514,16 +556,28 @@ async fn changing_a_password_answers_500_when_the_directory_cannot() {
     let bearer = fixture.bearer().await;
     fixture.accounts.set_unavailable(true);
 
-    let body: Value = change(
+    // Past the session's budget: none of these is a wrong password, so none is counted.
+    for _ in 0..=capsule_server::counter::budgets::SESSION_REAUTH.limit {
+        let body: Value = change(
+            &fixture,
+            &bearer,
+            PASSWORD,
+            NEW_PASSWORD,
+            StatusCode::SERVICE_UNAVAILABLE,
+        )
+        .await
+        .json();
+        assert_eq!(body["code"], "error.auth.unavailable");
+    }
+    fixture.accounts.set_unavailable(false);
+    change(
         &fixture,
         &bearer,
         PASSWORD,
         NEW_PASSWORD,
-        StatusCode::INTERNAL_SERVER_ERROR,
+        StatusCode::NO_CONTENT,
     )
-    .await
-    .json();
-    assert_eq!(body["code"], "error.auth.unavailable");
+    .await;
 }
 
 #[tokio::test]

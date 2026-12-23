@@ -289,9 +289,12 @@ pub async fn auth_login(
     email: &str,
     password: &str,
 ) -> Result<LoginStep, RemoteError> {
-    let client = AuthClient::new(&remote.auth_endpoint)?;
+    let mut client = AuthClient::new(&remote.auth_endpoint)?;
+    if let Some(token) = store.device_token(&remote.auth_endpoint) {
+        client = client.with_device_token(token);
+    }
     let outcome = client.login(email, password).await?;
-    settle_login(store, outcome).await
+    settle_login(remote, store, outcome).await
 }
 
 /// Act on what a sign-in answered: persist a session, or hand back the second-factor challenge.
@@ -299,12 +302,13 @@ pub async fn auth_login(
 /// One place for the password path and the identity-provider path (`capsule auth login
 /// --oidc`), so the two ways a sign-in can answer cannot be settled differently.
 pub(crate) async fn settle_login(
+    remote: &RemoteConfig,
     store: &SessionStore,
     outcome: LoginOutcome,
 ) -> Result<LoginStep, RemoteError> {
     match outcome {
         LoginOutcome::Session(session) => {
-            persist(store, session).await?;
+            persist(remote, store, session).await?;
             tracing::info!("login persisted to the session store");
             Ok(LoginStep::Complete)
         }
@@ -343,7 +347,7 @@ pub async fn auth_verify_totp(
 ) -> Result<(), RemoteError> {
     let client = AuthClient::new(&remote.auth_endpoint)?;
     let session = client.verify_second_factor(mfa_token, totp_code).await?;
-    persist(store, session).await?;
+    persist(remote, store, session).await?;
     tracing::info!("second factor accepted; session persisted");
     Ok(())
 }
@@ -351,9 +355,16 @@ pub async fn auth_verify_totp(
 /// Export a freshly opened session and write it to the store.
 ///
 /// One place, so the two ways a sign-in can finish cannot persist differently.
-async fn persist(store: &SessionStore, session: Session) -> Result<(), RemoteError> {
+async fn persist(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    session: Session,
+) -> Result<(), RemoteError> {
     let persisted = session.export().await.ok_or(RemoteError::EmptySession)?;
     store.save(&persisted)?;
+    if let Some(token) = session.device_token() {
+        store.save_device_token(&remote.auth_endpoint, token);
+    }
     Ok(())
 }
 
@@ -372,8 +383,7 @@ pub async fn auth_register(
 ) -> Result<(), RemoteError> {
     let client = AuthClient::new(&remote.auth_endpoint)?;
     let session = client.register(email, password).await?;
-    let persisted = session.export().await.ok_or(RemoteError::EmptySession)?;
-    store.save(&persisted)?;
+    persist(remote, store, session).await?;
     tracing::info!("registration persisted to the session store");
     Ok(())
 }
@@ -395,6 +405,25 @@ pub async fn auth_logout(remote: &RemoteConfig, store: &SessionStore) -> Result<
     revoke?;
     tracing::info!("logout revoked server-side and cleared the session store");
     Ok(true)
+}
+
+/// Prove the account's password again on the stored session (`capsule auth reauth`), so an
+/// operation that asks for a recent credential is admitted.
+///
+/// # Errors
+///
+/// [`RemoteError::NotAuthenticated`] with no stored session, and [`RemoteError::Auth`] when the
+/// server refuses.
+#[instrument(skip_all)]
+pub async fn auth_reauth(
+    remote: &RemoteConfig,
+    store: &SessionStore,
+    password: &str,
+) -> Result<(), RemoteError> {
+    let session = resume_session(remote, store).await?;
+    let proved = session.reauthenticate(password).await;
+    checkpoint(store, &session).await;
+    Ok(proved?)
 }
 
 /// One event of the signed-in account's activity log, as `capsule auth activity` prints it.
@@ -902,7 +931,9 @@ pub struct EscrowSetup {
 ///    the account anchored its own, so a recovery from this escrow could never join it;
 /// 2. unless `replace`, refuse with [`RemoteError::EscrowAlreadyStored`] when the account
 ///    already has an escrow (`GET /v1/auth/escrow`): storing another would retire the secret
-///    that opens it, and that may belong to another library of the same account;
+///    that opens it, and that may belong to another library of the same account; and refuse a
+///    session whose credential is too old for the server to take an escrow from
+///    ([`RecoveryClient::ensure_fresh`]);
 /// 3. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
 ///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
 /// 4. bind the library to the server's id (`Workspace::bind_account_id`), which keeps its own
@@ -988,6 +1019,9 @@ async fn escrow_with(
             Err(error) => return Err(error.into()),
         }
     }
+
+    // Last before the mint, so the secret is not shown and typed back only to be refused.
+    recovery.ensure_fresh().await?;
 
     let secret = MintedSecret::generate();
     if !confirm(&secret) {

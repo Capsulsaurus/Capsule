@@ -1331,6 +1331,26 @@ pub(crate) enum AuthCommands {
         #[arg(long)]
         passphrase_stdin: bool,
     },
+    /// Prove your password again on the current session
+    ///
+    /// Adding a device and replacing the recovery backup ask for a credential presented in the
+    /// last few minutes. This presents it without signing out.
+    Reauth {
+        /// Read the password from stdin instead of prompting
+        #[arg(long)]
+        password_stdin: bool,
+        /// Sign in again through the server's identity provider, in a browser, instead of with a
+        /// password. The server must allow loopback redirects (OIDC_ALLOW_LOOPBACK_REDIRECT=true).
+        #[arg(long, conflicts_with = "password_stdin")]
+        oidc: bool,
+        /// With --oidc, print the sign-in address without opening a browser
+        #[arg(long, requires = "oidc")]
+        no_browser: bool,
+        /// Print the outcome as one JSON document on stdout; prompts, progress and, with
+        /// --oidc, the sign-in address go to stderr
+        #[arg(long)]
+        json: bool,
+    },
     /// Logout from Capsule
     Logout {
         /// Print the outcome as one JSON document on stdout: whether a session was signed out

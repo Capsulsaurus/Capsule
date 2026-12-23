@@ -844,7 +844,7 @@ async fn an_unreachable_index_is_a_coded_failure_not_a_missing_blob() {
         .header("authorization", &bearer)
         .send()
         .await;
-    response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    response.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     let problem: serde_json::Value = response.json();
     assert_eq!(
         problem["code"], "error.blob.unavailable",
@@ -1176,7 +1176,7 @@ async fn a_membership_store_that_cannot_answer_is_an_outage_never_a_refusal() {
 
     fixture.members.set_unavailable(true);
     let failed = fetch(&fixture, &bob, address.as_str()).await;
-    failed.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    failed.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     let problem: serde_json::Value = failed.json();
     assert_eq!(problem["code"], "error.blob.unavailable");
     fixture.members.set_unavailable(false);
@@ -1448,7 +1448,7 @@ async fn a_roster_outage_on_a_later_holder_is_an_outage_not_a_refusal() {
     fixture.members.set_unavailable(true);
     for (who, caller) in [("mallory", &mallory), ("a non-owner", &bob)] {
         let failed = fetch(&fixture, caller, address.as_str()).await;
-        failed.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        failed.assert_status(StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             failed.json::<serde_json::Value>()["code"],
             "error.blob.unavailable",

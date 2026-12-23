@@ -27,14 +27,14 @@ use super::auth::{
 };
 use super::ceremony::{
     CHALLENGE_TTL, ChallengeStore, ChannelStore, DEVICE_SLOW_DOWN_STEP, DevicePollSlot, Direction,
-    DrainOutcome, ENROLLMENT_CODE_TTL, EnrollmentStore, OIDC_AUTHORIZATION_TTL, OIDC_DEVICE_TTL,
-    OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization, PendingDeviceAuthorization,
-    PendingEnrollment, RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome, RelayPayload,
-    RevokeAllChallenge,
+    DrainOutcome, ENROLLMENT_CODE_TTL, EnrollmentStore, MAILBOX_CAPACITY, OIDC_AUTHORIZATION_TTL,
+    OIDC_DEVICE_TTL, OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization,
+    PendingDeviceAuthorization, PendingEnrollment, RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome,
+    RelayPayload, RevokeAllChallenge,
 };
 use super::ids::{
-    AlbumId, ChallengeToken, ChannelId, EnrollmentCode, OidcDeviceHandle, OidcState, SessionId,
-    UploadId, UserId,
+    AlbumId, ChallengeToken, ChannelId, EnrollmentCode, LineageId, OidcDeviceHandle, OidcState,
+    SessionId, UploadId, UserId,
 };
 use super::upload::{
     CommittedRange, FinalizeClaim, LIFETIME_CAP, UnclaimedDiscard, UploadSessionRecord,
@@ -142,6 +142,21 @@ impl AuthState {
         }
     }
 
+    /// Hold `record` until `expires_at`, indexed under its user.
+    fn insert(&mut self, record: SessionRecord, expires_at: Timestamp) {
+        let session_id = record.session_id.clone();
+        let user_id = record.user_id.clone();
+        let entry = Entry { record, expires_at };
+        // Re-opening an id that already named a *different* user must not leave the old
+        // user's listing pointing at a session that is now someone else's.
+        if let Some(previous) = self.sessions.insert(session_id.clone(), entry)
+            && previous.record.user_id != user_id
+        {
+            self.unindex(&previous.record.user_id, &session_id);
+        }
+        self.by_user.entry(user_id).or_default().insert(session_id);
+    }
+
     fn unindex(&mut self, user: &UserId, session: &SessionId) {
         if let Some(ids) = self.by_user.get_mut(user) {
             ids.remove(session);
@@ -206,23 +221,14 @@ impl InMemoryAuthState {
             let mut state = lock(&self.state);
             state.purge(now);
 
-            let session_id = record.session_id.clone();
-            let user_id = record.user_id.clone();
-            let entry = Entry { record, expires_at };
-            // Re-opening an id that already named a *different* user must not leave the old
-            // user's listing pointing at a session that is now someone else's.
-            if let Some(previous) = state.sessions.insert(session_id.clone(), entry)
-                && previous.record.user_id != user_id
-            {
-                state.unindex(&previous.record.user_id, &session_id);
-            }
-            state
-                .by_user
-                .entry(user_id.clone())
-                .or_default()
-                .insert(session_id.clone());
-
-            tracing::debug!(%session_id, %user_id, %expires_at, verb, "stored session");
+            tracing::debug!(
+                session_id = %record.session_id,
+                user_id = %record.user_id,
+                %expires_at,
+                verb,
+                "stored session"
+            );
+            state.insert(record, expires_at);
             Ok(())
         })
     }
@@ -302,6 +308,77 @@ impl AuthStateStore for InMemoryAuthState {
         })
     }
 
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
+    ) -> StoreFuture<'a, Option<SessionRecord>> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            let found = state
+                .sessions
+                .values()
+                .map(|entry| &entry.record)
+                .filter(|record| record.lineage == *lineage)
+                .max_by(|a, b| {
+                    a.created_at
+                        .cmp(&b.created_at)
+                        .then_with(|| a.session_id.cmp(&b.session_id))
+                })
+                .cloned();
+            tracing::trace!(%lineage, hit = found.is_some(), "read a lineage's session");
+            Ok(found)
+        })
+    }
+
+    fn rotate_session<'a>(
+        &'a self,
+        presented: &'a SessionId,
+        mut successor: SessionRecord,
+    ) -> StoreFuture<'a, bool> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let expires_at = self.expires_at(&successor, now);
+            let mut state = lock(&self.state);
+            state.purge(now);
+            let Some(closed) = state.sessions.remove(presented) else {
+                tracing::debug!(session = %presented, "rotate found no live session");
+                return Ok(false);
+            };
+            state.unindex(&closed.record.user_id, presented);
+            successor.authenticated_at = closed.record.authenticated_at;
+            tracing::debug!(session = %presented, successor = %successor.session_id, "rotated session");
+            state.insert(successor, expires_at);
+            Ok(true)
+        })
+    }
+
+    fn close_lineage<'a>(&'a self, lineage: &'a LineageId) -> StoreFuture<'a, Vec<SessionRecord>> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            let mut closed: Vec<_> = state
+                .sessions
+                .values()
+                .map(|entry| entry.record.clone())
+                .filter(|record| record.lineage == *lineage)
+                .collect();
+            closed.sort_by(|a, b| {
+                a.created_at
+                    .cmp(&b.created_at)
+                    .then_with(|| a.session_id.cmp(&b.session_id))
+            });
+            for record in &closed {
+                state.sessions.remove(&record.session_id);
+                state.unindex(&record.user_id, &record.session_id);
+            }
+            tracing::info!(%lineage, closed = closed.len(), "closed every session of a lineage");
+            Ok(closed)
+        })
+    }
+
     fn close_session<'a>(
         &'a self,
         session: &'a SessionId,
@@ -328,6 +405,21 @@ impl AuthStateStore for InMemoryAuthState {
             let found = state.resolve(user);
             tracing::trace!(%user, count = found.len(), "listed sessions for user");
             Ok(found)
+        })
+    }
+
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            Ok(state
+                .sessions
+                .values()
+                .map(|entry| entry.record.user_id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect())
         })
     }
 
@@ -1318,6 +1410,10 @@ impl ChannelStore for InMemoryChannels {
                 .mailboxes
                 .entry((channel.clone(), direction))
                 .or_default();
+            if mailbox.len() >= MAILBOX_CAPACITY {
+                tracing::debug!(%channel, "relay send found a full mailbox");
+                return Ok(RelayOutcome::Full);
+            }
             mailbox.push(payload);
             let depth = mailbox.len();
             tracing::debug!(

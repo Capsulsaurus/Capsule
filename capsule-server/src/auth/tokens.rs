@@ -48,7 +48,8 @@ use jiff::{SignedDuration, Timestamp};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 
-use crate::store::{Clock, SessionId, UserId};
+use super::account_key::AddressHash;
+use crate::store::{Clock, LineageId, SessionId, UserId};
 
 /// The issuer every Capsule token carries and every Capsule token is checked against.
 ///
@@ -105,7 +106,8 @@ impl fmt::Display for TokenKind {
 struct Claims {
     /// The account the token authenticates.
     sub: String,
-    /// The session it was issued against.
+    /// What the token is scoped to: the session it was issued against, or, for a half-finished
+    /// sign-in, the [`ChallengeId`] of the ceremony.
     sid: String,
     /// Which of the two tokens this is.
     kind: TokenKind,
@@ -115,6 +117,19 @@ struct Claims {
     iat: i64,
     /// When it stops being honoured, in Unix seconds.
     exp: i64,
+    /// When the first factor was proved, in Unix seconds: a [`TokenKind::SecondFactor`] token's
+    /// only, so the session it opens is no fresher than the credential behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth_time: Option<i64>,
+    /// The keyed hash of the address the password was presented with: a
+    /// [`TokenKind::SecondFactor`] token's only, and only one a password began. The sign-in it
+    /// completes hands the device a token bound to that address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    address: Option<String>,
+    /// The sign-in the session descends from: a [`TokenKind::Refresh`] token's only. What lets
+    /// the server recognise a spent refresh token whose lineage is still alive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lineage: Option<String>,
 }
 
 /// A freshly minted pair.
@@ -151,6 +166,9 @@ pub struct VerifiedToken {
     pub user: UserId,
     /// The session it was issued against.
     pub session: SessionId,
+    /// The lineage a refresh token belongs to. `None` for an access token, and for a refresh
+    /// token signed before tokens carried it.
+    pub lineage: Option<LineageId>,
 }
 
 /// Why a presented token was not honoured.
@@ -252,6 +270,12 @@ pub struct VerifiedChallenge {
     pub user: UserId,
     /// The ceremony, for the attempt limiter.
     pub challenge: ChallengeId,
+    /// When the first factor was proved, which is the credential instant of the session this
+    /// challenge opens. [`NEVER_PROVED`](super::freshness::NEVER_PROVED) when the token does not
+    /// say.
+    pub authenticated_at: Timestamp,
+    /// The address the password was presented with, when a password began this sign-in.
+    pub address: Option<AddressHash>,
 }
 
 /// Mints and reads Capsule's session tokens.
@@ -367,7 +391,7 @@ impl SessionTokens {
         self.access_ttl
     }
 
-    /// Mint a pair for `session`, which belongs to `user`.
+    /// Mint a pair for `session` of `lineage`, which belongs to `user`.
     ///
     /// `refresh_ttl` is supplied by the caller rather than held here, and the caller passes
     /// [`AuthStateStore::ttl`](crate::store::AuthStateStore::ttl). A refresh token that outlives
@@ -382,15 +406,30 @@ impl SessionTokens {
         &self,
         user: &UserId,
         session: &SessionId,
+        lineage: &LineageId,
         refresh_ttl: SignedDuration,
     ) -> Result<IssuedTokens, TokenError> {
         let now = self.clock.now();
         let access_expires_at = crate::store::deadline(now, self.access_ttl);
         let refresh_expires_at = crate::store::deadline(now, refresh_ttl);
 
-        let access_token = self.sign(user, session, TokenKind::Access, now, access_expires_at)?;
-        let refresh_token =
-            self.sign(user, session, TokenKind::Refresh, now, refresh_expires_at)?;
+        let claims = |kind, lineage, expires_at: Timestamp| Claims {
+            sub: user.as_str().to_owned(),
+            sid: session.as_str().to_owned(),
+            kind,
+            iss: ISSUER.to_owned(),
+            iat: now.as_second(),
+            exp: expires_at.as_second(),
+            auth_time: None,
+            address: None,
+            lineage,
+        };
+        let access_token = self.sign_claims(&claims(TokenKind::Access, None, access_expires_at))?;
+        let refresh_token = self.sign_claims(&claims(
+            TokenKind::Refresh,
+            Some(lineage.as_str().to_owned()),
+            refresh_expires_at,
+        ))?;
 
         tracing::debug!(
             user_id = %user,
@@ -414,6 +453,11 @@ impl SessionTokens {
     /// password — and issuing a refresh token here would hand out a long-lived credential for an
     /// authentication that has not happened.
     ///
+    /// `authenticated_at` is when the first factor was proved. The token carries it because the
+    /// session it leads to is opened by a later request, which otherwise could not tell a
+    /// password just typed from a provider cookie a month old. `address` is carried for the same
+    /// reason, and is `None` when no password was presented.
+    ///
     /// # Errors
     ///
     /// Returns [`TokenError::Unissuable`] if the claims cannot be signed.
@@ -421,17 +465,23 @@ impl SessionTokens {
         &self,
         user: &UserId,
         challenge: &ChallengeId,
+        authenticated_at: Timestamp,
+        address: Option<&AddressHash>,
         ttl: SignedDuration,
     ) -> Result<IssuedChallenge, TokenError> {
         let now = self.clock.now();
         let expires_at = crate::store::deadline(now, ttl);
-        let token = self.sign_claims(
-            user.as_str(),
-            challenge.as_str(),
-            TokenKind::SecondFactor,
-            now,
-            expires_at,
-        )?;
+        let token = self.sign_claims(&Claims {
+            sub: user.as_str().to_owned(),
+            sid: challenge.as_str().to_owned(),
+            kind: TokenKind::SecondFactor,
+            iss: ISSUER.to_owned(),
+            iat: now.as_second(),
+            exp: expires_at.as_second(),
+            auth_time: Some(authenticated_at.as_second()),
+            address: address.map(|address| address.as_str().to_owned()),
+            lineage: None,
+        })?;
 
         tracing::debug!(
             user_id = %user,
@@ -472,6 +522,11 @@ impl SessionTokens {
         Ok(VerifiedChallenge {
             user: UserId::new(claims.sub),
             challenge: ChallengeId::new(claims.sid),
+            authenticated_at: claims
+                .auth_time
+                .and_then(|seconds| Timestamp::from_second(seconds).ok())
+                .unwrap_or(super::freshness::NEVER_PROVED),
+            address: claims.address.map(AddressHash::from_claim),
         })
     }
 
@@ -503,6 +558,7 @@ impl SessionTokens {
         Ok(VerifiedToken {
             user: UserId::new(claims.sub),
             session: SessionId::new(claims.sid),
+            lineage: claims.lineage.map(LineageId::new),
         })
     }
 
@@ -529,40 +585,9 @@ impl SessionTokens {
         Ok(claims)
     }
 
-    fn sign(
-        &self,
-        user: &UserId,
-        session: &SessionId,
-        kind: TokenKind,
-        issued_at: Timestamp,
-        expires_at: Timestamp,
-    ) -> Result<String, TokenError> {
-        self.sign_claims(user.as_str(), session.as_str(), kind, issued_at, expires_at)
-    }
-
     /// The one place a Capsule token is signed.
-    ///
-    /// Takes the `sid` slot as text rather than a [`SessionId`], because a second-factor
-    /// challenge puts a [`ChallengeId`] there — the claim is "what this token is scoped to",
-    /// and for a half-finished sign-in that is a ceremony rather than a session.
-    fn sign_claims(
-        &self,
-        subject: &str,
-        scope: &str,
-        kind: TokenKind,
-        issued_at: Timestamp,
-        expires_at: Timestamp,
-    ) -> Result<String, TokenError> {
-        let claims = Claims {
-            sub: subject.to_owned(),
-            sid: scope.to_owned(),
-            kind,
-            iss: ISSUER.to_owned(),
-            iat: issued_at.as_second(),
-            exp: expires_at.as_second(),
-        };
-
-        jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), &claims, &self.signing).map_err(
+    fn sign_claims(&self, claims: &Claims) -> Result<String, TokenError> {
+        jsonwebtoken::encode(&Header::new(Algorithm::EdDSA), claims, &self.signing).map_err(
             |error| TokenError::Unissuable {
                 detail: error.to_string(),
             },

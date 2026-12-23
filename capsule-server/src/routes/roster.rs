@@ -12,7 +12,7 @@
 //! 403 error.album.roster_attester
 //! 404 error.album.roster_not_found
 //! 409 error.album.roster_stale        + current_version
-//! 500 error.album.unavailable
+//! 503 error.album.unavailable
 //! ```
 //!
 //! **Only the owner account publishes.** The trust anchor is the album owner's published device
@@ -191,7 +191,7 @@ pub enum RosterRejection {
 
     /// A collaborator could not answer.
     #[error("the roster could not be recorded")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

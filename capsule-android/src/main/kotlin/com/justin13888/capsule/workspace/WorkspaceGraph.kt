@@ -213,7 +213,15 @@ class SharedPreferencesServerAddressStore(
 
     override fun save(address: ServerAddress) = prefs.edit().putString(ORIGIN, address.origin).apply()
 
+    override fun deviceToken(server: ServerAddress): String? = prefs.getString(DEVICE_TOKEN + server.origin, null)
+
+    override fun saveDeviceToken(
+        server: ServerAddress,
+        token: String,
+    ) = prefs.edit().putString(DEVICE_TOKEN + server.origin, token).apply()
+
     private companion object {
         const val ORIGIN = "origin"
+        const val DEVICE_TOKEN = "device_token:"
     }
 }

@@ -9729,10 +9729,15 @@
     "origin": "machine",
     "source": "941cfa24ad4be5dc"
   },
-  "error.auth.account_locked": {
-    "message": "Ce compte est verrouillé après un trop grand nombre de tentatives de connexion infructueuses.",
+  "error.auth.at_capacity": {
+    "message": "Trop de personnes utilisent cette fonction en ce moment. Veuillez réessayer dans un instant.",
     "origin": "machine",
-    "source": "f336fe2953645e74"
+    "source": "04dfc26dbb300bd5"
+  },
+  "error.auth.credential_stale": {
+    "message": "Confirmez votre identité en vous reconnectant, puis réessayez.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
   },
   "error.auth.current_password_invalid": {
     "message": "Ce n'est pas votre mot de passe actuel.",
@@ -9745,9 +9750,9 @@
     "source": "db2a02d8daccaff6"
   },
   "error.auth.oidc_address_taken": {
-    "message": "Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe.",
+    "message": "Un compte avec cette adresse e-mail existe déjà ici et n’est pas lié à cette connexion. Connectez-vous avec son mot de passe si ce serveur le permet, ou demandez à la personne qui gère le serveur de lier le compte.",
     "origin": "machine",
-    "source": "70ae9310d2a2fc91"
+    "source": "14193ba4d36bee26"
   },
   "error.auth.oidc_at_capacity": {
     "message": "Trop de connexions sont déjà en cours. Veuillez réessayer dans un instant.",
@@ -9788,6 +9793,11 @@
     "message": "L'authentification unique n'est pas configurée sur ce serveur.",
     "origin": "machine",
     "source": "aed173ea65eba84c"
+  },
+  "error.auth.oidc_not_reauthenticated": {
+    "message": "Votre fournisseur d’identité n’a pas confirmé une nouvelle connexion à ce compte. Réessayez en vous connectant avec la même identité.",
+    "origin": "machine",
+    "source": "1faa70b9fe09a0cd"
   },
   "error.auth.oidc_redirect_invalid": {
     "message": "Cette connexion ne peut pas revenir vers cette app.",
@@ -10323,6 +10333,11 @@
     "message": "Veuillez vous reconnecter.",
     "origin": "machine",
     "source": "2e1d18330b893e9d"
+  },
+  "error.request.unavailable": {
+    "message": "Capsule n'a pas pu vérifier votre connexion pour le moment. Veuillez réessayer.",
+    "origin": "machine",
+    "source": "bb64a07e0d74a852"
   },
   "error.request.unprocessable": {
     "message": "Une partie de cette requête est incohérente.",

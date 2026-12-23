@@ -214,6 +214,29 @@ pub trait TotpStore: fmt::Debug + Send + Sync {
     fn disable<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, bool>;
 }
 
+/// An account's second factor, as an operator removes it for somebody who lost their
+/// authenticator.
+///
+/// Apart from [`TotpStore`] because the operator's commands hold no key: this reads whether a
+/// factor exists and never its secret.
+pub trait SecondFactorRemoval: fmt::Debug + Send + Sync {
+    /// The state of `user`'s enrolment, or `None`.
+    fn state<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<EnrollmentState>>;
+
+    /// Remove it. Reports whether there was one.
+    fn remove<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, bool>;
+}
+
+impl<T: TotpStore> SecondFactorRemoval for T {
+    fn state<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, Option<EnrollmentState>> {
+        Box::pin(async move { Ok(self.read(user).await?.map(|held| held.state)) })
+    }
+
+    fn remove<'a>(&'a self, user: &'a UserId) -> DirectoryFuture<'a, bool> {
+        self.disable(user)
+    }
+}
+
 /// RFC 6238 codes, over one issuer name.
 ///
 /// A concrete type rather than a port; see the module docs. Holds no secret — every operation

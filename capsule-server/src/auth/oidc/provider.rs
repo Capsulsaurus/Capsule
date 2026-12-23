@@ -77,7 +77,17 @@ pub struct AuthorizationRequest<'a> {
     pub nonce: &'a OidcNonce,
     /// The S256 challenge of the ceremony's verifier.
     pub code_challenge: &'a str,
+    /// Whether the person must present a credential again, whatever cookie the provider holds.
+    pub reauthenticate: bool,
 }
+
+/// The `max_age` an ordinary sign-in sends, in seconds: a year.
+///
+/// Not a limit anybody is meant to meet. A request that carries `max_age` obliges the provider to
+/// put `auth_time` in the ID token (OpenID Connect Core §2), and without it no session opened
+/// through a provider could ever be shown to be fresh. A year is longer than any provider's
+/// cookie, so nobody is asked to sign in again for it.
+pub const ORDINARY_MAX_AGE_SECONDS: u32 = 365 * 24 * 60 * 60;
 
 /// What the relying party redeems at the provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -698,6 +708,11 @@ impl IdentityProvider for HttpIdentityProvider {
                     redirect_uri: request.redirect_uri.to_owned(),
                 });
             }
+            let max_age = if request.reauthenticate {
+                0
+            } else {
+                ORDINARY_MAX_AGE_SECONDS
+            };
             let metadata = self.metadata.current().await?;
             let mut url =
                 reqwest::Url::parse(&metadata.authorization_endpoint).map_err(|error| {
@@ -713,7 +728,8 @@ impl IdentityProvider for HttpIdentityProvider {
                 .append_pair("state", request.state.as_str())
                 .append_pair("nonce", request.nonce.as_str())
                 .append_pair("code_challenge", request.code_challenge)
-                .append_pair("code_challenge_method", "S256");
+                .append_pair("code_challenge_method", "S256")
+                .append_pair("max_age", &max_age.to_string());
             Ok(url.into())
         })
     }

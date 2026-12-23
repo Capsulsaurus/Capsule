@@ -12,7 +12,7 @@
 //!   by a mocked clock and never blocks any flow.
 //! - **[`RecoveryClient`]** — the networked side: the cached copy of the escrow blob
 //!   ([`EscrowCache`]), the stale-cache-aware [`verify`](RecoveryClient::verify), and the
-//!   [`guided_rewrap`](RecoveryClient::guided_rewrap) that mints a fresh secret, re-wraps
+//!   [`guided_rewrap`](RecoveryClient::guided_rewrap) that takes a fresh, typed-back secret, re-wraps
 //!   the **same** master key, and replaces the server escrow through the server's
 //!   escrow endpoint. It also stores and fetches the **sealed identity** beside the escrow
 //!   ([`store_sealed_identity`](RecoveryClient::store_sealed_identity),
@@ -143,10 +143,11 @@ pub enum RecoveryError {
         /// English detail from the problem body.
         detail: String,
     },
-    /// The escrow store could not answer (`500`). Transient, and coded
-    /// `error.escrow.unavailable` — which is why it is not folded into
+    /// The server cannot serve this right now: the store is out (`503`,
+    /// `error.escrow.unavailable`) or the account's fetches are over budget (`429`,
+    /// `error.auth.rate_limited`). Transient, and coded — which is why it is not folded into
     /// [`Transport`](RecoveryError::Transport): a caller that localizes codes has one to show.
-    #[error("the escrow store could not answer: {detail}")]
+    #[error("the server cannot serve the escrow right now: {detail}")]
     Unavailable {
         /// The stable `error.*` catalog code the refusal carried.
         code: Option<String>,
@@ -161,6 +162,10 @@ pub enum RecoveryError {
     /// answer being unreadable, not the write being refused.
     #[error("the escrow endpoint's answer could not be read: {0}")]
     InvalidResponse(String),
+    /// The person did not type the new recovery secret back as it was shown, so nothing was
+    /// stored and the old one still works.
+    #[error("the new recovery secret was not typed back")]
+    SecretNotTypedBack,
     /// The (re-)wrap of the master key under the fresh secret failed in core.
     #[error("re-wrapping the master key failed: {0}")]
     Wrap(String),
@@ -412,12 +417,9 @@ pub struct ShamirReissue {
 ///
 /// The master key is **unchanged** — this is wrap rotation, not key rotation (SSoT
 /// § On Repeated Failure). [`new_escrow`](Self::new_escrow) wraps the same master key
-/// under [`secret`](Self::secret); no asset blob is touched or re-encrypted.
+/// under the new recovery secret; no asset blob is touched or re-encrypted.
 #[derive(Debug)]
 pub struct GuidedRewrap {
-    /// The freshly minted recovery secret — present once, confirm via the type-back
-    /// gate ([`MintedSecret::matches`]), then let it drop.
-    pub secret: MintedSecret,
     /// The new escrow blob (already stored on the server), cached locally with the
     /// server's `stored_at`.
     pub new_escrow: EscrowCache,
@@ -425,8 +427,6 @@ pub struct GuidedRewrap {
     pub stored: EscrowStored,
     /// Re-issued Shamir shares, when the account had social recovery enrolled.
     pub shamir: Option<ShamirReissue>,
-    /// Whether the client must run the setup-style type-back gate (always `true`).
-    pub type_back_required: bool,
     /// Guidance about backup artifacts exported under the old secret: present only when the
     /// store [replaced](EscrowStored::replaced) an earlier escrow. A re-wrap on an account
     /// that had none retired no secret, so there is no old artifact to warn about.
@@ -487,6 +487,40 @@ impl RecoveryClient {
             .into_inner();
         tracing::debug!(len = bytes.len(), "fetched escrow blob");
         EscrowCache::from_wire(&bytes)
+    }
+
+    /// Whether the server would take a new escrow from this session now, before a person is
+    /// shown a secret that a refusal would throw away.
+    ///
+    /// The server takes one only from a session whose credential was presented in the last few
+    /// minutes, and it alone knows its clock and its window. It checks that before it reads the
+    /// body, so an empty body is the question: a session that is too old is refused for being old,
+    /// and any other for being empty. Nothing is written either way.
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::Unauthorized`] with `error.auth.credential_stale` when the person has to
+    /// present a credential first ([`Session::reauthenticate`]), and the refusals
+    /// [`store_escrow`](Self::store_escrow) maps for anything else.
+    #[instrument(skip_all)]
+    pub async fn ensure_fresh(&self) -> Result<(), RecoveryError> {
+        let answer = self
+            .client
+            .store_escrow(
+                rest::StoreEscrowParamsRequired {
+                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                },
+                rest::types::StoreEscrowBody::from(Vec::new()),
+            )
+            .await
+            .map_err(store_escrow_error);
+        match answer {
+            Err(RecoveryError::Malformed { .. }) => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(RecoveryError::InvalidResponse(
+                "the server stored an empty escrow".to_owned(),
+            )),
+        }
     }
 
     /// Store or replace the caller's escrow blob (`PUT /v1/auth/escrow`). Single active
@@ -723,26 +757,37 @@ impl RecoveryClient {
         }
     }
 
-    /// Run the guided re-wrap (SSoT § On Repeated Failure): mint a fresh ≥128-bit
-    /// recovery secret, **re-wrap the same master key** under it, replace the server
-    /// escrow (single active — the old blob is deleted, so the lost secret unwraps
-    /// nothing), re-issue Shamir shares when enrolled, and surface the old-artifact
-    /// guidance when the store displaced an earlier escrow. Wrap rotation, not key
+    /// Run the guided re-wrap (SSoT § On Repeated Failure): **re-wrap the same master key**
+    /// under `secret`, replace the server escrow (single active — the old blob is deleted, so
+    /// the lost secret unwraps nothing), re-issue Shamir shares when enrolled, and surface the
+    /// old-artifact guidance when the store displaced an earlier escrow. Wrap rotation, not key
     /// rotation: no data re-encryption, no blob-hash changes.
+    ///
+    /// The caller mints `secret` ([`MintedSecret::generate`]), shows it once, and passes what the
+    /// person typed back. Nothing is stored until the two match: the old escrow is gone once the
+    /// new one is stored, so a secret copied wrong would have cost the account its recovery. Ask
+    /// [`ensure_fresh`](Self::ensure_fresh) before showing it, so a refusal does not waste it.
     ///
     /// After this succeeds, the caller should
     /// [`rearm`](RecoveryCadence::rearm)`(now, RearmTrigger::SecretRotated)` its cadence
     /// when [`GuidedRewrap::stored`] says it [replaced](EscrowStored::replaced) an escrow; a
     /// store that replaced nothing is a first enrollment, which arms a fresh ladder with
     /// [`RecoveryCadence::armed_at_setup`].
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::SecretNotTypedBack`] when `typed` is not `secret`; the caller may ask
+    /// again for the same one. Otherwise the refusals [`store_escrow`](Self::store_escrow) maps.
     #[instrument(skip_all)]
     pub async fn guided_rewrap(
         &self,
+        secret: &MintedSecret,
+        typed: &[u8],
         device_master: &[u8; 32],
         tier: DeviceTier,
         shamir_enrolled: bool,
     ) -> Result<GuidedRewrap, RecoveryError> {
-        self.guided_rewrap_with_params(device_master, tier.params(), shamir_enrolled)
+        self.guided_rewrap_with_params(secret, typed, device_master, tier.params(), shamir_enrolled)
             .await
     }
 
@@ -751,11 +796,16 @@ impl RecoveryClient {
     #[instrument(skip_all)]
     async fn guided_rewrap_with_params(
         &self,
+        secret: &MintedSecret,
+        typed: &[u8],
         device_master: &[u8; 32],
         params: Argon2Params,
         shamir_enrolled: bool,
     ) -> Result<GuidedRewrap, RecoveryError> {
-        let secret = MintedSecret::generate();
+        if !secret.matches(typed) {
+            tracing::warn!("guided re-wrap: the new secret was not typed back; nothing stored");
+            return Err(RecoveryError::SecretNotTypedBack);
+        }
 
         // Re-wrap the SAME master key under the fresh secret. `device_master` is an
         // input, never rotated — the escrow is the only thing that changes.
@@ -777,11 +827,9 @@ impl RecoveryClient {
         });
 
         Ok(GuidedRewrap {
-            secret,
             new_escrow: EscrowCache::with_stored_at(new_blob, stored.stored_at),
             stored,
             shamir,
-            type_back_required: true,
             old_artifact_guidance: stored.old_artifact_guidance(),
         })
     }
@@ -811,7 +859,9 @@ fn fetch_escrow_error(error: rest::Error<rest::FetchEscrowError>) -> RecoveryErr
             },
             rest::FetchEscrowError::Status401(problem)
             | rest::FetchEscrowError::Status403(problem) => refused(&problem),
-            rest::FetchEscrowError::Status500(problem) => unavailable(&problem),
+            // `429` is the account's fetch budget: like an outage, the same call works later.
+            rest::FetchEscrowError::Status429(problem)
+            | rest::FetchEscrowError::Status503(problem) => unavailable(&problem),
             // Declared by the transport backstop and unreachable on a body-less `GET`; kept
             // honest rather than folded into a class it does not belong to.
             rest::FetchEscrowError::Status413(problem) => RecoveryError::Unexpected {
@@ -847,7 +897,7 @@ fn store_escrow_error(error: rest::Error<rest::StoreEscrowError>) -> RecoveryErr
             | rest::StoreEscrowError::Status403(problem) => refused(&problem),
             // A write that reached the server as TLS early data: re-sent later, it lands.
             rest::StoreEscrowError::Status425(problem)
-            | rest::StoreEscrowError::Status500(problem) => unavailable(&problem),
+            | rest::StoreEscrowError::Status503(problem) => unavailable(&problem),
             // The body-size backstop carries no problem body at all, so there is no code to
             // carry and this client does not invent one. Every other code in this module is
             // the server's own, and a code minted here would assert that the server said
@@ -880,7 +930,9 @@ fn fetch_sealed_identity_error(
             },
             rest::FetchSealedIdentityError::Status401(problem)
             | rest::FetchSealedIdentityError::Status403(problem) => refused(&problem),
-            rest::FetchSealedIdentityError::Status500(problem) => unavailable(&problem),
+            // `429` is the account's fetch budget: like an outage, the same call works later.
+            rest::FetchSealedIdentityError::Status429(problem)
+            | rest::FetchSealedIdentityError::Status503(problem) => unavailable(&problem),
             rest::FetchSealedIdentityError::Status413(problem) => RecoveryError::Unexpected {
                 status: 413,
                 code: Some(problem.code.clone()),
@@ -913,7 +965,7 @@ fn store_sealed_identity_error(
             rest::StoreSealedIdentityError::Status401(problem)
             | rest::StoreSealedIdentityError::Status403(problem) => refused(&problem),
             rest::StoreSealedIdentityError::Status425(problem)
-            | rest::StoreSealedIdentityError::Status500(problem) => unavailable(&problem),
+            | rest::StoreSealedIdentityError::Status503(problem) => unavailable(&problem),
             rest::StoreSealedIdentityError::Status413(problem) => RecoveryError::Malformed {
                 code: Some(problem.code.clone()),
                 detail: "the sealed identity exceeds the server's request-body limit".to_owned(),
@@ -972,7 +1024,7 @@ fn store_album_keys_error(error: rest::Error<rest::StoreAlbumKeysError>) -> Reco
             rest::StoreAlbumKeysError::Status401(problem)
             | rest::StoreAlbumKeysError::Status403(problem) => refused(&problem),
             rest::StoreAlbumKeysError::Status425(problem)
-            | rest::StoreAlbumKeysError::Status500(problem) => unavailable(&problem),
+            | rest::StoreAlbumKeysError::Status503(problem) => unavailable(&problem),
             rest::StoreAlbumKeysError::Status413(problem) => RecoveryError::Malformed {
                 code: Some(problem.code.clone()),
                 detail: "the album key escrow exceeds the server's request-body limit".to_owned(),
@@ -996,7 +1048,7 @@ fn list_album_keys_error(error: rest::Error<rest::ListAlbumKeysError>) -> Recove
             },
             rest::ListAlbumKeysError::Status401(problem)
             | rest::ListAlbumKeysError::Status403(problem) => refused(&problem),
-            rest::ListAlbumKeysError::Status500(problem) => unavailable(&problem),
+            rest::ListAlbumKeysError::Status503(problem) => unavailable(&problem),
             rest::ListAlbumKeysError::Status413(problem) => RecoveryError::Unexpected {
                 status: 413,
                 code: Some(problem.code.clone()),

@@ -76,7 +76,7 @@
 //! Every op is a [`LedgerEvent::Lifecycle`] in the album owner's [ledger](crate::ledger)
 //! before the index is asked to apply it, carrying the asset, the action and the manifest hash
 //! — and no `sync_seq`, which the index has not minted yet. A ledger that cannot append refuses
-//! the op with the surface's `500` and nothing is applied, so the index never holds a change
+//! the op with the surface's `503` and nothing is applied, so the index never holds a change
 //! the blob root cannot account for. Once the index answers `Applied` or `Replayed`, a second
 //! `Lifecycle` entry carries the sequence number it holds; that one is best-effort, as
 //! finalization's `indexed` entry is. An op the index refuses (a stale chain, a regressed
@@ -106,7 +106,7 @@
 //! | `403 error.upload.album_access_denied` | kept, and it now also answers an asset that is not the caller's — one value, because the asset id is client-chosen |
 //! | `409 error.upload.stale_revival` | kept — invariant 17, the status this surface exists to be able to give |
 //! | `401` | kept, and now the framework's |
-//! | `500` | kept |
+//! | `503` | kept |
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -280,7 +280,7 @@ pub enum OpRejection {
 
     /// A collaborator could not answer.
     #[error("the lifecycle write could not be applied")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -616,7 +616,7 @@ pub async fn apply_op(
     }
 }
 
-/// Put `bytes` at `address`, mapping a store failure onto the surface's `500`.
+/// Put `bytes` at `address`, mapping a store failure onto the surface's `503`.
 async fn store(
     upload: &UploadContext,
     address: &ContentAddress,

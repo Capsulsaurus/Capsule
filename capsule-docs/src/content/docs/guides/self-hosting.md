@@ -21,7 +21,6 @@ Read this before the rest. Each of these is designed and **not built**, and the 
 | ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
 | A quota on new accounts             | Anyone who can register can fill your disk                    | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
 | A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
-| Sealing of second-factor secrets    | A leaked database or backup discloses them                    | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
 | A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
 | A lock on the blob directory        | Nothing stops two servers from sharing one                    | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
 | Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
@@ -297,12 +296,13 @@ Configuration is environment only. `capsule-server/.env.example` is a starting t
 page names the variables an operator must decide. A durable server refuses to start (exit 2),
 naming every missing variable at once, without:
 
-| Variable               | Purpose                                                                       |
-| ---------------------- | ----------------------------------------------------------------------------- |
-| `DATABASE_URL`         | PostgreSQL connection                                                         |
-| `BLOB_ROOT`            | Blob directory                                                                |
-| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                  |
-| `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key |
+| Variable               | Purpose                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | PostgreSQL connection                                                                                                   |
+| `BLOB_ROOT`            | Blob directory                                                                                                          |
+| `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                                                            |
+| `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key                                           |
+| `ACCOUNT_SECRET_KEY`   | 32 random bytes in base64, which seal second-factor secrets in the database and sign device tokens; independent of both |
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every
@@ -311,6 +311,10 @@ naming every missing variable at once, without:
   of the key mints tokens rather than replaying them. Keep it in your secret store, never in the
   database or in the backups of it, and rotate it after a suspected leak, which signs every device
   out.
+
+- **Never lose `ACCOUNT_SECRET_KEY`.** Nobody with an authenticator can finish a sign-in without it, and it
+  cannot be rotated. It protects second factors from whoever copies the database or a dump of it, so keep it apart
+  from both.
 
 Two more have defaults that suit only a server on your own machine, and `serve` does not warn about them:
 
@@ -332,8 +336,8 @@ Name your reverse proxy so the per-source rate limits see the client rather than
 | `TRUSTED_PROXY_HEADER` | The one forwarding field the server reads: `x-forwarded-for` (the default) or `forwarded` (RFC 7239). Any other value refuses to start. |
 
 Unset, no forwarding header is believed. That is safe, but every client behind the proxy then
-shares one budget for registration, share links and guest uploads. Password sign-in has no limit per
-source yet, only a lock on the account ([](/design/rate-limits/#what-is-enforced)). The server logs a warning when it sees a forwarding
+shares one budget for password sign-in, registration, share links and guest uploads
+([](/design/rate-limits/#what-is-enforced)). The server logs a warning when it sees a forwarding
 header while trusting no hop. The opposite mistake is worse: trusting a hop that does not append
 the client's address lets every client pick its own rate-limit key. The field `TRUSTED_PROXY_HEADER` does not name is ignored whoever sends
 it, so a client cannot choose its own rate-limit key by sending one that your proxy passes on. Name
@@ -347,6 +351,10 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 Set `TRUSTED_PROXY_HEADER=forwarded` only if your proxy appends its own element to `Forwarded`
 and does not write `X-Forwarded-For`.
 
+A share link anyone can open spends your upstream. The server serves at most
+`SHARE_SOURCE_GIB_PER_HOUR` (default 4) to one viewer's address and `SHARE_LINK_GIB_PER_HOUR`
+(default 16) through one link, in whole GiB, and then answers `429` until the hour is over.
+
 A session lasts `SESSION_TTL_DAYS` (default 180) without an access-token issuance, and never
 longer than `SESSION_HARD_CAP_DAYS` (default 365) from sign-in. The server refuses to start if
 either is zero or negative, or if the cap is shorter than the window. See
@@ -354,8 +362,18 @@ either is zero or negative, or if the cap is shorter than the window. See
 
 ### Single sign-on
 
-If you run an identity provider, make it the only way to sign in. Do it before anyone has an account:
-moving existing accounts is not possible yet ([](/design/oidc/#provider-only-deployments)).
+If you run an identity provider, make it the only way to sign in. Do it before anyone has an account if
+you can. Accounts that already exist must each be linked to their owner's provider identity, or their
+owners are locked out ([](/design/oidc/#provider-only-deployments)):
+
+```sh
+capsule-server account link --email ada@example.org --issuer https://idp.example.org --subject 7f3a…
+```
+
+`--subject` is the provider's stable id for the person. A sign-in that was refused because the address is
+taken logs it. If the provider moved to a new address and kept its users, move every link at once with
+`capsule-server account rewrite-issuer --from <old> --to <new>`. Both commands need `DATABASE_URL` and
+`--blob-root`, print what they would do, and write only with `--apply`.
 
 | Variable                       | Set it to                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
@@ -367,12 +385,24 @@ moving existing accounts is not possible yet ([](/design/oidc/#provider-only-dep
 | `PASSWORD_AUTH_DISABLED`       | `true`. `serve` then refuses to start without a provider                                                     |
 
 With neither redirect set, the server starts and **no browser can sign in**: only `capsule auth login --oidc --device`
-works, if the provider offers the device grant. Which client type to register, and what to set at the provider, is in
+works, if the provider offers the device grant. The provider must also support `max_age` and put `auth_time` in its
+ID tokens, as OpenID Connect requires. With one that does not, people can sign in, but adding a device by code is always
+refused. Which client type to register, and what to set at the provider, is in
 [](/design/oidc/#what-the-operator-sets-today).
 
-Someone who loses their authenticator app is locked out, because the server has no way to remove a second factor for
-them ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)). With single sign-on, set the second factor at the provider
-instead of in Capsule.
+With single sign-on, set the second factor at the provider instead of in Capsule.
+
+### Helping someone back in
+
+These commands need `DATABASE_URL` and `--blob-root`, and no key. Name the account with `--email` or `--user`. Each
+prints what it would do and writes only with `--apply`. The account's owner sees each one in their activity log.
+
+- `capsule-server account remove-second-factor --email ada@example.org`: for someone who lost their
+  authenticator app. It also signs them out everywhere. Be sure who is asking, because their password alone is
+  enough afterwards.
+- `capsule-server account revoke-sessions --email ada@example.org`: signs one person out everywhere, for a lost
+  device or somebody who has left. They can sign in again unless you also disable them at your identity provider.
+  With `--all` instead of `--email` it signs everybody out.
 
 ## Migrate, then start
 
@@ -449,8 +479,8 @@ that way.
 
 ### Restoring onto a new host
 
-1. Start an empty PostgreSQL, and set the same `JWT_ED25519_DER` and
-   `ATTESTATION_KEY_SEED` as the old host.
+1. Start an empty PostgreSQL, and set the same `JWT_ED25519_DER`,
+   `ATTESTATION_KEY_SEED` and `ACCOUNT_SECRET_KEY` as the old host.
 2. Restore the database. The dump carries the schema and its migration record, so do not run
    `capsule-server-migration up` first:
    `pg_restore --no-owner --exit-on-error --dbname "$DATABASE_URL" capsule.dump`.

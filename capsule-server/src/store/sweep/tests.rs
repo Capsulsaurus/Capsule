@@ -68,6 +68,8 @@ mod postgres_conformance {
         SessionRecord {
             session_id: SessionId::new(id),
             user_id: UserId::new("sweep-user"),
+            lineage: crate::store::LineageId::new(id),
+            rotated_from: None,
             created_at: at,
             authenticated_at: at,
             signed_in_at: at,

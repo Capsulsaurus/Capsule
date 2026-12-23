@@ -15,12 +15,12 @@
 //! 404 error.federation.album_not_found | error.federation.not_configured
 //! 409 error.federation.member_not_on_roster
 //! 429 error.federation.rate_budget_exceeded
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //!
 //! DELETE /v1/albums/{album_id}/capabilities/{jti}
 //! 204 (idempotent)
 //! 404 error.federation.album_not_found | error.federation.not_configured
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //!
 //! POST   /v1/federation/reports                    (the report's own signature is the credential)
 //! 202 { report_id, received_at }
@@ -29,7 +29,7 @@
 //! 403 error.federation.peer_unknown | error.moderation.server_blocked
 //! 404 error.federation.not_configured
 //! 429 error.moderation.report_rate_limited
-//! 500 error.moderation.unavailable
+//! 503 error.moderation.unavailable
 //!
 //! POST   /v1/federation/capabilities/refresh       (the capability itself is the credential)
 //! 200 { token, jti, expires_at, replayed }
@@ -38,7 +38,7 @@
 //! 404 error.federation.not_configured
 //! 409 error.federation.member_not_on_roster
 //! 429 error.federation.rate_budget_exceeded
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //! ```
 //!
 //! # Off unless switched on
@@ -409,7 +409,7 @@ pub enum MintRejection {
 
     /// A collaborator could not answer, so nothing was minted.
     #[error("the capability could not be minted")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -461,7 +461,7 @@ pub enum RevokeRejection {
 
     /// A collaborator could not answer, so nothing was revoked.
     #[error("the capability could not be revoked")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -531,7 +531,7 @@ pub enum RefreshRejection {
 
     /// A collaborator could not answer, so nothing was refreshed.
     #[error("the capability could not be refreshed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -613,7 +613,7 @@ pub async fn issue_capability(
     let album = AlbumId::new(&path.album_id);
 
     // Every mint writes a capability row, so an account's mints are budgeted before any store is
-    // read. Fail closed: a counter that cannot answer is a `500`, never an admission, and a full
+    // read. Fail closed: a counter that cannot answer is a `503`, never an admission, and a full
     // partition is the limiter working, so it is a `429` — under its own at-capacity code, as
     // every route that asks `is_at_capacity` answers it, because the caller's own budget is not
     // what was spent.
@@ -741,7 +741,7 @@ pub async fn issue_capability(
     // The lifetime ceiling, measured from the instant the store measures it from: the token's
     // `issued_at`, which the codec floors to a whole second. Measured from the request's `now`
     // instead, a deadline at exactly ninety days passed here and was refused by the store as a
-    // `500` (#529). Nothing has been recorded yet, so this is still a plain `400`.
+    // `503` (#529). Nothing has been recorded yet, so this is still a plain `400`.
     if not_after > crate::store::deadline(minted.grant.issued_at, MAX_GRANT_LIFETIME) {
         tracing::info!(%album, %not_after, "a mint named a deadline past the lifetime ceiling");
         return Err(MintRejection::Malformed {
@@ -1160,7 +1160,7 @@ pub enum ReportRejection {
 
     /// A collaborator could not answer, so nothing was filed.
     #[error("the report could not be filed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -1237,7 +1237,7 @@ impl ReportRejection {
 /// addressed to another server, signed more than
 /// [`REPORT_FRESHNESS`](crate::federation::REPORT_FRESHNESS) from this server's clock, or
 /// carrying a nonce this peer already used is `401 error.moderation.report_unsigned`. A peer that
-/// retries — after a `429`, a timeout, a `500` — signs again with a fresh nonce.
+/// retries — after a `429`, a timeout, a `503` — signs again with a fresh nonce.
 ///
 /// Before any of that, the bytes parsed are bounded too: the federation group's body cap,
 /// [`MAX_FEDERATION_BODY_BYTES`](crate::limits::MAX_FEDERATION_BODY_BYTES), refuses a body past
@@ -1452,7 +1452,7 @@ pub async fn submit_federated_report(
     .await?;
     // Spent by hand rather than through `charge`: a `Limited` verdict here is a replay, which
     // is a `401`, while a full partition is the limiter at capacity, which is the at-capacity
-    // `429` every other report counter gives — never the `500` of a store that could not answer.
+    // `429` every other report counter gives — never the `503` of a store that could not answer.
     match counters
         .hit(&nonce, budgets::FEDERATED_REPORT_NONCE)
         .await
@@ -1549,7 +1549,7 @@ pub async fn submit_federated_report(
 /// Charge `budget` under `key`, rendering the refusals this route gives.
 ///
 /// One helper for three budgets so they cannot answer differently: a spent budget is `429` with
-/// the contract's code, and a counter that cannot be reached is `500` and never an admission —
+/// the contract's code, and a counter that cannot be reached is `503` and never an admission —
 /// a limiter that failed open would be one an attacker turns off by loading the counter store.
 async fn charge(
     counters: &CounterContext,
@@ -1576,7 +1576,7 @@ async fn charge(
 /// Fail closed either way. A full partition is the limiter working as designed and clears
 /// within its window, so it is a `429`, under the at-capacity code rather than the spent-budget
 /// one because no budget of the peer's was spent; anything else is a store that could not
-/// answer, which is the `500`.
+/// answer, which is the `503`.
 fn refused_by_counter(
     counters: &CounterContext,
     error: &crate::store::StoreError,

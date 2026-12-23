@@ -32,9 +32,9 @@
 //! | change `204` | the password is replaced and every other session is closed |
 //! | change `400 error.auth.password_invalid` | the new password is under the floor, or is the one already in use |
 //! | change `403 error.auth.current_password_invalid` | the current password did not match. **`403` and not `401`**: the caller *is* authenticated — that is how they reached this operation — and answering `401` would tell a client to sign in again when its session is fine |
-//! | change `423 error.auth.account_locked` | the lockout applies here exactly as it applies to a sign-in, because the same directory method decides both |
+//! | change `429 error.auth.rate_limited` | too many attempts from this source or on this session; no account is ever locked (ADR-0024) |
 //! | `401` / `403` on the credential | the framework's, through `Auth` |
-//! | `500 error.auth.unavailable` | a collaborator could not answer |
+//! | `503 error.auth.unavailable` | a collaborator could not answer |
 //!
 //! No `409` anywhere. Nothing on this surface has a uniqueness constraint left to violate once
 //! the address is immutable.
@@ -51,7 +51,10 @@ use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::{
     AccessToken, AuthContext, Authentication, DirectoryError, MIN_PASSWORD_LENGTH,
     MalformedProfile, PasswordChanged, ProfileRecord, ProfileUpdate, admissible_display_name,
+    sign_in,
 };
+use crate::client_addr::ClientAddr;
+use crate::counter::CounterContext;
 use crate::store::UserId;
 
 /// The account's own facts, and the credential it opens sessions with.
@@ -159,8 +162,8 @@ impl Schema for DisplayNameEdit {
 pub struct ChangePasswordRequest {
     /// The password currently in use, which authorizes the change.
     ///
-    /// Verified through the same directory method a sign-in uses, so a locked account is locked
-    /// here too.
+    /// Verified through the same directory method a sign-in uses, a few times per session.
+    #[schema(min_length = 1)]
     pub current_password: String,
 
     /// The password to replace it with.
@@ -194,7 +197,7 @@ pub enum ProfileRejection {
 
     /// A collaborator could not answer.
     #[error("the profile could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -227,7 +230,7 @@ pub enum UpdateProfileRejection {
 
     /// A collaborator could not answer.
     #[error("the profile could not be updated")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -271,13 +274,16 @@ pub enum ChangePasswordRejection {
         code: crate::problem::Code,
     },
 
-    /// The account is refusing credential attempts.
-    #[error("the account is locked after too many failed attempts")]
-    #[problem(status = 423, title = "Account locked")]
-    AccountLocked {
+    /// Too many password attempts from this source or on this session, or a limiter that is holding as many keys as it will hold.
+    #[error("too many password attempts; try again later")]
+    #[problem(status = 429, title = "Too many requests")]
+    RateLimited {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. Lifted onto `Retry-After`.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// The credential is valid and names an account the directory does not hold.
@@ -291,7 +297,7 @@ pub enum ChangePasswordRejection {
 
     /// A collaborator could not answer.
     #[error("the password could not be changed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -409,13 +415,15 @@ pub async fn update_profile(
 /// Verification first, because a wrong current password must change nothing. The write next,
 /// because a revocation that ran before it would sign everybody out and then fail. The
 /// revocation last, and its failure is **logged and not returned**: the password is already
-/// changed, so answering `500` would tell the caller the rotation did not happen when it did,
+/// changed, so answering `503` would tell the caller the rotation did not happen when it did,
 /// and they would try again with a current password that is no longer current.
 #[kynos::post("/v1/auth/password", operation_id = "change_password", tag = ProfileTag)]
 pub async fn change_password(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
+    Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
+    client: ClientAddr,
     Json(request): Json<ChangePasswordRequest>,
 ) -> Result<NoContent, ChangePasswordRejection> {
     let user = UserId::new(credential.user.as_str());
@@ -430,6 +438,8 @@ pub async fn change_password(
         });
     }
 
+    sign_in::charge_source(&counters, client.source_key()).await?;
+
     if request.new_password.chars().count() < MIN_PASSWORD_LENGTH {
         return Err(ChangePasswordRejection::invalid(format!(
             "a password must be at least {MIN_PASSWORD_LENGTH} characters"
@@ -443,27 +453,25 @@ pub async fn change_password(
         ));
     }
 
-    // The same method a sign-in takes, so the lockout and the timing equalization apply here
-    // too. The account comes from the credential and never from the request, which is what
+    // Charged to the session, as a re-authentication is: a stolen session is what guesses here.
+    let mut attempt = sign_in::charge_session(&counters, &credential.session).await?;
+
+    // The same method a sign-in takes, so the timing equalization applies here too. The account comes from the credential and never from the request, which is what
     // stops this being a way to test another account's password.
     match auth
         .accounts()
         .authenticate_user(&user, &request.current_password)
         .await
-        .map_err(|error: DirectoryError| {
+    {
+        Ok(Authentication::Granted(_)) => {}
+        Err(error) => {
             tracing::error!(%error, %user, "the account directory could not verify a password");
-            ChangePasswordRejection::Unavailable {
+            sign_in::undecided(&counters, attempt).await;
+            return Err(ChangePasswordRejection::Unavailable {
                 code: error_codes::AUTH_UNAVAILABLE.into(),
-            }
-        })? {
-        Authentication::Granted(_) => {}
-        Authentication::Locked(_) => {
-            tracing::warn!(%user, "a password change was refused: the account is locked");
-            return Err(ChangePasswordRejection::AccountLocked {
-                code: error_codes::AUTH_ACCOUNT_LOCKED.into(),
             });
         }
-        Authentication::Refused(_) => {
+        Ok(Authentication::Refused(_)) => {
             tracing::info!(%user, "a password change was refused: the current password is wrong");
             return Err(ChangePasswordRejection::CurrentPasswordInvalid {
                 code: error_codes::AUTH_CURRENT_PASSWORD_INVALID.into(),
@@ -492,6 +500,20 @@ pub async fn change_password(
             });
         }
     }
+
+    // The password is known to be the owner's, so the wait strangers earned at the address ends
+    // with the session's own run.
+    match auth.profiles().read(&user).await {
+        Ok(record) => {
+            if let Some(email) = record.and_then(|record| record.email) {
+                attempt.also_ends(&auth.account_key().hash_address(&email));
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, %user, "an address's run of failures was not cleared");
+        }
+    }
+    sign_in::succeeded(&counters, attempt).await;
 
     // Everything, including this session — then this session again, under the same id. See the
     // operation docs for why a failure here is logged rather than returned.
@@ -547,6 +569,8 @@ pub async fn change_password(
         .await;
     Ok(NoContent)
 }
+
+super::limited_on_accounts!(ChangePasswordRejection);
 
 impl UpdateProfileRejection {
     /// The submitted profile is not storable.

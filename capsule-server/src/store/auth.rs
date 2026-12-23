@@ -32,7 +32,7 @@ use std::fmt;
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
-use super::{SessionId, StoreFuture, UserId};
+use super::{LineageId, SessionId, StoreFuture, UserId};
 
 /// One open authentication session.
 ///
@@ -45,6 +45,17 @@ pub struct SessionRecord {
     pub session_id: SessionId,
     /// The account the session authenticates.
     pub user_id: UserId,
+    /// The lineage this session belongs to: every session one sign-in led to shares it.
+    ///
+    /// Set when the sign-in opens its first record and carried forward by a refresh. A ceremony
+    /// that spans a rotation names this rather than [`Self::session_id`], which the rotation
+    /// replaces. An identifier, not a secret.
+    pub lineage: LineageId,
+    /// The session whose refresh opened this one, or `None` for the session a sign-in opened.
+    ///
+    /// What tells a retried refresh from a replayed one: only the token of *this* session, and
+    /// only shortly after [`Self::created_at`], is answered with the successor it already bought.
+    pub rotated_from: Option<SessionId>,
     /// When this session *record* was minted.
     ///
     /// A refresh rotates the session, so this moves every time — it is the age of the record,
@@ -189,6 +200,35 @@ pub trait AuthStateStore: std::fmt::Debug + Send + Sync {
         at: Timestamp,
     ) -> StoreFuture<'a, Option<SessionRecord>>;
 
+    /// The live session of `lineage`, or `None` if the lineage has ended.
+    ///
+    /// At most one exists: [`Self::rotate_session`] closes a lineage's session as it opens the
+    /// successor.
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
+    ) -> StoreFuture<'a, Option<SessionRecord>>;
+
+    /// Close `presented` and open `successor` in its place, as one step.
+    ///
+    /// `successor` is stored with the [`SessionRecord::authenticated_at`] that `presented` holds
+    /// at that moment and not the one the caller read: a re-authentication may have landed in
+    /// between, and rotating it away would ask the person for the credential again.
+    ///
+    /// Returns whether it did. `false` means `presented` was not live, and then nothing was
+    /// opened. No other operation sees a moment with neither session or with both, so of two
+    /// refreshes racing on one token exactly one rotates and the other finds the successor, and
+    /// a revocation of the lineage or the account either ends `presented` first or ends
+    /// `successor` too.
+    fn rotate_session<'a>(
+        &'a self,
+        presented: &'a SessionId,
+        successor: SessionRecord,
+    ) -> StoreFuture<'a, bool>;
+
+    /// Close every live session of `lineage`, returning the records removed, oldest first.
+    fn close_lineage<'a>(&'a self, lineage: &'a LineageId) -> StoreFuture<'a, Vec<SessionRecord>>;
+
     /// Close one session, returning the record that was removed.
     ///
     /// `None` means nothing was removed. There is no variant of this that removes the record
@@ -205,6 +245,10 @@ pub trait AuthStateStore: std::fmt::Debug + Send + Sync {
     /// is a user-visible surface, and a set-backed adapter must sort to
     /// conform rather than serve whatever order it happens to hold.
     fn sessions_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<SessionRecord>>;
+
+    /// Every account with a live session, in id order: who an operator's sign-out of everybody
+    /// reaches.
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>>;
 
     /// Close every session for `user`, returning the records actually removed, oldest first.
     ///

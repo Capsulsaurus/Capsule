@@ -224,7 +224,7 @@ impl rest::HttpBackend for RefreshOn401 {
 
             // Only the bearer scheme's own refusal is a stale token. A `401` an operation
             // answers about its *payload* — a wrong password on `reauthenticate`, a wrong code
-            // on `totp_disable` — is a refused credential: replaying it charges the lockout
+            // on `totp_disable` — is a refused credential: replaying it charges the budget
             // twice and spends the refresh token for nothing (issue #511).
             let (code, response) = problem_code_of(response).await?;
             if code.as_deref() != Some(EXPIRED_TOKEN_CODE) {

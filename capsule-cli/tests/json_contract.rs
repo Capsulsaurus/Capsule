@@ -11,7 +11,7 @@
 //!
 //! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
 //! `cache sweep`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
-//! `auth logout`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
+//! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
 //! `places fetch`, `places credits`, `library list`, `camera import`,
 //! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
@@ -61,6 +61,8 @@
 //!   no session is stored.
 //! - `auth_logout_json_without_a_session_reports_nothing_signed_out` — exit 0, one JSON document
 //!   saying there was no session to sign out.
+//! - `auth_reauth_json_without_a_session_prints_nothing_on_stdout` — with a password and with
+//!   `--oidc`: refused before either is asked for, non-zero exit, empty stdout.
 //! - `auth_login_oidc_json_without_a_server_prints_nothing_on_stdout` — `--oidc --json` parses;
 //!   with no server to begin the ceremony: non-zero exit, empty stdout, the progress line and the
 //!   reason on stderr.
@@ -682,6 +684,16 @@ fn auth_status_json_without_a_session_reports_signed_out() {
 fn auth_logout_json_without_a_session_reports_nothing_signed_out() {
     let scratch = Scratch::new();
     insta::assert_snapshot!(run(&scratch, &["auth", "logout", "--json"]));
+}
+
+#[test]
+fn auth_reauth_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(&scratch, &["auth", "reauth", "--json"]));
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["auth", "reauth", "--oidc", "--no-browser", "--json"]
+    ));
 }
 
 #[test]

@@ -12,6 +12,7 @@
 import {
     clearTokens,
     getAccessToken,
+    getDeviceToken,
     getRefreshToken,
     isAccessTokenValid,
     saveTokens,
@@ -60,7 +61,12 @@ async function parseError(res: Response): Promise<ApiError> {
     }
 }
 
-/** Attempt to refresh the access token using the stored refresh token. */
+/**
+ * Attempt to refresh the access token using the stored refresh token.
+ *
+ * Only a 401 ends the session. A 429 or an outage says "not now", so the
+ * tokens are kept and a later call tries again.
+ */
 export async function refreshAccessToken(): Promise<boolean> {
     const refreshToken = getRefreshToken();
     if (!refreshToken) return false;
@@ -75,7 +81,7 @@ export async function refreshAccessToken(): Promise<boolean> {
             body: JSON.stringify({ refresh_token: refreshToken }),
         });
         if (!res.ok) {
-            clearTokens();
+            if (res.status === 401) clearTokens();
             return false;
         }
         const tokens: TokenPair = await res.json();
@@ -98,7 +104,13 @@ export async function authFetch(
     if (!isAccessTokenValid()) {
         const refreshed = await refreshAccessToken();
         if (!refreshed) {
-            clearTokens();
+            if (getRefreshToken()) {
+                throw new ApiError(
+                    503,
+                    'The session could not be refreshed',
+                    'error.auth.unavailable',
+                );
+            }
             window.location.href = '/login';
             throw new ApiError(401, 'Session expired');
         }
@@ -156,6 +168,7 @@ export function needsSecondFactor(
 export async function login(
     body: LoginRequest,
 ): Promise<TokenPair | LoginMfaRequiredResponse> {
+    const deviceToken = getDeviceToken();
     const res = await fetch(`${AUTH_BASE}/login`, {
         method: 'POST',
         headers: {
@@ -163,7 +176,9 @@ export async function login(
             Accept: 'application/json',
             'X-Capsule-Protocol': PROTOCOL_VERSION,
         },
-        body: JSON.stringify(body),
+        body: JSON.stringify(
+            deviceToken ? { ...body, device_token: deviceToken } : body,
+        ),
     });
     return readLoginReply(res);
 }
@@ -455,7 +470,7 @@ export async function changePassword(
 export interface Device {
     session_id: string;
     created_at: string;
-    authenticated_at: string;
+    authenticated_at?: string;
     last_active_at: string;
     user_agent?: string;
     ip_address?: string;

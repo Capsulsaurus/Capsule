@@ -110,7 +110,7 @@ pub enum ProvisionRejection {
 
     /// The store could not answer.
     #[error("the album could not be provisioned")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

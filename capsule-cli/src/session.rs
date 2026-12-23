@@ -7,14 +7,16 @@
 //!
 //! On Linux the CLI has no OS keychain to lean on, so the token pair is written to
 //! a file with **owner-only permissions** (`0600` on Unix), scoped to the config
-//! directory. Tokens are secret material: this module never logs them, and the
+//! directory. The device token a server returns sits in a file beside it, keyed by server, and
+//! outlives a sign-out. Tokens are secret material: this module never logs them, and the
 //! serialized form carries no field a log line would want.
 
+use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use capsule_sdk::auth::PersistedSession;
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -97,8 +99,7 @@ impl SessionStore {
             path: self.path.display().to_string(),
             source,
         })?;
-        self.write_owner_only(&json)
-            .map_err(|source| self.io_error(source))
+        write_owner_only(&self.path, &json).map_err(|source| self.io_error(source))
     }
 
     /// Remove the persisted session. Idempotent: a missing file is success.
@@ -110,26 +111,37 @@ impl SessionStore {
         }
     }
 
-    /// Write `bytes` to the session file, forcing `0600` on Unix so the tokens are
-    /// never world- or group-readable.
-    fn write_owner_only(&self, bytes: &[u8]) -> std::io::Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
+    /// The device token `server` returned at the last sign-in, if this store kept one.
+    ///
+    /// Best effort: it only spares this device a wait at sign-in, so a file that cannot be read
+    /// is a sign-in without one.
+    pub fn device_token(&self, server: &str) -> Option<SecretString> {
+        self.device_tokens().remove(server).map(SecretString::from)
+    }
+
+    /// Keep the device token `server` returned. It survives [`clear`](Self::clear): a device
+    /// that signs out is still a device that has signed in before.
+    pub fn save_device_token(&self, server: &str, token: &SecretString) {
+        let path = self.device_token_path();
+        let mut tokens = self.device_tokens();
+        tokens.insert(server.to_owned(), token.expose_secret().to_owned());
+        let written = serde_json::to_vec_pretty(&tokens)
+            .map_err(std::io::Error::other)
+            .and_then(|json| write_owner_only(&path, &json));
+        if let Err(error) = written {
+            tracing::warn!(%error, path = %path.display(), "the device token was not kept");
         }
-        let mut file = options.open(&self.path)?;
-        // `mode` above only applies when the file is newly created; force the
-        // permissions on a pre-existing file too.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600))?;
-        }
-        file.write_all(bytes)?;
-        file.flush()
+    }
+
+    fn device_tokens(&self) -> BTreeMap<String, String> {
+        std::fs::read(self.device_token_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    fn device_token_path(&self) -> PathBuf {
+        self.path.with_extension("device-tokens.json")
     }
 
     fn io_error(&self, source: std::io::Error) -> SessionError {
@@ -138,6 +150,28 @@ impl SessionStore {
             source,
         }
     }
+}
+
+/// Write `bytes` to `path`, forcing `0600` on Unix so tokens are never world- or
+/// group-readable.
+fn write_owner_only(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    // `mode` above only applies when the file is newly created; force the
+    // permissions on a pre-existing file too.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.flush()
 }
 
 #[cfg(test)]

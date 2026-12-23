@@ -40,6 +40,10 @@ use capsule_server::album::{
 };
 use capsule_server::app::Modules;
 use capsule_server::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey};
+use capsule_server::auth::administration::{
+    AccountAdministration, AccountEntry, AccountLinks, AccountSelector,
+    AdministrationCollaborators, IssuerRewrite, ProviderIdentity,
+};
 use capsule_server::auth::oidc::{
     AuthorizationRequest, DeviceAuthorization, DevicePoll, FederatedAccounts, FederatedLink,
     IdentityProvider, OidcCollaborators, OidcContext, ProviderError, ProviderFuture, Redemption,
@@ -55,7 +59,7 @@ use capsule_server::blob::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, ContentAddress, InMemoryBlobStore,
     Placement, QuarantineReason, QuarantinedBlob,
 };
-use capsule_server::counter::{CounterContext, InMemoryCounters};
+use capsule_server::counter::{CounterContext, CounterKey, CounterStore as _, InMemoryCounters};
 use capsule_server::directory::{
     DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory, PublishOutcome,
     PublishedDirectory,
@@ -113,11 +117,11 @@ use capsule_server::store::memory::{
 use capsule_server::store::{
     AlbumId, AssetId, AuthStateStore, ChallengeStore, ChallengeToken, ChannelId, ChannelStore,
     Clock, CohortRecord, CohortStore, CommittedRange, CommittedSet, Direction, DrainOutcome,
-    ENROLLMENT_CODE_TTL, EnrollmentCode, EnrollmentStore, FinalizeClaim, OidcAuthorizationStore,
-    OidcState, OwnerId, PendingAuthorization, PendingEnrollment, RELAY_CHANNEL_TTL, RelayChannel,
-    RelayOutcome, RelayPayload, RevokeAllChallenge, SessionId, SessionRecord, StoreError,
-    StoreFuture, UnclaimedDiscard, UploadId, UploadSessionRecord, UploadSessionStatus,
-    UploadSessionStore, UserId,
+    ENROLLMENT_CODE_TTL, EnrollmentCode, EnrollmentStore, FinalizeClaim, LineageId,
+    OidcAuthorizationStore, OidcState, OwnerId, PendingAuthorization, PendingEnrollment,
+    RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome, RelayPayload, RevokeAllChallenge, SessionId,
+    SessionRecord, StoreError, StoreFuture, UnclaimedDiscard, UploadId, UploadSessionRecord,
+    UploadSessionStatus, UploadSessionStore, UserId,
 };
 
 pub(crate) mod idp;
@@ -347,6 +351,7 @@ pub(crate) struct RecordedAuthorization {
     pub(crate) state: String,
     pub(crate) nonce: String,
     pub(crate) code_challenge: String,
+    pub(crate) reauthenticate: bool,
 }
 
 impl SwitchableIdentityProvider {
@@ -359,6 +364,7 @@ impl SwitchableIdentityProvider {
                 subject: "subject-1".to_owned(),
                 email: Some("federated@example.test".to_owned()),
                 email_verified: true,
+                auth_time: None,
             }),
             token_rejected: AtomicBool::new(false),
             requests: Mutex::new(Vec::new()),
@@ -420,6 +426,14 @@ impl SwitchableIdentityProvider {
         self.token_rejected.store(rejected, Ordering::SeqCst);
     }
 
+    /// The instant every successful redemption says the person presented a credential, or none.
+    pub(crate) fn set_auth_time(&self, auth_time: Option<jiff::Timestamp>) {
+        self.identity
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .auth_time = auth_time;
+    }
+
     /// The identity every successful redemption yields.
     pub(crate) fn set_identity(&self, identity: VerifiedIdentity) {
         *self.identity.lock().unwrap_or_else(PoisonError::into_inner) = identity;
@@ -479,6 +493,7 @@ impl IdentityProvider for SwitchableIdentityProvider {
                     state: request.state.as_str().to_owned(),
                     nonce: request.nonce.as_str().to_owned(),
                     code_challenge: request.code_challenge.to_owned(),
+                    reauthenticate: request.reauthenticate,
                 });
             Ok(format!(
                 "https://idp.test/authorize?state={}&nonce={}&code_challenge={}",
@@ -779,7 +794,6 @@ pub(crate) struct InMemoryAccounts {
 struct Account {
     user_id: UserId,
     password: String,
-    locked: bool,
     display_name: Option<String>,
     created_at: Timestamp,
 }
@@ -797,7 +811,6 @@ impl InMemoryAccounts {
             Account {
                 user_id: user_id.clone(),
                 password: password.to_owned(),
-                locked: false,
                 display_name: None,
                 created_at: Timestamp::UNIX_EPOCH,
             },
@@ -828,20 +841,6 @@ impl InMemoryAccounts {
     /// change reached the store rather than only the response.
     pub(crate) fn password_of(&self, email: &str) -> Option<String> {
         self.accounts().get(email).map(|held| held.password.clone())
-    }
-
-    /// Put an existing account into the locked-out state.
-    pub(crate) fn lock(&self, email: &str) {
-        if let Some(account) = self.accounts().get_mut(email) {
-            account.locked = true;
-        }
-    }
-
-    /// Take it back out, so a case can produce a `423` without poisoning the rest of a walk.
-    pub(crate) fn unlock(&self, email: &str) {
-        if let Some(account) = self.accounts().get_mut(email) {
-            account.locked = false;
-        }
     }
 
     /// Make every subsequent lookup fail, or stop.
@@ -892,6 +891,95 @@ impl FederatedAccounts for InMemoryAccounts {
             Ok(FederatedLink::Created(user.clone()))
         })
     }
+
+    fn account_of<'a>(
+        &'a self,
+        identity: &'a VerifiedIdentity,
+    ) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            if self.unavailable.load(Ordering::SeqCst) {
+                return Err(DirectoryError::Unavailable {
+                    detail: REFUSAL.to_owned(),
+                });
+            }
+            Ok(self
+                .federated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&(identity.issuer.clone(), identity.subject.clone()))
+                .cloned())
+        })
+    }
+}
+
+/// Enough of the operator's port to link one account; the shipped adapters prove the contract in
+/// `capsule_server::auth::conformance`.
+impl AccountLinks for InMemoryAccounts {
+    fn find<'a>(
+        &'a self,
+        selector: &'a AccountSelector,
+    ) -> DirectoryFuture<'a, Option<AccountEntry>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .iter()
+                .find(|(email, held)| match selector {
+                    AccountSelector::User(user) => held.user_id == *user,
+                    AccountSelector::Email(wanted) => *email == wanted,
+                })
+                .map(|(_, held)| AccountEntry {
+                    user_id: held.user_id.clone(),
+                    identity: None,
+                }))
+        })
+    }
+
+    fn holder<'a>(&'a self, identity: &'a ProviderIdentity) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            let key = (identity.issuer.clone(), identity.subject.clone());
+            Ok(self
+                .federated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&key)
+                .cloned())
+        })
+    }
+
+    fn link<'a>(
+        &'a self,
+        user: &'a UserId,
+        identity: &'a ProviderIdentity,
+        _at: Timestamp,
+    ) -> DirectoryFuture<'a, bool> {
+        Box::pin(async move {
+            self.federated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(
+                    (identity.issuer.clone(), identity.subject.clone()),
+                    user.clone(),
+                );
+            Ok(true)
+        })
+    }
+
+    fn plan_rewrite<'a>(
+        &'a self,
+        _from: &'a str,
+        _to: &'a str,
+    ) -> DirectoryFuture<'a, IssuerRewrite> {
+        Box::pin(async { Ok(IssuerRewrite::default()) })
+    }
+
+    fn rewrite_issuer<'a>(
+        &'a self,
+        _from: &'a str,
+        _to: &'a str,
+        _at: Timestamp,
+    ) -> DirectoryFuture<'a, IssuerRewrite> {
+        Box::pin(async { Ok(IssuerRewrite::default()) })
+    }
 }
 
 impl AccountDirectory for InMemoryAccounts {
@@ -911,9 +999,6 @@ impl AccountDirectory for InMemoryAccounts {
             let Some(account) = accounts.get(email) else {
                 return Ok(Authentication::Refused(None));
             };
-            if account.locked {
-                return Ok(Authentication::Locked(account.user_id.clone()));
-            }
             if account.password == password {
                 Ok(Authentication::Granted(account.user_id.clone()))
             } else {
@@ -942,9 +1027,6 @@ impl AccountDirectory for InMemoryAccounts {
             else {
                 return Ok(Authentication::Refused(None));
             };
-            if account.locked {
-                return Ok(Authentication::Locked(account.user_id));
-            }
             if account.password != password {
                 return Ok(Authentication::Refused(Some(account.user_id)));
             }
@@ -955,6 +1037,15 @@ impl AccountDirectory for InMemoryAccounts {
                 accounts.retain(|_, held| held.user_id != account.user_id);
             }
             Ok(Authentication::Granted(account.user_id))
+        })
+    }
+
+    fn account_at<'a>(&'a self, email: &'a str) -> DirectoryFuture<'a, Option<UserId>> {
+        Box::pin(async move {
+            Ok(self
+                .accounts()
+                .get(email)
+                .map(|account| account.user_id.clone()))
         })
     }
 }
@@ -984,7 +1075,6 @@ impl capsule_server::auth::AccountRegistry for InMemoryAccounts {
                 Account {
                     user_id: user.clone(),
                     password: password.to_owned(),
-                    locked: false,
                     display_name: None,
                     created_at: at,
                 },
@@ -1057,10 +1147,6 @@ impl PasswordChange for InMemoryAccounts {
                 return Ok(PasswordChanged::NoSuchAccount);
             };
             password.clone_into(&mut held.password);
-            // The port requires it: a change is a successful credential presentation, and
-            // leaving the lockout behind would bar somebody from an account they just proved
-            // they own.
-            held.locked = false;
             Ok(PasswordChanged::Yes)
         })
     }
@@ -1223,6 +1309,7 @@ pub(crate) struct SwitchableSessions {
     inner: InMemoryAuthState,
     unavailable: AtomicBool,
     unavailable_after_authentication: AtomicBool,
+    next_read_misses: AtomicBool,
     lowered: Mutex<Option<(SignedDuration, SignedDuration)>>,
 }
 
@@ -1233,8 +1320,17 @@ impl SwitchableSessions {
             inner: InMemoryAuthState::new(clock, SESSION_TTL).with_hard_cap(SESSION_HARD_CAP),
             unavailable: AtomicBool::new(false),
             unavailable_after_authentication: AtomicBool::new(false),
+            next_read_misses: AtomicBool::new(false),
             lowered: Mutex::new(None),
         }
+    }
+
+    /// Answer the next `read_session` as though the session were closed.
+    ///
+    /// The read that lands inside a password change, between the close of every session and the
+    /// restore of the caller's. Staged rather than raced, so the case is not a flaky one.
+    pub(crate) fn miss_next_read(&self) {
+        self.next_read_misses.store(true, Ordering::SeqCst);
     }
 
     /// Report `ttl` and `hard_cap` from now on, while every record already stored keeps the
@@ -2283,6 +2379,16 @@ impl ChallengeStore for SwitchableChallenges {
 }
 
 impl AuthStateStore for SwitchableSessions {
+    fn session_of_lineage<'a>(
+        &'a self,
+        lineage: &'a LineageId,
+    ) -> StoreFuture<'a, Option<SessionRecord>> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.session_of_lineage(lineage)
+    }
+
     fn ttl(&self) -> SignedDuration {
         self.lifetimes().0
     }
@@ -2312,6 +2418,9 @@ impl AuthStateStore for SwitchableSessions {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
+        if self.next_read_misses.swap(false, Ordering::SeqCst) {
+            return Box::pin(async { Ok(None) });
+        }
         self.inner.read_session(session)
     }
 
@@ -2337,6 +2446,24 @@ impl AuthStateStore for SwitchableSessions {
         self.inner.mark_authenticated(session, at)
     }
 
+    fn rotate_session<'a>(
+        &'a self,
+        presented: &'a SessionId,
+        successor: SessionRecord,
+    ) -> StoreFuture<'a, bool> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.rotate_session(presented, successor)
+    }
+
+    fn close_lineage<'a>(&'a self, lineage: &'a LineageId) -> StoreFuture<'a, Vec<SessionRecord>> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.close_lineage(lineage)
+    }
+
     fn close_session<'a>(
         &'a self,
         session: &'a SessionId,
@@ -2352,6 +2479,13 @@ impl AuthStateStore for SwitchableSessions {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.sessions_for_user(user)
+    }
+
+    fn users_with_sessions(&self) -> StoreFuture<'_, Vec<UserId>> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.users_with_sessions()
     }
 
     fn close_all_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<SessionRecord>> {
@@ -4592,6 +4726,23 @@ impl Fixture {
         Self::build(QuotaLimits::unlimited(), Some(provider), None, true, false)
     }
 
+    /// Give `key` a fresh window.
+    pub(crate) async fn refill(&self, key: &CounterKey) {
+        self.counters
+            .reset(key)
+            .await
+            .expect("the in-memory counters answer");
+    }
+
+    /// Refill the per-source budgets that bound redeeming a code and beginning a provider sign-in,
+    /// for a case about the buckets behind them.
+    pub(crate) async fn refill_sources(&self) {
+        let source = capsule_server::client_addr::ClientAddr::new(None).source_key();
+        self.refill(&CounterKey::EnrollmentRedeemSource(source.clone()))
+            .await;
+        self.refill(&CounterKey::OidcBeginSource(source)).await;
+    }
+
     /// The working server whose rate-limit counters hold at most `ceiling` keys **per
     /// partition**.
     ///
@@ -4714,6 +4865,7 @@ impl Fixture {
                 challenges: challenges.clone(),
                 cohorts: cohorts.clone(),
                 tokens: tokens.clone(),
+                account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
             })
             .with_password_setting(passwords.clone()),
@@ -4912,6 +5064,7 @@ impl Fixture {
                 challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
                 cohorts: Arc::new(InMemoryCohorts::new()),
                 tokens: tokens.clone(),
+                account_key: Arc::new(capsule_server::auth::AccountKey::new(&[7; 32])),
                 clock: clock.clone(),
             }),
             upload: UploadContext::new(
@@ -5030,6 +5183,20 @@ impl Fixture {
         self.clock.now()
     }
 
+    /// The operator's account commands, over the stores this server serves from.
+    pub(crate) fn operator(&self) -> AccountAdministration {
+        AccountAdministration::new(AdministrationCollaborators {
+            links: self.accounts.clone(),
+            sessions: self.sessions.clone(),
+            second_factors: self.totp.clone(),
+            activity: capsule_server::activity::ActivityContext::new(
+                self.activity.clone(),
+                self.clock.clone(),
+            ),
+            clock: self.clock.clone(),
+        })
+    }
+
     /// Spend every hit `budget` allows against `key`, so the next request charging it is refused.
     ///
     /// Through the store the server charges, at the server's own clock, so the window it opens
@@ -5039,12 +5206,37 @@ impl Fixture {
         key: &capsule_server::counter::CounterKey,
         budget: capsule_server::counter::Budget,
     ) {
-        use capsule_server::counter::CounterStore as _;
         for _ in 0..budget.limit {
             self.counters
                 .hit(key, budget, self.clock.now())
                 .await
                 .expect("the in-memory counters answer");
+        }
+    }
+
+    /// Charge `units` of `budget` to `key` at once, as one weighted request would.
+    pub(crate) async fn spend_units(
+        &self,
+        key: &capsule_server::counter::CounterKey,
+        units: u32,
+        budget: capsule_server::counter::Budget,
+    ) {
+        self.counters
+            .charge(key, units, budget, self.clock.now())
+            .await
+            .expect("the in-memory counters answer");
+    }
+
+    /// Fail at `email` until the next sign-in there has to wait.
+    pub(crate) async fn slow_address(&self, email: &str) {
+        for _ in 0..=capsule_server::counter::budgets::SIGN_IN_ADDRESS.free {
+            self.client
+                .post("/v1/auth/login")
+                .header("accept", "application/json")
+                .json(&serde_json::json!({ "email": email, "password": "not the password" }))
+                .send()
+                .await
+                .assert_status(kynos::http::StatusCode::UNAUTHORIZED);
         }
     }
 
@@ -5071,6 +5263,8 @@ impl Fixture {
         self.sessions
             .open_session(SessionRecord {
                 session_id: session.clone(),
+                lineage: LineageId::new(session.as_str()),
+                rotated_from: None,
                 user_id: UserId::new(user_id),
                 created_at: now,
                 authenticated_at: now,
@@ -5085,7 +5279,12 @@ impl Fixture {
             .expect("the double opens a session");
         let issued = self
             .tokens
-            .issue(&UserId::new(user_id), &session, SESSION_TTL)
+            .issue(
+                &UserId::new(user_id),
+                &session,
+                &LineageId::new(session.as_str()),
+                SESSION_TTL,
+            )
             .expect("the signer mints");
         format!("Bearer {}", issued.access_token)
     }

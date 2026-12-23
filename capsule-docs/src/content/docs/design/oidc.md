@@ -18,7 +18,9 @@ A deployment may already have an identity provider and want its accounts, lifecy
 
 The provider decides who may sign in, so it is trusted for authentication. It is not trusted with keys: a provider sign-in opens a session and nothing more (:rule[design/authentication#A1]). The rest of the network is hostile. An attacker may try to make a victim's client finish the attacker's sign-in (login CSRF), to replay a token minted for another request, to steer the server to a different issuer (mix-up), or to fill the server with unfinished ceremonies.
 
-Three limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (:rule[O14]). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (:rule[O15]). **And the provider cannot end a Capsule session.** An account disabled there can open no new session here, but the sessions it has live on until they expire or the person ends them ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
+A provider with a live cookie signs a person in without asking them anything, so the moment a callback arrives proves nothing about who is at the keyboard. The server therefore asks when the person last presented a credential and believes only that answer (:rule[O14]), because operations that could lose the account depend on it ([](/design/authorization/#freshness-gated-operations)).
+
+One limit applies today. **The provider cannot end a Capsule session.** An account disabled there can open no new session here, but the sessions it has live on until they expire or the person ends them ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
 
 ## Design
 
@@ -53,7 +55,7 @@ O2. A redirect URI is admitted if it equals the configured one exactly. `http` o
 
 O3. The counter key is chosen after the redirect is validated, and every refused redirect shares one bucket, so a caller cannot mint counter keys ([](/design/rate-limits/)). The ceremony store has a capacity of its own.
 
-O4 (planned #1374). Beginning and calling back are charged per source address first, so one caller cannot spend the deployment-wide buckets or probe `state`.
+O4. Beginning and calling back are charged per source address first, so one caller cannot spend the deployment-wide buckets or probe `state`.
 
 O5. `state` is single-use and is burned on the first callback whatever the outcome. Unknown, spent and expired are one answer.
 
@@ -81,9 +83,11 @@ O12. An address the provider marks verified is refused if any account holds it, 
 
 O13. A confirmed TOTP factor is honoured. Both provider flows end in the same code that settles a password sign-in.
 
-O14 (planned #1540). The session records the token's `auth_time` as its credential instant when the token carries one, and the callback instant otherwise. A provider cookie never counts as a fresh credential.
+O14. The session records the token's `auth_time` as its credential instant, capped at the callback instant, and carries it through a second-factor step. Every redirect sign-in requests the claim by sending a `max_age` too long for any cookie to reach. The device grant has no such parameter. A token without the claim opens a session that is never fresh, so a provider cookie never counts as a fresh credential.
 
-O15 (planned #1540). An authenticated client can begin with a re-authentication flag, which sends `max_age=0`. The callback must carry an `auth_time` inside the freshness window and name the session's own issuer and subject. It then refreshes that session instead of opening another. Anything else is refused.
+O15. An authenticated client begins a re-authentication on a route of its own, which sends `max_age=0` and records the session's lineage from the credential. The callback must carry an `auth_time` inside the freshness window and name an identity linked to the session's own account. It then refreshes that session, which may have rotated its tokens meanwhile, and answers `204` instead of opening another. Anything else is refused and changes nothing.
+
+O16. Only the operator links an existing account to a provider identity, from the server's own command line and never over the network. The account keeps its password, sessions and data, and an identity it had before stops signing in to it. An identity that signs in to another account is refused, so no link locks somebody else out. A bulk form moves every link from one issuer to another, all of them or none. Both are dry runs by default, and an applied one is recorded in each account's activity log.
 
 :::
 
@@ -93,7 +97,7 @@ A headless client uses the device authorization grant of RFC 8628. The server pr
 
 :::rules[Device grant]{complete}
 
-G1. Begin checks the binding's shape, then a deployment-wide budget, then store capacity. The ceremony lives for the provider's lifetime or 15 minutes, whichever is shorter.
+G1. Begin checks the binding's shape, then its budgets, then store capacity. The ceremony lives for the provider's lifetime or 15 minutes, whichever is shorter.
 
 G2. The polling interval is enforced by the server: the provider's value, at least 5 seconds, raised by 5 on every slow-down. A poll that comes early is refused without asking the provider.
 
@@ -105,7 +109,7 @@ G5. A pending answer, a slow-down and an unreachable provider keep the ceremony.
 
 G6. A verification address is held to the endpoint rule of :rule[O9], and a user code to 64 characters without control characters. A provider without the grant is reported as such and not as an outage.
 
-G7 (planned #1374). Begin is charged per source address before the deployment-wide budget.
+G7. Begin is charged per source address before the deployment-wide budget.
 
 :::
 
@@ -143,11 +147,12 @@ D5. The server's discovery document says whether passwords are accepted and wher
 
 :::
 
-:::caution[Choose the provider before people have accounts]
-Accounts are keyed on issuer and subject (:rule[O11]) and nothing links an existing account to a provider yet ([#1714](https://github.com/Capsulsaurus/Capsule/issues/1714)). Two ordinary changes therefore lock people out:
+:::caution[Changing how people sign in locks them out until you link them]
+Accounts are keyed on issuer and subject (:rule[O11]). After either change below, every person is unknown until the operator links their account (:rule[O16]). A refused sign-in logs the issuer and subject to link.
 
-- **From passwords to provider-only.** Every password account stops working, and its owner's provider sign-in is refused because the address is taken.
-- **To another provider, or a new issuer address.** Everyone is unknown again. They are refused, or get a new empty account if the provider does not mark the address verified.
+- **From passwords to provider-only.** Every password account stops working, and its owner's provider sign-in is refused because the address is taken. Link each account.
+- **To another provider.** Everyone is refused, or gets a new empty account if the provider does not mark the address verified. Link each account before its owner signs in, because an identity that already has an account cannot be linked to another.
+- **A new issuer address of the same provider.** The subjects stay the same, so move them all at once.
 
 :::
 
@@ -159,25 +164,25 @@ Capsule checks that a token is genuine. It does not check who may hold an accoun
 2. Require a phishing-resistant factor, such as a passkey.
 3. Name the redirects in use, and no wildcard. Without one of these two settings no browser sign-in works. The web client needs `OIDC_REDIRECT_URL`, one fixed address. The command line listens on `127.0.0.1` at a port that changes each time, so it needs `OIDC_ALLOW_LOOPBACK_REDIRECT=true` and a provider that admits any loopback port.
 4. Choose the client type to match. The server has one client id. Some providers admit a changing loopback port only for a public client, which PKCE protects without a secret. If only the web client is used, register a confidential client and set `OIDC_CLIENT_SECRET`.
-5. Shorten `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` on the server to the longest a person who has left may keep a session. No operator command ends one account's sessions. Rotating the token key ends everyone's (:rule[design/sessions#T4]).
+5. Shorten `SESSION_TTL_DAYS` and `SESSION_HARD_CAP_DAYS` on the server to the longest a person who has left may keep a session. When somebody leaves, disable them at the provider and then end their sessions with `capsule-server account revoke-sessions` (:rule[design/sessions#R6]).
 
 ### Hardening Order
 
 The remaining work, most valuable first ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)):
 
-1. Fresh authentication: :rule[O14] and :rule[O15].
-2. Deprovisioning: a way for a disabled account to lose its sessions. The design is open.
-3. A limit on who may sign in, by a claim the operator names.
-4. A required strength of login, by `acr` or `amr`.
-5. Budgets per source address: :rule[O4] and :rule[G7].
-6. Client authentication without a shared secret.
+1. Deprovisioning: a way for a disabled account to lose its sessions. The design is open.
+2. A limit on who may sign in, by a claim the operator names.
+3. A required strength of login, by `acr` or `amr`.
+4. Client authentication without a shared secret.
 
 ## Validation
 
-An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
+An in-process mock provider covers the flow without a network: `oidc.rs::every_tampered_token_is_refused_with_its_own_reason`, `oidc.rs::a_rotated_key_is_fetched_once_and_then_trusted`, `oidc.rs::a_failed_callback_burns_the_state_too`, `oidc.rs::a_callback_from_a_client_that_did_not_begin_the_ceremony_is_refused`, `oidc.rs::a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled`, `oidc.rs::an_address_another_account_holds_is_refused_never_linked`, `oidc.rs::an_operators_link_lets_a_password_account_sign_in_through_the_provider` and `oidc.rs::a_confirmed_second_factor_turns_the_callback_into_a_challenge`. The device grant has `oidc.rs::an_approved_device_sign_in_opens_one_session_and_ends_the_ceremony` and `oidc.rs::a_device_token_is_verified_by_every_check_but_carries_no_nonce`. The claim checks run alone in `capsule-server/src/auth/oidc/claims/tests.rs::a_token_signed_by_a_foreign_key_is_refused`. The CLI listener has `oidc/tests.rs::the_listener_binds_loopback_and_ignores_what_is_not_the_redirect`.
 
-Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4], :rule[O14], :rule[O15] or :rule[G7], because they are not built.
+Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Fresh credentials: `oidc.rs::a_provider_sign_in_is_fresh_only_when_the_token_proves_it`, `oidc.rs::a_second_factor_does_not_make_an_old_provider_sign_in_fresh`, `oidc.rs::reauthenticating_refreshes_the_session_that_asked_and_opens_nothing` and `oidc.rs::a_reauthentication_that_proves_nothing_changes_nothing`.
+
+Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. `oidc.rs::beginning_and_calling_back_are_budgeted_per_source` covers :rule[O4] and :rule[G7].
 
 ## Gaps
 
-The planned rules above, and the items of the hardening order that have no rule yet ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
+The items of the hardening order that have no rule yet ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).

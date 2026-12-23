@@ -231,7 +231,7 @@ async fn an_unreachable_moderation_store_refuses_the_upload_rather_than_admittin
     // The upload surface answers an outage `503` with a retry hint (transfer/upload.md, Hostile
     // Clients); the moderation record's own surface still answers `500`.
     upload(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE).await;
-    record(&fixture, &bearer, StatusCode::INTERNAL_SERVER_ERROR).await;
+    record(&fixture, &bearer, StatusCode::SERVICE_UNAVAILABLE).await;
 }
 
 #[tokio::test]
@@ -427,5 +427,5 @@ async fn an_unreachable_moderation_store_issues_no_share_link() {
         }))
         .send()
         .await
-        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
 }

@@ -54,6 +54,7 @@ use std::fmt;
 
 use capsule_i18n::error_codes;
 use kynos::prelude::*;
+use kynos::security::auth::Auth;
 use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
 
@@ -64,11 +65,14 @@ use crate::auth::oidc::{
     AuthorizationRequest, DevicePoll, FederatedLink, OidcContext, ProviderError, Redemption,
     code_challenge, fresh_device_handle, fresh_nonce, fresh_state, fresh_verifier,
 };
-use crate::auth::{AuthContext, DirectoryError, EnrollmentState, TotpContext};
-use crate::counter::{CounterContext, CounterKey, budgets};
+use crate::auth::{
+    AccessToken, AuthContext, DirectoryError, EnrollmentState, TotpContext, freshness,
+};
+use crate::client_addr::ClientAddr;
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::store::{
-    AuthorizationCode, DevicePollSlot, OidcDeviceHandle, OidcState, PendingAuthorization,
-    PendingDeviceAuthorization, StoreError,
+    AuthorizationCode, DevicePollSlot, LineageId, OidcDeviceHandle, OidcState,
+    PendingAuthorization, PendingDeviceAuthorization, StoreError,
 };
 
 /// The operations that sign in through an external identity provider.
@@ -109,7 +113,7 @@ pub struct OidcAuthorizeRequest {
 pub struct OidcAuthorizationResponse {
     /// The provider's authorization endpoint with the whole request in its query: `response_type`,
     /// `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`,
-    /// `code_challenge_method`.
+    /// `code_challenge_method`, `max_age`.
     pub authorization_url: String,
     /// The `state` the provider will echo on the redirect. Present it, with the `code`, to the
     /// callback. Good once, and until `expires_by`.
@@ -208,12 +212,15 @@ pub enum OidcAuthorizeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// The pending-ceremony store is at its ceiling. Retryable: ceremonies expire in minutes.
     ///
     /// Carries `error.auth.oidc_at_capacity`, its own code and not the `error.auth.unavailable`
-    /// the `500` below carries. `design/api-surfaces.md` is explicit that "REST status is coarse;
+    /// the `503` below carries. `design/api-surfaces.md` is explicit that "REST status is coarse;
     /// the stable `error.*` code in the `ApiError` body is the precise discriminator. Clients
     /// switch on the code, never on status alone" — so two conditions that answer with different
     /// statuses may not share one code, or a client obeying that rule cannot tell "the server
@@ -234,7 +241,7 @@ pub enum OidcAuthorizeRejection {
     /// is. "Your identity provider is down" and "our session store is down" are different
     /// operator actions, and the code is what tells them apart.
     #[error("the sign-in could not be started")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -245,6 +252,18 @@ pub enum OidcAuthorizeRejection {
 /// Why a callback did not open a session.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum OidcCallbackRejection {
+    /// Too many callbacks from this address. Wait until `retry_after`.
+    #[error("too many sign-ins were completed from here; wait and try again")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// The `state` is unknown, already redeemed, or expired. One answer for all three.
     #[error("that sign-in has expired or was already completed; start again")]
     #[problem(status = 401, title = "Sign-in expired")]
@@ -276,9 +295,23 @@ pub enum OidcCallbackRejection {
     ///
     /// The disclosure this makes is the one `error.auth.user_already_exists` already makes at
     /// registration, so it adds no new oracle; see `auth::oidc::accounts`.
-    #[error("an account with that address already exists here; sign in with its password")]
+    #[error("an account with that address already exists here and is not linked to this identity")]
     #[problem(status = 409, title = "Address already registered")]
     AddressTaken {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// A re-authentication came back without proving what it was begun to prove: the provider
+    /// did not say the person just presented a credential (no `auth_time`, or one outside the
+    /// freshness window), or the identity is not the one this session belongs to.
+    ///
+    /// `403` and not `401`: the session that began it is as good as it was, and a `401` would
+    /// send a client to a sign-in it does not need.
+    #[error("the identity provider did not confirm a fresh sign-in to this account")]
+    #[problem(status = 403, title = "Not re-authenticated")]
+    NotReauthenticated {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -289,7 +322,7 @@ pub enum OidcCallbackRejection {
     /// Two codes, as on the authorize: `error.auth.oidc_unavailable` for the provider,
     /// `error.auth.unavailable` for a Capsule store.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -317,12 +350,6 @@ impl OidcAuthorizeRejection {
         }
     }
 
-    fn rate_limited() -> Self {
-        Self::RateLimited {
-            code: error_codes::AUTH_RATE_LIMITED.into(),
-        }
-    }
-
     /// The store refused a write because it is full.
     fn at_capacity() -> Self {
         Self::AtCapacity {
@@ -344,6 +371,9 @@ impl OidcAuthorizeRejection {
         }
     }
 }
+
+super::limited_on_accounts!(OidcAuthorizeRejection);
+super::limited_on_accounts!(OidcCallbackRejection);
 
 impl OidcCallbackRejection {
     fn state_invalid() -> Self {
@@ -370,6 +400,12 @@ impl OidcCallbackRejection {
         }
     }
 
+    fn not_reauthenticated() -> Self {
+        Self::NotReauthenticated {
+            code: error_codes::AUTH_OIDC_NOT_REAUTHENTICATED.into(),
+        }
+    }
+
     fn provider_unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::AUTH_OIDC_UNAVAILABLE.into(),
@@ -379,6 +415,41 @@ impl OidcCallbackRejection {
     fn store_unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::AUTH_UNAVAILABLE.into(),
+        }
+    }
+}
+
+/// What a callback can answer with.
+#[derive(Reply)]
+pub enum OidcCallbackReply {
+    /// The account has no second factor, and this is its session.
+    #[reply(
+        status = 200,
+        description = "A session was opened; here is its token pair."
+    )]
+    Signed(TokenResponse),
+
+    /// The identity verified and a code is still needed.
+    #[reply(
+        status = 202,
+        description = "The identity verified; a second factor is required to finish."
+    )]
+    SecondFactorRequired(SecondFactorChallenge),
+
+    /// The ceremony was a re-authentication: the session that began it is fresh again, and keeps
+    /// the tokens it has.
+    #[reply(
+        status = 204,
+        description = "The session that began this re-authentication is fresh again; no session was opened."
+    )]
+    Reauthenticated,
+}
+
+impl From<LoginReply> for OidcCallbackReply {
+    fn from(reply: LoginReply) -> Self {
+        match reply {
+            LoginReply::Signed(tokens) => Self::Signed(tokens),
+            LoginReply::SecondFactorRequired(challenge) => Self::SecondFactorRequired(challenge),
         }
     }
 }
@@ -393,19 +464,69 @@ impl OidcCallbackRejection {
 /// known yet — the ceremony carries fresh random `state`, `nonce` and PKCE material and the
 /// admitted redirect URI, and the record behind the `state` lives for ten minutes.
 ///
-/// Bounded twice, because it is an unauthenticated write into a store: a budget per redirect
-/// host ([`budgets::OIDC_AUTHORIZE`]) answers `429` before anything is done, and the store's
-/// own ceiling answers `503` when it is nevertheless full.
+/// Bounded three times, because it is an unauthenticated write into a store: a budget per source
+/// address ([`budgets::OIDC_BEGIN_SOURCE`]) and then one per redirect host
+/// ([`budgets::OIDC_AUTHORIZE`]) answer `429` before anything is done, and the store's own
+/// ceiling answers `503` when it is nevertheless full.
 #[kynos::post(
     "/v1/auth/oidc/authorize",
     operation_id = "begin_oidc_login",
     tag = OidcTag
 )]
 pub async fn begin_oidc_login(
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcAuthorizeRequest>,
 ) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
+    begin_ceremony(&oidc, &counters, client, &request, None).await
+}
+
+/// Begin proving a credential again through the identity provider, for the session that asks.
+///
+/// A session opened through a provider has no password to re-present, so this is its way past a
+/// freshness gate (design/oidc.md, O15). The ceremony is the sign-in's, with two differences: the
+/// provider is told to ask the person again whatever cookie it holds (`max_age=0`), and the
+/// callback refreshes this session's credential instant instead of opening another session.
+///
+/// Which session is refreshed is recorded here, from the credential, and never read from the
+/// callback. It is the session's lineage that is recorded, so a client whose access token turns
+/// over while the person is at the provider still finishes.
+#[kynos::post(
+    "/v1/auth/oidc/reauthenticate",
+    operation_id = "begin_oidc_reauthentication",
+    tag = OidcTag
+)]
+pub async fn begin_oidc_reauthentication(
+    Auth(credential): Auth<AccessToken>,
+    client: ClientAddr,
+    Inject(oidc): Inject<OidcContext>,
+    Inject(counters): Inject<CounterContext>,
+    Json(request): Json<OidcAuthorizeRequest>,
+) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
+    begin_ceremony(&oidc, &counters, client, &request, Some(credential.lineage)).await
+}
+
+/// Charge one begun ceremony, of either flow, to the address it came from.
+async fn charge_begin_source(counters: &CounterContext, client: ClientAddr) -> Result<(), Refusal> {
+    counters
+        .admit(
+            &CounterKey::OidcBeginSource(client.source_key()),
+            budgets::OIDC_BEGIN_SOURCE,
+        )
+        .await
+}
+
+/// Begin a ceremony: an ordinary sign-in, or the re-authentication of the lineage
+/// `reauthenticates` names.
+async fn begin_ceremony(
+    oidc: &OidcContext,
+    counters: &CounterContext,
+    client: ClientAddr,
+    request: &OidcAuthorizeRequest,
+    reauthenticates: Option<LineageId>,
+) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
+    let reauthenticate = reauthenticates.is_some();
     async move {
         let redirect_uri = request.redirect_uri.trim();
 
@@ -416,6 +537,9 @@ pub async fn begin_oidc_login(
             tracing::info!("an OIDC sign-in carried a binding challenge that is not an S256 hash");
             return Err(OidcAuthorizeRejection::binding_malformed());
         }
+
+        // The source first, so one address cannot spend the buckets below, which everybody shares.
+        charge_begin_source(counters, client).await?;
 
         // The redirect is validated *before* the budget is charged, and the order is the
         // security property rather than a preference. `redirect_uri` is caller-supplied and
@@ -445,18 +569,7 @@ pub async fn begin_oidc_login(
                 budgets::OIDC_AUTHORIZE_REFUSED,
             )
         };
-        let verdict = counters.hit(&key, budget).await.map_err(|error| {
-            // Fail closed, like every other limiter in this crate.
-            tracing::error!(%error, "the OIDC authorize limiter could not be reached");
-            OidcAuthorizeRejection::store_unavailable()
-        })?;
-        if !verdict.admits() {
-            tracing::warn!(
-                counter = key.as_str(),
-                "an OIDC sign-in was refused: the budget for this bucket is spent"
-            );
-            return Err(OidcAuthorizeRejection::rate_limited());
-        }
+        counters.admit(&key, budget).await?;
 
         // Fresh per ceremony. The verifier never leaves this server; its challenge goes in the
         // URL, and the verifier itself is redeemed at the token endpoint by the callback.
@@ -474,6 +587,7 @@ pub async fn begin_oidc_login(
                 state: &state,
                 nonce: &nonce,
                 code_challenge: &challenge,
+                reauthenticate,
             })
             .await
             .map_err(|error| match error {
@@ -500,6 +614,7 @@ pub async fn begin_oidc_login(
                     verifier,
                     redirect_uri: redirect_uri.to_owned(),
                     binding_challenge: binding_challenge.to_owned(),
+                    reauthenticates,
                     issued_at,
                 },
             )
@@ -516,7 +631,7 @@ pub async fn begin_oidc_login(
             })?;
 
         let expires_at = crate::store::deadline(issued_at, oidc.authorizations().ttl());
-        tracing::info!("began an OIDC sign-in");
+        tracing::info!(reauthenticate, "began an OIDC sign-in");
         Ok(Json(OidcAuthorizationResponse {
             authorization_url,
             state: state.as_str().to_owned(),
@@ -534,19 +649,33 @@ pub async fn begin_oidc_login(
 /// exchanged and the ID token verified by the provider adapter, the identity is resolved to an
 /// account — created on first sight, keyed on `(issuer, subject)`, never linked by address — and
 /// the session is opened exactly as a password sign-in opens one, second factor included.
+///
+/// A ceremony begun by [`begin_oidc_reauthentication`] ends in `204` instead: nothing is opened,
+/// and the session that began it is fresh from the instant the provider says the person presented
+/// a credential.
 #[kynos::post(
     "/v1/auth/oidc/callback",
     operation_id = "complete_oidc_login",
     tag = OidcTag
 )]
 pub async fn complete_oidc_login(
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<TotpContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcCallbackRequest>,
-) -> Result<LoginReply, OidcCallbackRejection> {
+) -> Result<OidcCallbackReply, OidcCallbackRejection> {
     async move {
+        // Before the `state` is looked up, so a flood of invented ones is refused without a read.
+        counters
+            .admit(
+                &CounterKey::OidcCallbackSource(client.source_key()),
+                budgets::OIDC_CALLBACK_SOURCE,
+            )
+            .await?;
+
         // Burned first. `consume` is destructive on every attempt, so a replayed state — and a
         // stolen code arriving on it — finds nothing, and two callbacks racing one state resolve
         // to one winner here.
@@ -607,6 +736,11 @@ pub async fn complete_oidc_login(
                 }
             })?;
 
+        if let Some(lineage) = &pending.reauthenticates {
+            reauthenticate_lineage(&oidc, &auth, &identity, lineage).await?;
+            return Ok(OidcCallbackReply::Reauthenticated);
+        }
+
         settle_federated(
             &oidc,
             &auth,
@@ -617,6 +751,7 @@ pub async fn complete_oidc_login(
             request.device_id.as_deref(),
         )
         .await
+        .map(OidcCallbackReply::from)
         .map_err(|unsettled| match unsettled {
             Unsettled::AddressTaken => OidcCallbackRejection::address_taken(),
             Unsettled::Unavailable => OidcCallbackRejection::store_unavailable(),
@@ -624,6 +759,80 @@ pub async fn complete_oidc_login(
     }
     .instrument(tracing::info_span!("oidc.callback"))
     .await
+}
+
+/// Make `lineage`'s live session fresh, on a provider answer that proves it.
+///
+/// Three things have to hold, and each closes a way around the gate. The token must carry an
+/// `auth_time` inside the freshness window: a provider that ignored `max_age=0` and answered from
+/// its cookie proves nothing, whether it says so or stays silent. The identity must be the one
+/// the session's own account is linked to: anyone at the same provider could otherwise prove
+/// *themselves* on a session they stole. And the session must still be live.
+async fn reauthenticate_lineage(
+    oidc: &OidcContext,
+    auth: &AuthContext,
+    identity: &crate::auth::oidc::VerifiedIdentity,
+    lineage: &LineageId,
+) -> Result<(), OidcCallbackRejection> {
+    let now = auth.clock().now();
+    let proved = freshness::provider_instant(identity.auth_time, now);
+    if !freshness::is_fresh(proved, now) {
+        tracing::warn!(
+            %lineage,
+            carries_auth_time = identity.auth_time.is_some(),
+            "a provider re-authentication was refused: the token does not prove a fresh credential"
+        );
+        return Err(OidcCallbackRejection::not_reauthenticated());
+    }
+
+    let session = auth
+        .sessions()
+        .session_of_lineage(lineage)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "read the session a re-authentication names");
+            OidcCallbackRejection::store_unavailable()
+        })?;
+    let Some(session) = session else {
+        tracing::info!(%lineage, "a provider re-authentication outlived its session");
+        return Err(OidcCallbackRejection::state_invalid());
+    };
+
+    let account = oidc
+        .accounts()
+        .account_of(identity)
+        .await
+        .map_err(|error: DirectoryError| {
+            tracing::error!(%error, "the federated account directory could not answer");
+            OidcCallbackRejection::store_unavailable()
+        })?;
+    if account.as_ref() != Some(&session.user_id) {
+        tracing::warn!(
+            user_id = %session.user_id,
+            session_id = %session.session_id,
+            "a provider re-authentication was refused: the identity is not this account's"
+        );
+        return Err(OidcCallbackRejection::not_reauthenticated());
+    }
+
+    let marked = auth
+        .sessions()
+        .mark_authenticated(&session.session_id, proved)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "mark a session re-authenticated");
+            OidcCallbackRejection::store_unavailable()
+        })?;
+    if marked.is_none() {
+        tracing::info!(%lineage, "a provider re-authentication lost its session to a rotation");
+        return Err(OidcCallbackRejection::state_invalid());
+    }
+    tracing::info!(
+        user_id = %session.user_id,
+        session_id = %session.session_id,
+        "a session re-authenticated through the identity provider"
+    );
+    Ok(())
 }
 
 /// Why a verified identity did not become a session.
@@ -654,6 +863,8 @@ async fn settle_federated(
     // Minted here, as `register_user` mints one: the id is a fact about this server's
     // clock. Discarded unchanged if the identity already has an account.
     let now = auth.clock().now();
+    // Not `now`: a provider holding a cookie answers without asking the person anything.
+    let authenticated_at = freshness::provider_instant(identity.auth_time, now);
     let minted = crate::auth::new_user_id();
     let user = match oidc
         .accounts()
@@ -674,7 +885,14 @@ async fn settle_federated(
             user
         }
         FederatedLink::AddressTaken => {
-            tracing::info!(issuer = %identity.issuer, "a federated sign-in asserted an address another account holds");
+            // The subject is logged because it is what `account link` needs, and the refused
+            // person has no way to read it.
+            tracing::warn!(
+                issuer = %identity.issuer,
+                subject = %identity.subject,
+                "a provider sign-in was refused: another account holds its address. If it is the \
+                 same person, link them with `capsule-server account link`"
+            );
             return Err(Unsettled::AddressTaken);
         }
     };
@@ -695,7 +913,13 @@ async fn settle_federated(
         let challenge = crate::auth::ChallengeId::generate();
         let issued = auth
             .tokens()
-            .issue_second_factor(&user, &challenge, crate::auth::CHALLENGE_TTL)
+            .issue_second_factor(
+                &user,
+                &challenge,
+                authenticated_at,
+                None,
+                crate::auth::CHALLENGE_TTL,
+            )
             .map_err(|error| {
                 tracing::error!(%error, "a second-factor challenge could not be signed");
                 Unsettled::Unavailable
@@ -710,6 +934,7 @@ async fn settle_federated(
     let sign_in = SignIn {
         activity,
         kind: ActivityKind::SignInOidc,
+        authenticated_at,
     };
     let issued = open_session_for(auth, sign_in, &user, cohort_hash, device_id, now)
         .await
@@ -834,6 +1059,9 @@ pub enum OidcDeviceRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// The pending-device store is at its ceiling. Retryable: ceremonies expire in minutes.
@@ -848,13 +1076,15 @@ pub enum OidcDeviceRejection {
     /// The provider could not be reached, or a store could not answer — `error.auth.
     /// oidc_unavailable` and `error.auth.unavailable` respectively, as on the authorize.
     #[error("the sign-in could not be started")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(OidcDeviceRejection);
 
 impl OidcDeviceRejection {
     fn binding_malformed() -> Self {
@@ -872,12 +1102,6 @@ impl OidcDeviceRejection {
     fn unsupported() -> Self {
         Self::NotOffered {
             code: error_codes::AUTH_OIDC_DEVICE_UNSUPPORTED.into(),
-        }
-    }
-
-    fn rate_limited() -> Self {
-        Self::RateLimited {
-            code: error_codes::AUTH_RATE_LIMITED.into(),
         }
     }
 
@@ -963,7 +1187,7 @@ pub enum OidcDevicePollRejection {
     },
 
     /// The asserted address already belongs to an account here, and this identity is not it.
-    #[error("an account with that address already exists here; sign in with its password")]
+    #[error("an account with that address already exists here and is not linked to this identity")]
     #[problem(status = 409, title = "Address already registered")]
     AddressTaken {
         /// The stable catalog code.
@@ -973,7 +1197,7 @@ pub enum OidcDevicePollRejection {
 
     /// The provider could not be reached, or a store could not answer.
     #[error("the sign-in could not be completed")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -1040,7 +1264,8 @@ impl OidcDevicePollRejection {
 /// Begin a sign-in through the identity provider for a client with no browser of its own.
 ///
 /// Unauthenticated, like the authorize, and bounded the same way: the binding's shape first, then
-/// one deployment-wide budget ([`budgets::OIDC_DEVICE`], `429`), then the provider, then the
+/// a budget per source address ([`budgets::OIDC_BEGIN_SOURCE`]) and a deployment-wide one
+/// ([`budgets::OIDC_DEVICE`]), both `429`, then the provider, then the
 /// store's own ceiling (`503`). The provider is asked before anything is written, so a provider
 /// without the grant, or an unconfigured deployment, writes nothing. The provider's device code
 /// stays here; the client gets a handle of the server's own.
@@ -1050,6 +1275,7 @@ impl OidcDevicePollRejection {
     tag = OidcTag
 )]
 pub async fn begin_oidc_device_login(
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcDeviceRequest>,
@@ -1061,18 +1287,10 @@ pub async fn begin_oidc_device_login(
             return Err(OidcDeviceRejection::binding_malformed());
         }
 
-        let key = CounterKey::OidcDevice;
-        let verdict = counters.hit(&key, budgets::OIDC_DEVICE).await.map_err(|error| {
-            tracing::error!(%error, "the OIDC device limiter could not be reached");
-            OidcDeviceRejection::store_unavailable()
-        })?;
-        if !verdict.admits() {
-            tracing::warn!(
-                counter = key.as_str(),
-                "an OIDC device sign-in was refused: the budget is spent"
-            );
-            return Err(OidcDeviceRejection::rate_limited());
-        }
+        charge_begin_source(&counters, client).await?;
+        counters
+            .admit(&CounterKey::OidcDevice, budgets::OIDC_DEVICE)
+            .await?;
 
         let device = oidc.provider().begin_device().await.map_err(|error| match error {
             ProviderError::NotConfigured => {

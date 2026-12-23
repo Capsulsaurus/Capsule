@@ -277,7 +277,7 @@ async fn apply(
 
     // Column widths are decided **after** the port's own rule, never before it. A version
     // past what a `BIGINT` holds is exactly the wedge `precheck`'s window refuses, and
-    // converting first would answer it as this adapter's storage failure — a `500` where
+    // converting first would answer it as this adapter's storage failure — a `503` where
     // the in-memory store answers a typed refusal, which is the divergence the shared
     // conformance suite exists to catch. Anything that reaches here is inside the window
     // above a version this column already held, so these conversions are a guard on an

@@ -428,7 +428,7 @@ impl PeerClient {
                     E::Status409(problem) => (409, Some(problem.code.clone())),
                     E::Status413(problem) => (413, Some(problem.code.clone())),
                     E::Status429(problem) => (429, Some(problem.code.clone())),
-                    E::Status500(problem) => (500, Some(problem.code.clone())),
+                    E::Status503(problem) => (503, Some(problem.code.clone())),
                 }
             })),
         }
@@ -487,7 +487,7 @@ impl PeerClient {
                     E::Status413(problem) => (413, Some(problem.code.clone())),
                     E::Status416(problem) => (416, Some(problem.code.clone())),
                     E::Status429(problem) => (429, Some(problem.code.clone())),
-                    E::Status500(problem) => (500, Some(problem.code.clone())),
+                    E::Status503(problem) => (503, Some(problem.code.clone())),
                 }
             })),
         }
@@ -535,7 +535,7 @@ impl PeerClient {
                     E::Status425(problem) => (425, Some(problem.code.clone())),
                     E::Status426(problem) => (426, Some(problem.code.clone())),
                     E::Status429(problem) => (429, Some(problem.code.clone())),
-                    E::Status500(problem) => (500, Some(problem.code.clone())),
+                    E::Status503(problem) => (503, Some(problem.code.clone())),
                 }
             })),
         }

@@ -56,6 +56,11 @@ spec:
                 secretKeyRef:
                   name: capsule-server
                   key: ATTESTATION_KEY_SEED
+            - name: ACCOUNT_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: capsule-server
+                  key: ACCOUNT_SECRET_KEY
             # A confidential OIDC client's secret. The other OIDC settings go in config.yaml.
             - name: OIDC_CLIENT_SECRET
               valueFrom:

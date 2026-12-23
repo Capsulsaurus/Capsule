@@ -981,16 +981,22 @@ impl FfiCapsuleClient {
     /// - `protocol_version` is the pinned protocol date (`YYYY-MM-DD`).
     /// - `cohort_hash` is the optional advisory device-cohort digest; `None`
     ///   sends nothing (the server behaves identically).
+    /// - `device_token` is what [`FfiSession::device_token`] returned from the last sign-in at
+    ///   this server; it keeps this device from waiting while strangers guess at its address.
     #[uniffi::constructor]
     pub fn new(
         auth_base_url: String,
         upload_base_url: String,
         protocol_version: String,
         cohort_hash: Option<String>,
+        device_token: Option<String>,
     ) -> Result<Arc<Self>, FfiError> {
         let mut auth = AuthClient::new(&auth_base_url)?;
         if let Some(cohort) = cohort_hash {
             auth = auth.with_cohort_hash(cohort);
+        }
+        if let Some(token) = device_token {
+            auth = auth.with_device_token(SecretString::from(token));
         }
         Ok(Arc::new(Self {
             auth,
@@ -1093,8 +1099,8 @@ impl FfiCapsuleClient {
 // ─── Session (authenticated handle) ──────────────────────────────────────────
 
 /// An authenticated session handle. Owns the SDK token store internally (auto
-/// pre-flight refresh, single-flight, `401`-retry-once); **no token ever crosses
-/// the FFI boundary**. Every flow rides this handle.
+/// pre-flight refresh, single-flight, `401`-retry-once); **no session token ever
+/// crosses the FFI boundary**. Every flow rides this handle.
 #[derive(uniffi::Object)]
 pub struct FfiSession {
     session: Session,
@@ -1114,6 +1120,18 @@ pub struct FfiSession {
 
 #[uniffi::export]
 impl FfiSession {
+    /// The device token this sign-in returned, for the app to keep across sign-outs and pass to
+    /// the next [`FfiCapsuleClient`] it builds for this server.
+    ///
+    /// Not a session credential: it opens nothing, and only exempts this device from the wait
+    /// strangers' failed guesses impose on its address.
+    #[must_use]
+    pub fn device_token(&self) -> Option<String> {
+        self.session
+            .device_token()
+            .map(|token| token.expose_secret().to_owned())
+    }
+
     /// Report the path as the app's OS listeners see it now, and return its path generation.
     ///
     /// Call it whenever a listener fires. The generation advances only when reachability, the

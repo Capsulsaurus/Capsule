@@ -20,12 +20,6 @@ After a sign-in, a client works through a session. A session has to survive mont
 
 Tokens leak from devices, from logs and from backups. An attacker with a stolen token must not be able to keep it alive for ever, sign the owner out of every device, or stay undetected. An attacker with a copy of the database must not get a live session.
 
-Three limits apply today:
-
-- A replayed refresh token is refused but not treated as theft. Its lineage stays open ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
-- An unreadable session ledger refuses every request, but with `401`, so a client cannot tell an outage from a revoked session ([#1439](https://github.com/Capsulsaurus/Capsule/issues/1439)).
-- The operator has no command that ends one account's sessions ([#1440](https://github.com/Capsulsaurus/Capsule/issues/1440)). The only lever is rotating the token key, which signs everybody out.
-
 ## Design
 
 A sign-in opens a session record in the ledger and answers two tokens. The **access token** lives 15 minutes and is presented on every request. The **refresh token** is presented only to obtain a new pair, and each use replaces the session with a successor. The chain of sessions from one sign-in is a **lineage**.
@@ -33,10 +27,10 @@ A sign-in opens a session record in the ledger and answers two tokens. The **acc
 ```mermaid title="Life of a session"
 stateDiagram-v2
     [*] --> Open: sign-in
-    Open --> Open: refresh (close, then open the successor)
+    Open --> Open: refresh (the successor takes its place)
     Open --> Closed: logout, revocation, password change
     Open --> Closed: sliding expiry or hard cap
-    Open --> Closed: refresh token replayed (planned)
+    Open --> Closed: refresh token replayed
     Closed --> [*]
 ```
 
@@ -68,13 +62,13 @@ A refresh token that has been used and appears again means that two parties hold
 
 :::rules[Lineage]{complete}
 
-L1. A refresh closes the presented session before it opens the successor, so a refresh token is good once. A crash between the two costs the user a sign-in and never leaves a spent token live.
+L1. A refresh closes the presented session and opens the successor in one step, so a refresh token is good once and no crash or concurrent request finds the lineage without a session. Of two refreshes racing on one token, one rotates.
 
-L2 (planned #1438). A lineage id is minted at sign-in and carried in every refresh token. A refresh token whose session is closed while its lineage still has a live session is reuse: the server closes every session of the lineage and records it in the account's activity log.
+L2. A lineage id is minted at sign-in and carried in every refresh token. A refresh token whose session is closed while its lineage still has a live session is reuse: the server closes every session of the lineage and records it in the account's activity log. A token whose lineage has ended is only refused.
 
-L3 (planned #1438). A retry within 60 seconds of the rotation receives a fresh pair for the same successor, provided the successor has not been refreshed. Outside that window it is reuse.
+L3. A retry within 60 seconds of the rotation receives a fresh pair for the same successor, provided the successor has not been refreshed. Outside that window it is reuse.
 
-L4 (planned #1542). Refreshes are budgeted per lineage, so a stolen token cannot rotate faster than an honest client.
+L4. Refreshes are budgeted per lineage, so a stolen token cannot rotate faster than an honest client. A refusal for this is `429` and ends nothing.
 
 :::
 
@@ -112,22 +106,24 @@ R3. Revocation is immediate. The bearer scheme reads the ledger on every authent
 
 R4. An unreadable ledger refuses the request.
 
-R5 (planned #1439). That refusal is `503` with `Retry-After`, never `401`.
+R5. That refusal is `503` with `Retry-After`, never `401`.
 
-R6 (planned #1440). A maintenance command closes every session of one account or of all accounts and records it in each activity log. It touches no key, directory or data.
+R6. A maintenance command closes every session of one account or of all accounts and records it in each activity log. It is a dry run by default and touches no key, directory or data. The account can sign in again, so keeping a person out also takes the provider.
 
 :::
 
 ## Failure handling
 
-A failed write of the last-used time never fails a request, because the credential was already checked. A store failure while opening or rotating a session is a server error. The client keeps its refresh token and tries again, except when the old session was already closed, where it signs in.
+A failed write of the last-used time never fails a request, because the credential was already checked. A store failure while opening or rotating a session is a server error, and a failed rotation closes nothing. The client keeps its refresh token and tries again.
 
 ## Validation
 
-Tokens: `auth.rs::an_access_token_cannot_rotate_a_session` and `auth.rs::refresh_refuses_an_expired_token_a_forgery_and_an_unknown_session_alike`. Rotation and expiry: `auth.rs::a_refresh_token_is_spent_by_the_first_use`, `auth.rs::each_refresh_slides_the_inactivity_window`, `auth.rs::the_hard_cap_survives_rotation`, `auth.rs::the_refresh_token_never_outlives_the_session_it_names`, `auth.rs::a_lowered_sliding_window_ends_an_idle_session_at_its_next_refresh` and `auth.rs::a_lowered_hard_cap_ends_a_lineage_past_it_rather_than_rotating_it`. Revocation: `auth.rs::an_access_token_dies_with_its_session_and_not_with_its_deadline`, `auth.rs::an_unreadable_session_ledger_refuses_rather_than_admits`, `revoke.rs::a_stolen_session_token_cannot_log_the_owner_out_of_everything`, `revoke.rs::a_challenge_is_burned_by_a_failed_attempt` and `devices.rs::another_accounts_session_is_refused_and_not_closed`.
+Tokens: `auth.rs::an_access_token_cannot_rotate_a_session` and `auth.rs::refresh_refuses_an_expired_token_a_forgery_and_an_unknown_session_alike`. Rotation and expiry: `auth.rs::each_refresh_slides_the_inactivity_window`, `auth.rs::the_hard_cap_survives_rotation`, `auth.rs::the_refresh_token_never_outlives_the_session_it_names`, `auth.rs::a_lowered_sliding_window_ends_an_idle_session_at_its_next_refresh` and `auth.rs::a_lowered_hard_cap_ends_a_lineage_past_it_rather_than_rotating_it`. Revocation: `auth.rs::an_access_token_dies_with_its_session_and_not_with_its_deadline`, `auth.rs::an_unreadable_session_ledger_refuses_rather_than_admits`, `revoke.rs::a_stolen_session_token_cannot_log_the_owner_out_of_everything`, `revoke.rs::a_challenge_is_burned_by_a_failed_attempt`, `devices.rs::an_operator_ends_one_accounts_sessions_or_everybodys` and `devices.rs::another_accounts_session_is_refused_and_not_closed`.
 
-No test covers rotating the token key. Lineage and reuse have no tests because they are not built.
+Lineage and reuse: `auth.rs::a_replayed_refresh_token_ends_its_lineage_and_no_other`, `auth.rs::a_prompt_retry_of_a_refresh_answers_with_the_same_successor`, `auth.rs::a_refresh_that_reads_inside_a_password_change_is_not_a_replay` and `auth.rs::a_refresh_token_of_a_signed_out_lineage_is_only_refused`. Both stores pass `store/conformance.rs::a_session_rotates_once`, `store/conformance.rs::a_rotation_keeps_a_re_authentication_it_did_not_read` and `store/conformance.rs::closing_a_lineage_ends_its_sessions_and_no_others`.
+
+No test covers rotating the token key.
 
 ## Gaps
 
-The planned rules above, and nothing else known.
+None known.

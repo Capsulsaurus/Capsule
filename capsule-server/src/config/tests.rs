@@ -88,6 +88,31 @@ fn the_connection_bounds_are_explicit_and_configurable() {
     );
 }
 
+/// What share links serve is the operator's to set, in whole gibibytes an hour.
+#[test]
+fn the_share_byte_budgets_are_configurable() {
+    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(
+        config.share_served,
+        crate::share::ServedBudgets::default(),
+        "unset is the default"
+    );
+
+    let mut environment = serveable();
+    environment.insert("SHARE_SOURCE_GIB_PER_HOUR".to_owned(), "1".to_owned());
+    environment.insert("SHARE_LINK_GIB_PER_HOUR".to_owned(), "4095".to_owned());
+    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
+    assert_eq!(config.share_served.per_source.limit, 1024 * 1024);
+    assert_eq!(config.share_served.per_link.limit, 4095 * 1024 * 1024);
+
+    for value in ["0", "4096", "lots"] {
+        let mut environment = serveable();
+        environment.insert("SHARE_LINK_GIB_PER_HOUR".to_owned(), value.to_owned());
+        let error = Config::load(&environment, &memory(), Demands::Serve).expect_err("it refuses");
+        assert!(error.names("SHARE_LINK_GIB_PER_HOUR"), "{value}: {error}");
+    }
+}
+
 /// The stall bound must sit below the idle timeout a typical reverse proxy applies (sixty
 /// seconds for nginx and AWS ALB), or a stalled chunk is cut by the proxy with a bare `504`
 /// before this server can answer its `408`.
@@ -306,6 +331,43 @@ fn every_fault_is_reported_in_one_pass() {
         Config::load(&environment, &Overrides::default(), Demands::Serve).expect_err("it refuses");
     assert!(error.names("DATABASE_URL"), "{error}");
     assert!(error.names("ATTESTATION_KEY_SEED"), "{error}");
+    assert!(error.names("ACCOUNT_SECRET_KEY"), "{error}");
+}
+
+#[test]
+fn a_durable_serve_must_be_given_an_account_secret_key_of_the_right_length() {
+    // Never derived on the durable path: rotating the token key would strand every sealed secret.
+    let mut environment = env(&[
+        ("BLOB_ROOT", "/blobs"),
+        ("JWT_ED25519_DER", EXAMPLE_DER),
+        ("DATABASE_URL", "postgres://127.0.0.1:5432/capsule"),
+        ("ATTESTATION_KEY_SEED", &encoded(&[9; 64])),
+    ]);
+    let load = |environment: &BTreeMap<String, String>| {
+        Config::load(environment, &Overrides::default(), Demands::Serve)
+    };
+    let error = load(&environment).expect_err("it refuses");
+    assert!(error.names("ACCOUNT_SECRET_KEY"), "{error}");
+
+    environment.insert("ACCOUNT_SECRET_KEY".to_owned(), encoded(&[7; 16]));
+    let error = load(&environment).expect_err("too short");
+    assert!(error.names("ACCOUNT_SECRET_KEY"), "{error}");
+
+    environment.insert("ACCOUNT_SECRET_KEY".to_owned(), encoded(&[7; 32]));
+    let config = load(&environment).expect("it loads");
+    assert_eq!(config.account_secret_key, Some([7; 32]));
+    assert!(
+        format!("{config:?}").contains("account_secret_key: Some(<redacted>)"),
+        "{config:?}"
+    );
+
+    // The development profile needs no variable for it.
+    let memory = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
+    assert!(memory.account_secret_key.is_some());
+}
+
+fn encoded(bytes: &[u8]) -> String {
+    base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes)
 }
 
 #[test]
@@ -330,6 +392,7 @@ fn valkey_is_neither_demanded_nor_read() {
             [9_u8; 64].as_slice(),
         ),
     );
+    environment.insert("ACCOUNT_SECRET_KEY".to_owned(), encoded(&[8; 32]));
     Config::load(&environment, &Overrides::default(), Demands::Serve)
         .expect("a leftover VALKEY_URL is ignored");
 }
@@ -427,6 +490,7 @@ fn a_durable_serve_must_be_given_an_attestation_seed() {
         "ATTESTATION_KEY_SEED".to_owned(),
         base64::Engine::encode(&base64::engine::general_purpose::STANDARD, [9_u8; 64]),
     );
+    with_seed.insert("ACCOUNT_SECRET_KEY".to_owned(), encoded(&[8; 32]));
     let config = Config::load(&with_seed, &Overrides::default(), Demands::Serve)
         .expect("it loads with a seed of its own");
     assert_eq!(config.attestation_key_seed, Some([9; 64]));
@@ -457,23 +521,6 @@ fn the_cursor_key_and_the_attestation_seed_are_derived_from_the_signing_key() {
         &cursor[..],
         "the two infos separate the outputs"
     );
-}
-
-#[test]
-fn the_lockout_threshold_is_configurable_and_may_not_be_zero() {
-    // A lockout is two numbers, not one, and a deployment that wants a tighter policy has to
-    // be able to move both.
-    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_attempts, 10);
-
-    let mut environment = serveable();
-    environment.insert("LOCKOUT_MAX_ATTEMPTS".to_owned(), "3".to_owned());
-    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_attempts, 3);
-
-    environment.insert("LOCKOUT_MAX_ATTEMPTS".to_owned(), "0".to_owned());
-    let error = Config::load(&environment, &memory(), Demands::Serve).expect_err("it refuses");
-    assert!(error.names("LOCKOUT_MAX_ATTEMPTS"), "{error}");
 }
 
 #[test]
@@ -544,19 +591,6 @@ fn the_rejected_hash_bounds_default_to_the_design_and_refuse_zero() {
             assert!(error.names(key), "{error}");
         }
     }
-}
-
-#[test]
-fn the_lockout_window_defaults_to_fifteen_minutes_and_is_configurable() {
-    // It has to decay at all: no route resets a lockout — every one of them refuses on
-    // `Locked` before it verifies anything — so a permanent lockout is a lost account.
-    let config = Config::load(&serveable(), &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_window, SignedDuration::from_mins(15));
-
-    let mut environment = serveable();
-    environment.insert("LOCKOUT_WINDOW_SECONDS".to_owned(), "1".to_owned());
-    let config = Config::load(&environment, &memory(), Demands::Serve).expect("it loads");
-    assert_eq!(config.lockout_window, SignedDuration::from_secs(1));
 }
 
 #[test]

@@ -9,27 +9,27 @@
 //!     | error.federation.capability_invalid | error.federation.capability_expired
 //!     | error.federation.subscription_limit
 //! 404 error.federation.not_configured
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //!
 //! GET    /v1/federation/subscriptions
 //! 200 { subscriptions: [ … ] }
 //! 404 error.federation.not_configured
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //!
 //! DELETE /v1/federation/subscriptions/{peer}/{album_id}
 //! 204 (idempotent)
 //! 404 error.federation.not_configured
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //!
 //! GET    /v1/federation/subscriptions/{peer}/{album_id}/assets?after=&limit=
 //! 200 { peer, album_id, assets: [ { asset_id, head, timestamp, author, size } ], next_after }
 //! 404 error.federation.not_configured | error.federation.album_not_found
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //!
 //! GET    /v1/federation/subscriptions/{peer}/{album_id}/assets/{asset_id}/metadata
 //! 200 application/octet-stream
 //! 404 error.federation.not_configured | error.federation.album_not_found
-//! 500 error.federation.unavailable
+//! 503 error.federation.unavailable
 //! ```
 //!
 //! # What a subscriber reads of a pulled album
@@ -195,7 +195,7 @@ pub enum SubscribeRejection {
 
     /// A collaborator could not answer, so nothing was recorded.
     #[error("the subscription could not be recorded")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -226,7 +226,7 @@ impl SubscribeRejection {
 pub enum SubscriptionsRejection {
     /// The store could not answer.
     #[error("the subscriptions could not be reached")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
@@ -540,7 +540,7 @@ pub enum PulledAlbumRejection {
 
     /// A store could not answer.
     #[error("the pulled album could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

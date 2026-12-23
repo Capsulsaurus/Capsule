@@ -47,6 +47,8 @@
 //!   manifest names.
 //! - `000034` (#1498): `album_sequences`, `assets.album_seq` and `assets.album_first_seq`, the
 //!   position an album page carries.
+//! - `000035` (#1540): `auth_sessions.lineage`, the sign-in a session descends from, and
+//!   `oidc_authorizations.reauthenticates`, the lineage a provider ceremony proves again.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -183,6 +185,7 @@ migrations![
     m20260902_000032_quota_pulled_total_in_writers,
     m20260902_000033_asset_named_blobs,
     m20260902_000034_album_sequences,
+    m20260902_000035_sign_in_state,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

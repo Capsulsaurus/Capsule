@@ -16,9 +16,6 @@ enum class SignInMessage {
     /** `error.auth.rate_limited`. */
     RateLimited,
 
-    /** `error.auth.account_locked`. */
-    AccountLocked,
-
     /** `error.auth.totp_invalid_code`. */
     CodeInvalid,
 
@@ -41,7 +38,6 @@ enum class SignInMessage {
                     when (failure.code) {
                         "error.auth.invalid_credentials" -> CredentialsRejected
                         "error.auth.rate_limited" -> RateLimited
-                        "error.auth.account_locked" -> AccountLocked
                         "error.auth.totp_invalid_code" -> CodeInvalid
                         "error.auth.totp_challenge_invalid" -> ChallengeExpired
                         "error.protocol.version_unsupported" -> ProtocolUnsupported

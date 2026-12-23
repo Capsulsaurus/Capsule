@@ -74,7 +74,7 @@ pub struct ModerationRecordResponse {
 pub enum ModerationRecordRejection {
     /// The store could not answer.
     #[error("the moderation record could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]

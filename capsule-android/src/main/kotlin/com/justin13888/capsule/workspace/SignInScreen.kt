@@ -146,7 +146,6 @@ private fun SignInMessage.text(): Int =
         SignInMessage.InvalidAddress -> R.string.app_auth_server_subtitle
         SignInMessage.CredentialsRejected -> R.string.error_auth_invalid_credentials
         SignInMessage.RateLimited -> R.string.error_auth_rate_limited
-        SignInMessage.AccountLocked -> R.string.error_auth_account_locked
         SignInMessage.CodeInvalid -> R.string.error_auth_totp_invalid_code
         SignInMessage.ChallengeExpired -> R.string.error_auth_totp_challenge_invalid
         SignInMessage.ProtocolUnsupported -> R.string.error_protocol_version_unsupported

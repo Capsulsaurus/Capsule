@@ -33,7 +33,7 @@ S2. Each state port has exactly two adapters, PostgreSQL and in-memory, held to 
 
 S3. Each expiring port keeps its own typed table, and a read treats a row at or past its expiry as absent, so deleting expired rows is housekeeping and never correctness. No generic expiry or compare-and-set layer is introduced.
 
-S4 (planned #1439, #1699). There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. Today the upload routes do; most others answer `500` without it.
+S4. There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. A session whose acknowledged bytes are gone stays a `500`, because no wait repairs it.
 
 :::
 
@@ -133,8 +133,9 @@ By estimate, not measurement: a finalized blob costs about 4 KB for its receipt 
 - Services: `capsule-server/src/boot/tests.rs::a_durable_backend_without_a_database_url_refuses_by_name`, `capsule-server/src/boot/tests.rs::an_unmigrated_database_refuses_and_names_the_migration_command`.
 - Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`.
 - Scrub: `capsule-server/src/boot/tests.rs::the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits` and the corruption matrix in `capsule-server/src/scrub/tests.rs`.
+- Outage: `capsule-server/tests/conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route`.
 - Not tested: a clock that moves, and a disk that returns different bytes from its cache.
 
 ## Gaps
 
-Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), no degraded mode [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439), [#1699](https://github.com/Capsulsaurus/Capsule/issues/1699), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), migration lock [#1520](https://github.com/Capsulsaurus/Capsule/issues/1520), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).
+Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), deadlines as durations [#1696](https://github.com/Capsulsaurus/Capsule/issues/1696), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), migration lock [#1520](https://github.com/Capsulsaurus/Capsule/issues/1520), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

@@ -35,7 +35,7 @@
 //! | `200` | the chain, in `receipt_seq` order. An empty list is a normal answer for an asset whose bundle is still in flight |
 //! | `404 error.storage.asset_not_found` | no such asset, **or** not this caller's. One answer for both: an asset id is not a capability, and a guess must not reveal whether it named something |
 //! | `401` / `403` | the framework's, through `Auth` |
-//! | `500 error.storage.unavailable` | the index or the receipt log could not answer |
+//! | `503 error.storage.unavailable` | the index or the receipt log could not answer |
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -140,7 +140,7 @@ pub enum AssetReceiptsRejection {
 
     /// A collaborator could not answer.
     #[error("the custody receipts could not be read")]
-    #[problem(status = 500, title = "Internal server error")]
+    #[problem(status = 503, title = "Service unavailable")]
     Unavailable {
         /// The stable catalog code.
         #[problem(extension)]
