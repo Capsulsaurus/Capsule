@@ -138,7 +138,7 @@ By estimate, not measurement: a finalized blob costs about 5 KB in its owner's l
 - Deep pass: `capsule-server/src/scrub/tests.rs::a_daily_deep_pass_reads_every_blob_within_30_days`, `capsule-server/src/scrub/tests.rs::deep_passes_go_on_from_each_other_and_read_a_blob_past_the_budget`, `capsule-server/src/scrub/tests.rs::a_damaged_blob_is_quarantined_and_stays_reported_until_it_is_back`.
 - Old replays: `capsule-server/src/index/postgres/tests.rs::a_replay_older_than_its_row_is_answered_from_the_chain`.
 - Receipts: `capsule-server/src/scrub/tests/ledger_check.rs::a_receipt_the_ledger_lacks_is_appended_or_reported`.
-- Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`, `capsule-server/src/attestation/postgres/tests.rs::the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it`.
+- Clock: `capsule-server/src/clock/tests.rs::a_clock_behind_what_was_recorded_is_refused_naming_both_instants`, `capsule-server/src/clock/tests.rs::an_acknowledgement_names_the_instant_and_does_not_outlive_it`, `capsule-server/src/clock/tests.rs::only_a_backward_step_past_the_tolerance_is_reported`, `capsule-server/src/attestation/postgres/tests.rs::the_newest_instant_outlives_the_bytes_of_the_receipts_that_held_it`, `capsule-server/src/attestation/postgres/tests.rs::an_append_beside_the_upgrade_keeps_its_newer_instant`.
 - Outage: `capsule-server/tests/conformance.rs::an_unreachable_store_is_503_with_retry_after_on_every_route`.
 - Not tested: a disk that returns different bytes from its cache.
 

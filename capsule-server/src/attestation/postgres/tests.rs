@@ -310,4 +310,101 @@ mod postgres_conformance {
             );
         }
     }
+
+    /// The upgrade empties old receipts while the server appends. An append that records a newer
+    /// instant after the look for one, and before the write of the receipt's, keeps its own (CK3).
+    #[tokio::test]
+    async fn an_append_beside_the_upgrade_keeps_its_newer_instant() {
+        use jiff::{SignedDuration, Timestamp};
+        use sea_orm::{ConnectionTrait as _, DbBackend, Statement, TransactionTrait as _, Value};
+
+        use super::super::PostgresReceipts;
+        use crate::attestation::{
+            LocalAttestationKey, ReceiptLog as _, ReceiptPlace, ReceiptSigner as _, chain_hash,
+            conformance, sign_receipt,
+        };
+        use crate::index::AssetIndex as _;
+        use crate::index::postgres::PostgresAssetIndex;
+        use crate::postgres::testing;
+
+        let Some(database) = testing::start("an append beside the upgrade").await else {
+            return;
+        };
+        let connection = database.connection();
+        let log = PostgresReceipts::new(connection.clone());
+        let received: Timestamp = "2026-01-01T00:00:00Z".parse().expect("an instant");
+        let appended = received + SignedDuration::from_hours(1);
+
+        let signer = LocalAttestationKey::new(
+            "capsule.test",
+            capsule_core::crypto::keys::HybridSigningKey::from_seed64(&[7; 64]),
+        );
+        let draft = conformance::draft("beside", "1", "a", b"one");
+        let owner = draft.owner_id.clone();
+        let mut receipt = sign_receipt(draft, &signer, 1, None);
+        "custody-receipt/v1".clone_into(&mut receipt.core.version);
+        receipt.core.owner_id = None;
+        receipt.core.received_at = received.to_string();
+        receipt.server_sig = signer.sign(&receipt.core.signing_bytes());
+        let hash = chain_hash(&receipt);
+        for (sql, values) in [
+            (
+                "INSERT INTO custody_receipts (receipt_seq, upload_id, asset_id, receipt, \
+                   owner_id, receipt_version, receipt_hash) VALUES (1, $1, $2, $3, $4, 1, $5)",
+                vec![
+                    Value::from(receipt.core.upload_id.clone()),
+                    Value::from(receipt.core.asset_id.clone()),
+                    Value::from(receipt.to_canonical_cbor()),
+                    Value::from(owner.as_str().to_owned()),
+                    Value::from(hash.0.to_vec()),
+                ],
+            ),
+            (
+                "INSERT INTO owner_ledger_heads (owner_id, ledger_seq, ledger_hash) \
+                 VALUES ($1, 1, $2)",
+                vec![
+                    Value::from(owner.as_str().to_owned()),
+                    Value::from(vec![0_u8; 32]),
+                ],
+            ),
+        ] {
+            connection
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    sql,
+                    values,
+                ))
+                .await
+                .expect("what the previous release left");
+        }
+
+        // The append: its instant is written and not yet committed, so the look does not see it
+        // and the update waits for it.
+        let append = connection.begin().await.expect("the append's transaction");
+        append
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE owner_ledger_heads SET ledger_seq = 2, recorded_at = $2 \
+                 WHERE owner_id = $1",
+                [
+                    Value::from(owner.as_str().to_owned()),
+                    Value::from(appended.as_microsecond()),
+                ],
+            ))
+            .await
+            .expect("the append records its instant");
+        let (emptied, ()) = tokio::join!(log.ledgered(&hash, 1), async {
+            testing::until_waiting(&database, "UPDATE owner_ledger_heads%").await;
+            append.commit().await.expect("the append commits");
+        });
+        emptied.expect("the receipt's bytes are dropped");
+
+        let newest = PostgresAssetIndex::new(connection.clone())
+            .newest_recorded()
+            .await
+            .expect("the newest instant");
+        assert_eq!(newest, Some(appended));
+        let filed = log.page(&owner, None, 10).await.expect("the receipts");
+        assert!(matches!(filed[0].place, ReceiptPlace::Ledger(1)));
+    }
 }

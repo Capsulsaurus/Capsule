@@ -343,6 +343,9 @@ pub(crate) async fn newest_received<C: ConnectionTrait>(
 ///
 /// The bytes hold the only instant the next boot can check its clock against until something new is
 /// ledgered. An instant an operator said is wrong is replaced by the one it was acknowledged at.
+///
+/// This runs beside the serving process, whose append may record a newer instant after the look
+/// below: the update takes the later of the two, as `record_ledger_head` does.
 async fn keep_newest_received(
     transaction: &DatabaseTransaction,
     owner: &OwnerId,
@@ -364,8 +367,8 @@ async fn keep_newest_received(
     let kept = transaction
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "UPDATE owner_ledger_heads SET recorded_at = COALESCE( \
-               (SELECT MAX(acknowledged_at) FROM clock_acknowledgements WHERE recorded_at = $2), $2) \
+            "UPDATE owner_ledger_heads SET recorded_at = GREATEST(recorded_at, COALESCE( \
+               (SELECT MAX(acknowledged_at) FROM clock_acknowledgements WHERE recorded_at = $2), $2)) \
              WHERE owner_id = $1",
             [
                 Value::from(owner.as_str().to_owned()),
