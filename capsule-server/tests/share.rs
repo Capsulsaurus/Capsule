@@ -388,6 +388,7 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
                     &asset.asset_id(),
                     asset.amk_version(),
                     &asset.nonce_prefix_hex(),
+                    &asset.content_hash(),
                     ciphertext.bytes(),
                     asset.wrapped_file_key_hex(),
                 )

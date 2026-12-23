@@ -995,6 +995,9 @@ export class ShareScope {
      * - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters, which its
      *   file's header repeats. For an asset-scoped grant the file key is carried directly; for an
      *   album-scoped grant the key is derived from the epoch AMK with the nonce prefix folded in.
+     * - `content_hash_hex` — the asset's content address from the opened share record, lowercase
+     *   hex. An AEAD tag proves only that a holder of the key sealed a chunk, and every album
+     *   member holds it, so nothing is decrypted before the whole blob hashes to this.
      * - `ciphertext` — the octets from `/s/{opaque-id}/blob/{hash}`.
      * - `wrapped_file_key_hex` — lowercase hex of the asset's AMK-sealed `wrapped_file_key`,
      *   passed **only** when its `key_mode` is `wrapped` (an adopted web-upload drop, whose key
@@ -1002,10 +1005,11 @@ export class ShareScope {
      *   trailing optional argument, so an existing three-plus-ciphertext call is unchanged.
      *
      * Throws: `scope_unavailable` (the scope does not cover this asset/epoch), `tampered` (the
-     * header or an AEAD tag does not fit — tamper/truncation/wrong key — or the wrapped key did
-     * not open), `unsupported` (a file of a newer format than this viewer reads), or `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
+     * blob is not the one at `content_hash_hex`, its header or an AEAD tag does not fit, or the
+     * wrapped key did not open), `unsupported` (a file of a newer format than this viewer reads),
+     * or `malformed` (bad `file_id`/prefix/address/wrapped-key hex or length).
      */
-    decryptBlob(file_id: string, amk_version: number, nonce_prefix_hex: string, ciphertext: Uint8Array | number[], wrapped_file_key_hex?: string | null): Uint8Array;
+    decryptBlob(file_id: string, amk_version: number, nonce_prefix_hex: string, content_hash_hex: string, ciphertext: Uint8Array | number[], wrapped_file_key_hex?: string | null): Uint8Array;
     /**
      * `"asset"` or `"album"` — what the opened scope grants, for the viewer's read-only header.
      */

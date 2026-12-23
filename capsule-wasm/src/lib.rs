@@ -14,9 +14,9 @@
 //!    link-secret-decapsulate the scope material with the URL fragment secret. A wrong passphrase
 //!    or a wrong/absent fragment fails here, client-side (SSoT: [Share Links] — Passphrase unwrap
 //!    is client-side; scenario #42).
-//! 3. [`ShareScope::decrypt_blob`] — derive a covered asset's per-file key from the opened scope
-//!    and STREAM-decrypt a served ciphertext blob to plaintext, authenticated (a tampered blob is
-//!    rejected by the AEAD tag).
+//! 3. [`ShareScope::decrypt_blob`] — hold a served ciphertext blob to the content address the
+//!    share's record names, derive the covered asset's per-file key from the opened scope and
+//!    STREAM-decrypt it to plaintext.
 //!
 //! The viewer starts from [`open_share_metadata_wasm`] (`openShareMetadata`), which opens the
 //! sealed record at the link's `metadata_hash`: the covered assets' key-free parameters and, for
@@ -70,6 +70,7 @@ use capsule_core::crypto::encryption::{
     AddressCheck, NO_EPOCH, NONCE_PREFIX_LEN, StreamId, Unreadable, WRAPPED_FILE_KEY_LEN,
     decrypt_asset_vec,
 };
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
 use capsule_core::crypto::pwkdf;
@@ -101,7 +102,8 @@ mod err {
     pub(crate) const WRONG_SECRET: &str = "wrong_secret";
     /// The opened scope does not cover the requested asset/epoch.
     pub(crate) const SCOPE_UNAVAILABLE: &str = "scope_unavailable";
-    /// The served ciphertext failed authentication (tamper, truncation, wrong key/prefix).
+    /// The served ciphertext is not the blob at its content address, or failed authentication
+    /// (tamper, truncation, wrong key/prefix).
     pub(crate) const TAMPERED: &str = "tampered";
     /// The served file is of a format, kind or suite newer than this module reads.
     pub(crate) const UNSUPPORTED: &str = "unsupported";
@@ -227,6 +229,9 @@ impl ShareScope {
     /// - `amk_version` / `nonce_prefix_hex` — the asset's crypto-manifest parameters, which its
     ///   file's header repeats. For an asset-scoped grant the file key is carried directly; for an
     ///   album-scoped grant the key is derived from the epoch AMK with the nonce prefix folded in.
+    /// - `content_hash_hex` — the asset's content address from the opened share record, lowercase
+    ///   hex. An AEAD tag proves only that a holder of the key sealed a chunk, and every album
+    ///   member holds it, so nothing is decrypted before the whole blob hashes to this.
     /// - `ciphertext` — the octets from `/s/{opaque-id}/blob/{hash}`.
     /// - `wrapped_file_key_hex` — lowercase hex of the asset's AMK-sealed `wrapped_file_key`,
     ///   passed **only** when its `key_mode` is `wrapped` (an adopted web-upload drop, whose key
@@ -234,19 +239,22 @@ impl ShareScope {
     ///   trailing optional argument, so an existing three-plus-ciphertext call is unchanged.
     ///
     /// Throws: `scope_unavailable` (the scope does not cover this asset/epoch), `tampered` (the
-    /// header or an AEAD tag does not fit — tamper/truncation/wrong key — or the wrapped key did
-    /// not open), `unsupported` (a file of a newer format than this viewer reads), or `malformed` (bad `file_id`/prefix/wrapped-key hex or length).
+    /// blob is not the one at `content_hash_hex`, its header or an AEAD tag does not fit, or the
+    /// wrapped key did not open), `unsupported` (a file of a newer format than this viewer reads),
+    /// or `malformed` (bad `file_id`/prefix/address/wrapped-key hex or length).
     #[wasm_bindgen(js_name = decryptBlob)]
     pub fn decrypt_blob(
         &self,
         file_id: &str,
         amk_version: u32,
         nonce_prefix_hex: &str,
+        content_hash_hex: &str,
         ciphertext: &[u8],
         wrapped_file_key_hex: Option<String>,
     ) -> Result<Vec<u8>, JsError> {
         let file_id = Uuid::parse_str(file_id.trim()).map_err(|_| JsError::new(err::MALFORMED))?;
         let nonce_prefix: [u8; NONCE_PREFIX_LEN] = hex_array(nonce_prefix_hex)?;
+        let address = Hash32::from_bytes(hex_array(content_hash_hex)?);
         let wrapped = wrapped_file_key_hex
             .as_deref()
             .map(hex_array::<WRAPPED_FILE_KEY_LEN>)
@@ -276,9 +284,11 @@ impl ShareScope {
             },
             nonce_prefix,
         };
+        if hash_bytes(ciphertext) != address {
+            return Err(JsError::new(err::TAMPERED));
+        }
         decrypt_asset_vec(&file_key, &id, ciphertext).map_err(|error| {
-            // The viewer checks no address, so it can tell only a newer format from damage.
-            match Unreadable::of_stream(&error, AddressCheck::NotChecked) {
+            match Unreadable::of_stream(&error, AddressCheck::Matches) {
                 Some(Unreadable::Unsupported) => JsError::new(err::UNSUPPORTED),
                 _ => JsError::new(err::TAMPERED),
             }

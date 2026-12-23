@@ -148,7 +148,7 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 - `capsule-core/src/crypto/encryption/stream/tests.rs::stream_decryptor_stays_failed`.
 - Draws: `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`, `capsule-library/src/lifecycle/derivatives/sealer_tests.rs::each_sealed_derivative_is_spent_for_the_next`.
 - Documents: `capsule-library/src/lifecycle/groups/tests.rs::a_group_assertion_opens_only_as_a_group_assertion`, `a_merge_refuses_an_assertion_its_writer_did_not_sign`.
-- Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`.
+- Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`. The browser holds a shared file to its address: `capsule-web/src/lib/share-open.test.ts`.
 - Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
 
 Not tested: that bytes which fail the address reach no sink but the spool, and that a late failure leaves neither a spool nor a final name.
