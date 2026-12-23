@@ -9,6 +9,7 @@ audit:
 governs:
   - capsule-sdk/src/peering.rs
   - capsule-sdk/src/peering/channel.rs
+  - capsule-sdk/src/peering/channel/**
   - capsule-sdk/src/peering/delta.rs
   - capsule-sdk/src/peering/discovery.rs
   - capsule-sdk/src/peering/session.rs
@@ -26,7 +27,6 @@ The network is not trusted. A hotel or campus puts strangers on the same private
 Peering is an accelerator and never a replacement for the server. A copy on another device is never custody: only a server's receipt releases a local original (invariant 7 of [](/design/versioning/#system-invariants)). Three limits apply today:
 
 - **Nothing advertises or browses.** The mDNS responder is not built, and the command line takes an address instead (:rule[D4]).
-- **No fixture pins the wire format**, so a change to it would not fail a build (:rule[W8]).
 - Anyone on the network can spend the handshake budget of their own address and learn, once advertising exists, that some Capsule device is present. They do not learn whose.
 
 ## Trust Model
@@ -114,7 +114,7 @@ W6. An offer page is a 12-byte header, the cursor as 64 bits and the count as 32
 
 W7. A read or write after the handshake is bounded at 30 seconds. A listing is awaited 10 minutes longer, because it may have to be cut and sealed first. A ranged answer must arrive within the bound plus its length at 64 KiB/s. While an offered hand-off is unacknowledged, the serving side waits the bound plus the largest hand-off's length at 1 MiB/s.
 
-W8 (planned #1544). For every version a build speaks, byte-exact fixtures of each hello, message, offer page and data frame, made from fixed keys and a fixed exporter, decode and encode to the same bytes, and a change that alters one without a new version fails the build.
+W8. For every version a build speaks, byte-exact fixtures of each hello, message, offer page and data frame, made from fixed keys and a fixed exporter, decode and encode to the same bytes, and a change that alters one without a new version fails the build. They are in `capsule-sdk/src/peering/channel/golden`, one file for each version, and another implementation can be checked against them.
 
 W9. A refusal has a stable name. A receiver treats one it does not know as a refusal it cannot act on.
 
@@ -169,8 +169,10 @@ A vanished peer equals no peer. A ranged transfer resumes, and the order of tran
 
 Channel: `peering/tests.rs::mtls_handshake_rejects_a_revoked_device`, `peering/tests.rs::mtls_handshake_rejects_a_foreign_ik`, `peering/tests.rs::a_reflected_own_hello_is_refused`, `peering/tests.rs::rolled_back_directory_cannot_readmit_a_revoked_device`, `peering/tests.rs::peer_revoked_mid_session_is_cut_off_and_its_later_deliveries_quarantined`, `peering/tests.rs::handshake_limiter_many_addresses_in_one_prefix_cannot_lock_out` and `peering/tests.rs::only_local_network_addresses_are_lan`. Discovery: `peering/tests.rs::mdns_advert_rotates_at_least_every_24h_and_never_collides_across_boots`, over a mock. Sync: `peering/tests.rs::tombstoned_asset_is_not_resurrected`, `peering/tests.rs::partial_asset_is_not_applied`, `peering/tests.rs::stale_revival_is_quarantined_not_overwritten`, `peering/tests.rs::ranged_transfer_resumes_across_a_lan_drop_with_zero_duplicate_bytes` and `sync/tests.rs::an_unreadable_tombstone_store_refuses_the_pull`. The floor: `peering_state/tests.rs::peer_state_that_outlives_its_floor_is_refused_not_started_at_zero`. `peering/tests.rs::e2e_lan_sync_then_server_reconciliation` runs two devices and a server.
 
-Nothing tests a real mDNS advertisement, and :rule[W8] has no fixtures.
+The wire format: `peering/channel/tests.rs::the_wire_format_matches_its_fixtures` and `peering/channel/tests.rs::every_fixture_decodes_and_encodes_to_the_same_bytes`.
+
+Nothing tests a real mDNS advertisement.
 
 ## Gaps
 
-:rule[D4] and :rule[W8].
+:rule[D4].

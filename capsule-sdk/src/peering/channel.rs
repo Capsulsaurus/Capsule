@@ -103,6 +103,9 @@ use crate::net::negotiation::is_protocol_date;
 /// [`VersionWindow`]. Date-based (`YYYY-MM-DD`), it shares the date grammar with the
 /// client-server protocol but is its **own version space**: peering values compare only against
 /// peering values, and the transport revs independently of the server protocol.
+///
+/// Any change to the bytes a build sends moves it, and the fixtures in `channel/golden` hold the
+/// bytes of each version in the window.
 pub const PEERING_PROTOCOL: &str = OFFER_EXCHANGE_PROTOCOL;
 
 /// The oldest peering transport protocol version this build still speaks — the bottom of its
@@ -710,6 +713,42 @@ where
     Ok(buf)
 }
 
+/// Write one frame of the exchange after the hello: the tag, the length, the payload.
+async fn write_tagged_frame<W>(w: &mut W, tag: u8, payload: &[u8]) -> Result<(), PeeringError>
+where
+    W: AsyncWriteExt + Unpin,
+{
+    let len = u32::try_from(payload.len())
+        .map_err(|_| PeeringError::Codec("frame exceeds u32".into()))?;
+    w.write_u8(tag).await.map_err(io_err)?;
+    w.write_u32(len).await.map_err(io_err)?;
+    w.write_all(payload).await.map_err(io_err)?;
+    w.flush().await.map_err(io_err)
+}
+
+/// Read one frame, which must carry `tag` and at most `max` bytes. The length is checked before
+/// any of the payload is read or allocated.
+async fn read_tagged_frame<R>(r: &mut R, tag: u8, max: usize) -> Result<Vec<u8>, PeeringError>
+where
+    R: AsyncReadExt + Unpin,
+{
+    let found = r.read_u8().await.map_err(io_err)?;
+    if found != tag {
+        return Err(PeeringError::Codec(format!(
+            "expected a frame tagged {tag}, the peer sent {found}"
+        )));
+    }
+    let len = r.read_u32().await.map_err(io_err)? as usize;
+    if len > max {
+        return Err(PeeringError::Codec(format!(
+            "a {len}-byte frame exceeds the {max}-byte ceiling"
+        )));
+    }
+    let mut payload = vec![0u8; len];
+    r.read_exact(&mut payload).await.map_err(io_err)?;
+    Ok(payload)
+}
+
 fn encode(hello: &PeerHello) -> Result<Vec<u8>, PeeringError> {
     serde_json::to_vec(hello).map_err(|e| PeeringError::Codec(e.to_string()))
 }
@@ -1004,8 +1043,7 @@ impl PeerChannel {
 
     /// Send one control message.
     pub(crate) async fn send(&mut self, message: &Message) -> Result<(), PeeringError> {
-        let payload =
-            serde_json::to_vec(message).map_err(|e| PeeringError::Codec(e.to_string()))?;
+        let payload = message.encode()?;
         if payload.len() > MAX_FRAME {
             return Err(PeeringError::Codec(
                 "control frame exceeds its ceiling".into(),
@@ -1024,8 +1062,7 @@ impl PeerChannel {
     /// channel's I/O timeout.
     pub(crate) async fn recv_within(&mut self, limit: Duration) -> Result<Message, PeeringError> {
         let payload = self.read_tagged(TAG_CONTROL, MAX_FRAME, limit).await?;
-        let message: Message =
-            serde_json::from_slice(&payload).map_err(|e| PeeringError::Codec(e.to_string()))?;
+        let message = Message::decode(&payload)?;
         tracing::trace!(peer = %self.peer.device_id, kind = message.name(), "peering: received");
         Ok(message)
     }
@@ -1052,45 +1089,19 @@ impl PeerChannel {
     }
 
     async fn write_tagged(&mut self, tag: u8, payload: &[u8]) -> Result<(), PeeringError> {
-        let len = u32::try_from(payload.len())
-            .map_err(|_| PeeringError::Codec("frame exceeds u32".into()))?;
-        let stream = &mut self.stream;
-        within(self.io_timeout, "writing a frame", async {
-            stream.write_u8(tag).await.map_err(io_err)?;
-            stream.write_u32(len).await.map_err(io_err)?;
-            stream.write_all(payload).await.map_err(io_err)?;
-            stream.flush().await.map_err(io_err)
-        })
-        .await
+        let write = write_tagged_frame(&mut self.stream, tag, payload);
+        within(self.io_timeout, "writing a frame", write).await
     }
 
-    /// Read one frame within `limit`, which must carry `tag` and at most `max` bytes. The length
-    /// is checked before any of the payload is read or allocated.
+    /// Read one frame within `limit`, as [`read_tagged_frame`].
     async fn read_tagged(
         &mut self,
         tag: u8,
         max: usize,
         limit: Duration,
     ) -> Result<Vec<u8>, PeeringError> {
-        let stream = &mut self.stream;
-        within(limit, "reading a frame", async {
-            let found = stream.read_u8().await.map_err(io_err)?;
-            if found != tag {
-                return Err(PeeringError::Codec(format!(
-                    "expected a frame tagged {tag}, the peer sent {found}"
-                )));
-            }
-            let len = stream.read_u32().await.map_err(io_err)? as usize;
-            if len > max {
-                return Err(PeeringError::Codec(format!(
-                    "a {len}-byte frame exceeds the {max}-byte ceiling"
-                )));
-            }
-            let mut payload = vec![0u8; len];
-            stream.read_exact(&mut payload).await.map_err(io_err)?;
-            Ok(payload)
-        })
-        .await
+        let read = read_tagged_frame(&mut self.stream, tag, max);
+        within(limit, "reading a frame", read).await
     }
 }
 
@@ -1157,6 +1168,15 @@ pub enum Message {
 }
 
 impl Message {
+    /// The payload of the control frame that carries this message.
+    fn encode(&self) -> Result<Vec<u8>, PeeringError> {
+        serde_json::to_vec(self).map_err(|e| PeeringError::Codec(e.to_string()))
+    }
+
+    fn decode(payload: &[u8]) -> Result<Self, PeeringError> {
+        serde_json::from_slice(payload).map_err(|e| PeeringError::Codec(e.to_string()))
+    }
+
     /// The message's type, for logs.
     fn name(&self) -> &'static str {
         match self {
@@ -1736,3 +1756,6 @@ impl PeerClient {
         self.settle(sent)
     }
 }
+
+#[cfg(test)]
+mod tests;

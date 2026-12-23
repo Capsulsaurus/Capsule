@@ -198,11 +198,11 @@ R6 (planned #1746). Swift takes the dedup digest from the core. Until it does, :
 
 :::rules[Mitigation]{complete}
 
-R7 (planned #1544, #1371). :rule[T1] covers every signed record type, the peering channel has golden fixtures, and a contract test sends the wasm-produced drop request to the real server route.
+R7 (planned #1371). :rule[T1] covers every signed record type, the peering channel has golden fixtures (:rule[design/peering#W8]), and a contract test sends the wasm-produced drop request to the real server route.
 
 :::
 
-**Status.** Open: no peering fixtures, and the drop passphrase proof is broken ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). **Owner:** [](/design/metadata/#canonical-cbor-encoding).
+**Status.** Open: the peering channel has its fixtures, and the drop passphrase proof is broken ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). **Owner:** [](/design/metadata/#canonical-cbor-encoding).
 
 ### The protocol date is restated
 
