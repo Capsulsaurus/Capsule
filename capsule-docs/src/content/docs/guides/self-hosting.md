@@ -36,7 +36,7 @@ Read this before the rest. Each of these is designed and **not built**, and the 
   can be rebuilt ([](#blob-directory)).
 - **A TLS-terminating reverse proxy** in front of the server that passes compression through
   untouched ([](#reverse-proxy)).
-- **A synchronized clock** on the host, kept by NTP ([](#clock)).
+- **A synchronized clock** on the host, kept by authenticated time ([](#clock)).
 
 ### PostgreSQL
 
@@ -68,25 +68,14 @@ PostgreSQL may live on a different filesystem, disk or host from `BLOB_ROOT`.
   two, are not supported. `gc`, `purge` and `scrub` may run beside it; `rebuild --apply` needs it
   stopped ([](#maintenance)).
 
-Supported:
-
-- ext4, XFS and btrfs on local or block storage: a disk, RAID, LVM, iSCSI or a cloud block volume;
-- ZFS with `sync=standard` (the default) or `sync=always`;
-- NFSv4, or NFSv3 with its lock manager, exported `sync`;
-- a Kubernetes PersistentVolume or a container volume backed by one of the above.
-
-Not supported:
-
-- a mount that disables write barriers, or a virtual disk whose host ignores flushes;
-- ZFS with `sync=disabled`, which acknowledges `fsync` without writing;
-- NFS exported `async`, which acknowledges writes the NFS server has not stored, or mounted
-  `nolock`, `local_lock=flock` or `local_lock=all`, which keep locks to one host;
-- SMB/CIFS shares;
-- FUSE filesystems (sshfs, rclone mount, s3fs, gcsfuse) and any object-store mount;
-- pooling and union filesystems that spread one tree across disks (mergerfs, Unraid user shares
-  under `/mnt/user`): a rename between member disks is a copy, not an atomic rename;
-- a container's own writable layer, and a macOS or Windows host directory bind-mounted into a
-  container VM. Use a volume inside the VM.
+| Concern       | Supported                                                                                       | Not supported                                                                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Filesystem    | ext4, XFS and btrfs on local or block storage: a disk, RAID, LVM, iSCSI or a cloud block volume | SMB/CIFS shares; FUSE filesystems (sshfs, rclone mount, s3fs, gcsfuse); any object-store mount                                                                    |
+| Flush         | Write barriers on, and storage that honours a flush                                             | A mount that disables write barriers; a virtual disk whose host ignores flushes                                                                                   |
+| ZFS           | `sync=standard` (the default) or `sync=always`                                                  | `sync=disabled`, which acknowledges `fsync` without writing                                                                                                       |
+| NFS           | NFSv4, or NFSv3 with its lock manager, exported `sync`                                          | Exported `async`, which acknowledges writes the NFS server has not stored; mounted `nolock`, `local_lock=flock` or `local_lock=all`, which keep locks to one host |
+| Several disks | One filesystem over RAID, LVM, ZFS or btrfs                                                     | Pooling and union filesystems (mergerfs, Unraid user shares under `/mnt/user`): a rename between member disks is a copy, not an atomic rename                     |
+| Containers    | A Kubernetes PersistentVolume or a container volume, on a filesystem supported above            | A container's own writable layer; a macOS or Windows host directory bind-mounted into a container VM. Use a volume inside the VM                                  |
 
 On Linux, `flock` over NFS is emulated with byte-range locks, which the lock manager shares between
 hosts. With locking disabled, `serve` and `purge --apply` on different hosts can interleave their
@@ -130,10 +119,37 @@ bundled Mozilla roots plus any `OIDC_CA_BUNDLE`, not the host's certificate stor
 
 ### Clock
 
-The server judges time by its own clock, and several rules depend on that clock being right. Keep
-it synchronized with NTP (chrony, or systemd-timesyncd) on the host. A container reads the host's
-clock, so synchronize the host. The offset SHOULD stay within one second, and MUST stay within 30
-seconds. Past those bounds:
+The server judges time by its own clock, and several rules depend on that clock being right. It decides when deleted
+photos are gone for good. The offset SHOULD stay within one second, and MUST stay within 30 seconds. A container reads
+the host's clock, so synchronize the host.
+
+**Use authenticated time.** Plain NTP carries no proof of who sent it, so anyone on the network path can move your
+clock, and a clock moved forward purges trash that was still restorable. Network Time Security
+([RFC 8915](https://www.rfc-editor.org/rfc/rfc8915)) authenticates each reply. [chrony](https://chrony-project.org)
+has supported it since 4.0. systemd-timesyncd does not: it
+[implements SNTP only](https://www.freedesktop.org/software/systemd/man/latest/systemd-timesyncd.service.html).
+
+```text title="chrony.conf"
+# Three operators, so that one wrong server is outvoted.
+server <nts-server-1> iburst nts
+server <nts-server-2> iburst nts
+server <nts-server-3> iburst nts
+minsources 2
+# Never fall back to a source that is not authenticated.
+authselectmode require
+# Keep the keys, so a restart needs no new key exchange.
+ntsdumpdir /var/lib/chrony
+driftfile /var/lib/chrony/drift
+makestep 1.0 3
+```
+
+- Pick NTS servers run by three different operators, and remove the distribution's `pool` lines.
+- Allow outbound TCP 4460 for the key exchange, and UDP 123.
+- Check it with `chronyc -N authdata`: every source shows `NTS` and a key length that is not zero.
+- The key exchange is TLS, so a host whose clock is far wrong at first start can fail to validate the certificates. Set
+  the clock by hand once ([chrony FAQ](https://chrony-project.org/faq.html#_using_nts)).
+
+Past the bounds above:
 
 | Offset       | What breaks                                                                                                                                                                                    |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -144,9 +160,9 @@ seconds. Past those bounds:
 | Gross        | Clients refuse custody receipts whose `received_at` is implausible ([](/design/transfer/durability/))                                                                                          |
 
 Start `serve` only once the clock is synchronized. Under systemd, order it after
-`time-sync.target` with `chrony-wait.service` or `systemd-time-wait-sync.service` enabled. A virtual
-machine restored from a snapshot resumes with the snapshot's clock: let NTP step it before `serve`
-starts.
+`time-sync.target` with `chrony-wait.service` enabled. A virtual
+machine restored from a snapshot resumes with the snapshot's clock: let chrony step it before `serve`
+starts. `makestep` steps only in the first three updates, so restart chrony after a restore.
 
 ## Hardware
 
