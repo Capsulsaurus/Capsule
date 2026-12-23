@@ -306,16 +306,17 @@ pub(crate) enum Commands {
         /// Perform a dry run without making changes
         #[arg(long)]
         dry_run: bool,
-        /// The library to re-announce from when the server has rebuilt this library's index:
-        /// with it, a sync that meets a stale cursor runs `capsule sync reannounce` itself
+        /// The library that verifies what the server sends. Without it nothing can be verified, so
+        /// new entries are kept and not listed. When the server has rebuilt this library's index,
+        /// the sync also runs `capsule sync reannounce` with it
         #[arg(long, value_name = "PATH")]
         library: Option<PathBuf>,
         /// Read the library passphrase from stdin instead of prompting (with `--library`)
         #[arg(long, requires = "library")]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: how many changes were applied across
-        /// how many albums and pages, whether the server had rebuilt the index, and the
-        /// re-announce report when `--library` ran one
+        /// how many albums and pages, which assets did not verify and why, whether the server
+        /// had rebuilt the index, and the re-announce report when `--library` ran one
         #[arg(long)]
         json: bool,
     },

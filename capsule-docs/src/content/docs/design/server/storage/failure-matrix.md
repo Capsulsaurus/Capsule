@@ -103,26 +103,27 @@ Each row is a finding of [](/design/filesystem/maintenance/#repair).
 
 ## Client: Transfer, Keys, Sync, Backup
 
-| Finding                                                 | Found by             | Class | Automatic response            | Command                          | State                                           |
-| ------------------------------------------------------- | -------------------- | ----- | ----------------------------- | -------------------------------- | ----------------------------------------------- |
-| `transfer_stalled`                                      | Stall bound          | S     | Resume from server truth      | —                                | Built                                           |
-| `session_lost`                                          | `404` on resume      | S     | New session, bounded          | —                                | Built                                           |
-| `source_changed`                                        | Identity, chunk tags | U     | Nothing more sent             | Re-import, `capsule push`        | Built                                           |
-| `hash_mismatch`                                         | Address check        | S     | Bytes discarded               | —                                | Built; retry :rule[design/transfer/download#V8] |
-| `blob_unsupported`, `key_wrong`, `sealed_bad_at_source` | Opening a blob       | U     | —                             | Per state                        | :rule[design/transfer/download#V9]              |
-| `key_pending`                                           | Epoch not held       | S     | Held and retried              | —                                | Built                                           |
-| `custody_lost`                                          | Verdict, feed        | S→X   | The next push re-uploads it   | `capsule verify`, `capsule push` | Built                                           |
-| `not_durable`                                           | `capsule verify`     | U     | Release refused               | `capsule push`                   | Built                                           |
-| `cursor_stale`                                          | `409`                | S     | Resync from zero, re-announce | `capsule sync reannounce`        | Built                                           |
-| `cursor_rewind`                                         | High-water mark      | A     | Page refused                  | Contact the operator             | Built in the CLI; :rule[design/sync#C8]         |
-| `stale_revival`                                         | Chain                | U     | Quarantined                   | Review                           | Built                                           |
-| `album_version_newer`                                   | Entry version        | U     | Page kept, not applied        | Upgrade                          | Built                                           |
-| `quota_exceeded`                                        | Create               | U     | Queue paused                  | Free space or raise the limit    | Built                                           |
-| `disk_full`                                             | Write                | U     | Partial kept                  | Free space                       | :rule[design/transfer#F12]                      |
-| `recovery_check_due`                                    | Cadence              | U     | None yet                      | Recovery check                   | :rule[design/backup-recovery#Q2]                |
-| `backup_amk_missing`                                    | Verification         | U     | Restore refused               | Export again                     | Built                                           |
-| `backup_signature_broken`                               | Verification         | X     | That artifact is refused      | Another artifact                 | Built                                           |
-| `restore_conflict`                                      | Commit               | U     | Set aside                     | Review                           | :rule[design/backup-recovery#B9]                |
+| Finding                                                 | Found by             | Class | Automatic response             | Command                          | State                                           |
+| ------------------------------------------------------- | -------------------- | ----- | ------------------------------ | -------------------------------- | ----------------------------------------------- |
+| `transfer_stalled`                                      | Stall bound          | S     | Resume from server truth       | —                                | Built                                           |
+| `session_lost`                                          | `404` on resume      | S     | New session, bounded           | —                                | Built                                           |
+| `source_changed`                                        | Identity, chunk tags | U     | Nothing more sent              | Re-import, `capsule push`        | Built                                           |
+| `hash_mismatch`                                         | Address check        | S     | Bytes discarded                | —                                | Built; retry :rule[design/transfer/download#V8] |
+| `blob_unsupported`, `key_wrong`, `sealed_bad_at_source` | Opening a blob       | U     | —                              | Per state                        | :rule[design/transfer/download#V9]              |
+| `key_pending`                                           | Epoch not held       | S     | Held and retried               | —                                | Built                                           |
+| `custody_lost`                                          | Verdict, feed        | S→X   | The next push re-uploads it    | `capsule verify`, `capsule push` | Built                                           |
+| `not_durable`                                           | `capsule verify`     | U     | Release refused                | `capsule push`                   | Built                                           |
+| `cursor_stale`                                          | `409`                | S     | Resync from zero, re-announce  | `capsule sync reannounce`        | Built                                           |
+| `cursor_rewind`                                         | High-water mark      | A     | Page refused                   | Contact the operator             | Built in the CLI; :rule[design/sync#C8]         |
+| `stale_revival`                                         | Chain                | U     | Quarantined                    | Review                           | Built                                           |
+| `sync_unverified`                                       | `verify_asset`       | U     | Kept, not listed, judged again | `capsule sync --library`         | Built                                           |
+| `album_version_newer`                                   | Entry version        | U     | Page kept, not applied         | Upgrade                          | Built                                           |
+| `quota_exceeded`                                        | Create               | U     | Queue paused                   | Free space or raise the limit    | Built                                           |
+| `disk_full`                                             | Write                | U     | Partial kept                   | Free space                       | :rule[design/transfer#F12]                      |
+| `recovery_check_due`                                    | Cadence              | U     | None yet                       | Recovery check                   | :rule[design/backup-recovery#Q2]                |
+| `backup_amk_missing`                                    | Verification         | U     | Restore refused                | Export again                     | Built                                           |
+| `backup_signature_broken`                               | Verification         | X     | That artifact is refused       | Another artifact                 | Built                                           |
+| `restore_conflict`                                      | Commit               | U     | Set aside                      | Review                           | :rule[design/backup-recovery#B9]                |
 
 ## Doctor
 

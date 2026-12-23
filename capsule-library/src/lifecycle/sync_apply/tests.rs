@@ -1938,3 +1938,34 @@ fn the_cache_sweep_takes_a_fetched_original_and_never_an_owned_one() {
     let again = crate::library::cache_sweep(b.db(), b.root(), 0).unwrap();
     assert_eq!(again.evicted.len(), 1);
 }
+
+/// A chain verifies whole from its create, or from a head verified before, and changes nothing. One
+/// with a record missing, or a head that names another original, does not.
+#[test]
+fn a_remote_chain_verifies_from_its_create_or_from_a_held_head() {
+    let mut pair = pair();
+    let (asset, album) = (pair.asset, pair.album);
+    pair.a.tag_add(&asset, "dusk").unwrap();
+    pair.a.soft_delete(&asset, 30).unwrap();
+    let history = history_of(&pair.a, asset);
+    let head = live_wire(&pair.a, asset).manifest_cbor;
+    let whole = [history.clone(), vec![head.clone()]].concat();
+    let verify = |records: &[Vec<u8>], original, held| {
+        pair.b
+            .verify_remote_chain(album, records, original, held)
+            .unwrap()
+    };
+
+    assert_eq!(verify(&whole, None, None), Ok(()));
+    let tail = std::slice::from_ref(&head);
+    assert_eq!(verify(tail, None, last_hash(&history)), Ok(()));
+    assert!(pair.b.asset(&asset).is_none(), "nothing is applied");
+
+    let forged_chain = SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+        capsule_core::crypto::verify_asset::RejectReason::ForgedChain,
+    ));
+    assert_eq!(verify(tail, None, None), Err(forged_chain.clone()));
+    let gap = [history[0].clone(), head];
+    assert_eq!(verify(&gap, None, None), Err(forged_chain));
+    assert!(verify(&whole, Some(Hash32([9; 32])), None).is_err());
+}

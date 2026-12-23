@@ -2952,7 +2952,7 @@
           "takes_value": false
         },
         {
-          "help": "The library to re-announce from when the server has rebuilt this library's index: with it, a sync that meets a stale cursor runs `capsule sync reannounce` itself",
+          "help": "The library that verifies what the server sends. Without it nothing can be verified, so new entries are kept and not listed. When the server has rebuilt this library's index, the sync also runs `capsule sync reannounce` with it",
           "id": "library",
           "long": "library",
           "positional": false,
@@ -2973,7 +2973,7 @@
           "takes_value": false
         },
         {
-          "help": "Print the run as one JSON document on stdout: how many changes were applied across how many albums and pages, whether the server had rebuilt the index, and the re-announce report when `--library` ran one",
+          "help": "Print the run as one JSON document on stdout: how many changes were applied across how many albums and pages, which assets did not verify and why, whether the server had rebuilt the index, and the re-announce report when `--library` ran one",
           "id": "json",
           "long": "json",
           "positional": false,

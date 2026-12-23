@@ -174,7 +174,7 @@ A client runs these before it applies any received data. Skipping one makes a cl
 
 :::rules[Client checks]{complete}
 
-C1 (planned #1628). `verify_asset` ([](/design/cryptography/write-authorization/)) runs on every asset manifest, and a failure
+C1. `verify_asset` ([](/design/cryptography/write-authorization/)) runs on every asset manifest, and a failure
 quarantines the asset. This includes that the epoch is one the album's authority attests.
 
 C2 (planned #1533). No client check compares a self-asserted time with a device's enrolment or revocation. Today

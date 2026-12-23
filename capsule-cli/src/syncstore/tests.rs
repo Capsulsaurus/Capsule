@@ -120,9 +120,14 @@ async fn persist_then_reload_round_trips_cursor_and_high_water() {
         0x11,
     );
     state.apply_page(&page1).unwrap();
-    let written = persist_page(&db, &page1, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    let written = persist_page(
+        &db,
+        &page1,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(written, 3);
 
     // Simulate a restart: reload the state from disk.
@@ -151,9 +156,14 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
         ],
         0x31,
     );
-    persist_page(&db, &held, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &held,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
 
     begin_resync(&db, 1).await.unwrap();
     assert!(is_resyncing(&db).await.unwrap());
@@ -169,9 +179,14 @@ async fn a_reset_for_a_new_epoch_drops_the_floor_and_keeps_the_rows() {
         ..page(vec![entry(&album, b"e1", 3, ChangeKind::Created)], 0x32)
     };
     reloaded.apply_page(&rebuilt).unwrap();
-    persist_page(&db, &rebuilt, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &rebuilt,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     let reloaded = load_sync_state(&db, "2026-12-31").await.unwrap();
     assert_eq!(reloaded.high_water(&album), Some(3));
     assert_eq!(reloaded.epoch(), Some(1), "the epoch survives a restart");
@@ -194,11 +209,11 @@ async fn upsert_advances_and_delete_tombstones() {
     let album = b"album".to_vec();
 
     let p1 = page(vec![entry(&album, b"x", 1, ChangeKind::Created)], 0x21);
-    persist_page(&db, &p1, &std::collections::HashSet::new())
+    persist_page(&db, &p1, &std::collections::HashSet::new(), &HashMap::new())
         .await
         .unwrap();
     let p2 = page(vec![entry(&album, b"x", 2, ChangeKind::Updated)], 0x22);
-    persist_page(&db, &p2, &std::collections::HashSet::new())
+    persist_page(&db, &p2, &std::collections::HashSet::new(), &HashMap::new())
         .await
         .unwrap();
 
@@ -210,7 +225,7 @@ async fn upsert_advances_and_delete_tombstones() {
 
     // Delete tombstones it.
     let p3 = page(vec![entry(&album, b"x", 3, ChangeKind::Deleted)], 0x23);
-    persist_page(&db, &p3, &std::collections::HashSet::new())
+    persist_page(&db, &p3, &std::collections::HashSet::new(), &HashMap::new())
         .await
         .unwrap();
 
@@ -261,9 +276,14 @@ async fn a_delete_whose_window_has_closed_is_a_tombstone_after_a_restart() {
         ],
         0x31,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert!(
         load_tombstones(&db).await.unwrap().is_empty(),
         "landing a page records no purge; the sweep does, at the feed's head"
@@ -303,16 +323,26 @@ async fn a_restore_inside_the_window_clears_the_deadline_and_leaves_no_tombstone
         )],
         0x41,
     );
-    persist_page(&db, &deleted, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &deleted,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     let restored = page(
         vec![entry(b"album", asset.as_bytes(), 2, ChangeKind::Updated)],
         0x42,
     );
-    persist_page(&db, &restored, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &restored,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
 
     let rows = synced_rows(&db).await;
     assert_eq!(retention_stored(&rows, asset), None);
@@ -342,9 +372,14 @@ async fn a_restore_on_a_later_page_beats_a_deadline_passed_on_the_device_clock()
         )],
         0x91,
     );
-    persist_page(&db, &deleted, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &deleted,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert!(
         load_tombstones(&db).await.unwrap().is_empty(),
         "the drain has not reached the head, so nothing is swept yet"
@@ -356,9 +391,14 @@ async fn a_restore_on_a_later_page_beats_a_deadline_passed_on_the_device_clock()
         }],
         0x92,
     );
-    persist_page(&db, &restored, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &restored,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
 
     // Even judged past the deadline (as a device clock far ahead would), the restore that
     // landed has taken the asset out of the sweep.
@@ -388,9 +428,14 @@ async fn a_window_closes_at_its_deadline_and_not_before() {
         )],
         0x51,
     );
-    persist_page(&db, &deleted, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &deleted,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         record_elapsed_purges(&db, ts("2026-01-01T00:00:00Z"))
             .await
@@ -444,9 +489,14 @@ async fn the_sweep_judges_at_the_latest_server_clock_reading_in_the_page() {
         ],
         0x61,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     let at = latest_changed_at(&landed).expect("a server clock reading");
     assert_eq!(at, ts("2026-03-01T00:00:00Z"));
     record_elapsed_purges(&db, at).await.unwrap();
@@ -500,9 +550,14 @@ async fn a_device_first_syncing_after_a_purge_records_its_tombstone() {
         ],
         0xa1,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert!(
         load_tombstones(&db).await.unwrap().is_empty(),
         "landing a page records no purge; the sweep does, at the feed's head"
@@ -546,9 +601,14 @@ async fn the_purge_signal_closes_a_window_the_device_clock_holds_open() {
         }],
         0xa2,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         record_elapsed_purges(&db, ts("2026-01-02T00:00:00Z"))
             .await
@@ -572,9 +632,14 @@ async fn the_purge_signal_on_a_live_entry_records_nothing() {
         }],
         0xa3,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         record_elapsed_purges(&db, ts("2030-01-01T00:00:00Z"))
             .await
@@ -596,9 +661,14 @@ async fn a_delete_served_without_a_manifest_stays_in_trash() {
         vec![delete(asset, 1, Vec::new(), "2026-01-01T00:00:00Z")],
         0x71,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         record_elapsed_purges(&db, ts("2030-01-01T00:00:00Z"))
             .await
@@ -651,9 +721,14 @@ async fn a_delete_this_device_cannot_read_stays_in_trash() {
         ],
         0x81,
     );
-    persist_page(&db, &landed, &std::collections::HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &landed,
+        &std::collections::HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     record_elapsed_purges(&db, ts("2030-01-01T00:00:00Z"))
         .await
         .unwrap();
@@ -691,9 +766,14 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
         "2026-02-01T00:00:00Z",
     );
     let head = served_head(&deletion).expect("the delete serves a head");
-    persist_page(&db, &page(vec![deletion], 0x31), &HashSet::new())
-        .await
-        .unwrap();
+    persist_page(
+        &db,
+        &page(vec![deletion], 0x31),
+        &HashSet::new(),
+        &HashMap::new(),
+    )
+    .await
+    .unwrap();
     begin_resync(&db, 1).await.unwrap();
     let held = held_heads(&db).await.unwrap();
     let id = asset.as_bytes().to_vec();
@@ -710,7 +790,7 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
         vec![entry(b"album", asset.as_bytes(), 3, ChangeKind::Created)],
         0x32,
     );
-    let applied = persist_page(&db, &earlier, &HashSet::from([id.clone()]))
+    let applied = persist_page(&db, &earlier, &HashSet::from([id.clone()]), &HashMap::new())
         .await
         .unwrap();
     assert_eq!(applied, 0);
@@ -732,6 +812,7 @@ async fn an_entry_kept_out_of_a_resync_moves_only_the_position() {
             0x33,
         ),
         &HashSet::new(),
+        &HashMap::new(),
     )
     .await
     .unwrap();

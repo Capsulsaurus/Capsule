@@ -8,7 +8,7 @@
 //! the SDK's, not re-implemented here. These functions are the testable core the
 //! binary's command arms call and the E2E round-trip drives directly.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -55,7 +55,8 @@ use zeroize::Zeroizing;
 use crate::db::LocalDb;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
 use crate::session::{SessionError, SessionStore};
-use crate::syncstore::{self, SyncStoreError, SyncedAssetView};
+use crate::syncstore::{self, SyncStoreError, SyncedAssetView, Unverified};
+use crate::syncverify::{Claim, Judge};
 use crate::verify::{self, VerifyOptions, VerifySummary};
 
 /// The default sync page size (matches the server's `DEFAULT_PAGE_SIZE`).
@@ -1096,7 +1097,7 @@ async fn ensure_identity_anchors_account(
 /// The outcome of a `capsule sync` run.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SyncSummary {
-    /// Total feed entries applied across all pages.
+    /// Feed entries applied across all pages. One that did not verify is not applied.
     pub applied: usize,
     /// Number of distinct albums touched this run.
     pub albums: usize,
@@ -1110,9 +1111,17 @@ pub struct SyncSummary {
     /// Assets whose entry in a resync does not descend from what this device holds for them, by
     /// id: what is held stands, and `capsule sync reannounce` gives it back to the server.
     pub held: Vec<String>,
+    /// Assets the feed names that are not listed, because their records did not verify or no
+    /// library was open to verify them. A dry run reports only the entries it drained.
+    pub unverified: Vec<Unverified>,
 }
 
 /// Drain the sync feed into the local store.
+///
+/// With `library`, every entry's records are verified before it is applied ([`crate::syncverify`]),
+/// after the account's device directory is brought up to date, and what an earlier run could not
+/// verify is judged again. Without it nothing can be verified: every entry is kept and none is
+/// listed.
 ///
 /// Auth rides the resumed [`Session`] (pre-flight
 /// refresh + one refresh-and-retry on `Unauthenticated`); the feed and the
@@ -1125,17 +1134,31 @@ pub struct SyncSummary {
 /// the recovery move when the local store has drifted or been partially lost. It does **not**
 /// weaken the anti-rewind contract: the per-album high-water marks are still rehydrated from
 /// the store, so a replayed entry older than what was already applied is still refused.
-#[instrument(skip(store, db))]
+#[instrument(skip(store, db, library))]
 pub async fn sync(
     remote: &RemoteConfig,
     store: &SessionStore,
     db: &LocalDb,
+    library: Option<&mut Workspace>,
     page_size: u32,
     dry_run: bool,
     from_start: bool,
 ) -> Result<SyncSummary, RemoteError> {
     let session = resume_session(remote, store).await?;
-    let outcome = sync_with(remote, db, session.clone(), page_size, dry_run, from_start).await;
+    let mut library = library;
+    if let Some(library) = library.as_deref_mut() {
+        refresh_directory(remote, session.clone(), library).await?;
+    }
+    let outcome = sync_with(
+        remote,
+        db,
+        session.clone(),
+        library.as_deref(),
+        page_size,
+        dry_run,
+        from_start,
+    )
+    .await;
     // Before returning, and on the failing path too: the refresh that rotated the pair happened
     // whether or not the work after it succeeded.
     checkpoint(store, &session).await;
@@ -1147,6 +1170,7 @@ async fn sync_with(
     remote: &RemoteConfig,
     db: &LocalDb,
     session: Session,
+    library: Option<&Workspace>,
     page_size: u32,
     dry_run: bool,
     from_start: bool,
@@ -1181,6 +1205,15 @@ async fn sync_with(
         chains_session,
         format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
     );
+    let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
+    let judge = Judge {
+        library,
+        chains: &chains,
+        fetcher: &fetcher,
+    };
+    if library.is_some() && !dry_run {
+        judge_again(db, &judge).await?;
+    }
     let mut albums = std::collections::HashSet::new();
     let mut resynced = false;
     // The latest server clock reading among the landed entries: the only instant the retention
@@ -1227,10 +1260,16 @@ async fn sync_with(
             kept.iter()
                 .map(|asset| String::from_utf8_lossy(asset).into_owned()),
         );
+        let unverified = judge_page(db, &judge, &page, &kept).await?;
         if dry_run {
-            summary.applied += page.entries.len() - kept.len();
+            summary.applied += page.entries.len() - kept.len() - unverified.len();
+            summary.unverified.extend(
+                unverified
+                    .iter()
+                    .map(|(asset, hold)| Unverified::new(asset, hold)),
+            );
         } else {
-            summary.applied += syncstore::persist_page(db, &page, &kept).await?;
+            summary.applied += syncstore::persist_page(db, &page, &kept, &unverified).await?;
             server_clock = server_clock.max(syncstore::latest_changed_at(&page));
         }
         summary.pages += 1;
@@ -1250,6 +1289,11 @@ async fn sync_with(
     if resyncing && !dry_run {
         syncstore::finish_resync(db).await?;
     }
+    if dry_run {
+        summary.unverified.sort_by(|a, b| a.asset.cmp(&b.asset));
+    } else {
+        summary.unverified = syncstore::unverified(db).await?;
+    }
     summary.held.sort();
     summary.albums = albums.len();
     summary.resynced = resynced;
@@ -1261,6 +1305,75 @@ async fn sync_with(
         "sync drained the feed"
     );
     Ok(summary)
+}
+
+/// Bring `library`'s device directory up to the account's published one, so a record a device
+/// enrolled since signed can be verified. A directory that does not list this device, or is not
+/// newer, changes nothing, and neither does a server that has none.
+async fn refresh_directory(
+    remote: &RemoteConfig,
+    session: Session,
+    library: &mut Workspace,
+) -> Result<(), RemoteError> {
+    let client = DirectoryClient::new(session, &remote.auth_endpoint);
+    let published = match client
+        .fetch(library.user_id(), &library.user_ik_public())
+        .await
+    {
+        Ok(published) => published,
+        Err(DirectoryError::NotPublished) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let own = library.device_id();
+    let newer =
+        published.core.directory_version > library.device_directory().core.directory_version;
+    let lists_this = published
+        .device(&own)
+        .is_some_and(|device| device.revoked_at.is_none());
+    if newer && lists_this {
+        library.extend_account_directory(&published)?;
+    }
+    Ok(())
+}
+
+/// Judge again what no earlier run verified, now that the library is open.
+async fn judge_again(db: &LocalDb, judge: &Judge<'_>) -> Result<(), RemoteError> {
+    let mut verified = syncstore::verified_heads(db).await?;
+    for entry in syncstore::unjudged(db).await? {
+        let from = verified.remove(&entry.claim().asset);
+        let verdict = judge.judge(entry.claim(), from).await;
+        syncstore::record_verdict(db, entry, verdict).await?;
+    }
+    Ok(())
+}
+
+/// The entries of `page` that do not verify, with why. One in `kept` is not applied, and a purge
+/// serves no record, so neither is judged.
+async fn judge_page(
+    db: &LocalDb,
+    judge: &Judge<'_>,
+    page: &SyncPage,
+    kept: &HashSet<Vec<u8>>,
+) -> Result<HashMap<Vec<u8>, crate::syncverify::Hold>, RemoteError> {
+    let verified = syncstore::verified_heads(db).await?;
+    let mut held = HashMap::new();
+    for entry in &page.entries {
+        if kept.contains(&entry.asset_id) || syncstore::is_bare_purge(entry) {
+            continue;
+        }
+        let from = verified.get(&entry.asset_id).copied();
+        if let Err(hold) = judge.judge(&Claim::of(entry), from).await {
+            tracing::warn!(
+                asset = %String::from_utf8_lossy(&entry.asset_id),
+                state = hold.state.as_str(),
+                reason = hold.reason,
+                detail = %hold.detail,
+                "sync: an entry did not verify; it is kept and not listed"
+            );
+            held.insert(entry.asset_id.clone(), hold);
+        }
+    }
+    Ok(held)
 }
 
 /// The assets of `page`, a page of a resync, whose entry does not stand: it neither is nor

@@ -68,6 +68,7 @@ pub mod share;
 pub mod show;
 pub mod status;
 pub mod syncstore;
+pub mod syncverify;
 pub mod tui;
 pub mod utils;
 pub mod verify;
@@ -2161,7 +2162,7 @@ struct SyncRun<'a> {
     dry_run: bool,
     /// Discard the saved cursor (`--force`).
     from_start: bool,
-    /// The library to re-announce from after a rebuilt index.
+    /// The library that verifies the entries, and re-announces after a rebuilt index.
     library: Option<&'a Path>,
     /// Read that library's passphrase from stdin.
     passphrase_stdin: bool,
@@ -2170,6 +2171,8 @@ struct SyncRun<'a> {
 }
 
 /// `capsule sync`: drain the feed over the SDK into the local store.
+///
+/// Only what verifies against `library` is listed. The rest is kept, and reported here with why.
 ///
 /// When the server answers with a stale cursor, the drain starts over from zero (#697), and
 /// what the library holds that the server lost is re-announced (#781): by this run when
@@ -2196,10 +2199,15 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
         progress(json, "Dry run: no changes will be persisted.".yellow());
     }
 
+    let mut workspace = library
+        .map(|library| open_workspace(library, passphrase_stdin))
+        .transpose()?;
+
     let outcome = remote::sync(
         &remote,
         &store,
         &db,
+        workspace.as_mut(),
         remote::DEFAULT_SYNC_PAGE_SIZE,
         dry_run,
         from_start,
@@ -2208,17 +2216,14 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
     if json {
         // One document on stdout, or a non-zero exit with nothing on it.
         let sync = outcome.map_err(|error| sync_run_error(&error))?;
-        let reannounce = match library {
-            Some(library) if sync.resynced || !sync.held.is_empty() => {
-                let ws = open_workspace(library, passphrase_stdin)?;
-                Some(
-                    remote::reannounce(&remote, &store, &ws, dry_run)
-                        .await
-                        .map_err(|error| {
-                            eyre!("Re-announce failed: {}", describe_remote_error(&error))
-                        })?,
-                )
-            }
+        let reannounce = match &workspace {
+            Some(ws) if sync.resynced || !sync.held.is_empty() => Some(
+                remote::reannounce(&remote, &store, ws, dry_run)
+                    .await
+                    .map_err(|error| {
+                        eyre!("Re-announce failed: {}", describe_remote_error(&error))
+                    })?,
+            ),
             _ => None,
         };
         println!(
@@ -2241,6 +2246,7 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                     .green()
                 );
             }
+            print_unverified(&summary.unverified, library.is_some());
             if !summary.resynced && summary.held.is_empty() {
                 return Ok(());
             }
@@ -2264,9 +2270,8 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                     println!("  {asset}");
                 }
             }
-            if let Some(library) = library {
-                let ws = open_workspace(library, passphrase_stdin)?;
-                return reannounce_workspace(&ws, dry_run, false).await;
+            if let Some(ws) = &workspace {
+                return reannounce_workspace(ws, dry_run, false).await;
             }
             println!(
                 "{}",
@@ -2277,6 +2282,37 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
             Ok(())
         }
         Err(error) => Err(sync_run_error(&error)),
+    }
+}
+
+/// Say which assets are not listed and why, and what verifies them when no library was given.
+fn print_unverified(unverified: &[syncstore::Unverified], library_given: bool) {
+    if unverified.is_empty() {
+        return;
+    }
+    println!(
+        "{}",
+        format!(
+            "{} asset(s) did not verify; `capsule list` does not show them.",
+            unverified.len()
+        )
+        .yellow()
+    );
+    if !library_given {
+        println!(
+            "{}",
+            "Run `capsule sync --library PATH` to verify them.".yellow()
+        );
+        return;
+    }
+    for asset in unverified {
+        println!(
+            "  {}  {}  {}  {}",
+            asset.asset,
+            asset.state.as_str(),
+            asset.reason,
+            asset.detail
+        );
     }
 }
 
@@ -3847,8 +3883,24 @@ async fn list(include_deleted: bool) -> Result<()> {
         }
     };
 
+    let unverified = syncstore::unverified(&db)
+        .await
+        .map_err(|error| eyre!("Failed to read the local store: {error}"))?;
+    if !unverified.is_empty() {
+        println!(
+            "{}",
+            format!(
+                "{} synced asset(s) did not verify and are not shown. Run `capsule sync \
+                 --library PATH` to verify them.",
+                unverified.len()
+            )
+            .yellow()
+        );
+    }
     if rows.is_empty() {
-        println!("{}", "No assets have synced yet.".yellow());
+        if unverified.is_empty() {
+            println!("{}", "No assets have synced yet.".yellow());
+        }
         return Ok(());
     }
 

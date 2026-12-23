@@ -653,7 +653,7 @@ design/cryptography/write-authorization	C4	fb839885f0377513
 design/cryptography/write-authorization	O1	d4d34ad56709a0da
 design/cryptography/write-authorization	O2	49be6ac6aeb3a0a3
 design/cryptography/write-authorization	O3	108abeacab4884e6
-design/cryptography/write-authorization	W1	564442433f75ff70
+design/cryptography/write-authorization	W1	746296ca07add4d4
 design/cryptography/write-authorization	W2	b1edbac326d49b3e
 design/cryptography/write-authorization	W3	7c85b3fa2e288ee1
 design/cryptography/write-authorization	W4	100353396f3f86f6
@@ -1862,7 +1862,7 @@ design/sync	C5	87422780f7be1c7d
 design/sync	C6	1485f6fed65ee531
 design/sync	C7	3f290681a1d9bd68
 design/sync	C8	51135dc92c121ca1
-design/sync	C9	8f979341fc31cc01
+design/sync	C9	bd18215f82de0550
 design/sync	D1	731531c1581903bb
 design/sync	D2	4569c34c477f475b
 design/sync	D3	023464d67b6d5679

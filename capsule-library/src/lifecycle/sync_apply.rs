@@ -508,6 +508,45 @@ impl Workspace {
         })))
     }
 
+    /// Verify an asset's records in chain order, oldest first and the served head last, without
+    /// its metadata: what a client that lists an asset and applies nothing asks before it lists
+    /// it. The first record follows `held`, the head the caller has already verified, or is the
+    /// asset's `create` when it has none. `original` is the address the feed gives for the
+    /// original, compared with the one the head commits to.
+    ///
+    /// `Ok(Err(verdict))` is the first record that did not verify. Never `Applied`.
+    ///
+    /// # Errors
+    ///
+    /// Only a failure of this workspace, as for [`apply_remote_head`](Self::apply_remote_head).
+    #[tracing::instrument(skip_all, fields(album_id = %album_id, records = records.len()))]
+    pub fn verify_remote_chain(
+        &self,
+        album_id: Uuid,
+        records: &[Vec<u8>],
+        original: Option<Hash32>,
+        held: Option<Hash32>,
+    ) -> Result<std::result::Result<(), SyncApplyOutcome>> {
+        let mut head = held;
+        let mut asset = None;
+        for (index, bytes) in records.iter().enumerate() {
+            let claimed = original.filter(|_| index + 1 == records.len());
+            let record = match self.check_record(album_id, bytes, claimed, head)? {
+                Ok(record) => record,
+                Err(refused) => return Ok(Err(refused)),
+            };
+            if *asset.get_or_insert(record.asset_id) != record.asset_id {
+                return Ok(Err(SyncApplyOutcome::Quarantined(
+                    QuarantineReason::MalformedManifest(
+                        "the chain holds records of two assets".to_owned(),
+                    ),
+                )));
+            }
+            head = Some(record.record_hash());
+        }
+        Ok(Ok(()))
+    }
+
     /// Decode one provenance record off the wire and run it through the chokepoint: steps 1
     /// and 2 of the module docs, everything an entry's verdict needs but its metadata.
     ///
