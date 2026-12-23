@@ -15,33 +15,33 @@ The library is where Capsule meets the user’s own disk, and the photos on it a
 
 ## Local Storage
 
-| Page                                | Owns                                               |
-| ----------------------------------- | -------------------------------------------------- |
-| [](/design/filesystem/)             | Overview                                           |
-| [](/design/filesystem/client/)      | Client filesystem; Local index                     |
+| Page | Owns |
+| --- | --- |
+| [](/design/filesystem/) | Overview |
+| [](/design/filesystem/client/) | Client filesystem; Local index |
 | [](/design/filesystem/maintenance/) | Library self-maintenance; Atomic-write granularity |
-| [](/design/local-gallery/)          | Offline-first requirements                         |
+| [](/design/local-gallery/) | Offline-first requirements |
 
 ## Import & Export
 
-| Page                              | Owns                             |
-| --------------------------------- | -------------------------------- |
-| [](/design/import/)               | Overview                         |
-| [](/design/import/pipeline/)      | Import pipeline                  |
-| [](/design/import/camera-import/) | Tethered camera import           |
-| [](/design/export/)               | Plaintext export; Archive format |
+| Page | Owns |
+| --- | --- |
+| [](/design/import/) | Overview |
+| [](/design/import/pipeline/) | Import pipeline |
+| [](/design/import/camera-import/) | Tethered camera import |
+| [](/design/export/) | Plaintext export; Archive format |
 
 ## Organization & Recovery
 
-| Page                                   | Owns                                     |
-| -------------------------------------- | ---------------------------------------- |
-| [](/design/backup-recovery/)           | Backup container; Escrow; Recovery paths |
-| [](/design/organization/)              | Stacking                                 |
-| [](/design/organization/deletion/)     | Trash retention                          |
-| [](/design/organization/smart-albums/) | Smart-album predicate                    |
-| [](/design/search/)                    | Search grammar; Search index             |
-| [](/design/places/)                    | Places; Map clustering; Place names      |
-| [](/design/people/)                    | Face clustering; People corrections      |
-| [](/design/memories/)                  | Memory generators; Memory state          |
+| Page | Owns |
+| --- | --- |
+| [](/design/backup-recovery/) | Backup container; Escrow; Recovery paths |
+| [](/design/organization/) | Stacking |
+| [](/design/organization/deletion/) | Trash retention |
+| [](/design/organization/smart-albums/) | Smart-album predicate |
+| [](/design/search/) | Search grammar; Search index |
+| [](/design/places/) | Places; Map clustering; Place names |
+| [](/design/people/) | Face clustering; People corrections |
+| [](/design/memories/) | Memory generators; Memory state |
 
 <!-- map:end -->

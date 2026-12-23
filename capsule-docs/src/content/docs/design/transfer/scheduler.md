@@ -2,7 +2,6 @@
 title: Transfer Scheduler
 description: One ordering for every transfer a client makes, so what the user is looking at loads first (unbuilt)
 audit: none
-maturity: tentative
 governs: none # Nothing is built; #1387 tracks it
 ---
 

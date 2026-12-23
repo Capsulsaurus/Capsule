@@ -1,7 +1,6 @@
 ---
 title: Push Relay
 description: An optional, contentless wake relay for the published apps, what it may learn, and how clients work without one
-maturity: tentative
 audit: none
 governs: none # no code exists; the relay comes after v1
 ---

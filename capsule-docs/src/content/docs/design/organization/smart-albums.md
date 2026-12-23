@@ -1,7 +1,6 @@
 ---
 title: Smart Albums
 description: The closed predicate a smart album or saved search stores, and the rules that make every device compute the same members
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/sidecar/smart_album.rs

@@ -87,87 +87,103 @@ restating the choice ("we use SHA-256") is not.
 
 <!-- map:start -->
 
-| Domain                                                                            | Owner doc                                     |
-| --------------------------------------------------------------------------------- | --------------------------------------------- |
-| Principles                                                                        | [](/design/principles/)                       |
-| System invariants, Album protocol version pinning                                 | [](/design/versioning/)                       |
-| Outbound licence, Dependency-licence policy                                       | [](/design/licensing/)                        |
-| Component dependencies                                                            | [](/development/components/)                  |
-| Cryptographic primitives, Constructions, Version identifiers                      | [](/design/cryptography/primitives/)          |
-| Key hierarchy, Account roots and recovery                                         | [](/design/cryptography/keys/)                |
-| Device keys, Device directory, Safety codes                                       | [](/design/cryptography/devices/)             |
-| Album keys, Key delivery, Rotation                                                | [](/design/cryptography/album-keys/)          |
-| Write authorization                                                               | [](/design/cryptography/write-authorization/) |
-| Asset and metadata encryption                                                     | [](/design/cryptography/encryption/)          |
-| MLS membership, Ciphersuite binding                                               | [](/design/cryptography/mls/)                 |
-| Provenance chains, Signed manifests                                               | [](/design/cryptography/provenance/)          |
-| MLS resilience                                                                    | [](/design/mls-resilience/)                   |
-| CRDTs, Identifiers, Geolocation, Sidecar schema                                   | [](/design/metadata/)                         |
-| Merge rules, Register order                                                       | [](/design/metadata/merge/)                   |
-| Export stripping, Coarse location                                                 | [](/design/metadata/privacy/)                 |
-| LQIP, Thumbnail and preview formats                                               | [](/design/thumbnails/)                       |
-| Engine integration, Pinned model releases, Model identities, Embedding provenance | [](/design/ai/)                               |
-| Alerts, Delivery, Wake tier                                                       | [](/design/notifications/)                    |
-| Catalogs, Locale resolution, Error codes                                          | [](/design/i18n/)                             |
-| API surface to transport map                                                      | [](/design/api-surfaces/)                     |
-| Transport security                                                                | [](/design/networking/)                       |
-| Connection classes, Admission                                                     | [](/design/networking-admission/)             |
-| Retry classes, Server advice                                                      | [](/design/networking-adverse/)               |
-| Identity binding, Auth flow                                                       | [](/design/authentication/)                   |
-| OIDC sign-in                                                                      | [](/design/oidc/)                             |
-| Tokens                                                                            | [](/design/sessions/)                         |
-| Device cohorts                                                                    | [](/design/cohorts/)                          |
-| Device enrollment                                                                 | [](/design/device-enrollment/)                |
-| Transfer failure model                                                            | [](/design/transfer/)                         |
-| Upload protocol                                                                   | [](/design/transfer/upload/)                  |
-| Upload client                                                                     | [](/design/transfer/upload-client/)           |
-| Download                                                                          | [](/design/transfer/download/)                |
-| Storage durability, Verify-before-destroy                                         | [](/design/transfer/durability/)              |
-| Sync feed                                                                         | [](/design/sync/)                             |
-| Sync criteria                                                                     | [](/design/transfer/auto-sync/)               |
-| Share links                                                                       | [](/design/share-links/)                      |
-| Upload links, Guest drops                                                         | [](/design/web-upload/)                       |
-| Federation trust, Capability tokens                                               | [](/design/federation/)                       |
-| Egress pull                                                                       | [](/design/federation/pull/)                  |
-| Aggregated albums                                                                 | [](/design/federation/albums/)                |
-| Client filesystem, Local index                                                    | [](/design/filesystem/client/)                |
-| Library self-maintenance, Atomic-write granularity                                | [](/design/filesystem/maintenance/)           |
-| Offline-first requirements                                                        | [](/design/local-gallery/)                    |
-| Import pipeline                                                                   | [](/design/import/pipeline/)                  |
-| Tethered camera import                                                            | [](/design/import/camera-import/)             |
-| Plaintext export, Archive format                                                  | [](/design/export/)                           |
-| Backup container, Escrow, Recovery paths                                          | [](/design/backup-recovery/)                  |
-| Stacking                                                                          | [](/design/organization/)                     |
-| Trash retention                                                                   | [](/design/organization/deletion/)            |
-| Search grammar, Search index                                                      | [](/design/search/)                           |
-| Places, Map clustering, Place names                                               | [](/design/places/)                           |
-| Face clustering, People corrections                                               | [](/design/people/)                           |
-| Memory generators, Memory state                                                   | [](/design/memories/)                         |
-| Server filesystem                                                                 | [](/design/filesystem/server/)                |
-| Owner ledger, Index rebuild                                                       | [](/design/filesystem/ledger/)                |
-| Required services, Server clock, Migrations                                       | [](/design/filesystem/operations/)            |
-| Quota accounting and enforcement                                                  | [](/design/quota/)                            |
-| Lifecycle action set, Freshness gates, Server-side membership                     | [](/design/authorization/)                    |
-| Rate limits                                                                       | [](/design/rate-limits/)                      |
-| Account activity log                                                              | [](/design/activity-log/)                     |
-| Moderation, Reporting, Blocklists                                                 | [](/design/moderation/)                       |
-| SDK guarantees                                                                    | [](/design/sdk/network-path/)                 |
-| LAN discovery, Peer channel                                                       | [](/design/peering/)                          |
-| Upload delegation                                                                 | [](/design/peering-delegation/)               |
-| Client validation duties, Sandboxed decoder                                       | [](/design/clients/)                          |
-| Brand and docs-site presentation                                                  | [](/development/visual-language/)             |
-| OS integrations                                                                   | [](/design/platform-integrations/)            |
-| Client classes                                                                    | [](/design/threat-model/)                     |
-| Risk register                                                                     | [](/design/threat-model/risks/)               |
-| Damage scenarios                                                                  | [](/design/threat-model/scenarios/)           |
-| Schema evolution, Deprecation                                                     | [](/design/threat-model/schema-rules/)        |
-| Refuse-by-default validation invariants                                           | [](/design/threat-model/validation/)          |
-| Test layers                                                                       | [](/development/testing/)                     |
-| Performance metrics, Benchmarks                                                   | [](/development/performance/)                 |
-| Supply-chain policy                                                               | [](/development/supply-chain/)                |
-| The cycle                                                                         | [](/development/cycle/)                       |
-| Sandbox requirements                                                              | [](/development/sandbox/)                     |
-| Developer-reference generation, Audit status                                      | [](/design/developer-docs/)                   |
+| Domain | Owner doc |
+| --- | --- |
+| Principles | [](/design/principles/) |
+| System invariants, Album protocol version pinning | [](/design/versioning/) |
+| Outbound licence, Dependency-licence policy | [](/design/licensing/) |
+| Component dependencies | [](/development/components/) |
+| Cryptographic primitives, Constructions, Version identifiers | [](/design/cryptography/primitives/) |
+| Key hierarchy, Account roots and recovery | [](/design/cryptography/keys/) |
+| Device keys, Device directory, Safety codes | [](/design/cryptography/devices/) |
+| Album keys, Key delivery, Rotation | [](/design/cryptography/album-keys/) |
+| Write authorization | [](/design/cryptography/write-authorization/) |
+| Asset and metadata encryption | [](/design/cryptography/encryption/) |
+| MLS membership, Ciphersuite binding | [](/design/cryptography/mls/) |
+| Comments | [](/design/cryptography/comments/) |
+| Provenance chains, Signed manifests | [](/design/cryptography/provenance/) |
+| Key envelopes | [](/design/core/crypto/envelopes/) |
+| Payload inventory, Plaintext release | [](/design/core/crypto/payloads/) |
+| Signature coverage | [](/design/core/crypto/signature-coverage/) |
+| MLS resilience | [](/design/mls-resilience/) |
+| CRDTs, Identifiers, Geolocation, Sidecar schema | [](/design/metadata/) |
+| Merge rules, Register order | [](/design/metadata/merge/) |
+| Export stripping, Coarse location | [](/design/metadata/privacy/) |
+| Library settings document | [](/design/metadata/settings/) |
+| LQIP, Thumbnail and preview formats | [](/design/thumbnails/) |
+| Derivative generator versions, Re-optimisation policy | [](/design/core/media/derivative-versions/) |
+| Engine integration, Pinned model releases, Model identities, Embedding provenance | [](/design/ai/) |
+| Alerts, Delivery, Wake tier | [](/design/notifications/) |
+| Catalogs, Locale resolution, Error codes | [](/design/i18n/) |
+| API surface to transport map | [](/design/api-surfaces/) |
+| Transport security | [](/design/networking/) |
+| Connection classes, Admission | [](/design/networking-admission/) |
+| Retry classes, Server advice | [](/design/networking-adverse/) |
+| Identity binding, Auth flow | [](/design/authentication/) |
+| OIDC sign-in | [](/design/oidc/) |
+| Tokens | [](/design/sessions/) |
+| Device cohorts | [](/design/cohorts/) |
+| Device enrollment | [](/design/device-enrollment/) |
+| Transfer failure model | [](/design/transfer/) |
+| Upload protocol | [](/design/transfer/upload/) |
+| Upload client | [](/design/transfer/upload-client/) |
+| Download | [](/design/transfer/download/) |
+| Transfer scheduler | [](/design/transfer/scheduler/) |
+| Storage durability, Verify-before-destroy | [](/design/transfer/durability/) |
+| Image latency budget | [](/design/protocol/transfer/image-latency/) |
+| Sync feed | [](/design/sync/) |
+| Sync criteria | [](/design/transfer/auto-sync/) |
+| Share links | [](/design/share-links/) |
+| Upload links, Guest drops | [](/design/web-upload/) |
+| Federation trust, Capability tokens | [](/design/federation/) |
+| Egress pull | [](/design/federation/pull/) |
+| Aggregated albums | [](/design/federation/albums/) |
+| Client filesystem, Local index | [](/design/filesystem/client/) |
+| Library self-maintenance, Atomic-write granularity | [](/design/filesystem/maintenance/) |
+| Offline-first requirements | [](/design/local-gallery/) |
+| Import pipeline | [](/design/import/pipeline/) |
+| Tethered camera import | [](/design/import/camera-import/) |
+| Plaintext export, Archive format | [](/design/export/) |
+| Backup container, Escrow, Recovery paths | [](/design/backup-recovery/) |
+| Stacking | [](/design/organization/) |
+| Trash retention | [](/design/organization/deletion/) |
+| Smart-album predicate | [](/design/organization/smart-albums/) |
+| Search grammar, Search index | [](/design/search/) |
+| Places, Map clustering, Place names | [](/design/places/) |
+| Face clustering, People corrections | [](/design/people/) |
+| Memory generators, Memory state | [](/design/memories/) |
+| Server filesystem | [](/design/filesystem/server/) |
+| Owner ledger, Index rebuild | [](/design/filesystem/ledger/) |
+| Required services, Server clock, Migrations | [](/design/filesystem/operations/) |
+| Quota accounting and enforcement | [](/design/quota/) |
+| Failure classes | [](/design/server/storage/failure-matrix/) |
+| Lifecycle action set, Freshness gates, Server-side membership | [](/design/authorization/) |
+| Rate limits | [](/design/rate-limits/) |
+| Account activity log | [](/design/activity-log/) |
+| Moderation, Reporting, Blocklists | [](/design/moderation/) |
+| Metric catalogue | [](/design/server/runtime/metrics/) |
+| SDK guarantees | [](/design/sdk/network-path/) |
+| LAN discovery, Peer channel | [](/design/peering/) |
+| Upload delegation | [](/design/peering-delegation/) |
+| Client validation duties, Sandboxed decoder | [](/design/clients/) |
+| UI elements | [](/design/apps/shared/ui-inventory/) |
+| Image inspection tools | [](/design/apps/shared/inspection-tools/) |
+| Client OS floors | [](/design/apps/shared/client-floor/) |
+| Brand and docs-site presentation | [](/development/visual-language/) |
+| OS integrations | [](/design/platform-integrations/) |
+| Background transfer | [](/design/apps/platform/background-transfer/) |
+| Push relay | [](/design/apps/platform/push-relay/) |
+| Client classes | [](/design/threat-model/) |
+| Risk register | [](/design/threat-model/risks/) |
+| Damage scenarios | [](/design/threat-model/scenarios/) |
+| Schema evolution, Deprecation | [](/design/threat-model/schema-rules/) |
+| Refuse-by-default validation invariants | [](/design/threat-model/validation/) |
+| Test layers | [](/development/testing/) |
+| Performance metrics, Benchmarks | [](/development/performance/) |
+| Supply-chain policy | [](/development/supply-chain/) |
+| The cycle | [](/development/cycle/) |
+| Sandbox requirements | [](/development/sandbox/) |
+| Developer-reference generation, Audit status | [](/design/developer-docs/) |
 
 <!-- map:end -->
 

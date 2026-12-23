@@ -1,7 +1,6 @@
 ---
 title: Background Transfer
 description: What transfers on each platform when the app is not in front, and how staged requests run where client code cannot
-maturity: tentative
 audit: none
 governs:
   - capsule-sdk/src/upload.rs
@@ -9,7 +8,7 @@ governs:
   - capsule-sdk/src/staged.rs
 ---
 
-A phone stops an app within seconds of leaving the screen, and a camera roll takes hours to upload. Some systems offer to carry the transfer on, at the price of handing over the request. This page proposes how to accept that offer without handing over anything that matters. **None of it is built.** Until it is, transfers run in the foreground ([](/design/clients/#platform-limitations)). The rules the stable contract already fixes are [](/design/transfer/auto-sync/#background-execution).
+A phone stops an app within seconds of leaving the screen, and a camera roll takes hours to upload. Some systems offer to carry the transfer on, at the price of handing over the request. This page says how to accept that offer without handing over anything that matters. **None of it is built.** Until it is, transfers run in the foreground ([](/design/clients/#platform-limitations)). The rules the stable contract already fixes are [](/design/transfer/auto-sync/#background-execution).
 
 ## Threat
 

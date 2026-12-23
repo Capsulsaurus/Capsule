@@ -1,7 +1,6 @@
 ---
 title: Failure Matrix
 description: Every finding in one table, who must act on it, and the command that reports and resolves it
-maturity: tentative
 audit: none
 governs:
   - capsule-server/src/scrub

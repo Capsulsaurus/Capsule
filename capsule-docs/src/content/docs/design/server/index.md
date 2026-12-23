@@ -14,32 +14,32 @@ Read [](/design/filesystem/server/) first for how bytes reach the disk and leave
 
 ## Server Storage
 
-| Page                                       | Owns                                        |
-| ------------------------------------------ | ------------------------------------------- |
-| [](/design/filesystem/server/)             | Server filesystem                           |
-| [](/design/filesystem/ledger/)             | Owner ledger; Index rebuild                 |
-| [](/design/filesystem/operations/)         | Required services; Server clock; Migrations |
-| [](/design/quota/)                         | Quota accounting and enforcement            |
-| [](/design/server/storage/failure-matrix/) | Failure classes                             |
+| Page | Owns |
+| --- | --- |
+| [](/design/filesystem/server/) | Server filesystem |
+| [](/design/filesystem/ledger/) | Owner ledger; Index rebuild |
+| [](/design/filesystem/operations/) | Required services; Server clock; Migrations |
+| [](/design/quota/) | Quota accounting and enforcement |
+| [](/design/server/storage/failure-matrix/) | Failure classes |
 
 ## Server Access
 
-| Page                       | Owns                                                          |
-| -------------------------- | ------------------------------------------------------------- |
+| Page | Owns |
+| --- | --- |
 | [](/design/authorization/) | Lifecycle action set; Freshness gates; Server-side membership |
-| [](/design/rate-limits/)   | Rate limits                                                   |
-| [](/design/activity-log/)  | Account activity log                                          |
+| [](/design/rate-limits/) | Rate limits |
+| [](/design/activity-log/) | Account activity log |
 
 ## Moderation
 
-| Page                    | Owns                              |
-| ----------------------- | --------------------------------- |
+| Page | Owns |
+| --- | --- |
 | [](/design/moderation/) | Moderation; Reporting; Blocklists |
 
 ## Server Runtime
 
-| Page                                | Owns             |
-| ----------------------------------- | ---------------- |
+| Page | Owns |
+| --- | --- |
 | [](/design/server/runtime/metrics/) | Metric catalogue |
 
 <!-- map:end -->

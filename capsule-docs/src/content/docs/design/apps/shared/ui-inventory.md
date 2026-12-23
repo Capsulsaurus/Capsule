@@ -1,7 +1,6 @@
 ---
 title: UI Inventory
 description: Every UI element a complete Capsule client has, what backs it, which platforms carry it and how a client claims parity
-maturity: tentative
 audit: none
 governs:
   - capsule-docs/src/lib/ui-inventory.mjs

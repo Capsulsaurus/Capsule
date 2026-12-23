@@ -1,7 +1,6 @@
 ---
 title: Key Envelopes
 description: Every wrapped key, with what seals it, what ties it to its place, and what does not yet
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/crypto/keys/master.rs

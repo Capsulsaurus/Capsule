@@ -1,7 +1,6 @@
 ---
 title: Derivative Versions
 description: The generator tuple in derivative manifests and the user-started runs that regenerate outdated derived data
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/media/derivative.rs
@@ -128,4 +127,4 @@ Not tested, because unbuilt: the golden outputs; that nothing starts a run by it
 
 ## Gaps
 
-Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), signer check [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open, and the page's promotion waits on it ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.
+Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), signer check [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled :rule[E2] refuses.

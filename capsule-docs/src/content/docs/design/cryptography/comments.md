@@ -1,7 +1,6 @@
 ---
 title: Comments and Reactions
 description: Encrypted comments and reactions on albums and photos, over the album's group messages
-maturity: tentative
 audit: none
 governs: none # nothing is built; the code will be in the MLS authority and the library
 ---

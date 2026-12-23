@@ -1,7 +1,6 @@
 ---
 title: Library Settings Document
 description: The encrypted per-owner document that syncs smart albums, people and memories between the owner's devices
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/sidecar/planned.rs
@@ -9,7 +8,7 @@ governs:
 
 Some settings belong to the owner and to no asset: a smart album's definition, the name given to a face, which folder
 imports where. They have to reach every device of the owner, survive the loss of all of them, and be read by nobody
-else. This page proposes one encrypted document for all of it. Nothing of it is built, and it is deferred past v1
+else. This page specifies one encrypted document for all of it. Nothing of it is built, and it is deferred past v1
 ([#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)).
 
 ## Threat

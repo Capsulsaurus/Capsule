@@ -1,7 +1,6 @@
 ---
 title: Payloads and Plaintext Release
 description: What each sealed payload is keyed by, and when the plaintext of one may leave the code that opened it
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/crypto/encryption/**

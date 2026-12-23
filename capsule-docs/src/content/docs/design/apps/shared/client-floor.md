@@ -1,7 +1,6 @@
 ---
 title: Client Floor
 description: The OS versions each client supports, the degraded modes, and why no hardware minimum is set before v1 is stable
-maturity: tentative
 audit: none
 governs:
   - capsule-swift/Project.swift

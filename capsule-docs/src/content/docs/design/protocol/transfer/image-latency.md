@@ -1,7 +1,6 @@
 ---
 title: Image Latency
 description: The time budget from a visible cell to drawn pixels, the rungs that serve it, and what may be drawn before a blob is whole
-maturity: tentative
 audit: none
 governs:
   - capsule-sdk/src/fetch/ladder.rs
@@ -9,7 +8,7 @@ governs:
   - capsule-core/src/media
 ---
 
-A photo app is judged by how quickly a photo appears. End-to-end encryption makes that harder: the server cannot resize, nothing can be drawn before it is verified, and verifying a whole file means having the whole file. This page is a proposal for spending the time well. Nothing here is built except the decision of which rung to show ([](/design/transfer/download/#render-ladder)), whole-blob fetch, and a per-chunk decrypt that no production path calls.
+A photo app is judged by how quickly a photo appears. End-to-end encryption makes that harder: the server cannot resize, nothing can be drawn before it is verified, and verifying a whole file means having the whole file. This page says how to spend the time well. Nothing here is built except the decision of which rung to show ([](/design/transfer/download/#render-ladder)), whole-blob fetch, and a per-chunk decrypt that no production path calls.
 
 ## Threat
 

@@ -1,7 +1,6 @@
 ---
 title: Inspection Tools
 description: How every client measures the same pixels, what a measurement may claim, and what it must say it does not know
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/media

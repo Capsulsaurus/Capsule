@@ -1,7 +1,6 @@
 ---
 title: Signature Coverage
 description: Every signed object, who signs it, what the signature covers, who checks it, and which checks are missing
-maturity: tentative
 audit: none
 governs:
   - capsule-core/src/crypto/revoke.rs

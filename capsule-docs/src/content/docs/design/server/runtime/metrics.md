@@ -1,7 +1,6 @@
 ---
 title: Metrics
 description: The metric catalogue for server and client, with the privacy rules that bound it and the endpoint that serves it
-maturity: tentative
 audit: none
 governs:
   - capsule-server/src/request_span.rs
