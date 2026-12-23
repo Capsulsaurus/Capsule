@@ -40,20 +40,22 @@ The layout is a contract: rebuilding the index from blob bytes depends on it.
 
 ```mermaid title="Committing a blob"
 flowchart LR
-    stage["Staged bytes,<br/>fsynced"]:::client --> dirs["Create shard dirs,<br/>fsync each parent"]:::store
+    stage["Staged bytes,<br/>fsynced"]:::client --> dirs["Create missing<br/>shard dirs"]:::store
     dirs --> rename["Rename onto<br/>the address"]:::accent
-    rename --> sync["fsync the<br/>shard directory"]:::store
+    rename --> sync["fsync the shard dir<br/>and both above it"]:::store
     sync --> ledger["Owner ledger<br/>entry, fsynced"]:::store
     ledger --> row["Index row<br/>and receipt"]:::server
 ```
 
-A rename is atomic but not yet durable: the directory entry must be flushed too. Only after that may a row name the blob.
+A rename is atomic but not yet durable: the directory entry must be flushed too, and so must the entry of each directory on the way to it. Only after that may a row name the blob.
+
+A shard directory that already exists may have been made a moment ago: `gc` in its own process prunes an empty one, and another commit makes it again. No process can know that such a directory's entry was flushed, so each commit flushes them all. It does so after the rename, because a directory that holds a file is not pruned.
 
 :::rules[Committing]{complete}
 
 B1. The tree is on one filesystem that meets [](#blob-root-filesystem-contract), so a commit is one rename.
 
-B2. Commit order is: staged bytes fsynced, each newly created shard directory fsynced in its parent, rename, destination directory fsynced, and only then an index row.
+B2. Commit order is: staged bytes fsynced, missing shard directories created, rename, then the shard directory, its parent and `blobs/` fsynced on every commit, and only then an index row.
 
 B7. A blob found already at its address, by a finalization or deposit that resumes, an adoption, a re-announce or a rebuild, has its directory entries fsynced before a receipt, a drop or an index row names it. The process that renamed it may have stopped before its own flush.
 
@@ -237,6 +239,7 @@ Every write is structurally validated before any state is persisted ([](/design/
 
 - Layout: `capsule-server/src/blob/fs/tests.rs::a_committed_blob_lives_at_its_sharded_address_and_never_at_a_flat_one`, `capsule-server/src/blob/address/tests.rs::digest_change_is_a_layout_change`.
 - Crash windows: `capsule-server/tests/upload.rs::finalization_crash_between_rename_and_commit_leaves_no_dangling_reference`.
+- A shard pruned by another process: `capsule-server/src/blob/fs/tests.rs::a_shard_another_process_pruned_and_made_again_is_flushed_again`, `capsule-server/src/blob/fs/tests.rs::a_shard_pruned_and_made_again_under_a_commit_is_flushed_after_the_rename`.
 - A blob found in place: `capsule-server/src/blob/fs/tests.rs::claiming_a_blob_found_in_place_flushes_it_first`, `capsule-server/tests/upload.rs::a_recovered_claim_whose_blob_cannot_be_flushed_is_neither_ledgered_nor_indexed`, `capsule-server/tests/drops.rs::a_recovered_deposit_whose_blob_cannot_be_flushed_files_nothing`.
 - Collection: `capsule-server/src/gc/tests.rs::an_orphan_is_marked_then_swept_after_the_window`, `capsule-server/src/gc/tests.rs::a_reference_reappearing_during_the_window_cancels_the_mark`, `capsule-server/src/gc/tests.rs::a_dangling_reference_is_reported_and_never_deleted`, `capsule-server/src/gc/tests.rs::a_claim_that_cannot_be_read_fails_the_pass_closed`.
 - Purge: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`.

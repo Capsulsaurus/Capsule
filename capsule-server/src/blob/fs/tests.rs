@@ -55,11 +55,6 @@ impl Harness for TempStore {
 
     fn restart(&self) {
         self.store.faults.clear();
-        *self
-            .store
-            .flushed_shards
-            .try_lock()
-            .expect("no operation is running") = FlushedShards::default();
     }
 }
 
@@ -283,38 +278,103 @@ async fn claiming_a_blob_found_in_place_flushes_it_first() {
     assert!(!shard_dir(&temp.root, &target).exists());
 }
 
-/// A pruned shard is not a flushed one: when another commit has made it again and not flushed its
-/// entry yet, this one does.
-#[tokio::test]
-async fn a_shard_made_again_after_a_prune_is_flushed_again() {
-    let temp = TempStore::open().await;
-    let target = address("ab12");
-    temp.store.put(&target, b"one").await.expect("put");
-    assert!(temp.store.remove(&target).await.expect("remove"));
-
-    std::fs::create_dir_all(shard_dir(&temp.root, &target)).expect("the other commit's mkdir");
-    temp.fail_next_flush(FlushSite::Parent);
-    let put = temp.store.put(&target, b"one").await;
-    assert!(matches!(put, Err(BlobError::FlushFailed { .. })), "{put:?}");
+/// Prunes `ab/12` as `gc` in its own process does, and makes it again as another commit does before
+/// it flushes anything.
+fn prune_and_make_again(root: &Path) {
+    let shard = shard_dir(root, &address("ab12"));
+    std::fs::remove_dir(&shard).expect("the prune of an empty shard");
+    std::fs::remove_dir(shard.parent().expect("a parent")).expect("the prune of its parent");
+    std::fs::create_dir_all(&shard).expect("the other commit's mkdir");
 }
 
-/// A flush that began before a prune does not vouch for the directory made after it.
+/// A shard this process flushed once can have been pruned by another process and made again since,
+/// and its entry in its parent is then nobody's yet: every write that lands there flushes it.
 #[tokio::test]
-async fn a_flush_from_before_a_prune_does_not_count_after_it() {
+async fn a_shard_another_process_pruned_and_made_again_is_flushed_again() {
+    let target = address("ab12");
+    for write in ["commit", "put", "claim"] {
+        let temp = TempStore::open().await;
+        let upload = UploadId::new("staged");
+        temp.store.begin(&upload).await.expect("begin");
+        temp.store
+            .write_staged(&upload, 0, b"one")
+            .await
+            .expect("write");
+        temp.store.put(&target, b"one").await.expect("put");
+
+        let gc = temp.restart().await;
+        assert!(gc.remove(&target).await.expect("remove"));
+        std::fs::create_dir_all(shard_dir(&temp.root, &target)).expect("the other commit's mkdir");
+
+        temp.fail_next_flush(FlushSite::Parent);
+        let landed = match write {
+            "commit" => temp.store.commit(&upload, &target).await.map(drop),
+            "put" => temp.store.put(&target, b"one").await.map(drop),
+            _ => {
+                std::fs::write(blob_path(&temp.root, &target), b"one").expect("its rename");
+                temp.store.claim(&target).await.map(drop)
+            }
+        };
+        assert!(
+            matches!(landed, Err(BlobError::FlushFailed { .. })),
+            "{write}: {landed:?}"
+        );
+    }
+}
+
+/// The same prune can land between a commit's look at its shard and its rename, so what is flushed
+/// before the rename vouches for nothing: each directory on the way to the blob is flushed after.
+#[tokio::test]
+async fn a_shard_pruned_and_made_again_under_a_commit_is_flushed_after_the_rename() {
+    let target = address("ab12");
+    // The steps from the rename on: the rename, the shard, its parent, `blobs/`, `incoming/`.
+    for after_the_rename in 1..=4 {
+        let temp = TempStore::open().await;
+        let upload = UploadId::new("staged");
+        temp.store.begin(&upload).await.expect("begin");
+        temp.store
+            .write_staged(&upload, 0, b"one")
+            .await
+            .expect("write");
+        *temp.store.before_rename.lock().expect("unpoisoned") = Some(prune_and_make_again);
+
+        temp.store.steps.arm(after_the_rename);
+        let committed = temp.store.commit(&upload, &target).await;
+        assert!(
+            matches!(committed, Err(BlobError::FlushFailed { .. })),
+            "step {after_the_rename}: {committed:?}"
+        );
+        assert!(
+            blob_path(&temp.root, &target).exists(),
+            "step {after_the_rename} is after the rename"
+        );
+    }
+}
+
+/// A prune that nobody followed with a new directory fails the commit, and its stage is still whole.
+#[tokio::test]
+async fn a_shard_pruned_under_a_commit_fails_it_and_keeps_the_stage() {
     let temp = TempStore::open().await;
     let target = address("ab12");
-    let shard = shard_dir(&temp.root, &target);
-    let parent = shard.parent().expect("a parent").to_owned();
-    let before = temp.store.flushed_shards.lock().await.prunes;
-    std::fs::create_dir_all(&shard).expect("a shard");
-    assert!(temp.store.prune_dir(&shard).await);
-    std::fs::create_dir_all(&shard).expect("made again");
+    let upload = UploadId::new("staged");
+    temp.store.begin(&upload).await.expect("begin");
     temp.store
-        .flush_entry(&shard, &parent, true, before)
+        .write_staged(&upload, 0, b"one")
         .await
-        .expect("flushed");
-    let flushed = temp.store.flushed_shards.lock().await;
-    assert!(!flushed.paths.contains(&shard));
+        .expect("write");
+    *temp.store.before_rename.lock().expect("unpoisoned") = Some(|root| {
+        std::fs::remove_dir(shard_dir(root, &address("ab12"))).expect("the prune");
+    });
+    let committed = temp.store.commit(&upload, &target).await;
+    assert!(
+        matches!(committed, Err(BlobError::Backend { .. })),
+        "{committed:?}"
+    );
+    temp.store.commit(&upload, &target).await.expect("again");
+    assert_eq!(
+        temp.store.read_at(&target, 0, 16).await.expect("read"),
+        Some(b"one".to_vec())
+    );
 }
 
 /// Below the reserve only new upload bytes are refused. What finishes an upload, records one or
