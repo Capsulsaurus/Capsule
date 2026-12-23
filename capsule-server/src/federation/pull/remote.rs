@@ -3,7 +3,7 @@
 //! # Everything that parses is generated
 //!
 //! [`rest`] is `spargen`'s lowering of the committed contract, narrowed by `build.rs` to the three
-//! operations a pull presents a capability to. [`PeerClient`] is orchestration over it: it signs
+//! operations a pull presents a capability to and the one a hint is sent on. [`PeerClient`] is orchestration over it: it signs
 //! each presentation ([`super::signer`]), picks the operation, and sorts what came back into a
 //! [`RemoteError`]. It holds no parser.
 //!
@@ -31,15 +31,18 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use http_body_util::BodyExt as _;
 use reqwest::Url;
 use tracing::instrument;
 
 use super::signer::{RequestSigner, fresh_nonce, signature_header};
 use crate::federation::PeerId;
+use crate::federation::hints::HintClaim;
 use crate::store::{AlbumId, Clock};
 
-/// The generated client: the three operations a federated pull calls, and their types.
+/// The generated client: the operations a federated pull and a hint call, and their types.
 ///
 /// Do not edit: `build.rs` regenerates it from `openapi.json` on every build. The allows are the
 /// generated text's, as they are on `capsule_sdk::rest`: its doc comments carry this crate's
@@ -581,6 +584,57 @@ impl PeerClient {
                     E::Status413(problem) => (413, Some(problem.code.clone())),
                     // Refused as TLS early data: a retryable refusal, as 429 is, so the pull
                     // backs off and keeps its current capability.
+                    E::Status425(problem) => (425, Some(problem.code.clone())),
+                    E::Status426(problem) => (426, Some(problem.code.clone())),
+                    E::Status429(problem) => (429, Some(problem.code.clone())),
+                    E::Status503(problem) => (503, Some(problem.code.clone())),
+                }
+            })),
+        }
+    }
+
+    /// Tell the peer, with `claim`, that an album it pulls from this server has news.
+    ///
+    /// The claim carries its own signature, so the call presents no capability.
+    ///
+    /// # Errors
+    ///
+    /// [`RemoteError`], by what went wrong.
+    #[instrument(skip(self, claim), fields(base = %self.base, album = %claim.album_id))]
+    pub async fn hint(&self, claim: HintClaim, limit: u64) -> Result<(), RemoteError> {
+        let _gate = self.gate.lock().await;
+        let bytes = claim
+            .signing_bytes()
+            .map_err(|error| RemoteError::Malformed(error.to_string()))?;
+        let request = rest::types::PullHintRequest {
+            signature: BASE64.encode(self.signer.sign(&bytes)),
+            home_server: claim.home_server,
+            recipient_server: claim.recipient_server,
+            nonce: claim.nonce,
+            album_id: claim.album_id,
+            sent_at: claim.sent_at,
+        };
+        let backend: Arc<dyn rest::HttpBackend> = self.transport.clone();
+        let client = rest::Client::with_backend(backend, &self.base).map_err(|error| {
+            RemoteError::Malformed(format!("no client for the origin: {error}"))
+        })?;
+        let params = rest::SubmitPullHintParams::from(rest::SubmitPullHintParamsRequired {
+            x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+        });
+        self.transport.arm(limit);
+        match client.submit_pull_hint(params, request).await {
+            Ok(_) => Ok(()),
+            Err(error) => Err(self.classify(error, |refusal| {
+                use rest::SubmitPullHintError as E;
+                match refusal {
+                    E::Status400(problem) => (400, Some(problem.code.clone())),
+                    E::Status401(problem) => (401, Some(problem.code.clone())),
+                    E::Status403(problem) => (403, Some(problem.code.clone())),
+                    E::Status404(problem) => (404, Some(problem.code.clone())),
+                    E::Status408(problem) => (408, Some(problem.code.clone())),
+                    E::Status413(problem) => (413, Some(problem.code.clone())),
+                    E::Status415(problem) => (415, Some(problem.code.clone())),
+                    E::Status422(problem) => (422, Some(problem.code.clone())),
                     E::Status425(problem) => (425, Some(problem.code.clone())),
                     E::Status426(problem) => (426, Some(problem.code.clone())),
                     E::Status429(problem) => (429, Some(problem.code.clone())),

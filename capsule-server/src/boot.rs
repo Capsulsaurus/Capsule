@@ -88,6 +88,7 @@ use crate::drop::{DropContext, DropStore, InMemoryDrops};
 use crate::enrollment::EnrollmentContext;
 use crate::escrow::postgres::PostgresEscrow;
 use crate::escrow::{EscrowContext, EscrowStore, InMemoryEscrow};
+use crate::federation::hints::sender::{HintSender, HintSenderParts};
 use crate::federation::postgres::{PostgresCapabilities, PostgresPeers};
 use crate::federation::pull::postgres::PostgresPullJobs;
 use crate::federation::pull::pulled::postgres::{PeerBudgetCharge, PostgresPulledAlbums};
@@ -273,6 +274,9 @@ pub struct Assembled {
     /// application. `Some` exactly when the deployment federates (`FEDERATION_ENABLED` and
     /// `FEDERATION_URL`); nothing runs it until [`Assembled::spawn_pull_worker`] does.
     pub pull_worker: Option<Arc<PullWorker>>,
+    /// What tells peers that an album they hold a grant on has news, on the same terms as
+    /// `pull_worker`; nothing runs it until [`Assembled::spawn_hint_sender`] does.
+    pub hint_sender: Option<Arc<HintSender>>,
     /// The sweeper that reclaims expired state rows. `Some` on the durable arm only: the
     /// in-memory adapters purge as they go.
     pub expiry: Option<Arc<ExpirySweeper>>,
@@ -321,6 +325,24 @@ impl Assembled {
                 ticks.tick().await;
                 let report = worker.tick().await;
                 tracing::debug!(jobs = report.outcomes.len(), "a pull round returned");
+            }
+        }))
+    }
+
+    /// Start the hint sender's loop, when the deployment federates: one round every
+    /// [`PULL_TICK`], so an album's news leaves this server within half a minute of landing.
+    ///
+    /// Its own task rather than a step of the pull worker's, because a slow pull must not delay
+    /// what this server says about its own albums.
+    pub fn spawn_hint_sender(&self) -> Option<tokio::task::JoinHandle<()>> {
+        let sender = self.hint_sender.clone()?;
+        tracing::info!(tick_secs = PULL_TICK.as_secs(), "starting the hint sender");
+        Some(tokio::spawn(async move {
+            let mut ticks = tokio::time::interval(PULL_TICK);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticks.tick().await;
+                sender.round().await;
             }
         }))
     }
@@ -391,10 +413,14 @@ struct PullCollaborators {
     counters: CounterContext,
     clock: Arc<dyn Clock>,
     policy: UploadPolicy,
+    capabilities: Arc<dyn CapabilityStore>,
+    albums: Arc<dyn AlbumStore>,
+    index: Arc<dyn AssetIndex>,
 }
 
-/// The production pull worker: [`SubscriptionJobs`] as its source and a [`RemotePuller`] over
-/// the egress client, signing every presentation with `der`.
+/// The production pull worker, [`SubscriptionJobs`] as its source and a [`RemotePuller`] over
+/// the egress client, signing every presentation with `der`; and the [`HintSender`], which
+/// reaches the same peers over the same client under the same key.
 ///
 /// `der` is `JWT_ED25519_DER`, the key `server-info` publishes and peers pin: a request
 /// signature verifies under the pinned key of the server a capability's `sub` names, so it is
@@ -403,10 +429,13 @@ fn pull_worker(
     config: &Config,
     der: &[u8],
     parts: PullCollaborators,
-) -> Result<PullWorker, BootError> {
-    let signer = Ed25519RequestSigner::from_pkcs8(der).map_err(|error| BootError::SigningKey {
-        detail: error.to_string(),
-    })?;
+) -> Result<(PullWorker, HintSender), BootError> {
+    let signer =
+        Arc::new(
+            Ed25519RequestSigner::from_pkcs8(der).map_err(|error| BootError::SigningKey {
+                detail: error.to_string(),
+            })?,
+        );
     let egress = |detail: String| BootError::EgressClient { detail };
     let anchors = config
         .peer_ca_bundles
@@ -418,12 +447,21 @@ fn pull_worker(
         })
         .collect::<Result<_, BootError>>()?;
     let backends = PeerBackends::egress(&anchors).map_err(|error| egress(error.to_string()))?;
+    let hints = HintSender::new(HintSenderParts {
+        capabilities: parts.capabilities,
+        albums: parts.albums,
+        index: parts.index,
+        signer: signer.clone(),
+        backends: backends.clone(),
+        clock: parts.clock.clone(),
+        server_id: PeerId::new(&config.server_domain),
+    });
     let puller = RemotePuller::new(RemotePullerParts {
         subscriptions: parts.subscriptions.clone(),
         peers: parts.peers.clone(),
         pulled: parts.pulled,
         rejected: parts.rejected,
-        signer: Arc::new(signer),
+        signer,
         backends,
         clock: parts.clock.clone(),
         policy: parts.policy,
@@ -442,7 +480,7 @@ fn pull_worker(
         jitter: Arc::new(SystemJitter::new()),
     });
     tracing::info!(holder = worker.holder(), "assembled the egress pull worker");
-    Ok(worker)
+    Ok((worker, hints))
 }
 
 /// Assemble a server from `config`.
@@ -1323,8 +1361,8 @@ fn compose(
         .with_min_client_build(config.min_client_build.clone())
         // The chunk-body read pace (#717, #1041), fixed for the life of the process.
         .with_chunk_pace(Arc::new(config.chunk_pace));
-    let pull_worker = if config.federation_endpoint().is_some() {
-        Some(Arc::new(pull_worker(
+    let (pull_worker, hint_sender) = if config.federation_endpoint().is_some() {
+        let (worker, hints) = pull_worker(
             config,
             der.expose(),
             PullCollaborators {
@@ -1336,11 +1374,15 @@ fn compose(
                 counters: counters.clone(),
                 clock: clock.clone(),
                 policy: policy.clone(),
+                capabilities: issued.clone(),
+                albums: albums.clone(),
+                index: index.clone(),
             },
-        )?))
+        )?;
+        (Some(Arc::new(worker)), Some(Arc::new(hints)))
     } else {
         tracing::debug!("this deployment does not federate; no pull worker is assembled");
-        None
+        (None, None)
     };
     // The production write authority, not a permissive double: it reads the
     // album's own pin and the account's published device directory, so invariants 6 and 7 mean
@@ -1554,6 +1596,7 @@ fn compose(
     Ok(Assembled {
         app,
         pull_worker,
+        hint_sender,
         expiry: stores.expiry.clone(),
         // The same stores, so "upload it, then let the collector see it" is a property of the
         // server rather than of two disconnected assemblies.

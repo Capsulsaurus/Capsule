@@ -15,6 +15,8 @@ fn the_list_document_keeps_its_keys() {
             issued_at: "2026-11-02T00:00:00Z".to_owned(),
             expires_at: "2026-11-03T00:00:00Z".to_owned(),
             subscribed_at: "2026-11-01T00:00:00Z".to_owned(),
+            failing_since: Some("2026-11-02T12:00:00Z".to_owned()),
+            degraded: false,
             live: false,
         }],
     };
@@ -29,6 +31,8 @@ fn the_list_document_keeps_its_keys() {
                 "issued_at": "2026-11-02T00:00:00Z",
                 "expires_at": "2026-11-03T00:00:00Z",
                 "subscribed_at": "2026-11-01T00:00:00Z",
+                "failing_since": "2026-11-02T12:00:00Z",
+                "degraded": false,
                 "live": false,
             }],
         })

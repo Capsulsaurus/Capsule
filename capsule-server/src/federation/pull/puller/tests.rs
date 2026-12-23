@@ -291,6 +291,7 @@ impl Harness {
                 min_protocol_version: grant.min_protocol_version,
                 subscribed_at: now(),
                 updated_at: now(),
+                failing_since: None,
             })
             .await
             .expect("subscribed");
@@ -621,6 +622,7 @@ async fn the_longest_lived_capability_is_presented() {
             min_protocol_version: grant.min_protocol_version,
             subscribed_at: now(),
             updated_at: now(),
+            failing_since: None,
         })
         .await
         .expect("subscribed");

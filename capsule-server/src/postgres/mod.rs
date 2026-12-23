@@ -230,6 +230,10 @@ pub const EXPECTED_MIGRATIONS: &[ExpectedMigration] = &[
         name: "m20260902_000043_drop_link_key",
         checksum: "a0d5a54e74cd739d581cb8847ccd80d05ced85d4dafc765f3b315d688f61265a",
     },
+    ExpectedMigration {
+        name: "m20260902_000044_subscription_failing_since",
+        checksum: "ced4897483ef02490d6366504483cac9c1713bbebf046c773b79eb90ddb812d3",
+    },
 ];
 
 /// The command an operator runs to apply them.

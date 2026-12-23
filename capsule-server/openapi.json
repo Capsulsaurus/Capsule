@@ -41516,6 +41516,17 @@
           "live": {
             "type": "boolean",
             "description": "Whether the capability is still honoured, so the album is still being pulled.\n\n`false` means the capability lapsed before anything renewed it; posting a fresh invite\nrevives the subscription."
+          },
+          "failing_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When this server's pulls of the album began to fail, RFC 3339; absent while they succeed.\nWhat was pulled before stays readable."
+          },
+          "degraded": {
+            "type": "boolean",
+            "description": "Whether the pulls have failed for 30 days or longer, so the album's home server is\nprobably gone. The next pull that succeeds clears it."
           }
         },
         "type": "object",
@@ -41527,7 +41538,8 @@
           "issued_at",
           "expires_at",
           "subscribed_at",
-          "live"
+          "live",
+          "degraded"
         ],
         "description": "One subscription, as its subscriber sees it. Never the token."
       },

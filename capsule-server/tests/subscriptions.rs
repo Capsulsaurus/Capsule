@@ -308,6 +308,44 @@ async fn a_lapsed_subscription_is_listed_and_is_no_job() {
 }
 
 #[tokio::test]
+async fn an_album_whose_pulls_fail_for_thirty_days_is_degraded_until_one_succeeds() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let codec = home(&fixture, HOME);
+    pin(&fixture, &codec).await;
+    subscribe(&fixture, &bearer, HOME, &invite(&codec, SERVER_ORIGIN, 1))
+        .await
+        .assert_status(StatusCode::CREATED);
+    let jobs = SubscriptionJobs::new(fixture.subscriptions.clone(), fixture.clock.clone());
+    let job = jobs.jobs().await.expect("the source lists").remove(0);
+    let held = listed(&fixture, &bearer).await;
+    assert_eq!(held[0]["degraded"], false);
+    assert!(held[0].get("failing_since").is_none());
+
+    let failed_at = fixture.now();
+    jobs.settle(&job, Some(failed_at)).await.expect("recorded");
+    fixture
+        .clock
+        .advance(SignedDuration::from_hours(24 * 30) - SignedDuration::from_secs(1));
+    let bearer = fixture.bearer().await;
+    let held = listed(&fixture, &bearer).await;
+    assert_eq!(held[0]["failing_since"], failed_at.to_string());
+    assert_eq!(held[0]["degraded"], false, "not before the thirtieth day");
+
+    fixture.clock.advance(SignedDuration::from_secs(1));
+    let held = listed(&fixture, &bearer).await;
+    assert_eq!(
+        held[0]["degraded"], true,
+        "though its capability lapsed long ago and no pull runs"
+    );
+
+    jobs.settle(&job, None).await.expect("recorded");
+    let held = listed(&fixture, &bearer).await;
+    assert_eq!(held[0]["degraded"], false);
+    assert!(held[0].get("failing_since").is_none());
+}
+
+#[tokio::test]
 async fn members_subscribe_and_unsubscribe_apart() {
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
@@ -378,6 +416,7 @@ async fn an_account_at_its_limit_is_refused_a_new_album_but_renews_a_held_one() 
                 min_protocol_version: PROTOCOL_VERSION.to_owned(),
                 subscribed_at: now,
                 updated_at: now,
+                failing_since: None,
             })
             .await
             .expect("the store records");

@@ -789,6 +789,7 @@ async fn prepare(
     recover_stranded_claims(&assembled.app).await;
     // Detached, like the recovery: only a federating deployment has a worker to start (#1117).
     let _pull_worker = assembled.spawn_pull_worker();
+    let _hint_sender = assembled.spawn_hint_sender();
     // Detached too: only the durable arm has expired rows to reclaim.
     let _expiry_sweeper = assembled.spawn_expiry_sweeper();
     // After the scrub, which assumes nothing discards a session while it runs.

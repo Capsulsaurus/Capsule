@@ -3240,7 +3240,18 @@ async fn federation_list(json: bool) -> Result<()> {
         } else {
             "lapsed: post a fresh invite to resume".yellow()
         };
-        println!("{}  {}  {state}", entry.peer, entry.album_id.bold());
+        let failing = match &entry.failing_since {
+            Some(since) if entry.degraded => {
+                format!("  degraded: every pull has failed since {since}").red()
+            }
+            Some(since) => format!("  every pull has failed since {since}").yellow(),
+            None => "".normal(),
+        };
+        println!(
+            "{}  {}  {state}{failing}",
+            entry.peer,
+            entry.album_id.bold()
+        );
     }
     Ok(())
 }

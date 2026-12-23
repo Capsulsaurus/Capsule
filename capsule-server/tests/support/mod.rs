@@ -2035,6 +2035,13 @@ impl SubscriptionStore for SwitchableSubscriptions {
         self.inner.of_job(job)
     }
 
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.settle(job, failed_at)
+    }
+
     fn live_jobs(&self, now: Timestamp) -> StoreFuture<'_, Vec<JobKey>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });

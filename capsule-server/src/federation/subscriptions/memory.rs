@@ -58,6 +58,7 @@ fn put_locked(rows: &mut BTreeMap<Key, Subscription>, subscription: Subscription
         Some(held) if held.expires_at < subscription.expires_at => {
             let replaced = Subscription {
                 subscribed_at: held.subscribed_at,
+                failing_since: held.failing_since,
                 ..subscription
             };
             *held = replaced.clone();
@@ -135,6 +136,19 @@ impl SubscriptionStore for InMemorySubscriptions {
                 .filter(|row| row.peer == job.peer && row.album == job.album)
                 .cloned()
                 .collect())
+        })
+    }
+
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()> {
+        Box::pin(async move {
+            for row in self
+                .rows()
+                .values_mut()
+                .filter(|row| row.peer == job.peer && row.album == job.album)
+            {
+                row.failing_since = failed_at.map(|at| row.failing_since.unwrap_or(at));
+            }
+            Ok(())
         })
     }
 

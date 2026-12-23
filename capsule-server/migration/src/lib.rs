@@ -62,6 +62,8 @@
 //!   row and a replay is answered from the asset's chain.
 //! - `000042` (#1600): every content address and hash column becomes 32 raw bytes of checked length.
 //! - `000043` (#1639): `drop_links` loses `drop_pubkey`, which only the link's fragment carries.
+//! - `000044` (#1611): `federation_subscriptions` gains `failing_since`, when an album's pulls
+//!   began to fail.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -207,6 +209,7 @@ migrations![
     m20260902_000041_applied_manifest_age,
     m20260902_000042_binary_addresses,
     m20260902_000043_drop_link_key,
+    m20260902_000044_subscription_failing_since,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.
