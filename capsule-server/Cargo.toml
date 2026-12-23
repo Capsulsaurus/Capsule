@@ -192,6 +192,9 @@ spargen = { version = "0.8.0", default-features = false }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# `capsule-core` with `test-support` on, so a test library derives its wrap key at a token cost. A
+# shipping build refuses one, and a dev-dependency keeps the feature out of it.
+capsule-core = { path = "../capsule-core", default-features = false, features = ["test-support"] }
 # The server's schema, applied by the Postgres conformance harness. A **dev-dependency only**,
 # and that is the decision rather than an oversight: `serve` must not migrate. It reads
 # `seaql_migrations` and refuses to boot on a mismatch (`postgres::assert_schema_current`), which

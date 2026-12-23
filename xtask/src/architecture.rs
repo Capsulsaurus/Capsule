@@ -71,6 +71,7 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     check_transitive_dependencies(root, &mut violations)?;
     check_workspace_dependencies(root, &mut violations)?;
     check_stateless_core(root, &mut violations)?;
+    violations.extend(shipped_test_features(&cargo_metadata(root)?));
     check_retired_references(root, &mut violations)?;
 
     if violations.is_empty() {
@@ -451,6 +452,62 @@ fn member_dependency_names(root: &Path) -> Result<BTreeSet<String>> {
     }
     Ok(names)
 }
+
+/// Features that weaken a crate for its tests: a token Argon2id cost, a chosen nonce, an egress
+/// guard with a hole in it.
+const TEST_ONLY_FEATURES: &[&str] = &["test-support", "test-egress"];
+
+/// Every way a [`TEST_ONLY_FEATURES`] entry could reach a shipping build: a normal or build
+/// dependency that asks for one, or a feature other than a test-only one that turns one on.
+/// `metadata` is `cargo metadata --no-deps`.
+fn shipped_test_features(metadata: &Value) -> Vec<String> {
+    let names = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect()
+    };
+    let test_only = |feature: &str| {
+        let bare = feature.rsplit('/').next().unwrap_or(feature);
+        TEST_ONLY_FEATURES.contains(&bare)
+    };
+    let mut violations = Vec::new();
+    for package in metadata["packages"].as_array().into_iter().flatten() {
+        let name = package["name"].as_str().unwrap_or_default();
+        for dependency in package["dependencies"].as_array().into_iter().flatten() {
+            if dependency["kind"].as_str() == Some("dev") {
+                continue;
+            }
+            for feature in names(&dependency["features"]) {
+                if test_only(&feature) {
+                    violations.push(format!(
+                        "{name}: `{}` is a shipping dependency with the test-only feature \
+                         `{feature}`; ask for it under [dev-dependencies]",
+                        dependency["name"].as_str().unwrap_or_default()
+                    ));
+                }
+            }
+        }
+        for (feature, enables) in package["features"].as_object().into_iter().flatten() {
+            if test_only(feature) || TEST_FIXTURE_FEATURES.contains(&(name, feature.as_str())) {
+                continue;
+            }
+            for enabled in names(enables) {
+                if test_only(&enabled) {
+                    violations.push(format!(
+                        "{name}: feature `{feature}` turns on the test-only `{enabled}`"
+                    ));
+                }
+            }
+        }
+    }
+    violations
+}
+
+/// Non-default features, by package, that exist to build test fixtures and so may turn on a
+/// [`TEST_ONLY_FEATURES`] entry.
+const TEST_FIXTURE_FEATURES: &[(&str, &str)] = &[];
 
 /// Crates that exist to hold local state. None may be a normal (non-dev) dependency of the
 /// stateless core; they belong to `capsule-library` (local) or the server.

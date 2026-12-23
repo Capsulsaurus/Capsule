@@ -7,16 +7,89 @@
 //! blob unwraps correctly on a phone (slowly) and vice versa, and parameters can be
 //! raised over time without a flag day.
 //!
+//! Whoever serves a wrapped secret chooses the parameters it declares, so both directions hold
+//! them to [`Argon2Params::FLOOR`] and [`Argon2Params::CEILING`] before Argon2id runs. The
+//! associated data names what the wrap is for ([`WrapPurpose`]) and repeats the parameters and
+//! the salt, so a secret wrapped for one use does not open as another.
+//!
 //! [Cryptography — Primitives § Password-based KDF]: https://docs/design/cryptography/primitives/#password-based-kdf
 
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::label::Label;
 use super::primitives::{Argon2Params, DeviceTier};
 use super::{CryptoError, rng};
+
+/// What a password-wrapped secret is for. Authenticated with it, so a wrap opens only for the use
+/// it was made for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum WrapPurpose {
+    /// The master key under the recovery secret, escrowed at the server.
+    RecoveryEscrow,
+    /// The master key under the library passphrase, in the account file.
+    LibraryPassphrase,
+    /// A share link's sealed scope under the link's passphrase.
+    ShareScope,
+}
+
+impl WrapPurpose {
+    /// The purpose's versioned label.
+    fn label(self) -> Label {
+        match self {
+            Self::RecoveryEscrow => Label::PasswordWrapEscrow,
+            Self::LibraryPassphrase => Label::PasswordWrapLibrary,
+            Self::ShareScope => Label::PasswordWrapShare,
+        }
+    }
+
+    /// `label || mem_kib(4) || t_cost(4) || p_cost(4) || salt(32)`, integers big-endian. Every
+    /// field but the label has a fixed length, and no label begins another, so the bytes read one
+    /// way only.
+    fn associated_data(self, params: Argon2Params, salt: &[u8; 32]) -> Vec<u8> {
+        [
+            self.label().as_bytes(),
+            &params.mem_kib.to_be_bytes(),
+            &params.t_cost.to_be_bytes(),
+            &params.p_cost.to_be_bytes(),
+            salt,
+        ]
+        .concat()
+    }
+}
+
+/// Memory below which a cost is a test's and not a weak one: no writer or reader in a shipping
+/// build accepts it.
+#[cfg(any(test, feature = "test-support"))]
+const TEST_COST_KIB: u32 = 16 * 1024;
+
+/// Refuse a cost outside the bounds, before it is paid.
+///
+/// A test build also admits a token cost, so that a suite does not spend its time in Argon2id.
+/// `test-support` rides dev-dependencies only, so no shipping build has the exception.
+fn check_cost(p: Argon2Params) -> Result<(), CryptoError> {
+    #[cfg(any(test, feature = "test-support"))]
+    if p.mem_kib < TEST_COST_KIB {
+        return Ok(());
+    }
+    if p.within_bounds() {
+        return Ok(());
+    }
+    tracing::warn!(
+        mem_kib = p.mem_kib,
+        t_cost = p.t_cost,
+        p_cost = p.p_cost,
+        "password derivation refused: the declared cost is out of bounds"
+    );
+    Err(CryptoError::PasswordCost {
+        mem_kib: p.mem_kib,
+        t_cost: p.t_cost,
+        p_cost: p.p_cost,
+    })
+}
 
 /// A secret sealed under a passphrase-derived key, self-describing for unwrap.
 ///
@@ -42,12 +115,17 @@ pub struct WrappedSecret {
 /// backup artifact can expand one passphrase-derived key into its MANIFEST-HMAC and AMK-ledger
 /// subkeys (SSoT: [Backup — Master-Key Escrow]).
 ///
+/// # Errors
+///
+/// [`CryptoError::PasswordCost`] when `p` is outside the accepted bounds, before any work.
+///
 /// [Backup — Master-Key Escrow]: https://docs/design/backup-recovery/#master-key-escrow
 pub fn derive_wrap_key(
     passphrase: &[u8],
     salt: &[u8],
     p: Argon2Params,
 ) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
+    check_cost(p)?;
     let params = Params::new(p.mem_kib, p.t_cost, p.p_cost, Some(32))
         .map_err(|_| CryptoError::Key("invalid Argon2 parameters"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
@@ -58,8 +136,14 @@ pub fn derive_wrap_key(
     Ok(key)
 }
 
-/// Wrap `secret` under `passphrase` with explicit Argon2id parameters (recorded in-band).
+/// Wrap `secret` under `passphrase` for `purpose`, with explicit Argon2id parameters (recorded
+/// in-band).
+///
+/// # Errors
+///
+/// [`CryptoError::PasswordCost`] when `params` is outside the accepted bounds.
 pub fn wrap_with(
+    purpose: WrapPurpose,
     secret: &[u8],
     passphrase: &[u8],
     params: Argon2Params,
@@ -69,7 +153,13 @@ pub fn wrap_with(
     let wrap_key = derive_wrap_key(passphrase, &salt, params)?;
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key.as_slice()));
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), secret)
+        .encrypt(
+            Nonce::from_slice(&nonce),
+            Payload {
+                msg: secret,
+                aad: &purpose.associated_data(params, &salt),
+            },
+        )
         .map_err(|_| CryptoError::Auth("AES-GCM wrap failed"))?;
     Ok(WrappedSecret {
         mem_kib: params.mem_kib,
@@ -81,18 +171,29 @@ pub fn wrap_with(
     })
 }
 
-/// Wrap `secret` under `passphrase` using the canonical parameters for `tier`.
+/// Wrap `secret` under `passphrase` for `purpose`, using the canonical parameters for `tier`.
 pub fn wrap(
+    purpose: WrapPurpose,
     secret: &[u8],
     passphrase: &[u8],
     tier: DeviceTier,
 ) -> Result<WrappedSecret, CryptoError> {
-    wrap_with(secret, passphrase, tier.params())
+    wrap_with(purpose, secret, passphrase, tier.params())
 }
 
-/// Unwrap a [`WrappedSecret`], re-deriving the wrapping key from the in-band parameters.
-/// Returns [`CryptoError::Auth`] on a wrong passphrase or a corrupt/tampered blob.
-pub fn unwrap(blob: &WrappedSecret, passphrase: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
+/// Unwrap a [`WrappedSecret`] made for `purpose`, re-deriving the wrapping key from the in-band
+/// parameters.
+///
+/// # Errors
+///
+/// [`CryptoError::PasswordCost`] when the declared parameters are outside the accepted bounds,
+/// before Argon2id runs, and [`CryptoError::Auth`] on a wrong passphrase, a wrap made for another
+/// purpose, or an altered one.
+pub fn unwrap(
+    purpose: WrapPurpose,
+    blob: &WrappedSecret,
+    passphrase: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let params = Argon2Params {
         mem_kib: blob.mem_kib,
         t_cost: blob.t_cost,
@@ -101,7 +202,13 @@ pub fn unwrap(blob: &WrappedSecret, passphrase: &[u8]) -> Result<Zeroizing<Vec<u
     let wrap_key = derive_wrap_key(passphrase, &blob.salt, params)?;
     let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key.as_slice()));
     cipher
-        .decrypt(Nonce::from_slice(&blob.nonce), blob.ciphertext.as_slice())
+        .decrypt(
+            Nonce::from_slice(&blob.nonce),
+            Payload {
+                msg: blob.ciphertext.as_slice(),
+                aad: &purpose.associated_data(params, &blob.salt),
+            },
+        )
         .map(Zeroizing::new)
         .map_err(|_| CryptoError::Auth("unwrap: wrong passphrase or corrupt blob"))
 }

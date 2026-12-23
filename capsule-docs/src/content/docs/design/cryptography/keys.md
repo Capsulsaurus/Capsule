@@ -298,7 +298,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 | A write key is lost                 | Reading is unaffected                                                     | The next epoch mints one                               |
 | The server is compromised           | It holds no key and authorizes nothing                                    | Fetch from another copy; re-verify                     |
 | One half of a hybrid is broken      | The other half holds                                                      | A new suite                                            |
-| A server serves hostile Argon2 cost | [](/design/cryptography/primitives/#password-based-kdf), unenforced today | Refuse before any work                                 |
+| A server serves hostile Argon2 cost | [](/design/cryptography/primitives/#password-based-kdf) | Refuse before any work                                 |
 
 ## Validation
 
@@ -316,5 +316,4 @@ Not tested, because unbuilt: master-key rotation, identity rotation and its lock
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
 - [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): album links carry AMKs.
 - [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes are not signed and have no time lock.
-- [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): Argon2id bounds.
 - [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538): sponsored accounts.

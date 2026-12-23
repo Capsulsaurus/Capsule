@@ -297,7 +297,13 @@ fn dead_session_for(base: &str) -> Session {
 }
 
 fn wrap(master: &[u8; 32], secret: &[u8]) -> WrappedSecret {
-    pwkdf::wrap_with(master, secret, fast_params()).unwrap()
+    pwkdf::wrap_with(
+        pwkdf::WrapPurpose::RecoveryEscrow,
+        master,
+        secret,
+        fast_params(),
+    )
+    .unwrap()
 }
 
 /// Store → fetch round-trips the escrow verbatim, and the fetched blob unwraps to

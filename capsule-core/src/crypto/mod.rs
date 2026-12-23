@@ -66,6 +66,22 @@ pub enum CryptoError {
     #[error("key error: {0}")]
     Key(&'static str),
 
+    /// A password derivation was asked for a cost outside the accepted bounds, which the server or
+    /// the author of a wrapped secret can cause. It is refused before Argon2id runs, and says
+    /// nothing about the passphrase.
+    #[error(
+        "password derivation cost out of bounds: {mem_kib} KiB, {t_cost} iterations, \
+         parallelism {p_cost}"
+    )]
+    PasswordCost {
+        /// The declared memory cost in KiB.
+        mem_kib: u32,
+        /// The declared iteration count.
+        t_cost: u32,
+        /// The declared parallelism.
+        p_cost: u32,
+    },
+
     /// A re-keying writer drew a fresh nonce equal to the one it supersedes — refused as
     /// defense in depth on top of the CSPRNG draw (SSoT: [Encryption § Re-keying on Rewrite]).
     ///

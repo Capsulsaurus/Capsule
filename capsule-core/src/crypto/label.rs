@@ -113,6 +113,14 @@ labels! {
         /// Authenticates a sign-in device token.
         ServerDeviceToken = "capsule/account/device-token/v1",
 
+        // The associated data of a password wrap, under Argon2id of the password.
+        /// Wraps the account master key under the recovery secret, for the server to keep.
+        PasswordWrapEscrow = "password-wrap/recovery-escrow/v1",
+        /// Wraps the account master key under the library passphrase, in the account file.
+        PasswordWrapLibrary = "password-wrap/library-passphrase/v1",
+        /// Wraps a share link's sealed scope under the link's passphrase.
+        PasswordWrapShare = "password-wrap/share-scope/v1",
+
         // KEM combiners.
         /// The X-Wing combiner. The draft fixes these six characters, which carry no version.
         XWing = r"\.//^\",

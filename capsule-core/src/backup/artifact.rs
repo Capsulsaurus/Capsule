@@ -581,9 +581,8 @@ impl ArtifactKeys {
 /// cheaply gets a cheap restore, and neither side needs to be told twice.
 ///
 /// **Not in a production build.** A weak `params` produces a brute-forceable artifact, and
-/// nothing downstream of here re-checks the cost: [`pwkdf::derive_wrap_key`] accepts anything
-/// `argon2::Params::new` validates. So the entry point that can do it is compiled only under
-/// `cfg(test)` or the non-default `test-support` feature, and weakening a real backup therefore
+/// only a test build accepts a cost below [`Argon2Params::FLOOR`] at all. So the entry point
+/// that can do it is compiled only under `cfg(test)` or the non-default `test-support` feature, and weakening a real backup therefore
 /// takes a visible line in a production manifest rather than an unnoticed call. The always-
 /// available [`export`] and [`export_to`] cannot be given a cost at all.
 ///

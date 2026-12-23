@@ -76,12 +76,12 @@ mls = [
     "dep:openmls_basic_credential",
     "dep:openmls_memory_storage",
 ]
-# `test-support` exposes the entry points that let a caller choose the backup artifact's Argon2id
-# wrap cost (`backup::export_with_params`, `backup::export_with_salt_and_params`; the Workspace
+# `test-support` weakens the crate for its tests: a password derivation accepts a token cost
+# (`crypto::pwkdf`), and the entry points that let a caller choose the backup artifact's Argon2id
+# wrap cost exist (`backup::export_with_params`, `backup::export_with_salt_and_params`; the Workspace
 # verb over them is `capsule-library`'s `test-support`). **Never in `default`, and never in a
-# shipping manifest.** A weak cost there produces a brute-forceable backup and nothing downstream
-# re-checks it — `pwkdf::derive_wrap_key` accepts anything `argon2::Params::new` validates — so
-# the ability to ask for one is a compile-time capability a reviewer can see in a manifest diff,
+# shipping manifest** (`xtask architecture-check` refuses one that asks for it). A weak cost
+# produces a brute-forceable backup, so the ability to ask for one is a compile-time capability a reviewer can see in a manifest diff,
 # not a documented convention. `capsule-core`'s own tests reach the same items through
 # `cfg(test)`; a downstream test crate enables this on a **dev**-dependency, which resolver 3
 # keeps out of every build that is not building tests. Enables no dependency and changes no

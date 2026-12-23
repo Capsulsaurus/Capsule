@@ -310,7 +310,12 @@ impl Account {
         Ok(AccountFile {
             user_id: self.user_id,
             device_id,
-            wrapped_master: pwkdf::wrap_with(self.master.as_bytes(), passphrase, params)?,
+            wrapped_master: pwkdf::wrap_with(
+                pwkdf::WrapPurpose::LibraryPassphrase,
+                self.master.as_bytes(),
+                passphrase,
+                params,
+            )?,
             sealed_ik: self.sealed_account_identity(self.user_id),
             sealed_dsk: self.master.seal(
                 SealPurpose::DeviceSigning { device_id },
@@ -372,10 +377,14 @@ impl AccountFile {
         passphrase: &[u8],
         element: Option<Arc<dyn HardwareKeyAgreement>>,
     ) -> Result<Account, CryptoError> {
-        let master: [u8; 32] = pwkdf::unwrap(&self.wrapped_master, passphrase)?
-            .as_slice()
-            .try_into()
-            .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
+        let master: [u8; 32] = pwkdf::unwrap(
+            pwkdf::WrapPurpose::LibraryPassphrase,
+            &self.wrapped_master,
+            passphrase,
+        )?
+        .as_slice()
+        .try_into()
+        .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
         let master = MasterKey::from_bytes(master);
 
         let (user_id, device_id) = (self.user_id, self.device_id);

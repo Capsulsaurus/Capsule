@@ -23,6 +23,7 @@ use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
 use capsule_core::metadata::crdt::Lww;
+use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, STACK_DOC_SCHEMA_V1, StackDocV1};
 use jiff::Timestamp;
@@ -238,7 +239,7 @@ impl Workspace {
             docs,
             attestation_key_pins,
             exporter_device: self.account.device.device_id,
-            source_library_version: "1".into(),
+            source_library_version: CURRENT_LIBRARY_VERSION.to_string(),
             export_timestamp: now_rfc3339(),
         })
     }

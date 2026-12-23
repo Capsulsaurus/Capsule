@@ -10,19 +10,16 @@ use std::path::PathBuf;
 
 use capsule_core::backup::{recover_seed, split_seed_2of3};
 use capsule_core::crypto::keys::MasterKey;
-use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
+use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::lifecycle::Workspace;
 use colored::*;
 use eyre::{Result, eyre};
 
-/// Fast Argon2id parameters — this is a demo; the wrap-key strength is not the point.
-const DEMO_KDF: Argon2Params = Argon2Params {
-    mem_kib: 8 * 1024,
-    t_cost: 1,
-    p_cost: 1,
-};
+/// The cheapest tier: the demo makes several libraries, and a shipping build derives under no
+/// lower cost.
+const DEMO_TIER: DeviceTier = DeviceTier::LowRam;
 
 fn step(n: u32, title: &str) {
     println!("\n{} {}", format!("[{n}]").bold().cyan(), title.bold());
@@ -61,7 +58,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     // Tag the demo workspace with this CLI's build identity so every manifest it authors reports
     // `capsule-cli/{semver}+{commit}`, the same as a real `capsule import`.
     let mut ws = crate::as_capsule_cli(
-        Workspace::create_with_params(&source_lib, b"demo-passphrase", DEMO_KDF)
+        Workspace::create(&source_lib, b"demo-passphrase", DEMO_TIER)
             .map_err(|e| eyre!("create workspace: {e}"))?,
     );
     ok(
@@ -220,7 +217,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     let mut fresh = Workspace::create_from_master(
         &fresh_lib,
         b"new-device-pass",
-        DEMO_KDF,
+        DEMO_TIER.params(),
         MasterKey::from_bytes(*master),
         ws.user_id(),
         &ws.sealed_identity(),
@@ -260,10 +257,10 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     }
 
     // A wrong exporter key (untrusted device) is refused.
-    let bogus = Workspace::create_with_params(&root.join("bogus"), b"x", DEMO_KDF)
+    let bogus = Workspace::create(&root.join("bogus"), b"x", DEMO_TIER)
         .map_err(|e| eyre!("bogus ws: {e}"))?
         .exporter_verifying_key();
-    let mut reject_lib = Workspace::create_with_params(&root.join("reject"), b"x", DEMO_KDF)
+    let mut reject_lib = Workspace::create(&root.join("reject"), b"x", DEMO_TIER)
         .map_err(|e| eyre!("reject ws: {e}"))?;
     match reject_lib.import_backup(&backup_path, b"recovery-passphrase", &bogus) {
         Err(_) => ok("a backup signed by an untrusted exporter is refused"),

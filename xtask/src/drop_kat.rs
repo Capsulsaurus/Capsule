@@ -24,7 +24,7 @@ use std::path::Path;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::DekKeypair;
-use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::pwkdf;
 use capsule_core::drop::seal_drop_derand;
 use eyre::{Context, Result};
@@ -67,14 +67,10 @@ pub(crate) fn run(root: &Path, out_rel: &str) -> Result<()> {
     .context("seal the deterministic guest drop")?;
     let d = &sealed.descriptor;
 
-    // The passphrase abuse-gate proof vector: fast Argon2id params (self-describing in the link
-    // fragment), a fixed salt, and the derived proof the browser must reproduce.
+    // The passphrase abuse-gate proof vector: the cheapest Argon2id cost a shipping build accepts
+    // (self-describing in the link fragment), a fixed salt, and the derived proof the browser must reproduce.
     let salt = [0x9Au8; 16];
-    let argon = Argon2Params {
-        mem_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-    };
+    let argon = DeviceTier::LowRam.params();
     let expected_proof = pwkdf::derive_wrap_key(PASSPHRASE.as_bytes(), &salt, argon)
         .context("derive the passphrase abuse-gate proof")?;
 

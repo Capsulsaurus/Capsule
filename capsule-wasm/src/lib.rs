@@ -103,9 +103,10 @@ fn sharing_code(e: &SharingError) -> &'static str {
         SharingError::PassphraseRequired => err::PASSPHRASE_REQUIRED,
         SharingError::WrongPassphrase => err::WRONG_SECRET,
         SharingError::ScopeUnavailable => err::SCOPE_UNAVAILABLE,
-        SharingError::NotFound | SharingError::Crypto(_) | SharingError::Malformed(_) => {
-            err::MALFORMED
-        }
+        SharingError::NotFound
+        | SharingError::PassphraseCost
+        | SharingError::Crypto(_)
+        | SharingError::Malformed(_) => err::MALFORMED,
     }
 }
 
@@ -126,9 +127,10 @@ fn open_code(e: &SharingError) -> &'static str {
     match e {
         SharingError::PassphraseRequired => err::PASSPHRASE_REQUIRED,
         SharingError::WrongPassphrase | SharingError::Crypto(_) => err::WRONG_SECRET,
-        SharingError::ScopeUnavailable | SharingError::NotFound | SharingError::Malformed(_) => {
-            err::MALFORMED
-        }
+        SharingError::ScopeUnavailable
+        | SharingError::NotFound
+        | SharingError::PassphraseCost
+        | SharingError::Malformed(_) => err::MALFORMED,
     }
 }
 

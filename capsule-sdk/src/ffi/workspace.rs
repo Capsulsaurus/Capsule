@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use capsule_core::backup::VerifyOutcome as RecoveryVerdict;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{
     HardwareBackedSigner, HardwareKeyAgreement, HardwareSigner, HardwareSignerError, P256HybridDek,
@@ -2015,7 +2016,8 @@ impl FfiWorkspace {
     ///
     /// A `false` is not necessarily a wrong secret: the cached blob may be stale after a
     /// rotation on another device, so refresh it and re-check once before telling the user
-    /// anything.
+    /// anything. A blob that declares a cost no writer uses is refused as an invalid argument, and
+    /// never as a wrong secret.
     pub fn verify_escrow_blob(
         &self,
         blob: Vec<u8>,
@@ -2025,9 +2027,12 @@ impl FfiWorkspace {
             capsule_core::cbor::from_slice(&blob).map_err(|e| FfiError::InvalidArgument {
                 detail: format!("escrow blob is not a canonical WrappedSecret: {e}"),
             })?;
-        self.with(|ws| {
-            Ok(ws.verify_escrow(&blob, &recovery_secret)
-                == capsule_core::backup::VerifyOutcome::Verified)
+        self.with(|ws| match ws.verify_escrow(&blob, &recovery_secret) {
+            RecoveryVerdict::Verified => Ok(true),
+            RecoveryVerdict::NotVerified => Ok(false),
+            RecoveryVerdict::CostRefused => Err(FfiError::InvalidArgument {
+                detail: "the escrow blob declares a derivation cost out of bounds".to_owned(),
+            }),
         })
     }
 

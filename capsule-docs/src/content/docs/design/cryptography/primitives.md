@@ -103,6 +103,8 @@ seal_key = HKDF-SHA512(ikm = master_key, salt = id, info = label, L = 32)
 sealed   = nonce(12) || AES-256-GCM(seal_key, nonce, aad, plaintext)
 ```
 
+A password wrap uses its label as associated data: `label || m(4) || t(4) || p(4) || salt(32)`, integers big-endian.
+
 Every label and what it derives:
 
 ::source{file="capsule-core/src/crypto/label.rs" symbol="Label"}
@@ -123,7 +125,7 @@ The floor is not the defence against guessing. That is fixed by the cost the hon
 
 ::source{file="capsule-core/src/crypto/primitives.rs" symbol="DeviceTier"}
 
-The bounds above are a design and not yet in code ([#1478](https://github.com/Capsulsaurus/Capsule/issues/1478)). What a writer uses today is its device's tier, and every tier is inside them:
+The bounds are :source[Argon2Params]{file="capsule-core/src/crypto/primitives.rs"}'s `FLOOR` and `CEILING`. What a writer uses is its device's tier, and every tier is inside them:
 
 ::source{file="capsule-core/src/crypto/primitives.rs" symbol="params"}
 
@@ -135,9 +137,9 @@ P1. A wrap draws a 32-byte random salt and carries its parameters, so any device
 
 P2. A writer takes its cost from the device tier at wrap time.
 
-P3 (planned #1478). Wrap refuses parameters outside the bounds above.
+P3. Wrap refuses parameters outside the bounds above. Only a build for tests also takes a token cost, far below the floor, and no shipping build has that exception.
 
-P4 (planned #1478). Unwrap checks the declared parameters against the bounds before running Argon2id. Out of bounds is its own error, never "wrong passphrase".
+P4. Unwrap checks the declared parameters against the bounds before running Argon2id. Out of bounds is its own error, never "wrong passphrase".
 
 P5 (planned #1513). A passphrase verifier also uses a 32-byte salt. Upload links draw 16 bytes today.
 
@@ -319,12 +321,11 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 - Seals: `keys/master/tests.rs::a_seal_opens_only_for_its_own_purpose_and_context`.
 - MLS suite: `authority/openmls_authority/tests.rs::ciphersuite_is_pinned_xwing_0x004d` and `hpke_keys_are_derived_as_the_hpke_pq_draft_says`.
 
-Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against published vectors.
+Not tested: the compiled-in ML-DSA against published vectors.
 
 ## Gaps
 
 - [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711): hybrid signatures everywhere.
-- [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): the Argon2id bounds are not enforced.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
 - [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): authenticated suite id and key commitment.

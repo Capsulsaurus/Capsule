@@ -359,14 +359,11 @@ const FORMATS: &[Row] = &[
 const STORAGE: &[Row] = &[
     Row {
         scheme: "Library layout",
-        declared: "{CURRENT_LIBRARY_VERSION}; a peer's artifact states {SOURCE_LIBRARY_VERSION}",
-        constants: &[
-            (
-                "CURRENT_LIBRARY_VERSION",
-                "capsule-core/src/sidecar/library_version.rs",
-            ),
-            ("SOURCE_LIBRARY_VERSION", "capsule-cli/src/peer/sync.rs"),
-        ],
+        declared: "{CURRENT_LIBRARY_VERSION}, which a backup and a peer's artifact state too",
+        constants: &[(
+            "CURRENT_LIBRARY_VERSION",
+            "capsule-core/src/sidecar/library_version.rs",
+        )],
         bump: "Incompatible layout",
         class: "R, for an older value too",
     },

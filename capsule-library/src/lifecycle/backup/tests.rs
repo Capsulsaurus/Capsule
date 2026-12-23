@@ -687,6 +687,7 @@ fn escrow_round_trips_under_its_recovery_secret() {
     // The FFI/CLI callers use a `DeviceTier`; a test uses the fast cost directly through
     // the same `pwkdf::wrap` the tier resolves to, so the suite does not pay 256 MiB.
     let blob = capsule_core::crypto::pwkdf::wrap_with(
+        capsule_core::crypto::pwkdf::WrapPurpose::RecoveryEscrow,
         ws.account.master.as_bytes(),
         b"correct horse battery staple",
         Argon2Params {

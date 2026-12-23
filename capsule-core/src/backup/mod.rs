@@ -28,7 +28,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::label::Label;
 use crate::crypto::primitives::DeviceTier;
-use crate::crypto::pwkdf::{self, WrappedSecret};
+use crate::crypto::pwkdf::{self, WrapPurpose, WrappedSecret};
 use crate::crypto::{CryptoError, kdf, rng};
 
 /// The backup artifact format version.
@@ -106,7 +106,12 @@ pub fn escrow_master_key(
     passphrase: &[u8],
     tier: DeviceTier,
 ) -> Result<WrappedSecret, BackupError> {
-    Ok(pwkdf::wrap(master, passphrase, tier)?)
+    Ok(pwkdf::wrap(
+        WrapPurpose::RecoveryEscrow,
+        master,
+        passphrase,
+        tier,
+    )?)
 }
 
 /// Recover the master key from its escrow blob and the recovery passphrase. Zeroed on drop.
@@ -114,7 +119,7 @@ pub fn recover_master_key(
     blob: &WrappedSecret,
     passphrase: &[u8],
 ) -> Result<Zeroizing<[u8; 32]>, BackupError> {
-    let bytes = pwkdf::unwrap(blob, passphrase)?;
+    let bytes = pwkdf::unwrap(WrapPurpose::RecoveryEscrow, blob, passphrase)?;
     bytes
         .as_slice()
         .try_into()
@@ -133,6 +138,9 @@ pub enum VerifyOutcome {
     /// blob is stale after a rotation. Per the stale-cache rule the caller
     /// refreshes the blob and retries once before recording a failure.
     NotVerified,
+    /// The blob declares a derivation cost outside the accepted bounds, so nothing was tried.
+    /// Whoever served it is at fault: this is never reported as a wrong secret.
+    CostRefused,
 }
 
 /// Local-only verification that the user still holds the recovery secret:
@@ -145,8 +153,12 @@ pub fn verify_recovery_secret(
     passphrase: &[u8],
     device_master: &[u8; 32],
 ) -> VerifyOutcome {
-    let Ok(unwrapped) = recover_master_key(cached_escrow, passphrase) else {
-        return VerifyOutcome::NotVerified;
+    let unwrapped = match recover_master_key(cached_escrow, passphrase) {
+        Ok(unwrapped) => unwrapped,
+        Err(BackupError::Crypto(CryptoError::PasswordCost { .. })) => {
+            return VerifyOutcome::CostRefused;
+        }
+        Err(_) => return VerifyOutcome::NotVerified,
     };
     let tag_a = kdf::hkdf_sha512(unwrapped.as_slice(), b"", Label::RecoveryVerify, 32);
     let tag_b = kdf::hkdf_sha512(device_master, b"", Label::RecoveryVerify, 32);

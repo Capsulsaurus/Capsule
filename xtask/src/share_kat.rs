@@ -31,7 +31,7 @@ use capsule_core::crypto::encryption::{
 };
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::Amk;
-use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
 use capsule_core::sharing::{
     LINK_SECRET_LEN, OPAQUE_ID_LEN, ScopeMaterial, SharedAsset, WrappedScope, encapsulate_scope,
@@ -218,13 +218,9 @@ pub(crate) fn run(root: &Path, out_rel: &str) -> Result<()> {
     let file_key = [0x42u8; 32];
     let nonce_prefix = [0x07u8; NONCE_PREFIX_LEN];
 
-    // Small (fast) Argon2id params keep the fixture generation and the bun unwrap quick; the cost
-    // is self-describing in the wrapped material, so the recipient uses these same params.
-    let argon = Argon2Params {
-        mem_kib: 64,
-        t_cost: 1,
-        p_cost: 1,
-    };
+    // The cheapest cost a shipping build accepts, since the browser opens this with one. It is
+    // self-describing in the wrapped material, so the recipient uses these same params.
+    let argon = DeviceTier::LowRam.params();
 
     // An asset-scoped grant: the per-file key travels in the scope material directly.
     let material = ScopeMaterial::Asset { file_id, file_key };

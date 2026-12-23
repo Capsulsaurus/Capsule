@@ -344,7 +344,7 @@ design/core/crypto/envelopes	R3	5781d9d0cf316efe
 design/core/crypto/envelopes	R4	a59d3c2158069b80
 design/core/crypto/envelopes	R5	45c384faa27ef757
 design/core/crypto/envelopes	R6	fccae9db93a74bb6
-design/core/crypto/envelopes	R7	f8d472331cf7f864
+design/core/crypto/envelopes	R7	7ae75ddaf224bb00
 design/core/crypto/envelopes	S1	8f3668b4b0b14816
 design/core/crypto/envelopes	S2	2e45d29b58460dfd
 design/core/crypto/envelopes	S3	0980fc5473b9d035
@@ -595,7 +595,7 @@ design/cryptography/primitives	M1	81f6eec1af0296ef
 design/cryptography/primitives	M2	82ed408446f7e913
 design/cryptography/primitives	P1	a1b7051ddbc15df5
 design/cryptography/primitives	P2	7120eb87984eb985
-design/cryptography/primitives	P3	28f75afb5eae6063
+design/cryptography/primitives	P3	8676c26555d4c4fe
 design/cryptography/primitives	P4	c5fec99433230594
 design/cryptography/primitives	P5	239098e1279c678d
 design/cryptography/primitives	P6	408642ce3e9aa088

@@ -12,9 +12,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
+use capsule_core::backup::BackupError;
+use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::encryption::blob_ciphertext_hash;
 use capsule_core::crypto::keys::{HybridVerifyingKey, MasterKey};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
+use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_library::import::UploadPolicy;
 use capsule_library::library::{
     KeyPinError, ReleaseDecision, RetainReason, StorageVerdict, StorageVerifier,
@@ -47,6 +50,7 @@ use serde::Serialize;
 use thiserror::Error;
 use tracing::instrument;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::db::LocalDb;
 use crate::restore::{self, RestoreOptions, RestoreSummary};
@@ -620,6 +624,26 @@ pub async fn auth_recover(
     outcome
 }
 
+/// Open the account's escrow under each reading of the recovery secret. An escrow whose declared
+/// cost is refused is reported as that: no secret was tried, so none was wrong.
+fn open_escrow(
+    escrow: &WrappedSecret,
+    recovery_secret: &str,
+) -> Result<Zeroizing<[u8; 32]>, RemoteError> {
+    for candidate in recovery_secret_candidates(recovery_secret) {
+        match capsule_core::backup::recover_master_key(escrow, &candidate) {
+            Ok(master) => return Ok(master),
+            Err(BackupError::Crypto(error @ CryptoError::PasswordCost { .. })) => {
+                tracing::warn!(%error, "recover: the server's escrow declares a refused cost");
+                return Err(LifecycleError::Crypto(error).into());
+            }
+            Err(_) => {}
+        }
+    }
+    tracing::warn!("recover: the recovery secret did not open the escrow");
+    Err(RemoteError::WrongRecoverySecret)
+}
+
 /// The recovery itself, over a session somebody else is responsible for persisting.
 async fn recover_with(
     remote: &RemoteConfig,
@@ -647,15 +671,7 @@ async fn recover_with(
         "recover: fetched the escrow, the sealed identity and the album key escrows"
     );
 
-    let master = recovery_secret_candidates(recovery_secret)
-        .into_iter()
-        .find_map(|candidate| {
-            capsule_core::backup::recover_master_key(escrow.blob(), &candidate).ok()
-        })
-        .ok_or_else(|| {
-            tracing::warn!("recover: the recovery secret did not open the escrow");
-            RemoteError::WrongRecoverySecret
-        })?;
+    let master = open_escrow(escrow.blob(), recovery_secret)?;
 
     // `create_from_master` refuses a non-empty root, so whatever is under `library` after it
     // returns is this run's alone; `existed` says whether the root itself is.
