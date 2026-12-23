@@ -33,6 +33,31 @@ flowchart LR
     A -.-> Refuse
 ```
 
+## Where the Boundary Will Be
+
+Reading the network is a general problem, and this page solves it a second time. [euripos](https://github.com/getkono/euripos), the HTTP client planned for the SDK, already reads the interface, the cost and the data saver on Linux, macOS, Windows, iOS and Android, and reports what it cannot read as unknown. Once the SDK's transport is euripos, what the path **is** comes from there, and what Capsule **does** about it stays here ([#1709](https://github.com/Capsulsaurus/Capsule/issues/1709)).
+
+| Concern                                      | Today              | End goal                                                                          |
+| -------------------------------------------- | ------------------ | --------------------------------------------------------------------------------- |
+| Interface, cost, data saver                  | Reported by shells | euripos                                                                           |
+| Notice that the path changed                 | Reported by shells | euripos ([getkono/euripos#91](https://github.com/getkono/euripos/issues/91))      |
+| Connection class                             | `ConnectionClass`  | euripos ([getkono/euripos#92](https://github.com/getkono/euripos/issues/92))      |
+| Power, heat, background time                 | Reported by shells | Reported by shells: they are facts about the app and the device, not about a path |
+| Request classes, policy, consent, force-sync | This page          | This page                                                                         |
+| The web client's path                        | Not reported       | Reported by the page, since euripos does not run in a browser                     |
+
+:::rules[Moving the facts to euripos]{complete planned="#1709"}
+
+E1. A path fact has one source in a build: euripos where it runs, a shell's report elsewhere. The two are never merged, because a stale report would then overrule what the client can see.
+
+E2. A fact euripos reports as unknown is planned as metered, as a missing report is (:rule[P2]).
+
+E3. No product decision moves. euripos never learns what a request is for, and never holds one back on Capsule's behalf.
+
+:::
+
+The move waits for nothing on this page, and nothing here waits for it. Reports from the native apps and the admission layer are built first, on today's snapshot.
+
 ## Connection Classes
 
 The set is closed. No operating system reports `adverse`. It is derived from repeated resets and stalls in a sliding window and dropped after a clean run.
@@ -53,7 +78,7 @@ A report carries cost, reachability, interface, power, thermal state and how lon
 
 :::rules[The snapshot]{complete}
 
-P1. The SDK never probes the network itself.
+P1. The SDK never probes the network itself. This ends for path facts with :rule[E1].
 
 P2 (planned #1379). Until the first report a session plans as reachable and metered, so a shell that forgets to report loses bulk transfer instead of spending a user's data. Only a desktop shell or the command line may report unmetered without a signal from the system.
 
@@ -122,4 +147,4 @@ Nothing tests admission, an unreported path, or a native app's reports.
 
 ## Gaps
 
-[#1379](https://github.com/Capsulsaurus/Capsule/issues/1379) and [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458). The reconciliation gate refuses even metadata-only sync off an unmetered link, against the table above, until #1458.
+[#1379](https://github.com/Capsulsaurus/Capsule/issues/1379), [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458) and the move to euripos ([#1709](https://github.com/Capsulsaurus/Capsule/issues/1709)). The reconciliation gate refuses even metadata-only sync off an unmetered link, against the table above, until #1458.
