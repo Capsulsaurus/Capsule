@@ -901,6 +901,7 @@ impl Workspace {
             );
         }
         self.restore_assets();
+        self.remove_unnamed_fetches();
         Ok(())
     }
 

@@ -461,6 +461,29 @@ fn a_purge_removes_what_a_fetch_of_the_asset_left_even_when_it_is_interrupted() 
     assert_eq!((exist(1), exist(2)), (0, 2));
 }
 
+/// An earlier build named a file still arriving by its ciphertext alone, so neither a fetch nor a
+/// purge can tell whose it is. The next open removes it, and nothing else that is there.
+#[test]
+fn an_open_removes_a_cut_off_fetch_that_names_no_asset() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (staging, resumable) = {
+        let (ws, ids) = library(&lib, &src, 1);
+        let staging = ws.fetch_dir().join(FETCH_STAGING_DIR);
+        let resumable = staging.join(fetch_staging_name(&ids[0], &"ab".repeat(32)));
+        (staging, resumable)
+    };
+    let unnamed = staging.join(format!("{}.opening", "cd".repeat(32)));
+    let foreign = staging.join("notes.txt");
+    fs::create_dir_all(&staging).unwrap();
+    for path in [&resumable, &unnamed, &foreign] {
+        fs::write(path, b"plaintext").unwrap();
+    }
+
+    Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert!(!unnamed.exists());
+    assert!(resumable.exists() && foreign.exists());
+}
+
 /// The marker names the chain head it purges, so it can never purge an asset whose chain moved
 /// on: one restored, or deleted again with a new window.
 #[test]

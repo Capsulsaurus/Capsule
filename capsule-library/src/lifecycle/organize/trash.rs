@@ -233,6 +233,39 @@ impl Workspace {
         Ok(())
     }
 
+    /// Remove each file an earlier build left cut off in [`fetch_dir`](Self::fetch_dir) under its
+    /// ciphertext's address alone, `{hash}.opening`. No fetch goes on from one, and no purge can
+    /// tell whose plaintext it is. A failure leaves the file for the next open, so it is logged and
+    /// not returned.
+    #[tracing::instrument(skip_all)]
+    pub(in crate::lifecycle) fn remove_unnamed_fetches(&self) {
+        let staging = self.fetch_dir().join(FETCH_STAGING_DIR);
+        let entries = match fs::read_dir(&staging) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            Err(error) => {
+                tracing::warn!(staging = %staging.display(), %error, "workspace open: could not list the originals still arriving");
+                return;
+            }
+        };
+        let mut removed = 0;
+        for path in entries.filter_map(|entry| Some(entry.ok()?.path())) {
+            let unnamed = path
+                .file_name()
+                .and_then(|name| name.to_str()?.strip_suffix(".opening"))
+                .is_some_and(|hash| Hash32::from_hex(hash).is_ok());
+            if unnamed && let Err(error) = remove_if_present(&path, &mut removed) {
+                tracing::warn!(%error, "workspace open: could not remove a cut-off fetch; the next open retries");
+            }
+        }
+        if removed > 0 {
+            tracing::info!(
+                removed,
+                "workspace open: removed cut-off fetches that name no asset"
+            );
+        }
+    }
+
     /// Soft-delete: emit a `delete` record carrying a signed retention window.
     pub fn soft_delete(&mut self, asset_id: &Uuid, retain_days: i64) -> Result<()> {
         // Timestamp arithmetic is absolute, so a retention "day" is exactly 24 h — the
