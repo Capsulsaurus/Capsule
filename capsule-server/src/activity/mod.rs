@@ -198,11 +198,14 @@ pub enum ActivityKind {
     /// A sign-in was refused before its password was checked, because too many had failed at the
     /// address or on the device.
     SignInThrottled,
+    /// A spent refresh token was presented again, so every session of its sign-in was closed; one
+    /// event per session.
+    LineageRevoked,
 }
 
 impl ActivityKind {
     /// Every kind, in the order design/activity-log.md lists them.
-    pub const ALL: [Self; 27] = [
+    pub const ALL: [Self; 28] = [
         Self::AccountRegistered,
         Self::SignInPassword,
         Self::SignInPasswordRefused,
@@ -230,6 +233,7 @@ impl ActivityKind {
         Self::SessionsRevokedByOperator,
         Self::TotpRemovedByOperator,
         Self::SignInThrottled,
+        Self::LineageRevoked,
     ];
 
     /// The name this kind travels under, on the wire, in its column and in a log field.
@@ -262,6 +266,7 @@ impl ActivityKind {
             Self::SessionsRevokedByOperator => "sessions.revoked_by_operator",
             Self::TotpRemovedByOperator => "totp.removed_by_operator",
             Self::SignInThrottled => "sign_in.throttled",
+            Self::LineageRevoked => "session.lineage_revoked",
         }
     }
 

@@ -51,6 +51,11 @@ pub struct SessionRecord {
     /// that spans a rotation names this rather than [`Self::session_id`], which the rotation
     /// replaces. An identifier, not a secret.
     pub lineage: LineageId,
+    /// The session whose refresh opened this one, or `None` for the session a sign-in opened.
+    ///
+    /// What tells a retried refresh from a replayed one: only the token of *this* session, and
+    /// only shortly after [`Self::created_at`], is answered with the successor it already bought.
+    pub rotated_from: Option<SessionId>,
     /// When this session *record* was minted.
     ///
     /// A refresh rotates the session, so this moves every time — it is the age of the record,
@@ -197,11 +202,28 @@ pub trait AuthStateStore: std::fmt::Debug + Send + Sync {
 
     /// The live session of `lineage`, or `None` if the lineage has ended.
     ///
-    /// At most one exists: a refresh closes a lineage's session before it opens the successor.
+    /// At most one exists: [`Self::rotate_session`] closes a lineage's session as it opens the
+    /// successor.
     fn session_of_lineage<'a>(
         &'a self,
         lineage: &'a LineageId,
     ) -> StoreFuture<'a, Option<SessionRecord>>;
+
+    /// Close `presented` and open `successor` in its place, as one step.
+    ///
+    /// Returns whether it did. `false` means `presented` was not live, and then nothing was
+    /// opened. No other operation sees a moment with neither session or with both, so of two
+    /// refreshes racing on one token exactly one rotates and the other finds the successor, and
+    /// a revocation of the lineage or the account either ends `presented` first or ends
+    /// `successor` too.
+    fn rotate_session<'a>(
+        &'a self,
+        presented: &'a SessionId,
+        successor: SessionRecord,
+    ) -> StoreFuture<'a, bool>;
+
+    /// Close every live session of `lineage`, returning the records removed, oldest first.
+    fn close_lineage<'a>(&'a self, lineage: &'a LineageId) -> StoreFuture<'a, Vec<SessionRecord>>;
 
     /// Close one session, returning the record that was removed.
     ///

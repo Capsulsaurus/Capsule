@@ -143,6 +143,7 @@ fn lineage_record(id: &str, opened_at: Timestamp) -> SessionRecord {
         session_id: SessionId::new(id),
         user_id: UserId::new("lineage-user"),
         lineage: crate::store::LineageId::new("lineage"),
+        rotated_from: None,
         created_at: opened_at,
         authenticated_at: Timestamp::UNIX_EPOCH,
         signed_in_at: Timestamp::UNIX_EPOCH,

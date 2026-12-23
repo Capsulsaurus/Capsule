@@ -37112,7 +37112,7 @@
           "auth"
         ],
         "summary": "Exchange a refresh token for a new pair, rotating the session.",
-        "description": "The presented session is **closed** and a new one opened in its place, so a refresh token is\ngood exactly once. The session's advisory provenance — its cohort hash and device id — is\ncarried across the rotation, or the devices listing would lose track of a device every time\nits tokens turned over.",
+        "description": "The presented session is **closed** and a new one opened in its place, so a refresh token is\ngood exactly once. The session's advisory provenance — its cohort hash and device id — is\ncarried across the rotation, or the devices listing would lose track of a device every time\nits tokens turned over.\n\n# A token presented twice\n\nWithin a minute of the rotation, and while its successor has not itself been refreshed, the\nanswer is a fresh pair for that successor: a client whose response was lost retries so.\nOtherwise two parties hold the token and the server cannot tell which is the thief, so every\nsession the sign-in led to is closed and both must sign in again.",
         "operationId": "refresh_token",
         "requestBody": {
           "content": {
@@ -38703,7 +38703,7 @@
           "current_password": {
             "type": "string",
             "minLength": 1,
-            "description": "The password currently in use, which authorizes the change.\n\nVerified through the same directory method a sign-in uses, so a locked account is locked\nhere too."
+            "description": "The password currently in use, which authorizes the change.\n\nVerified through the same directory method a sign-in uses, a few times per session."
           },
           "new_password": {
             "type": "string",

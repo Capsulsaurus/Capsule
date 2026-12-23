@@ -655,10 +655,12 @@ pub async fn register_user(
     // `authenticated_at`, because registering *is* a credential presentation and a freshness
     // gate measuring from anything else would be measuring from nothing.
     let session_id = new_session_id();
+    let lineage = new_lineage();
     let record = SessionRecord {
         session_id: session_id.clone(),
         user_id: user.clone(),
-        lineage: new_lineage(),
+        lineage: lineage.clone(),
+        rotated_from: None,
         created_at: now,
         authenticated_at: now,
         signed_in_at: now,
@@ -681,7 +683,7 @@ pub async fn register_user(
 
     let issued = auth
         .tokens()
-        .issue(&user, &session_id, refresh_ttl)
+        .issue(&user, &session_id, &lineage, refresh_ttl)
         .map_err(|error| {
             tracing::error!(%error, "a token pair could not be signed");
             RegisterRejection::unavailable()
@@ -898,11 +900,13 @@ pub(super) async fn open_session_for(
     let cohort_hash = normalize_cohort_hash(cohort_hash);
     let device_id = normalize_device_id(device_id);
     let session_id = new_session_id();
+    let lineage = new_lineage();
 
     let record = SessionRecord {
         session_id: session_id.clone(),
         user_id: user.clone(),
-        lineage: new_lineage(),
+        lineage: lineage.clone(),
+        rotated_from: None,
         created_at: now,
         // When the credential behind this sign-in was proved, which only the door knows: a
         // password was typed just now, a provider may have answered from an old cookie. A
@@ -941,7 +945,7 @@ pub(super) async fn open_session_for(
     // constant — a refresh token that outlives its session record verifies and then fails.
     let issued = auth
         .tokens()
-        .issue(user, &session_id, refresh_ttl)
+        .issue(user, &session_id, &lineage, refresh_ttl)
         .map_err(|error| StoreError::Unavailable {
             store: "session tokens",
             detail: error.to_string(),
@@ -972,18 +976,25 @@ pub(super) struct SignIn<'a> {
     pub(super) authenticated_at: jiff::Timestamp,
 }
 
-/// How long a refresh token minted for `record`, opened at `now`, may live.
+/// How long after a rotation its presented token still answers with the successor.
 ///
-/// Exactly as long as the store keeps the record: the sliding window, clipped to the lineage's
-/// hard cap. A token that outlived its record would verify and then fail, and one that died
-/// before it would sign out a device the design says is still signed in.
+/// A client whose response was lost holds only the token it already spent, and asks again within
+/// seconds. Past this it is taken for a copy.
+const REFRESH_RETRY_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_secs(60);
+
+/// How long from `now` a refresh token minted for `record` may live.
+///
+/// Exactly as long as the store keeps the record, which was opened at its `created_at`: the
+/// sliding window, clipped to the lineage's hard cap. A token that outlived its record would
+/// verify and then fail, and one that died before it would sign out a device the design says is
+/// still signed in.
 fn refresh_lifetime(
     auth: &AuthContext,
     record: &SessionRecord,
     now: jiff::Timestamp,
 ) -> jiff::SignedDuration {
     auth.sessions()
-        .expires_at(record, now)
+        .expires_at(record, record.created_at)
         .duration_since(now)
         .max(jiff::SignedDuration::ZERO)
 }
@@ -994,14 +1005,22 @@ fn refresh_lifetime(
 /// good exactly once. The session's advisory provenance — its cohort hash and device id — is
 /// carried across the rotation, or the devices listing would lose track of a device every time
 /// its tokens turned over.
+///
+/// # A token presented twice
+///
+/// Within a minute of the rotation, and while its successor has not itself been refreshed, the
+/// answer is a fresh pair for that successor: a client whose response was lost retries so.
+/// Otherwise two parties hold the token and the server cannot tell which is the thief, so every
+/// session the sign-in led to is closed and both must sign in again.
 #[kynos::post("/v1/auth/refresh", operation_id = "refresh_token", tag = AuthTag)]
 pub async fn refresh_token(
     Inject(auth): Inject<AuthContext>,
+    Inject(activity): Inject<ActivityContext>,
     Json(request): Json<RefreshRequest>,
 ) -> Result<Json<TokenResponse>, RefreshRejection> {
     // `TokenKind::Refresh` is the argument, not a check somebody has to remember: the Salvo
     // handler never inspected the token's scopes, so an *access* token rotated a session there.
-    let VerifiedToken { user, session } = auth
+    let presented = auth
         .tokens()
         .verify(&request.refresh_token, TokenKind::Refresh)
         .map_err(|error| {
@@ -1009,20 +1028,50 @@ pub async fn refresh_token(
             RefreshRejection::session_expired()
         })?;
 
-    let Some(record) = auth
+    let live = auth
         .sessions()
-        .read_session(&session)
+        .read_session(&presented.session)
         .await
         .map_err(|error| {
             store_unavailable(&error, "read a session for refresh");
             RefreshRejection::unavailable()
-        })?
-    else {
-        tracing::info!(session_id = %session, "a refresh was refused: no live session");
-        return Err(RefreshRejection::session_expired());
+        })?;
+    let successor = match live {
+        Some(record) => rotate(&auth, &presented, record).await?,
+        None => None,
+    };
+    let current = match successor {
+        Some(successor) => successor,
+        None => answer_spent(&auth, &activity, &presented).await?,
     };
 
-    if record.user_id != user {
+    let refresh_ttl = refresh_lifetime(&auth, &current, auth.clock().now());
+    let issued = auth
+        .tokens()
+        .issue(
+            &current.user_id,
+            &current.session_id,
+            &current.lineage,
+            refresh_ttl,
+        )
+        .map_err(|error| {
+            tracing::error!(%error, "a rotated token pair could not be signed");
+            RefreshRejection::unavailable()
+        })?;
+    Ok(Json(TokenResponse::from(issued)))
+}
+
+/// Replace `record`, the live session `presented` names, with a successor.
+///
+/// `None` when something closed the session first: a concurrent sign-out, or another refresh of
+/// the same token. The token is then spent, whichever it was.
+async fn rotate(
+    auth: &AuthContext,
+    presented: &VerifiedToken,
+    record: SessionRecord,
+) -> Result<Option<SessionRecord>, RefreshRejection> {
+    let session = &presented.session;
+    if record.user_id != presented.user {
         // Unreachable while the signing key is the server's alone — both halves came out of one
         // token this server signed — and kept because "unreachable while a key is secret" is
         // exactly the assumption worth a cheap check.
@@ -1033,34 +1082,21 @@ pub async fn refresh_token(
         return Err(RefreshRejection::session_expired());
     }
 
-    // Close before opening. If the process dies between the two the user re-authenticates,
-    // which is the safe direction; the other order would leave the presented refresh token
-    // still spending a live session, which is the property rotation exists to remove.
-    let closed = auth
-        .sessions()
-        .close_session(&session)
-        .await
-        .map_err(|error| {
-            store_unavailable(&error, "close a session for refresh");
-            RefreshRejection::unavailable()
-        })?;
-    if closed.is_none() {
-        // It was live a moment ago, so something else closed it — a concurrent logout, or a
-        // second refresh racing this one. Either way this token has nothing left to spend.
-        tracing::info!(session_id = %session, "a refresh lost the race to rotate its session");
-        return Err(RefreshRejection::session_expired());
-    }
-
     // The lifetimes this process was configured with, measured from the issuance that last
     // opened the record. The store already drops a record at the deadline it was opened under,
     // but a restart may have lowered `SESSION_TTL_DAYS` or `SESSION_HARD_CAP_DAYS` since: a
     // record idle past the new window, or a lineage past the new cap, is still held under the
     // old deadline and must end here rather than rotate into an already-expired successor.
-    // Past this check the successor below has life left under both, so its refresh token is
-    // minted for what remains of the window clipped to the cap.
     let now = auth.clock().now();
     let deadline = auth.sessions().expires_at(&record, record.created_at);
     if deadline <= now {
+        auth.sessions()
+            .close_session(session)
+            .await
+            .map_err(|error| {
+                store_unavailable(&error, "close a session past its lifetime");
+                RefreshRejection::unavailable()
+            })?;
         tracing::info!(
             session_id = %session,
             %deadline,
@@ -1068,51 +1104,105 @@ pub async fn refresh_token(
         );
         return Err(RefreshRejection::session_expired());
     }
-    let rotated = new_session_id();
-    let successor = SessionRecord {
-        session_id: rotated.clone(),
-        user_id: record.user_id.clone(),
-        lineage: record.lineage,
-        created_at: now,
-        // **Carried forward, not reset.** A refresh proves possession of a refresh token, which
-        // is not a credential presentation — resetting this would make every re-authentication
-        // gate satisfiable by waiting fifteen minutes, which is the same as not having one.
-        authenticated_at: record.authenticated_at,
-        // Carried forward for the same reason, and with higher stakes: resetting this would
-        // turn the hard cap into one more sliding window, so a stolen token refreshed daily
-        // would never die.
-        signed_in_at: record.signed_in_at,
-        last_active_at: now,
-        user_agent: record.user_agent,
-        ip_address: record.ip_address,
-        cohort_hash: record.cohort_hash,
-        device_id: record.device_id,
-    };
-    let refresh_ttl = refresh_lifetime(&auth, &successor, now);
 
-    auth.sessions()
-        .open_session(successor)
+    let successor = SessionRecord {
+        session_id: new_session_id(),
+        rotated_from: Some(session.clone()),
+        created_at: now,
+        last_active_at: now,
+        // **`authenticated_at` is carried forward, not reset.** A refresh proves possession of a
+        // refresh token, which is not a credential presentation — resetting it would make every
+        // re-authentication gate satisfiable by waiting fifteen minutes. `signed_in_at` is
+        // carried for the same reason and with higher stakes: resetting it would turn the hard
+        // cap into one more sliding window, so a stolen token refreshed daily would never die.
+        ..record
+    };
+    // One step, so no crash and no concurrent request sees the lineage without a session.
+    let rotated = auth
+        .sessions()
+        .rotate_session(session, successor.clone())
         .await
         .map_err(|error| {
-            store_unavailable(&error, "open the rotated session");
+            store_unavailable(&error, "rotate a session");
             RefreshRejection::unavailable()
         })?;
-
-    let issued = auth
-        .tokens()
-        .issue(&record.user_id, &rotated, refresh_ttl)
-        .map_err(|error| {
-            tracing::error!(%error, "a rotated token pair could not be signed");
-            RefreshRejection::unavailable()
-        })?;
-
+    if !rotated {
+        tracing::info!(session_id = %session, "a refresh lost the race to rotate its session");
+        return Ok(None);
+    }
     tracing::info!(
-        user_id = %record.user_id,
+        user_id = %successor.user_id,
         closed_session_id = %session,
-        session_id = %rotated,
+        session_id = %successor.session_id,
         "rotated a session"
     );
-    Ok(Json(TokenResponse::from(issued)))
+    Ok(Some(successor))
+}
+
+/// Answer a refresh token whose session is closed.
+///
+/// The successor it bought when this is a prompt retry. A refusal otherwise, and when the lineage
+/// is still alive every session of it is closed first: somebody else is refreshing it.
+async fn answer_spent(
+    auth: &AuthContext,
+    activity: &ActivityContext,
+    presented: &VerifiedToken,
+) -> Result<SessionRecord, RefreshRejection> {
+    let session = &presented.session;
+    let Some(lineage) = &presented.lineage else {
+        tracing::info!(session_id = %session, "a refresh was refused: no live session");
+        return Err(RefreshRejection::session_expired());
+    };
+    let live = auth
+        .sessions()
+        .session_of_lineage(lineage)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "read the lineage of a spent refresh token");
+            RefreshRejection::unavailable()
+        })?
+        .filter(|live| live.user_id == presented.user);
+    let Some(live) = live else {
+        tracing::info!(session_id = %session, "a refresh was refused: its lineage has ended");
+        return Err(RefreshRejection::session_expired());
+    };
+
+    let age = auth.clock().now().duration_since(live.created_at);
+    if live.rotated_from.as_ref() == Some(session) && age <= REFRESH_RETRY_WINDOW {
+        tracing::info!(
+            closed_session_id = %session,
+            session_id = %live.session_id,
+            "a refresh was retried: answering with the successor it opened"
+        );
+        return Ok(live);
+    }
+
+    let closed = auth
+        .sessions()
+        .close_lineage(lineage)
+        .await
+        .map_err(|error| {
+            store_unavailable(&error, "close a reused lineage");
+            RefreshRejection::unavailable()
+        })?;
+    tracing::warn!(
+        user_id = %presented.user,
+        session_id = %session,
+        %lineage,
+        closed = closed.len(),
+        "a spent refresh token was replayed: its lineage was revoked"
+    );
+    for record in &closed {
+        activity
+            .record(
+                &presented.user,
+                ActivityKind::LineageRevoked,
+                None,
+                Some(record.session_id.as_str()),
+            )
+            .await;
+    }
+    Err(RefreshRejection::session_expired())
 }
 
 /// End the session the presented access token was issued against.

@@ -19,8 +19,6 @@ A log of security events is an attractive target and a possible leak. It must no
 
 **The log can lose events, by design.** An event is written after the action, and a store that cannot record it loses the event and lets the action stand. Events written off the response path are dropped past a bound, and when the server stops. The age and count bounds remove old ones. Coalescing lives in memory, so a restart may write an event again. The operator with the database can read and change the table. It is a record for the user and no proof against the operator.
 
-Today it also lacks an event that its design calls for: a lineage revoked for reuse ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
-
 ## Design
 
 ```mermaid title="From an act to an event"
@@ -67,7 +65,7 @@ E1. Every fetch of the master-key escrow or the sealed identity is recorded, wit
 
 E2. A sign-in refused by the address delay is recorded as throttled, against the account at that address if there is one.
 
-E3 (planned #1438). A lineage revoked for reuse records one event per closed session.
+E3. A lineage revoked for reuse records one event per closed session.
 
 E4. An operator's revocation of every session is recorded, and so is a second factor the operator removed.
 
@@ -126,6 +124,8 @@ S4. No blob request makes a store write of its own or waits on one.
 
 `activity.rs::a_throttled_sign_in_is_recorded_against_the_account_at_the_address` covers :rule[E2].
 
+`auth.rs::a_replayed_refresh_token_ends_its_lineage_and_no_other` covers :rule[E3].
+
 ## Gaps
 
-:rule[E3].
+None.

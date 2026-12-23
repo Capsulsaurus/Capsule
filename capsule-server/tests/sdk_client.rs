@@ -435,7 +435,9 @@ async fn a_refresh_rotates_the_pair_and_closes_the_one_it_replaced() {
         "a refresh mints a new pair; a client that stored the old one stored a dead one"
     );
 
-    // And the pair it replaced is genuinely gone: resuming from it cannot refresh again.
+    // And the pair it replaced is genuinely gone: resuming from it cannot refresh again, once
+    // the minute in which a lost response may be retried is over.
+    fixture.clock.advance(jiff::SignedDuration::from_secs(61));
     let stale = AuthClient::new(&format!("{base_url}/v1/auth"))
         .expect("a base url")
         .resume(before)

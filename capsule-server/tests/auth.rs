@@ -13,9 +13,10 @@
 
 mod support;
 
+use capsule_server::activity::{ActivityKind, ActivityStore as _};
 use capsule_server::auth::{ACCESS_TOKEN_TTL, TokenKind};
 use capsule_server::routes::auth::TokenResponse;
-use capsule_server::store::{AuthStateStore, Clock, SessionId};
+use capsule_server::store::{AuthStateStore, Clock, LineageId, SessionId};
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
 use serde_json::json;
@@ -665,35 +666,124 @@ async fn a_lowered_hard_cap_ends_a_lineage_past_it_rather_than_rotating_it() {
     fixture.client.assert_conformance();
 }
 
-#[tokio::test]
-async fn a_refresh_token_is_spent_by_the_first_use() {
-    let fixture = Fixture::working();
-
-    let first: TokenResponse = post_json!(
-        fixture.client,
-        "/v1/auth/login",
-        json!({ "email": EMAIL, "password": PASSWORD })
-    )
-    .assert_status(StatusCode::OK)
-    .json();
-
+/// Present `token` to the refresh route.
+async fn present_refresh(fixture: &Fixture, token: &str) -> kynos::test::TestResponse {
     post_json!(
         fixture.client,
         "/v1/auth/refresh",
-        json!({ "refresh_token": first.refresh_token })
+        json!({ "refresh_token": token })
     )
-    .assert_status(StatusCode::OK);
+}
 
-    let replayed: serde_json::Value = post_json!(
-        fixture.client,
-        "/v1/auth/refresh",
-        json!({ "refresh_token": first.refresh_token })
-    )
-    .assert_status(StatusCode::UNAUTHORIZED)
-    .json();
+/// The account's events of `kind`, each with its subject.
+async fn subjects_of(fixture: &Fixture, kind: ActivityKind) -> Vec<Option<String>> {
+    fixture.activity_settled().await;
+    fixture
+        .activity
+        .recent(&user(), jiff::Timestamp::MIN, 1_000)
+        .await
+        .expect("the in-memory log reads")
+        .into_iter()
+        .filter(|event| event.kind == kind)
+        .map(|event| event.subject)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_replayed_refresh_token_ends_its_lineage_and_no_other() {
+    let fixture = Fixture::working();
+    let first = login(&fixture).await;
+    let elsewhere = login(&fixture).await;
+    let stolen: TokenResponse = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    let live = fixture
+        .tokens
+        .verify(&stolen.refresh_token, TokenKind::Refresh)
+        .expect("verifies")
+        .session;
+
+    // Past the retry window, the spent token appearing again means two parties hold it.
+    fixture.clock.advance(SignedDuration::from_secs(61));
+    let replayed: serde_json::Value = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED)
+        .json();
     assert_eq!(code_of(&replayed), "error.auth.session_expired");
 
+    present_refresh(&fixture, &stolen.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked).await,
+        [Some(live.as_str().to_owned())],
+        "one event for the one session closed"
+    );
+    present_refresh(&fixture, &elsewhere.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
+
     fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn a_prompt_retry_of_a_refresh_answers_with_the_same_successor() {
+    let fixture = Fixture::working();
+    let first = login(&fixture).await;
+    let session_of = |pair: &TokenResponse| {
+        fixture
+            .tokens
+            .verify(&pair.refresh_token, TokenKind::Refresh)
+            .expect("verifies")
+            .session
+    };
+    let lost: TokenResponse = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+
+    fixture.clock.advance(SignedDuration::from_secs(60));
+    let retried: TokenResponse = present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::OK)
+        .json();
+    assert_eq!(session_of(&retried), session_of(&lost));
+
+    // Once the successor has itself been refreshed the first token is a copy, however soon.
+    present_refresh(&fixture, &retried.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
+    present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked)
+            .await
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_token_of_a_signed_out_lineage_is_only_refused() {
+    let fixture = Fixture::working();
+    let first = login(&fixture).await;
+    fixture
+        .client
+        .post("/v1/auth/logout")
+        .header("authorization", &format!("Bearer {}", first.access_token))
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    present_refresh(&fixture, &first.refresh_token)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    assert!(
+        subjects_of(&fixture, ActivityKind::LineageRevoked)
+            .await
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -788,13 +878,23 @@ async fn refresh_refuses_an_expired_token_a_forgery_and_an_unknown_session_alike
     // A token this server never signed.
     let stranger = support::signer(fixture.clock.clone());
     let forged = stranger
-        .issue(&user(), &SessionId::new("whatever"), SESSION_TTL)
+        .issue(
+            &user(),
+            &SessionId::new("whatever"),
+            &LineageId::new("l"),
+            SESSION_TTL,
+        )
         .expect("the stranger signs");
 
     // A correctly signed token naming a session the store does not hold.
     let orphan = fixture
         .tokens
-        .issue(&user(), &SessionId::new("never-opened"), SESSION_TTL)
+        .issue(
+            &user(),
+            &SessionId::new("never-opened"),
+            &LineageId::new("l"),
+            SESSION_TTL,
+        )
         .expect("the server's signer signs");
 
     for candidate in [forged.refresh_token, orphan.refresh_token] {
@@ -847,6 +947,7 @@ async fn refresh_refuses_a_token_whose_subject_does_not_own_the_session() {
         .issue(
             &capsule_server::store::UserId::new("somebody-else"),
             &session,
+            &LineageId::new("l"),
             SESSION_TTL,
         )
         .expect("the server's signer signs");

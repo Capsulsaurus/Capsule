@@ -1,5 +1,5 @@
-//! The columns the sign-in rules need: which sign-in a session descends from, and which session
-//! an identity-provider ceremony re-authenticates. The account lockout's columns go: no account is
+//! The columns the sign-in rules need: which sign-in a session descends from, which session its
+//! refresh closed, and which session an identity-provider ceremony re-authenticates. The account lockout's columns go: no account is
 //! ever locked (ADR-0024).
 //!
 //! A session open when this runs becomes a lineage of its own, named by its session id: nothing
@@ -11,7 +11,7 @@ use sea_orm_migration::prelude::*;
 pub(crate) struct Migration;
 
 const UP: &str = r"
-ALTER TABLE auth_sessions ADD COLUMN lineage TEXT;
+ALTER TABLE auth_sessions ADD COLUMN lineage TEXT, ADD COLUMN rotated_from TEXT;
 UPDATE auth_sessions SET lineage = session_id;
 ALTER TABLE auth_sessions ALTER COLUMN lineage SET NOT NULL;
 CREATE INDEX idx_auth_sessions_lineage ON auth_sessions (lineage);
@@ -29,7 +29,7 @@ ALTER TABLE accounts
 ALTER TABLE oidc_authorizations DROP COLUMN reauthenticates;
 
 DROP INDEX idx_auth_sessions_lineage;
-ALTER TABLE auth_sessions DROP COLUMN lineage;
+ALTER TABLE auth_sessions DROP COLUMN rotated_from, DROP COLUMN lineage;
 ";
 
 #[async_trait::async_trait]

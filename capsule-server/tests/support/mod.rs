@@ -2433,6 +2433,24 @@ impl AuthStateStore for SwitchableSessions {
         self.inner.mark_authenticated(session, at)
     }
 
+    fn rotate_session<'a>(
+        &'a self,
+        presented: &'a SessionId,
+        successor: SessionRecord,
+    ) -> StoreFuture<'a, bool> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.rotate_session(presented, successor)
+    }
+
+    fn close_lineage<'a>(&'a self, lineage: &'a LineageId) -> StoreFuture<'a, Vec<SessionRecord>> {
+        if self.is_down_past_the_door() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.close_lineage(lineage)
+    }
+
     fn close_session<'a>(
         &'a self,
         session: &'a SessionId,
@@ -5211,6 +5229,7 @@ impl Fixture {
             .open_session(SessionRecord {
                 session_id: session.clone(),
                 lineage: LineageId::new(session.as_str()),
+                rotated_from: None,
                 user_id: UserId::new(user_id),
                 created_at: now,
                 authenticated_at: now,
@@ -5225,7 +5244,12 @@ impl Fixture {
             .expect("the double opens a session");
         let issued = self
             .tokens
-            .issue(&UserId::new(user_id), &session, SESSION_TTL)
+            .issue(
+                &UserId::new(user_id),
+                &session,
+                &LineageId::new(session.as_str()),
+                SESSION_TTL,
+            )
             .expect("the signer mints");
         format!("Bearer {}", issued.access_token)
     }

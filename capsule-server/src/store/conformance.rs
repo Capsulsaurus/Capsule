@@ -143,6 +143,7 @@ fn session(case: &str, tag: &str, user: &str, offset: i64) -> SessionRecord {
         session_id: SessionId::new(format!("{case}-sid-{tag}")),
         user_id: UserId::new(format!("{case}-{user}")),
         lineage: LineageId::new(format!("{case}-lineage-{tag}")),
+        rotated_from: Some(SessionId::new(format!("{case}-sid-before-{tag}"))),
         created_at,
         authenticated_at: created_at,
         signed_in_at: created_at,
@@ -542,6 +543,66 @@ pub async fn a_past_cap_lineage_does_not_hide_a_live_one(h: &dyn Harness) {
         ),
         vec![live],
         "and a revoke-all still reaches it"
+    );
+}
+
+/// `successor` takes `record`'s place in its lineage.
+fn successor_of(record: &SessionRecord, tag: &str) -> SessionRecord {
+    SessionRecord {
+        session_id: SessionId::new(format!("{}-{tag}", record.session_id)),
+        rotated_from: Some(record.session_id.clone()),
+        ..record.clone()
+    }
+}
+
+/// A rotation swaps one session for its successor, once: a second one on the same session opens
+/// nothing.
+pub async fn a_session_rotates_once(h: &dyn Harness) {
+    let store = h.auth();
+    let first = session("rotate", "a", "user", 0);
+    ok(store.open_session(first.clone()).await, "open it");
+    let (one, two) = tokio::join!(
+        store.rotate_session(&first.session_id, successor_of(&first, "one")),
+        store.rotate_session(&first.session_id, successor_of(&first, "two")),
+    );
+    let (one, two) = (ok(one, "rotate it"), ok(two, "rotate it again"));
+    assert!(one ^ two, "exactly one of two racing rotations lands");
+    let winner = successor_of(&first, if one { "one" } else { "two" });
+    assert_eq!(
+        ok(store.sessions_for_user(&first.user_id).await, "list them"),
+        vec![winner.clone()],
+        "the presented session is gone and one successor stands"
+    );
+    assert_eq!(
+        ok(store.read_session(&winner.session_id).await, "read it"),
+        Some(winner)
+    );
+}
+
+/// Closing a lineage ends every session of it and no other sign-in's, and a rotation that lost
+/// to it opens nothing.
+pub async fn closing_a_lineage_ends_its_sessions_and_no_others(h: &dyn Harness) {
+    let store = h.auth();
+    let first = session("close-lineage", "a", "user", 0);
+    let other = session("close-lineage", "b", "user", 1);
+    ok(store.open_session(first.clone()).await, "open it");
+    ok(store.open_session(other.clone()).await, "open another");
+
+    let successor = successor_of(&first, "next");
+    let (closed, rotated) = tokio::join!(
+        store.close_lineage(&first.lineage),
+        store.rotate_session(&first.session_id, successor.clone()),
+    );
+    let (closed, rotated) = (ok(closed, "close the lineage"), ok(rotated, "rotate it"));
+    let expected = if rotated { successor } else { first.clone() };
+    assert_eq!(closed, vec![expected], "whichever came first, it is ended");
+    assert_eq!(
+        ok(store.sessions_for_user(&first.user_id).await, "list them"),
+        vec![other]
+    );
+    assert_eq!(
+        ok(store.close_lineage(&first.lineage).await, "close it again"),
+        vec![]
     );
 }
 
@@ -2284,6 +2345,8 @@ pub async fn run_all(h: &dyn Harness) {
     a_past_cap_lineage_does_not_hide_a_live_one(h).await;
     restoring_a_session_keeps_its_original_deadline(h).await;
     a_lineage_is_read_through_its_live_session(h).await;
+    a_session_rotates_once(h).await;
+    closing_a_lineage_ends_its_sessions_and_no_others(h).await;
 
     upload_session_round_trips_every_field(h).await;
     uploader_listing_is_ordered_and_scoped(h).await;

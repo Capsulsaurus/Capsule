@@ -49,7 +49,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 
 use super::account_key::AddressHash;
-use crate::store::{Clock, SessionId, UserId};
+use crate::store::{Clock, LineageId, SessionId, UserId};
 
 /// The issuer every Capsule token carries and every Capsule token is checked against.
 ///
@@ -126,6 +126,10 @@ struct Claims {
     /// completes hands the device a token bound to that address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     address: Option<String>,
+    /// The sign-in the session descends from: a [`TokenKind::Refresh`] token's only. What lets
+    /// the server recognise a spent refresh token whose lineage is still alive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lineage: Option<String>,
 }
 
 /// A freshly minted pair.
@@ -162,6 +166,9 @@ pub struct VerifiedToken {
     pub user: UserId,
     /// The session it was issued against.
     pub session: SessionId,
+    /// The lineage a refresh token belongs to. `None` for an access token, and for a refresh
+    /// token signed before tokens carried it.
+    pub lineage: Option<LineageId>,
 }
 
 /// Why a presented token was not honoured.
@@ -384,7 +391,7 @@ impl SessionTokens {
         self.access_ttl
     }
 
-    /// Mint a pair for `session`, which belongs to `user`.
+    /// Mint a pair for `session` of `lineage`, which belongs to `user`.
     ///
     /// `refresh_ttl` is supplied by the caller rather than held here, and the caller passes
     /// [`AuthStateStore::ttl`](crate::store::AuthStateStore::ttl). A refresh token that outlives
@@ -399,15 +406,30 @@ impl SessionTokens {
         &self,
         user: &UserId,
         session: &SessionId,
+        lineage: &LineageId,
         refresh_ttl: SignedDuration,
     ) -> Result<IssuedTokens, TokenError> {
         let now = self.clock.now();
         let access_expires_at = crate::store::deadline(now, self.access_ttl);
         let refresh_expires_at = crate::store::deadline(now, refresh_ttl);
 
-        let access_token = self.sign(user, session, TokenKind::Access, now, access_expires_at)?;
-        let refresh_token =
-            self.sign(user, session, TokenKind::Refresh, now, refresh_expires_at)?;
+        let claims = |kind, lineage, expires_at: Timestamp| Claims {
+            sub: user.as_str().to_owned(),
+            sid: session.as_str().to_owned(),
+            kind,
+            iss: ISSUER.to_owned(),
+            iat: now.as_second(),
+            exp: expires_at.as_second(),
+            auth_time: None,
+            address: None,
+            lineage,
+        };
+        let access_token = self.sign_claims(&claims(TokenKind::Access, None, access_expires_at))?;
+        let refresh_token = self.sign_claims(&claims(
+            TokenKind::Refresh,
+            Some(lineage.as_str().to_owned()),
+            refresh_expires_at,
+        ))?;
 
         tracing::debug!(
             user_id = %user,
@@ -458,6 +480,7 @@ impl SessionTokens {
             exp: expires_at.as_second(),
             auth_time: Some(authenticated_at.as_second()),
             address: address.map(|address| address.as_str().to_owned()),
+            lineage: None,
         })?;
 
         tracing::debug!(
@@ -535,6 +558,7 @@ impl SessionTokens {
         Ok(VerifiedToken {
             user: UserId::new(claims.sub),
             session: SessionId::new(claims.sid),
+            lineage: claims.lineage.map(LineageId::new),
         })
     }
 
@@ -559,26 +583,6 @@ impl SessionTokens {
             return Err(TokenError::Expired);
         }
         Ok(claims)
-    }
-
-    fn sign(
-        &self,
-        user: &UserId,
-        session: &SessionId,
-        kind: TokenKind,
-        issued_at: Timestamp,
-        expires_at: Timestamp,
-    ) -> Result<String, TokenError> {
-        self.sign_claims(&Claims {
-            sub: user.as_str().to_owned(),
-            sid: session.as_str().to_owned(),
-            kind,
-            iss: ISSUER.to_owned(),
-            iat: issued_at.as_second(),
-            exp: expires_at.as_second(),
-            auth_time: None,
-            address: None,
-        })
     }
 
     /// The one place a Capsule token is signed.
