@@ -29,5 +29,6 @@ async fn main() -> Result<()> {
         .with(capsule_cli::tui::log::layers())
         .init();
 
-    capsule_cli::run().await
+    // Every subcommand's state is in this one future, too large for the stack.
+    Box::pin(capsule_cli::run()).await
 }
