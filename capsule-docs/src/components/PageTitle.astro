@@ -38,7 +38,7 @@ const pinLead = (at) =>
     ' as of';
 /** @param {NonNullable<typeof pin>} at */
 const pinTail = (at) => {
-    if ('review' in at) return `, and not approved yet: ${at.review}`;
+    if ('review' in at) return `, and not approved yet: ${at.review}.`;
     if ('splitFrom' in at) return '; split into its own page since.';
     return at.status === 'outdated'
         ? '; the page, or a rule it relies on, has changed since.'

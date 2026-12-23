@@ -53,7 +53,7 @@ describe('test names', () => {
         );
         expect(children[0]).toMatchObject({
             title: 'a/x/tests.rs::one',
-            children: [{ value: 'one' }],
+            children: [{ children: [{ value: 'one' }] }],
         });
         expect(children[0].url).toMatch(/a\/x\/tests\.rs#L2$/);
         expect(testNamesOf('\n`x/tests.rs::one`')).toEqual([

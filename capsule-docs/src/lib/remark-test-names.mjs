@@ -7,6 +7,20 @@ import { testResolver } from '../../scripts/lib/test-names.mjs';
 
 const BLOB = 'https://github.com/Capsulsaurus/Capsule/blob/master';
 
+/** A long name as code that may wrap after an underscore. */
+const wrapping = (/** @type {string} */ name) => ({
+    type: 'emphasis',
+    data: { hName: 'code' },
+    children: name
+        .split(/(?<=_)/)
+        .flatMap((value, index) => [
+            ...(index
+                ? [{ type: 'emphasis', data: { hName: 'wbr' }, children: [] }]
+                : []),
+            { type: 'text', value },
+        ]),
+});
+
 /** @param {{ root: string }} options */
 export default function remarkTestNames({ root }) {
     const resolve = testResolver(root);
@@ -22,7 +36,7 @@ export default function remarkTestNames({ root }) {
                 url: `${BLOB}/${found.file}#L${found.line}`,
                 title: `${found.file}::${found.test}`,
                 data: { hProperties: { className: ['test-ref'] } },
-                children: [{ type: 'inlineCode', value: found.test }],
+                children: [wrapping(found.test)],
             };
         });
     };
