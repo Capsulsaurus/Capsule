@@ -92,8 +92,8 @@ pub use self::ids::{
     UserId,
 };
 pub use self::upload::{
-    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,
-    UploadSessionStatus, UploadSessionStore,
+    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UnclaimedFail,
+    UploadSessionRecord, UploadSessionStatus, UploadSessionStore,
 };
 
 /// The future every port operation returns.

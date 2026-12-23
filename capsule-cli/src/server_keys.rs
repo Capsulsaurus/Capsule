@@ -13,11 +13,12 @@ use capsule_core::crypto::hash::Hash32;
 use capsule_library::library::{
     KeyPinError, load_pinned_attestation_keys, pin_attestation_keys, trust_attestation_key,
 };
+use capsule_sdk::push::custody::server_origin;
 use capsule_sdk::verify::{VerifyError, published_attestation_keys};
 use serde::Serialize;
 use thiserror::Error;
 
-use crate::remote::{RemoteConfig, server_origin};
+use crate::remote::RemoteConfig;
 
 /// What `capsule server-keys --json` prints.
 #[derive(Debug, PartialEq, Eq, Serialize)]

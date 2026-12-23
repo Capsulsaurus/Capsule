@@ -414,9 +414,6 @@ pub struct SealedHandOff {
     pub delegate: Uuid,
     /// Every blob, as the origin computed it.
     pub own: Vec<OwnBlob>,
-    /// What releasing the asset's original waits on: the origin's own original and metadata
-    /// hashes ([`HeldRelease::for_original`]).
-    pub release: Vec<Hash32>,
 }
 
 /// Seal `bundle` for `delegate`: the full upload bundle exactly as the origin would upload it,
@@ -478,11 +475,6 @@ pub fn seal(
     };
     let bytes = hand_off.encode()?;
     let address = HandOff::address(&bytes);
-    let release = HeldRelease::for_original(bundle)
-        .blobs
-        .iter()
-        .map(|expected| expected.ciphertext_hash)
-        .collect();
     tracing::info!(
         %address,
         members = hand_off.blobs.len(),
@@ -495,7 +487,6 @@ pub fn seal(
         asset_id: bundle.asset_id,
         delegate,
         own,
-        release,
     })
 }
 
@@ -537,8 +528,6 @@ pub struct Delegation {
     pub hand_off: String,
     /// Every blob, as the origin computed it.
     pub own: Vec<OwnBlob>,
-    /// The hashes releasing the original waits on (original and metadata), the origin's own.
-    pub release: Vec<Hash32>,
     /// The monotonic clock the deadline is on (a boot identity).
     pub clock_epoch: String,
     /// The deadline, in that clock's milliseconds.
@@ -552,6 +541,38 @@ pub struct Delegation {
 }
 
 impl Delegation {
+    /// What releasing the original waits on: the original, metadata blob and signed manifest the
+    /// origin handed off, with the hashes and sizes it computed itself.
+    ///
+    /// From the hand-off's record rather than the library's current head, which may have moved
+    /// since: a delete binds no metadata blob, so its head would no longer name the one the
+    /// create did, and the custody check would never answer for it.
+    #[must_use]
+    pub fn held_release(&self) -> HeldRelease {
+        let find = |role: BlobRole, core: CoreBlobRole| {
+            self.own
+                .iter()
+                .find(|blob| blob.role == role)
+                .map(|blob| ReceiptExpectations {
+                    ciphertext_hash: blob.hash,
+                    size: blob.size,
+                    role: core,
+                    envelope_hash: (role == BlobRole::Provenance).then_some(blob.hash),
+                })
+        };
+        HeldRelease {
+            asset_id: self.asset_id,
+            blobs: [
+                find(BlobRole::Original, CoreBlobRole::Original),
+                find(BlobRole::Metadata, CoreBlobRole::Metadata),
+                find(BlobRole::Provenance, CoreBlobRole::Provenance),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        }
+    }
+
     /// The line an origin shows for the asset while it waits: the delegate it was handed to,
     /// awaiting the server.
     #[must_use]
@@ -665,7 +686,6 @@ impl OriginLedger {
                 delegate: sealed.delegate,
                 hand_off: sealed.address.clone(),
                 own: sealed.own.clone(),
-                release: sealed.release.clone(),
                 clock_epoch: clock_epoch.to_owned(),
                 deadline_ms: now_ms.saturating_add(deadline_ms),
                 state: DelegationState::HandedOff,
@@ -765,11 +785,8 @@ impl OriginLedger {
             tracing::warn!(%asset_id, "delegation: the origin's copy does not read back; kept");
             return Ok(ReleaseOutcome::Retained(RetainReason::ReadBackMismatch));
         }
-        match ReleaseGate::new(verifier).may_release(
-            asset_id,
-            &delegation.release,
-            verify_asset_accepted,
-        ) {
+        let hashes = delegation.held_release().blob_hashes();
+        match ReleaseGate::new(verifier).may_release(asset_id, &hashes, verify_asset_accepted) {
             ReleaseDecision::Release => {
                 delegation.state = DelegationState::Released;
                 let deletes = std::mem::take(&mut delegation.held_deletes);
@@ -986,12 +1003,16 @@ pub fn verify_hand_off(
     for request in &header.members {
         let envelope = &request.manifest_envelope;
         let agrees = envelope.created_by_user == core.created_by_user.to_string()
-            && envelope.album_id.as_deref() == Some(core.album_id.to_string().as_str())
+            && envelope.album_id.as_option() == Some(&core.album_id.to_string())
             && envelope.amk_version == core.amk_version.0
             && envelope.timestamp == core.timestamp
-            && envelope.metadata_blob_hash == core.metadata_blob_hash.map(|hash| hash.to_hex())
-            && envelope.prior_provenance_hash
-                == core.prior_provenance_hash.map(|hash| hash.to_hex());
+            && envelope.metadata_blob_hash.as_option()
+                == core.metadata_blob_hash.map(|hash| hash.to_hex()).as_ref()
+            && envelope.prior_provenance_hash.as_option()
+                == core
+                    .prior_provenance_hash
+                    .map(|hash| hash.to_hex())
+                    .as_ref();
         if !agrees {
             return Err(tampered(format!(
                 "a {:?} member's envelope is not the signed manifest's",
@@ -1505,7 +1526,7 @@ pub enum Settled {
 /// # Errors
 ///
 /// [`DelegationError::Inbox`] when the copy could not be deleted.
-pub async fn settle<C: ReleaseClock>(
+pub async fn settle<C: ReleaseClock + 'static>(
     coordinator: &ReleaseCoordinator<C>,
     hand_off: &VerifiedHandOff,
     deferred: &[String],
@@ -1515,7 +1536,7 @@ pub async fn settle<C: ReleaseClock>(
         return Ok(Settled::Kept(RetainReason::NotDurable));
     }
     let held = hand_off.held_release();
-    let hashes: Vec<Hash32> = held.blobs.iter().map(|b| b.ciphertext_hash).collect();
+    let hashes = held.blob_hashes();
     let verifier = coordinator
         .resolve_custody(std::slice::from_ref(&held))
         .await;

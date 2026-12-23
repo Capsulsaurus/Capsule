@@ -126,6 +126,59 @@ fn declare(asset: &AssetId, hashes: &[&ContentAddress]) -> Value {
 
 // ===========================================================================================
 
+/// An asset whose manifest never landed is served to nobody, so holding its original and
+/// metadata blob is not holding the photo: the verdict must not say otherwise.
+#[tokio::test]
+async fn an_asset_whose_manifest_never_landed_is_stored_but_not_retrievable() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let asset = AssetId::new("no-manifest");
+    fixture
+        .index
+        .reserve(PendingAsset {
+            asset_id: asset.clone(),
+            owner_id: owner(),
+            album_id: album(),
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            crypto_suite_id: 1,
+            created_at: Timestamp::UNIX_EPOCH,
+        })
+        .await
+        .expect("the index reserves");
+    let original = store(&fixture, b"the original").await;
+    record(&fixture, &asset, BlobRole::Original, &original).await;
+    let metadata = store(&fixture, b"the metadata").await;
+    record(&fixture, &asset, BlobRole::Metadata, &metadata).await;
+    let question = json!({ "assets": [declare(&asset, &[&original, &metadata])] });
+
+    let body = verify(&fixture, &bearer, &question, StatusCode::OK).await;
+    let verdict = &body["verdicts"][0];
+    assert_eq!(verdict["durable"], json!(false), "{verdict}");
+    assert_eq!(verdict["blobs"][0]["stored"], json!(true));
+    assert_eq!(verdict["blobs"][0]["indexed"], json!(true));
+    assert_eq!(verdict["blobs"][0]["retrievable"], json!(false));
+    fixture
+        .client
+        .get(&format!("/v1/blob/{}", original.as_str()))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
+    // The manifest lands: the same question is durable, and the original is served.
+    let manifest = store(&fixture, b"the manifest").await;
+    record(&fixture, &asset, BlobRole::Provenance, &manifest).await;
+    let body = verify(&fixture, &bearer, &question, StatusCode::OK).await;
+    assert_eq!(body["verdicts"][0]["durable"], json!(true), "{body}");
+    fixture
+        .client
+        .get(&format!("/v1/blob/{}", original.as_str()))
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+}
+
 /// The whole point: an asset whose every declared blob is really there.
 #[tokio::test]
 async fn a_complete_asset_is_durable() {
@@ -850,14 +903,13 @@ async fn signing_spends_the_deep_budget_and_a_throttled_signed_request_is_a_429(
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
     let body = refused.json::<Value>();
     assert_eq!(body["code"], "error.storage.deep_rate_limited");
-    let instant = body["retry_after"].as_u64().expect("a retry instant");
-    let now = u64::try_from(fixture.now().as_second()).expect("a post-epoch clock");
+    let member = body["retry_after"].as_u64().expect("a wait");
     let header = refused
         .header("retry-after")
         .expect("and Retry-After")
         .parse::<u64>()
         .expect("delta-seconds");
-    assert_eq!(header, instant - now);
+    assert_eq!(header, member);
 
     // A deep request past it still answers, structurally, as before.
     let body = verify(

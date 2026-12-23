@@ -66,8 +66,7 @@ remove of the first removes the second.
 O1. A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
 sidecar.
 
-O2 (planned #1595). After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
-included. It starts at zero only when none bears the device id, which in practice means a new device id. Today a sidecar that does not read is skipped, which can lower the start and repeat a counter.
+O2. After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds included. It starts at zero only when none bears the device id, which in practice means a new device id. When a sidecar does not read, the start is raised past any counter it could have carried.
 
 O3. A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op. A set never
 drops an add, so whoever removed one still holds it: a set that holds a remove without its add does not decode, and what

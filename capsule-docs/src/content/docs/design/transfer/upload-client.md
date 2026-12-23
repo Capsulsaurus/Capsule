@@ -64,7 +64,7 @@ The client re-plans from the committed set it reads, never from its own record o
 
 :::rules[Recovery]{complete}
 
-R1 (planned #1635). Every non-success answer is classified before anything is retried ([](/design/networking-adverse/#retry-policy-classes)). A code with a row above takes that row's action whatever its status; any other is classified by its status. Today the client has no handling for the quota, `replace_incomplete` and `stale_revival` rows, and ends a blob on a finalize `unavailable`.
+R1. Every non-success answer is classified before anything is retried ([](/design/networking-adverse/#retry-policy-classes)). A code with a row above takes that row's action whatever its status; any other is classified by its status. A finalization that failed with a code that asks for a wait is waited out, then the session is re-created.
 
 R2. Every wait charges the transfer's recovery cap and its lane's shared retry budget, so a server that never stops failing ends the transfer with its last status and code.
 
@@ -144,7 +144,7 @@ U3. Staged and streaming import are mutually exclusive per import; the planner r
 
 U4 (planned #1698). Deleting an asset whose upload has not finished cancels every open session listed for it and opens no pending tier, before its `delete` is sent ([](/design/organization/#deletion-state-machine)). A session already finalizing is not a failure: the `delete` supersedes the create it completes. Only the CLI cancels them.
 
-U5 (planned #1632). Resume re-derives the tiers left from server truth: held roles on the feed and the session list. Today resume relies on the idempotent create; nothing reads the list.
+U5. Resume re-derives what is left from server truth, never from client state. The blobs the server holds come from the feed, or for the assets of one push from its storage verdict. A session still open is found by creating it again: the server answers the live session for the same blob, and `HEAD` answers the ranges it has.
 
 :::
 
@@ -164,7 +164,7 @@ W4 (planned #1387). Every range in flight reserves its length against one device
 
 W5. Lanes are served round-robin, and a lane serves its lowest tier first and never skips its own head, so one server's originals cannot starve another's index tier.
 
-W6 (planned #1601). A lane with no progress for the stall bound has its reservations revoked: its work returns to the front of its queue and it waits one more bound. The queue implements this; no push calls it.
+W6. A lane that holds budget for the stall bound (2 minutes) while no byte moves on it has its reservations revoked: its work returns to the front of its queue and it waits one more bound. Sending a failed range again does not restart the bound unless a byte of it moves, and a lane that only waits, for the budget, a `Retry-After` or a finalization, is not stalled.
 
 W7. A lane's queue is rebuilt from the local index and its own server's truth, never from another's. Losing it loses no work.
 
@@ -180,7 +180,7 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 - Guards: `capsule-sdk/src/upload/tests.rs::a_lost_answer_of_a_source_changed_since_is_never_re_sent`, `capsule-sdk/src/upload/tests.rs::a_library_original_edited_mid_upload_is_never_re_sent`.
 - Re-seal: `capsule-library/src/lifecycle/reseal/tests.rs::a_resealed_create_verifies_at_the_new_epoch_with_fresh_nonces`, `capsule-library/src/lifecycle/reseal/tests.rs::a_create_from_another_device_is_resealed_under_this_ones_name`, `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`.
 - Staging: `capsule-sdk/src/staged/tests.rs::staged_plan_is_always_a_ladder_prefix`, `capsule-sdk/src/staged/tests.rs::staged_release_gate_refuses_until_t2_is_durable`.
-- Queue: `capsule-sdk/src/upload/queue/tests.rs::lanes_are_served_round_robin`, `capsule-sdk/src/upload/queue/tests.rs::the_byte_budget_bounds_every_range_in_flight_across_lanes`.
+- Queue: `capsule-sdk/src/upload/queue/tests.rs::lanes_are_served_round_robin`, `capsule-sdk/src/upload/queue/tests.rs::the_byte_budget_bounds_every_range_in_flight_across_lanes`, `capsule-sdk/src/push/tests.rs::a_lane_whose_retries_send_nothing_is_revoked`.
 - Not tested: several lanes pushing to several real servers.
 
 ## Gaps

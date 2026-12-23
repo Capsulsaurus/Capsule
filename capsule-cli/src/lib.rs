@@ -52,6 +52,7 @@ pub mod federation;
 pub mod i18n;
 pub mod import_report;
 pub mod import_run;
+pub mod integrity;
 pub mod oidc;
 pub mod peer;
 pub mod peering_state;
@@ -243,6 +244,7 @@ fn progress_line(path: &Path, outcome: &ImportOutcome) -> ColoredString {
 pub async fn run() -> Result<()> {
     let cli: Cli = cli::parse(tui::is_interactive());
     tracing::trace!("Parsed CLI arguments: {:#?}", cli);
+    remote::RemoteConfig::from_env().trust_configured_ca();
     match cli.command {
         Some(command) => dispatch(command).await,
         // `cli::parse` lets a bare invocation through only on a terminal.
@@ -323,6 +325,15 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Cache ─────────────────────────────────────────────────────────
         Commands::Cache { command } => match command {
             CacheCommands::Sweep { library, json } => cache_sweep_library(&library, json)?,
+            CacheCommands::Fetch {
+                assets,
+                library,
+                passphrase_stdin,
+                json,
+            } => {
+                let ws = open_workspace(&library, passphrase_stdin)?;
+                cache_fetch(&ws, &assets, json).await?;
+            }
             CacheCommands::Budget { set, reset, json } => cache_budget(set, reset, json)?,
         },
 
@@ -378,6 +389,33 @@ async fn dispatch(command: Commands) -> Result<()> {
                 println!("{}", "Index rebuilt successfully.".green());
                 lib.close()
                     .map_err(|e| eyre!("Failed to close library: {e}"))?;
+            }
+            LibraryCommands::Check {
+                library,
+                content,
+                repair,
+                passphrase_stdin,
+                json,
+            } => {
+                let mut ws = open_workspace(&library, passphrase_stdin)?;
+                check_workspace(&mut ws, content, repair, json).await?;
+            }
+            LibraryCommands::Quarantine {
+                library,
+                discard,
+                passphrase_stdin,
+                json,
+            } => {
+                let ws = open_workspace(&library, passphrase_stdin)?;
+                if let Some(id) = discard {
+                    ws.discard_quarantined(&id)?;
+                }
+                let held = ws.quarantined();
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&held)?);
+                } else {
+                    print!("{}", integrity::render_quarantine(&held));
+                }
             }
             LibraryCommands::List {
                 library,
@@ -2525,7 +2563,7 @@ fn cache_sweep_library(library: &Path, json: bool) -> Result<()> {
     let base = base_cache_budget()?;
     let lib = open_library_or_err(library)?;
     let report = cache::sweep(DesktopConnectionClass::new(), base, |budget| {
-        capsule_library::library::cache_sweep(&lib.db, budget)
+        capsule_library::library::cache_sweep(&lib.db, &lib.root, budget)
     })
     .map_err(|e| eyre!("Cache sweep failed: {e}"))?;
     lib.close()
@@ -2851,6 +2889,89 @@ async fn restore_workspace(
     }
     match restore::failed_run_reason(&summary) {
         Some(reason) => Err(eyre!("restore failed: {reason}")),
+        None => Ok(()),
+    }
+}
+
+/// Fetch the `wanted` originals into `workspace`, through `.library/fetch/` where a cut-off fetch
+/// resumes. The inner error is why the whole run could not reach the server, as people read it.
+async fn fetch_originals(
+    workspace: &Workspace,
+    wanted: &std::collections::BTreeSet<uuid::Uuid>,
+) -> Result<std::result::Result<integrity::FetchedOriginals, String>> {
+    let options = restore_options(
+        restore::RestoreScope::Library,
+        workspace.root().join(".library").join("fetch"),
+    );
+    let remote = remote::RemoteConfig::from_env();
+    let fetched =
+        remote::fetch_originals(&remote, &session_store()?, workspace, &options, wanted).await;
+    Ok(fetched.map_err(|error| match error {
+        remote::RemoteError::NotAuthenticated => NOT_AUTHENTICATED.to_owned(),
+        error => describe_remote_error(&error),
+    }))
+}
+
+/// `capsule cache fetch`: bring absent originals back, and fail while one asked for is absent.
+/// A run that cannot reach the server prints nothing on stdout; one with nothing to fetch asks
+/// it nothing.
+async fn cache_fetch(workspace: &Workspace, assets: &[uuid::Uuid], json: bool) -> Result<()> {
+    let mut report = cache::FetchReport::plan(workspace, assets);
+    let wanted = report.wanted();
+    if !wanted.is_empty() {
+        let fetched = fetch_originals(workspace, &wanted)
+            .await?
+            .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
+        report.settle(&fetched);
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}",
+            format!(
+                "Fetched {} original(s) ({} already present, {} failed).",
+                report.fetched, report.already_present, report.failed
+            )
+            .cyan()
+        );
+        for original in &report.originals {
+            if let Some(reason) = &original.reason {
+                eprintln!(
+                    "{}",
+                    format!("asset {} failed: {reason}", original.asset_id).red()
+                );
+            }
+        }
+    }
+    match report.failed_run_reason() {
+        Some(reason) => Err(eyre!("cache fetch failed: {reason}")),
+        None => Ok(()),
+    }
+}
+
+/// `capsule library check`: check, repair when asked, and fail while damage is left.
+async fn check_workspace(
+    workspace: &mut Workspace,
+    content: bool,
+    repair: bool,
+    json: bool,
+) -> Result<()> {
+    let mut report = integrity::check(workspace, content, repair)
+        .map_err(|error| eyre!("library check failed: {error}"))?;
+    if repair && !report.originals_wanted().is_empty() {
+        match fetch_originals(workspace, &report.originals_wanted()).await? {
+            Ok(fetched) => report.settle_originals(&fetched),
+            Err(reason) => report.originals_unavailable(&reason),
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print!("{}", integrity::render(&report, repair));
+    }
+    match integrity::failed_run_reason(&report) {
+        Some(reason) => Err(eyre!("library check: {reason}")),
         None => Ok(()),
     }
 }

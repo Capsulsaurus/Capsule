@@ -133,17 +133,29 @@ const EXTRAS: &[Extra] = &[
         members: PROTOCOL_RANGE,
     },
     Extra {
-        component: "DuplicateBlobProblem",
+        component: "UploadCreateConflictProblem",
         operation: "create_upload",
         status: 409,
-        members: &[Member {
-            name: "existing_asset",
-            json_type: "string",
-            format: None,
-            description: "The asset already holding these exact bytes in the same album. \
-                          Structured so a client merges rather than re-parsing a sentence.",
-            nullable: false,
-        }],
+        members: &[
+            Member {
+                name: "existing_asset",
+                json_type: "string",
+                format: None,
+                description: "On `error.upload.duplicate_blob`, the asset already holding these \
+                              exact bytes in the same album. Structured so a client merges \
+                              rather than re-parsing a sentence. Absent on every other conflict.",
+                nullable: true,
+            },
+            Member {
+                name: "retry_after",
+                json_type: "integer",
+                format: Some("uint64"),
+                description: "How long to wait before retrying, in seconds; the `Retry-After` \
+                              header carries the same wait. Set on \
+                              `error.upload.replace_incomplete`.",
+                nullable: true,
+            },
+        ],
     },
     Extra {
         component: "UploadChunkConflictProblem",
@@ -164,8 +176,8 @@ const EXTRAS: &[Extra] = &[
                 name: "retry_after",
                 json_type: "integer",
                 format: Some("uint64"),
-                description: "When the caller may retry, as Unix seconds; the `Retry-After` \
-                              header carries the same instant as a delay. Set on \
+                description: "How long to wait before retrying, in seconds; the `Retry-After` \
+                              header carries the same wait. Set on \
                               `error.upload.too_many_in_flight`, and on `range_conflict` and \
                               `too_fragmented` when a range of the session is in flight.",
                 nullable: true,
@@ -395,8 +407,8 @@ const DROP_CREATE_RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
     format: Some("uint64"),
-    description: "When the guest may retry, as Unix seconds; the `Retry-After` header carries \
-                  the same instant as a delay. The guest waits, then opens the drop again.",
+    description: "How long to wait before retrying, in seconds; the `Retry-After` header carries \
+                  the same wait. The guest waits, then opens the drop again.",
     nullable: false,
 }];
 
@@ -409,8 +421,8 @@ const DROP_CHUNK_RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
     format: Some("uint64"),
-    description: "When the guest may retry, as Unix seconds; the `Retry-After` header carries \
-                  the same instant as a delay. The guest waits, then resends the same chunk at \
+    description: "How long to wait before retrying, in seconds; the `Retry-After` header carries \
+                  the same wait. The guest waits, then resends the same chunk at \
                   the same offset.",
     nullable: false,
 }];
@@ -423,8 +435,8 @@ const UPLOAD_RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
     format: Some("uint64"),
-    description: "When the caller may retry, as Unix seconds; the `Retry-After` header carries \
-                  the same instant as a delay. The client waits, then resumes from `HEAD` at the \
+    description: "How long to wait before retrying, in seconds; the `Retry-After` header carries \
+                  the same wait. The client waits, then resumes from `HEAD` at the \
                   authoritative offset.",
     nullable: false,
 }];
@@ -437,11 +449,11 @@ const UPLOAD_RETRY_AFTER: &[Member] = &[Member {
 const RETRY_AFTER: &[Member] = &[Member {
     name: "retry_after",
     json_type: "integer",
-    // `counter::unix_seconds` returns a `u64`, so the document says so. It is bounded well under
-    // `i64::MAX` by construction — it is a wall-clock second derived from a live budget window —
-    // which is the property that matters, per this field's own documentation.
+    // A `u64` in the code, so the document says so. It is bounded well under `i64::MAX` by
+    // construction — no budget window comes near it — which is the property that matters, per
+    // this field's own documentation.
     format: Some("uint64"),
-    description: "When the caller may retry, as Unix seconds. From the limiter's own window \
+    description: "How long to wait before retrying, in seconds. From the limiter's own window \
                   when a budget is spent, and an upper bound of one window when the limiter \
                   is at capacity.",
     nullable: false,
@@ -649,98 +661,6 @@ fn declare_on_every_response(
                     }
                 }
             }
-        }
-    }
-}
-
-/// Files `Retry-After` under exactly the responses that carry it.
-///
-/// [`crate::problem::RetryAfter`] attaches the header to a problem that names a retry instant,
-/// and to nothing else. Kynos describes an interceptor's `Adds` on success responses only, which
-/// for this header is precisely backwards: it would promise `Retry-After` on every `200` and say
-/// nothing on the `429` a client is waiting out. So the walk removes it from every response whose
-/// problem carries no `retry_after` member — which is every success — and declares it on every
-/// response [`EXTRAS`] says does carry one.
-pub(crate) fn describe_retry_after_header(document: &mut Document) {
-    let header: kynos::openapi::Header = serde_json::from_value(serde_json::json!({
-        "description": "Seconds to wait before retrying (RFC 9110 delta-seconds): the problem's \
-                        `retry_after` instant, measured from the server's clock.",
-        "schema": { "type": "integer", "format": "uint64", "minimum": 0 },
-    }))
-    .expect("a literal header object is a header");
-
-    for item in document.paths.items.values_mut() {
-        let slots: Vec<&mut Option<Box<kynos::openapi::Operation>>> = vec![
-            &mut item.get,
-            &mut item.put,
-            &mut item.post,
-            &mut item.delete,
-            &mut item.options,
-            &mut item.head,
-            &mut item.patch,
-            &mut item.trace,
-            &mut item.query,
-        ];
-        for operation in slots.into_iter().filter_map(|slot| slot.as_deref_mut()) {
-            let operation_id = operation.operation_id.clone().unwrap_or_default();
-            for (key, response) in &mut operation.responses.responses {
-                let kynos::openapi::RefOr::Item(response) = response else {
-                    continue;
-                };
-                let carries = key.parse::<u16>().is_ok_and(|status| {
-                    EXTRAS.iter().any(|extra| {
-                        extra.operation == operation_id
-                            && extra.status == status
-                            && extra
-                                .members
-                                .iter()
-                                .any(|member| member.name == crate::problem::RETRY_AFTER_MEMBER)
-                    })
-                });
-                response.headers.retain(|name, _| {
-                    !name.eq_ignore_ascii_case(crate::problem::RETRY_AFTER_HEADER)
-                });
-                if carries {
-                    response.headers.insert(
-                        crate::problem::RETRY_AFTER_HEADER.to_owned(),
-                        kynos::openapi::RefOr::Item(header.clone()),
-                    );
-                }
-            }
-        }
-    }
-}
-
-/// Files `X-Capsule-Committed` under the chunk route's `409`, where
-/// [`crate::routes::upload::CommittedOnRefusal`] attaches it.
-///
-/// The interceptor's header is one Kynos describes on success responses only, and the chunk's
-/// `204` already declares the same header itself, required. So the one refusal that carries it
-/// — `range_conflict`, among the `409`s — is declared here, optional, as the [`EXTRAS`] row's
-/// `committed` member is.
-pub(crate) fn describe_refusal_committed_header(document: &mut Document) {
-    let header: kynos::openapi::Header = serde_json::from_value(serde_json::json!({
-        "description": "On `error.upload.range_conflict`, the session's committed set to re-plan \
-                        from: comma-separated inclusive byte ranges, as `HEAD` spells it. Absent \
-                        on every other refusal.",
-        "schema": { "type": "string" },
-    }))
-    .expect("a literal header object is a header");
-
-    for item in document.paths.items.values_mut() {
-        let Some(operation) = item.patch.as_deref_mut() else {
-            continue;
-        };
-        if operation.operation_id.as_deref() != Some("append_chunk") {
-            continue;
-        }
-        if let Some(kynos::openapi::RefOr::Item(response)) =
-            operation.responses.responses.get_mut("409")
-        {
-            response.headers.insert(
-                "X-Capsule-Committed".to_owned(),
-                kynos::openapi::RefOr::Item(header.clone()),
-            );
         }
     }
 }

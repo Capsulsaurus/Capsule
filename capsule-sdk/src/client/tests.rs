@@ -322,7 +322,7 @@ async fn a_401_is_refreshed_once_and_the_call_replayed() {
         let quota_calls = quota_calls.clone();
         Box::pin(async move {
             match path.as_str() {
-                "/refresh" => MockResponse {
+                "/v1/auth/refresh" => MockResponse {
                     status: 200,
                     body: token_json("access-2", "refresh-2", far_future()),
                 },
@@ -360,7 +360,7 @@ async fn a_401_is_refreshed_once_and_the_call_replayed() {
         "the replayed call is the one the caller sees"
     );
 
-    assert_eq!(hits(&server, "/refresh"), 1, "exactly one refresh");
+    assert_eq!(hits(&server, "/v1/auth/refresh"), 1, "exactly one refresh");
     assert_eq!(
         hits(&server, "/v1/quota"),
         2,
@@ -384,7 +384,7 @@ async fn a_persistent_401_is_surfaced_after_exactly_one_replay() {
     let handler: Handler = Arc::new(|path| {
         Box::pin(async move {
             match path.as_str() {
-                "/refresh" => MockResponse {
+                "/v1/auth/refresh" => MockResponse {
                     status: 200,
                     body: token_json("access-2", "refresh-2", far_future()),
                 },
@@ -418,7 +418,7 @@ async fn a_persistent_401_is_surfaced_after_exactly_one_replay() {
         capsule_i18n::error_codes::REQUEST_UNAUTHENTICATED
     );
 
-    assert_eq!(hits(&server, "/refresh"), 1);
+    assert_eq!(hits(&server, "/v1/auth/refresh"), 1);
     assert_eq!(
         hits(&server, "/v1/quota"),
         2,
@@ -435,7 +435,7 @@ async fn a_401_whose_refresh_fails_keeps_the_servers_own_401() {
         Box::pin(async move {
             match path.as_str() {
                 // The refresh token is gone too: nothing here can be rescued.
-                "/refresh" => MockResponse {
+                "/v1/auth/refresh" => MockResponse {
                     status: 401,
                     body: problem(401, capsule_i18n::error_codes::AUTH_SESSION_EXPIRED),
                 },
@@ -470,7 +470,7 @@ async fn a_401_whose_refresh_fails_keeps_the_servers_own_401() {
         "the code the caller reads is the one the *operation* answered, not the refresh's"
     );
     assert_eq!(
-        hits(&server, "/refresh"),
+        hits(&server, "/v1/auth/refresh"),
         1,
         "the expired token was refreshed"
     );
@@ -488,7 +488,7 @@ async fn quota_answering_401(body: String) -> (MockServer, rest::Error<rest::Get
         let body = body.clone();
         Box::pin(async move {
             match path.as_str() {
-                "/refresh" => MockResponse {
+                "/v1/auth/refresh" => MockResponse {
                     status: 200,
                     body: token_json("access-2", "refresh-2", far_future()),
                 },
@@ -535,7 +535,7 @@ async fn a_credential_401_is_neither_refreshed_nor_replayed() {
             "the server's own code survives the read"
         );
         assert_eq!(hits(&server, "/v1/quota"), 1, "{code}: no replay");
-        assert_eq!(hits(&server, "/refresh"), 0, "{code}: no refresh");
+        assert_eq!(hits(&server, "/v1/auth/refresh"), 0, "{code}: no refresh");
     }
 }
 
@@ -550,7 +550,7 @@ async fn an_uncoded_401_is_neither_refreshed_nor_replayed() {
     ] {
         let (server, _) = quota_answering_401(body.clone()).await;
         assert_eq!(hits(&server, "/v1/quota"), 1, "{body:?}: no replay");
-        assert_eq!(hits(&server, "/refresh"), 0, "{body:?}: no refresh");
+        assert_eq!(hits(&server, "/v1/auth/refresh"), 0, "{body:?}: no refresh");
     }
 }
 
@@ -615,7 +615,7 @@ async fn an_unauthenticated_401_is_never_retried() {
     let handler: Handler = Arc::new(|path| {
         Box::pin(async move {
             match path.as_str() {
-                "/refresh" => MockResponse {
+                "/v1/auth/refresh" => MockResponse {
                     status: 200,
                     body: token_json("access-2", "refresh-2", far_future()),
                 },
@@ -637,7 +637,7 @@ async fn an_unauthenticated_401_is_never_retried() {
         .await
         .expect_err("the mock refuses everything");
     assert_eq!(hits(&server, "/v1/version"), 1, "one request, no replay");
-    assert_eq!(hits(&server, "/refresh"), 0, "and no refresh");
+    assert_eq!(hits(&server, "/v1/auth/refresh"), 0, "and no refresh");
     assert_eq!(bearers(&server, "/v1/version"), vec![None]);
 }
 
@@ -652,7 +652,7 @@ async fn preflight_refresh_fires_through_client() {
         let rc = rc.clone();
         Box::pin(async move {
             match path.as_str() {
-                "/refresh" => {
+                "/v1/auth/refresh" => {
                     rc.fetch_add(1, Ordering::SeqCst);
                     MockResponse {
                         status: 200,

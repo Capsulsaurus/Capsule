@@ -19,7 +19,8 @@ CLI reference ([](/reference/cli/)) lists them all.
    `--library ./photos`.
 2. Name your server, in every shell that runs a command which talks to it:
    `export CAPSULE_ENDPOINT=https://capsule.example`. Without it the CLI looks on this machine, at
-   `http://127.0.0.1:3000`.
+   `http://127.0.0.1:3000`. If the server's certificate comes from a private CA, also
+   `export CAPSULE_CA_FILE=./capsule-ca.pem`, the file its operator gave you.
 3. Sign in: `capsule auth register` or `capsule auth login`. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.
@@ -48,6 +49,14 @@ CLI reference ([](/reference/cli/)) lists them all.
   later `import --move --push` over the same files releases them.
 - `capsule restore` downloads originals and checks them byte for byte against what was signed at
   import.
+- `capsule library check --content` re-reads every photo in the library and reports files that were
+  damaged or lost. With `--repair` it puts back what it can: a damaged photo from the server, a damaged
+  record from its sealed copy. Damaged files are kept, not deleted: `capsule library quarantine` lists
+  them.
+- `capsule cache sweep` frees space by removing thumbnails, previews and originals that came from the
+  server, least recently viewed first. `capsule cache fetch` puts missing originals back, one by one or
+  all of them, photos in the trash included. A backup needs every original in the library, so run it
+  first.
 
 ## Organize
 

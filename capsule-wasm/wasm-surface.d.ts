@@ -4,6 +4,958 @@
 
 
 /**
+ * The auth ceremony's endpoints.
+ */
+export interface AuthEndpointsResponse {
+    /**
+     * Where a session is opened.
+     */
+    readonly login: string;
+    /**
+     * Where a session is ended.
+     */
+    readonly logout: string;
+    /**
+     * Where a sign-in through an external identity provider begins and ends, or `null` when
+     * this deployment has none. Always present, so a client reads one field rather than
+     * probing for one.
+     */
+    readonly oidc?: OidcEndpointsResponse | null;
+    /**
+     * `true` when this deployment refuses password registration and sign-in, so a client
+     * offers only `oidc`. Absent means `false`: a server that predates the switch accepts
+     * passwords, so a client reads a missing field the way it reads `false`.
+     */
+    readonly password_disabled?: boolean;
+    /**
+     * Where an access token is rotated.
+     */
+    readonly refresh: string;
+}
+
+/**
+ * The two passwords a rotation needs.
+ *
+ * `Debug` is hand-written for the reason `routes::auth`'s bodies are: a derived one would print
+ * both credentials into any log line that formatted the request.
+ */
+export interface ChangePasswordRequest {
+    /**
+     * The password currently in use, which authorizes the change.
+     *
+     * Verified through the same directory method a sign-in uses, a few times per session.
+     */
+    readonly current_password: string;
+    /**
+     * The password to replace it with.
+     */
+    readonly new_password: string;
+}
+
+/**
+ * A six-digit code, and nothing else.
+ */
+export interface CodeRequest {
+    /**
+     * The code the authenticator app is showing.
+     */
+    readonly totp_code: string;
+}
+
+/**
+ * One cohort this account has been seen under.
+ */
+export interface CohortView {
+    /**
+     * The advisory hash.
+     */
+    readonly cohort_hash: string;
+    /**
+     * The first time this account was seen under it, RFC 3339.
+     *
+     * What lets a client say *"a device you've used before"* about a session whose own
+     * `device_id` is new — which is the entire reason the map is durable.
+     */
+    readonly first_seen: string;
+    /**
+     * The most recent time, RFC 3339.
+     */
+    readonly last_seen: string;
+}
+
+/**
+ * A guest's declared drop.
+ *
+ * **No `album_id`, no `amk_version`, no manifest, no provenance.** `deny_unknown_fields` is
+ * what enforces invariant 30's *absence* clause: a drop that names an album is a `400` rather
+ * than a field the server quietly ignores, because ignoring it would let a guest believe they
+ * had written into an album.
+ */
+export interface CreateDropRequest {
+    /**
+     * The lowercase-hex SHA-256 finalization verifies against.
+     */
+    readonly ciphertext_hash: string;
+    /**
+     * The declared content type, from the link's pinned protocol enum (invariant 27).
+     */
+    readonly content_type: string;
+    /**
+     * `K` encapsulated to the link's Drop Key, base64. Length fixed by the suite
+     * (invariant 30).
+     */
+    readonly kem_ct: string;
+    /**
+     * The Argon2id **proof** for a passphrase-gated link, base64.
+     *
+     * Required exactly when the link carries a verifier, and absent otherwise. The passphrase
+     * itself is never transmitted: what travels is the derived proof, and the KDF's cost is
+     * what rate-limits guessing on top of the per-link limiter.
+     *
+     * It gates a **write** and adds no confidentiality — the guest already encrypts every
+     * asset. What it limits is *who may spend the owner's quota*
+     * (Web Upload).
+     */
+    readonly passphrase_proof?: string | null;
+    /**
+     * The ciphertext's total length.
+     */
+    readonly size: number;
+    /**
+     * Guest-supplied and unverified. Advisory only.
+     */
+    readonly suggested_filename?: string | null;
+}
+
+/**
+ * The session a guest uploads into.
+ */
+export interface CreateDropResponse {
+    /**
+     * The chunk size to start with.
+     */
+    readonly suggested_chunk_size: number;
+    /**
+     * The session id, and the last path segment of the chunk endpoint.
+     */
+    readonly upload_id: string;
+}
+
+/**
+ * One announced deprecation cutoff.
+ */
+export interface DeprecationResponse {
+    /**
+     * When the announcement was first published, RFC 3339.
+     */
+    readonly announced_at: string;
+    /**
+     * When versions below `min_protocol_version` stop being accepted, RFC 3339.
+     */
+    readonly cutoff: string;
+    /**
+     * Where a human reads what to do about it.
+     */
+    readonly detail_url?: string | null;
+    /**
+     * The lowest `protocol_version` that remains accepted after the cutoff.
+     */
+    readonly min_protocol_version: string;
+}
+
+/**
+ * The session ledger.
+ */
+export interface DevicesResponse {
+    /**
+     * Every cohort this account has ever been seen under, oldest first sighting first.
+     *
+     * Served **beside** the sessions rather than folded into them, because a cohort outlives
+     * the sessions that carried it: a reinstall's new session groups with a cohort whose other
+     * sessions expired months ago, and a client that only had per-session cohorts could not
+     * say "you have used this device before".
+     */
+    readonly cohorts: Array<CohortView>;
+    /**
+     * Every live session, oldest first.
+     */
+    readonly sessions: Array<SessionView>;
+}
+
+/**
+ * What a guest's drop session is doing, as its status probe reports it.
+ *
+ * The session's own state and nothing else: no drop id, no owner, no link totals. Every field
+ * is one the guest already holds or is owed — the bytes they sent, the size they declared, and
+ * the outcome of the deposit they started.
+ */
+export interface DropStatusResponse {
+    /**
+     * For a `failed_processing` session, the `error.*` code the deposit failed with. Absent for
+     * every other state.
+     */
+    readonly error_code?: string | null;
+    /**
+     * Bytes durably accepted so far — the offset a resumed upload continues from.
+     */
+    readonly received_bytes: number;
+    /**
+     * Where the session is in its state machine: `pending`, `uploading`,
+     * `waiting_for_processing` while its deposit runs, then `completed` once the drop is in its
+     * owner's inbox, or `failed_processing` once the deposit refused it.
+     */
+    readonly status: string;
+    /**
+     * The declared total.
+     */
+    readonly total_size: number;
+}
+
+/**
+ * A freshly issued, unconfirmed enrollment.
+ */
+export interface EnrollmentResponse {
+    /**
+     * The `otpauth://` URI an authenticator app scans.
+     *
+     * It carries the shared secret, so it is a credential: served once, over the authenticated
+     * channel, and never fetchable again. Losing it before confirming means enrolling again,
+     * which is why a *pending* enrollment is replaceable without ceremony.
+     */
+    readonly provisioning_uri: string;
+}
+
+/**
+ * Credentials, plus the two advisory identifiers a client may volunteer.
+ *
+ * `Debug` is hand-written. A derived one would print the password into any log line, panic
+ * message or `tracing` field that formatted the request — which is the single worst thing this
+ * file could do, and is one `#[derive(Debug)]` away at all times.
+ * Neither credential may be empty: the `Json` extractor refuses one with `422` before the
+ * handler, so it costs no password hash and counts as no attempt.
+ */
+export interface LoginRequest {
+    /**
+     * An advisory device-cohort hash grouping one physical device's re-enrollments.
+     *
+     * Legibility metadata only: no authorization path reads it, and an unusable value is
+     * dropped rather than refused — a sign-in must not fail over a field that gates nothing.
+     */
+    readonly cohort_hash?: string | null;
+    /**
+     * The directory device the client claims to be, as a UUID.
+     *
+     * Client-asserted and unverified. Dropped, not refused, when it is not a usable UUID, for
+     * the same reason as `cohort_hash`.
+     */
+    readonly device_id?: string | null;
+    /**
+     * The `device_token` an earlier sign-in to this address returned, if the client kept one.
+     *
+     * It opens nothing. It exempts this device from the wait other people's failures at the
+     * address have earned. One that does not verify is ignored, not refused.
+     */
+    readonly device_token?: string | null;
+    /**
+     * The account's email address.
+     */
+    readonly email: string;
+    /**
+     * The account's password.
+     *
+     * Verified by the account directory and never retained, logged, or echoed.
+     */
+    readonly password: string;
+}
+
+/**
+ * A begun ceremony: where to send the person, and the `state` that comes back.
+ */
+export interface OidcAuthorizationResponse {
+    /**
+     * The provider's authorization endpoint with the whole request in its query: `response_type`,
+     * `client_id`, `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`,
+     * `code_challenge_method`, `max_age`.
+     */
+    readonly authorization_url: string;
+    /**
+     * The **absolute** Unix-seconds instant the ceremony stops being redeemable.
+     */
+    readonly expires_by: number;
+    /**
+     * The `state` the provider will echo on the redirect. Present it, with the `code`, to the
+     * callback. Good once, and until `expires_by`.
+     */
+    readonly state: string;
+}
+
+/**
+ * The `POST /v1/auth/oidc/authorize` body.
+ */
+export interface OidcAuthorizeRequest {
+    /**
+     * The client's binding to this ceremony: the S256 hash — unpadded base64url of the SHA-256,
+     * 43 characters — of a fresh secret of at least 256 bits that the client generates, keeps,
+     * and presents as `binding_verifier` at the callback.
+     *
+     * The server's own PKCE verifier binds the code to this server; this binds the callback to
+     * the client that began the ceremony, so a `state` and `code` carried to another client — a
+     * login-CSRF victim's — are refused there. Anything but 43 base64url characters is a `400`.
+     */
+    readonly binding_challenge: string;
+    /**
+     * Where the provider should send the person back: the client's own callback.
+     *
+     * Admitted if it is the deployment's configured redirect URL exactly, or a loopback IP
+     * literal (`http://127.0.0.1:{port}/…`, `http://[::1]:{port}/…`) on any port when the
+     * deployment allows loopback redirects — the shape a CLI's or desktop app's listener has
+     * (RFC 8252 §7.3). Stored with the ceremony and replayed byte for byte to the token endpoint.
+     */
+    readonly redirect_uri: string;
+}
+
+/**
+ * The `POST /v1/auth/oidc/callback` body: what the provider's redirect carried, plus the two
+ * advisory identifiers a client may volunteer for the session this request opens.
+ *
+ * Strict, like [`OidcAuthorizeRequest`]: a client that forwards the provider's whole redirect
+ * query — `error`, `error_description`, `iss` (RFC 9207) — gets a `422` naming the field rather
+ * than a callback that quietly ignored what the provider said.
+ */
+export interface OidcCallbackRequest {
+    /**
+     * The secret whose S256 hash the authorize carried as `binding_challenge`. A callback whose
+     * secret does not hash to it is refused as an unknown `state` is, and burns the `state`.
+     */
+    readonly binding_verifier: string;
+    /**
+     * The authorization `code` the redirect carried.
+     */
+    readonly code: string;
+    /**
+     * An advisory device-cohort hash. Legibility metadata only; an unusable
+     * value is dropped rather than refused.
+     */
+    readonly cohort_hash?: string | null;
+    /**
+     * The directory device the client claims to be, as a UUID. Dropped, not
+     * refused, when it is not a usable UUID.
+     */
+    readonly device_id?: string | null;
+    /**
+     * The `state` the authorize answered with, as the redirect echoed it.
+     */
+    readonly state: string;
+}
+
+/**
+ * The OIDC ceremony's endpoints.
+ */
+export interface OidcEndpointsResponse {
+    /**
+     * Where a client asks for an authorization URL.
+     */
+    readonly authorize: string;
+    /**
+     * Where a client presents the `state` and `code` the provider's redirect carried.
+     */
+    readonly callback: string;
+}
+
+/**
+ * An account's profile as it is served.
+ *
+ * `Deserialize` is derived so the suite reads it back through the same type the server wrote —
+ * a test pulling `display_name` out of a `serde_json::Value` would still pass if the field were
+ * renamed on the way out.
+ */
+export interface ProfileResponse {
+    /**
+     * When the account was created, RFC 3339.
+     */
+    readonly created_at: string;
+    /**
+     * The name the account chose to be shown as, if it chose one.
+     *
+     * Absent rather than `null` when unset, so a client's "has a name" test is a key test.
+     */
+    readonly display_name?: string | null;
+    /**
+     * The address this account signs in with, if it has one.
+     *
+     * Read-only on this surface. Changing it needs proof that the caller controls the new
+     * address, and this server has no way to obtain one; see [`crate::auth::profile`].
+     *
+     * Absent for a federated account whose provider asserted no verified address. A client
+     * rendering the profile falls back to the display name, and from that to the account id.
+     */
+    readonly email?: string | null;
+    /**
+     * The account identifier every manifest and every session names.
+     */
+    readonly user_id: string;
+}
+
+/**
+ * The accepted `protocol_version` range.
+ */
+export interface ProtocolWindowResponse {
+    /**
+     * The newest version this server speaks.
+     */
+    readonly max: string;
+    /**
+     * The oldest version still accepted for writes.
+     */
+    readonly min: string;
+}
+
+/**
+ * The refresh token being exchanged for a new pair.
+ *
+ * `Debug` is hand-written, for the same reason as [`LoginRequest`]: this field is a live
+ * credential.
+ */
+export interface RefreshRequest {
+    /**
+     * The refresh token issued by a previous login or refresh.
+     */
+    readonly refresh_token: string;
+}
+
+/**
+ * The `POST /v1/auth/register` body.
+ *
+ * Deliberately the *smallest* thing that can create an account: an address and a password. No
+ * display name, no profile, no invitation code — every one of those would be a field the server
+ * stores about a person, and this server's whole posture is that it stores as little as it can.
+ */
+export interface RegisterRequest {
+    /**
+     * The address the account is identified by.
+     */
+    readonly email: string;
+    /**
+     * The password that will authenticate this account's **sessions**.
+     *
+     * Never the master key's input: the master key does not derive from it and is never visible
+     * to the credential verifier. Hashed by the registry adapter and never retained, logged, or
+     * echoed.
+     */
+    readonly password: string;
+}
+
+/**
+ * A half-finished sign-in.
+ *
+ * `Debug` is hand-written: the token is a credential, even though it authenticates nothing on
+ * its own.
+ */
+export interface SecondFactorChallenge {
+    /**
+     * The **absolute** Unix-seconds instant the challenge stops being honoured.
+     *
+     * Absolute rather than a duration, matching `TokenResponse::expires_by`, so a client has
+     * one convention rather than two.
+     */
+    readonly expires_by: number;
+    /**
+     * The token to present alongside the code.
+     */
+    readonly mfa_token: string;
+}
+
+/**
+ * The `.well-known/capsule/server-info` record.
+ *
+ * Server-scoped facts only. The registry's rule — *never a user list* — is structural here:
+ * this type holds no user-shaped field, so there is nothing for a future edit to leak through.
+ */
+export interface ServerInfoResponse {
+    /**
+     * Where the versioned API lives.
+     */
+    readonly api_base_url: string;
+    /**
+     * Where a client performs the auth ceremony.
+     */
+    readonly auth: AuthEndpointsResponse;
+    /**
+     * Announced deprecation cutoffs, in announcement order. Empty when none is pending.
+     */
+    readonly deprecations: Array<DeprecationResponse>;
+    /**
+     * Where federated peers talk to this server. Absent when it does not federate.
+     */
+    readonly federation_url?: string | null;
+    /**
+     * The `protocol_version` range accepted for writes today, both ends inclusive.
+     */
+    readonly protocol_version: ProtocolWindowResponse;
+    /**
+     * This server's canonical origin.
+     */
+    readonly server_id: string;
+    /**
+     * The signature algorithm that key is used with.
+     */
+    readonly signing_algorithm: string;
+    /**
+     * The raw Ed25519 public key this server's tokens verify under, base64.
+     */
+    readonly signing_key: string;
+}
+
+/**
+ * One live session.
+ */
+export interface SessionView {
+    /**
+     * When the user last proved a credential on this session's lineage, RFC 3339.
+     *
+     * Carried forward across refreshes, so it is the one timestamp here that means what a
+     * user reading a devices list expects "signed in" to mean. It is also what every
+     * freshness gate reads, so a client can show why a device add is about to ask for a
+     * credential again. Absent when the session was opened by an identity provider that did not
+     * say when the person last presented one: no gate admits such a session until it
+     * re-authenticates.
+     */
+    readonly authenticated_at?: string | null;
+    /**
+     * The advisory cohort this session asserted, if any. Grouping only.
+     */
+    readonly cohort_hash?: string | null;
+    /**
+     * When this session *record* was minted, RFC 3339.
+     *
+     * A refresh rotates the session, so after one this is the rotation time and not the
+     * sign-in. `authenticated_at` is the field that answers "when did you last sign in".
+     */
+    readonly created_at: string;
+    /**
+     * Whether this is the session making the request.
+     *
+     * So a client can label "this device" without comparing tokens it should not be handling,
+     * and so revoking the current session is a deliberate act rather than an accident.
+     */
+    readonly current: boolean;
+    /**
+     * The directory device the client claimed to be, if any.
+     *
+     * A different identifier space from `cohort_hash`: this names one directory device, the
+     * cohort groups re-enrollments of one physical device. Both are client-asserted; neither
+     * gates anything.
+     */
+    readonly device_id?: string | null;
+    /**
+     * The address the opening ceremony came from, if any.
+     */
+    readonly ip_address?: string | null;
+    /**
+     * When it was last seen, RFC 3339.
+     *
+     * Moved forward by any authenticated request on the session, so it is current to within
+     * the touch interval.
+     */
+    readonly last_active_at: string;
+    /**
+     * The session's identifier — what a revoke names.
+     */
+    readonly session_id: string;
+    /**
+     * The `User-Agent` the opening ceremony carried, if any.
+     */
+    readonly user_agent?: string | null;
+}
+
+/**
+ * What a viewer needs to start.
+ */
+export interface SharedMetadataResponse {
+    /**
+     * The metadata blob's content address; fetch it from `/s/{opaque_id}/blob/{hash}`.
+     */
+    readonly metadata_hash: string;
+    /**
+     * Whether a passphrase is required before the scope material can be opened.
+     *
+     * The one property of the link this path discloses, and it has to: a viewer cannot know to
+     * ask for a passphrase otherwise. It says nothing about *what* the link points at.
+     */
+    readonly passphrase_protected: boolean;
+}
+
+/**
+ * One blob an asset holds.
+ */
+export interface SyncBlobRef {
+    /**
+     * Its ciphertext content address, lowercase hex.
+     */
+    readonly hash: string;
+    /**
+     * The blob's role in the bundle.
+     */
+    readonly role: "original" | "derivative" | "metadata" | "provenance" | "backup" | "derivative_manifest";
+    /**
+     * Its size in bytes, so a client can budget a fetch before issuing one.
+     */
+    readonly size: number;
+}
+
+/**
+ * One change in a library.
+ */
+export interface SyncEntry {
+    /**
+     * The album it belongs to. The client keeps its anti-rewind high-water mark per album.
+     */
+    readonly album_id: string;
+    /**
+     * The asset that changed.
+     */
+    readonly asset_id: string;
+    /**
+     * The asset's original and derivative blobs.
+     *
+     * On a tombstone in the owner's own feed, only its original, which a restore needs; empty
+     * once a purge has dropped it. Empty on a tombstone in any album page.
+     */
+    readonly blobs: Array<SyncBlobRef>;
+    /**
+     * What this is to the client that asked.
+     */
+    readonly change: "created" | "updated" | "deleted";
+    /**
+     * When the change happened, RFC 3339.
+     */
+    readonly changed_at: string;
+    /**
+     * The asset's signed derivative manifests, each base64 of its `derivative_manifest`
+     * blob's exact bytes, in address order (#556).
+     *
+     * What a receiver opens a thumbnail or preview with: the manifest names the derivative's
+     * `ciphertext_hash`, `nonce_prefix` and AMK epoch, and the blob list carries none of
+     * them. Served verbatim for the reason [`Self::manifest_cbor`] is. Empty on a
+     * tombstone; a manifest the store cannot produce is left out with a loud server-side log.
+     */
+    readonly derivative_manifests?: Array<string>;
+    /**
+     * The signed manifest, base64 of the provenance blob's exact bytes.
+     *
+     * On a tombstone, the signed `delete` record, whose `retention_until` is the asset's
+     * retention window; absent once a purge has dropped it. Absent too — with a loud
+     * server-side log — when the index names a provenance blob the store cannot produce.
+     */
+    readonly manifest_cbor?: string | null;
+    /**
+     * The encrypted metadata blob's content address.
+     *
+     * On a tombstone in the owner's own feed, the asset's live metadata blob, which a restore
+     * needs; absent once a purge has dropped it. Absent on a tombstone in any album page, an
+     * account's or a peer's.
+     */
+    readonly metadata_blob?: string | null;
+    /**
+     * Whether the original has landed. `false` is the derived `awaiting-original` state.
+     *
+     * On a tombstone in the owner's own feed, whether the original a restore needs is held;
+     * `false` once a purge has dropped it. Always `false` on a tombstone in any album page.
+     */
+    readonly original_held: boolean;
+    /**
+     * The album's pinned protocol date. A client refuses an entry above its own maximum
+     * rather than applying it partially.
+     */
+    readonly protocol_version: string;
+    /**
+     * Whether the asset has been purged: its retention window closed and the server dropped
+     * its references, so no `trash-restore` can bring it back (#885).
+     *
+     * Only ever `true` on a tombstone. This, not an absent `manifest_cbor`, is a client's
+     * evidence of a purge: the manifest is also absent when the store cannot produce it. A
+     * server that predates the field sends no key, which reads as `false`.
+     */
+    readonly purged?: boolean;
+    /**
+     * The entry's position: the owner's sequence number on the owner's own feed, the album's on
+     * an album page. Strictly increasing within a page, and therefore within any album the page
+     * touches; the two numberings are not comparable.
+     */
+    readonly sync_seq: number;
+}
+
+/**
+ * A page of the feed.
+ */
+export interface SyncPageResponse {
+    /**
+     * The changes, in `sync_seq` order.
+     */
+    readonly entries: Array<SyncEntry>;
+    /**
+     * Whether the server holds changes beyond this page.
+     *
+     * Answered from the feed's high-water mark rather than by fetching one more entry, so a
+     * caught-up client is told so without paying for a page it will not receive.
+     */
+    readonly has_more: boolean;
+    /**
+     * The cursor that resumes after the last entry.
+     *
+     * Always present, including on an empty page, where it re-mints the position the client
+     * arrived with. A client therefore never has to decide whether to keep its old cursor.
+     */
+    readonly next_cursor: string;
+    /**
+     * The sync epoch of the library the page is read from (#697).
+     *
+     * A client keeps it, and accepts a page of another epoch only after a resync to a higher
+     * one: an epoch never goes back. Absent reads as 0, the epoch every library starts in.
+     */
+    readonly sync_epoch?: number;
+}
+
+/**
+ * A freshly issued token pair.
+ *
+ * The field names and `expires_by`'s meaning are a live client contract — `capsule-sdk`'s
+ * `TokenResponseBody` reads exactly these — so they are preserved verbatim from the Salvo
+ * surface. `Debug` is hand-written; both tokens are bearer credentials.
+ *
+ * `Deserialize` is derived so the suite reads the pair back through the same type the server
+ * wrote — a test that pulled `access_token` out of a `serde_json::Value` would still pass if
+ * the field were renamed on the way out.
+ */
+export interface TokenResponse {
+    /**
+     * The short-lived credential for ordinary requests.
+     */
+    readonly access_token: string;
+    /**
+     * A token for this device to present at its next sign-in to this address.
+     *
+     * Present after a registration and a password sign-in, absent after a refresh and a provider
+     * sign-in. It opens nothing ([`LoginRequest::device_token`]) and lasts a year; keep it when
+     * signing out.
+     */
+    readonly device_token?: string | null;
+    /**
+     * The **absolute** Unix-seconds instant `access_token` stops being honoured.
+     *
+     * Absolute rather than a duration, which is what the field has always carried despite its
+     * name; the SDK depends on it.
+     */
+    readonly expires_by: number;
+    /**
+     * The long-lived credential that buys new pairs from `POST /v1/auth/refresh`.
+     */
+    readonly refresh_token: string;
+    /**
+     * Always `Bearer`.
+     */
+    readonly token_type: string;
+}
+
+/**
+ * A partial edit of the caller's profile.
+ *
+ * `display_name` is a **doubly** optional field on the wire, and the two levels mean different
+ * things: an absent key leaves the name alone, and an explicit `null` clears it. That is what
+ * `#[serde(default)]` over a [`DisplayNameEdit`] buys, and it is the whole reason this body is
+ * not `deny_unknown_fields`-plus-a-flat-option: a flat one cannot tell "I did not mention the
+ * name" from "remove the name", so every partial update would wipe a field the caller never
+ * sent.
+ */
+export interface UpdateProfileRequest {
+    /**
+     * The display name to set, clear (`null`), or leave alone (absent).
+     */
+    readonly display_name?: string | null;
+}
+
+/**
+ * Completing a sign-in with a second factor.
+ *
+ * It carries the same two advisory identifiers `LoginRequest` does, because *this* is the
+ * request that opens the session: without them a TOTP sign-in would land in the devices view as
+ * an unknown, ungrouped device.
+ */
+export interface VerifyLoginRequest {
+    /**
+     * An advisory device-cohort hash grouping one physical device's re-enrollments.
+     */
+    readonly cohort_hash?: string | null;
+    /**
+     * The directory device the client claims to be, as a UUID.
+     */
+    readonly device_id?: string | null;
+    /**
+     * The challenge issued by `POST /v1/auth/login`.
+     */
+    readonly mfa_token: string;
+    /**
+     * The code the authenticator app is showing.
+     */
+    readonly totp_code: string;
+}
+
+
+
+/**
+ * What a door that opens a session answered: exactly one member is present.
+ */
+export interface SignIn {
+    /**
+     * The session, when the sign-in is complete.
+     */
+    readonly tokens?: TokenResponse;
+    /**
+     * The challenge a code from the second factor completes, when the account has one.
+     */
+    readonly second_factor?: SecondFactorChallenge;
+}
+
+/**
+ * Where a drop's upload stands after a chunk.
+ */
+export interface ChunkReceipt {
+    /**
+     * The next byte the server expects, when it said.
+     */
+    readonly offset?: number;
+    /**
+     * The upload's status, when the server named one.
+     */
+    readonly status?: string;
+}
+
+/**
+ * What every method throws when its call does not succeed.
+ */
+export interface ApiFailure extends Error {
+    /**
+     * The status answered, or `0` when nothing was.
+     */
+    readonly status: number;
+    /**
+     * The stable `error.*` code, when the answer was a problem document.
+     */
+    readonly code?: string;
+    /**
+     * The `Retry-After` header as sent: seconds, or an HTTP date.
+     */
+    readonly retryAfter?: string;
+    /**
+     * The members of the answer's body, when it was a JSON object.
+     */
+    readonly body?: Record<string, unknown>;
+}
+
+
+
+/**
+ * A server, and the session its calls are made in.
+ */
+export class CapsuleApi {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * `PATCH /d/{opaque_id}/{upload_id}`: one chunk at the whole number `offset`, with its lowercase-hex SHA-256.
+     */
+    appendDropChunk(opaque_id: string, upload_id: string, offset: number, checksum: string, chunk: Uint8Array | number[]): Promise<ChunkReceipt>;
+    /**
+     * `POST /v1/auth/oidc/authorize`: begin a sign-in through the identity provider.
+     */
+    beginOidcLogin(body: OidcAuthorizeRequest): Promise<OidcAuthorizationResponse>;
+    /**
+     * `POST /v1/auth/password`.
+     */
+    changePassword(body: ChangePasswordRequest): Promise<void>;
+    /**
+     * `POST /v1/auth/oidc/callback`: finish a sign-in with what the provider's redirect carried.
+     */
+    completeOidcLogin(body: OidcCallbackRequest): Promise<SignIn>;
+    /**
+     * `POST /d/{opaque_id}`: open a drop's upload.
+     */
+    createDrop(opaque_id: string, body: CreateDropRequest): Promise<CreateDropResponse>;
+    /**
+     * `GET /d/{opaque_id}/{upload_id}`: where a drop's upload stands.
+     */
+    dropStatus(opaque_id: string, upload_id: string): Promise<DropStatusResponse>;
+    /**
+     * `GET /v1/auth/profile`.
+     */
+    getProfile(): Promise<ProfileResponse>;
+    /**
+     * `GET /v1/auth/devices`.
+     */
+    listDevices(): Promise<DevicesResponse>;
+    /**
+     * `POST /v1/auth/login`.
+     */
+    login(body: LoginRequest): Promise<SignIn>;
+    /**
+     * `POST /v1/auth/logout`: end this session.
+     */
+    logout(): Promise<void>;
+    /**
+     * The server at `base`, an origin with any path the API is mounted under. `token` is the
+     * access token of the session the calls are made in, for the operations that need one.
+     */
+    constructor(base: string, token?: string | null);
+    /**
+     * `POST /v1/auth/refresh`.
+     */
+    refresh(body: RefreshRequest): Promise<TokenResponse>;
+    /**
+     * `POST /v1/auth/register`.
+     */
+    register(body: RegisterRequest): Promise<TokenResponse>;
+    /**
+     * `GET /.well-known/capsule/server-info`.
+     */
+    serverInfo(): Promise<ServerInfoResponse>;
+    /**
+     * `GET /s/{opaque_id}/blob/{hash}`: one covered blob, whole and still sealed.
+     */
+    shareBlob(opaque_id: string, hash: string): Promise<Uint8Array>;
+    /**
+     * `GET /s/{opaque_id}`.
+     */
+    shareMetadata(opaque_id: string): Promise<SharedMetadataResponse>;
+    /**
+     * `GET /s/{opaque_id}/wrapped-secret`.
+     */
+    shareWrappedSecret(opaque_id: string): Promise<Uint8Array>;
+    /**
+     * `GET /v1/sync`: one page of the feed after `cursor`, or from its beginning without one.
+     */
+    syncFeed(cursor?: string | null, page_size?: number | null): Promise<SyncPageResponse>;
+    /**
+     * `POST /v1/auth/totp/disable`.
+     */
+    totpDisable(body: CodeRequest): Promise<void>;
+    /**
+     * `POST /v1/auth/totp/enroll`.
+     */
+    totpEnroll(): Promise<EnrollmentResponse>;
+    /**
+     * `POST /v1/auth/totp/verify-enrollment`.
+     */
+    totpVerifyEnrollment(body: CodeRequest): Promise<void>;
+    /**
+     * `PATCH /v1/auth/profile`: an absent member is left alone, and `null` clears it.
+     */
+    updateProfile(body: UpdateProfileRequest): Promise<ProfileResponse>;
+    /**
+     * `POST /v1/auth/login/verify-totp`: complete a sign-in with a code.
+     */
+    verifyTotpLogin(body: VerifyLoginRequest): Promise<TokenResponse>;
+}
+
+/**
  * The opened share metadata record — what the viewer starts from, recovered client-side from the
  * blob at the link's `metadata_hash` with the URL's opaque id and fragment.
  */
@@ -242,6 +1194,11 @@ export function openShare(wrapped_scope_b64: string, opaque_id_hex: string, frag
  * or a record this reader does not understand).
  */
 export function openShareMetadata(blob: Uint8Array | number[], opaque_id_hex: string, fragment_hex: string): ShareMetadataView;
+
+/**
+ * The protocol date this build speaks, sent with every gated call.
+ */
+export function protocolVersion(): string;
 
 /**
  * Seal one selected asset for a guest drop, entirely in the browser.

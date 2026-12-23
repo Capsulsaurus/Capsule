@@ -492,6 +492,26 @@ async fn a_ca_bundle_is_read_at_boot_and_refused_by_name_when_unusable() {
 }
 
 #[tokio::test]
+async fn a_peers_ca_bundle_is_refused_at_boot_by_name() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let missing = root.path().join("alice-ca.pem");
+    let config = memory_config_with(
+        root.path(),
+        &[
+            ("FEDERATION_ENABLED", "true"),
+            ("FEDERATION_URL", "https://capsule.test/v1"),
+            (
+                "FEDERATION_PEER_CA_BUNDLES",
+                &format!("alice.test={}", missing.display()),
+            ),
+        ],
+    );
+    let error = assemble(&config).await.expect_err("it refuses");
+    assert!(matches!(error, BootError::EgressClient { .. }), "{error:?}");
+    assert!(format!("{error}").contains("alice-ca.pem"), "{error}");
+}
+
+#[tokio::test]
 async fn the_memory_profile_assembles_with_a_relying_party_without_reaching_it() {
     // Discovery is lazy: an issuer nothing answers at is still a server that boots.
     let root = tempfile::tempdir().expect("a scratch directory");

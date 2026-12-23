@@ -47,6 +47,7 @@ conformance_cases! {
     finalization_is_claimed_exactly_once,
     an_unclaimed_discard_never_takes_a_claimed_session,
     a_claimed_session_leaves_the_eviction_view,
+    a_claimed_session_outlives_the_lifetime_cap,
     a_terminal_session_takes_no_range,
     a_terminal_session_is_not_an_eviction_candidate,
     discarding_removes_the_record_its_ranges_and_its_listing,

@@ -649,25 +649,20 @@ pub fn is_opaque_id(raw: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct DropContext {
     drops: Arc<dyn DropStore>,
-    sessions: Arc<dyn crate::store::UploadSessionStore>,
-    blobs: Arc<dyn crate::blob::BlobStore>,
-    clock: Arc<dyn crate::store::Clock>,
+    upload: crate::upload::UploadContext,
 }
 
 impl DropContext {
-    /// Assembles the module.
-    pub fn new(
-        drops: Arc<dyn DropStore>,
-        sessions: Arc<dyn crate::store::UploadSessionStore>,
-        blobs: Arc<dyn crate::blob::BlobStore>,
-        clock: Arc<dyn crate::store::Clock>,
-    ) -> Self {
-        Self {
-            drops,
-            sessions,
-            blobs,
-            clock,
-        }
+    /// Assembles the module over the album path's own upload collaborators: a drop's bytes are an
+    /// upload session's, staged, charged and released by the same rules.
+    pub fn new(drops: Arc<dyn DropStore>, upload: crate::upload::UploadContext) -> Self {
+        Self { drops, upload }
+    }
+
+    /// The upload collaborators a drop's session is charged and released through
+    /// ([`crate::upload::reservation`]).
+    pub fn upload(&self) -> &crate::upload::UploadContext {
+        &self.upload
     }
 
     /// Where links and pending drops live.
@@ -679,17 +674,17 @@ impl DropContext {
     /// obey invariants 9–12 unchanged, and a second session store would be a second answer to
     /// what an offset means.
     pub fn sessions(&self) -> &dyn crate::store::UploadSessionStore {
-        self.sessions.as_ref()
+        self.upload.sessions()
     }
 
     /// The blob store a drop stages and commits through.
     pub fn blobs(&self) -> &dyn crate::blob::BlobStore {
-        self.blobs.as_ref()
+        self.upload.blobs()
     }
 
     /// The clock the ceremony is timed by.
     pub fn clock(&self) -> &dyn crate::store::Clock {
-        self.clock.as_ref()
+        self.upload.clock()
     }
 
     /// A drop id, and the session id it uploads under.

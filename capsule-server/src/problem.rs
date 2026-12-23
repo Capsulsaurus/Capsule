@@ -241,103 +241,68 @@ impl<C: Sync + 'static> Interceptor<C> for CodedProblems {
 // Retry-After
 // ===========================================================================================
 
-/// The extension member a problem names its retry instant in, as Unix seconds.
-///
-/// Every throttled or temporarily refused answer on this surface already carries one —
-/// `counter::unix_seconds` is its one spelling — which is what lets [`RetryAfter`] read it rather
-/// than every rejection learning to set a header.
-pub const RETRY_AFTER_MEMBER: &str = "retry_after";
-
-/// The response header [`RetryAfter`] attaches.
-pub const RETRY_AFTER_HEADER: &str = "Retry-After";
-
 /// How long a client is told to wait after a collaborator could not answer.
 ///
 /// Short, because an outage the server noticed is usually a reconnect away from over. Every
-/// `503` leaves with it unless the refusal names an instant of its own.
+/// `503` leaves with it unless the refusal names an instant of its own, so an unreachable
+/// database is answered alike on every operation (design/filesystem/operations.md, S4).
 pub(crate) const UNAVAILABLE_RETRY: jiff::SignedDuration = jiff::SignedDuration::from_secs(30);
 
-/// The `Retry-After` header, in delta-seconds (RFC 9110 §10.2.3).
-#[derive(kynos::prelude::HeaderParams)]
+/// The `Retry-After` header of a refusal that says when to come back, in delta-seconds
+/// (RFC 9110 §10.2.3).
+///
+/// A failure that carries a wait in its `retry_after` member says it here too, where HTTP clients
+/// look (transfer/upload.md, Hostile Clients). Both are the one duration, measured on the server's
+/// own clock when the refusal was made, so a client whose clock is wrong waits as long as any
+/// other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, kynos::prelude::HeaderParams)]
 pub struct RetryAfterHeader {
-    /// Seconds until the refused request may be retried. Present on every `503`, and on any other
-    /// problem that carries a `retry_after` member.
+    /// Seconds to wait before retrying: what the problem's `retry_after` member says, where it has
+    /// one.
     #[header(rename = "Retry-After")]
-    retry_after: Option<u64>,
+    pub retry_after: u64,
 }
 
-/// Lifts a problem's `retry_after` member onto the `Retry-After` header.
-///
-/// # Why an interceptor
-///
-/// A Kynos `ApiError` has no seam for a response header — the reason the upload surface's offset
-/// once rode a `409` as an extension member — and an interceptor sees every response the chain
-/// beneath it produces. So the rejections keep saying *when* in the body, as they always have,
-/// and this says it again where HTTP clients look: a `429`, a `503` or a `507` that carries a
-/// retry instant leaves with `Retry-After` (transfer/upload.md, Hostile Clients).
-///
-/// # What it reads, and what it leaves alone
-///
-/// Only an `application/problem+json` body carrying an integer `retry_after`; everything else is
-/// passed through without its body being touched, so a ranged ciphertext delivery is never
-/// buffered. The header is the **delta** from the server's own clock to that instant, never
-/// negative: an instant already past is `0`, "retry now".
-///
-/// A `503` that names no instant gets `UNAVAILABLE_RETRY`, so an unreachable database is
-/// answered alike on every operation (design/filesystem/operations.md, S4).
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RetryAfter;
-
-impl RetryAfter {
-    /// The interceptor.
+impl RetryAfterHeader {
+    /// The wait from `now` until `instant`, rounded up so a caller that waits it out is never
+    /// early. An instant already past is `0`, "retry now".
     #[must_use]
-    pub fn new() -> Self {
-        Self
+    pub fn until(instant: jiff::Timestamp, now: jiff::Timestamp) -> Self {
+        let left = instant.duration_since(now);
+        let seconds = left.as_secs() + i64::from(left.subsec_nanos() > 0);
+        Self {
+            retry_after: u64::try_from(seconds).unwrap_or(0),
+        }
+    }
+
+    /// The wait for `after` from now.
+    #[must_use]
+    pub fn wait(after: jiff::SignedDuration) -> Self {
+        Self {
+            retry_after: u64::try_from(after.as_secs()).unwrap_or(0),
+        }
+    }
+
+    /// The wait for a collaborator that could not answer.
+    #[must_use]
+    pub fn outage() -> Self {
+        Self::wait(UNAVAILABLE_RETRY)
     }
 }
 
-impl<C> Interceptor<C> for RetryAfter
-where
-    C: kynos::di::Provides<crate::upload::UploadContext> + Sync + 'static,
-{
-    type Reads = ();
-    type Adds = RetryAfterHeader;
-    /// Never answers on its own.
-    type Short = Infallible;
+/// [`RetryAfterHeader`] on a failure that names a retry instant only sometimes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, kynos::prelude::HeaderParams)]
+pub struct OptionalRetryAfterHeader {
+    /// Seconds to wait before retrying, when the problem carries a `retry_after`.
+    #[header(rename = "Retry-After")]
+    pub retry_after: Option<u64>,
+}
 
-    async fn intercept(
-        &self,
-        request: Request,
-        (): (),
-        context: &C,
-        next: Next<'_, C>,
-    ) -> Result<Continued<RetryAfterHeader>, Infallible> {
-        let mut continued = next.run(request).await;
-        if !is_problem(continued.headers()) {
-            return Ok(continued.with_headers(RetryAfterHeader { retry_after: None }));
-        }
-
-        let status = continued.status().as_u16();
-        let bytes = match collect(continued.take_body()).await {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                tracing::error!(%error, status, "a problem body could not be read for its retry hint");
-                return Ok(continued.with_headers(RetryAfterHeader { retry_after: None }));
-            }
-        };
-        let instant = retry_instant(&bytes);
-        continued.set_body(kynos::http::body::Body::from_bytes(bytes));
-
-        let upload: crate::upload::UploadContext = context.provide();
-        let now = crate::counter::unix_seconds(upload.clock().now());
-        let retry_after = instant
-            .map(|at| at.saturating_sub(now))
-            .or_else(|| (status == 503).then_some(UNAVAILABLE_RETRY.as_secs().unsigned_abs()));
-        if let Some(seconds) = retry_after {
-            tracing::debug!(status, seconds, "a refusal carries Retry-After");
-        }
-        Ok(continued.with_headers(RetryAfterHeader { retry_after }))
-    }
+/// The `503` of a credential whose store could not answer, with the wait every outage names.
+pub(crate) fn auth_unavailable<S: kynos::security::SecurityScheme>()
+-> kynos::error::rejection::AuthRejection {
+    kynos::error::rejection::AuthRejection::unavailable::<S>()
+        .with_retry_after(UNAVAILABLE_RETRY.unsigned_abs())
 }
 
 // ===========================================================================================
@@ -429,14 +394,6 @@ impl<C: Sync + 'static> Interceptor<C> for TooEarly {
         }
         Ok(next.run(request).await)
     }
-}
-
-/// The `retry_after` instant a problem body carries, if it carries one.
-fn retry_instant(bytes: &[u8]) -> Option<u64> {
-    serde_json::from_slice::<serde_json::Value>(bytes)
-        .ok()?
-        .get(RETRY_AFTER_MEMBER)?
-        .as_u64()
 }
 
 /// Whether the response is an RFC 9457 problem.

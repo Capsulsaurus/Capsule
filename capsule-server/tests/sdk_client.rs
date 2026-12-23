@@ -1049,6 +1049,7 @@ async fn an_escrow_write_outside_the_servers_window_is_a_426_the_sdk_reports_wit
                 fixture.clock.clone(),
                 QuotaLimits::unlimited(),
             ),
+            fixture.dropstore.clone(),
             fixture.clock.clone(),
             UploadPolicy::default().with_protocol_window("2000-01-01", "2000-01-01"),
         ),
@@ -1110,8 +1111,10 @@ async fn an_escrow_write_outside_the_servers_window_is_a_426_the_sdk_reports_wit
 
     // The window rides the refusing listener's responses, so the client can say which build
     // would be admitted.
-    let response = session
-        .execute(|http| http.get(format!("{refusing}/v1/version")))
+    let response = capsule_sdk::net::http_client()
+        .expect("an HTTP client")
+        .get(format!("{refusing}/v1/version"))
+        .send()
         .await
         .expect("the exempt read answers");
     let header = |name: &str| {

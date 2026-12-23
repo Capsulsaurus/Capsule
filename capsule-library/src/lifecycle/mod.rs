@@ -35,11 +35,13 @@
 mod album;
 mod authors;
 mod backup;
+mod commit;
 mod derivatives;
 mod drops;
 mod enrollment;
 mod groups;
 mod import;
+mod integrity;
 mod locate;
 mod metadata;
 mod open;
@@ -49,6 +51,7 @@ mod provenance;
 mod rebase;
 mod reseal;
 mod sharing;
+mod superseded;
 mod sync_apply;
 mod unanchored;
 mod upload;
@@ -88,14 +91,16 @@ pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
     EnrollmentPayloadError, InitiatorKeys, MAX_ENROLLMENT_PAYLOAD_CHARS, enrollment_safety_code,
 };
+pub use self::import::ReadBackSource;
+pub use self::integrity::{Damage, Finding, IntegrityReport, Quarantined};
 pub use self::locate::LocationQuery;
 pub use self::open::HardwareDekBinding;
 pub use self::organize::{FeedDrain, PurgeOutcome, TrashEntry};
 pub use self::places::NamingProgress;
 pub use self::reseal::{ResealOutcome, ResealRefusal};
 pub use self::sync_apply::{
-    Adoption, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead, RemoteOriginal,
-    SyncApplyOutcome, hash_ciphertext_from,
+    Adoption, OriginalOpening, QuarantineReason, RemoteAssetFacts, RemoteEntry, RemoteHead,
+    RemoteOriginal, SyncApplyOutcome, hash_ciphertext_from,
 };
 pub use self::unanchored::{UnanchoredShape, UnanchoredSidecar, unanchored_sidecars};
 pub use self::upload::{
@@ -116,6 +121,14 @@ pub enum LifecycleError {
     /// Unknown album / asset id.
     #[error("not found: {0}")]
     NotFound(String),
+    /// The asset is held, and its original is not on this device: the server holds it, or it was
+    /// lost. What needs the bytes is refused; the asset is listed, edited and trashed as any
+    /// other.
+    #[error("the original of asset {0} is not on this device")]
+    OriginalNotHere(Uuid),
+    /// An export needs every original, and these are not on this device. Nothing was written.
+    #[error("nothing was exported: {} original(s) are not on this device: {}", .0.len(), id_list(.0))]
+    OriginalsNotHere(Vec<Uuid>),
     /// A place could not be named.
     #[error(transparent)]
     Place(crate::places::PlaceError),
@@ -638,6 +651,23 @@ fn asset_is_deleted(asset: &AssetState) -> bool {
     deleted
 }
 
+/// `ids`, comma separated.
+fn id_list(ids: &[Uuid]) -> String {
+    ids.iter()
+        .map(Uuid::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Why `asset_id`'s original could not be read: it is not here, or the read failed.
+fn original_error(asset_id: Uuid, error: &std::io::Error) -> LifecycleError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        LifecycleError::OriginalNotHere(asset_id)
+    } else {
+        LifecycleError::Io(format!("original of asset {asset_id}: {error}"))
+    }
+}
+
 impl Workspace {
     /// The account's user id.
     pub fn user_id(&self) -> Uuid {
@@ -780,7 +810,42 @@ impl Workspace {
             .assets
             .get(asset_id)
             .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
-        fs::read(self.media_path(asset)).map_err(|e| LifecycleError::Io(e.to_string()))
+        let bytes = fs::read(self.media_path(asset)).map_err(|e| original_error(*asset_id, &e))?;
+        self.touch_original(asset_id);
+        Ok(bytes)
+    }
+
+    /// Record that `asset_id`'s original was looked at, so the sweep takes it last. Recency is a
+    /// hint: failing to record it costs a log line.
+    pub fn touch_original(&self, asset_id: &Uuid) {
+        if let Err(error) = self.library.db.record_access(
+            &asset_id.to_string(),
+            "original",
+            Timestamp::now().as_second(),
+        ) {
+            tracing::warn!(%asset_id, %error, "the original's last view was not recorded");
+        }
+    }
+
+    /// Whether a managed asset's original is on this device. `false` for an unknown id.
+    ///
+    /// Asked of the file, never of the index, which may lag it.
+    pub fn has_original(&self, asset_id: &Uuid) -> bool {
+        self.assets
+            .get(asset_id)
+            .is_some_and(|asset| self.media_path(asset).is_file())
+    }
+
+    /// The managed assets whose original is not on this device, in id order.
+    pub fn assets_without_original(&self) -> Vec<Uuid> {
+        let mut missing: Vec<Uuid> = self
+            .assets
+            .keys()
+            .filter(|asset_id| !self.has_original(asset_id))
+            .copied()
+            .collect();
+        missing.sort_unstable();
+        missing
     }
 
     /// All managed asset ids.

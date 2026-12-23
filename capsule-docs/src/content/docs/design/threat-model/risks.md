@@ -206,7 +206,7 @@ R7 (planned #1371). :rule[T1] covers every signed record type, the peering chann
 
 ### The protocol date is restated
 
-**Medium.** The web client and the Android app type the date, and the FFI constructor takes it as an argument. One binary can then send two dates (system invariant 8): one ahead claims semantics the build lacks, one behind is refused.
+**Medium.** The Android app types the date, and the FFI constructor takes it as an argument. One binary can then send two dates (system invariant 8): one ahead claims semantics the build lacks, one behind is refused.
 
 **Why the checks miss it.** Each copy is right when typed and drifts on the next bump. **What would show it:** The CI gate of the rule.
 
@@ -216,7 +216,7 @@ R8 (planned #1471). The constant is exported over UniFFI and wasm, every literal
 
 :::
 
-**Status.** Open. The web client's literal is compared with the constant by its own test; Android's is not. **Owner:** [](/design/versioning/#protocol-version-source).
+**Status.** Open. The web client takes the constant from the wasm module, and a test checks the header it sends. Android's literal is compared with nothing. **Owner:** [](/design/versioning/#protocol-version-source).
 
 ### Server clock jumps
 
@@ -240,7 +240,7 @@ R9 (planned #1739). A purge pass does not run when the two disagree by more than
 
 :::rules[Mitigation]{complete}
 
-R10 (planned #1369). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
+R10 (planned #1598). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
 
 :::
 
@@ -306,15 +306,15 @@ R14 (planned #1379). An unreported path is treated as metered, and each shell fe
 
 **Medium.** A small compressed body inflates without bound, or a stated length sizes an allocation. The client runs out of memory mid-operation.
 
-**Why the checks miss it.** Nothing is compressed yet, so no test sends a bomb. **What would show it:** :rule[T4], with bombs and oversized lengths at every decoder.
+**Why the checks miss it.** Tests send well-formed bodies of ordinary size. **What would show it:** :rule[T4], with bombs and oversized lengths at every decoder.
 
 :::rules[Mitigation]{complete}
 
-R15 (planned #1461). Every decoded body is capped per operation before it is parsed.
+R15. Every decoded body is capped per operation before it is parsed.
 
 :::
 
-**Status.** Open. **Owner:** [](/design/networking/#compression).
+**Status.** Partly: a bomb is cut (`capsule-sdk/src/net/ceiling/tests.rs::a_small_body_that_decodes_past_the_cap_is_cut`), and nothing fuzzes the decoders with stated lengths. **Owner:** [](/design/networking/#compression).
 
 ### Search index corruption
 

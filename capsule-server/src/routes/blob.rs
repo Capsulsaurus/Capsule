@@ -67,6 +67,7 @@ use crate::federation::scheme::RequestSignatureHeader;
 use crate::federation::{
     self, FederationContext, PeerTier, Principal, ReadBearer, Refusal, VerifiedCapability,
 };
+use crate::problem::RetryAfterHeader;
 use crate::serve::{BlobSource, ChunkHashSource, ReadPrincipal, ServeContext, ServeResolution};
 
 /// The media surface: fetching the opaque ciphertext a sync entry named.
@@ -203,6 +204,9 @@ pub enum BlobRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -219,6 +223,7 @@ impl From<Refusal> for BlobRejection {
                 code: error_codes::FEDERATION_RATE_BUDGET_EXCEEDED.into(),
             },
             Refusal::Unavailable => Self::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             },
         }
@@ -257,6 +262,7 @@ impl BlobRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::BLOB_UNAVAILABLE.into(),
         }
     }

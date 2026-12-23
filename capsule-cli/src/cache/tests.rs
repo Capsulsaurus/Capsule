@@ -14,6 +14,9 @@ const ALL: [ConnectionClass; 5] = [
     ConnectionClass::Offline,
 ];
 
+/// A library that is not there: every row it lists names a file already gone.
+const ROOT: &str = "/nonexistent/capsule-cli-cache";
+
 struct Scratch(PathBuf);
 
 impl Scratch {
@@ -139,7 +142,7 @@ fn row(uuid: &str, bytes: i64, at: i64) -> CachedRepresentationRow {
         tier: "preview".to_string(),
         format: None,
         bytes,
-        path: format!("/nonexistent/capsule-cli-cache/{uuid}"),
+        path: format!("{ROOT}/index/{uuid}"),
         last_accessed_at: at,
         pinned: false,
         is_owned_original: false,
@@ -170,7 +173,7 @@ fn the_sweep_honours_the_configured_base_budget_and_the_class_multiplier() {
         let report = sweep(
             InMemoryConnectionClass::new(class),
             setting(100),
-            |budget| cache_sweep(&db, budget),
+            |budget| cache_sweep(&db, Path::new(ROOT), budget),
         )
         .expect("sweep");
         assert_eq!(report.plan.connection_class, class_name(class));
@@ -191,9 +194,15 @@ fn the_sweep_honours_the_configured_base_budget_and_the_class_multiplier() {
 fn a_larger_setting_retains_more() {
     let db = seeded();
     let unmetered = || InMemoryConnectionClass::new(ConnectionClass::Unmetered);
-    let report = sweep(unmetered(), setting(400), |b| cache_sweep(&db, b)).expect("sweep");
+    let report = sweep(unmetered(), setting(400), |b| {
+        cache_sweep(&db, Path::new(ROOT), b)
+    })
+    .expect("sweep");
     assert_eq!(report.evicted_count, 1);
-    let report = sweep(unmetered(), setting(200), |b| cache_sweep(&db, b)).expect("sweep");
+    let report = sweep(unmetered(), setting(200), |b| {
+        cache_sweep(&db, Path::new(ROOT), b)
+    })
+    .expect("sweep");
     assert_eq!(report.evicted_count, 2);
 }
 
@@ -227,7 +236,7 @@ fn the_sweep_report_serializes_its_contract_fields() {
             bytes: 150,
             source: BudgetSource::Default,
         },
-        |b| cache_sweep(&db, b),
+        |b| cache_sweep(&db, Path::new(ROOT), b),
     )
     .expect("sweep");
     assert_eq!(

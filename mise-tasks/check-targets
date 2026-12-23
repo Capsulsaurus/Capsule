@@ -8,7 +8,7 @@
 # (no linking) for every target from a macOS or Linux host alike, so a `cfg(target_os = …)`
 # regression is caught locally instead of only on the CI runner that owns the platform.
 #
-# The only non-Rust part of a check is the C that build scripts compile (ring, rusqlite's bundled
+# The only non-Rust part of a check is the C that build scripts compile (aws-lc, rusqlite's bundled
 # SQLite). scripts/cross/zig-cc compiles it with `zig cc`, substituting a zig target that has
 # bundled libc headers (macOS headers stand in for iOS, musl for Android's bionic, mingw for
 # MSVC). Those objects are never linked, so the stand-in is sound for a check — and only for a

@@ -4,6 +4,8 @@
  * automatically before expiry via the auth context.
  */
 
+import type { TokenResponse } from '@/generated/wasm/capsule_wasm';
+
 const ACCESS_TOKEN_KEY = 'capsule_access_token';
 const REFRESH_TOKEN_KEY = 'capsule_refresh_token';
 const TOKEN_EXPIRY_KEY = 'capsule_token_expiry';
@@ -11,14 +13,9 @@ const TOKEN_EXPIRY_KEY = 'capsule_token_expiry';
 /** Kept across sign-outs, so it is not one of the tokens {@link clearTokens} removes. */
 const DEVICE_TOKEN_KEY = 'capsule_device_token';
 
-export interface TokenPair {
-    access_token: string;
-    refresh_token: string;
-    token_type: string;
-    expires_by: number; // unix seconds
-    /** Only a password sign-in or a registration returns one. */
-    device_token?: string | null;
-}
+/** What opening or refreshing a session answers. Only a password sign-in or a registration
+ *  returns a `device_token`. */
+export type TokenPair = TokenResponse;
 
 export function saveTokens(tokens: TokenPair): void {
     localStorage.setItem(ACCESS_TOKEN_KEY, tokens.access_token);

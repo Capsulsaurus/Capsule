@@ -31,12 +31,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { parseDropFragment } from '@/lib/drop-fragment';
-import { dropPassphraseProof, initDropWasm, sealAsset } from '@/lib/drop-seal';
+import { dropPassphraseProof, sealAsset } from '@/lib/drop-seal';
 import {
     type DropFailureCode,
     DropUploadError,
     uploadDrop,
 } from '@/lib/drop-upload';
+import { initWasm, openApi } from '@/lib/wasm';
 
 export const Route = createFileRoute('/u/$opaqueId')({
     component: DropUploader,
@@ -151,7 +152,7 @@ function DropForm({
                 );
                 setStatus(index, { kind: 'uploading', percent: 0 });
                 await uploadDrop({
-                    base: DROP_BASE,
+                    api: await openApi(DROP_BASE),
                     opaqueId,
                     sealed,
                     passphraseProof,
@@ -183,7 +184,7 @@ function DropForm({
         let proof: string | null = null;
         if (link.passphrase) {
             try {
-                await initDropWasm();
+                await initWasm();
                 proof = dropPassphraseProof(
                     passphrase,
                     link.passphrase.saltHex,
@@ -196,7 +197,7 @@ function DropForm({
                 return;
             }
         } else {
-            await initDropWasm();
+            await initWasm();
         }
 
         const targets = files

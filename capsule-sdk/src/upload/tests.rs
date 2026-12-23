@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use crate::rest::Nullable;
 use crate::testmock::{MockRequest, MockResponse, MockServer};
 
 // ─── Adaptive strategy (unit) ───────────────────────────────────────────────
@@ -243,23 +244,24 @@ fn envelope() -> ManifestEnvelope {
     ManifestEnvelope {
         crypto_suite_id: 1,
         protocol_version: PROTOCOL.into(),
-        album_id: Some("album-1".into()),
+        album_id: Nullable::Value("album-1".into()),
         file_id: "0192f000-0000-7000-8000-000000000001".into(),
         amk_version: 1,
         ciphertext_hash: "0".repeat(64),
         plaintext_size: 100,
         chunk_size: 65536,
         key_mode: "derived".into(),
-        metadata_blob_hash: None,
-        derivative_role: None,
-        derivative_format: None,
+        metadata_blob_hash: Nullable::Absent,
+        original_blob_hash: Nullable::Absent,
+        derivative_role: Nullable::Absent,
+        derivative_format: Nullable::Absent,
         created_by_user: "user-1".into(),
         created_by_device: "device-1".into(),
         client_version: "capsule-test/0".into(),
         timestamp: "2026-07-10T00:00:00Z".into(),
         action: "create".into(),
-        prior_provenance_hash: None,
-        retention_until: None,
+        prior_provenance_hash: Nullable::Absent,
+        retention_until: Nullable::Absent,
     }
 }
 
@@ -272,9 +274,9 @@ fn request(size: u64) -> CreateUploadRequest {
         protocol_version: PROTOCOL.into(),
         blob_role: BlobRole::Original,
         manifest_envelope: envelope(),
-        album_id: Some("album-1".into()),
-        owner_id: None,
-        intent_id: None,
+        album_id: Nullable::Value("album-1".into()),
+        owner_id: Nullable::Absent,
+        intent_id: Nullable::Absent,
     }
 }
 
@@ -310,8 +312,8 @@ fn recording_server(
     let offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let seen = offsets.clone();
     let handler = move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => create.clone(),
-        ("PATCH", path) if path == format!("/{id}") => {
+        ("POST", "/v1/upload") => create.clone(),
+        ("PATCH", path) if path == format!("/v1/upload/{id}") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             seen.lock().unwrap().push(offset);
             let new_offset = ack_offset(req);
@@ -391,8 +393,8 @@ async fn unusable_advice_is_clamped_rather_than_refused() {
 #[tokio::test]
 async fn create_and_head_surface_advice_and_relative_expiry() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-x", CHUNK_SIZE_256KB),
-        ("HEAD", "/sess-x") => MockResponse::new(200, "OK")
+        ("POST", "/v1/upload") => created("sess-x", CHUNK_SIZE_256KB),
+        ("HEAD", "/v1/upload/sess-x") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", "4096")
             .header("X-Capsule-Content-Length", "8192")
             .header("X-Capsule-Upload-Status", "uploading")
@@ -455,8 +457,8 @@ async fn happy_path_single_chunk_round_trip() {
     let patches = Arc::new(Mutex::new(Vec::<(u64, usize)>::new()));
     let p = patches.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-1", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-1") => {
+        ("POST", "/v1/upload") => created("sess-1", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-1") => {
             let new_offset = ack_offset(req);
             let offset = new_offset - req.body.len() as u64;
             p.lock().unwrap().push((offset, req.body.len()));
@@ -482,8 +484,8 @@ async fn happy_path_multi_chunk_sequential_offsets() {
     let patches = Arc::new(Mutex::new(Vec::<u64>::new()));
     let p = patches.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-2", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-2") => {
+        ("POST", "/v1/upload") => created("sess-2", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-2") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             p.lock().unwrap().push(offset);
             let new_offset = ack_offset(req);
@@ -511,7 +513,7 @@ async fn create_existing_session_resumes_from_advertised_offset() {
     let patch_offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => MockResponse::new(200, "OK")
+        ("POST", "/v1/upload") => MockResponse::new(200, "OK")
             .header("Location", "/upload/sess-ex")
             .header("X-Capsule-Offset", CHUNK_SIZE_256KB.to_string())
             .header(
@@ -521,7 +523,7 @@ async fn create_existing_session_resumes_from_advertised_offset() {
             .json_body(format!(
                 r#"{{"id":"sess-ex","upload_url":"/upload/sess-ex","suggested_chunk_size":{CHUNK_SIZE_256KB}}}"#
             )),
-        ("PATCH", "/sess-ex") => {
+        ("PATCH", "/v1/upload/sess-ex") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             po.lock().unwrap().push(offset);
             let new_offset = ack_offset(req);
@@ -546,7 +548,7 @@ async fn create_existing_session_resumes_from_advertised_offset() {
 #[tokio::test]
 async fn session_composed_upload_injects_the_session_bearer() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/upload") => {
+        ("POST", "/v1/upload") => {
             assert_eq!(
                 req.header("Authorization"),
                 Some("Bearer session-access-token"),
@@ -554,7 +556,7 @@ async fn session_composed_upload_injects_the_session_bearer() {
             );
             created("sess-s7", CHUNK_SIZE_256KB)
         }
-        ("PATCH", "/upload/sess-s7") => {
+        ("PATCH", "/v1/upload/sess-s7") => {
             assert_eq!(
                 req.header("Authorization"),
                 Some("Bearer session-access-token"),
@@ -578,7 +580,7 @@ async fn session_composed_upload_injects_the_session_bearer() {
         })
         .expect("resume session");
     let base = server.base_url();
-    let transport = UploadTransport::with_session(session, format!("{base}/upload"), PROTOCOL);
+    let transport = UploadTransport::with_session(session, format!("{base}/v1/upload"), PROTOCOL);
     let client = UploadClient::new(transport);
 
     let data = vec![11u8; 4096];
@@ -596,8 +598,8 @@ async fn recovery_offset_mismatch_realigns_via_header() {
     let patch_offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-om", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-om") => {
+        ("POST", "/v1/upload") => created("sess-om", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-om") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             po.lock().unwrap().push(offset);
             if offset == 0 {
@@ -637,15 +639,15 @@ async fn recovery_offset_mismatch_realigns_via_head_when_header_absent() {
     let hc = head_calls.clone();
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-h", CHUNK_SIZE_256KB),
-        ("HEAD", "/sess-h") => {
+        ("POST", "/v1/upload") => created("sess-h", CHUNK_SIZE_256KB),
+        ("HEAD", "/v1/upload/sess-h") => {
             hc.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(200, "OK")
                 .header("X-Capsule-Offset", CHUNK_SIZE_256KB.to_string())
                 .header("X-Capsule-Content-Length", (300 * 1024).to_string())
                 .header("X-Capsule-Upload-Status", "uploading")
         }
-        ("PATCH", "/sess-h") => {
+        ("PATCH", "/v1/upload/sess-h") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             po.lock().unwrap().push(offset);
             if offset == 0 {
@@ -697,18 +699,18 @@ async fn recovery_a_server_asked_wait_resumes_from_head() {
         let po = patch_offsets.clone();
         let cr = creates.clone();
         let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/") => {
+            ("POST", "/v1/upload") => {
                 cr.fetch_add(1, Ordering::SeqCst);
                 created("sess-wait", CHUNK_SIZE_256KB)
             }
-            ("HEAD", "/sess-wait") => {
+            ("HEAD", "/v1/upload/sess-wait") => {
                 hc.fetch_add(1, Ordering::SeqCst);
                 MockResponse::new(200, "OK")
                     .header("X-Capsule-Offset", "0")
                     .header("X-Capsule-Content-Length", "4096")
                     .header("X-Capsule-Upload-Status", "pending")
             }
-            ("PATCH", "/sess-wait") => {
+            ("PATCH", "/v1/upload/sess-wait") => {
                 let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
                 let mut seen = po.lock().unwrap();
                 seen.push(offset);
@@ -750,24 +752,9 @@ async fn recovery_a_server_asked_wait_resumes_from_head() {
     }
 }
 
-/// The wait a server names is read from `Retry-After`, and honoured only up to
-/// the client's own ceiling.
+/// The wait a server names is honoured only up to the client's own ceiling.
 #[test]
-fn a_server_named_wait_is_read_and_bounded() {
-    let mut headers = reqwest::header::HeaderMap::new();
-    assert_eq!(retry_after(&headers), None, "no header, no named wait");
-    headers.insert("Retry-After", "30".parse().unwrap());
-    assert_eq!(retry_after(&headers), Some(Duration::from_secs(30)));
-    headers.insert(
-        "Retry-After",
-        "Wed, 21 Oct 2015 07:28:00 GMT".parse().unwrap(),
-    );
-    assert_eq!(
-        retry_after(&headers),
-        None,
-        "an HTTP-date leaves the client's own backoff"
-    );
-
+fn a_server_named_wait_is_bounded() {
     assert!(asks_to_wait(error_codes::UPLOAD_STORAGE_FULL));
     assert!(asks_to_wait(error_codes::UPLOAD_RATE_LIMITED));
     assert!(asks_to_wait(error_codes::UPLOAD_UNAVAILABLE));
@@ -793,6 +780,7 @@ fn every_upload_answer_waits_recovers_or_ends_the_transfer() {
         (429, Some(error_codes::UPLOAD_RATE_LIMITED), Retryable),
         (503, Some(error_codes::UPLOAD_UNAVAILABLE), Retryable),
         (507, Some(error_codes::UPLOAD_STORAGE_FULL), Retryable),
+        (409, Some(error_codes::UPLOAD_REPLACE_INCOMPLETE), Retryable),
         (
             500,
             Some(error_codes::UPLOAD_STORAGE_INCONSISTENT),
@@ -822,6 +810,9 @@ fn every_upload_answer_waits_recovers_or_ends_the_transfer() {
         // Ends the transfer: every other `4xx`, coded or not.
         (400, None, Terminal),
         (403, Some(error_codes::QUOTA_EXCEEDED), Terminal),
+        // The caller has to act first, so not even a transient status makes it a wait.
+        (503, Some(error_codes::QUOTA_SUSPENDED), Terminal),
+        (503, Some(error_codes::UPLOAD_STALE_REVIVAL), Terminal),
         (409, Some(error_codes::UPLOAD_SESSION_NOT_ACTIVE), Terminal),
         (413, Some(error_codes::UPLOAD_CHUNK_TOO_LARGE), Terminal),
         (
@@ -856,14 +847,14 @@ async fn a_server_error_on_any_upload_request_is_waited_out() {
     let patch_offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let (cr, hc, po) = (creates.clone(), heads.clone(), patch_offsets.clone());
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => {
+        ("POST", "/v1/upload") => {
             if cr.fetch_add(1, Ordering::SeqCst) == 0 {
                 MockResponse::new(502, "Bad Gateway")
             } else {
                 created("sess-5xx", CHUNK_SIZE_256KB)
             }
         }
-        ("HEAD", "/sess-5xx") => {
+        ("HEAD", "/v1/upload/sess-5xx") => {
             if hc.fetch_add(1, Ordering::SeqCst) == 0 {
                 MockResponse::new(504, "Gateway Timeout")
             } else {
@@ -873,7 +864,7 @@ async fn a_server_error_on_any_upload_request_is_waited_out() {
                     .header("X-Capsule-Upload-Status", "uploading")
             }
         }
-        ("PATCH", "/sess-5xx") => {
+        ("PATCH", "/v1/upload/sess-5xx") => {
             let mut seen = po.lock().unwrap();
             seen.push(req.header("X-Capsule-Offset").unwrap().parse().unwrap());
             if seen.len() == 1 {
@@ -922,8 +913,8 @@ async fn a_completing_chunk_answered_storage_inconsistent_settles_from_head() {
         let patches = Arc::new(AtomicUsize::new(0));
         let pc = patches.clone();
         let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/") => created("sess-500", CHUNK_SIZE_256KB),
-            ("PATCH", "/sess-500") => {
+            ("POST", "/v1/upload") => created("sess-500", CHUNK_SIZE_256KB),
+            ("PATCH", "/v1/upload/sess-500") => {
                 pc.fetch_add(1, Ordering::SeqCst);
                 MockResponse::api_error(
                     500,
@@ -932,7 +923,7 @@ async fn a_completing_chunk_answered_storage_inconsistent_settles_from_head() {
                     "the staged upload and the session's byte count disagree",
                 )
             }
-            ("HEAD", "/sess-500") => {
+            ("HEAD", "/v1/upload/sess-500") => {
                 let head = MockResponse::new(200, "OK")
                     .header("X-Capsule-Offset", "4096")
                     .header("X-Capsule-Content-Length", "4096")
@@ -973,14 +964,14 @@ async fn a_completing_chunk_answered_storage_inconsistent_settles_from_head() {
 #[tokio::test(start_paused = true)]
 async fn giving_up_on_a_coded_server_error_keeps_its_code() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-stuck", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-stuck") => MockResponse::api_error(
+        ("POST", "/v1/upload") => created("sess-stuck", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-stuck") => MockResponse::api_error(
             500,
             "Internal Server Error",
             error_codes::UPLOAD_STORAGE_INCONSISTENT,
             "the staged upload and the session's byte count disagree",
         ),
-        ("HEAD", "/sess-stuck") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/sess-stuck") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", "0")
             .header("X-Capsule-Content-Length", "4096")
             .header("X-Capsule-Upload-Status", "pending"),
@@ -1026,7 +1017,7 @@ async fn a_server_that_always_errs_exhausts_the_budget() {
     let server = MockServer::start(move |req| {
         rq.fetch_add(1, Ordering::SeqCst);
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/") => created("sess-down", CHUNK_SIZE_256KB),
+            ("POST", "/v1/upload") => created("sess-down", CHUNK_SIZE_256KB),
             _ => MockResponse::new(500, "Internal Server Error").header("Retry-After", "0"),
         }
     })
@@ -1066,8 +1057,8 @@ async fn recovery_a_head_asked_to_wait_waits_again() {
     let hc = head_calls.clone();
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-out", CHUNK_SIZE_256KB),
-        ("HEAD", "/sess-out") => {
+        ("POST", "/v1/upload") => created("sess-out", CHUNK_SIZE_256KB),
+        ("HEAD", "/v1/upload/sess-out") => {
             if hc.fetch_add(1, Ordering::SeqCst) < 2 {
                 MockResponse::new(503, "Service Unavailable").header("Retry-After", "0")
             } else {
@@ -1077,7 +1068,7 @@ async fn recovery_a_head_asked_to_wait_waits_again() {
                     .header("X-Capsule-Upload-Status", "pending")
             }
         }
-        ("PATCH", "/sess-out") => {
+        ("PATCH", "/v1/upload/sess-out") => {
             let mut seen = po.lock().unwrap();
             seen.push(req.header("X-Capsule-Offset").unwrap().parse().unwrap());
             if seen.len() == 1 {
@@ -1120,14 +1111,14 @@ async fn recovery_a_create_asked_to_wait_is_waited_out() {
         let creates = Arc::new(AtomicUsize::new(0));
         let cr = creates.clone();
         let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/") => {
+            ("POST", "/v1/upload") => {
                 if cr.fetch_add(1, Ordering::SeqCst) < 2 {
                     MockResponse::api_error(status, "Wait", code, "wait").header("Retry-After", "0")
                 } else {
                     created("sess-paced", CHUNK_SIZE_256KB)
                 }
             }
-            ("PATCH", "/sess-paced") => {
+            ("PATCH", "/v1/upload/sess-paced") => {
                 let new_offset = ack_offset(req);
                 MockResponse::new(204, "No Content")
                     .header("X-Capsule-Offset", new_offset.to_string())
@@ -1159,7 +1150,7 @@ async fn recovery_a_recreate_asked_to_wait_is_waited_out() {
     let creates = Arc::new(AtomicUsize::new(0));
     let cr = creates.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => match cr.fetch_add(1, Ordering::SeqCst) {
+        ("POST", "/v1/upload") => match cr.fetch_add(1, Ordering::SeqCst) {
             0 => created("sess-A", CHUNK_SIZE_256KB),
             1 => MockResponse::api_error(
                 429,
@@ -1170,13 +1161,13 @@ async fn recovery_a_recreate_asked_to_wait_is_waited_out() {
             .header("Retry-After", "0"),
             _ => created("sess-B", CHUNK_SIZE_256KB),
         },
-        ("PATCH", "/sess-A") => MockResponse::api_error(
+        ("PATCH", "/v1/upload/sess-A") => MockResponse::api_error(
             404,
             "Not Found",
             error_codes::UPLOAD_SESSION_NOT_FOUND,
             "Session not found",
         ),
-        ("PATCH", "/sess-B") => {
+        ("PATCH", "/v1/upload/sess-B") => {
             let new_offset = ack_offset(req);
             MockResponse::new(204, "No Content").header("X-Capsule-Offset", new_offset.to_string())
         }
@@ -1201,7 +1192,7 @@ async fn a_create_that_never_stops_waiting_exhausts_the_budget() {
     let creates = Arc::new(AtomicUsize::new(0));
     let cr = creates.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => {
+        ("POST", "/v1/upload") => {
             cr.fetch_add(1, Ordering::SeqCst);
             MockResponse::api_error(
                 503,
@@ -1245,7 +1236,7 @@ async fn recovery_session_not_found_recreates() {
     let creates = Arc::new(AtomicUsize::new(0));
     let cc = creates.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => {
+        ("POST", "/v1/upload") => {
             let n = cc.fetch_add(1, Ordering::SeqCst);
             if n == 0 {
                 created("sess-A", CHUNK_SIZE_256KB)
@@ -1253,13 +1244,13 @@ async fn recovery_session_not_found_recreates() {
                 created("sess-B", CHUNK_SIZE_256KB)
             }
         }
-        ("PATCH", "/sess-A") => MockResponse::api_error(
+        ("PATCH", "/v1/upload/sess-A") => MockResponse::api_error(
             404,
             "Not Found",
             error_codes::UPLOAD_SESSION_NOT_FOUND,
             "Session not found",
         ),
-        ("PATCH", "/sess-B") => {
+        ("PATCH", "/v1/upload/sess-B") => {
             let new_offset = ack_offset(req);
             MockResponse::new(204, "No Content").header("X-Capsule-Offset", new_offset.to_string())
         }
@@ -1287,7 +1278,7 @@ async fn recovery_session_not_found_recreates() {
 #[tokio::test]
 async fn recovery_duplicate_blob_merges() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => MockResponse::api_error(
+        ("POST", "/v1/upload") => MockResponse::api_error(
             409,
             "Conflict",
             error_codes::UPLOAD_DUPLICATE_BLOB,
@@ -1316,8 +1307,8 @@ async fn recovery_checksum_mismatch_resends_same_chunk() {
     let pc = patch_count.clone();
     let bd = bodies.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-cm", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-cm") => {
+        ("POST", "/v1/upload") => created("sess-cm", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-cm") => {
             bd.lock().unwrap().push(req.body.clone());
             let n = pc.fetch_add(1, Ordering::SeqCst);
             if n == 0 {
@@ -1397,8 +1388,8 @@ async fn recovery_chunk_timeout_resends_shorter_at_the_same_offset() {
     let patches = Arc::new(Mutex::new(Vec::<(u64, usize)>::new()));
     let p = patches.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-slow", CHUNK_SIZE_4MB),
-        ("PATCH", "/sess-slow") => {
+        ("POST", "/v1/upload") => created("sess-slow", CHUNK_SIZE_4MB),
+        ("PATCH", "/v1/upload/sess-slow") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             p.lock().unwrap().push((offset, req.body.len()));
             if req.body.len() > LINK_LIMIT {
@@ -1442,8 +1433,8 @@ async fn a_chunk_that_always_times_out_exhausts_the_budget() {
     let patch_count = Arc::new(AtomicUsize::new(0));
     let pc = patch_count.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-dead", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-dead") => {
+        ("POST", "/v1/upload") => created("sess-dead", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-dead") => {
             pc.fetch_add(1, Ordering::SeqCst);
             chunk_timeout()
         }
@@ -1481,8 +1472,8 @@ async fn shrinking_cuts_between_accepted_chunks_do_not_spend_the_per_transfer_bu
     let cuts = Arc::new(AtomicUsize::new(0));
     let c = cuts.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-flaky", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-flaky") => {
+        ("POST", "/v1/upload") => created("sess-flaky", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-flaky") => {
             if req.body.len() as u64 > PROTOCOL_MIN_CHUNK {
                 c.fetch_add(1, Ordering::SeqCst);
                 return chunk_timeout();
@@ -1603,9 +1594,9 @@ async fn a_request_that_is_never_answered_is_cut_and_resent() {
     let p = patches.clone();
     let h = heads.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-hole", CHUNK_SIZE_256KB),
-        ("HEAD", "/sess-hole") => empty_head(&h, 64 * 1024),
-        ("PATCH", "/sess-hole") => {
+        ("POST", "/v1/upload") => created("sess-hole", CHUNK_SIZE_256KB),
+        ("HEAD", "/v1/upload/sess-hole") => empty_head(&h, 64 * 1024),
+        ("PATCH", "/v1/upload/sess-hole") => {
             let mut seen = p.lock().unwrap();
             let offset = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             seen.push((offset, req.body.len()));
@@ -1658,9 +1649,9 @@ async fn a_chunk_too_slow_to_drain_inside_the_response_wait_is_resent_shorter() 
     let p = patches.clone();
     let h = heads.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-drain", CHUNK_SIZE_256KB),
-        ("HEAD", "/sess-drain") => empty_head(&h, CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-drain") => {
+        ("POST", "/v1/upload") => created("sess-drain", CHUNK_SIZE_256KB),
+        ("HEAD", "/v1/upload/sess-drain") => empty_head(&h, CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-drain") => {
             let offset = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             p.lock().unwrap().push((offset, req.body.len()));
             if req.body.len() > DRAINS_IN_TIME {
@@ -1724,15 +1715,15 @@ async fn a_ceiling_chunk_on_a_link_that_falls_to_a_crawl_shrinks_past_the_reset_
     let h = heads_while_crawling.clone();
     let l = landed.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-crawl", CHUNK_SIZE_16MB),
-        ("HEAD", "/sess-crawl") => {
+        ("POST", "/v1/upload") => created("sess-crawl", CHUNK_SIZE_16MB),
+        ("HEAD", "/v1/upload/sess-crawl") => {
             let held = l.load(Ordering::SeqCst);
             if held == 0 {
                 h.fetch_add(1, Ordering::SeqCst);
             }
             prefix_head(held, SIZE)
         }
-        ("PATCH", "/sess-crawl") => {
+        ("PATCH", "/v1/upload/sess-crawl") => {
             let mut seen = p.lock().unwrap();
             let offset = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             seen.push((offset, req.body.len()));
@@ -1788,8 +1779,8 @@ async fn a_slow_answer_inside_the_response_wait_is_not_cut() {
     let patch_count = Arc::new(AtomicUsize::new(0));
     let pc = patch_count.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-slow-fsync", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-slow-fsync") => {
+        ("POST", "/v1/upload") => created("sess-slow-fsync", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-slow-fsync") => {
             pc.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(204, "No Content")
                 .header("X-Capsule-Offset", ack_offset(req).to_string())
@@ -1819,7 +1810,7 @@ async fn a_slow_answer_inside_the_response_wait_is_not_cut() {
 #[tokio::test]
 async fn upgrade_required_aborts_at_create_with_the_advertised_window() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => MockResponse::api_error(
+        ("POST", "/v1/upload") => MockResponse::api_error(
             426,
             "Upgrade Required",
             error_codes::PROTOCOL_VERSION_UNSUPPORTED,
@@ -1848,8 +1839,8 @@ async fn upgrade_required_aborts_at_create_with_the_advertised_window() {
 #[tokio::test]
 async fn upgrade_required_aborts_mid_stream() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-up", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-up") => MockResponse::api_error(
+        ("POST", "/v1/upload") => created("sess-up", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-up") => MockResponse::api_error(
             426,
             "Upgrade Required",
             error_codes::PROTOCOL_VERSION_UNSUPPORTED,
@@ -1874,11 +1865,11 @@ async fn resume_does_not_resend_bytes_the_server_already_has() {
     let patch_offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/sess-R") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/sess-R") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", CHUNK_SIZE_256KB.to_string())
             .header("X-Capsule-Content-Length", (300 * 1024).to_string())
             .header("X-Capsule-Upload-Status", "uploading"),
-        ("PATCH", "/sess-R") => {
+        ("PATCH", "/v1/upload/sess-R") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             po.lock().unwrap().push(offset);
             let new_offset = ack_offset(req);
@@ -1904,9 +1895,9 @@ async fn resume_does_not_resend_bytes_the_server_already_has() {
 #[tokio::test]
 async fn resume_recreates_when_session_is_gone() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/sess-gone") => MockResponse::new(404, "Not Found"),
-        ("POST", "/") => created("sess-new", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-new") => {
+        ("HEAD", "/v1/upload/sess-gone") => MockResponse::new(404, "Not Found"),
+        ("POST", "/v1/upload") => created("sess-new", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-new") => {
             let new_offset = ack_offset(req);
             MockResponse::new(204, "No Content").header("X-Capsule-Offset", new_offset.to_string())
         }
@@ -1937,7 +1928,7 @@ async fn resume_seeds_the_first_chunk_from_heads_advice() {
     let patch_offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/sess-HA") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/sess-HA") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", "0")
             .header("X-Capsule-Content-Length", size.to_string())
             .header("X-Capsule-Upload-Status", "pending")
@@ -1945,7 +1936,7 @@ async fn resume_seeds_the_first_chunk_from_heads_advice() {
                 "X-Capsule-Advice",
                 format!("chunk={advised}, sessions=4, ranges=1, ttl=300"),
             ),
-        ("PATCH", "/sess-HA") => {
+        ("PATCH", "/v1/upload/sess-HA") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             po.lock().unwrap().push(offset);
             let new_offset = ack_offset(req);
@@ -1976,7 +1967,7 @@ async fn a_mid_drive_recreate_seeds_the_first_chunk_from_the_new_advice() {
     let patch_offsets = Arc::new(Mutex::new(Vec::<u64>::new()));
     let po = patch_offsets.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => {
+        ("POST", "/v1/upload") => {
             if cc.fetch_add(1, Ordering::SeqCst) == 0 {
                 created("sess-L", CHUNK_SIZE_256KB)
             } else {
@@ -1986,13 +1977,13 @@ async fn a_mid_drive_recreate_seeds_the_first_chunk_from_the_new_advice() {
                 )
             }
         }
-        ("PATCH", "/sess-L") => MockResponse::api_error(
+        ("PATCH", "/v1/upload/sess-L") => MockResponse::api_error(
             404,
             "Not Found",
             error_codes::UPLOAD_SESSION_NOT_FOUND,
             "Session not found",
         ),
-        ("PATCH", "/sess-M") => {
+        ("PATCH", "/v1/upload/sess-M") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             po.lock().unwrap().push(offset);
             let new_offset = ack_offset(req);
@@ -2040,8 +2031,8 @@ fn finalizing_server(
     let heads = Arc::new(AtomicUsize::new(0));
     let seen = heads.clone();
     let handler = move |req: &MockRequest| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-fin", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-fin") => {
+        ("POST", "/v1/upload") => created("sess-fin", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-fin") => {
             let new_offset = ack_offset(req);
             let status = if new_offset == 8192 {
                 "waiting_for_processing"
@@ -2052,7 +2043,7 @@ fn finalizing_server(
                 .header("X-Capsule-Offset", new_offset.to_string())
                 .header("X-Capsule-Upload-Status", status)
         }
-        ("HEAD", "/sess-fin") => {
+        ("HEAD", "/v1/upload/sess-fin") => {
             let n = seen.fetch_add(1, Ordering::SeqCst);
             let (status, error) = states[n.min(states.len() - 1)];
             head_at_size(status, error)
@@ -2242,6 +2233,38 @@ async fn a_session_lost_to_a_storage_failure_is_recreated_and_sent_again() {
     assert_eq!(patches.load(Ordering::SeqCst), 2, "the blob was sent again");
 }
 
+/// **A finalization that failed for now.** An outage, a full disk or a bundle still landing at the
+/// commit fails the session, not the blob: the client waits and sends it again.
+#[tokio::test]
+async fn a_finalization_that_failed_for_now_is_tried_again() {
+    for code in [
+        error_codes::UPLOAD_UNAVAILABLE,
+        error_codes::UPLOAD_STORAGE_FULL,
+        error_codes::UPLOAD_REPLACE_INCOMPLETE,
+    ] {
+        let creates = Arc::new(AtomicUsize::new(0));
+        let c = creates.clone();
+        let (inner, _heads) =
+            finalizing_server(vec![("failed_processing", Some(code)), ("completed", None)]);
+        let server = MockServer::start(move |req: &MockRequest| {
+            if req.method == "POST" {
+                c.fetch_add(1, Ordering::SeqCst);
+            }
+            inner(req)
+        })
+        .await;
+
+        let outcome = server
+            .client(PROTOCOL)
+            .upload(&request(8192), &vec![2u8; 8192])
+            .await
+            .unwrap_or_else(|error| panic!("{code}: the second session lands: {error}"));
+
+        assert!(matches!(outcome, UploadOutcome::Completed { .. }), "{code}");
+        assert_eq!(creates.load(Ordering::SeqCst), 2, "{code}: re-created once");
+    }
+}
+
 /// A server that never recovers ends the transfer with its own code, inside the budget.
 #[tokio::test]
 async fn a_server_that_keeps_failing_to_store_ends_the_transfer() {
@@ -2365,14 +2388,14 @@ async fn a_server_that_keeps_losing_ranges_exhausts_the_recovery_budget() {
     let patches = Arc::new(AtomicUsize::new(0));
     let p = patches.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-lose", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-lose") => {
+        ("POST", "/v1/upload") => created("sess-lose", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-lose") => {
             p.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(204, "No Content")
                 .header("X-Capsule-Offset", ack_offset(req).to_string())
                 .header("X-Capsule-Upload-Status", "uploading")
         }
-        ("HEAD", "/sess-lose") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/sess-lose") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", "0")
             .header("X-Capsule-Content-Length", "8192")
             .header("X-Capsule-Upload-Status", "uploading"),
@@ -2414,17 +2437,17 @@ async fn a_head_below_what_the_server_acknowledged_exhausts_the_recovery_budget(
     let h = heads.clone();
     let a = accepted.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-forget", CHUNK_SIZE_16MB),
+        ("POST", "/v1/upload") => created("sess-forget", CHUNK_SIZE_16MB),
         // Past the bound the server reports the blob finalized, so a client that is never
         // charged for the dropped ranges completes and fails the test instead of hanging it.
-        ("HEAD", "/sess-forget") if h.load(Ordering::SeqCst) >= HEAD_BOUND => {
+        ("HEAD", "/v1/upload/sess-forget") if h.load(Ordering::SeqCst) >= HEAD_BOUND => {
             MockResponse::new(200, "OK")
                 .header("X-Capsule-Offset", SIZE.to_string())
                 .header("X-Capsule-Content-Length", SIZE.to_string())
                 .header("X-Capsule-Upload-Status", "completed")
         }
-        ("HEAD", "/sess-forget") => empty_head(&h, SIZE),
-        ("PATCH", "/sess-forget") => {
+        ("HEAD", "/v1/upload/sess-forget") => empty_head(&h, SIZE),
+        ("PATCH", "/v1/upload/sess-forget") => {
             if req.body.len() > ANSWERED {
                 return MockResponse::hold_open();
             }
@@ -2471,15 +2494,15 @@ async fn a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_ses
     let p = patches.clone();
     let d = deletes.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-chg", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-chg") => {
+        ("POST", "/v1/upload") => created("sess-chg", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-chg") => {
             p.lock()
                 .unwrap()
                 .push(req.header("X-Capsule-Offset").unwrap().parse().unwrap());
             MockResponse::new(204, "No Content")
                 .header("X-Capsule-Offset", ack_offset(req).to_string())
         }
-        ("DELETE", "/sess-chg") => {
+        ("DELETE", "/v1/upload/sess-chg") => {
             d.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(204, "No Content")
         }
@@ -2521,8 +2544,8 @@ async fn a_read_refused_as_a_source_change_is_typed() {
         }
     }
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-tag", CHUNK_SIZE_256KB),
-        ("DELETE", "/sess-tag") => MockResponse::new(204, "No Content"),
+        ("POST", "/v1/upload") => created("sess-tag", CHUNK_SIZE_256KB),
+        ("DELETE", "/v1/upload/sess-tag") => MockResponse::new(204, "No Content"),
         other => panic!("unexpected {other:?}"),
     })
     .await;
@@ -2549,14 +2572,14 @@ async fn a_resumed_full_session_waiting_for_processing_is_polled_not_resent() {
     let heads = Arc::new(AtomicUsize::new(0));
     let seen = heads.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => MockResponse::new(200, "OK")
+        ("POST", "/v1/upload") => MockResponse::new(200, "OK")
             .header("Location", "/upload/sess-full")
             .header("X-Capsule-Offset", "8192")
             .header("X-Capsule-Upload-Status", "waiting_for_processing")
             .json_body(format!(
                 r#"{{"id":"sess-full","upload_url":"/upload/sess-full","suggested_chunk_size":{CHUNK_SIZE_256KB}}}"#
             )),
-        ("HEAD", "/sess-full") => {
+        ("HEAD", "/v1/upload/sess-full") => {
             seen.fetch_add(1, Ordering::SeqCst);
             head_at_size("completed", None)
         }
@@ -2581,8 +2604,8 @@ async fn a_resumed_full_session_waiting_for_processing_is_polled_not_resent() {
 #[tokio::test]
 async fn a_server_that_sends_no_state_is_not_polled() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-old", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-old") => MockResponse::new(204, "No Content")
+        ("POST", "/v1/upload") => created("sess-old", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-old") => MockResponse::new(204, "No Content")
             .header("X-Capsule-Offset", ack_offset(req).to_string()),
         other => panic!("an older server is never asked {other:?}"),
     })
@@ -2607,11 +2630,11 @@ async fn the_finalization_poll_backs_off_and_is_bounded() {
     let arrivals = Arc::new(Mutex::new(Vec::new()));
     let seen = arrivals.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-stuck", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-stuck") => MockResponse::new(204, "No Content")
+        ("POST", "/v1/upload") => created("sess-stuck", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-stuck") => MockResponse::new(204, "No Content")
             .header("X-Capsule-Offset", ack_offset(req).to_string())
             .header("X-Capsule-Upload-Status", "waiting_for_processing"),
-        ("HEAD", "/sess-stuck") => {
+        ("HEAD", "/v1/upload/sess-stuck") => {
             seen.lock()
                 .expect("arrivals")
                 .push(tokio::time::Instant::now());
@@ -2674,7 +2697,7 @@ async fn the_finalization_poll_backs_off_and_is_bounded() {
 #[tokio::test]
 async fn head_reports_offset_and_status() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/s1") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/s1") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", "100")
             .header("X-Capsule-Content-Length", "200")
             .header("X-Capsule-Upload-Status", "uploading"),
@@ -2692,7 +2715,7 @@ async fn head_reports_offset_and_status() {
 #[tokio::test]
 async fn head_reports_a_failed_sessions_error_code() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/s1") => head_at_size(
+        ("HEAD", "/v1/upload/s1") => head_at_size(
             "failed_processing",
             Some(error_codes::UPLOAD_ENVELOPE_REJECTED),
         ),
@@ -2718,8 +2741,8 @@ async fn head_returns_none_on_404() {
 #[tokio::test]
 async fn list_sessions_parses_rows() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/sessions") => MockResponse::new(200, "OK").json_body(
-            r#"{"sessions":[{"id":"s1","asset_id":"a1","received_bytes":100,"total_size":200,"status":"Uploading","extra_unknown":true},{"id":"s2","received_bytes":200,"total_size":200,"status":"failed_processing","error_code":"error.upload.stale_revival"}]}"#,
+        ("GET", "/v1/upload/sessions") => MockResponse::new(200, "OK").json_body(
+            r#"{"sessions":[{"id":"s1","asset_id":"a1","blob_role":"original","received_bytes":100,"total_size":200,"status":"Uploading","created_at":"2026-07-10T00:00:00Z","last_progress_at":"2026-07-10T00:00:00Z","extra_unknown":true},{"id":"s2","asset_id":"a2","blob_role":"original","received_bytes":200,"total_size":200,"status":"failed_processing","created_at":"2026-07-10T00:00:00Z","last_progress_at":"2026-07-10T00:00:00Z","error_code":"error.upload.stale_revival"}]}"#,
         ),
         other => panic!("unexpected {other:?}"),
     })
@@ -2730,10 +2753,10 @@ async fn list_sessions_parses_rows() {
     assert_eq!(rows[0].id, "s1");
     assert_eq!(rows[0].received_bytes, 100);
     assert_eq!(rows[0].status, "Uploading");
-    assert_eq!(rows[0].error_code, None);
+    assert_eq!(rows[0].error_code, Nullable::Absent);
     assert_eq!(rows[1].status, "failed_processing");
     assert_eq!(
-        rows[1].error_code.as_deref(),
+        rows[1].error_code.as_option().map(String::as_str),
         Some("error.upload.stale_revival")
     );
 }
@@ -2741,8 +2764,8 @@ async fn list_sessions_parses_rows() {
 #[tokio::test]
 async fn delete_is_ok_on_204_and_on_404() {
     let server = MockServer::start(move |req| match req.path.as_str() {
-        "/present" => MockResponse::new(204, "No Content"),
-        "/gone" => MockResponse::new(404, "Not Found"),
+        "/v1/upload/present" => MockResponse::new(204, "No Content"),
+        "/v1/upload/gone" => MockResponse::new(404, "Not Found"),
         other => panic!("unexpected {other:?}"),
     })
     .await;
@@ -2819,8 +2842,8 @@ async fn upload_reads_the_source_one_chunk_window_at_a_time() {
     let received = Arc::new(Mutex::new(Vec::<(u64, Vec<u8>)>::new()));
     let r = received.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-w", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-w") => {
+        ("POST", "/v1/upload") => created("sess-w", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-w") => {
             let offset: u64 = req.header("X-Capsule-Offset").unwrap().parse().unwrap();
             r.lock().unwrap().push((offset, req.body.clone()));
             let new_offset = ack_offset(req);
@@ -2863,7 +2886,7 @@ async fn upload_reads_the_source_one_chunk_window_at_a_time() {
 #[tokio::test]
 async fn a_short_source_read_fails_the_upload() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-s", CHUNK_SIZE_256KB),
+        ("POST", "/v1/upload") => created("sess-s", CHUNK_SIZE_256KB),
         other => panic!("nothing is sent from a short read: {other:?}"),
     })
     .await;
@@ -2926,7 +2949,10 @@ async fn a_latched_build_floor_refuses_an_upload_before_it_leaves() {
             min_client_build,
             ..
         } => {
-            assert_eq!(reason, negotiation::UpgradeReason::BuildBelowFloor);
+            assert_eq!(
+                reason,
+                crate::net::negotiation::UpgradeReason::BuildBelowFloor
+            );
             assert_eq!(min_client_build.as_deref(), Some("999.0.0"));
         }
         other => panic!("expected UpgradeRequired, got {other:?}"),
@@ -2980,7 +3006,10 @@ async fn an_upload_426_names_the_bound_it_broke() {
         UploadError::UpgradeRequired {
             reason, message, ..
         } => {
-            assert_eq!(reason, negotiation::UpgradeReason::ProtocolBelowWindow);
+            assert_eq!(
+                reason,
+                crate::net::negotiation::UpgradeReason::ProtocolBelowWindow
+            );
             assert_eq!(message, "too old");
         }
         other => panic!("expected UpgradeRequired, got {other:?}"),
@@ -2998,7 +3027,7 @@ async fn transfers_to_one_server_share_its_lane_retry_budget() {
     let creates = Arc::new(AtomicUsize::new(0));
     let cr = creates.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => {
+        ("POST", "/v1/upload") => {
             cr.fetch_add(1, Ordering::SeqCst);
             MockResponse::api_error(
                 503,
@@ -3069,7 +3098,7 @@ async fn answered_creates_earn_the_lane_budget_back() {
     let creates = Arc::new(AtomicUsize::new(0));
     let cr = creates.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => {
+        ("POST", "/v1/upload") => {
             if cr.fetch_add(1, Ordering::SeqCst).is_multiple_of(2) {
                 MockResponse::api_error(
                     429,
@@ -3082,7 +3111,7 @@ async fn answered_creates_earn_the_lane_budget_back() {
                 created("sess-paced", CHUNK_SIZE_256KB)
             }
         }
-        ("PATCH", "/sess-paced") => {
+        ("PATCH", "/v1/upload/sess-paced") => {
             let new_offset = ack_offset(req);
             MockResponse::new(204, "No Content").header("X-Capsule-Offset", new_offset.to_string())
         }
@@ -3207,8 +3236,8 @@ async fn a_gated_transfer_reserves_each_range_while_it_is_in_flight() {
 #[tokio::test]
 async fn a_refused_range_gives_its_reservation_back() {
     let server = MockServer::start(|req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => created("sess-refused", CHUNK_SIZE_256KB),
-        ("PATCH", "/sess-refused") => MockResponse::api_error(
+        ("POST", "/v1/upload") => created("sess-refused", CHUNK_SIZE_256KB),
+        ("PATCH", "/v1/upload/sess-refused") => MockResponse::api_error(
             403,
             "Forbidden",
             error_codes::UPLOAD_ALBUM_ACCESS_DENIED,
@@ -3283,12 +3312,12 @@ impl Grid {
 
     fn answer(&self, req: &MockRequest) -> MockResponse {
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/") => {
+            ("POST", "/v1/upload") => {
                 self.methods.lock().unwrap().push("POST");
                 created_without_advice("sess-grid", CHUNK_SIZE_256KB)
                     .header("X-Capsule-Advice", self.advice)
             }
-            ("HEAD", "/sess-grid") => {
+            ("HEAD", "/v1/upload/sess-grid") => {
                 self.methods.lock().unwrap().push("HEAD");
                 let held = self.held.lock().unwrap();
                 let status = if held.covers(self.size) {
@@ -3303,7 +3332,7 @@ impl Grid {
                     .header("X-Capsule-Upload-Status", status)
                     .header("X-Capsule-Advice", self.advice)
             }
-            ("PATCH", "/sess-grid") => {
+            ("PATCH", "/v1/upload/sess-grid") => {
                 self.methods.lock().unwrap().push("PATCH");
                 let end = ack_offset(req);
                 let offset = end - req.body.len() as u64;
@@ -3324,7 +3353,7 @@ impl Grid {
                 self.progress(MockResponse::new(204, "No Content"), &held)
                     .after(self.delay)
             }
-            ("DELETE", "/sess-grid") => {
+            ("DELETE", "/v1/upload/sess-grid") => {
                 self.methods.lock().unwrap().push("DELETE");
                 MockResponse::new(204, "No Content")
             }
@@ -3937,16 +3966,16 @@ async fn a_resume_of_a_changed_source_sends_nothing() {
     let deletes = Arc::new(AtomicUsize::new(0));
     let (p, d) = (patches.clone(), deletes.clone());
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/sess-R") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/sess-R") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", CHUNK_SIZE_256KB.to_string())
             .header("X-Capsule-Content-Length", (300 * 1024).to_string())
             .header("X-Capsule-Upload-Status", "uploading"),
-        ("PATCH", "/sess-R") => {
+        ("PATCH", "/v1/upload/sess-R") => {
             p.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(204, "No Content")
                 .header("X-Capsule-Offset", ack_offset(req).to_string())
         }
-        ("DELETE", "/sess-R") => {
+        ("DELETE", "/v1/upload/sess-R") => {
             d.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(204, "No Content")
         }
@@ -3981,16 +4010,16 @@ async fn a_resume_of_a_source_that_cannot_affirm_its_identity_sends_nothing() {
     let patches = Arc::new(AtomicUsize::new(0));
     let p = patches.clone();
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("HEAD", "/sess-R") => MockResponse::new(200, "OK")
+        ("HEAD", "/v1/upload/sess-R") => MockResponse::new(200, "OK")
             .header("X-Capsule-Offset", "0")
             .header("X-Capsule-Content-Length", "8192")
             .header("X-Capsule-Upload-Status", "uploading"),
-        ("PATCH", "/sess-R") => {
+        ("PATCH", "/v1/upload/sess-R") => {
             p.fetch_add(1, Ordering::SeqCst);
             MockResponse::new(204, "No Content")
                 .header("X-Capsule-Offset", ack_offset(req).to_string())
         }
-        ("DELETE", "/sess-R") => MockResponse::new(204, "No Content"),
+        ("DELETE", "/v1/upload/sess-R") => MockResponse::new(204, "No Content"),
         other => panic!("unexpected {other:?}"),
     })
     .await;
@@ -4054,11 +4083,11 @@ async fn lost_first_answer_server(
             }
         };
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/") => {
+            ("POST", "/v1/upload") => {
                 m.lock().unwrap().push("POST");
                 created("sess-orig", CHUNK_SIZE_256KB)
             }
-            ("HEAD", "/sess-orig") => {
+            ("HEAD", "/v1/upload/sess-orig") => {
                 m.lock().unwrap().push("HEAD");
                 let done = held.load(Ordering::SeqCst);
                 MockResponse::new(200, "OK")
@@ -4070,7 +4099,7 @@ async fn lost_first_answer_server(
                         if done { "completed" } else { "uploading" },
                     )
             }
-            ("PATCH", "/sess-orig") => {
+            ("PATCH", "/v1/upload/sess-orig") => {
                 let first = !m.lock().unwrap().contains(&"PATCH");
                 m.lock().unwrap().push("PATCH");
                 if first {
@@ -4083,7 +4112,7 @@ async fn lost_first_answer_server(
                     .header("X-Capsule-Committed", committed(true))
                     .header("X-Capsule-Upload-Status", "waiting_for_processing")
             }
-            ("DELETE", "/sess-orig") => {
+            ("DELETE", "/v1/upload/sess-orig") => {
                 m.lock().unwrap().push("DELETE");
                 MockResponse::new(204, "No Content")
             }
@@ -4161,7 +4190,7 @@ async fn a_library_original_edited_mid_upload_is_never_re_sent() {
 #[tokio::test]
 async fn a_duplicate_blob_is_merged_onto_its_structured_existing_asset() {
     let server = MockServer::start(move |req| match (req.method.as_str(), req.path.as_str()) {
-        ("POST", "/") => MockResponse::new(409, "Conflict").json_body(format!(
+        ("POST", "/v1/upload") => MockResponse::new(409, "Conflict").json_body(format!(
             r#"{{"error":"This content is already stored as asset from-detail","code":{:?},"existing_asset":"from-member"}}"#,
             error_codes::UPLOAD_DUPLICATE_BLOB
         )),
@@ -4196,35 +4225,4 @@ fn the_session_state_only_moves_forward() {
     );
     assert_eq!(later_state(s(STATUS_WAITING), None), None);
     assert_eq!(later_state(None, s("uploading")), s("uploading"));
-}
-
-/// Under `http3` the chunk `PATCH` the upload client builds is marked replayable, carrying its
-/// body's bytes, so the router may carry it over QUIC.
-#[cfg(feature = "http3")]
-#[test]
-fn the_chunk_patch_is_marked_replayable_under_http3() {
-    crate::net::ensure_crypto_provider();
-    let http = reqwest::Client::new();
-    let client = UploadClient::new(UploadTransport::with_static_token(
-        http.clone(),
-        "http://localhost/upload",
-        PROTOCOL,
-        StaticToken("t".into()),
-    ));
-    let progress = ExchangeProgress::waiting();
-    let bytes = bytes::Bytes::from_static(b"chunk");
-    let request = client
-        .chunk_request(&http, "sess", 7, "sum", &bytes, &progress)
-        .build()
-        .unwrap();
-    assert_eq!(request.method(), reqwest::Method::PATCH);
-    let request = http::Request::<reqwest::Body>::try_from(request).unwrap();
-    assert_eq!(request.headers()["X-Capsule-Offset"], "7");
-    assert!(
-        request
-            .extensions()
-            .get::<crate::net::h3::route::Replay>()
-            .is_some(),
-        "a chunk carries its replayable bytes"
-    );
 }

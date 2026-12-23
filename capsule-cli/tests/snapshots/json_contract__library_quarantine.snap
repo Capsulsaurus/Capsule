@@ -1,0 +1,17 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "verb(\"quarantine\", &[])"
+---
+status: 0
+--- stdout ---
+[
+  {
+    "asset_id": "[ASSET_ID]",
+    "at": "[AT]",
+    "damage": "sidecar_unreadable",
+    "file": "[FILE]",
+    "id": "[ID]",
+    "origin": "[ORIGIN]"
+  }
+]
+--- stderr ---

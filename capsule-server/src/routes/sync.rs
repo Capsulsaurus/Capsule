@@ -93,6 +93,7 @@ use crate::federation::{
 };
 use crate::index::{ChangeKind, FeedEntry};
 use crate::membership::Membership;
+use crate::problem::RetryAfterHeader;
 use crate::routes::upload::WireBlobRole;
 use crate::store::{AlbumId, OwnerId, UserId};
 use crate::sync::{CursorError, CursorScope, MAX_MANIFEST_BYTES, SyncContext, clamp_page_size};
@@ -337,6 +338,9 @@ pub enum SyncRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -366,6 +370,7 @@ impl SyncRejection {
     /// The one collaborator rejection.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::SYNC_UNAVAILABLE.into(),
         }
     }
@@ -391,6 +396,7 @@ impl From<Refusal> for SyncRejection {
                 code: error_codes::FEDERATION_RATE_BUDGET_EXCEEDED.into(),
             },
             Refusal::Unavailable => Self::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             },
         }

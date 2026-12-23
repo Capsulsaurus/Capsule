@@ -71,7 +71,7 @@ where
     let sink = seen.clone();
     let server = MockServer::start(move |req: &MockRequest| {
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/auth/login" | "/auth/refresh") => {
+            ("POST", "/v1/auth/login" | "/v1/auth/refresh") => {
                 MockResponse::new(200, "OK").json_body(token_json())
             }
             ("POST", path) if path.starts_with("/v1/albums/") && path.ends_with("/ops") => {
@@ -87,8 +87,8 @@ where
 
 async fn login(server: &MockServer) -> Arc<FfiSession> {
     let outcome = FfiCapsuleClient::new(
-        format!("{}/auth", server.base_url()),
-        format!("{}/upload", server.base_url()),
+        format!("{}/v1/auth", server.base_url()),
+        format!("{}/v1/upload", server.base_url()),
         PROTOCOL.to_string(),
         None,
         None,

@@ -1,4 +1,4 @@
-//! An in-process mock HTTP server for the SDK's hand-written wire clients (test-only).
+//! An in-process mock HTTP server for the SDK's wire clients (test-only).
 //!
 //! Replays the real wire — statuses, headers, `ApiError` JSON with the stable `error.*` codes
 //! straight from the server's upload handlers — over a real TCP socket, because the SDK's
@@ -18,6 +18,7 @@ use crate::upload::{StaticToken, UploadClient, UploadTransport};
 pub(crate) struct MockRequest {
     pub(crate) method: String,
     pub(crate) path: String,
+    pub(crate) query: String,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
 }
@@ -41,6 +42,8 @@ pub(crate) struct MockResponse {
     pub(crate) delay: std::time::Duration,
     /// The server reads the request and then never answers, holding the connection open.
     pub(crate) hold: bool,
+    /// Send only this much of the declared body, then close the connection.
+    pub(crate) cut: Option<usize>,
 }
 
 impl MockResponse {
@@ -52,7 +55,15 @@ impl MockResponse {
             body: Vec::new(),
             delay: std::time::Duration::ZERO,
             hold: false,
+            cut: None,
         }
+    }
+    /// Declare the whole body and close the connection after its first `bytes`: a transfer that
+    /// dies in the middle.
+    #[cfg(feature = "ffi")]
+    pub(crate) fn cut_after(mut self, bytes: usize) -> Self {
+        self.cut = Some(bytes);
+        self
     }
     /// Answer only after `delay` — a server slow to write and `fsync`, not a link that stalled.
     pub(crate) fn after(mut self, delay: std::time::Duration) -> Self {
@@ -68,6 +79,11 @@ impl MockResponse {
     }
     pub(crate) fn header(mut self, k: &str, v: impl Into<String>) -> Self {
         self.headers.push((k.to_string(), v.into()));
+        self
+    }
+    /// `bytes` as they are, for a body that is not text.
+    pub(crate) fn raw_body(mut self, bytes: Vec<u8>) -> Self {
+        self.body = bytes;
         self
     }
     pub(crate) fn json_body(mut self, body: impl Into<String>) -> Self {
@@ -154,6 +170,96 @@ impl MockServer {
     }
 }
 
+/// `der` as a PEM certificate.
+pub(crate) fn pem(der: &[u8]) -> Vec<u8> {
+    use base64::Engine as _;
+
+    let body = base64::engine::general_purpose::STANDARD.encode(der);
+    format!("-----BEGIN CERTIFICATE-----\n{body}\n-----END CERTIFICATE-----\n").into_bytes()
+}
+
+/// TLS for `https://localhost` under a certificate no public root vouches for, and that
+/// certificate as the PEM a user adds ([`crate::net::trust::trust_ca`]).
+pub(crate) fn tls_acceptor() -> (tokio_rustls::TlsAcceptor, Vec<u8>) {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        // The library's own defaults, as a proxy in front of a Capsule server runs them.
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![certified.cert.der().clone()],
+        rustls::pki_types::PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into()),
+    )
+    .unwrap();
+    (
+        tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+        pem(certified.cert.der()),
+    )
+}
+
+/// A TLS proxy in front of a [`MockServer`], at an `https` origin whose private CA the process
+/// trusts for it alone.
+pub(crate) struct TlsFront {
+    pub(crate) origin: String,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for TlsFront {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
+
+impl TlsFront {
+    /// Stand in front of `server`. A connection `answers` says no to is accepted and never spoken
+    /// to, so its handshake cannot finish and no byte of its request ever leaves the client.
+    pub(crate) async fn start(
+        server: &MockServer,
+        answers: impl Fn() -> bool + Send + 'static,
+    ) -> Self {
+        let (acceptor, ca) = tls_acceptor();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let origin = format!("https://localhost:{port}");
+        crate::net::trust::trust_ca(&origin, &ca).unwrap();
+        let upstream = server.addr;
+        let handle = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if !answers() {
+                    connections.spawn(async move {
+                        // Held until the client gives up on it.
+                        let _ = tokio::io::copy(&mut stream, &mut tokio::io::sink()).await;
+                    });
+                    continue;
+                }
+                let acceptor = acceptor.clone();
+                connections.spawn(async move {
+                    let Ok(mut tls) = acceptor.accept(stream).await else {
+                        return;
+                    };
+                    let mut server = tokio::net::TcpStream::connect(upstream).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut tls, &mut server).await;
+                });
+            }
+        });
+        Self { origin, handle }
+    }
+}
+
+/// One row of `GET /v1/assets/{id}/receipts` holding `cbor`: the signed bytes a client reads, and
+/// the contract's other required members, which it does not trust.
+pub(crate) fn receipt_row(seq: impl std::fmt::Display, cbor: &[u8]) -> String {
+    use base64::Engine as _;
+    let receipt = base64::engine::general_purpose::STANDARD.encode(cbor);
+    format!(
+        r#"{{"receipt_seq":{seq},"server_id":"s","server_key_id":"k","upload_id":"u","blob_role":"original","ciphertext_hash":"h","size":1,"received_at":"2026-07-10T00:00:00Z","receipt_cbor":"{receipt}"}}"#
+    )
+}
+
 fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
@@ -184,7 +290,8 @@ where
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default().to_string();
     let raw_path = parts.next().unwrap_or_default();
-    let path = raw_path.split('?').next().unwrap_or(raw_path).to_string();
+    let (path, query) = raw_path.split_once('?').unwrap_or((raw_path, ""));
+    let (path, query) = (path.to_string(), query.to_string());
 
     let mut headers = Vec::new();
     let mut content_length = 0usize;
@@ -213,6 +320,7 @@ where
     let req = MockRequest {
         method,
         path,
+        query,
         headers,
         body,
     };
@@ -239,7 +347,7 @@ where
         format!("Content-Length: {body_len}\r\nConnection: close\r\n\r\n").as_bytes(),
     );
     if !is_head {
-        out.extend_from_slice(&resp.body);
+        out.extend_from_slice(&resp.body[..resp.cut.unwrap_or(body_len).min(body_len)]);
     }
     let _ = stream.write_all(&out).await;
     let _ = stream.flush().await;

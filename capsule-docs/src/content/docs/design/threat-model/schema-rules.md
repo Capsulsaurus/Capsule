@@ -116,7 +116,7 @@ F9. Retries a `426` unchanged, a `409` outside the recovery its code names, or a
 F10 (planned #1746). Hashes, seals, derives a key or encodes a signed record with its own implementation instead of the
 shared core (:rule[design/threat-model/risks#L1]). The Swift import hashes with its own.
 
-F11 (planned #1461). Sizes an allocation from a length a server or peer states ([](/design/networking/#http-transport)).
+F11. Sizes an allocation from a length a server or peer states ([](/design/networking/#http-transport)).
 
 F12 (planned #1614). Decodes bytes of remote origin outside the sandbox ([](/design/clients/#sandboxed-decoder)). No v1
 client has a sandbox.
@@ -161,6 +161,5 @@ Replicating an album across servers is left to a later protocol.
 
 ## Gaps
 
-- Nested unknown keys ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), decoded-body caps
-  ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)), enrolment time compared with a self-asserted time
+- Nested unknown keys ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), enrolment time compared with a self-asserted time
   ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).

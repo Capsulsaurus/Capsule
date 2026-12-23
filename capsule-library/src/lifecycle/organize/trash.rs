@@ -24,7 +24,8 @@ use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
 };
 use crate::library::paths::{
-    ThumbnailSize, meta_cache_path, thumbnail_path, transcode_h264_path, transcode_live_path,
+    ThumbnailSize, meta_cache_path, recorded_path_within, thumbnail_path, transcode_h264_path,
+    transcode_live_path,
 };
 use crate::utils::paths::{sync_dir, write_durable};
 
@@ -382,6 +383,7 @@ impl Workspace {
     fn remove_asset_files(&self, asset_id: &Uuid) -> Result<usize> {
         let asset = &self.assets[asset_id];
         let dir = media_dir(&self.root, asset.capture_utc);
+        self.remove_superseded(asset_id)?;
         self.remove_files_in(&dir, asset_id, Some(&asset.ext))
     }
 
@@ -489,7 +491,7 @@ impl Workspace {
     /// Every local cache path `asset_id` may occupy: the `index/` tree's fixed layout and every
     /// path the cache table recorded for it. A recorded path outside this library is skipped
     /// rather than trusted, so a corrupt row cannot point a purge at someone else's file.
-    fn cache_paths(&self, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
+    pub(in crate::lifecycle) fn cache_paths(&self, asset_id: &Uuid) -> Result<Vec<PathBuf>> {
         let mut paths = Vec::new();
         for size in [
             ThumbnailSize::Xs,
@@ -514,12 +516,7 @@ impl Workspace {
             .representations_for(&asset_id.to_string())
             .map_err(|e| LifecycleError::Db(e.to_string()))?;
         for row in rows {
-            let recorded = Path::new(&row.path);
-            let path = self.root.join(recorded);
-            let climbs = recorded
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir));
-            if path.starts_with(&self.root) && !climbs {
+            if let Some(path) = recorded_path_within(&self.root, Path::new(&row.path)) {
                 paths.push(path);
             } else {
                 tracing::warn!(path = %row.path, tier = %row.tier, "purge: cache row names a path outside the library; left alone");

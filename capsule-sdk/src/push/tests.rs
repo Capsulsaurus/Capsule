@@ -9,8 +9,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::signed_kind::SignedKind;
@@ -63,7 +61,10 @@ fn manifest_envelope_mirrors_the_signed_manifest() {
 
     assert_eq!(envelope.crypto_suite_id, bundle.crypto_suite_id);
     assert_eq!(envelope.protocol_version, bundle.protocol_version);
-    assert_eq!(envelope.album_id, Some(bundle.album_id.to_string()));
+    assert_eq!(
+        envelope.album_id,
+        Nullable::Value(bundle.album_id.to_string())
+    );
     assert_eq!(envelope.file_id, bundle.asset_id.to_string());
     assert_eq!(envelope.amk_version, bundle.amk_version);
     assert_eq!(envelope.ciphertext_hash, hash);
@@ -74,7 +75,7 @@ fn manifest_envelope_mirrors_the_signed_manifest() {
         "a plain import is key-derived"
     );
     assert_eq!(
-        envelope.metadata_blob_hash,
+        envelope.metadata_blob_hash.clone().into_option(),
         bundle.metadata_blob_hash.map(|h| h.to_hex())
     );
     assert_eq!(envelope.created_by_user, bundle.created_by_user.to_string());
@@ -85,8 +86,12 @@ fn manifest_envelope_mirrors_the_signed_manifest() {
     assert_eq!(envelope.client_version, bundle.client_version);
     assert_eq!(envelope.timestamp, bundle.timestamp);
     assert_eq!(envelope.action, "create", "a first import is a create");
-    assert_eq!(envelope.prior_provenance_hash, None, "create has no prior");
-    assert_eq!(envelope.retention_until, None);
+    assert_eq!(
+        envelope.prior_provenance_hash,
+        Nullable::Absent,
+        "create has no prior"
+    );
+    assert_eq!(envelope.retention_until, Nullable::Absent);
 
     // The consistency the server enforces at invariant 15, for every blob of the bundle.
     for (blob, blob_hash) in bundle_blobs(&bundle) {
@@ -131,16 +136,32 @@ fn only_a_derivative_declares_its_role_and_format() {
         if blob.role == BlobRole::Derivative {
             derivatives += 1;
             assert_eq!(blob.derivative_role, Some(DerivativeRole::Preview));
-            assert_eq!(envelope.derivative_role.as_deref(), Some("preview"));
-            assert_eq!(envelope.derivative_format.as_deref(), Some("image/jxl"));
             assert_eq!(
-                envelope.derivative_format.as_deref(),
+                envelope.derivative_role.as_option().map(String::as_str),
+                Some("preview")
+            );
+            assert_eq!(
+                envelope.derivative_format.as_option().map(String::as_str),
+                Some("image/jxl")
+            );
+            assert_eq!(
+                envelope.derivative_format.as_option().map(String::as_str),
                 Some(request.content_type.as_str())
             );
         } else {
             assert_eq!(blob.derivative_role, None);
-            assert_eq!(envelope.derivative_role, None, "{:?}", blob.role);
-            assert_eq!(envelope.derivative_format, None, "{:?}", blob.role);
+            assert_eq!(
+                envelope.derivative_role,
+                Nullable::Absent,
+                "{:?}",
+                blob.role
+            );
+            assert_eq!(
+                envelope.derivative_format,
+                Nullable::Absent,
+                "{:?}",
+                blob.role
+            );
         }
     }
     assert_eq!(derivatives, 1);
@@ -564,7 +585,7 @@ impl CustodyServer {
         let body: serde_json::Value =
             serde_json::from_slice(&req.body).unwrap_or(serde_json::Value::Null);
         match (req.method.as_str(), req.path.as_str()) {
-            ("POST", "/storage/verify") => self.verdict(&body),
+            ("POST", "/v1/storage/verify") => self.verdict(&body),
             ("POST", _) => self.create(&body),
             ("PATCH", path) => self.chunk(req, path),
             ("HEAD", path) if self.faults.finalize_fails => self.failed_head(path),
@@ -656,11 +677,7 @@ impl CustodyServer {
             .iter()
             .filter_map(|hash| self.issued.get(hash))
             .map(|receipt| {
-                let b64 = BASE64.encode(receipt.to_canonical_cbor());
-                format!(
-                    r#"{{"receipt_seq":{},"receipt_cbor":{b64:?}}}"#,
-                    receipt.core.receipt_seq
-                )
+                crate::testmock::receipt_row(receipt.core.receipt_seq, &receipt.to_canonical_cbor())
             })
             .collect();
         MockResponse::new(200, "OK").json_body(format!(
@@ -1458,6 +1475,68 @@ async fn a_lanes_session_cap_bounds_its_window() {
     );
 }
 
+/// **A quota refusal pauses the lane.** It is the account's, not the asset's: the next asset's
+/// session is never opened, and both failures name the state the user can fix.
+#[tokio::test]
+async fn a_quota_refusal_pauses_the_rest_of_its_lane() {
+    let (_dir_a, a) = real_bundle();
+    let (_dir_b, b) = real_bundle();
+    let creates = Arc::new(AtomicUsize::new(0));
+    let seen = creates.clone();
+    let server = MockServer::start(move |_: &MockRequest| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        MockResponse::api_error(
+            403,
+            "Forbidden",
+            error_codes::QUOTA_EXCEEDED,
+            "this upload would cross the account's storage limit",
+        )
+    })
+    .await;
+    let client = server.client(&a.protocol_version);
+    let scheduler = StagedScheduler::new(
+        capsule_library::import::UploadPolicy::Full,
+        ConnectionClass::Unmetered,
+    );
+    let held = HashSet::new();
+    let lanes = [LanePush {
+        server: ServerKey::new(server.base_url()),
+        client: &client,
+        bundles: vec![
+            LaneBundle {
+                bundle: &a,
+                held: &held,
+            },
+            LaneBundle {
+                bundle: &b,
+                held: &held,
+            },
+        ],
+        session_cap: None,
+    }];
+    let results = push_lanes(&scheduler, &lanes, false, 1 << 20, LaneWindows::new(1, 1)).await;
+
+    let errors: Vec<&PushError> = results[0]
+        .iter()
+        .map(|result| result.as_ref().expect_err("nothing was stored"))
+        .collect();
+    assert!(matches!(errors[0], PushError::Upload(_)), "{:?}", errors[0]);
+    assert!(
+        matches!(errors[1], PushError::QuotaPaused { asset_id, .. } if *asset_id == b.asset_id.to_string()),
+        "{:?}",
+        errors[1]
+    );
+    for error in errors {
+        assert_eq!(error.kind(), "quota");
+        assert_eq!(error.error_code(), Some(error_codes::QUOTA_EXCEEDED));
+    }
+    assert_eq!(
+        creates.load(Ordering::SeqCst),
+        1,
+        "one session was asked for"
+    );
+}
+
 /// How long [`push_original_under`]'s server holds each range's answer.
 const RANGE_DELAY: Duration = Duration::from_millis(200);
 
@@ -1564,6 +1643,193 @@ async fn a_lanes_ranges_window_lowers_each_sessions_window() {
 }
 
 /// An empty run returns at once, and the run's future can move across threads.
+/// **A stalled lane is revoked and served again.** The first range the server is sent never
+/// gets its answer, well inside the request's own bounds. The lane gives its budget back after
+/// the stall bound, waits one more, and its bundle runs again to the end; the other lane, whose
+/// ranges need that budget, finishes meanwhile.
+#[tokio::test]
+async fn a_stalled_lane_is_revoked_and_runs_again() {
+    const STALL: Duration = Duration::from_millis(400);
+    let (_dir_a, a) = real_bundle();
+    let (_dir_b, b) = real_bundle();
+    let silent = Arc::new(AtomicUsize::new(0));
+    let finished: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+    let serve = |name: &'static str, stalls: bool| {
+        let (silent, finished) = (silent.clone(), finished.clone());
+        let sessions = AtomicUsize::new(0);
+        MockServer::start(move |req: &MockRequest| {
+            if req.method == "POST" {
+                let id = format!("s-{}", sessions.fetch_add(1, Ordering::SeqCst));
+                return MockResponse::new(201, "Created")
+                    .header("X-Capsule-Offset", "0")
+                    .json_body(format!(
+                        r#"{{"id":{id:?},"upload_url":"/upload/{id}","suggested_chunk_size":262144}}"#
+                    ));
+            }
+            let offset: u64 = req
+                .header("X-Capsule-Offset")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let answer = MockResponse::new(204, "No Content").header(
+                "X-Capsule-Offset",
+                (offset + req.body.len() as u64).to_string(),
+            );
+            if stalls && silent.fetch_add(1, Ordering::SeqCst) == 0 {
+                return answer.after(Duration::from_secs(20));
+            }
+            finished.lock().unwrap().push(name);
+            answer
+        })
+    };
+    let (dead, live) = (serve("dead", true).await, serve("live", false).await);
+    let (dead_client, live_client) = (
+        dead.client(&a.protocol_version),
+        live.client(&b.protocol_version),
+    );
+    let scheduler = StagedScheduler::new(
+        capsule_library::import::UploadPolicy::Full,
+        ConnectionClass::Unmetered,
+    );
+    let held = HashSet::new();
+    let lane = |server: &MockServer, client, bundle| LanePush {
+        server: ServerKey::new(server.base_url()),
+        client,
+        bundles: vec![LaneBundle {
+            bundle,
+            held: &held,
+        }],
+        session_cap: None,
+    };
+    let lanes = [lane(&dead, &dead_client, &a), lane(&live, &live_client, &b)];
+
+    // One byte of budget: the silent range holds all of it.
+    let started = std::time::Instant::now();
+    let results =
+        push_lanes_within(&scheduler, &lanes, false, 1, LaneWindows::new(1, 1), STALL).await;
+    let took = started.elapsed();
+    results[0][0]
+        .as_ref()
+        .expect("the stalled bundle ran again");
+    results[1][0].as_ref().expect("the live lane's bundle");
+    assert!(
+        took >= 2 * STALL,
+        "one bound to notice, one to wait: {took:?}"
+    );
+    assert!(
+        took < Duration::from_secs(10),
+        "not the server's 20 s: {took:?}"
+    );
+    assert_eq!(
+        *finished.lock().unwrap(),
+        ["live", "live", "live", "dead", "dead", "dead"],
+        "the live lane took the budget the stalled one gave up"
+    );
+}
+
+/// **A retry that sends nothing leaves the lane stalled.** The server answers the session's
+/// create, then takes connections without speaking, so each attempt at the range is cut and sent
+/// again and no byte ever moves. The lane is revoked after the bound for all that, and its
+/// bundle starts over; the server speaks again before then, which an unrevoked lane would have
+/// used to finish the session it had.
+#[tokio::test]
+async fn a_lane_whose_retries_send_nothing_is_revoked() {
+    const STALL: Duration = Duration::from_millis(800);
+    let (_dir, bundle) = real_bundle();
+    let created: Arc<Mutex<Vec<String>>> = Arc::default();
+    let first_create: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
+    let server = MockServer::start({
+        let (created, first_create) = (created.clone(), first_create.clone());
+        move |req: &MockRequest| {
+            if req.method == "POST" {
+                let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+                let mut created = created.lock().unwrap();
+                created.push(body["hash"].as_str().unwrap().to_owned());
+                first_create
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(std::time::Instant::now);
+                let id = format!("s-{}", created.len());
+                return MockResponse::new(201, "Created")
+                    .header("X-Capsule-Offset", "0")
+                    .json_body(format!(
+                        r#"{{"id":{id:?},"upload_url":"/upload/{id}","suggested_chunk_size":262144}}"#
+                    ));
+            }
+            let offset: u64 = req
+                .header("X-Capsule-Offset")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            MockResponse::new(204, "No Content").header(
+                "X-Capsule-Offset",
+                (offset + req.body.len() as u64).to_string(),
+            )
+        }
+    })
+    .await;
+    let unspoken = Arc::new(AtomicUsize::new(0));
+    let front = crate::testmock::TlsFront::start(&server, {
+        let unspoken = unspoken.clone();
+        move || {
+            // Revoked by one and a quarter bounds, served again after two.
+            let speaks = first_create
+                .lock()
+                .unwrap()
+                .is_none_or(|at| at.elapsed() >= STALL * 7 / 4);
+            if !speaks {
+                unspoken.fetch_add(1, Ordering::SeqCst);
+            }
+            speaks
+        }
+    })
+    .await;
+    let client =
+        crate::upload::UploadClient::new(crate::upload::UploadTransport::with_static_token(
+            crate::net::trust::http_client_for(&front.origin).unwrap(),
+            front.origin.clone(),
+            &bundle.protocol_version,
+            crate::upload::StaticToken("test-token".into()),
+        ))
+        .with_request_bounds(crate::net::RequestBounds::new(
+            STALL / 8,
+            Duration::from_secs(5),
+        ));
+    let scheduler = StagedScheduler::new(
+        capsule_library::import::UploadPolicy::Full,
+        ConnectionClass::Unmetered,
+    );
+    let held = HashSet::new();
+    let lanes = [LanePush {
+        server: ServerKey::new(front.origin.clone()),
+        client: &client,
+        bundles: vec![LaneBundle {
+            bundle: &bundle,
+            held: &held,
+        }],
+        session_cap: None,
+    }];
+
+    let results = push_lanes_within(
+        &scheduler,
+        &lanes,
+        false,
+        PUSH_BYTE_BUDGET,
+        LaneWindows::new(1, 1),
+        STALL,
+    )
+    .await;
+
+    results[0][0].as_ref().expect("the bundle ran again");
+    assert!(
+        unspoken.load(Ordering::SeqCst) >= 2,
+        "the range was sent again before the lane was stopped"
+    );
+    let created = created.lock().unwrap();
+    assert_eq!(
+        created[0], created[1],
+        "the revoked bundle started over: {created:?}"
+    );
+}
+
 #[tokio::test]
 async fn an_empty_push_run_returns_nothing() {
     fn assert_send<T: Send>(value: T) -> T {

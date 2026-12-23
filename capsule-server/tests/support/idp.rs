@@ -191,10 +191,9 @@ impl PrivateCa {
             .signed_by(&leaf_key, &rcgen::Issuer::from_params(&ca_params, &ca_key))
             .expect("a leaf signed by the CA");
 
-        // The provider is named: reqwest's `rustls` enables aws-lc-rs beside this crate's `ring`,
-        // so rustls has no single process default to fall back on.
+        // The provider is named: this crate installs no process default to fall back on.
         let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .expect("protocol versions")

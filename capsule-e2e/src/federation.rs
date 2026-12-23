@@ -53,13 +53,12 @@ impl TlsFront {
             .signed_by(&leaf_key, &rcgen::Issuer::from_params(&ca_params, &ca_key))
             .expect("a leaf signed by the CA");
 
-        // `ring`, named rather than taken from the process default: the stack every other
-        // rustls user in the workspace links.
+        // Named rather than taken from the process default, which may not be installed yet.
         let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
-        .expect("the ring provider serves the default versions")
+        .expect("the provider serves the default versions")
         .with_no_client_auth()
         .with_single_cert(
             vec![leaf.der().clone(), ca.der().clone()],

@@ -285,6 +285,7 @@ struct Server {
     tcp_addr: SocketAddr,
     alt_svc: Arc<Mutex<String>>,
     roots: Arc<rustls::RootCertStore>,
+    cert: CertificateDer<'static>,
     quic_connections: Arc<AtomicU32>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -321,12 +322,12 @@ async fn server() -> Server {
     roots.add(cert.clone()).expect("root");
 
     let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_protocol_versions(&[&rustls::version::TLS13])
     .expect("tls 1.3")
     .with_no_client_auth()
-    .with_single_cert(vec![cert], key)
+    .with_single_cert(vec![cert.clone()], key)
     .expect("server cert");
     tls.alpn_protocols = vec![b"h3".to_vec()];
     let crypto = quinn::crypto::rustls::QuicServerConfig::try_from(tls).expect("quic tls");
@@ -359,6 +360,7 @@ async fn server() -> Server {
         tcp_addr,
         alt_svc,
         roots: Arc::new(roots),
+        cert,
         quic_connections,
         tasks,
     }
@@ -725,6 +727,29 @@ async fn a_certificate_the_roots_do_not_hold_fails_the_dial() {
         matches!(refused, Err(TransportError::QuicDial(_))),
         "{refused:?}"
     );
+}
+
+/// A private CA a user added for a server is trusted over QUIC as it is over TCP, and for that
+/// server alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_private_ca_is_trusted_over_quic_for_its_own_server() {
+    let server = server().await;
+    let named = Origin::https(SERVER_NAME, 7443);
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &server.cert)
+    );
+    crate::net::trust::trust_ca(&named.key(), pem.as_bytes()).expect("a CA");
+    let dialer = H3Dialer::new(&H3Config::default()).expect("dialer");
+    let endpoint = |origin: Origin| {
+        let endpoint = H3Endpoint {
+            host: Some(server.quic_addr.ip().to_string()),
+            port: server.quic_addr.port(),
+        };
+        dial_quic(dialer.clone(), origin, endpoint)
+    };
+    endpoint(named).await.expect("the added CA vouches for it");
+    assert!(endpoint(Origin::https(SERVER_NAME, 443)).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

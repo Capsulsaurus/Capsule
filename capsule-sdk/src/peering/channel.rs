@@ -518,10 +518,10 @@ pub fn verify_hello(
 
 // ── mTLS config (CA-less; accept-any classical verifiers) ─────────────────────
 
-/// The pinned crypto provider (ring), so the peering stack never depends on an ambiguous
-/// process-default `CryptoProvider` when another (aws-lc-rs, via reqwest) is also linked.
+/// The SDK's crypto provider, named rather than taken from the process default, which an
+/// embedding application may have set to another.
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(crate::net::crypto_provider())
 }
 
 /// A fresh per-connection self-signed leaf + key. The certificate carries no trust — the peer's
@@ -708,9 +708,21 @@ where
     if len > MAX_FRAME {
         return Err(PeeringError::Codec("hello frame too large".into()));
     }
-    let mut buf = vec![0u8; len];
-    r.read_exact(&mut buf).await.map_err(io_err)?;
-    Ok(buf)
+    read_declared(r, len).await.map_err(io_err)
+}
+
+/// The `len` bytes a peer said follow. The buffer grows with what arrives, so a peer that states
+/// a length and sends nothing has had nothing allocated for it.
+async fn read_declared<R>(r: &mut R, len: usize) -> std::io::Result<Vec<u8>>
+where
+    R: AsyncReadExt + Unpin,
+{
+    let mut held = Vec::new();
+    r.take(len as u64).read_to_end(&mut held).await?;
+    if held.len() < len {
+        return Err(std::io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(held)
 }
 
 /// Write one frame of the exchange after the hello: the tag, the length, the payload.
@@ -744,9 +756,7 @@ where
             "a {len}-byte frame exceeds the {max}-byte ceiling"
         )));
     }
-    let mut payload = vec![0u8; len];
-    r.read_exact(&mut payload).await.map_err(io_err)?;
-    Ok(payload)
+    read_declared(r, len).await.map_err(io_err)
 }
 
 fn encode(hello: &PeerHello) -> Result<Vec<u8>, PeeringError> {
@@ -971,7 +981,7 @@ impl PeerChannel {
                 "an offer of {pages} pages exceeds the {MAX_OFFER_PAGES}-page ceiling"
             )));
         }
-        let mut decoded = Vec::with_capacity(pages);
+        let mut decoded = Vec::new();
         for _ in 0..pages {
             let page = self.recv_data(MAX_OFFER_PAGE_BYTES).await?;
             decoded.push(decode_offer_page(&page)?);

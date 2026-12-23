@@ -35,6 +35,79 @@ fn decrypt_in_pieces(
     decryptor.finish()
 }
 
+/// Stopped anywhere, a decryption goes on from the plaintext it wrote: the held chunks seal back
+/// to exactly the ciphertext they came from, and what is written after them completes the file.
+#[test]
+fn a_decryption_resumes_from_the_plaintext_it_wrote() {
+    for len in [
+        PLAINTEXT_CHUNK * 3 + 123,
+        PLAINTEXT_CHUNK * 3,
+        PLAINTEXT_CHUNK,
+        10,
+    ] {
+        let plaintext = patterned(len);
+        let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+        for written in (0..=len).step_by(PLAINTEXT_CHUNK / 2).chain([len]) {
+            let held = held_plaintext(written as u64, ct.len() as u64) as usize;
+            assert!(held <= written && held.is_multiple_of(PLAINTEXT_CHUNK));
+            let mut decryptor = StreamDecryptor::new(&KEY, &meta.id(), Vec::new())
+                .with_commitment(meta.key_commitment);
+            let mut sealed = Vec::new();
+            for chunk in plaintext[..held].chunks(PLAINTEXT_CHUNK) {
+                sealed.extend(decryptor.take_held(chunk).unwrap());
+            }
+            assert_eq!(sealed, ct[..sealed.len()], "{written} of {len}");
+            decryptor.update(&ct[sealed.len()..]).unwrap();
+            assert_eq!(
+                decryptor.finish().unwrap(),
+                plaintext[held..],
+                "{written} of {len}"
+            );
+        }
+    }
+}
+
+/// Held plaintext that changed on disk is refused at once by the signed chunk hashes, and a key the
+/// manifest does not commit to before anything is taken. Neither decryption goes on.
+#[test]
+fn held_plaintext_that_is_not_the_signers_is_refused() {
+    let plaintext = patterned(PLAINTEXT_CHUNK * 2 + 7);
+    let (meta, ct) = encrypt_asset_vec_full(&KEY, NO_EPOCH, &plaintext);
+    let mut hasher = super::super::chunks::ChunkHasher::default();
+    hasher.update(&ct);
+    let wire: Vec<u8> = hasher.finish().iter().flat_map(|leaf| leaf.0).collect();
+    let hashes = ChunkHashes::verified(&wire, meta.plaintext_size, &meta.chunk_root).unwrap();
+    let mut changed = plaintext[..PLAINTEXT_CHUNK].to_vec();
+    changed[9] ^= 1;
+
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_chunk_hashes(hashes);
+    assert!(matches!(
+        decryptor.take_held(&changed),
+        Err(StreamError::Chunk(0))
+    ));
+    assert!(decryptor.update(&ct).is_err());
+
+    let mut decryptor =
+        StreamDecryptor::new(&KEY, &meta.id(), Vec::new()).with_commitment(Hash32([7; 32]));
+    assert!(matches!(
+        decryptor.take_held(&plaintext[..PLAINTEXT_CHUNK]),
+        Err(StreamError::Header(HeaderError::Disagrees(_)))
+    ));
+    assert!(decryptor.finish().is_err());
+}
+
+/// The last chunk is sealed under its own flag, so it is never taken as held, however much was
+/// written.
+#[test]
+fn the_last_chunk_is_never_held() {
+    let two = ciphertext_len(2 * PLAINTEXT_CHUNK as u64);
+    assert_eq!(held_plaintext(u64::MAX, two), PLAINTEXT_CHUNK as u64);
+    assert_eq!(held_plaintext(PLAINTEXT_CHUNK as u64 - 1, two), 0);
+    assert_eq!(held_plaintext(100, ciphertext_len(100)), 0);
+    assert_eq!(held_plaintext(0, 0), 0);
+}
+
 #[test]
 fn round_trip_various_sizes() {
     round_trip(b""); // empty

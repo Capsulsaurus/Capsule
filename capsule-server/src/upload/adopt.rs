@@ -87,12 +87,12 @@ pub enum Adopted {
     /// The store does not hold the bytes, so there is nothing to take custody of. Nothing was
     /// written; the caller opens a session so the bytes can be uploaded again.
     Missing,
-    /// The requesting asset already holds, or its manifest names, a *different* address under
-    /// this singular role.
-    ///
-    /// The same refusal finalization would make: a signed manifest names each singular role's
-    /// bytes, and re-pointing one is not something a later upload may do.
+    /// The requesting asset already holds a *different* address under this singular role, and
+    /// re-pointing one is not something a later upload may do.
     Conflict,
+    /// The requesting asset's manifest, already recorded, names a *different* address for this
+    /// role: the check finalization makes, and its refusal (transfer/upload.md, F10).
+    NotNamed,
     /// The create's authority no longer holds ([`WritePrecondition`]). Nothing was written.
     Unauthorized(AuthorityFault),
 }
@@ -210,16 +210,27 @@ pub async fn adopt(
             .await;
             Adopted::AlreadyHeld
         }
-        BlobOutcome::Conflict | BlobOutcome::NotNamed(_) => {
+        BlobOutcome::Conflict => {
             ledger_refused(
                 context,
                 attestation,
                 adoption.owner,
                 &draft,
-                "the asset holds or names another blob under this role".to_owned(),
+                "the asset holds another blob under this role".to_owned(),
             )
             .await;
             Adopted::Conflict
+        }
+        BlobOutcome::NotNamed(_) => {
+            ledger_refused(
+                context,
+                attestation,
+                adoption.owner,
+                &draft,
+                "the asset's manifest names another blob for this role".to_owned(),
+            )
+            .await;
+            Adopted::NotNamed
         }
         BlobOutcome::Unauthorized(fault) => {
             ledger_refused(

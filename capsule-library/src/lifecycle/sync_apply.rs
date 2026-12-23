@@ -112,8 +112,8 @@ use std::path::Path;
 
 use capsule_core::content_type::extension_for;
 use capsule_core::crypto::encryption::{
-    AddressCheck, CIPHERTEXT_CHUNK, StreamDecryptor, StreamError, Unreadable, blob_ciphertext_hash,
-    blob_nonce, open_blob,
+    AddressCheck, CIPHERTEXT_CHUNK, PLAINTEXT_CHUNK, StreamDecryptor, StreamError, Unreadable,
+    blob_ciphertext_hash, blob_nonce, open_blob,
 };
 use capsule_core::crypto::hash::{Hash32, Sha256Hasher, hash_bytes};
 use capsule_core::crypto::keys::{Amk, Author, DeviceDirectory};
@@ -797,17 +797,56 @@ impl Workspace {
         mut ciphertext: R,
         plaintext: W,
     ) -> Result<RemoteOriginal<W>> {
+        let mut opening = match self.begin_remote_original(entry, plaintext)? {
+            Ok(opening) => opening,
+            Err(refused) => return Ok(refused),
+        };
+        let mut window = vec![0u8; CIPHERTEXT_CHUNK];
+        loop {
+            let n = match ciphertext.read(&mut window) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    return Err(LifecycleError::Io(format!(
+                        "reading the original's ciphertext: {error}"
+                    )));
+                }
+            };
+            opening.write_all(&window[..n]).map_err(|error| {
+                LifecycleError::Io(format!("writing the original's plaintext: {error}"))
+            })?;
+        }
+        opening.finish()
+    }
+
+    /// Verify a remote head and start opening its original into `plaintext`, for a caller whose
+    /// ciphertext arrives as it is downloaded: write it to the [`OriginalOpening`] and
+    /// [`finish`](OriginalOpening::finish).
+    ///
+    /// The checks are [`open_remote_original_from`](Self::open_remote_original_from)'s, and the
+    /// chokepoint runs here, so an entry that does not apply is refused (`Ok(Err(verdict))`)
+    /// before a byte of its original is fetched.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_remote_original`](Self::open_remote_original): a failure of this workspace.
+    pub fn begin_remote_original<W: Write>(
+        &self,
+        entry: RemoteHead<'_>,
+        plaintext: W,
+    ) -> Result<std::result::Result<OriginalOpening<W>, RemoteOriginal<W>>> {
         let facts = match self.apply_remote_head(entry)? {
             SyncApplyOutcome::Applied(facts) => facts,
-            refused => return Ok(self.refused_original(entry.manifest_cbor, refused)),
+            refused => return Ok(Err(self.refused_original(entry.manifest_cbor, refused))),
         };
         // The apply decoded these exact bytes a moment ago, so this cannot fail; answered as a
         // verdict rather than unwrapped all the same.
         let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor) else {
-            return Ok(RemoteOriginal::Undecryptable {
+            return Ok(Err(RemoteOriginal::Undecryptable {
                 facts,
                 state: Unreadable::BadStructure,
-            });
+            }));
         };
         let core = &record.manifest.core;
         let album = self.album(&facts.album_id)?;
@@ -821,63 +860,159 @@ impl Workspace {
                 } else {
                     Unreadable::KeyNotHeld
                 };
-                return Ok(RemoteOriginal::Undecryptable { facts, state });
+                return Ok(Err(RemoteOriginal::Undecryptable { facts, state }));
             }
         };
-        // One pass over the ciphertext: every byte read is hashed, and fed to the decryptor
-        // until a chunk fails authentication. The rest is still read and hashed, so bytes that
-        // are not the committed ciphertext earn the chokepoint's verdict, not a decrypt failure.
-        let mut ciphertext_hash = Sha256Hasher::new();
-        let mut decryptor = Some(
-            StreamDecryptor::new(&file_key, &core.stream_id(), DigestWriter::new(plaintext))
-                .with_commitment(core.key_commitment),
-        );
-        // What stopped the decryption, should the bytes turn out to be the committed ones.
-        let mut state = Unreadable::SealedBad;
-        let mut window = vec![0u8; CIPHERTEXT_CHUNK];
-        let mut read: u64 = 0;
-        loop {
-            let n = match ciphertext.read(&mut window) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => {
-                    return Err(LifecycleError::Io(format!(
-                        "reading the original's ciphertext: {error}"
-                    )));
-                }
-            };
-            ciphertext_hash.update(&window[..n]);
-            read += n as u64;
-            if let Some(open) = decryptor.as_mut() {
-                match open.update(&window[..n]) {
-                    Ok(()) => {}
-                    Err(StreamError::Io(error)) => {
-                        return Err(LifecycleError::Io(format!(
-                            "writing the original's plaintext: {error}"
-                        )));
-                    }
-                    Err(refused) => {
-                        tracing::warn!(asset_id = %facts.asset_id, error = %refused, "open-remote: the original does not open");
-                        state =
-                            Unreadable::of_stream(&refused, AddressCheck::Matches).unwrap_or(state);
-                        decryptor = None;
-                    }
-                }
-            }
+        Ok(Ok(OriginalOpening {
+            committed: core.ciphertext_hash,
+            ciphertext_hash: Sha256Hasher::new(),
+            read: 0,
+            decryptor: Some(
+                StreamDecryptor::new(&file_key, &core.stream_id(), DigestWriter::new(plaintext))
+                    .with_commitment(core.key_commitment),
+            ),
+            state: Unreadable::SealedBad,
+            receipted: self.holds_receipt_for(&facts.asset_id, &core.ciphertext_hash),
+            facts,
+        }))
+    }
+
+    /// `refused`, unless what was refused is bytes a server signed a receipt for and they are not
+    /// the ones it signed for. That is a disagreement about an address and not a damaged copy, so
+    /// it is told apart: fetching again cannot explain it.
+    fn refused_original<P>(
+        &self,
+        manifest_cbor: &[u8],
+        refused: SyncApplyOutcome,
+    ) -> RemoteOriginal<P> {
+        let mismatch = SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
+            RejectReason::CiphertextHashMismatch,
+        ));
+        if refused == mismatch
+            && let Ok(record) = ProvenanceRecord::decode(manifest_cbor)
+            && self.holds_receipt_for(&record.asset_id, &record.manifest.core.ciphertext_hash)
+        {
+            return disagreement(record.asset_id, record.manifest.core.ciphertext_hash);
         }
-        if ciphertext_hash.finalize() != core.ciphertext_hash {
+        RemoteOriginal::Refused(refused)
+    }
+
+    /// Whether this library holds a custody receipt that names `address` for `asset_id`. Only
+    /// receipts that verified are ever written to its log.
+    #[must_use]
+    pub fn holds_receipt_for(&self, asset_id: &Uuid, address: &Hash32) -> bool {
+        let Some(asset) = self.assets.get(asset_id) else {
+            return false;
+        };
+        let receipts = load_receipts(&self.root, asset_id, Some(asset.capture_utc))
+            .inspect_err(
+                |error| tracing::warn!(%asset_id, %error, "the receipt log could not be read"),
+            )
+            .unwrap_or_default();
+        receipts
+            .iter()
+            .any(|receipt| receipt.core.ciphertext_hash == *address)
+    }
+}
+
+/// The verdict on bytes that are not the ones a receipt this library holds names for `asset_id`.
+fn disagreement<P>(asset_id: Uuid, expected: Hash32) -> RemoteOriginal<P> {
+    tracing::error!(%asset_id, address = %expected.to_hex(), "bytes served for an address do not hash to it, and a custody receipt names it");
+    RemoteOriginal::AddressDisagreement { asset_id, expected }
+}
+
+/// A verified head whose original is being opened ([`Workspace::begin_remote_original`]): a
+/// writer that takes the ciphertext in pieces of any size, hashes it and decrypts it in the same
+/// pass.
+///
+/// The plaintext writer holds **unverified** bytes until [`finish`](Self::finish) returns
+/// [`RemoteOriginal::Opened`].
+pub struct OriginalOpening<W> {
+    facts: Box<RemoteAssetFacts>,
+    /// The content address the signed manifest commits to.
+    committed: Hash32,
+    ciphertext_hash: Sha256Hasher,
+    read: u64,
+    /// `None` once a chunk failed to authenticate. The rest is still hashed, so bytes that are
+    /// not the committed ciphertext earn the chokepoint's verdict, not a decrypt failure.
+    decryptor: Option<StreamDecryptor<DigestWriter<W>>>,
+    /// What stopped the decryption, should the bytes turn out to be the committed ones.
+    state: Unreadable,
+    /// Whether a custody receipt this library holds names `committed`.
+    receipted: bool,
+}
+
+impl<W> std::fmt::Debug for OriginalOpening<W> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginalOpening")
+            .field("asset_id", &self.facts.asset_id)
+            .field("read", &self.read)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W: Write> OriginalOpening<W> {
+    /// Take up an opening that stopped partway. `held` is the plaintext it wrote, `len` bytes of
+    /// it, cut to what [`held_plaintext`](capsule_core::crypto::encryption::held_plaintext)
+    /// allows. The plaintext writer already holds those bytes, so none are written again. `sealed` is given each piece of the ciphertext they came from,
+    /// which is what a download needs to go on after them.
+    ///
+    /// Nothing here trusts `held`: bytes that changed on disk seal to other ciphertext, and
+    /// [`finish`](Self::finish) refuses the whole.
+    ///
+    /// # Errors
+    ///
+    /// When `held` cannot be read, or is shorter than `len`.
+    pub fn take_held<R: Read>(
+        &mut self,
+        mut held: R,
+        len: u64,
+        mut sealed: impl FnMut(&[u8]),
+    ) -> std::io::Result<()> {
+        let mut chunk = vec![0u8; PLAINTEXT_CHUNK];
+        for _ in 0..len / PLAINTEXT_CHUNK as u64 {
+            held.read_exact(&mut chunk)?;
+            let Some(decryptor) = self.decryptor.as_mut() else {
+                break;
+            };
+            let ciphertext = decryptor
+                .take_held(&chunk)
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            decryptor.get_mut().skip(&chunk);
+            self.ciphertext_hash.update(&ciphertext);
+            self.read += ciphertext.len() as u64;
+            sealed(&ciphertext);
+        }
+        Ok(())
+    }
+
+    /// Check the whole, now that every byte is in, and hand the writer back if it opened.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Io`] when the last chunk cannot be written.
+    pub fn finish(self) -> Result<RemoteOriginal<W>> {
+        let Self {
+            facts,
+            committed,
+            ciphertext_hash,
+            read,
+            decryptor,
+            state,
+            receipted,
+        } = self;
+        if ciphertext_hash.finalize() != committed {
             tracing::warn!(
                 asset_id = %facts.asset_id,
                 bytes = read,
                 "open-remote: the streamed ciphertext does not hash to the manifest's content address"
             );
-            return Ok(self.refused_original(
-                entry.manifest_cbor,
-                SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
-                    RejectReason::CiphertextHashMismatch,
-                )),
-            ));
+            if receipted {
+                return Ok(disagreement(facts.asset_id, committed));
+            }
+            return Ok(RemoteOriginal::Refused(SyncApplyOutcome::Quarantined(
+                QuarantineReason::Rejected(RejectReason::CiphertextHashMismatch),
+            )));
         }
         let Some(decryptor) = decryptor else {
             return Ok(RemoteOriginal::Undecryptable { facts, state });
@@ -913,49 +1048,34 @@ impl Workspace {
         );
         Ok(RemoteOriginal::Opened { facts, plaintext })
     }
+}
 
-    /// `refused`, unless what was refused is bytes a server signed a receipt for and they are not
-    /// the ones it signed for. That is a disagreement about an address and not a damaged copy, so
-    /// it is told apart: fetching again cannot explain it.
-    fn refused_original<P>(
-        &self,
-        manifest_cbor: &[u8],
-        refused: SyncApplyOutcome,
-    ) -> RemoteOriginal<P> {
-        let mismatch = SyncApplyOutcome::Quarantined(QuarantineReason::Rejected(
-            RejectReason::CiphertextHashMismatch,
-        ));
-        if refused == mismatch
-            && let Ok(record) = ProvenanceRecord::decode(manifest_cbor)
-            && self.holds_receipt_for(&record.asset_id, &record.manifest.core.ciphertext_hash)
-        {
-            return RemoteOriginal::AddressDisagreement {
-                asset_id: record.asset_id,
-                expected: record.manifest.core.ciphertext_hash,
-            };
+/// Takes the original's ciphertext. An error is the plaintext writer's; a chunk that does not
+/// authenticate is not one, and is answered by [`OriginalOpening::finish`].
+impl<W: Write> Write for OriginalOpening<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.ciphertext_hash.update(buf);
+        self.read += buf.len() as u64;
+        if let Some(open) = self.decryptor.as_mut() {
+            match open.update(buf) {
+                Ok(()) => {}
+                Err(StreamError::Io(error)) => return Err(error),
+                Err(refused) => {
+                    tracing::warn!(asset_id = %self.facts.asset_id, error = %refused, "open-remote: the original does not open");
+                    self.state = Unreadable::of_stream(&refused, AddressCheck::Matches)
+                        .unwrap_or(self.state);
+                    self.decryptor = None;
+                }
+            }
         }
-        RemoteOriginal::Refused(refused)
+        Ok(buf.len())
     }
 
-    /// Whether this library holds a custody receipt that names `address` for `asset_id`. Only
-    /// receipts that verified are ever written to its log.
-    #[must_use]
-    pub fn holds_receipt_for(&self, asset_id: &Uuid, address: &Hash32) -> bool {
-        let Some(asset) = self.assets.get(asset_id) else {
-            return false;
-        };
-        let receipts = load_receipts(&self.root, asset_id, Some(asset.capture_utc))
-            .inspect_err(
-                |error| tracing::warn!(%asset_id, %error, "the receipt log could not be read"),
-            )
-            .unwrap_or_default();
-        let named = receipts
-            .iter()
-            .any(|receipt| receipt.core.ciphertext_hash == *address);
-        if named {
-            tracing::error!(%asset_id, address = %address.to_hex(), "bytes served for an address do not hash to it, and a custody receipt names it");
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self.decryptor.as_mut() {
+            Some(open) => open.flush(),
+            None => Ok(()),
         }
-        named
     }
 }
 
@@ -1316,7 +1436,11 @@ impl Workspace {
         };
         let bytes = self.place_adopted_original(&mut asset, plaintext)?;
         self.write_signed_artifacts(&asset)?;
-        self.index_asset_with_original(&asset, usize::try_from(bytes).unwrap_or(usize::MAX))?;
+        self.index_asset_with_original(
+            &asset,
+            usize::try_from(bytes).unwrap_or(usize::MAX),
+            self.owner_once_fetched(&asset),
+        )?;
         self.assets.insert(asset.asset_id, asset);
         Ok(Adoption::Adopted)
     }
@@ -1387,22 +1511,25 @@ impl Workspace {
         // A replaced original is placed before anything of the asset changes, so an original
         // that is not the signed one leaves the held asset exactly as it was. It keeps the held
         // original's name: its shard and extension.
+        let mut superseded = None;
         let placed = match plaintext.filter(|_| replaces_original) {
             Some(plaintext) => {
+                superseded = self.hold_superseded(held)?;
                 let expected = facts.sidecar.as_ref().map_or(held.sidecar.hash, |s| s.hash);
-                Some(self.place_original_from(held, plaintext, expected)?)
+                Some(
+                    self.place_original_from(held, plaintext, expected)
+                        .inspect_err(|_| self.restore_superseded())?,
+                )
             }
             None => None,
         };
         // The record's sealed metadata replaces the held one, so the blob the create binds is
         // kept first, as a local edit keeps it: an upload of the create needs those bytes.
         if binds {
-            self.keep_create_metadata_blob(&asset_id)?;
+            self.keep_create_metadata_blob(&asset_id)
+                .inspect_err(|_| self.restore_superseded())?;
         }
-        let asset = self
-            .assets
-            .get_mut(&asset_id)
-            .expect("the asset is held: checked above");
+        let mut asset = self.assets[&asset_id].clone();
         if let Some(sidecar) = facts.sidecar.as_ref().filter(|_| binds) {
             asset.sidecar = sidecar.clone();
             asset.metadata_blob = metadata_blob.to_vec();
@@ -1411,15 +1538,21 @@ impl Workspace {
             }
         }
         asset.chain = chain;
-        let asset = &self.assets[&asset_id];
+        let fetched = self.original_is_fetched(&asset_id);
+        if let Err(error) = self.commit_states(vec![asset]) {
+            self.restore_superseded();
+            return Err(error);
+        }
         if let Some(bytes) = placed {
             self.index_original_representation(
-                asset,
+                &self.assets[&asset_id],
                 usize::try_from(bytes).unwrap_or(usize::MAX),
+                self.owner_once_fetched(&self.assets[&asset_id]),
             )?;
         }
-        self.write_signed_artifacts(asset)?;
-        self.index_asset_row(asset)?;
+        if let Some(superseded) = &superseded {
+            self.settle_replaced(superseded, fetched)?;
+        }
         Ok(Adoption::Advanced)
     }
 }
@@ -1438,6 +1571,12 @@ impl<W> DigestWriter<W> {
             hasher: Sha256Hasher::new(),
             written: 0,
         }
+    }
+
+    /// Count and hash bytes the inner writer already holds, without writing them.
+    fn skip(&mut self, held: &[u8]) {
+        self.hasher.update(held);
+        self.written += held.len() as u64;
     }
 
     /// The inner writer, the SHA-256 of everything written, and its length.

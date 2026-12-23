@@ -271,6 +271,8 @@ async fn refused_at_finalization(
 
 #[tokio::test]
 async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
+    use capsule_server::blob::{BlobStore as _, ContentAddress};
+
     // The one ordering rule this protocol has, and the reason it is a `409` rather than a `400`:
     // the request is not wrong, it is early. A client that retries the manifest after the rest
     // of the bundle commits succeeds, which is what makes this different from every other
@@ -284,7 +286,45 @@ async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
     let original_hex = checksum(&original);
 
     let (body, manifest) = replace_manifest(&fixture, &head, &original, &metadata);
+    let refused = fixture
+        .client
+        .post("/v1/upload")
+        .header("authorization", &bearer)
+        .header("x-capsule-protocol", PROTOCOL_VERSION)
+        .json(&body)
+        .send()
+        .await;
+    refused.assert_status(StatusCode::CONFLICT);
+    assert_eq!(
+        refused.json::<serde_json::Value>()["code"],
+        "error.upload.replace_incomplete"
+    );
+    assert!(
+        refused
+            .header("retry-after")
+            .and_then(|wait| wait.parse::<u64>().ok())
+            .is_some_and(|wait| wait > 0),
+        "the client is told to come back"
+    );
+
+    let members = || async {
+        for (bytes, role) in [(&original, "original"), (&metadata, "metadata")] {
+            let body = replace_request(&fixture.clock, bytes, role, &head, None);
+            upload(&fixture, &body, bytes, &bearer).await;
+        }
+    };
+    members().await;
+
+    // A member lost between the create and the finalization is refused there, by the same code.
     let early = fixture.open_session_with(&body, &bearer).await;
+    let lost = ContentAddress::parse(&original_hex).expect("an address");
+    assert!(
+        fixture
+            .blobs
+            .remove(&lost)
+            .await
+            .expect("the store removes")
+    );
     assert_eq!(
         refused_at_finalization(&fixture, &bearer, &early, &manifest).await,
         "error.upload.replace_incomplete"
@@ -316,10 +356,7 @@ async fn a_manifest_that_arrives_before_its_bundle_is_refused_and_retryable() {
     }
 
     // The bytes, then the same manifest again.
-    for (bytes, role) in [(&original, "original"), (&metadata, "metadata")] {
-        let body = replace_request(&fixture.clock, bytes, role, &head, None);
-        upload(&fixture, &body, bytes, &bearer).await;
-    }
+    members().await;
     upload(&fixture, &body, &manifest, &bearer).await;
     assert_eq!(held(&fixture, BlobRole::Original).await, original_hex);
 }

@@ -51,7 +51,7 @@ pub use stream::{
     AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, NONCE_PREFIX_LEN, PLAINTEXT_CHUNK,
     PlaintextReader, StreamDecryptor, StreamError, StreamId, TAG_LEN, chunk_count, ciphertext_len,
     decrypt_asset, decrypt_asset_vec, decrypt_chunk, encrypt_asset, encrypt_asset_vec_full,
-    rederive_asset, rederive_asset_vec,
+    held_plaintext, rederive_asset, rederive_asset_vec,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use stream::{encrypt_asset_vec_with_prefix, encrypt_asset_with_prefix};

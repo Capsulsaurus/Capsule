@@ -369,4 +369,4 @@ impl Workspace {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::lifecycle) mod tests;

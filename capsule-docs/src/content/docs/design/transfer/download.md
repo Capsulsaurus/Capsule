@@ -119,13 +119,13 @@ A blob is fetched in bounded `Range` windows. Its address is its content, so two
 
 V1. Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on an adverse link. No path asks for an open-ended range into memory.
 
-V2 (planned #1459). Each response body streams through a fixed buffer into its destination, so a dropped connection costs at most the unwritten part of one window. Today each window is read whole into memory first.
+V2. Each response body goes into its destination as it arrives, so no window is held whole and a dropped connection costs only what had not been received.
 
 V3. Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob. A preview is decrypted as it arrives, and a peer's artifact is pulled into a file. A delegated hand-off is the exception (:rule[design/peering-delegation#B4]).
 
-V4 (planned #1594). A file download is written to a partial beside its destination, synced per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. The FFI download writes straight into the destination.
+V4. A file download is written to a partial beside its destination, flushed per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. A full disk keeps what was flushed; a refused flush starts the download over (:rule[design/transfer#F5]).
 
-V5 (planned #1594). Every production file download uses that resumable path. Today only restore resumes across a restart, through its own part file; the FFI's download restarts.
+V5. Every production download of a blob to a file uses that resumable path: the SDK's, the FFI's and the places datasets'.
 
 V6. The client recomputes the content hash against the requested address. A mismatch discards the bytes.
 
@@ -139,7 +139,9 @@ V10 (planned #1429). A derivative that fails authentication is discarded and the
 
 V11. Plaintext lands under its final name only after the whole blob verified.
 
-V12 (planned #1594). Hashing and decrypting are one streaming read, with no ciphertext staged on disk and read again. An interrupted restore resumes by re-sealing the held plaintext prefix, or starts over. Today restore stages the ciphertext.
+V12. A restore hashes and decrypts an original in one streaming read, after its record verified and before anything is fetched for one that does not. Only plaintext touches the disk. An interrupted restore seals the whole chunks it holds again, which gives back their exact ciphertext, and goes on after them; a prefix the final hash refuses is dropped and the original fetched again.
+
+V12.1 (planned #1756). The apps open a synced original the same way. Today they store its ciphertext and read it again.
 
 V13 (planned #1388). A representation that is only displayed may stream into the decoder as each chunk verifies against the manifest's signed root of chunk hashes (:rule[design/core/crypto/payloads#L1]). A STREAM tag alone is not enough: it proves that a holder of the key sealed the chunk, not that the signer did. Nothing decoded this way is cached, exported or promoted before :rule[V6] passes. Today nothing is decoded before :rule[V6].
 
@@ -168,10 +170,10 @@ Order, deduplication and cancellation across every transfer are [](/design/trans
 - Access: `capsule-server/tests/blob.rs::a_never_member_is_indistinguishable_from_an_unknown_address_body_and_headers`, `capsule-server/tests/blob.rs::a_former_member_is_told_access_was_revoked`, `capsule-server/tests/blob.rs::only_the_owner_fetches_a_backup`.
 - Trash: `capsule-server/tests/blob.rs::a_trashed_asset_is_read_by_its_readers_until_its_window_closes`, `capsule-server/tests/blob.rs::a_held_asset_in_trash_is_gone_inside_its_window`.
 - Awaiting original: `capsule-server/tests/blob.rs::an_original_still_uploading_is_transient_rather_than_unknown`, `capsule-server/tests/blob.rs::another_accounts_upload_is_not_this_accounts_pending_answer`.
-- Verification: `capsule-sdk/src/fetch/tests.rs::ciphertext_hash_mismatch_is_discarded`, `capsule-sdk/src/fetch/tests.rs::a_corrupt_partial_is_discarded_and_never_renamed`, `capsule-sdk/src/fetch/tests.rs::a_file_download_resumes_from_the_partial_after_a_restart`, `capsule-sdk/src/fetch/tests.rs::fetch_into_restores_an_original_in_bounded_windows`, `capsule-sdk/src/fetch/tests.rs::a_whole_fetch_asks_for_bounded_windows_only`.
+- Verification: `capsule-sdk/src/fetch/tests.rs::ciphertext_hash_mismatch_is_discarded`, `capsule-sdk/src/fetch/tests.rs::a_corrupt_partial_is_discarded_and_never_renamed`, `capsule-sdk/src/fetch/tests.rs::a_file_download_resumes_from_the_partial_after_a_restart`, `capsule-sdk/src/fetch/tests.rs::a_full_disk_keeps_the_flushed_part_of_the_partial`, `capsule-sdk/src/fetch/tests.rs::a_second_failed_flush_is_a_local_storage_fault`, `capsule-sdk/src/ffi/tests.rs::ffi_fetch_blob_to_path_keeps_what_a_dropped_window_delivered`, `capsule-cli/src/restore/tests.rs::an_interrupted_restore_resumes_without_refetching_held_bytes`, `capsule-sdk/src/fetch/tests.rs::fetch_into_restores_an_original_in_bounded_windows`, `capsule-sdk/src/fetch/tests.rs::a_whole_fetch_asks_for_bounded_windows_only`.
 - Degrading: `capsule-sdk/src/fetch/tests.rs::permanent_unavailability_degrades_then_refetches`.
-- Not tested: a full disk during a download, and the memory a real HTTP response takes.
+- Not tested: a disk that really fills or refuses a flush, and the memory a real HTTP response takes.
 
 ## Gaps
 
-Window buffering [#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), plaintext release [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Ranged decryption [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388), plaintext release [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508), scheduler and prefetch [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

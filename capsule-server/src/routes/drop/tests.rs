@@ -3,7 +3,7 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::*;
-use crate::counter::{Backoff, CounterStore, InMemoryCounters};
+use crate::counter::{Backoff, CounterStore, InMemoryCounters, Verdict};
 use crate::store::memory::ManualClock;
 use crate::store::{StoreError, StoreFuture};
 
@@ -83,7 +83,7 @@ async fn a_spent_source_budget_is_a_rate_limit_with_a_retry_instant() {
     assert!(
         matches!(
             refused,
-            Err(DropRejection::RateLimited { code, retry_after })
+            Err(DropRejection::RateLimited { code, retry_after, .. })
                 if code == error_codes::DROP_RATE_LIMITED && retry_after > 0
         ),
         "{refused:?}"

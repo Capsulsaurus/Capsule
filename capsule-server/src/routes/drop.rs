@@ -57,17 +57,15 @@ use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
-use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::counter::{Budget, CounterContext, CounterKey, Refusal, budgets};
 use crate::drop::{
     Admission, DropContext, InboxEntry, LinkCaps, LinkProvisionOutcome, UploadLinkRecord, deposit,
     is_opaque_id,
 };
 use crate::moderation::{self, ModerationContext, NotActive};
-use crate::problem::UNAVAILABLE_RETRY;
-use crate::routes::upload::{STORAGE_FULL_RETRY, retry_at};
-use crate::store::{
-    BlobRole, Clock, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId,
-};
+use crate::problem::{RetryAfterHeader, UNAVAILABLE_RETRY};
+use crate::routes::upload::STORAGE_FULL_RETRY;
+use crate::store::{BlobRole, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId};
 use crate::upload::body::ChunkBody;
 use crate::upload::chunk::{self, parse_checksum, parse_offset};
 
@@ -330,6 +328,9 @@ pub enum LinkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -397,9 +398,12 @@ pub enum DropChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the guest may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A collaborator could not answer. Retryable: the guest waits out `Retry-After` and sends
@@ -410,13 +414,29 @@ pub enum DropChunkRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the guest may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
 impl DropChunkRejection {
+    /// The refusal's stable code, for its log line.
+    fn code(&self) -> &'static str {
+        match self {
+            // Coded by the layer above, which every codeless problem passes through.
+            Self::NotFound => error_codes::REQUEST_NOT_FOUND,
+            Self::Malformed { code, .. }
+            | Self::Refused { code, .. }
+            | Self::Internal { code }
+            | Self::StorageFull { code, .. }
+            | Self::Unavailable { code, .. } => code.as_str(),
+        }
+    }
+
     /// The chunk's headers or body are unusable.
     fn malformed(detail: &str) -> Self {
         Self::Malformed {
@@ -434,18 +454,20 @@ impl DropChunkRejection {
     }
 
     /// A collaborator could not answer; the guest retries after a short wait.
-    fn unavailable(clock: &dyn Clock) -> Self {
+    fn unavailable() -> Self {
         Self::Unavailable {
             code: error_codes::DROP_CHUNK_UNAVAILABLE.into(),
-            retry_after: retry_at(clock, UNAVAILABLE_RETRY),
+            retry_after: RetryAfterHeader::wait(UNAVAILABLE_RETRY).retry_after,
+            retry: RetryAfterHeader::wait(UNAVAILABLE_RETRY),
         }
     }
 
     /// The disk is full; the guest retries once space has had time to come back.
-    fn storage_full(clock: &dyn Clock) -> Self {
+    fn storage_full() -> Self {
         Self::StorageFull {
             code: error_codes::DROP_STORAGE_FULL.into(),
-            retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+            retry_after: RetryAfterHeader::wait(STORAGE_FULL_RETRY).retry_after,
+            retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
         }
     }
 
@@ -553,10 +575,13 @@ pub enum DropRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An **upper** bound: one limiter window,
+        /// How long to wait before retrying, in seconds. An **upper** bound: one limiter window,
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The server's disk is full, or below its free-space reserve. No cap was spent.
@@ -566,9 +591,12 @@ pub enum DropRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the guest may retry, as Unix seconds.
+        /// How long to wait before retrying, in seconds.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// A store could not answer.
@@ -578,6 +606,9 @@ pub enum DropRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -596,6 +627,9 @@ pub enum InboxReadRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -618,6 +652,9 @@ pub enum DiscardRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -663,6 +700,9 @@ pub enum AdoptRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -847,24 +887,24 @@ async fn charge_drop_limiter(
     key: &CounterKey,
     budget: Budget,
 ) -> Result<(), DropRejection> {
-    let verdict = counters.hit(key, budget).await.map_err(|error| {
-        // A full partition is the limiter working, not a broken store, and a caller told `500`
-        // cannot tell the difference. Fail-closed either way; only the answer differs.
-        if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
-            tracing::warn!(%error, limiter = key.as_str(), "the drop limiter is at capacity");
-            DropRejection::at_capacity(retry_after)
-        } else {
-            tracing::error!(%error, limiter = key.as_str(), "the drop limiter could not be reached");
-            DropRejection::unavailable()
-        }
-    })?;
-    match verdict {
-        Verdict::Admitted { .. } => Ok(()),
-        Verdict::Limited { retry_after } => Err(DropRejection::RateLimited {
-            code: error_codes::DROP_RATE_LIMITED.into(),
-            retry_after: unix_seconds(retry_after),
-        }),
-    }
+    counters
+        .admit(key, budget)
+        .await
+        .map_err(|refusal| match refusal {
+            Refusal::Limited { retry_after, now } => DropRejection::RateLimited {
+                code: error_codes::DROP_RATE_LIMITED.into(),
+                retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                retry: RetryAfterHeader::until(retry_after, now),
+            },
+            // A full partition is the limiter working, not a broken store, and a caller told
+            // `500` cannot tell the difference. Fail-closed either way; only the answer differs.
+            Refusal::AtCapacity { retry_after, now } => DropRejection::RateLimited {
+                code: error_codes::DROP_AT_CAPACITY.into(),
+                retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                retry: RetryAfterHeader::until(retry_after, now),
+            },
+            Refusal::Unreachable => DropRejection::unavailable(),
+        })
 }
 
 /// Open a drop session through a link.
@@ -960,7 +1000,7 @@ pub async fn create_drop(
     // Before a cap is reserved, so a drop the disk could not take costs the link nothing.
     drops.blobs().admits_writes().await.map_err(|error| {
         tracing::warn!(%error, "a drop was refused: the blob root takes no writes");
-        DropRejection::from_blob_store(&error, drops.clock())
+        DropRejection::from_blob_store(&error)
     })?;
 
     let now = drops.clock().now();
@@ -994,33 +1034,17 @@ pub async fn create_drop(
     };
 
     // Invariant 29: the *link owner's* quota, not the guest's — the guest has no account. The
-    // same enforcement point the album path uses, with `upload_user_id = owner_id`.
-    let usage = quota.quotas().usage(&owner).await.map_err(|error| {
-        tracing::error!(%error, %owner, "the quota ledger could not answer for a drop");
-        DropRejection::unavailable()
-    })?;
-    let limits = usage.limits(quota.limits());
-    let state = crate::quota::classify(usage, now, limits);
-    if !crate::quota::admits(
-        state,
-        crate::quota::WriteClass::Upload,
-        usage.used,
-        request.size,
-        limits,
-    ) {
-        // The reservation goes back: a drop the quota refused never happened, and leaving the
-        // cap spent would let a full account burn a guest's link down.
-        refund(&drops, &path.opaque_id, request.size).await;
-        if state == crate::quota::QuotaState::Suspended {
-            tracing::info!(%owner, "a drop was refused: the link owner's quota is suspended");
-            return Err(DropRejection::QuotaSuspended {
-                code: error_codes::QUOTA_SUSPENDED.into(),
-            });
+    // album path's own reservation, with `upload_user_id = owner_id`: concurrent drops are each
+    // charged before a byte arrives, so together they cannot pass the owner's limit. A refusal
+    // gives the link its caps back: a drop the quota refused never happened, and leaving the cap
+    // spent would let a full account burn a guest's link down.
+    let charge = match charge_owner(&quota, &owner, &address, request.size).await {
+        Ok(charge) => charge,
+        Err(rejection) => {
+            refund(&drops, &path.opaque_id, request.size).await;
+            return Err(rejection);
         }
-        return Err(DropRejection::QuotaExceeded {
-            code: error_codes::QUOTA_EXCEEDED.into(),
-        });
-    }
+    };
 
     let upload_id = UploadId::new(Uuid::new_v4().to_string());
     let record = UploadSessionRecord {
@@ -1052,10 +1076,27 @@ pub async fn create_drop(
     };
 
     let drop_id = record.asset_id.to_string();
-    if let Err(error) = drops.sessions().open(record).await {
+    // The stage first, then the record that names it, as the album path opens a session: a stage
+    // with no session is an orphan the sweeps delete, never a session that cannot take a byte.
+    if let Err(error) = drops.blobs().begin(&upload_id).await {
+        tracing::error!(%error, "the blob store could not stage a drop");
+        undo_create(&drops, &path.opaque_id, &record).await;
+        return Err(DropRejection::from_blob_store(&error));
+    }
+    if let Err(error) = drops.sessions().open(record.clone()).await {
         tracing::error!(%error, "the upload session store could not open a drop");
-        refund(&drops, &path.opaque_id, request.size).await;
+        undo_create(&drops, &path.opaque_id, &record).await;
         return Err(DropRejection::unavailable());
+    }
+
+    // Charged nothing because the bytes were already attributed: that attribution may have gone
+    // while the session opened, so it is asked again now the session holds the address
+    // ([`crate::upload::reservation`], "Racing a create for the same bytes").
+    if charge == crate::quota::UploadCharge::AlreadyAttributed
+        && let Err(rejection) = charge_owner(&quota, &owner, &address, request.size).await
+    {
+        undo_create(&drops, &path.opaque_id, &record).await;
+        return Err(rejection);
     }
 
     // The guest's declaration, held until the bytes land. It has nowhere to live on the upload
@@ -1077,14 +1118,8 @@ pub async fn create_drop(
         .await
     {
         tracing::error!(%error, "a drop declaration could not be held");
-        refund(&drops, &path.opaque_id, request.size).await;
+        undo_create(&drops, &path.opaque_id, &record).await;
         return Err(DropRejection::unavailable());
-    }
-
-    if let Err(error) = drops.blobs().begin(&upload_id).await {
-        tracing::error!(%error, "the blob store could not stage a drop");
-        refund(&drops, &path.opaque_id, request.size).await;
-        return Err(DropRejection::from_blob_store(&error, drops.clock()));
     }
 
     tracing::info!(%owner, size = request.size, "a guest opened a drop session");
@@ -1110,28 +1145,39 @@ pub async fn append_drop_chunk(
     Headers(headers): Headers<DropChunkHeaders>,
     body: ChunkBody,
 ) -> Result<WithHeaders<NoContent, DropOffsetHeader>, DropChunkRejection> {
-    if !is_opaque_id(&path.opaque_id) {
+    let id = UploadId::new(&path.upload_id);
+    append(drops, &path.opaque_id, &id, headers, body)
+        .await
+        .inspect_err(|refusal| {
+            tracing::info!(upload_id = %id, code = refusal.code(), %refusal, "a drop chunk was refused");
+        })
+}
+
+/// [`append_drop_chunk`], whose every refusal that logs with the upload id.
+async fn append(
+    drops: DropContext,
+    opaque_id: &str,
+    id: &UploadId,
+    headers: DropChunkHeaders,
+    body: ChunkBody,
+) -> Result<WithHeaders<NoContent, DropOffsetHeader>, DropChunkRejection> {
+    if !is_opaque_id(opaque_id) {
         return Err(DropChunkRejection::NotFound);
     }
 
-    let link = drops
-        .drops()
-        .resolve(&path.opaque_id)
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, "the drop store could not resolve a link");
-            DropChunkRejection::unavailable(drops.clock())
-        })?;
+    let link = drops.drops().resolve(opaque_id).await.map_err(|error| {
+        tracing::error!(%error, "the drop store could not resolve a link");
+        DropChunkRejection::unavailable()
+    })?;
     // A revoked link stops accepting chunks for sessions already open under it. That is the
     // point of revoking: a guest mid-upload is exactly who the owner is revoking against.
     let Some(link) = link.filter(|link| link.is_live_for_chunks_at(drops.clock().now())) else {
         return Err(DropChunkRejection::NotFound);
     };
 
-    let id = UploadId::new(&path.upload_id);
-    let record = drops.sessions().read(&id).await.map_err(|error| {
+    let record = drops.sessions().read(id).await.map_err(|error| {
         tracing::error!(%error, "the upload session store could not answer for a drop");
-        DropChunkRejection::unavailable(drops.clock())
+        DropChunkRejection::unavailable()
     })?;
     // The session must belong to *this* link's owner, or a guest holding one link could append
     // to another's session by guessing its id — and it must be a drop: the owner's own album
@@ -1188,11 +1234,11 @@ pub async fn append_drop_chunk(
         // recovery; a full session it left unclaimed is deposited by the guest's replay — so the
         // guest is told to wait and resend, as the album route tells its client.
         tracing::error!(error = %join, "the drop chunk task did not finish");
-        DropChunkRejection::unavailable(drops.clock())
+        DropChunkRejection::unavailable()
     })?
     .map_err(|error| {
         tracing::error!(%error, "a drop chunk could not be appended");
-        DropChunkRejection::unavailable(drops.clock())
+        DropChunkRejection::unavailable()
     })?;
 
     let committed = match landed {
@@ -1213,6 +1259,8 @@ pub async fn append_drop_chunk(
             return Err(DropChunkRejection::refused("the chunk is not aligned"));
         }
         chunk::Accepted::SizeExceeded => {
+            // As on the album path: the declaration is broken, so the session goes.
+            deposit::refused(&drops, id, error_codes::UPLOAD_SIZE_EXCEEDED).await;
             return Err(DropChunkRejection::refused(
                 "the chunk would exceed the declared size",
             ));
@@ -1224,14 +1272,14 @@ pub async fn append_drop_chunk(
         // inconsistency is not.
         chunk::Accepted::StorageFull => {
             tracing::warn!("a drop chunk met a full disk");
-            return Err(DropChunkRejection::storage_full(drops.clock()));
+            return Err(DropChunkRejection::storage_full());
         }
         chunk::Accepted::StorageInconsistent => {
             tracing::error!("a drop's stage and its session disagree");
             return Err(DropChunkRejection::internal());
         }
         chunk::Accepted::StorageFailed => {
-            deposit::storage_failed(&drops, &id).await;
+            deposit::refused(&drops, id, error_codes::UPLOAD_STORAGE_FAILED).await;
             return Err(DropChunkRejection::Internal {
                 code: error_codes::UPLOAD_STORAGE_FAILED.into(),
             });
@@ -1301,6 +1349,9 @@ pub enum DropStatusRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1308,6 +1359,7 @@ impl DropStatusRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }
@@ -1911,6 +1963,7 @@ pub async fn list_inbox(
     let entries = drops.drops().inbox(&owner).await.map_err(|error| {
         tracing::error!(%error, %owner, "the drop store could not read an inbox");
         InboxReadRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     })?;
@@ -1939,6 +1992,7 @@ pub async fn discard_drop(
         .map_err(|error| {
             tracing::error!(%error, %owner, "the drop store could not discard");
             DiscardRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::DROP_UNAVAILABLE.into(),
             }
         })?;
@@ -2017,6 +2071,52 @@ fn start_deposit(
     )
 }
 
+/// Reserve a drop's declared size against its link owner's quota, or say why it is refused.
+async fn charge_owner(
+    quota: &crate::quota::QuotaContext,
+    owner: &UserId,
+    address: &ContentAddress,
+    size: u64,
+) -> Result<crate::quota::UploadCharge, DropRejection> {
+    match crate::quota::reserve_upload(quota, owner, address, size).await {
+        Ok(
+            charge @ (crate::quota::UploadCharge::Admitted
+            | crate::quota::UploadCharge::AlreadyAttributed),
+        ) => Ok(charge),
+        Ok(crate::quota::UploadCharge::Refused) => {
+            tracing::info!(%owner, size, "a drop was refused: it would pass the link owner's quota");
+            Err(DropRejection::QuotaExceeded {
+                code: error_codes::QUOTA_EXCEEDED.into(),
+            })
+        }
+        Ok(crate::quota::UploadCharge::Suspended) => {
+            tracing::info!(%owner, "a drop was refused: the link owner's quota is suspended");
+            Err(DropRejection::QuotaSuspended {
+                code: error_codes::QUOTA_SUSPENDED.into(),
+            })
+        }
+        Err(error) => {
+            tracing::error!(%error, %owner, "the quota ledger could not answer for a drop");
+            Err(DropRejection::unavailable())
+        }
+    }
+}
+
+/// Undo a create that failed after its caps and its owner's quota were reserved: the session and
+/// its stage go, the link gets its caps back and the owner their quota. Each step is logged
+/// rather than failed; what one leaves is the sweeps' to reclaim.
+async fn undo_create(drops: &DropContext, opaque_id: &str, record: &UploadSessionRecord) {
+    let upload = &record.upload_id;
+    if let Err(error) = drops.sessions().discard(upload).await {
+        tracing::error!(%error, %upload, "a drop that was not opened could not be discarded");
+    }
+    if let Err(error) = drops.blobs().abandon(upload).await {
+        tracing::error!(%error, %upload, "the stage of a drop that was not opened was not dropped");
+    }
+    refund(drops, opaque_id, record.total_size).await;
+    crate::upload::reservation::release_logged(drops.upload(), record).await;
+}
+
 /// Put a reservation back, logging rather than failing: the caller is already refusing.
 async fn refund(drops: &DropContext, opaque_id: &str, size: u64) {
     if let Err(error) = drops.drops().refund(opaque_id, size).await {
@@ -2058,6 +2158,7 @@ impl LinkRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }
@@ -2072,32 +2173,22 @@ impl DropRejection {
         }
     }
 
-    /// The limiter is holding as many distinct links as it will hold.
-    ///
-    /// A `429` and not the `500` this used to be: the limiter is working as designed and clears
-    /// itself inside the window, so the caller is told to wait rather than told the server is
-    /// broken.
-    fn at_capacity(retry_after: jiff::Timestamp) -> Self {
-        Self::RateLimited {
-            code: error_codes::DROP_AT_CAPACITY.into(),
-            retry_after: unix_seconds(retry_after),
-        }
-    }
-
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }
 
     /// The blob store will not take a drop's bytes: a full disk is a wait, anything else an
     /// outage.
-    fn from_blob_store(error: &crate::blob::BlobError, clock: &dyn Clock) -> Self {
+    fn from_blob_store(error: &crate::blob::BlobError) -> Self {
         match error {
             crate::blob::BlobError::StorageFull { .. } => Self::StorageFull {
                 code: error_codes::DROP_STORAGE_FULL.into(),
-                retry_after: retry_at(clock, STORAGE_FULL_RETRY),
+                retry_after: RetryAfterHeader::wait(STORAGE_FULL_RETRY).retry_after,
+                retry: RetryAfterHeader::wait(STORAGE_FULL_RETRY),
             },
             _ => Self::unavailable(),
         }
@@ -2123,6 +2214,7 @@ impl AdoptRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DROP_UNAVAILABLE.into(),
         }
     }

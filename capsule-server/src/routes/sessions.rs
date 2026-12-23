@@ -33,6 +33,7 @@ use kynos::security::auth::Auth;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::routes::upload::UploadTag;
 use crate::store::{UploadSessionRecord, UploadSessionStatus, UserId};
 use crate::upload::UploadContext;
@@ -135,6 +136,9 @@ pub enum SessionsRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -192,6 +196,7 @@ pub async fn list_upload_sessions(
         .map_err(|error| {
             tracing::error!(%error, user_id = %caller, "the session store could not be listed");
             SessionsRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::UPLOAD_UNAVAILABLE.into(),
             }
         })?;

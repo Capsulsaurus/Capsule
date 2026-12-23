@@ -1,55 +1,54 @@
 //! Verify-before-destroy: the client half of storage verification (SSoT:
 //! [Storage Verification — Verify Before Destroy]).
 //!
-//! Before any post-write local cleanup of irreplaceable bytes — releasing a device-owned
-//! original, deleting a Move-import source, a streaming-mode release — a client requires
-//! **three** complementary facts, all fetched here and combined through the offline data
-//! plane's pure predicates:
+//! Before any post-write local cleanup of irreplaceable bytes (releasing a device-owned
+//! original, deleting a Move-import source, a streaming-mode release) a client needs facts only
+//! the server has, for every blob the asset needs to be served. [`ReleaseCoordinator`] fetches
+//! them and hands them to the offline gate ([`capsule_library::library::ReleaseGate`]):
 //!
-//! 1. **Durability.** [`StorageVerifyClient::verify`] calls `POST /storage/verify` and maps the
-//!    response into [`capsule_library::library::StorageVerdict`]; the gate applies
-//!    [`capsule_library::library::release_is_safe`], which re-checks every declared blob rather
-//!    than trusting the server's aggregate.
-//! 2. **Accountability.** [`StorageVerifyClient::fetch_receipt`] fetches the write's
-//!    [`CustodyReceipt`] and
-//!    [`capsule_library::library::verify_receipt`] checks the hybrid signature under the pinned
-//!    attestation key plus a field match against what the client sent. A server that withholds
-//!    receipts never becomes the sole holder of an only-copy.
-//! 3. **Crypto validity.** `verify_asset` (the caller's offline check) must have accepted the
-//!    asset — passed in as `verify_asset_accepted`.
+//! 1. **Accountability.** The asset's receipt log, in which every declared blob must have a
+//!    [`CustodyReceipt`] that verifies under the pinned attestation keys and matches what the
+//!    client sent.
+//! 2. **Durability, re-read.** `POST /storage/verify` with `deep`, asked only after the
+//!    receipts were in hand, so the check is always later than the custody it confirms.
 //!
 //! Beside the gate, [`StorageVerifyClient::verify_signed`] asks for the verdict in its **signed**
 //! form, bound to a client nonce and verified under the same pinned attestation keys, so a
 //! client can keep the server's own statement of what it holds — or has lost — as evidence.
 //!
-//! [`ReleaseCoordinator`] composes the three and enforces the **60-second re-verify window**:
-//! the verdict is a point-in-time fact, so a verdict older than the window is re-fetched before
-//! release. The result is a [`capsule_library::library::ReleaseDecision`]; a non-`Release` outcome
-//! never destroys — the caller retains the local copy, retries with backoff, and surfaces
-//! "not yet confirmed on server". Streaming import drives this per asset in its
-//! import→upload→verify→release window.
+//! A verdict is a point-in-time fact: a [`CustodyVerifier`] answers from it for the **60-second
+//! re-verify window** and refuses afterwards. Callers with many assets resolve and release one
+//! [`custody_batches`] batch at a time. Anything short of a release keeps the local copy.
 //!
 //! [Storage Verification — Verify Before Destroy]: https://docs/design/transfer/durability/#verify-before-destroy
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use base64::Engine as _;
 use capsule_core::crypto::attestation_keys::{AttestationKeyEntry, AttestationKeyHistory};
-use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::HybridVerifyingKey;
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_core::crypto::storage_attestation::{
     ATTESTATION_NONCE_LEN, AttestationNonce, AttestationRejection, DeclaredAsset,
     StorageAttestation, verify_storage_attestation,
 };
 use capsule_library::library::{
-    BlobRole, BlobVerdict, CustodyReceipt, ReceiptExpectations, ReleaseDecision, RetainReason,
-    StorageVerdict, StorageVerifier, VerifierError, release_is_safe, verify_receipt,
+    BlobRole, BlobVerdict, CustodyReceipt, DeepResult, ReceiptExpectations, StorageVerdict,
+    StorageVerifier, VerifierError, release_blobs, verify_receipt,
 };
 use capsule_library::lifecycle::{AssetState, UploadBundle};
-use serde::{Deserialize, Serialize};
 use tracing::{debug, instrument, warn};
 use uuid::Uuid;
+
+use crate::client::absent_unless;
+use crate::client::wire::{Caller, Failed, Screening, Wire, root_of};
+use crate::rest;
+use crate::rest::types::{
+    AssetVerifyRequest, AttestationKeysResponse, StorageVerdictResponse, StorageVerifyRequest,
+    StorageVerifyResponse,
+};
 
 // ─── Errors ───────────────────────────────────────────────────────────────────
 
@@ -105,15 +104,18 @@ impl From<crate::auth::AuthError> for VerifyError {
     }
 }
 
-impl From<crate::net::negotiation::SendError> for VerifyError {
-    fn from(err: crate::net::negotiation::SendError) -> Self {
-        match err {
-            crate::net::negotiation::SendError::Upgrade(refusal) => {
-                VerifyError::UpgradeRequired(Box::new(refusal))
-            }
-            crate::net::negotiation::SendError::Transport(error) => {
-                VerifyError::Transport(error.to_string())
-            }
+impl From<Failed> for VerifyError {
+    fn from(failed: Failed) -> Self {
+        match failed {
+            Failed::Session(error) => error.into(),
+            Failed::Upgrade(refusal) => Self::UpgradeRequired(Box::new(refusal)),
+            Failed::Refused(refusal) => Self::Status {
+                status: refusal.status,
+                code: refusal.code(),
+            },
+            Failed::Malformed(detail) => Self::Malformed(detail),
+            Failed::Cut(cut) => Self::Transport(cut.to_string()),
+            Failed::Transport(detail) => Self::Transport(detail),
         }
     }
 }
@@ -124,36 +126,18 @@ impl From<crate::net::negotiation::SendError> for VerifyError {
 #[derive(Debug, Clone)]
 pub struct StaticToken(pub String);
 
-#[derive(Clone)]
-enum VerifyAuth {
-    /// Drive requests through the SDK session (pre-flight refresh, single-flight, one `401`
-    /// refresh-and-replay).
-    Session(crate::auth::Session),
-    /// A fixed bearer over a plain client (tests).
-    Static {
-        http: reqwest::Client,
-        token: String,
-    },
-}
-
-/// The authorized HTTP transport for the storage-verification + receipt surfaces: the API root
-/// (no trailing slash) plus the authorization seam.
+/// The authorized transport for the storage-verification and receipt surfaces.
 #[derive(Clone)]
 pub struct VerifyTransport {
-    base_url: String,
-    auth: VerifyAuth,
+    caller: Caller,
 }
 
 impl VerifyTransport {
     /// Build a transport that authorizes through an authenticated SDK session — the
-    /// sanctioned production path. `base_url` is the API root (`POST {base}/storage/verify`,
-    /// `GET {base}/upload/{id}/receipt`, `GET {base}/assets/{id}/receipts`); the attestation-key
-    /// record is resolved against its origin instead (see
-    /// [`StorageVerifyClient::fetch_attestation_keys`]).
+    /// sanctioned production path. `base_url` is the API root, with or without its `/v1`.
     pub fn with_session(session: crate::auth::Session, base_url: impl Into<String>) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            auth: VerifyAuth::Session(session),
+            caller: Caller::with_session(session, &base_url.into()),
         }
     }
 
@@ -162,34 +146,17 @@ impl VerifyTransport {
     /// `http` **must** come from [`crate::net::http_builder`] or [`crate::net::http_client`]: a
     /// client built any other way sends no protocol handshake, and every gated route refuses it.
     pub fn with_static_token(
-        http: reqwest::Client,
+        http: crate::net::HttpClient,
         base_url: impl Into<String>,
         token: StaticToken,
     ) -> Self {
         Self {
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            auth: VerifyAuth::Static {
-                http,
-                token: token.0,
-            },
-        }
-    }
-
-    async fn send<F>(&self, build: F) -> Result<reqwest::Response, VerifyError>
-    where
-        F: Fn(&reqwest::Client) -> reqwest::RequestBuilder,
-    {
-        match &self.auth {
-            VerifyAuth::Session(session) => Ok(session.execute(build).await?),
-            VerifyAuth::Static { http, token } => Ok(crate::net::negotiation::send_negotiated(
-                build(http).bearer_auth(token),
-            )
-            .await?),
+            caller: Caller::with_token(http, &base_url.into(), token.0),
         }
     }
 }
 
-// ─── Wire DTOs (mirror the server's transport JSON) ─────────────────────────────
+// ─── Verdicts and receipts ─────────────────────────────
 
 /// One asset to verify: the exact blob hashes the client is relying on.
 #[derive(Debug, Clone)]
@@ -198,52 +165,6 @@ pub struct AssetQuery {
     pub asset_id: Uuid,
     /// Every blob content address (as `Hash32`) the client relies on.
     pub blob_hashes: Vec<Hash32>,
-}
-
-#[derive(Serialize)]
-struct AssetVerifyRequestWire {
-    asset_id: String,
-    blob_hashes: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct StorageVerifyRequestWire {
-    assets: Vec<AssetVerifyRequestWire>,
-    deep: bool,
-    /// Present only on a signed request, so an unsigned one is byte-identical to before.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    attestation_nonce: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct BlobVerdictWire {
-    hash: String,
-    role: String,
-    stored: bool,
-    indexed: bool,
-    retrievable: bool,
-}
-
-#[derive(Deserialize)]
-struct StorageVerdictWire {
-    asset_id: String,
-    durable: bool,
-    blobs: Vec<BlobVerdictWire>,
-    checked_at: String,
-}
-
-#[derive(Deserialize)]
-struct StorageVerifyResponseWire {
-    verdicts: Vec<StorageVerdictWire>,
-    /// Base64 of the canonical-CBOR [`StorageAttestation`], on a signed request only.
-    #[serde(default)]
-    attestation: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct ApiErrorWire {
-    #[serde(default)]
-    code: Option<String>,
 }
 
 /// The role string the server uses, mapped to the closed core enum (`unknown` and anything
@@ -258,32 +179,36 @@ fn role_from_str(role: &str) -> BlobRole {
     }
 }
 
-impl StorageVerdictWire {
-    fn into_core(self) -> Result<StorageVerdict, VerifyError> {
-        let asset_id = Uuid::parse_str(&self.asset_id)
-            .map_err(|e| VerifyError::Malformed(format!("verdict asset_id: {e}")))?;
-        let blobs = self
-            .blobs
-            .into_iter()
-            .map(|b| {
-                let hash = Hash32::from_hex(&b.hash)
-                    .map_err(|_| VerifyError::Malformed(format!("blob hash: {}", b.hash)))?;
-                Ok(BlobVerdict {
-                    hash,
-                    role: role_from_str(&b.role),
-                    stored: b.stored,
-                    indexed: b.indexed,
-                    retrievable: b.retrievable,
-                })
+/// The core verdict an unsigned answer states.
+fn verdict_of(wire: StorageVerdictResponse) -> Result<StorageVerdict, VerifyError> {
+    let asset_id = Uuid::parse_str(&wire.asset_id)
+        .map_err(|e| VerifyError::Malformed(format!("verdict asset_id: {e}")))?;
+    let blobs = wire
+        .blobs
+        .into_iter()
+        .map(|b| {
+            let hash = Hash32::from_hex(&b.hash)
+                .map_err(|_| VerifyError::Malformed(format!("blob hash: {}", b.hash)))?;
+            Ok(BlobVerdict {
+                hash,
+                role: role_from_str(&b.role),
+                stored: b.stored,
+                indexed: b.indexed,
+                retrievable: b.retrievable,
+                deep: b
+                    .deep
+                    .as_option()
+                    .map(String::as_str)
+                    .map(DeepResult::from_wire),
             })
-            .collect::<Result<Vec<_>, VerifyError>>()?;
-        Ok(StorageVerdict {
-            asset_id,
-            durable: self.durable,
-            blobs,
-            checked_at: self.checked_at,
         })
-    }
+        .collect::<Result<Vec<_>, VerifyError>>()?;
+    Ok(StorageVerdict {
+        asset_id,
+        durable: wire.durable,
+        blobs,
+        checked_at: wire.checked_at,
+    })
 }
 
 /// A signed verdict that verified for the request it answers.
@@ -322,41 +247,13 @@ fn signed_verdicts(attestation: &StorageAttestation) -> Result<Vec<StorageVerdic
                         stored: blob.stored,
                         indexed: blob.indexed,
                         retrievable: blob.retrievable,
+                        deep: blob.deep.as_deref().map(DeepResult::from_wire),
                     })
                     .collect(),
                 checked_at: attestation.core.checked_at.clone(),
             })
         })
         .collect()
-}
-
-/// One entry of the `GET /assets/{id}/receipts` chain: `receipt_cbor` is base64 of the full
-/// signed canonical-CBOR receipt (the route's other fields are a reading of those bytes and are
-/// not trusted). `GET /upload/{id}/receipt` does **not** use this shape — it serves the raw
-/// `application/cbor` bytes; see [`StorageVerifyClient::fetch_receipt`].
-#[derive(Deserialize)]
-struct ReceiptWire {
-    receipt_cbor: String,
-}
-
-#[derive(Deserialize)]
-struct AssetReceiptsResponseWire {
-    receipts: Vec<ReceiptWire>,
-}
-
-/// The `.well-known` attestation-key publication (append-only history).
-#[derive(Deserialize)]
-struct PublishedKeyWire {
-    public: String,
-    active_from: String,
-    #[serde(default)]
-    succession: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct WellKnownAttestationWire {
-    server_id: String,
-    keys: Vec<PublishedKeyWire>,
 }
 
 // ─── The client ─────────────────────────────────────────────────────────────────
@@ -374,8 +271,8 @@ impl StorageVerifyClient {
     }
 
     /// `POST /storage/verify`: confirm each asset's declared blobs are stored, indexed, and
-    /// retrievable. `deep` opt-in re-hashes bytes (server-priced) — leave `false` on the hot
-    /// verify-before-destroy path.
+    /// retrievable. `deep` also has the server re-read and re-hash them, charged by the byte to
+    /// the account's budget; a release needs it.
     #[instrument(skip_all, fields(assets = assets.len(), deep))]
     pub async fn verify(
         &self,
@@ -383,10 +280,7 @@ impl StorageVerifyClient {
         deep: bool,
     ) -> Result<Vec<StorageVerdict>, VerifyError> {
         let wire = self.post_verify(assets, deep, None).await?;
-        wire.verdicts
-            .into_iter()
-            .map(StorageVerdictWire::into_core)
-            .collect()
+        wire.verdicts.into_iter().map(verdict_of).collect()
     }
 
     /// `POST /storage/verify` for the **signed** verdict, bound to `nonce`, verified under
@@ -409,7 +303,7 @@ impl StorageVerifyClient {
         pinned_keys: &[HybridVerifyingKey],
     ) -> Result<VerifiedAttestation, VerifyError> {
         let wire = self.post_verify(assets, deep, Some(nonce)).await?;
-        let encoded = wire.attestation.ok_or_else(|| {
+        let encoded = wire.attestation.as_option().ok_or_else(|| {
             VerifyError::Malformed("a signed verdict was asked for and none came back".into())
         })?;
         let cbor = base64::engine::general_purpose::STANDARD
@@ -450,28 +344,38 @@ impl StorageVerifyClient {
         assets: &[AssetQuery],
         deep: bool,
         nonce: Option<&AttestationNonce>,
-    ) -> Result<StorageVerifyResponseWire, VerifyError> {
-        let body = StorageVerifyRequestWire {
+    ) -> Result<StorageVerifyResponse, VerifyError> {
+        let body = StorageVerifyRequest {
             assets: assets
                 .iter()
-                .map(|a| AssetVerifyRequestWire {
+                .map(|a| AssetVerifyRequest {
                     asset_id: a.asset_id.to_string(),
                     blob_hashes: a.blob_hashes.iter().map(Hash32::to_hex).collect(),
                 })
                 .collect(),
-            deep,
-            attestation_nonce: nonce.map(|nonce| Hash32::from_bytes(*nonce).to_hex()),
+            deep: Some(deep),
+            attestation_nonce: absent_unless(
+                nonce.map(|nonce| Hash32::from_bytes(*nonce).to_hex()),
+            ),
         };
-        let url = format!("{}/storage/verify", self.transport.base_url);
-        let response = self
+        let answer = self
             .transport
-            .send(|http| http.post(&url).json(&body))
+            .caller
+            .call(|client| {
+                let body = body.clone();
+                async move {
+                    client
+                        .verify_storage(
+                            rest::VerifyStorageParamsRequired {
+                                x_capsule_protocol: PROTOCOL_VERSION.into(),
+                            },
+                            body,
+                        )
+                        .await
+                }
+            })
             .await?;
-        let response = check_status(response).await?;
-        response
-            .json()
-            .await
-            .map_err(|e| VerifyError::Malformed(e.to_string()))
+        Ok(answer.into_inner())
     }
 
     /// `GET /upload/{id}/receipt`: the session-window custody-receipt fetch (pairs with lost-ACK
@@ -484,13 +388,21 @@ impl StorageVerifyClient {
     /// cover.
     #[instrument(skip_all, fields(%upload_id))]
     pub async fn fetch_receipt(&self, upload_id: Uuid) -> Result<CustodyReceipt, VerifyError> {
-        let url = format!("{}/upload/{upload_id}/receipt", self.transport.base_url);
-        let response = self.transport.send(|http| http.get(&url)).await?;
-        let response = check_status(response).await?;
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|e| VerifyError::Transport(e.to_string()))?;
+        let bytes = self
+            .transport
+            .caller
+            .call(|client| async move {
+                client
+                    .get_upload_receipt(
+                        upload_id.to_string(),
+                        rest::GetUploadReceiptParamsRequired {
+                            x_capsule_protocol: PROTOCOL_VERSION.into(),
+                        },
+                    )
+                    .await
+            })
+            .await?
+            .into_inner();
         debug!(len = bytes.len(), "custody receipt bytes received");
         decode_receipt_cbor(&bytes)
     }
@@ -502,13 +414,21 @@ impl StorageVerifyClient {
         &self,
         asset_id: Uuid,
     ) -> Result<Vec<CustodyReceipt>, VerifyError> {
-        let url = format!("{}/assets/{asset_id}/receipts", self.transport.base_url);
-        let response = self.transport.send(|http| http.get(&url)).await?;
-        let response = check_status(response).await?;
-        let wire: AssetReceiptsResponseWire = response
-            .json()
-            .await
-            .map_err(|e| VerifyError::Malformed(e.to_string()))?;
+        let wire = self
+            .transport
+            .caller
+            .call(|client| async move {
+                client
+                    .get_asset_receipts(
+                        asset_id.to_string(),
+                        rest::GetAssetReceiptsParamsRequired {
+                            x_capsule_protocol: PROTOCOL_VERSION.into(),
+                        },
+                    )
+                    .await
+            })
+            .await?
+            .into_inner();
         wire.receipts
             .iter()
             .map(|r| decode_receipt_b64(&r.receipt_cbor))
@@ -522,19 +442,15 @@ impl StorageVerifyClient {
     /// only keys a pinned key signed in). Every published key is returned so a receipt's `server_key_id` resolves against the whole
     /// history — a pre-rotation receipt still verifies.
     ///
-    /// The record lives at the **origin** (RFC 8615), not under the API root the other methods
-    /// use: the transport's `base_url` path (`/v1`) is replaced, not extended. A base that does
-    /// not parse as a URL is a [`VerifyError::Transport`] raised before any request is sent.
+    /// The record lives at the **origin** (RFC 8615), not under `/v1`.
     #[instrument(skip_all)]
     pub async fn fetch_attestation_keys(&self) -> Result<AttestationKeyHistory, VerifyError> {
-        let url = well_known_url(&self.transport.base_url, ATTESTATION_KEYS_PATH)?;
-        debug!(%url, "fetching attestation keys");
-        let response = self.transport.send(|http| http.get(url.clone())).await?;
-        let response = check_status(response).await?;
-        let wire: WellKnownAttestationWire = response
-            .json()
-            .await
-            .map_err(|e| VerifyError::Malformed(e.to_string()))?;
+        let wire = self
+            .transport
+            .caller
+            .call(|client| async move { client.attestation_keys().await })
+            .await?
+            .into_inner();
         history_from_wire(wire)
     }
 }
@@ -548,18 +464,13 @@ impl StorageVerifyClient {
 pub async fn published_attestation_keys(
     base_url: &str,
 ) -> Result<AttestationKeyHistory, VerifyError> {
-    let url = well_known_url(base_url, ATTESTATION_KEYS_PATH)?;
     let http = crate::net::http_client().map_err(|e| VerifyError::Transport(e.to_string()))?;
-    let response = crate::net::negotiation::send_negotiated(http.get(url)).await?;
-    let wire = check_status(response)
-        .await?
-        .json()
-        .await
-        .map_err(|e| VerifyError::Malformed(e.to_string()))?;
-    history_from_wire(wire)
+    let wire = Wire::open(http, &root_of(base_url), Screening::Writes, None)?;
+    let answer = Box::pin(wire.client().attestation_keys()).await;
+    history_from_wire(wire.read(answer)?.into_inner())
 }
 
-fn history_from_wire(wire: WellKnownAttestationWire) -> Result<AttestationKeyHistory, VerifyError> {
+fn history_from_wire(wire: AttestationKeysResponse) -> Result<AttestationKeyHistory, VerifyError> {
     let decode = |text: &str| {
         base64::engine::general_purpose::STANDARD
             .decode(text.as_bytes())
@@ -573,7 +484,8 @@ fn history_from_wire(wire: WellKnownAttestationWire) -> Result<AttestationKeyHis
             // one does. Refusing the whole record would lose the keys already pinned.
             let succession = k
                 .succession
-                .and_then(|text| decode(&text).ok())
+                .as_option()
+                .and_then(|text| decode(text).ok())
                 .and_then(|bytes| capsule_core::cbor::from_slice(&bytes).ok());
             Ok(AttestationKeyEntry {
                 key: HybridVerifyingKey::from_bytes(&decode(&k.public)?)
@@ -589,18 +501,6 @@ fn history_from_wire(wire: WellKnownAttestationWire) -> Result<AttestationKeyHis
     })
 }
 
-/// The attestation-key record's path, served at the server's origin
-/// (`capsule-server/src/routes/well_known.rs`).
-const ATTESTATION_KEYS_PATH: &str = "/.well-known/capsule/attestation-keys";
-
-/// Resolve a `.well-known` `path` against the origin of the API root `base_url`: scheme, host
-/// and port are kept, the API path (`/v1`) and any query are dropped.
-fn well_known_url(base_url: &str, path: &str) -> Result<reqwest::Url, VerifyError> {
-    reqwest::Url::parse(base_url)
-        .and_then(|base| base.join(path))
-        .map_err(|e| VerifyError::Transport(format!("base url {base_url:?}: {e}")))
-}
-
 /// Decode a receipt carried as base64 inside a JSON document (the asset-receipts chain).
 fn decode_receipt_b64(b64: &str) -> Result<CustodyReceipt, VerifyError> {
     let bytes = base64::engine::general_purpose::STANDARD
@@ -613,20 +513,6 @@ fn decode_receipt_b64(b64: &str) -> Result<CustodyReceipt, VerifyError> {
 fn decode_receipt_cbor(bytes: &[u8]) -> Result<CustodyReceipt, VerifyError> {
     CustodyReceipt::from_canonical_cbor(bytes)
         .map_err(|e| VerifyError::Malformed(format!("receipt cbor: {e}")))
-}
-
-async fn check_status(response: reqwest::Response) -> Result<reqwest::Response, VerifyError> {
-    let status = response.status().as_u16();
-    if (200..300).contains(&status) {
-        return Ok(response);
-    }
-    // The stable `error.*` code rides the JSON body (like the upload/verify surfaces).
-    let code = response
-        .json::<ApiErrorWire>()
-        .await
-        .ok()
-        .and_then(|e| e.code);
-    Err(VerifyError::Status { status, code })
 }
 
 // ─── The 60-second re-verify window + release coordination ─────────────────────
@@ -652,33 +538,47 @@ impl ReleaseClock for SystemClock {
 /// default 60 s, elapses between verdict and release").
 pub const DEFAULT_REVERIFY_WINDOW_SECS: i64 = 60;
 
-/// Everything the gate checks for one write: the asset, its required blob hashes, the upload
-/// session that produced custody, and what the client sent (so the receipt's server-recomputed
-/// facts can be matched).
-#[derive(Debug, Clone)]
-pub struct ReleaseRequest {
-    /// The asset being released.
-    pub asset_id: Uuid,
-    /// The upload session whose receipt proves custody.
-    pub upload_id: Uuid,
-    /// Every required blob the client relies on (declared to `/storage/verify`).
-    pub blob_hashes: Vec<Hash32>,
-    /// What the client sent, matched against the receipt.
-    pub expectations: ReceiptExpectations,
-    /// Whether the offline `verify_asset` accepted the asset (the crypto-validity half).
-    pub verify_asset_accepted: bool,
+/// The most assets one `POST /storage/verify` may name (the server's own cap).
+pub const MAX_ASSETS_PER_VERIFY: usize = 100;
+
+/// The most declared bytes one deep request asks the server to re-read, unless one asset alone
+/// is larger: 256 MiB. It bounds how long the server reads before it answers, and so how old the
+/// first asset's verdict is by the time the last one's arrives.
+pub const MAX_DEEP_BATCH_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Split `items` into runs of at most [`MAX_ASSETS_PER_VERIFY`] whose declared bytes stay within
+/// [`MAX_DEEP_BATCH_BYTES`], in order. An item larger than that is a run of its own.
+///
+/// One run is one deep request, and is what a caller resolves and releases before it resolves
+/// the next, so that no verdict waits behind the work of a long batch.
+pub fn custody_batches<T>(items: Vec<T>, bytes: impl Fn(&T) -> u64) -> Vec<Vec<T>> {
+    let mut batches: Vec<Vec<T>> = Vec::new();
+    let mut held = 0_u64;
+    for item in items {
+        let size = bytes(&item);
+        match batches.last_mut() {
+            Some(batch)
+                if batch.len() < MAX_ASSETS_PER_VERIFY
+                    && held.saturating_add(size) <= MAX_DEEP_BATCH_BYTES =>
+            {
+                held += size;
+                batch.push(item);
+            }
+            _ => {
+                held = size;
+                batches.push(vec![item]);
+            }
+        }
+    }
+    batches
 }
 
-/// Composes durability, accountability, and crypto validity into a single release decision, and
-/// enforces the 60-second re-verify window. One coordinator serves one asset's release attempts;
-/// it caches the last verdict so a re-attempt inside the window skips a redundant round-trip.
+/// Fetches the server's facts for the release gate, and bounds how long they may be acted on.
 pub struct ReleaseCoordinator<C: ReleaseClock = SystemClock> {
     client: StorageVerifyClient,
     attestation_keys: Vec<HybridVerifyingKey>,
     window_secs: i64,
-    clock: C,
-    /// The last verdict fetched and the UNIX time it was fetched at.
-    cached: Mutex<Option<(StorageVerdict, i64)>>,
+    clock: Arc<C>,
 }
 
 impl ReleaseCoordinator<SystemClock> {
@@ -693,7 +593,7 @@ impl ReleaseCoordinator<SystemClock> {
     }
 }
 
-impl<C: ReleaseClock> ReleaseCoordinator<C> {
+impl<C: ReleaseClock + 'static> ReleaseCoordinator<C> {
     /// Build a coordinator with an explicit window and clock (tests advance the clock to drive
     /// the re-verify window deterministically).
     pub fn with_clock(
@@ -706,117 +606,8 @@ impl<C: ReleaseClock> ReleaseCoordinator<C> {
             client,
             attestation_keys,
             window_secs,
-            clock,
-            cached: Mutex::new(None),
+            clock: Arc::new(clock),
         }
-    }
-
-    /// Return a verdict fresh within the window: reuse a cached **durable** verdict younger than
-    /// the window (the intended optimization for repeated release attempts), else re-fetch. Only
-    /// durable verdicts are cached — a non-durable verdict must always be re-queried so a caller
-    /// retrying after a `Retain` sees new server state, never a stale "not yet durable". The
-    /// verdict is a point-in-time fact, so a stale one is never trusted for a release.
-    async fn fresh_verdict(
-        &self,
-        asset_id: Uuid,
-        blob_hashes: &[Hash32],
-    ) -> Result<StorageVerdict, VerifyError> {
-        let now = self.clock.now_unix();
-        {
-            let cached = self.cached.lock().expect("release cache mutex");
-            if let Some((verdict, fetched_at)) = cached.as_ref()
-                && verdict.asset_id == asset_id
-                && now.saturating_sub(*fetched_at) < self.window_secs
-            {
-                debug!("reusing durable verdict within the re-verify window");
-                return Ok(verdict.clone());
-            }
-        }
-        let query = AssetQuery {
-            asset_id,
-            blob_hashes: blob_hashes.to_vec(),
-        };
-        let mut verdicts = self.client.verify(&[query], false).await?;
-        let verdict = verdicts
-            .drain(..)
-            .find(|v| v.asset_id == asset_id)
-            .ok_or_else(|| VerifyError::Malformed("verdict missing the requested asset".into()))?;
-        let mut cached = self.cached.lock().expect("release cache mutex");
-        *cached = if verdict.durable {
-            Some((verdict.clone(), now))
-        } else {
-            None
-        };
-        Ok(verdict)
-    }
-
-    /// Evaluate the full verify-before-destroy gate for one write. Returns
-    /// [`ReleaseDecision::Release`] only when the verdict is durable within the window, the
-    /// custody receipt verifies under a pinned attestation key with matching fields, and
-    /// `verify_asset` accepted the asset. Every other outcome is a `Retain` that names why — the
-    /// caller keeps the local copy and retries.
-    #[instrument(skip_all, fields(asset = %request.asset_id))]
-    pub async fn evaluate(&self, request: &ReleaseRequest) -> ReleaseDecision {
-        // 1. Durability, fresh within the window.
-        let verdict = match self
-            .fresh_verdict(request.asset_id, &request.blob_hashes)
-            .await
-        {
-            Ok(v) => v,
-            Err(e) => {
-                warn!(error = %e, "verdict fetch failed; retaining local copy");
-                return ReleaseDecision::Retain(RetainReason::VerifyUnavailable);
-            }
-        };
-        if !release_is_safe(&verdict, request.verify_asset_accepted) {
-            return ReleaseDecision::Retain(RetainReason::NotDurable);
-        }
-
-        // 2. Accountability: fetch + verify the custody receipt under the pinned key.
-        let receipt = match self.client.fetch_receipt(request.upload_id).await {
-            Ok(r) => r,
-            Err(e) => {
-                warn!(error = %e, "receipt fetch failed; refusing release");
-                return ReleaseDecision::Retain(RetainReason::ReceiptUnavailable);
-            }
-        };
-        match verify_receipt(
-            &receipt,
-            &self.attestation_keys,
-            &request.expectations,
-            self.clock.now_unix(),
-        ) {
-            Ok(()) => ReleaseDecision::Release,
-            Err(rejection) => {
-                // Every receipt rejection (bad signature, field mismatch, clock drift) refuses
-                // release — the reason surfaced to the caller is the unverified receipt.
-                warn!(
-                    ?rejection,
-                    "custody receipt did not verify; refusing release"
-                );
-                ReleaseDecision::Retain(RetainReason::ReceiptMissing)
-            }
-        }
-    }
-
-    /// The verified custody receipt for a write, for the caller to persist beside the provenance
-    /// chain (`capsule_library::library::append_receipt`) — evidence, not a cache. Returns the
-    /// receipt only when it verifies under a pinned attestation key with matching fields.
-    #[instrument(skip_all, fields(%upload_id))]
-    pub async fn fetch_verified_receipt(
-        &self,
-        upload_id: Uuid,
-        expectations: &ReceiptExpectations,
-    ) -> Result<CustodyReceipt, VerifyError> {
-        let receipt = self.client.fetch_receipt(upload_id).await?;
-        verify_receipt(
-            &receipt,
-            &self.attestation_keys,
-            expectations,
-            self.clock.now_unix(),
-        )
-        .map_err(|r| VerifyError::Malformed(format!("receipt rejected: {r:?}")))?;
-        Ok(receipt)
     }
 
     /// A signed durability verdict for `assets`, under a nonce drawn fresh from the OS CSPRNG
@@ -824,8 +615,8 @@ impl<C: ReleaseClock> ReleaseCoordinator<C> {
     /// (transfer/durability.md, Signed Storage Attestation). The caller keeps
     /// [`VerifiedAttestation::cbor`] beside the asset's custody receipts.
     ///
-    /// Not part of [`evaluate`](Self::evaluate): the release gate needs a fresh `durable`, not
-    /// evidence, and a signed request spends the account's deep budget.
+    /// Not part of [`resolve_custody`](Self::resolve_custody): the release gate needs a fresh
+    /// verdict, not evidence, and a signature spends the account's deep budget too.
     #[instrument(skip_all, fields(assets = assets.len(), deep))]
     pub async fn fetch_verified_attestation(
         &self,
@@ -844,34 +635,73 @@ impl<C: ReleaseClock> ReleaseCoordinator<C> {
     /// ([`Workspace::release_move_source`](capsule_library::lifecycle::Workspace::release_move_source))
     /// consults synchronously.
     ///
-    /// Per asset: a verdict fresh within the re-verify window over its declared blobs, then —
-    /// only when that verdict is `durable` — the asset's durable receipt log
-    /// (`GET /assets/{id}/receipts`), with every declared blob required to have a receipt that
-    /// verifies under the pinned attestation keys with fields matching what the client sent.
-    /// The log rather than the per-session fetch [`evaluate`](Self::evaluate) uses, because a
-    /// blob a push found already held has no upload session to ask about.
+    /// The receipts come first: the asset's durable log (`GET /assets/{id}/receipts`) must hold
+    /// one for every declared blob that verifies under the pinned attestation keys and matches
+    /// what the client sent. Then the verdicts, up to [`MAX_ASSETS_PER_VERIFY`] assets to a
+    /// request. Assets whose receipts are all in hand are asked about with `deep`, so the server
+    /// re-reads bytes it already took custody of; the others get the structural verdict, which
+    /// spends no budget and still says whether the server holds them.
     ///
     /// Never fails: a fetch that fails is recorded as that asset's fact, and the gate turns it
-    /// into a `Retain`. Resolve immediately before releasing; the facts are point-in-time.
+    /// into a `Retain`. The facts are point-in-time and stop answering after the re-verify
+    /// window, so resolve immediately before releasing, one [`custody_batches`] batch at a time.
     #[instrument(skip_all, fields(assets = releases.len()))]
     pub async fn resolve_custody(&self, releases: &[HeldRelease]) -> CustodyVerifier {
-        let mut facts = HashMap::with_capacity(releases.len());
+        let mut receipted = Vec::new();
+        let mut unreceipted = Vec::new();
         for release in releases {
-            let blob_hashes = release.blob_hashes();
-            let verdict = self
-                .fresh_verdict(release.asset_id, &blob_hashes)
-                .await
-                .map_err(|error| {
-                    warn!(asset = %release.asset_id, %error, "custody: verdict fetch failed");
-                    error.to_string()
-                });
-            let receipt = match &verdict {
-                Ok(verdict) if verdict.durable => self.receipt_log_covers(release).await,
-                Ok(_) => Err("not consulted: the verdict is not durable".to_owned()),
-                Err(_) => Err("not consulted: no verdict".to_owned()),
-            };
+            let receipt = self.receipt_log_covers(release).await;
+            if receipt == Ok(true) {
+                receipted.push((release, receipt));
+            } else {
+                unreceipted.push((release, receipt));
+            }
+        }
+        let mut facts = HashMap::with_capacity(releases.len());
+        for (group, deep) in [(unreceipted, false), (receipted, true)] {
+            for batch in custody_batches(group, |(release, _)| release.bytes()) {
+                self.resolve_batch(batch, deep, &mut facts).await;
+            }
+        }
+        CustodyVerifier {
+            facts,
+            window_secs: self.window_secs,
+            clock: self.clock.clone(),
+        }
+    }
+
+    /// Ask for the verdicts of one `batch` and record each asset's facts.
+    async fn resolve_batch(
+        &self,
+        batch: Vec<(&HeldRelease, Result<bool, String>)>,
+        deep: bool,
+        facts: &mut HashMap<Uuid, CustodyFacts>,
+    ) {
+        let queries: Vec<AssetQuery> = batch
+            .iter()
+            .map(|(release, _)| AssetQuery {
+                asset_id: release.asset_id,
+                blob_hashes: release.blob_hashes(),
+            })
+            .collect();
+        let answer = self.client.verify(&queries, deep).await.map_err(|error| {
+            warn!(assets = queries.len(), deep, %error, "custody: verdict fetch failed");
+            error.to_string()
+        });
+        // Read once the answer is in: a re-read of a large original may itself outlast the
+        // window, and it is the wait after the answer that the window bounds.
+        let fetched_at = self.clock.now_unix();
+        for ((release, receipt), query) in batch.into_iter().zip(queries) {
+            let verdict = answer.as_ref().map_err(Clone::clone).and_then(|verdicts| {
+                verdicts
+                    .iter()
+                    .find(|verdict| verdict.asset_id == release.asset_id)
+                    .cloned()
+                    .ok_or_else(|| "the verdict omits the asset asked about".to_owned())
+            });
             debug!(
                 asset = %release.asset_id,
+                deep,
                 durable = verdict.as_ref().is_ok_and(|v| v.durable),
                 receipts_verified = ?receipt,
                 "custody: facts resolved"
@@ -879,13 +709,13 @@ impl<C: ReleaseClock> ReleaseCoordinator<C> {
             facts.insert(
                 release.asset_id,
                 CustodyFacts {
-                    blob_hashes,
+                    blob_hashes: query.blob_hashes,
                     verdict,
                     receipt,
+                    fetched_at,
                 },
             );
         }
-        CustodyVerifier { facts }
     }
 
     /// Whether the asset's receipt log holds, for every blob `release` declares, a receipt
@@ -936,10 +766,9 @@ pub struct HeldRelease {
 }
 
 impl HeldRelease {
-    /// The blobs a release of `bundle`'s original waits on: the original ciphertext and, when
-    /// the head binds one, the sealed metadata blob — in the order
-    /// [`Workspace::release_move_source`](capsule_library::lifecycle::Workspace::release_move_source)
-    /// declares them.
+    /// The blobs a release of `bundle`'s original waits on: the original ciphertext, the sealed
+    /// metadata blob when the create binds one, and the signed create itself — in the order
+    /// [`release_blobs`] declares them for an asset whose head is still that create.
     #[must_use]
     pub fn for_original(bundle: &UploadBundle) -> Self {
         let mut blobs = vec![ReceiptExpectations {
@@ -956,6 +785,13 @@ impl HeldRelease {
                 envelope_hash: None,
             });
         }
+        let manifest = hash_bytes(&bundle.provenance_blob);
+        blobs.push(ReceiptExpectations {
+            ciphertext_hash: manifest,
+            size: bundle.provenance_blob.len() as u64,
+            role: BlobRole::Provenance,
+            envelope_hash: Some(manifest),
+        });
         Self {
             asset_id: bundle.asset_id,
             blobs,
@@ -963,42 +799,26 @@ impl HeldRelease {
     }
 
     /// The blobs a release of `asset`'s original waits on, read off its provenance chain
-    /// **head**: the original ciphertext and, when the head binds one, the sealed metadata blob
-    /// the library holds — exactly the set, in the order,
-    /// [`Workspace::release_move_source`](capsule_library::lifecycle::Workspace::release_move_source)
-    /// declares. Unlike [`for_original`](Self::for_original) it needs no upload bundle, which
-    /// carries the create and cannot be built once an edit has replaced the create's metadata
-    /// blob.
+    /// **head** ([`release_blobs`]) — exactly the set the offline gate declares. Unlike
+    /// [`for_original`](Self::for_original) it needs no upload bundle, which carries the create
+    /// and cannot be built once an edit has replaced the create's metadata blob.
     #[must_use]
     pub fn for_head(asset: &AssetState) -> Self {
-        let head = &asset
-            .chain
-            .records()
-            .last()
-            .expect("provenance chain is never empty")
-            .manifest
-            .core;
-        let mut blobs = vec![ReceiptExpectations {
-            ciphertext_hash: head.ciphertext_hash,
-            size: capsule_core::crypto::encryption::ciphertext_len(head.plaintext_size),
-            role: BlobRole::Original,
-            envelope_hash: None,
-        }];
-        if let Some(hash) = head.metadata_blob_hash {
-            blobs.push(ReceiptExpectations {
-                ciphertext_hash: hash,
-                size: asset.metadata_blob.len() as u64,
-                role: BlobRole::Metadata,
-                envelope_hash: None,
-            });
-        }
         Self {
             asset_id: asset.asset_id,
-            blobs,
+            blobs: release_blobs(asset),
         }
     }
 
-    fn blob_hashes(&self) -> Vec<Hash32> {
+    /// The declared bytes: what a deep check of this release re-reads.
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        self.blobs.iter().map(|blob| blob.size).sum()
+    }
+
+    /// The declared addresses, in order.
+    #[must_use]
+    pub fn blob_hashes(&self) -> Vec<Hash32> {
         self.blobs.iter().map(|b| b.ciphertext_hash).collect()
     }
 }
@@ -1010,6 +830,8 @@ struct CustodyFacts {
     blob_hashes: Vec<Hash32>,
     verdict: Result<StorageVerdict, String>,
     receipt: Result<bool, String>,
+    /// When the verdict arrived, on the client's clock.
+    fetched_at: i64,
 }
 
 /// The production [`StorageVerifier`]: server facts resolved over [`StorageVerifyClient`] by
@@ -1017,10 +839,22 @@ struct CustodyFacts {
 ///
 /// It answers only what was resolved. An asset it was not asked about, or the right asset with
 /// a different blob set, is a [`VerifierError`] — which the gate turns into a `Retain` — so
-/// nothing is ever released on a verdict that answered another question.
-#[derive(Debug, Clone, Default)]
+/// nothing is ever released on a verdict that answered another question. Nor on an old one: past
+/// the re-verify window, or if the clock went back, it answers [`VerifierError::Expired`].
+#[derive(Clone)]
 pub struct CustodyVerifier {
     facts: HashMap<Uuid, CustodyFacts>,
+    window_secs: i64,
+    clock: Arc<dyn ReleaseClock>,
+}
+
+impl std::fmt::Debug for CustodyVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CustodyVerifier")
+            .field("facts", &self.facts)
+            .field("window_secs", &self.window_secs)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CustodyVerifier {
@@ -1030,7 +864,15 @@ impl CustodyVerifier {
         blob_hashes: &[Hash32],
     ) -> Result<&CustodyFacts, VerifierError> {
         match self.facts.get(&asset_id) {
-            Some(facts) if facts.blob_hashes == blob_hashes => Ok(facts),
+            Some(facts) if facts.blob_hashes == blob_hashes => {
+                let age = self.clock.now_unix().saturating_sub(facts.fetched_at);
+                if (0..self.window_secs).contains(&age) {
+                    Ok(facts)
+                } else {
+                    warn!(asset = %asset_id, age, "custody: the verdict is too old to act on");
+                    Err(VerifierError::Expired)
+                }
+            }
             Some(_) => Err(VerifierError::Transport(format!(
                 "custody for {asset_id} was resolved over a different blob set"
             ))),

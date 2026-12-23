@@ -134,8 +134,8 @@ fn the_structured_members_a_client_merges_on_are_described() {
     // The `existing_asset` member, named by hand because it is the member the SDK's merge path
     // switches on.
     assert_eq!(
-        schemas["DuplicateBlobProblem"]["properties"]["existing_asset"]["type"],
-        "string"
+        schemas["UploadCreateConflictProblem"]["properties"]["existing_asset"]["type"],
+        serde_json::json!(["string", "null"])
     );
 }
 

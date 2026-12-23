@@ -62,6 +62,7 @@ use crate::auth::AccessToken;
 use crate::directory::DeviceDirectoryContext;
 use crate::federation::{self, FederationContext};
 use crate::membership::{MemberRole, MembershipContext, RosterOutcome, RosterRecord};
+use crate::problem::RetryAfterHeader;
 use crate::routes::albums::AlbumsTag;
 use crate::routes::upgrade::AlbumPath;
 use crate::store::{AlbumId, UserId};
@@ -196,6 +197,9 @@ pub enum RosterRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -225,6 +229,7 @@ impl RosterRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::ALBUM_UNAVAILABLE.into(),
         }
     }

@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
+use crate::problem::RetryAfterHeader;
 use crate::quota::QuotaContext;
 use crate::routes::sync::SyncTag;
 use crate::store::UserId;
@@ -113,6 +114,9 @@ pub enum ReannounceRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -160,6 +164,7 @@ pub async fn reannounce_manifests(
             .map_err(|error| {
                 tracing::error!(%error, %caller, "a re-announce could not be decided");
                 ReannounceRejection::Unavailable {
+                    retry: RetryAfterHeader::outage(),
                     code: error_codes::SYNC_UNAVAILABLE.into(),
                 }
             })?;

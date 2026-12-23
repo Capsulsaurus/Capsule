@@ -2903,9 +2903,10 @@ export function renderMetadataPage(artifact) {
 export function renderWasmPage(page, declarations) {
     const head = sdkHead(page, WASM_SURFACE, [
         ':::note[Usage]',
-        'Classes have no public constructor: a function returns one, and the caller calls `free()`',
-        'when done. Errors are thrown as an `Error` whose `message` is the stable code each',
-        'description names.',
+        '`CapsuleApi` is the client of the server and is constructed; a call that fails throws an',
+        '`ApiFailure`. Every other class is returned by a function, and the caller calls `free()`',
+        'when done. Errors of the other functions are thrown as an `Error` whose `message` is the',
+        'stable code each description names.',
         ':::',
     ]);
     return `${tidyBlankLines(`${head}\n\n${renderDeclarations(declarations, 'ts', WASM_SURFACE)}`)}\n`;

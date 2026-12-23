@@ -930,6 +930,40 @@ async fn create_for_adopter(
         .await
 }
 
+/// An adoption is held to the check finalization makes: the asset's recorded manifest names other
+/// bytes for the role, so the two disagree and the answer is finalization's.
+#[tokio::test]
+async fn an_adoption_the_assets_manifest_contradicts_is_an_envelope_rejection() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    finalize_original(&fixture, &bearer, &first, &second).await;
+
+    // The adopter's manifest lands first, naming an original that is not these bytes.
+    let mut body = create_request(&fixture.clock, b"a create manifest", "provenance");
+    body["manifest_envelope"]["file_id"] = ADOPTER.into();
+    body["manifest_envelope"]["original_blob_hash"] = checksum(b"other bytes").into();
+    body["manifest_envelope"]["metadata_blob_hash"] = checksum(b"a metadata blob").into();
+    let manifest = support::sign_provenance_body(&mut body);
+    let id = fixture.open_session_with(&body, &bearer).await;
+    fixture
+        .chunk(&id, 0, &manifest, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(
+        fixture.uploads.terminal_for_test(&id).await.status.as_str(),
+        "completed"
+    );
+
+    let refusal = create_for_adopter(&fixture, &bearer, &whole, "original").await;
+    refusal.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        code(&refusal.json::<serde_json::Value>()),
+        "error.upload.envelope_rejected"
+    );
+}
+
 #[tokio::test]
 async fn a_second_asset_refused_as_a_duplicate_adopts_the_blob() {
     // #672: the client resolves the `409` as a merge and never uploads these bytes, so the
@@ -1375,6 +1409,35 @@ async fn a_chunk_past_the_declared_size_fails_the_session() {
     );
 }
 
+/// The declaration is checked before the overlap: a range that is both is past the size, and ends
+/// the session, rather than a conflict the client would re-plan from for ever.
+#[tokio::test]
+async fn a_range_past_the_declared_size_fails_the_session_even_where_it_overlaps() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    let too_much = payload(b'd', 12 * 1024);
+    let response = fixture.chunk(&id, 0, &too_much, &bearer).send().await;
+    response.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        code(&response.json::<serde_json::Value>()),
+        "error.upload.size_exceeded"
+    );
+    let record = fixture
+        .uploads
+        .read_for_test(&id)
+        .await
+        .expect("the session is retained as a receipt");
+    assert_eq!(record.status.as_str(), "failed_processing");
+}
+
 #[tokio::test]
 async fn a_chunk_past_the_protocol_ceiling_is_refused() {
     let fixture = Fixture::working();
@@ -1679,7 +1742,7 @@ async fn neither_the_completing_chunk_nor_head_waits_for_the_re_hash() {
     head(&fixture, &bearer, &id)
         .await
         .assert_header("x-capsule-upload-status", "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 #[tokio::test]
@@ -1841,7 +1904,7 @@ async fn a_store_that_cannot_answer_is_a_coded_503_with_retry_after() {
 
     let chunking = fixture.chunk(&id, 0, &first, &bearer).send().await;
     chunking.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&chunking, &fixture, "error.upload.unavailable");
+    assert_waits(&chunking, "error.upload.unavailable");
 
     let creating = fixture
         .client
@@ -1852,29 +1915,23 @@ async fn a_store_that_cannot_answer_is_a_coded_503_with_retry_after() {
         .send()
         .await;
     creating.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&creating, &fixture, "error.upload.unavailable");
+    assert_waits(&creating, "error.upload.unavailable");
 }
 
-/// The refusal carries `code`, a `retry_after` instant, and a `Retry-After` delay that is the
-/// same instant measured from the server's clock.
-fn assert_waits(response: &kynos::test::TestResponse, fixture: &Fixture, expected: &str) {
+/// The refusal carries `code` and its wait in seconds, as `retry_after` and as `Retry-After`: a
+/// duration, so a client whose clock is wrong waits as long as any other
+/// (transfer/index.md, D2).
+fn assert_waits(response: &kynos::test::TestResponse, expected: &str) {
     let body = response.json::<serde_json::Value>();
     assert_eq!(code(&body), expected);
-    let instant = body["retry_after"]
-        .as_u64()
-        .expect("a wait names its retry instant");
-    let now = u64::try_from(fixture.now().as_second()).expect("a post-epoch clock");
+    let member = body["retry_after"].as_u64().expect("a wait names itself");
     let header = response
         .header("retry-after")
         .expect("and repeats it on Retry-After")
         .parse::<u64>()
         .expect("in delta-seconds");
     assert!(header > 0, "a wait is never zero seconds from now");
-    assert_eq!(
-        header,
-        instant - now,
-        "the header and the member name one instant"
-    );
+    assert_eq!(header, member, "the header and the member name one wait");
 }
 
 // ===========================================================================================
@@ -1891,7 +1948,7 @@ async fn a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands()
     fixture.blobs.fill_disk_on_next_append();
     let full = fixture.chunk(&id, 0, &first, &bearer).send().await;
     full.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&full, &fixture, "error.upload.storage_full");
+    assert_waits(&full, "error.upload.storage_full");
     assert_eq!(
         fixture.blobs.staged_len_for_test(&id).await,
         Some(0),
@@ -1917,6 +1974,78 @@ async fn a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands()
         Some(whole.as_slice()),
         "and the upload completes with exactly its bytes"
     );
+}
+
+/// A disk that fills after the last range landed fails the finalization with the code that says
+/// so, commits nothing, and gives the reservation back: the same upload opened again lands.
+#[tokio::test]
+async fn a_full_disk_at_the_finalize_commit_fails_with_storage_full() {
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.blobs.fill_disk_on_next_commit();
+    let code = refused_at_finalization(&fixture, &bearer, &id, 4096, &second).await;
+    assert_eq!(code, "error.upload.storage_full");
+    assert_eq!(fixture.blobs.blob_for_test(&checksum(&whole)).await, None);
+    assert_eq!(fixture.blobs.staged_len_for_test(&id).await, None);
+    let uploader = fixture
+        .uploads
+        .read_for_test(&id)
+        .await
+        .expect("readable")
+        .upload_user_id;
+    let usage = fixture.quotas.usage(&uploader).await.expect("answers");
+    assert_eq!(usage.used, 0, "nothing is stored, so nothing is charged");
+
+    let again = fixture.open_session(&whole, "original", &bearer).await;
+    for (offset, bytes) in [(0, &first), (4096, &second)] {
+        fixture
+            .chunk(&again, offset, bytes, &bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    assert_eq!(terminal_status(&fixture, &again).await, "completed");
+}
+
+/// A chunk that breaks the declaration ends the session, status first: while the store refuses
+/// that write, the session keeps its stage and still takes the ranges it was opened for.
+#[tokio::test]
+async fn a_refusal_the_store_cannot_record_leaves_the_session_whole() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.uploads.refuse_status_writes(true);
+    let past_the_end = vec![7_u8; 2 * whole.len()];
+    let refused = fixture
+        .chunk(&id, 4096, &past_the_end, &bearer)
+        .send()
+        .await;
+    refused.assert_status(StatusCode::BAD_REQUEST);
+    fixture.uploads.refuse_status_writes(false);
+
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
 }
 
 /// A failed flush fails the session, and until a restart the store opens no new one and still
@@ -1965,7 +2094,7 @@ async fn a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one
     };
     let refused = create().await;
     refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    assert_waits(&refused, &fixture, "error.upload.unavailable");
+    assert_waits(&refused, "error.upload.unavailable");
 
     fixture.blobs.set_degraded(false);
     create().await.assert_status(StatusCode::CREATED);
@@ -1988,7 +2117,7 @@ async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
     fixture.blobs.set_below_reserve(true);
     let refused = fixture.chunk(&id, 4096, &second, &bearer).send().await;
     refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&refused, &fixture, "error.upload.storage_full");
+    assert_waits(&refused, "error.upload.storage_full");
     // Other bytes: a create for the same ones answers the session already open.
     let other = whole.iter().rev().copied().collect::<Vec<_>>();
     let refused = fixture
@@ -2000,7 +2129,7 @@ async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
         .send()
         .await;
     refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&refused, &fixture, "error.upload.storage_full");
+    assert_waits(&refused, "error.upload.storage_full");
 
     fixture.blobs.set_below_reserve(false);
     fixture
@@ -2027,7 +2156,7 @@ async fn a_full_disk_at_creation_is_a_507_that_leaves_no_session() {
         .send()
         .await;
     response.assert_status(StatusCode::INSUFFICIENT_STORAGE);
-    assert_waits(&response, &fixture, "error.upload.storage_full");
+    assert_waits(&response, "error.upload.storage_full");
 
     // And the retry opens a fresh session rather than finding a half-made one.
     fixture
@@ -2316,7 +2445,7 @@ async fn a_spent_budget_is_a_429_with_retry_after_on_both_writes() {
         .await;
     let chunking = fixture.chunk(&id, 0, &first, &bearer).send().await;
     chunking.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&chunking, &fixture, "error.upload.rate_limited");
+    assert_waits(&chunking, "error.upload.rate_limited");
 
     fixture
         .spend_budget(
@@ -2333,7 +2462,7 @@ async fn a_spent_budget_is_a_429_with_retry_after_on_both_writes() {
         .send()
         .await;
     creating.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&creating, &fixture, "error.upload.rate_limited");
+    assert_waits(&creating, "error.upload.rate_limited");
 
     // The window passes, and the account is admitted again.
     fixture.clock.advance(jiff::SignedDuration::from_mins(1));
@@ -2388,11 +2517,11 @@ async fn a_spent_source_budget_is_a_429_on_both_writes_and_spares_another_addres
         .send()
         .await;
     chunking.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&chunking, &fixture, "error.upload.rate_limited");
+    assert_waits(&chunking, "error.upload.rate_limited");
 
     let creating = create("203.0.113.9").send().await;
     creating.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&creating, &fixture, "error.upload.rate_limited");
+    assert_waits(&creating, "error.upload.rate_limited");
 
     // The same account from another address is admitted on both writes: the create finds the
     // session it already holds, and the chunk lands.
@@ -2471,7 +2600,7 @@ async fn an_account_at_its_live_session_cap_is_a_429_but_may_still_resume() {
         .send()
         .await;
     refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    assert_waits(&refused, &fixture, "error.upload.rate_limited");
+    assert_waits(&refused, "error.upload.rate_limited");
 
     // The session it already holds is handed back, not refused.
     let resumed: serde_json::Value = fixture
@@ -2782,8 +2911,9 @@ async fn refused_at_finalization(
 }
 
 /// The default asset's original is indexed at `whole`'s address, and `/storage/verify` says the
-/// server durably holds it — the two facts a client converging on its upload reads.
-async fn assert_indexed_and_durable(fixture: &Fixture, bearer: &str, whole: &[u8]) {
+/// server stores it there — the two facts a client converging on its upload reads. The asset is
+/// still pending, its manifest never sent, so the same answer does not call it durable.
+async fn assert_indexed_and_stored(fixture: &Fixture, bearer: &str, whole: &[u8]) {
     use capsule_server::blob::ContentAddress;
     use capsule_server::index::AssetIndex as _;
     use capsule_server::store::{AssetId, BlobRole};
@@ -2814,10 +2944,13 @@ async fn assert_indexed_and_durable(fixture: &Fixture, bearer: &str, whole: &[u8
         .await
         .assert_status(StatusCode::OK)
         .json();
+    let blob = &verdict["verdicts"][0]["blobs"][0];
     assert_eq!(
-        verdict["verdicts"][0]["durable"], true,
-        "the server durably holds the blob: {verdict}"
+        (&blob["stored"], &blob["indexed"]),
+        (&true.into(), &true.into()),
+        "the server holds the blob: {verdict}"
     );
+    assert_eq!(verdict["verdicts"][0]["durable"], false, "{verdict}");
 }
 
 #[tokio::test]
@@ -2869,7 +3002,7 @@ async fn a_client_that_disconnects_mid_finalize_does_not_strand_its_session() {
     assert_eq!(problem["code"], "error.upload.duplicate_blob");
     assert_eq!(problem["existing_asset"], DEFAULT_ASSET);
 
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 /// Leave `id` the way a process killed mid-finalize leaves it: every byte staged and counted,
@@ -2954,7 +3087,7 @@ async fn a_full_session_nobody_finalized_is_finalized_by_the_replay_of_its_last_
         "the replay is answered with the offset its chunk reached"
     );
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 #[tokio::test]
@@ -3059,7 +3192,7 @@ async fn a_duplicate_create_finalizes_a_full_session_nobody_claimed() {
 
     // Finished after the answer, with no chunk replayed.
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // Asked again, the bytes are held: the finalized tuple is the duplicate it always was.
     create_again(&fixture, &bearer, &whole)
@@ -3084,7 +3217,7 @@ async fn head_finalizes_a_full_session_nobody_claimed_and_reports_it_completed()
 
     // The client polls; the finalization HEAD started reaches its end without it.
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // A later HEAD reads the terminal state and finalizes nothing twice.
     let settled = head(&fixture, &bearer, &id).await;
@@ -3159,7 +3292,7 @@ async fn a_duplicate_create_whose_full_session_will_not_finalize_opens_a_fresh_o
             .assert_status(StatusCode::NO_CONTENT);
     }
     assert_eq!(terminal_status(&fixture, &fresh).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 #[tokio::test]
@@ -3206,7 +3339,7 @@ async fn a_full_session_nobody_claimed_is_finalized_at_boot() {
     assert_eq!(recovery.completed.len(), 1, "{recovery:?}");
     assert!(recovery.failed.is_empty(), "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
     assert_eq!(
         fixture
             .uploads
@@ -3271,7 +3404,7 @@ async fn a_claim_whose_process_died_after_its_commit_is_recovered_at_boot() {
     );
     assert!(recovery.failed.is_empty(), "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // Custody was ledgered and the index write paired with it, as for a live finalization.
     let ledger = verified_ledger(&fixture).await;
@@ -3340,7 +3473,7 @@ async fn a_claim_whose_process_died_before_its_commit_is_recovered_at_boot() {
     assert_eq!(recovery.completed.len(), 1, "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
     assert_eq!(fixture.blobs.staged_len_for_test(&id).await, None);
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 }
 
 /// A finalizer whose reservation was swept before its commit, and whose ledger then cannot
@@ -3535,6 +3668,120 @@ async fn custody_of(fixture: &Fixture, id: &str) -> Vec<capsule_server::ledger::
         .collect()
 }
 
+/// S1: a finalization whose terminal write an outage refused is finished by the running server,
+/// even once the outage has outlasted the 24-hour cap.
+#[tokio::test]
+async fn a_finalization_an_outage_stranded_is_finished_without_a_reboot() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (id, whole) = die_mid_finalize(&fixture, &bearer, DiedAfter::IndexWrite).await;
+    let mut upkeep = fixture.upkeep();
+
+    fixture.uploads.refuse_status_writes(true);
+    upkeep.pass().await;
+    assert!(
+        fixture.uploads.claimed_for_test(&id).await,
+        "the store still refuses the write, so the claim waits"
+    );
+
+    fixture.clock.advance(jiff::SignedDuration::from_hours(30));
+    fixture.uploads.refuse_status_writes(false);
+    upkeep.pass().await;
+    assert_eq!(terminal_status(&fixture, &id).await, "completed");
+    let bearer = fixture.bearer().await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
+}
+
+/// S1: a refusal whose status write was lost keeps the bytes, so the next pass reaches the same
+/// refusal rather than one about a missing stage.
+#[tokio::test]
+async fn a_refusal_an_outage_stranded_is_recorded_as_it_was() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    fixture.uploads.refuse_status_writes(true);
+    let refused_before = fixture.uploads.refused_status_writes();
+    let wrong = vec![0_u8; second.len()];
+    fixture
+        .chunk(&id, 4096, &wrong, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture.uploads.refused_status_writes() == refused_before {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("the detached finalization reaches its terminal write");
+    fixture.uploads.refuse_status_writes(false);
+
+    // The refused finalizer may still be returning; a pass leaves it alone until it has.
+    let mut upkeep = fixture.upkeep();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while fixture.uploads.claimed_for_test(&id).await {
+            upkeep.pass().await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("upkeep ends the claim");
+    let record = fixture.uploads.read_for_test(&id).await.expect("readable");
+    assert_eq!(record.status.as_str(), "failed_processing");
+    assert_eq!(
+        record.failure_code.as_deref(),
+        Some("error.upload.content_hash_mismatch")
+    );
+}
+
+/// I10: an expired session leaves no stage and no reservation behind, in a server that does not
+/// restart; a stage younger than the grace is a create still opening its session.
+#[tokio::test]
+async fn an_expired_sessions_stage_and_charge_go_without_a_reboot() {
+    use capsule_server::blob::BlobStore as _;
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, _, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let upload = capsule_server::store::UploadId::new(id);
+    let uploader = fixture
+        .uploads
+        .read_for_test(upload.as_str())
+        .await
+        .expect("live")
+        .upload_user_id;
+    let staged = async || fixture.blobs.staged().await.expect("listed");
+    let mut upkeep = fixture.upkeep();
+
+    upkeep.pass().await;
+    assert_eq!(
+        staged().await,
+        std::slice::from_ref(&upload),
+        "a live session's stage"
+    );
+    fixture.clock.advance(jiff::SignedDuration::from_hours(48));
+    upkeep.pass().await;
+    assert_eq!(staged().await, [upload], "only just seen without a session");
+    fixture.clock.advance(jiff::SignedDuration::from_mins(10));
+    upkeep.pass().await;
+    assert!(staged().await.is_empty(), "the stage outlived its session");
+    let usage = fixture.quotas.usage(&uploader).await.expect("answers");
+    assert_eq!(usage.used, 0, "and so did its reservation");
+}
+
 /// Recover a claim whose finalizer died at `died`, and assert it converges on success.
 async fn recover_past_the_commit(died: DiedAfter) {
     use capsule_server::blob::ContentAddress;
@@ -3585,7 +3832,7 @@ async fn recover_past_the_commit(died: DiedAfter) {
     );
     assert!(recovery.failed.is_empty(), "{recovery:?}");
     assert_eq!(terminal_status(&fixture, &id).await, "completed");
-    assert_indexed_and_durable(&fixture, &bearer, &whole).await;
+    assert_indexed_and_stored(&fixture, &bearer, &whole).await;
 
     // The index wrote the blob once. Where the dead finalizer's write had committed, the retry
     // was answered as already held — the position it minted is the one the asset keeps.

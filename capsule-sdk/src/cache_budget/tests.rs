@@ -1,7 +1,12 @@
+use std::path::Path;
+
 use capsule_library::db::{CachedRepresentationRow, DatabaseDriver};
 use capsule_library::library::cache_sweep;
 
 use super::*;
+
+/// A library that is not there: every row it lists names a file already gone.
+const ROOT: &str = "/nonexistent/cache-budget";
 
 const ALL: [ConnectionClass; 5] = [
     ConnectionClass::Unmetered,
@@ -162,7 +167,7 @@ fn row(uuid: &str, bytes: i64, at: i64, pinned: bool, owned: bool) -> CachedRepr
         tier: "original".to_string(),
         format: None,
         bytes,
-        path: format!("/nonexistent/cache-budget/{uuid}"),
+        path: format!("{ROOT}/index/{uuid}"),
         last_accessed_at: at,
         pinned,
         is_owned_original: owned,
@@ -196,7 +201,9 @@ fn class_change_mid_session_replans_without_dropping_pinned_or_owned() {
 
     // Base 100 bytes. Offline retains 4x: nothing reclaimable is evicted.
     let mut budget = CacheBudget::new(InMemoryConnectionClass::new(ConnectionClass::Offline), 100);
-    let outcome = budget.sweep(|b| cache_sweep(&db, b)).unwrap();
+    let outcome = budget
+        .sweep(|b| cache_sweep(&db, Path::new(ROOT), b))
+        .unwrap();
     assert!(outcome.replanned);
     assert_eq!(outcome.plan.budget_bytes, 400);
     assert!(outcome.report.evicted.is_empty());
@@ -204,20 +211,26 @@ fn class_change_mid_session_replans_without_dropping_pinned_or_owned() {
 
     // Metered retains 2x: the two least-recently-accessed reclaimable rows go.
     budget.source().set(ConnectionClass::Metered);
-    let outcome = budget.sweep(|b| cache_sweep(&db, b)).unwrap();
+    let outcome = budget
+        .sweep(|b| cache_sweep(&db, Path::new(ROOT), b))
+        .unwrap();
     assert!(outcome.replanned);
     assert_eq!(outcome.plan.budget_bytes, 200);
     assert_eq!(outcome.report.bytes_reclaimed, 200);
     assert_eq!(survivors(&db, &all), ["a", "b", "pinned", "owned"]);
 
     // Same class again: no re-plan, nothing more to reclaim.
-    let outcome = budget.sweep(|b| cache_sweep(&db, b)).unwrap();
+    let outcome = budget
+        .sweep(|b| cache_sweep(&db, Path::new(ROOT), b))
+        .unwrap();
     assert!(!outcome.replanned);
     assert!(outcome.report.evicted.is_empty());
 
     // Unmetered keeps only the base: one more goes, the exempt rows stay.
     budget.source().set(ConnectionClass::Unmetered);
-    let outcome = budget.sweep(|b| cache_sweep(&db, b)).unwrap();
+    let outcome = budget
+        .sweep(|b| cache_sweep(&db, Path::new(ROOT), b))
+        .unwrap();
     assert!(outcome.replanned);
     assert!(!outcome.plan.defer_bulk);
     assert_eq!(survivors(&db, &all), ["a", "pinned", "owned"]);

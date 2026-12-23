@@ -21,9 +21,11 @@ use std::time::{Duration, Instant};
 use capsule_library::import::UploadTier;
 use tracing::instrument;
 
+pub(crate) mod ceiling;
 pub mod h3;
 pub mod negotiation;
 pub mod path;
+pub mod trust;
 
 /// The closed connection-class enum, evaluated continuously on-device.
 /// Consumers: sync criteria (small/large reconciliation), staged-upload tier
@@ -638,6 +640,36 @@ pub const DEFAULT_LANE_RETRY_BUDGET: u32 = 128;
 /// steadily working lane adds to half its successful requests.
 pub const LANE_SUCCESSES_PER_RETRY: u32 = 2;
 
+/// When anything last moved on one server lane: a piece of a request body handed to the
+/// transport, or bytes of an answer read. Every clone is the same mark, so the client driving the
+/// lane stamps it and the queue holding the lane reads it
+/// ([`UploadQueue::reclaim_stalled`](crate::upload::queue::UploadQueue::reclaim_stalled)).
+///
+/// A slow but live transfer keeps stamping it, however long one range takes; a retry that sends
+/// nothing does not.
+#[derive(Debug, Clone, Default)]
+pub struct LaneProgress(Arc<Mutex<Option<std::time::Instant>>>);
+
+impl LaneProgress {
+    /// Something moved at `now`. An earlier instant than the last mark changes nothing.
+    pub fn mark(&self, now: std::time::Instant) {
+        let mut last = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *last = Some(last.map_or(now, |held| held.max(now)));
+    }
+
+    /// When something last moved, or `None` when nothing has yet.
+    #[must_use]
+    pub fn last(&self) -> Option<std::time::Instant> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// One server lane's shared retry budget (networking doc, Retry Policy Classes: "each server
 /// lane holds one shared retry budget").
 ///
@@ -989,6 +1021,8 @@ enum Phase {
 #[derive(Debug, Clone)]
 pub struct ExchangeProgress {
     phase: std::sync::Arc<std::sync::Mutex<Phase>>,
+    /// The server lane the exchange runs on, told whenever bytes move.
+    lane: LaneProgress,
 }
 
 impl ExchangeProgress {
@@ -999,7 +1033,15 @@ impl ExchangeProgress {
             phase: std::sync::Arc::new(std::sync::Mutex::new(Phase::Waiting {
                 since: tokio::time::Instant::now(),
             })),
+            lane: LaneProgress::default(),
         }
+    }
+
+    /// The same exchange, stamping `lane` whenever its bytes move.
+    #[must_use]
+    pub fn on_lane(mut self, lane: LaneProgress) -> Self {
+        self.lane = lane;
+        self
     }
 
     fn set(&self, phase: Phase) {
@@ -1017,8 +1059,17 @@ impl ExchangeProgress {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// The body started sending, or a piece of it left, now.
+    /// The request started now, with a body to send. Nothing has moved yet, so the lane is not
+    /// told: a request that gets no further leaves a stalled lane counted as one.
+    pub fn on_sending(&self) {
+        self.set(Phase::Sending {
+            last: tokio::time::Instant::now(),
+        });
+    }
+
+    /// A piece of the body left, now.
     pub fn on_sent(&self) {
+        self.lane.mark(std::time::Instant::now());
         self.set(Phase::Sending {
             last: tokio::time::Instant::now(),
         });
@@ -1033,6 +1084,7 @@ impl ExchangeProgress {
 
     /// Response bytes arrived — or the head did — now.
     pub fn on_received(&self) {
+        self.lane.mark(std::time::Instant::now());
         self.set(Phase::Receiving {
             last: tokio::time::Instant::now(),
         });
@@ -1099,7 +1151,7 @@ impl PacedBody {
     /// A body of `bytes` that reports to `progress`. Starts the send clock now.
     #[must_use]
     pub fn new(bytes: bytes::Bytes, progress: ExchangeProgress) -> Self {
-        progress.on_sent();
+        progress.on_sending();
         Self {
             remaining: bytes,
             progress,
@@ -1121,10 +1173,9 @@ impl http_body::Body for PacedBody {
         }
         let take = self.remaining.len().min(PACED_PIECE);
         let piece = self.remaining.split_to(take);
+        self.progress.on_sent();
         if self.remaining.is_empty() {
             self.progress.on_sent_all();
-        } else {
-            self.progress.on_sent();
         }
         std::task::Poll::Ready(Some(Ok(http_body::Frame::data(piece))))
     }
@@ -1171,15 +1222,15 @@ pub fn dial_client() -> reqwest::Result<reqwest::Client> {
 /// suite this build seals under. Both are constants of the build, so they belong on the
 /// transport once rather than on every call: a `reqwest` default header rides every request
 /// the client sends, the spargen-generated operations included. A header set explicitly on a
-/// request still wins, which is how the hand-written upload path keeps pinning a per-transport
+/// request still wins, which is how the upload path keeps pinning a per-transport
 /// protocol date.
 ///
 /// `X-Capsule-Sidecar-Schema` rides along too (#404, #520). The design has clients send it on
 /// metadata updates, and this build writes exactly one sidecar schema
 /// ([`SIDECAR_SCHEMA_V1`](capsule_core::sidecar::SIDECAR_SCHEMA_V1)), so it is a constant of the
 /// build like the suite rather than a property of one write. On the transport, every request
-/// that carries a sidecar carries the number — including a metadata update reached through a
-/// generated operation no hand-written path wraps — and the server validates it only when
+/// that carries a sidecar carries the number — including a metadata update reached through any
+/// generated operation — and the server validates it only when
 /// present, so a request that carries no sidecar is unaffected by it.
 #[must_use]
 pub fn protocol_headers() -> reqwest::header::HeaderMap {
@@ -1203,7 +1254,8 @@ pub fn protocol_headers() -> reqwest::header::HeaderMap {
 
 /// The builder every SDK transport starts from: rustls only (the SDK's `reqwest` has no
 /// default features and only `rustls`), the bundled webpki roots as the only trust anchors
-/// ([`trust_roots`]), and the protocol handshake as default headers.
+/// ([`trust_roots`]) unless a user added a CA for the server ([`trust::http_client_for`]), the
+/// protocol handshake as default headers, and no redirect followed to another origin.
 ///
 /// One builder rather than one client because [`dial_client`] adds a connect timeout on top
 /// and the auth, sync and typed clients do not; what they share is the handshake, and this is
@@ -1224,25 +1276,51 @@ pub fn http_builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .tls_certs_only(trust_roots())
         .default_headers(protocol_headers())
+        .redirect(trust::same_origin_redirects())
         .http1_only()
 }
 
-/// Make `ring` the process's rustls crypto provider, unless the embedding application already
-/// installed one — which is then respected.
+/// The rustls provider every SDK TLS stack runs on: aws-lc-rs, which offers the hybrid
+/// `X25519MLKEM768` key exchange first (rustls's `prefer-post-quantum`), so traffic recorded
+/// today stays closed to whoever breaks X25519 later. HTTPS, HTTP/3 and LAN peering share it.
+#[must_use]
+pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
+/// Make [`crypto_provider`] the process's rustls provider, unless the embedding application
+/// already installed one — which is then respected, and named in the log when it offers no
+/// post-quantum key exchange.
 ///
-/// The SDK's reqwest carries no provider of its own (`rustls-no-provider`): client builds link
-/// `ring` alone, as the HTTP/3 leg and LAN peering already do, instead of the aws-lc-rs that
-/// reqwest's `rustls` feature would add to every client binary. reqwest then takes the
-/// process default, and panics building a client without one. Idempotent and cheap, so every
-/// path that builds a reqwest client calls it first, which in this crate is [`http_builder`]:
-/// spargen's `with_backend` builds no client of its own (spargen 0.8), so the generated client
-/// needs no provider beyond the one its backend's client was built with.
+/// The SDK's reqwest carries no provider of its own (`rustls-no-provider`): it takes the process
+/// default, and panics building a client without one. Idempotent and cheap, so every path that
+/// builds a reqwest client calls it first, which in this crate is [`http_builder`]: spargen's
+/// `with_backend` builds no client of its own (spargen 0.8), so the generated client needs no
+/// provider beyond the one its backend's client was built with.
+///
+/// Only a Rust embedder can install one first: a phone app links the SDK's rustls privately and
+/// has no way to reach it.
 pub fn ensure_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // A concurrent first caller may win the race; whichever provider it installed is ring
-        // too, so the loser's error carries nothing to act on.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // A concurrent first caller may win the race; whichever provider it installed is this
+        // one too, so the loser's error carries nothing to act on.
+        let _ = crypto_provider().install_default();
     }
+    static NAMED: std::sync::Once = std::sync::Once::new();
+    NAMED.call_once(|| {
+        let hybrid = rustls::crypto::CryptoProvider::get_default().is_some_and(|provider| {
+            provider
+                .kx_groups
+                .iter()
+                .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+        });
+        if !hybrid {
+            tracing::warn!(
+                "the application's TLS provider offers no post-quantum key exchange; recorded \
+                 traffic is protected by a classical one alone"
+            );
+        }
+    });
 }
 
 /// A generated client over `backend` for `base_url`: the one way this crate constructs one.
@@ -1282,7 +1360,12 @@ pub fn trust_roots() -> Vec<reqwest::Certificate> {
         .clone()
 }
 
-/// The plain SDK client: [`http_builder`], built.
+/// The HTTP client every request leaves on. The one name the rest of the crate has for the backend,
+/// so a change of backend changes this module alone.
+pub type HttpClient = reqwest::Client;
+
+/// The SDK client for no server in particular: [`http_builder`], built. A client for a server is
+/// [`trust::http_client_for`], which also trusts the CA a user added for it.
 ///
 /// # Errors
 ///
@@ -1294,43 +1377,16 @@ pub fn http_client() -> reqwest::Result<reqwest::Client> {
 
 // ─── The one send ────────────────────────────────────────────────────────────
 
-/// Send a prepared request on `client`: the one place a hand-written SDK request leaves.
-///
-/// A default build sends it on `client` and nothing else. Under the `http3` feature it is routed
-/// through the HTTP/3 transport (`h3::route::execute`), which may carry it over QUIC and
-/// otherwise sends it on `client` as before, feeding every response's `Alt-Svc` to the policy.
-///
-/// # Errors
-///
-/// The `reqwest::Error` the send over `client` ended with.
-pub(crate) async fn execute(
-    client: &reqwest::Client,
-    request: reqwest::Request,
-) -> reqwest::Result<reqwest::Response> {
-    // Boxed: the routed send nests the transport's race, and every caller up to the CLI's
-    // dispatch would otherwise carry it inline.
-    #[cfg(feature = "http3")]
-    {
-        Box::pin(h3::route::execute(client, request)).await
-    }
-    #[cfg(not(feature = "http3"))]
-    {
-        client.execute(request).await
-    }
-}
-
 /// The generated client's transport over `http`: [`crate::rest::ReqwestBackend`] in a default
-/// build, and the router (`h3::route::RoutedBackend`) under the `http3` feature, so a
-/// generated operation leaves exactly as a hand-written request does ([`execute`]).
+/// build, and under the `http3` feature the router (`h3::route::RoutedBackend`), which may carry
+/// a request over QUIC. Every request the SDK sends to a Capsule server leaves here, and every
+/// answer passes its operation's cap ([`ceiling`]) on the way back.
 pub(crate) fn backend(http: reqwest::Client) -> Arc<dyn crate::rest::HttpBackend> {
     #[cfg(feature = "http3")]
-    {
-        Arc::new(h3::route::RoutedBackend::new(http))
-    }
+    let transport = h3::route::RoutedBackend::new(http);
     #[cfg(not(feature = "http3"))]
-    {
-        Arc::new(crate::rest::ReqwestBackend::new(http))
-    }
+    let transport = crate::rest::ReqwestBackend::new(http);
+    Arc::new(ceiling::Ceiling::over(Arc::new(transport)))
 }
 
 /// A copy of a request crossing the generated client's transport seam, to send again: method,
@@ -1348,23 +1404,25 @@ pub(crate) fn try_clone_request(
     Some(clone)
 }
 
-/// Mark the request `builder` holds as safe to send twice, so under the `http3` feature it may
-/// ride QUIC (`h3::route::replayable`): `bytes` are the bytes of the streamed body it holds,
-/// and `progress` what its caller bounds it by. A default build returns `builder` unchanged.
+/// The options that mark a generated call's streamed body as safe to send twice, so under the
+/// `http3` feature it may ride QUIC (`h3::route::Replay`): `bytes` are the bytes the body holds,
+/// and `progress` what its caller bounds it by. A default build marks nothing.
 pub(crate) fn replayable(
-    builder: reqwest::RequestBuilder,
-    bytes: bytes::Bytes,
+    bytes: &bytes::Bytes,
     progress: &ExchangeProgress,
-) -> reqwest::RequestBuilder {
+) -> crate::rest::RequestOptions {
+    #[cfg_attr(
+        not(feature = "http3"),
+        allow(unused_mut, reason = "only http3 marks a body")
+    )]
+    let mut options = crate::rest::RequestOptions::default();
     #[cfg(feature = "http3")]
-    {
-        h3::route::replayable(builder, bytes, progress)
-    }
+    options
+        .extensions
+        .insert(h3::route::Replay::new(bytes.clone(), progress.clone()));
     #[cfg(not(feature = "http3"))]
-    {
-        let _ = (bytes, progress);
-        builder
-    }
+    let _ = (bytes, progress);
+    options
 }
 
 // ─── Packet marking ──────────────────────────────────────────────────────────

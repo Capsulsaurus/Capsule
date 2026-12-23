@@ -259,6 +259,7 @@ fn sample_view() -> AssetView {
         cull: CullFlag::Neutral,
         hidden: false,
         in_trash: false,
+        original_here: true,
         stack: None,
         lqip: false,
         provenance_records: 1,
@@ -305,7 +306,7 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
         ),
         "{page}"
     );
-    assert_eq!(page.lines().count(), 23, "five more rows:\n{page}");
+    assert_eq!(page.lines().count(), 24, "five more rows:\n{page}");
 
     let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
     assert_eq!(
@@ -335,7 +336,7 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
     };
     let page = render(&partial);
     assert!(page.contains("  GPS direction:   90.0°\n"), "{page}");
-    assert_eq!(page.lines().count(), 19, "one more row:\n{page}");
+    assert_eq!(page.lines().count(), 20, "one more row:\n{page}");
     let json = serde_json::to_value(ShowReport::new(&partial, vec![])).unwrap();
     assert_eq!(
         json["location_imported_capture"]["altitude_m"],
@@ -418,8 +419,8 @@ fn render_prints_every_field_and_spells_out_absent_values() {
     assert_eq!(page.matches(UNSET).count(), 3, "{page}");
     assert_eq!(
         page.lines().count(),
-        18,
-        "a header plus seventeen rows:\n{page}"
+        19,
+        "a header plus eighteen rows:\n{page}"
     );
     assert!(
         page.contains("\n  Content type:    image/jpeg\n"),
@@ -457,8 +458,8 @@ fn render_names_a_stack_placement_a_gcj02_manual_fix_and_the_flags() {
     assert!(page.contains(&format!("{stack_id} (primary)")), "{page}");
     assert_eq!(
         page.matches("yes").count(),
-        2,
-        "hidden and in trash:\n{page}"
+        3,
+        "hidden, in trash and on this device:\n{page}"
     );
     assert!(page.contains("  Placeholder:     present\n"), "{page}");
 }
@@ -487,7 +488,7 @@ fn render_prints_the_imported_values_beside_an_edit() {
         ),
         "{page}"
     );
-    assert_eq!(page.lines().count(), 20, "two more rows:\n{page}");
+    assert_eq!(page.lines().count(), 21, "two more rows:\n{page}");
 }
 
 #[test]

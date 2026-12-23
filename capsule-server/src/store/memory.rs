@@ -37,8 +37,8 @@ use super::ids::{
     SessionId, UploadId, UserId,
 };
 use super::upload::{
-    CommittedRange, FinalizeClaim, LIFETIME_CAP, UnclaimedDiscard, UploadSessionRecord,
-    UploadSessionStatus, UploadSessionStore,
+    CommittedRange, FinalizeClaim, LIFETIME_CAP, UnclaimedDiscard, UnclaimedFail,
+    UploadSessionRecord, UploadSessionStatus, UploadSessionStore, expiry_after,
 };
 use super::{Clock, StoreError, StoreFuture, deadline};
 
@@ -493,6 +493,24 @@ impl InMemoryUploadSessions {
     pub fn with_default_ttl(clock: Arc<dyn Clock>) -> Self {
         Self::new(clock, LIFETIME_CAP)
     }
+
+    /// Move `entry` to `status`, and its expiry with it ([`expiry_after`]).
+    fn transition(
+        &self,
+        entry: &mut Entry<UploadSessionRecord>,
+        status: UploadSessionStatus,
+        now: Timestamp,
+    ) {
+        entry.expires_at = expiry_after(
+            entry.record.status,
+            status,
+            entry.record.created_at,
+            entry.expires_at,
+            self.ttl,
+            now,
+        );
+        entry.record.status = status;
+    }
 }
 
 impl UploadSessionStore for InMemoryUploadSessions {
@@ -507,13 +525,13 @@ impl UploadSessionStore for InMemoryUploadSessions {
             state.purge(now);
             let upload_id = record.upload_id.clone();
             let uploader = record.upload_user_id.clone();
-            state.sessions.insert(
-                upload_id.clone(),
-                Entry {
-                    record,
-                    expires_at: deadline(now, self.ttl),
-                },
-            );
+            let mut entry = Entry {
+                record,
+                expires_at: deadline(now, self.ttl),
+            };
+            let status = entry.record.status;
+            self.transition(&mut entry, status, now);
+            state.sessions.insert(upload_id.clone(), entry);
             tracing::debug!(%upload_id, %uploader, "opened upload session");
             Ok(())
         })
@@ -598,7 +616,7 @@ impl UploadSessionStore for InMemoryUploadSessions {
             let Some(entry) = state.sessions.get_mut(upload) else {
                 return Ok(None);
             };
-            entry.record.status = status;
+            self.transition(entry, status, now);
             tracing::debug!(%upload, status = status.as_str(), "set upload status");
             Ok(Some(entry.record.clone()))
         })
@@ -616,7 +634,7 @@ impl UploadSessionStore for InMemoryUploadSessions {
             let Some(entry) = state.sessions.get_mut(upload) else {
                 return Ok(None);
             };
-            entry.record.status = UploadSessionStatus::FailedProcessing;
+            self.transition(entry, UploadSessionStatus::FailedProcessing, now);
             entry.record.failure_code = Some(failure_code.to_owned());
             tracing::debug!(%upload, failure_code, "failed an upload session");
             Ok(Some(entry.record.clone()))
@@ -643,7 +661,7 @@ impl UploadSessionStore for InMemoryUploadSessions {
                 );
                 return Ok(FinalizeClaim::AlreadyClaimed);
             }
-            entry.record.status = UploadSessionStatus::WaitingForProcessing;
+            self.transition(entry, UploadSessionStatus::WaitingForProcessing, now);
             tracing::info!(%upload, "claimed finalization");
             Ok(FinalizeClaim::Won(Box::new(entry.record.clone())))
         })
@@ -707,6 +725,30 @@ impl UploadSessionStore for InMemoryUploadSessions {
             };
             tracing::info!(%upload, "discarded an unclaimed upload session");
             Ok(UnclaimedDiscard::Discarded(Box::new(removed.record)))
+        })
+    }
+
+    fn fail_unclaimed<'a>(
+        &'a self,
+        upload: &'a UploadId,
+        failure_code: &'a str,
+    ) -> StoreFuture<'a, UnclaimedFail> {
+        Box::pin(async move {
+            let now = self.clock.now();
+            let mut state = lock(&self.state);
+            state.purge(now);
+            let Some(entry) = state.sessions.get_mut(upload) else {
+                tracing::debug!(%upload, "an unclaimed failure found no session");
+                return Ok(UnclaimedFail::NotFound);
+            };
+            if !entry.record.status.is_evictable() {
+                tracing::debug!(%upload, "an unclaimed failure found the session claimed");
+                return Ok(UnclaimedFail::Claimed);
+            }
+            entry.record.status = UploadSessionStatus::FailedProcessing;
+            entry.record.failure_code = Some(failure_code.to_owned());
+            tracing::info!(%upload, failure_code, "failed an unclaimed upload session");
+            Ok(UnclaimedFail::Failed(Box::new(entry.record.clone())))
         })
     }
 

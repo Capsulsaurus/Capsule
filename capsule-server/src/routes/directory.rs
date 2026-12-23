@@ -88,6 +88,7 @@ use crate::directory::{
 use crate::ledger::LedgerEvent;
 use crate::ledger::directory::DirectoryCopy;
 use crate::membership::MembershipContext;
+use crate::problem::RetryAfterHeader;
 use crate::routes::devices::SessionsTag;
 use crate::store::{OwnerId, StoreError, UserId};
 
@@ -212,6 +213,9 @@ pub enum PublishRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -235,6 +239,9 @@ pub enum FetchRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -392,6 +399,7 @@ pub async fn fetch_device_directory(
     let unavailable = |error: StoreError| {
         tracing::error!(%error, user = %target, "a device directory could not be looked up");
         FetchRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DIRECTORY_UNAVAILABLE.into(),
         }
     };
@@ -443,6 +451,7 @@ impl PublishRejection {
     /// The store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::DIRECTORY_UNAVAILABLE.into(),
         }
     }

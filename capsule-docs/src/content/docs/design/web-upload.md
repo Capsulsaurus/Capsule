@@ -57,9 +57,9 @@ C1 (planned #1639). The opaque id follows the rule for share links (:rule[design
 
 C2 (planned #1639). An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one. Today a passphrase link that is no longer live answers `403`.
 
-C3. Caps on expiry, total bytes, file count, file size and single use are enforced when a drop session is created, and decided and reserved in one store operation, so two guests cannot both take the last slot.
+C3. Caps on expiry, total bytes, file count, file size and single use are enforced when a drop session is created, and decided and reserved in one store operation, so two guests cannot both take the last slot. A drop that is refused, fails or expires gives back what it reserved, also when the server was down as it expired.
 
-C4 (planned #1629). Quota is charged to the link's owner when the session is created ([](/design/quota/)). Today the owner's usage is checked and nothing is charged.
+C4. Quota is charged to the link's owner when the session is created ([](/design/quota/)).
 
 C5. Session creation is charged per source and then per link before the link is resolved, and a failing limiter refuses ([](/design/rate-limits/)).
 

@@ -59,10 +59,11 @@
 //!
 //! One upload path does reach it, narrowly. A session admitted `AlreadyAttributed` against
 //! another account's charge is charged for itself when that account releases the attribution
-//! ([`crate::upload::reservation`]), through [`charge_upload`], and a refusal discards the
-//! session rather than letting it store uncharged bytes. A session whose finalization is
-//! already claimed cannot be discarded — its bytes are all on the server and its finalizer owns
-//! its terminal write — so it alone is charged past the hard limit and a suspension.
+//! ([`crate::upload::reservation`]). It passed the one enforcement point when it was created, so
+//! it is charged past the hard limit rather than ended. A suspended account's session is failed
+//! with `error.quota.suspended` instead, unless its finalization is already claimed: its bytes
+//! are then all on the server and its finalizer owns its terminal write, so it is charged past
+//! the suspension too.
 //!
 //! That is a consequence of the design rather than a gap in it, and it is worth stating because
 //! it is easy to write a test that assumes an upload can push an account over and then to
@@ -946,6 +947,11 @@ impl QuotaContext {
     /// The ledger.
     pub fn quotas(&self) -> &dyn QuotaStore {
         self.quotas.as_ref()
+    }
+
+    /// The ledger, shared with a worker that outlives a request.
+    pub fn shared(&self) -> Arc<dyn QuotaStore> {
+        Arc::clone(&self.quotas)
     }
 
     /// The clock a crossing is stamped from.

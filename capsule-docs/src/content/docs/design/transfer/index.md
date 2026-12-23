@@ -73,13 +73,13 @@ I5. An index row never points at a missing blob: the blob is committed by atomic
 
 I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
 
-I7 (planned #1369). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. The deep verdict is not checked yet.
+I7. A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds.
 
-I8 (planned #1632). Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
+I8. Resume is driven by server truth, not client state. The committed set comes from `HEAD`, a session in flight from re-creating it, held blobs from the sync feed or a storage verdict. Client queues are rebuildable caches.
 
 I9. Every transfer step is idempotent. Re-creating a session, re-sending a chunk, re-finalizing, re-fetching a range and re-verifying all converge on the same state.
 
-I10 (planned #1635). Every session terminates. A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it. Today an expired session's stage file stays until the next boot.
+I10. Every session terminates. A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it by more than minutes.
 
 I11. The server never produces manifest bytes. Manifests travel as blobs and are served verbatim.
 
@@ -121,7 +121,7 @@ F3. An `fsync` error on an owner-ledger append seals that owner's ledger: the pr
 
 F4. Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
 
-F5 (planned #1593). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
+F5. A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. A disk that is full is not a failed flush: what was flushed is kept for the next attempt.
 
 :::
 
@@ -141,7 +141,7 @@ F9. A resumed download re-reads the prefix it holds and lands by rename only aft
 
 F10. The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
 
-F11 (planned #1635). A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
+F11. A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
 
 F12 (planned #1387). A client short of space keeps its partial download, pauses that class of work and sweeps only reclaimable cache. It never evicts a device-owned original, a canonical library file or a pinned representation to make room.
 
@@ -155,7 +155,7 @@ Rotted or lost bytes are found by a deep verify, the scrub, a failed read, or th
 
 F14. A committed row that names a missing blob is reported and never deleted to hide it.
 
-F15 (planned #1595). A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not.
+F15. A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not ([](/design/filesystem/maintenance/#repair)).
 
 :::
 
@@ -187,7 +187,7 @@ Client state is a cache of server truth plus the work the client has not yet han
 
 D1. A divergence resolves toward the server for what the server holds and toward the client for what only the client holds. Nothing is resolved by a client discarding something only it holds, or by the server inventing state.
 
-D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadline the server states travels as a duration and is judged on the server's clock. Today problem bodies give an instant.
+D2. Wall-clock disagreement is never a divergence. Every deadline the server states travels as a duration and is judged on the server's clock.
 
 :::
 
@@ -209,7 +209,7 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 
 - Write order: `capsule-server/tests/upload.rs::finalization_crash_between_rename_and_commit_leaves_no_dangling_reference` and `capsule-server/tests/upload.rs::a_crash_after_the_ledger_append_leaves_an_entry_and_never_a_row`.
 - Custody and receipt together: `capsule-server/tests/receipts.rs::a_fault_before_the_custody_commit_leaves_neither_row_nor_receipt` and its sibling after the commit.
-- Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
+- Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`, `capsule-server/tests/upload.rs::a_full_disk_at_the_finalize_commit_fails_with_storage_full`, `capsule-server/tests/drops.rs::a_full_disk_at_the_deposit_commit_is_reported_and_gives_the_link_back`.
 - No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
 - Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
 - Repair: `capsule-e2e/tests/case_18_repair_corrupt_blob.rs::e2e_case_18_a_push_repairs_a_blob_that_rotted_on_the_server`, `capsule-server/tests/upload.rs::a_corrupt_blob_is_uploaded_again_like_any_other`, and the interleavings in `capsule-server/src/loss/tests.rs`.
@@ -218,4 +218,4 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 
 ## Gaps
 
-Release conditions [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

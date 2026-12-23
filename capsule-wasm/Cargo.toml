@@ -31,3 +31,31 @@ wasm-bindgen = "=0.2.130"
 base64 = { workspace = true }
 hex = { workspace = true }
 uuid = { workspace = true }
+
+# ── The API client (`api.rs`) ─────────────────────────────────────────────────
+# What the client `build.rs` generates names, at the same floors `capsule-sdk` carries: `reqwest`
+# is the browser's own `fetch` on wasm32, so it links no TLS stack there, and `http`, `http-body`,
+# `futures-core` and `url` are its transport seam's types. `stream` reads an answer as it arrives,
+# which is what lets one past its cap be abandoned. All are in the lock file through the SDK.
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "json",
+    "stream",
+] }
+bytes = { workspace = true }
+futures-core = "0.3.34"
+http = { workspace = true }
+http-body = { workspace = true }
+http-body-util = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = "2.5.9"
+# Errors with members and `JSON.parse`/`JSON.stringify`, so a body crosses as the object the page
+# would have parsed itself. `wasm-bindgen`'s own companion crates, already under `reqwest`.
+js-sys = "0.3.107"
+wasm-bindgen-futures = "0.4.80"
+
+[build-dependencies]
+# The generator, as in `capsule-sdk/build.rs`; see the rationale there.
+spargen = { version = "0.8.0", default-features = false }
+serde_json = { workspace = true }

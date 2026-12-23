@@ -172,6 +172,7 @@ impl Server {
                 clock.clone(),
                 crate::quota::QuotaLimits::unlimited(),
             ),
+            Arc::new(crate::drop::InMemoryDrops::new()),
             clock.clone(),
             UploadPolicy::default(),
         );

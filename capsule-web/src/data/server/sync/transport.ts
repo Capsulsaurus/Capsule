@@ -5,12 +5,13 @@
  * The real implementation was `GrpcWebSyncTransport`, which framed a hand-rolled Protobuf
  * message into gRPC-web and reconciled a status that could arrive in headers *or* in a trailer
  * block. The feed now rides REST and the gRPC surface is gone entirely, so what
- * is left is [`RestSyncTransport`]: one `GET`, one JSON body, one status line.
+ * is left is [`RestSyncTransport`]: one call of the generated client.
  */
 
+import { apiFailure, openApi } from '@/lib/wasm';
 import {
-    decodeSyncResponse,
-    encodeSyncRequest,
+    readPage,
+    SyncDecodeError,
     type SyncRequest,
     type SyncResponse,
 } from './wire';
@@ -30,7 +31,7 @@ export interface SyncTransport {
  */
 export class SyncTransportError extends Error {
     constructor(
-        /** The HTTP status the server answered with. */
+        /** The HTTP status the server answered with, or `0` when nothing answered. */
         public readonly httpStatus: number,
         /** The stable `error.*` code, when the server sent one. */
         public readonly errorCode: string | undefined,
@@ -43,73 +44,42 @@ export class SyncTransportError extends Error {
 
 /** Everything the REST transport needs, injected so it stays free of app globals. */
 export interface RestTransportConfig {
-    /**
-     * The API origin, up to but not including `/v1`. The transport appends `/v1/sync`.
-     */
+    /** The API origin, up to but not including `/v1`. */
     baseUrl: string;
-    /** The `x-capsule-protocol` version the client speaks (`YYYY-MM-DD`). */
-    protocol: string;
     /** Returns the current bearer access token, or `null` when unauthenticated. */
     accessToken: () => string | null;
-    /** Injectable for tests; defaults to the global `fetch`. */
-    fetchImpl?: typeof fetch;
 }
-
-const FEED_PATH = '/v1/sync';
-const MD_PROTOCOL = 'x-capsule-protocol';
 
 /**
  * REST transport for the sync feed. One `GET` per page; the opaque cursor carries resumption.
  */
 export class RestSyncTransport implements SyncTransport {
-    private readonly fetchImpl: typeof fetch;
-
-    constructor(private readonly config: RestTransportConfig) {
-        this.fetchImpl = config.fetchImpl ?? fetch;
-    }
+    constructor(private readonly config: RestTransportConfig) {}
 
     async sync(request: SyncRequest): Promise<SyncResponse> {
-        const headers = new Headers({
-            accept: 'application/json',
-            [MD_PROTOCOL]: this.config.protocol,
-        });
-        const token = this.config.accessToken();
-        if (token) {
-            headers.set('authorization', `Bearer ${token}`);
+        const api = await openApi(
+            this.config.baseUrl,
+            this.config.accessToken() ?? undefined,
+        );
+        try {
+            return readPage(
+                await api.syncFeed(request.cursor, request.pageSize),
+            );
+        } catch (error) {
+            throw syncError(error);
         }
-
-        const url = `${this.config.baseUrl}${FEED_PATH}${encodeSyncRequest(request)}`;
-        const res = await this.fetchImpl(url, { method: 'GET', headers });
-
-        if (!res.ok) {
-            throw await problemError(res);
-        }
-        return decodeSyncResponse(await res.json());
     }
 }
 
 /**
- * Turn a non-2xx response into a [`SyncTransportError`], carrying the problem document's `code`
- * when there is one.
- *
- * Deliberately tolerant of a body that is not a problem document: a proxy, a load balancer or a
- * gateway timeout can answer on the server's behalf with HTML or with nothing at all, and a
- * transport that threw a `SyntaxError` there would report a JSON parse failure where the real
- * fault is "the server did not answer". The status is always available; the code is not.
+ * A failed call as this seam reports it: a refusal or a server that did not answer is a
+ * {@link SyncTransportError}, and a success that is not the page the contract describes is a
+ * {@link SyncDecodeError}.
  */
-async function problemError(res: Response): Promise<SyncTransportError> {
-    let code: string | undefined;
-    let detail: string | undefined;
-    try {
-        const body = (await res.json()) as { code?: unknown; detail?: unknown };
-        code = typeof body?.code === 'string' ? body.code : undefined;
-        detail = typeof body?.detail === 'string' ? body.detail : undefined;
-    } catch {
-        // Not a problem document. The status still is one.
-    }
-    return new SyncTransportError(
-        res.status,
-        code,
-        detail ?? `sync failed with HTTP ${res.status}`,
-    );
+function syncError(error: unknown): unknown {
+    const failure = apiFailure(error);
+    if (failure === null) return error;
+    return failure.status >= 200 && failure.status < 300
+        ? new SyncDecodeError(failure.message)
+        : new SyncTransportError(failure.status, failure.code, failure.message);
 }

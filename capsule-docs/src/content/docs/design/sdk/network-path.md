@@ -23,19 +23,15 @@ Every client, the command line and the native apps alike, reaches a server throu
 
 Without one path, each client would hold tokens, refresh them, negotiate versions, retry and report progress in its own way. The bugs would differ per platform, and a token would cross into code that logs it.
 
-Not every request goes through one seam yet. Hand-written beside the generated client are the requests that open, refresh and end a session, upload, ranged reads, album provisioning, storage verification and the four signed CBOR operations ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)). Their HTTP clients come from the same builder, so the TLS stack, the trusted roots and the handshake are the same, and they use the same session.
-
 ## Design
 
-A generated client covers plain requests. Around it the SDK adds a session, version negotiation, retry, path planning and an event stream. What is meant to stay hand-written is orchestration: the upload state machine, the sync cursor, the fetch loop.
+A generated client makes every request. Around it the SDK adds a session, version negotiation, retry, path planning and an event stream. What is meant to stay hand-written is orchestration: the upload state machine, the sync cursor, the fetch loop.
 
 ```mermaid title="Layers"
 flowchart TB
     A[CLI and native apps] --> F[Workflows: sign-in, push, fetch, sync]
     F --> G[Generated client]
-    F --> H[Hand-written requests]
     G --> S[Session, handshake, refresh]
-    H --> S
     S --> T[HTTP client, rustls]
 ```
 
@@ -45,13 +41,15 @@ flowchart TB
 
 S1. The SDK owns the session's tokens. No access or refresh token crosses the interface to a native app. The token that joins a password to its second factor does, because the app holds it while the person finds the code. It works once and opens nothing without the code.
 
-S2. A token is refreshed before it expires, and once more when the server refuses it. Concurrent refreshes become one. A call is replayed at most once, and only if its body can be sent again whole. The generated client replays only when the error code says the token was refused, since a wrong password also answers `401` and a replay would count it twice. A hand-written request replays on any `401`, so none may carry a password or a code.
+S2. A token is refreshed before it expires, and once more when the server refuses it. Concurrent refreshes become one. A call is replayed at most once, and only if its body can be sent again whole. The replay happens only when the error code says the token was refused, since a wrong password also answers `401` and a replay would count it twice.
 
 S3. Every request to a Capsule server carries this build's protocol handshake. A request to a place-name mirror carries none, and no session (:rule[design/places#N8]). A server that advertises a window or a client floor that excludes this build is remembered per origin, and later writes to it are refused before they leave. Reads are never refused locally, and neither is session upkeep. A read is a `GET`, `HEAD` or `OPTIONS`: a question asked by `POST`, storage verification among them, is refused like a write.
 
 S4. A write whose own answer first reveals that this build is too old has already landed and is reported as the server answered it. Reporting a landed write as failed would invite a duplicate.
 
-S5 (planned #1459). Every call to a declared operation leaves through the generated client.
+S5. Every call to a declared operation leaves through the generated client.
+
+S6. A certificate authority a user adds is trusted for its own server and no other. A session's request to a server other than the one it signed in at leaves on that server's own client.
 
 :::
 
@@ -61,7 +59,7 @@ T1. Retry, stall and marking follow [](/design/networking-adverse/), and the pla
 
 T2. In a native app, no upload or download starts on a connection that was dialled on an earlier path: the app reports each path change, and a new path generation builds a new client. Those in flight keep theirs until they end. The command line reports no path and keeps one client.
 
-T3 (planned #1461). Response bodies are bounded after decoding.
+T3. Response bodies are bounded after decoding ([](/design/networking/#http-transport)).
 
 :::
 
@@ -77,8 +75,8 @@ E3. An event holds offsets, sizes, counts, waits, content addresses, and asset a
 
 ## Validation
 
-`client/tests.rs::preflight_refresh_fires_through_client`, `client/tests.rs::a_persistent_401_is_surfaced_after_exactly_one_replay`, `client/tests.rs::every_request_carries_the_protocol_handshake`, `negotiation/tests.rs::the_latch_is_per_origin`, `negotiation/tests.rs::session_upkeep_is_never_refused_locally`, `path/tests.rs::a_new_generation_builds_a_new_client` and `events/tests.rs::a_dropped_connection_publishes_a_transport_reset_before_the_resend`.
+`client/tests.rs::preflight_refresh_fires_through_client`, `client/tests.rs::a_persistent_401_is_surfaced_after_exactly_one_replay`, `client/wire/tests.rs::a_401_that_does_not_refuse_the_token_is_not_replayed`, `client/wire/tests.rs::a_sessions_call_is_sent_on_its_servers_own_client`, `client/tests.rs::every_request_carries_the_protocol_handshake`, `negotiation/tests.rs::the_latch_is_per_origin`, `negotiation/tests.rs::session_upkeep_is_never_refused_locally`, `path/tests.rs::a_new_generation_builds_a_new_client` and `events/tests.rs::a_dropped_connection_publishes_a_transport_reset_before_the_resend`.
 
 ## Gaps
 
-[#1459](https://github.com/Capsulsaurus/Capsule/issues/1459), [#1461](https://github.com/Capsulsaurus/Capsule/issues/1461) and [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), the transfer scheduler.
+[#1387](https://github.com/Capsulsaurus/Capsule/issues/1387), the transfer scheduler.

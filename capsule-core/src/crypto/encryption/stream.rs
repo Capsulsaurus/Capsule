@@ -140,6 +140,25 @@ pub const fn ciphertext_len(plaintext_size: u64) -> u64 {
     HEADER_LEN as u64 + plaintext_size + chunk_count(plaintext_size) * TAG_LEN as u64
 }
 
+/// How much of an interrupted decryption's output can be taken up again
+/// ([`StreamDecryptor::take_held`]): of `written` plaintext bytes, those in whole chunks that are
+/// not the last of a `ciphertext_size`-byte ciphertext. What lies past it is cut off and opened
+/// again.
+#[must_use]
+pub const fn held_plaintext(written: u64, ciphertext_size: u64) -> u64 {
+    let before_last = ciphertext_size
+        .saturating_sub(HEADER_LEN as u64)
+        .div_ceil(CIPHERTEXT_CHUNK as u64)
+        .saturating_sub(1);
+    let whole = written / PLAINTEXT_CHUNK as u64;
+    let taken = if whole < before_last {
+        whole
+    } else {
+        before_last
+    };
+    taken * PLAINTEXT_CHUNK as u64
+}
+
 /// The STREAM-BE32 nonce of chunk `index`: `prefix(7) ‖ counter_be32(4) ‖ last_flag(1)`.
 fn chunk_nonce(nonce_prefix: &[u8; NONCE_PREFIX_LEN], index: u32, is_last: bool) -> [u8; 12] {
     let mut nonce = [0u8; 12];
@@ -604,6 +623,10 @@ impl<R: Read + io::Seek> CiphertextReader<R> {
 /// holder of the key sealed the chunk. With the signed chunk hashes
 /// ([`with_chunk_hashes`](Self::with_chunk_hashes)) each chunk is also the signer's own before it
 /// is opened, and a file with too few or too many chunks fails.
+///
+/// A decryption that stopped partway is taken up again from the plaintext it wrote: hand each
+/// whole chunk of it back through [`take_held`](Self::take_held), which returns the ciphertext it
+/// came from, then feed what follows.
 pub struct StreamDecryptor<W> {
     file_key: [u8; 32],
     id: StreamId,
@@ -658,15 +681,91 @@ impl<W: Write> StreamDecryptor<W> {
         self
     }
 
+    /// Take the next chunk as already opened: `plaintext` is what an earlier decryption of this
+    /// blob wrote for it. Returns the bytes of the blob it came from, for a content address over
+    /// the whole, and writes nothing. The first chunk brings the header with it.
+    ///
+    /// Only a chunk that is not the last can be taken, before any of the blob was fed
+    /// ([`held_plaintext`] says how much of a file qualifies). A chunk that was damaged on disk
+    /// seals to other ciphertext. The signed chunk hashes refuse it here, and without them the
+    /// content address over the whole does not match.
+    ///
+    /// # Panics
+    ///
+    /// When `plaintext` is not exactly [`PLAINTEXT_CHUNK`] bytes, or part of the blob was already
+    /// fed.
+    pub fn take_held(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, StreamError> {
+        assert!(
+            self.pending.is_empty() && plaintext.len() == PLAINTEXT_CHUNK,
+            "held plaintext is taken in whole chunks, before any ciphertext"
+        );
+        let taken = self.seal_held(plaintext);
+        self.failed |= taken.is_err();
+        taken
+    }
+
+    fn seal_held(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, StreamError> {
+        if self.failed {
+            return Err(StreamError::Auth(self.index));
+        }
+        let mut blob = Vec::with_capacity(HEADER_LEN + CIPHERTEXT_CHUNK);
+        if self.cipher.is_none() {
+            let cipher = blob_cipher(&self.file_key, &self.id).1;
+            blob.extend_from_slice(&cipher.header);
+            self.admit(cipher)?;
+        }
+        let nonce = chunk_nonce(&self.id.nonce_prefix, self.index, false);
+        let cipher = self.cipher.as_ref().ok_or(StreamError::Auth(self.index))?;
+        let chunk = cipher.seal(&nonce, plaintext);
+        self.check_hash(&chunk, false)?;
+        blob.extend_from_slice(&chunk);
+        self.advance()?;
+        Ok(blob)
+    }
+
+    /// The writer plaintext goes to.
+    pub fn get_mut(&mut self) -> &mut W {
+        &mut self.inner
+    }
+
+    /// Go on under `cipher`, unless it commits to another key than the manifest does.
+    fn admit(&mut self, cipher: BlobCipher) -> Result<(), StreamError> {
+        if self
+            .commitment
+            .is_some_and(|signed| signed != cipher.commitment)
+        {
+            return Err(HeaderError::Disagrees("key commitment").into());
+        }
+        self.cipher = Some(cipher);
+        Ok(())
+    }
+
+    /// Move to the next chunk. The counter never wraps: that would accept one nonce for two chunks.
+    fn advance(&mut self) -> Result<(), StreamError> {
+        self.index = self
+            .index
+            .checked_add(1)
+            .ok_or(StreamError::Auth(self.index))?;
+        Ok(())
+    }
+
+    /// Hold the ciphertext `chunk` at the current index to the signed hashes, when there are any.
+    fn check_hash(&self, chunk: &[u8], is_last: bool) -> Result<(), StreamError> {
+        match &self.hashes {
+            Some(hashes)
+                if !hashes.admits(self.index, chunk)
+                    || is_last != (self.index as usize + 1 == hashes.count()) =>
+            {
+                Err(StreamError::Chunk(self.index))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Open the first `len` pending bytes as the next chunk.
     fn open(&mut self, len: usize, is_last: bool) -> Result<(), StreamError> {
         let chunk = &self.pending[..len];
-        if let Some(hashes) = &self.hashes
-            && (!hashes.admits(self.index, chunk)
-                || is_last != (self.index as usize + 1 == hashes.count()))
-        {
-            return Err(StreamError::Chunk(self.index));
-        }
+        self.check_hash(chunk, is_last)?;
         let nonce = chunk_nonce(&self.id.nonce_prefix, self.index, is_last);
         let plaintext = self
             .cipher
@@ -687,23 +786,13 @@ impl<W: Write> StreamDecryptor<W> {
                     continue;
                 }
                 let cipher = open_header(&self.file_key, &self.id, &self.pending)?;
-                if self
-                    .commitment
-                    .is_some_and(|signed| signed != cipher.commitment)
-                {
-                    return Err(HeaderError::Disagrees("key commitment").into());
-                }
-                self.cipher = Some(cipher);
+                self.admit(cipher)?;
                 self.pending.drain(..HEADER_LEN);
             }
             while self.pending.len() > CIPHERTEXT_CHUNK {
                 self.open(CIPHERTEXT_CHUNK, false)?;
                 self.pending.drain(..CIPHERTEXT_CHUNK);
-                // The counter never wraps: that would accept one nonce for two chunks.
-                self.index = self
-                    .index
-                    .checked_add(1)
-                    .ok_or(StreamError::Auth(self.index))?;
+                self.advance()?;
             }
         }
         Ok(())

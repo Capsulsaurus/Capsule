@@ -95,7 +95,7 @@ use crate::federation::postgres::{PostgresCapabilities, PostgresPeers};
 use crate::federation::pull::postgres::PostgresPullJobs;
 use crate::federation::pull::pulled::postgres::{PeerBudgetCharge, PostgresPulledAlbums};
 use crate::federation::pull::pulled::{PeerCachingBudget, PulledAlbumReads};
-use crate::federation::pull::remote::{egress_client, rest};
+use crate::federation::pull::remote::PeerBackends;
 use crate::federation::pull::{
     Ed25519RequestSigner, InMemoryPullJobs, InMemoryPulledAlbums, PullJobs, PullWorker,
     PullWorkerParts, PulledAlbums, RemotePuller, RemotePullerParts, SystemJitter,
@@ -213,8 +213,8 @@ pub enum BootError {
         /// What went wrong; names the bundle's path, never its contents.
         detail: String,
     },
-    /// The egress pull worker's HTTP client could not be built. Only a federating deployment
-    /// builds one.
+    /// The egress pull worker's HTTP client could not be built, or a peer's private CA
+    /// (`FEDERATION_PEER_CA_BUNDLES`) could not be read. Only a federating deployment builds one.
     #[error("the federation pull's HTTP client could not be built: {detail}")]
     EgressClient {
         /// What reqwest reported.
@@ -334,6 +334,30 @@ impl Assembled {
         }))
     }
 
+    /// Start the upload sessions' upkeep ([`Upkeep`](crate::upload::upkeep::Upkeep)): one pass
+    /// every [`UPKEEP_TICK`](crate::upload::upkeep::UPKEEP_TICK), the first a tick after boot,
+    /// which has just run its own scrub.
+    pub fn spawn_upload_upkeep(&self) -> tokio::task::JoinHandle<()> {
+        use kynos::di::Provides as _;
+
+        use crate::upload::upkeep::{UPKEEP_TICK, Upkeep};
+
+        let mut upkeep = Upkeep::new(self.app.provide(), self.app.provide(), self.app.provide());
+        tracing::info!(
+            tick_secs = UPKEEP_TICK.as_secs(),
+            "starting the upload upkeep"
+        );
+        tokio::spawn(async move {
+            let mut ticks =
+                tokio::time::interval_at(tokio::time::Instant::now() + UPKEEP_TICK, UPKEEP_TICK);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticks.tick().await;
+                upkeep.pass().await;
+            }
+        })
+    }
+
     /// Start the expiry sweeper's loop, on the durable arm.
     ///
     /// One sweep every [`SWEEP_TICK`], the first straight away. Detached and harmless to stop
@@ -392,16 +416,24 @@ fn pull_worker(
     let signer = Ed25519RequestSigner::from_pkcs8(der).map_err(|error| BootError::SigningKey {
         detail: error.to_string(),
     })?;
-    let http = egress_client().map_err(|error| BootError::EgressClient {
-        detail: error.to_string(),
-    })?;
+    let egress = |detail: String| BootError::EgressClient { detail };
+    let anchors = config
+        .peer_ca_bundles
+        .iter()
+        .map(|(peer, path)| {
+            let roots = ca_bundle("FEDERATION_PEER_CA_BUNDLES", path).map_err(egress)?;
+            tracing::info!(%peer, bundle = %path.display(), roots = roots.len(), "trusting additional roots for one peer");
+            Ok((peer.clone(), roots))
+        })
+        .collect::<Result<_, BootError>>()?;
+    let backends = PeerBackends::egress(&anchors).map_err(|error| egress(error.to_string()))?;
     let puller = RemotePuller::new(RemotePullerParts {
         subscriptions: parts.subscriptions.clone(),
         peers: parts.peers.clone(),
         pulled: parts.pulled,
         rejected: parts.rejected,
         signer: Arc::new(signer),
-        backend: Arc::new(rest::ReqwestBackend::new(http)),
+        backends,
         clock: parts.clock.clone(),
         policy: parts.policy,
         server_id: PeerId::new(&config.server_domain),
@@ -615,26 +647,29 @@ fn state_stores(
     )
 }
 
-/// The trust anchors `OIDC_CA_BUNDLE` names, read once at boot.
+/// The trust anchors in the PEM bundle at `path`, which the variable `key` names, read once at
+/// boot.
 ///
 /// Refused rather than deferred, like the blob root: a bundle that cannot be read now is a
-/// provider every sign-in will fail against at handshake time, with a less legible error. An
+/// server every request will fail against at handshake time, with a less legible error. An
 /// empty bundle is refused too — an operator who named a file meant it to hold something.
-fn oidc_roots(path: &std::path::Path) -> Result<Vec<reqwest::Certificate>, BootError> {
+fn ca_bundle(key: &str, path: &std::path::Path) -> Result<Vec<reqwest::Certificate>, String> {
     let shown = path.display();
-    let pem = std::fs::read(path).map_err(|error| BootError::OidcClient {
-        detail: format!("OIDC_CA_BUNDLE `{shown}` could not be read: {error}"),
-    })?;
-    let roots =
-        reqwest::Certificate::from_pem_bundle(&pem).map_err(|error| BootError::OidcClient {
-            detail: format!("OIDC_CA_BUNDLE `{shown}` is not a PEM certificate bundle: {error}"),
-        })?;
+    let pem = std::fs::read(path)
+        .map_err(|error| format!("{key} `{shown}` could not be read: {error}"))?;
+    let roots = reqwest::Certificate::from_pem_bundle(&pem)
+        .map_err(|error| format!("{key} `{shown}` is not a PEM certificate bundle: {error}"))?;
     if roots.is_empty() {
-        return Err(BootError::OidcClient {
-            detail: format!("OIDC_CA_BUNDLE `{shown}` holds no certificate"),
-        });
+        return Err(format!("{key} `{shown}` holds no certificate"));
     }
-    tracing::info!(bundle = %shown, roots = roots.len(), "trusting additional roots for the identity provider");
+    Ok(roots)
+}
+
+/// The trust anchors `OIDC_CA_BUNDLE` names.
+fn oidc_roots(path: &std::path::Path) -> Result<Vec<reqwest::Certificate>, BootError> {
+    let roots =
+        ca_bundle("OIDC_CA_BUNDLE", path).map_err(|detail| BootError::OidcClient { detail })?;
+    tracing::info!(bundle = %path.display(), roots = roots.len(), "trusting additional roots for the identity provider");
     Ok(roots)
 }
 
@@ -1490,6 +1525,16 @@ fn compose(
             // index the rebuild and the scrub verify the ledger against (#757).
             .with_ledger(Arc::new(AnchoredLedger::new(ledger, index.clone())));
 
+    let upload = UploadContext::new(
+        uploads.clone(),
+        blobs.clone(),
+        index.clone(),
+        authority.clone(),
+        quota.clone(),
+        drops.clone(),
+        clock.clone(),
+        policy,
+    );
     let app = App::new(Modules {
         auth: AuthContext::new(AuthCollaborators {
             sessions,
@@ -1512,15 +1557,7 @@ fn compose(
             Arc::new(TotpCodes::new(config.server_domain.clone())),
         ),
         oidc,
-        upload: UploadContext::new(
-            uploads.clone(),
-            blobs.clone(),
-            index.clone(),
-            authority.clone(),
-            quota.clone(),
-            clock.clone(),
-            policy,
-        ),
+        upload: upload.clone(),
         sync: SyncContext::new(
             index.clone(),
             blobs.clone(),
@@ -1565,7 +1602,7 @@ fn compose(
         moderation: ModerationContext::new(moderation),
         share: ShareContext::new(shares, blobs.clone(), clock.clone())
             .with_served_budgets(config.share_served),
-        drops: DropContext::new(drops, uploads.clone(), blobs.clone(), clock.clone()),
+        drops: DropContext::new(drops, upload),
         counters,
         activity: ActivityContext::new(activity, clock.clone()),
         health: HealthContext::new(readiness),

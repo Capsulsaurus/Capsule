@@ -48,6 +48,21 @@ fn opens_with_the_banner_and_ends_with_one_newline() {
 }
 
 #[test]
+fn drops_the_stream_glue_and_only_the_doc_comment_above_it() {
+    let glue = "/**\n * The `ReadableStreamType` enum.\n */\n\nexport type ReadableStreamType = \
+                \"bytes\";\n\nexport class IntoUnderlyingSource {\n  cancel(): void;\n}\n\n";
+    let emitted = EMITTED.replace(
+        "export class ShareScope",
+        &format!("{glue}export class ShareScope"),
+    );
+    assert_ne!(emitted, EMITTED);
+    let out = digest(&emitted).unwrap();
+    assert!(!out.contains("ReadableStream") && !out.contains("cancel()"));
+    assert!(out.contains("Whether the link is passphrase-protected."));
+    assert!(out.contains("export class ShareScope {\n  private constructor();\n"));
+}
+
+#[test]
 fn is_deterministic() {
     assert_eq!(digest(EMITTED).unwrap(), digest(EMITTED).unwrap());
 }

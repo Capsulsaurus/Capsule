@@ -55,7 +55,10 @@
 //!
 //! [Web Upload]: https://docs/design/web-upload/
 //!
-//! Errors cross the boundary as a **stable machine code string** (`Error.message`), never a
+//! The [`CapsuleApi`] class is the third surface: every call the web client makes to its server,
+//! through the client generated from the committed contract (the `api` module).
+//!
+//! In the open and drop paths errors cross the boundary as a **stable machine code string** (`Error.message`), never a
 //! localized sentence — the web viewer maps the code to an i18n catalog key. The codes are
 //! defined in this crate's private `err` module.
 //!
@@ -80,6 +83,10 @@ use capsule_core::sharing::{
 };
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
+
+mod api;
+
+pub use api::{CapsuleApi, protocol_version};
 
 /// Stable machine error codes returned across the JS boundary (as `Error.message`). The web
 /// viewer maps each to an i18n catalog key; they are **not** user-facing prose themselves.

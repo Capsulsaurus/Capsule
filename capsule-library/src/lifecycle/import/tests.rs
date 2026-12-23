@@ -133,6 +133,7 @@ impl StorageVerifier for CannedServer {
                     stored: self.durable,
                     indexed: self.durable,
                     retrievable: self.durable,
+                    deep: Some(crate::library::DeepResult::Intact),
                 })
                 .collect(),
             checked_at: "2026-10-22T00:00:00Z".into(),

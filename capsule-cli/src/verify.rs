@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::future::Future;
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_library::library::{BlobRole, StorageVerdict, release_is_safe};
+use capsule_library::library::{BlobRole, DeepResult, StorageVerdict, release_blobs};
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::verify::{AssetQuery, VerifiedAttestation, VerifyError};
 use serde::Serialize;
@@ -81,7 +81,7 @@ pub enum AssetVerifyStatus {
 /// Why an asset failed, in the shape `--json` reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AssetVerifyFailure {
-    /// A stable name for where the asset stopped: `unknown_asset`, `no_chain`,
+    /// A stable name for where the asset stopped: `unknown_asset`,
     /// `verify_unavailable`, `attestation_rejected`, `missing_verdict` or `attestation_store`.
     pub kind: &'static str,
     /// The server's stable `error.*` code, when it supplied one.
@@ -132,6 +132,10 @@ pub struct BlobVerifyOutcome {
     pub indexed: bool,
     /// Nothing is withholding it.
     pub retrievable: bool,
+    /// What a `--deep` run's re-read found: `intact`, `corrupt`, `rate_limited`, or `unknown`.
+    /// Absent when the bytes were not re-read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deep: Option<&'static str>,
 }
 
 /// What a verify run found for one asset — one line of the `--json` report.
@@ -165,17 +169,15 @@ impl AssetVerifyOutcome {
     }
 
     /// The outcome of a verdict answering for `declared`. Durable only under the release gate's
-    /// own predicate ([`release_is_safe`]: `durable`, a non-empty blob list, every blob safely
-    /// stored) **and** when every declared hash is among the blobs the verdict re-checks — a
-    /// verdict that drops a declared blob has not confirmed it, whatever its aggregate says.
+    /// own predicate ([`StorageVerdict::holds`]: a verdict that drops a declared blob has not
+    /// confirmed it, whatever its aggregate says), and never when a deep check found a declared
+    /// blob's bytes damaged.
     fn answered(verdict: &StorageVerdict, declared: &[Hash32]) -> Self {
-        let covers_declared = declared.iter().all(|hash| {
-            verdict
-                .blobs
-                .iter()
-                .any(|blob| blob.hash == *hash && blob.safely_stored())
-        });
-        let durable = release_is_safe(verdict, true) && covers_declared;
+        let damaged = verdict
+            .blobs
+            .iter()
+            .any(|blob| blob.deep == Some(DeepResult::Corrupt));
+        let durable = verdict.holds(declared) && !damaged;
         Self {
             asset_id: verdict.asset_id.to_string(),
             status: if durable {
@@ -193,11 +195,21 @@ impl AssetVerifyOutcome {
                     stored: blob.stored,
                     indexed: blob.indexed,
                     retrievable: blob.retrievable,
+                    deep: blob.deep.map(deep_name),
                 })
                 .collect(),
             attestation_stored: false,
             error: None,
         }
+    }
+}
+
+fn deep_name(deep: DeepResult) -> &'static str {
+    match deep {
+        DeepResult::Intact => "intact",
+        DeepResult::Corrupt => "corrupt",
+        DeepResult::RateLimited => "rate_limited",
+        DeepResult::Unknown => "unknown",
     }
 }
 
@@ -252,24 +264,17 @@ impl VerifySummary {
     }
 }
 
-/// The query an asset declares: its original ciphertext and, when the head binds one, its sealed
-/// metadata blob — the blobs a release of its original waits on.
+/// The query an asset declares: the blobs a release of its original waits on ([`release_blobs`]).
 fn declared_query(workspace: &Workspace, asset_id: Uuid) -> Result<AssetQuery, AssetVerifyFailure> {
     let asset = workspace.asset(&asset_id).ok_or_else(|| {
         AssetVerifyFailure::new("unknown_asset", "the library holds no such asset")
     })?;
-    let head = &asset
-        .chain
-        .records()
-        .last()
-        .ok_or_else(|| AssetVerifyFailure::new("no_chain", "the asset has no provenance chain"))?
-        .manifest
-        .core;
-    let mut blob_hashes: Vec<Hash32> = vec![head.ciphertext_hash];
-    blob_hashes.extend(head.metadata_blob_hash);
     Ok(AssetQuery {
         asset_id,
-        blob_hashes,
+        blob_hashes: release_blobs(asset)
+            .iter()
+            .map(|blob| blob.ciphertext_hash)
+            .collect(),
     })
 }
 
@@ -454,6 +459,19 @@ pub fn summary_line(summary: &VerifySummary) -> String {
 pub fn problem_line(outcome: &AssetVerifyOutcome) -> String {
     if let Some(error) = &outcome.error {
         return format!("asset {} failed: {}", outcome.asset_id, error.message);
+    }
+    let damaged: Vec<&str> = outcome
+        .blobs
+        .iter()
+        .filter(|b| b.deep == Some("corrupt"))
+        .map(|b| b.role)
+        .collect();
+    if !damaged.is_empty() {
+        return format!(
+            "asset {} is damaged on the server ({}); keep this copy",
+            outcome.asset_id,
+            damaged.join(", ")
+        );
     }
     let missing: Vec<&str> = outcome
         .blobs

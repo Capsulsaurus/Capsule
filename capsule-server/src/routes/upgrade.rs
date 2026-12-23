@@ -49,6 +49,7 @@ use crate::album::{AlbumContext, UpgradeOutcome, UpgradeQuiescence};
 use crate::auth::AccessToken;
 use crate::body::{CodedMedia, OpaqueBody};
 use crate::directory::DeviceDirectoryContext;
+use crate::problem::RetryAfterHeader;
 use crate::routes::albums::AlbumsTag;
 use crate::store::{AlbumId, OwnerId, UserId};
 use crate::upload::UploadContext;
@@ -164,6 +165,9 @@ pub enum UpgradeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -186,6 +190,7 @@ impl UpgradeRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::ALBUM_UNAVAILABLE.into(),
         }
     }
@@ -215,6 +220,9 @@ pub enum PhaseRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -228,6 +236,7 @@ impl From<UpgradeRejection> for PhaseRejection {
         match rejection {
             UpgradeRejection::NotFound { code } => Self::NotFound { code },
             _ => Self::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ALBUM_UNAVAILABLE.into(),
             },
         }
@@ -279,6 +288,9 @@ pub enum AbortRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -291,6 +303,7 @@ impl From<UpgradeRejection> for AbortRejection {
             }
             UpgradeRejection::Malformed { detail, code } => Self::Malformed { detail, code },
             _ => Self::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ALBUM_UNAVAILABLE.into(),
             },
         }
@@ -470,6 +483,7 @@ pub async fn abort_album_upgrade(
         .map_err(|error| {
             tracing::error!(%error, %album, "the album store could not end an upgrade");
             AbortRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::ALBUM_UNAVAILABLE.into(),
             }
         })? {

@@ -137,6 +137,7 @@ use crate::federation::{
 };
 use crate::membership::{Membership, MembershipContext};
 use crate::moderation::{self, FederatedReport, ModerationContext, NotActive};
+use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, UserId};
 
 /// The federation surface: the capability a peer server pulls a shared album with.
@@ -414,6 +415,9 @@ pub enum MintRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -432,6 +436,7 @@ impl MintRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_UNAVAILABLE.into(),
         }
     }
@@ -466,6 +471,9 @@ pub enum RevokeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -536,6 +544,9 @@ pub enum RefreshRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -552,6 +563,7 @@ impl From<Refusal> for RefreshRejection {
                 code: error_codes::FEDERATION_RATE_BUDGET_EXCEEDED.into(),
             },
             Refusal::Unavailable => Self::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             },
         }
@@ -822,6 +834,7 @@ pub async fn revoke_capability(
     let record = albums.albums().read(&album).await.map_err(|error| {
         tracing::error!(%error, %album, "the album store could not answer a capability revoke");
         RevokeRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_UNAVAILABLE.into(),
         }
     })?;
@@ -841,6 +854,7 @@ pub async fn revoke_capability(
         .map_err(|error| {
             tracing::error!(%error, %album, "the capability store could not be read for a revoke");
             RevokeRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             }
         })?;
@@ -852,7 +866,7 @@ pub async fn revoke_capability(
                 .await
                 .map_err(|error| {
                     tracing::error!(%error, %album, jti = %path.jti, "a capability could not be revoked");
-                    RevokeRejection::Unavailable {
+                    RevokeRejection::Unavailable { retry: RetryAfterHeader::outage(),
                         code: error_codes::FEDERATION_UNAVAILABLE.into(),
                     }
                 })?;
@@ -924,7 +938,7 @@ pub async fn refresh_capability(
         .await
         .map_err(|error| {
             tracing::error!(%error, album = %predecessor.album_id, "the membership store could not answer a refresh");
-            RefreshRejection::Unavailable {
+            RefreshRejection::Unavailable { retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             }
         })? {
@@ -961,6 +975,7 @@ pub async fn refresh_capability(
         .map_err(|error| {
             tracing::error!(%error, "a successor capability could not be signed");
             RefreshRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             }
         })?;
@@ -986,6 +1001,7 @@ pub async fn refresh_capability(
         .map_err(|error| {
             tracing::error!(%error, jti = %predecessor.jti, "a capability could not be refreshed");
             RefreshRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::FEDERATION_UNAVAILABLE.into(),
             }
         })?;
@@ -1005,6 +1021,7 @@ pub async fn refresh_capability(
             let token = federation.codec().sign(&record.grant()).map_err(|error| {
                 tracing::error!(%error, jti = %record.jti, "a stored grant could not be re-signed");
                 RefreshRejection::Unavailable {
+                    retry: RetryAfterHeader::outage(),
                     code: error_codes::FEDERATION_UNAVAILABLE.into(),
                 }
             })?;
@@ -1165,6 +1182,9 @@ pub enum ReportRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -1179,6 +1199,7 @@ impl ReportRejection {
     /// A collaborator could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::MODERATION_UNAVAILABLE.into(),
         }
     }

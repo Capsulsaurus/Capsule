@@ -65,24 +65,23 @@ fn an_unmapped_status_still_gets_a_code() {
     assert_eq!(coded["code"], UNMAPPED);
 }
 
-/// The retry instant is read from the member every throttled answer carries, and from
-/// nothing else.
+/// The header is how far off the instant is, never negative, and an outage names its own wait.
 #[test]
-fn the_retry_instant_is_the_problems_own_member() {
+fn a_retry_after_header_is_the_wait_left() {
+    let now = jiff::Timestamp::from_second(1_700_000_000).unwrap();
+    let after = |millis| now + jiff::SignedDuration::from_millis(millis);
+    assert_eq!(RetryAfterHeader::until(after(60_000), now).retry_after, 60);
     assert_eq!(
-        retry_instant(
-            br#"{"status":429,"code":"error.upload.rate_limited","retry_after":1700000060}"#
-        ),
-        Some(1_700_000_060)
+        RetryAfterHeader::until(after(59_001), now).retry_after,
+        60,
+        "part of a second is waited out whole"
     );
-    for body in [
-        &br#"{"status":503,"code":"error.request.failed"}"#[..],
-        br#"{"retry_after":"soon"}"#,
-        br#"{"retry_after":-5}"#,
-        b"not json",
-    ] {
-        assert_eq!(retry_instant(body), None);
-    }
+    assert_eq!(
+        RetryAfterHeader::until(after(-1_000), now).retry_after,
+        0,
+        "an instant already past is \"retry now\""
+    );
+    assert_eq!(RetryAfterHeader::outage().retry_after, 30);
 }
 
 /// The media-type test is the guard that keeps ciphertext off this path.

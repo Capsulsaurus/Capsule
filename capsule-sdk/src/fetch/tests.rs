@@ -291,10 +291,10 @@ async fn an_unauthenticated_session_fails_the_fetch_without_retrying() {
 /// fetch loop applies to a range outcome.
 fn fetch_error_for(error: &crate::auth::AuthError) -> FetchError {
     match session_failure(error) {
-        RangeOutcome::Unauthenticated { code, message } => {
+        StreamedRange::Unauthenticated { code, message } => {
             FetchError::Unauthenticated { code, message }
         }
-        RangeOutcome::Status { status, code } => classify_status(status, code),
+        StreamedRange::Status { status, code } => classify_status(status, code),
         other => panic!("a session failure carries no bytes, got {other:?}"),
     }
 }
@@ -1856,7 +1856,7 @@ async fn a_file_download_resumes_from_the_partial_after_a_restart() {
 }
 
 /// A partial whose bytes are not the blob's is discarded on verify and never renamed into
-/// place; the next attempt starts from zero and lands the real blob.
+/// place; the same call starts over from zero and lands the real blob.
 #[tokio::test]
 async fn a_corrupt_partial_is_discarded_and_never_renamed() {
     let dir = tempfile::tempdir().unwrap();
@@ -1865,25 +1865,132 @@ async fn a_corrupt_partial_is_discarded_and_never_renamed() {
     let hash = sha(&data);
     std::fs::write(partial_path(&dest), vec![0xFF; 1_500]).unwrap();
 
-    let source = ServesThenFails::new(&data, None);
+    // Two windows complete the partial; its bytes do not verify, and the source then dies.
+    let source = ServesThenFails::new(&data, Some(2));
     let err = file_fetcher()
         .fetch_to_file(&source, &hash, data.len() as u64, &dest)
         .await
-        .expect_err("the spliced bytes do not verify");
-    assert!(matches!(err, FetchError::IntegrityFailed { .. }), "{err:?}");
-    assert_eq!(source.starts().first(), Some(&1_500), "it resumed first");
+        .expect_err("the source dies on the second attempt");
+    assert!(matches!(err, FetchError::Transient(_)), "{err:?}");
+    assert_eq!(source.starts(), vec![1_500, 2_500, 0], "resumed, then over");
     assert!(
         !dest.exists(),
         "an unverified file is never renamed into place"
     );
     assert!(!partial_path(&dest).exists(), "the corrupt partial is gone");
 
-    let retry = ServesThenFails::new(&data, None);
+    std::fs::write(partial_path(&dest), vec![0xFF; 1_500]).unwrap();
+    let source = ServesThenFails::new(&data, None);
     file_fetcher()
-        .fetch_to_file(&retry, &hash, data.len() as u64, &dest)
+        .fetch_to_file(&source, &hash, data.len() as u64, &dest)
         .await
-        .expect("the retry lands");
-    assert_eq!(retry.starts().first(), Some(&0));
+        .expect("the second attempt lands");
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+}
+
+/// A flush that refuses the first `refusals` times it is asked, with `kind`.
+fn refusing_flush(
+    refusals: usize,
+    kind: std::io::ErrorKind,
+) -> impl FnMut(&std::fs::File) -> std::io::Result<()> + Send {
+    let mut left = refusals;
+    move |file| {
+        if left > 0 {
+            left -= 1;
+            return Err(kind.into());
+        }
+        file.sync_data()
+    }
+}
+
+/// After a failed flush nothing says which bytes of the partial were saved, so the download
+/// starts over from the first byte instead of resuming, and lands.
+#[tokio::test]
+async fn a_failed_flush_starts_the_download_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("blob");
+    let data = bytes(2_500);
+    let source = ServesThenFails::new(&data, None);
+    file_fetcher()
+        .fetch_to_file_flushing(
+            &source,
+            &sha(&data),
+            data.len() as u64,
+            &dest,
+            refusing_flush(1, std::io::ErrorKind::Other),
+        )
+        .await
+        .expect("the second attempt lands");
+    assert_eq!(source.starts(), vec![0, 0, 1_000, 2_000]);
+    assert_eq!(std::fs::read(&dest).unwrap(), data);
+}
+
+/// A second failed flush is this device's storage failing, and says so; nothing is left behind
+/// for a later attempt to trust.
+#[tokio::test]
+async fn a_second_failed_flush_is_a_local_storage_fault() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("blob");
+    let data = bytes(2_500);
+    let source = ServesThenFails::new(&data, None);
+    let err = file_fetcher()
+        .fetch_to_file_flushing(
+            &source,
+            &sha(&data),
+            data.len() as u64,
+            &dest,
+            refusing_flush(2, std::io::ErrorKind::Other),
+        )
+        .await
+        .expect_err("the disk refuses twice");
+    assert!(matches!(err, FetchError::LocalStorage(_)), "{err:?}");
+    assert_eq!(
+        source.starts(),
+        vec![0, 0],
+        "it is not retried a third time"
+    );
+    assert!(!dest.exists());
+    assert!(!partial_path(&dest).exists());
+}
+
+/// A full disk keeps the windows that were flushed: the download resumes from them once there
+/// is space.
+#[tokio::test]
+async fn a_full_disk_keeps_the_flushed_part_of_the_partial() {
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("blob");
+    let data = bytes(3_500);
+    let source = ServesThenFails::new(&data, None);
+    let mut flushes = 0;
+    let err = file_fetcher()
+        .fetch_to_file_flushing(
+            &source,
+            &sha(&data),
+            data.len() as u64,
+            &dest,
+            move |file: &std::fs::File| {
+                flushes += 1;
+                if flushes > 2 {
+                    return Err(std::io::ErrorKind::StorageFull.into());
+                }
+                file.sync_data()
+            },
+        )
+        .await
+        .expect_err("the disk is full");
+    assert!(matches!(err, FetchError::Sink(_)), "{err:?}");
+    assert_eq!(
+        std::fs::read(partial_path(&dest)).unwrap(),
+        data[..2_000],
+        "the unflushed third window is cut off"
+    );
+
+    let resumed = ServesThenFails::new(&data, None);
+    file_fetcher()
+        .fetch_to_file(&resumed, &sha(&data), data.len() as u64, &dest)
+        .await
+        .expect("it lands once there is space");
+    assert_eq!(resumed.starts(), vec![2_000, 3_000]);
     assert_eq!(std::fs::read(&dest).unwrap(), data);
 }
 

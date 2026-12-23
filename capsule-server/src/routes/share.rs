@@ -51,8 +51,9 @@ use crate::activity::{ActivityContext, ActivityKind, Served as ServedTo};
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
-use crate::counter::{CounterContext, CounterKey, Refusal, budgets, unix_seconds};
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::moderation::{self, ModerationContext, NotActive};
+use crate::problem::RetryAfterHeader;
 use crate::quota::{QuotaContext, WriteClass};
 use crate::serve::BlobSource;
 use crate::share::{
@@ -230,6 +231,9 @@ pub enum IssueShareRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -240,6 +244,7 @@ impl From<NotActive> for IssueShareRejection {
                 code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
             },
             NotActive::Unavailable => Self::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             },
         }
@@ -278,10 +283,13 @@ pub enum ShareRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
-        /// When the caller may retry, as Unix seconds. An **upper** bound: one limiter window,
+        /// How long to wait before retrying, in seconds. An **upper** bound: one limiter window,
         /// by which time a live window has lapsed and freed room.
         #[problem(extension)]
         retry_after: u64,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 
     /// The store could not answer.
@@ -296,6 +304,9 @@ pub enum ShareRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -387,7 +398,7 @@ pub async fn issue_share(
         .await
         .map_err(|error| {
             tracing::error!(%error, %owner, "the task storing a share's metadata record did not finish");
-            IssueShareRejection::Unavailable {
+            IssueShareRejection::Unavailable { retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             }
         })??;
@@ -411,6 +422,7 @@ pub async fn issue_share(
         .map_err(|error| {
             tracing::error!(%error, %owner, "the share store could not issue");
             IssueShareRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             }
         })?;
@@ -463,6 +475,7 @@ pub async fn revoke_share(
         .map_err(|error| {
             tracing::error!(%error, %owner, "the share store could not revoke");
             IssueShareRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             }
         })?;
@@ -744,6 +757,7 @@ async fn admit_metadata_growth(
         .map_err(|error| {
             tracing::error!(%error, %owner, "the quota ledger could not answer");
             IssueShareRejection::Unavailable {
+                retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             }
         })?;
@@ -785,6 +799,7 @@ async fn store_metadata_record(
         tracing::error!(%error, %owner, "the blob store could not hold a share's metadata record");
         release_metadata_charge(&quota, &owner, &metadata, charge).await;
         return Err(IssueShareRejection::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::SHARE_UNAVAILABLE.into(),
         });
     }
@@ -819,7 +834,7 @@ async fn charge_metadata(
         .await
         .map_err(|error| {
             tracing::error!(%error, %owner, "the quota ledger could not charge a share's metadata record");
-            IssueShareRejection::Unavailable {
+            IssueShareRejection::Unavailable { retry: RetryAfterHeader::outage(),
                 code: error_codes::SHARE_UNAVAILABLE.into(),
             }
         })?;
@@ -884,11 +899,12 @@ impl IssueShareRejection {
 impl From<Refusal> for ShareRejection {
     fn from(refusal: Refusal) -> Self {
         match refusal {
-            Refusal::Limited { retry_after } => Self::RateLimited {
+            Refusal::Limited { retry_after, now } => Self::RateLimited {
                 code: error_codes::SHARE_RATE_LIMITED.into(),
-                retry_after: unix_seconds(retry_after),
+                retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+                retry: RetryAfterHeader::until(retry_after, now),
             },
-            Refusal::AtCapacity { retry_after } => Self::at_capacity(retry_after),
+            Refusal::AtCapacity { retry_after, now } => Self::at_capacity(retry_after, now),
             Refusal::Unreachable => Self::unavailable(),
         }
     }
@@ -898,6 +914,7 @@ impl ShareRejection {
     /// A store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::SHARE_UNAVAILABLE.into(),
         }
     }
@@ -908,10 +925,11 @@ impl ShareRejection {
     /// itself inside the window, so the caller is told to wait rather than told the server is
     /// broken. Deliberately still distinct from the indistinguishable `404` — a `404` that was
     /// really a capacity refusal would teach a legitimate viewer that a live link is dead.
-    fn at_capacity(retry_after: jiff::Timestamp) -> Self {
+    fn at_capacity(retry_after: jiff::Timestamp, now: jiff::Timestamp) -> Self {
         Self::RateLimited {
             code: error_codes::SHARE_AT_CAPACITY.into(),
-            retry_after: unix_seconds(retry_after),
+            retry_after: RetryAfterHeader::until(retry_after, now).retry_after,
+            retry: RetryAfterHeader::until(retry_after, now),
         }
     }
 }

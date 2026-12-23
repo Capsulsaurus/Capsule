@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::AccessToken;
 use crate::moderation::{ModerationContext, Standing};
+use crate::problem::RetryAfterHeader;
 use crate::store::UserId;
 
 /// The moderation surface: what was done to this account, and whether it may write.
@@ -79,6 +80,9 @@ pub enum ModerationRecordRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -133,6 +137,7 @@ impl ModerationRecordRejection {
     /// The store could not answer.
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::MODERATION_UNAVAILABLE.into(),
         }
     }

@@ -10,7 +10,7 @@
 // open/decrypt one — only the album owner's native client, holding the Drop Key private half, can
 // adopt.
 
-import init, {
+import {
     dropPassphraseProof,
     sealDrop,
     type WasmSealedDrop,
@@ -93,20 +93,4 @@ export function sealAsset(
         sealDrop(plaintext, dropPubkey, contentType),
         suggestedFilename,
     );
-}
-
-let initialized: Promise<unknown> | null = null;
-
-/**
- * Initialize the wasm module exactly once. In the browser call with no argument — the generated
- * glue fetches its sibling `.wasm`. Tests (and any non-browser host) pass the wasm bytes/module
- * explicitly. Shares the same singleton discipline as `share-open.ts::initShareWasm`.
- */
-export function initDropWasm(
-    input?: Parameters<typeof init>[0],
-): Promise<unknown> {
-    if (!initialized) {
-        initialized = init(input);
-    }
-    return initialized;
 }

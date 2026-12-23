@@ -26,8 +26,9 @@ import * as wasm from '@/generated/wasm/capsule_wasm';
 import initKat, {
     sealDropDerand,
 } from '@/generated/wasm-kat/capsule_wasm';
-import { dropPassphraseProof, initDropWasm, sealDrop } from './drop-seal';
+import { dropPassphraseProof, sealDrop } from './drop-seal';
 import { sha256Hex } from './drop-upload';
+import { loadWasm } from './test-server';
 
 interface Fixture {
     dropSeedHex: string;
@@ -67,11 +68,7 @@ const bytes = (b64: string): Uint8Array<ArrayBuffer> =>
     new Uint8Array(Buffer.from(b64, 'base64'));
 
 beforeAll(async () => {
-    await initDropWasm({
-        module_or_path: readFileSync(
-            new URL('../generated/wasm/capsule_wasm_bg.wasm', import.meta.url),
-        ),
-    });
+    await loadWasm();
     await initKat({
         module_or_path: readFileSync(
             new URL(

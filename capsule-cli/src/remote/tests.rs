@@ -45,7 +45,8 @@ static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Clear every endpoint variable, run `f`, and restore the prior values.
 fn with_clean_env<T>(f: impl FnOnce() -> T) -> T {
-    const VARS: [&str; 5] = [
+    const VARS: [&str; 6] = [
+        "CAPSULE_CA_FILE",
         "CAPSULE_ENDPOINT",
         "CAPSULE_AUTH_ENDPOINT",
         "CAPSULE_SYNC_ENDPOINT",
@@ -127,6 +128,29 @@ fn a_trailing_slash_does_not_double_up() {
     assert_eq!(cfg.auth_endpoint, "http://host:3000/v1/auth");
     assert_eq!(cfg.sync_endpoint, "http://host:3000");
     assert_eq!(cfg.upload_endpoint, "http://host:3000/v1/upload");
+}
+
+/// `CAPSULE_CA_FILE` is trusted for the configured server and no other, and a file that cannot
+/// be used trusts nothing rather than failing a command that may reach no server.
+#[test]
+fn a_ca_file_is_trusted_for_the_configured_server_alone() {
+    use capsule_sdk::net::trust::anchors_for;
+
+    let trust = |file: &str| {
+        let file = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+        with_clean_env(|| {
+            unsafe {
+                std::env::set_var("CAPSULE_ENDPOINT", "https://private.example:8443");
+                std::env::set_var("CAPSULE_CA_FILE", &file);
+            }
+            RemoteConfig::from_env().trust_configured_ca();
+        });
+    };
+    trust("no-such-file.pem");
+    assert!(anchors_for("https://private.example:8443").is_empty());
+    trust("private-ca.pem");
+    assert_eq!(anchors_for("https://private.example:8443/v1/auth").len(), 1);
+    assert!(anchors_for("https://private.example").is_empty());
 }
 
 /// Split deployments (auth behind one ingress, sync behind another) stay expressible.
@@ -589,6 +613,7 @@ impl StorageVerifier for HoldsOnly {
                     stored: durable,
                     indexed: durable,
                     retrievable: durable,
+                    deep: Some(capsule_library::library::DeepResult::Intact),
                 })
                 .collect(),
             checked_at: "2026-10-22T00:00:00Z".into(),
@@ -610,7 +635,12 @@ fn a_move_release_deletes_only_the_sources_the_server_holds() {
     let scratch = Scratch::new();
     let (ws, moved) = moved_library(&scratch, &[b"held", b"not yet held"]);
 
-    let summary = release_sources(&ws, &HoldsOnly(vec![moved[0].asset_id]), &moved);
+    let mut summary = MoveReleaseSummary::default();
+    release_sources(
+        &HoldsOnly(vec![moved[0].asset_id]),
+        read_back(&ws, moved.iter()),
+        &mut summary,
+    );
 
     assert_eq!((summary.released, summary.kept), (1, 1));
     assert!(
@@ -640,14 +670,19 @@ fn a_source_naming_an_unknown_asset_is_kept() {
     let (ws, mut moved) = moved_library(&scratch, &[b"orphan"]);
     moved[0].asset_id = Uuid::now_v7();
 
-    let summary = release_sources(&ws, &HoldsOnly(vec![moved[0].asset_id]), &moved);
+    let mut summary = MoveReleaseSummary::default();
+    release_sources(
+        &HoldsOnly(vec![moved[0].asset_id]),
+        read_back(&ws, moved.iter()),
+        &mut summary,
+    );
 
     assert_eq!(summary.outcomes[0].kept_because, Some("unknown_asset"));
     assert!(moved[0].source.exists());
 }
 
-/// One custody question per asset, declaring the original and its metadata blob, and none
-/// for an asset the library does not hold.
+/// One custody question per asset, declaring the original, its metadata blob and its signed
+/// manifest, and none for an asset the library does not hold.
 #[test]
 fn held_releases_asks_once_per_asset_about_its_original() {
     let scratch = Scratch::new();
@@ -658,7 +693,7 @@ fn held_releases_asks_once_per_asset_about_its_original() {
         asset_id: Uuid::now_v7(),
     });
 
-    let releases = held_releases(&ws, &moved);
+    let releases = held_releases(&read_back(&ws, moved.iter()));
 
     assert_eq!(releases.len(), 1);
     assert_eq!(releases[0].asset_id, moved[0].asset_id);
@@ -667,7 +702,8 @@ fn held_releases_asks_once_per_asset_about_its_original() {
         roles,
         vec![
             capsule_library::library::BlobRole::Original,
-            capsule_library::library::BlobRole::Metadata
+            capsule_library::library::BlobRole::Metadata,
+            capsule_library::library::BlobRole::Provenance,
         ]
     );
 }
@@ -697,7 +733,7 @@ fn held_releases_asks_about_an_edited_assets_head() {
         "the edit superseded the create's metadata blob, which the upload still carries"
     );
 
-    let releases = held_releases(&ws, &moved);
+    let releases = held_releases(&read_back(&ws, moved.iter()));
 
     assert_eq!(releases.len(), 1, "{releases:#?}");
     let hashes: Vec<_> = releases[0]
@@ -710,29 +746,15 @@ fn held_releases_asks_about_an_edited_assets_head() {
         vec![
             head.ciphertext_hash,
             head.metadata_blob_hash
-                .expect("an edit binds a metadata blob")
+                .expect("an edit binds a metadata blob"),
+            ws.asset(&moved[0].asset_id)
+                .unwrap()
+                .chain
+                .records()
+                .last()
+                .unwrap()
+                .record_hash(),
         ]
-    );
-}
-
-#[test]
-fn every_retain_reason_has_a_stable_name() {
-    assert_eq!(kept_because(&RetainReason::NotDurable), "not_durable");
-    assert_eq!(
-        kept_because(&RetainReason::ReceiptMissing),
-        "receipt_missing"
-    );
-    assert_eq!(
-        kept_because(&RetainReason::VerifyUnavailable),
-        "verify_unavailable"
-    );
-    assert_eq!(
-        kept_because(&RetainReason::ReceiptUnavailable),
-        "receipt_unavailable"
-    );
-    assert_eq!(
-        kept_because(&RetainReason::ReadBackMismatch),
-        "read_back_mismatch"
     );
 }
 
@@ -742,42 +764,6 @@ fn the_offline_line_says_every_source_was_kept_and_how_to_release_them() {
     let line = sources_kept_offline_line(3);
     assert!(line.starts_with("Kept 3 source files"), "{line}");
     assert!(line.contains("--push"), "{line}");
-}
-
-/// One server, however its endpoint is written, has one pin.
-#[test]
-fn the_pin_key_is_the_canonical_origin_of_the_endpoint() {
-    for (endpoint, origin) in [
-        ("https://capsule.example", "https://capsule.example"),
-        ("https://Capsule.Example:443/", "https://capsule.example"),
-        ("https://capsule.example/v1?x=1", "https://capsule.example"),
-        ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
-        ("http://host:80/", "http://host"),
-    ] {
-        assert_eq!(
-            server_origin(endpoint).expect("an origin"),
-            origin,
-            "{endpoint}"
-        );
-    }
-    assert_ne!(
-        server_origin("http://capsule.example").expect("an origin"),
-        server_origin("https://capsule.example").expect("an origin"),
-        "a scheme change is another origin"
-    );
-}
-
-#[test]
-fn an_endpoint_with_no_network_origin_is_refused() {
-    for endpoint in ["not a url", "file:///tmp/server"] {
-        assert!(
-            matches!(
-                server_origin(endpoint),
-                Err(RemoteError::ServerOrigin { .. })
-            ),
-            "{endpoint}"
-        );
-    }
 }
 
 // ── Album key escrow refusals (#741) ────────────────────────────────────
@@ -1247,7 +1233,7 @@ impl LaneMock {
             let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
             return json(
                 200,
-                serde_json::json!({ "album_id": body["album_id"], "created": true }),
+                serde_json::json!({ "album_id": body["album_id"], "protocol_version": "2026-01-01", "created": true }),
             );
         }
         if line == "POST /v1/upload" {
@@ -2789,6 +2775,47 @@ async fn a_push_skips_an_indexed_create_an_edit_superseded_and_sends_the_edit() 
 #[tokio::test]
 async fn an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted() {
     indexed_create_an_edit_superseded(true).await;
+}
+
+/// **An evicted original is not a failed push.** An asset whose create the server indexed and
+/// whose original has left this device has nothing here to upload, so a push skips it as
+/// `indexed`; one the server does not list still fails, because its create has to be uploaded.
+#[tokio::test]
+async fn an_indexed_asset_without_its_original_here_is_skipped_and_fails_once_unlisted() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        full_album,
+        held_back,
+        ..
+    } = escrow_run().await;
+    let at_create = listed_with_original(&ws, &held_back, 0);
+    std::fs::remove_file(ws.original_path(&held_back).expect("held")).expect("the original goes");
+    let only = || PushRun {
+        assets: Some(vec![held_back]),
+        ..PushRun::default()
+    };
+
+    let (remote, session, _seen) = live_records_mock(held_back, full_album, vec![at_create]).await;
+    let listed = push_with(&remote, &mut ws, session, PushOptions::default(), only())
+        .await
+        .expect("the run completes");
+    assert_eq!(
+        listed.outcomes[0].status,
+        AssetPushStatus::Indexed,
+        "{listed:#?}"
+    );
+    assert_eq!(failed_run_reason(&listed), None);
+
+    let (remote, session, _seen) = live_records_mock(held_back, full_album, Vec::new()).await;
+    let unlisted = push_with(&remote, &mut ws, session, PushOptions::default(), only())
+        .await
+        .expect("the run completes");
+    assert_eq!(unlisted.failed_assets, 1, "{unlisted:#?}");
+    assert_eq!(
+        unlisted.outcomes[0].error.as_ref().map(|e| e.kind),
+        Some("bundle")
+    );
 }
 
 /// The shared body of the two tests above; `legacy` removes the kept copy of the create's blob.

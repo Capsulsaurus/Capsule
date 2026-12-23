@@ -264,5 +264,4 @@ Every defense is tested where it is owned; [](/design/threat-model/validation/) 
 
 - MLS receivers do not verify the hybrid leaf binding: :rule[design/threat-model/risks#R22].
 - Escrow writes need a fresh sign-in and no proof from the account's keys ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
-- No response body is capped after decoding ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
 - A server clock that is ahead is not detected: :rule[design/threat-model/risks#R9].

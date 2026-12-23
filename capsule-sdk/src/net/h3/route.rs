@@ -2,10 +2,8 @@
 //! Compiled only with the off-by-default `http3` feature; a default build sends every request
 //! straight on its `reqwest` client, exactly as before.
 //!
-//! [`execute`] is the one place a prepared `reqwest::Request` leaves the SDK under `http3`: the
-//! hand-written data paths reach it through the protocol window's send
-//! (`negotiation::send_negotiated`), and the generated operations through [`RoutedBackend`],
-//! the generated client's transport seam. For each request it:
+//! [`execute`] is the one place a request leaves the SDK under `http3`: every operation reaches it
+//! through [`RoutedBackend`], the generated client's transport seam. For each request it:
 //!
 //! - **Discovers.** Every response's `Alt-Svc`, on either transport, feeds the policy
 //!   ([`super::transport::observe_response`]).
@@ -14,7 +12,7 @@
 //!   client, which sends `https` requests through the proxy.
 //! - **Chooses once.** A request rides QUIC only for an `https` origin the policy answers a race
 //!   for ([`Carrier::races`]), and only when it is safe to send twice ([`resendable`]): an idempotent method, or a
-//!   request its caller marked [`replayable`] (an upload chunk, addressed by offset and checked
+//!   request its caller marked with a [`Replay`] (an upload chunk, addressed by offset and checked
 //!   by checksum). Every other request rides its `reqwest` client unchanged.
 //! - **Falls back at the request boundary.** A request that fails anywhere but on TCP —
 //!   [`TransportError::PathStalled`] above all, which has already recorded UDP unusable on the
@@ -55,7 +53,7 @@ pub const UNBOUNDED: RequestBounds = RequestBounds::new(
 
 // ─── Replayable bodies ───────────────────────────────────────────────────────
 
-/// The request extension [`replayable`] attaches: the body's bytes, and the progress the
+/// The request extension that marks a streamed body as safe to send twice: the body's bytes, and the progress the
 /// caller bounds the request by.
 #[derive(Debug, Clone)]
 pub struct Replay {
@@ -63,36 +61,16 @@ pub struct Replay {
     progress: ExchangeProgress,
 }
 
-/// Mark the request `builder` holds as safe to send twice, carrying `bytes` — the bytes of the
-/// streamed body it already holds — and the `progress` its caller bounds it by, so it may ride
-/// QUIC. A builder that holds an error is returned unchanged.
-pub fn replayable(
-    builder: reqwest::RequestBuilder,
-    bytes: Bytes,
-    progress: &ExchangeProgress,
-) -> reqwest::RequestBuilder {
-    let (client, request) = builder.build_split();
-    let marked = request.and_then(|request| {
-        let mut request = http::Request::<reqwest::Body>::try_from(request)?;
-        request.extensions_mut().insert(Replay {
-            bytes,
-            progress: progress.clone(),
-        });
-        reqwest::Request::try_from(request)
-    });
-    match marked {
-        Ok(request) => reqwest::RequestBuilder::from_parts(client, request),
-        // A builder cannot be rebuilt around an error, so the one sent is a builder over an
-        // empty URL: `send` fails with the same kind of error, before dialing.
-        Err(error) => {
-            tracing::info!(%error, "h3: the request did not build; sending its builder error");
-            client.request(reqwest::Method::GET, "")
-        }
+impl Replay {
+    /// A body that holds `bytes`, bounded by its caller through `progress`.
+    #[must_use]
+    pub fn new(bytes: Bytes, progress: ExchangeProgress) -> Self {
+        Self { bytes, progress }
     }
 }
 
 /// Whether a request with `method` may be sent twice: an idempotent method (RFC 9110 §9.2.2), or
-/// one its caller marked [`replayable`].
+/// one its caller marked with a [`Replay`].
 #[must_use]
 pub fn resendable(method: &http::Method, replay: bool) -> bool {
     replay

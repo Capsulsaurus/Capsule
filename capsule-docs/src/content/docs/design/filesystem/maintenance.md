@@ -21,7 +21,7 @@ A photo library lives for decades on disks that fail, under apps that are killed
 
 A crash between two files of one photo. A row for a file that is gone, or a file with no row. A sidecar nobody can parse. An original whose bytes silently changed.
 
-Most of the last two is not built. A client does not re-hash its originals (:rule[C1]), so nothing finds bit rot in a local original, and it does not set damaged files aside (:rule[R5]): they are reported and left where they are. An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
+Nothing looks for the last two by itself yet: a user has to ask for the check (:rule[C2]). An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
 
 ## Atomic Writes and Crash Recovery
 
@@ -44,9 +44,9 @@ A1. A signed artifact is staged beside its target, flushed and renamed. All of a
 
 A2. An imported original is copied and hashed as it is copied, and renamed only if it matches the signed digest. The copy on disk is re-read before a Move-mode source is deleted (:rule[design/transfer/durability#W1]). It is never a hard link to its source.
 
-A3 (planned #1596). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
+A3. A rewrite of an asset's files commits as one bundle. What it replaces is recorded durably before the first rename, and removing that record is the commit. A failure puts the replaced versions back at once, and opening the library does so after a crash. While a record cannot be settled, no asset is rewritten.
 
-A4 (planned #1596). A stack edit commits every sidecar and chain it touches as one batch, or none.
+A4. An edit of several members of a stack commits every sidecar and chain it touches as one such bundle, or none.
 
 A5. An asset's index rows are written after its files are durable, in one transaction. A bulk import commits them in bounded batches, each asset a savepoint, and a batch commits before any source is released.
 
@@ -70,13 +70,13 @@ S2. Every open removes what an interrupted import of in-memory bytes left in `.l
 
 ### Structural Validation (Cheap, at Startup)
 
-:::rules[Structure]{open="checks beyond what opening and rebuilding make"}
+:::rules[Structure]{complete}
 
 L1. Opening refuses a library whose version is missing or whose catalog is newer than the build, and changes nothing.
 
 L2. A sidecar that does not decode as the signed shape is reported and skipped, never indexed and never touched. A sidecar whose chain is missing or unreadable is reported and left, and never indexed: nothing then says whether the photo was in the trash, and a guess could show it again.
 
-L3 (planned #1595). At startup every original has a sidecar and chain, every sidecar parses, names its own file, and carries a valid signature from a directory device, every chain walks from `create` to head, and every cache entry refers to a known asset. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
+L3. On opening, every sidecar parses and names its own file, and every chain walks from `create` to head. `capsule library check` also verifies each sidecar's signature and each record of each chain, and finds originals with no record and originals missing from the device that owns them. Verifying takes a signature check per record, so it is not part of opening. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
 
 :::
 
@@ -84,9 +84,9 @@ L3 (planned #1595). At startup every original has a sidecar and chain, every sid
 
 :::rules[Content]{complete}
 
-C1 (planned #1595). Each local original is re-hashed against the plaintext digest its signed sidecar names. Nothing else detects silent rot of an original.
+C1. Each local original is re-hashed against the plaintext digest its signed sidecar names. Nothing else detects silent rot of an original.
 
-C2 (planned #1595). This never runs at startup. It runs idle, on power, unmetered, throttled, on a rolling cadence, or on demand.
+C2. This never runs at startup. It runs on demand, as `capsule library check --content`. Running idle, on power, unmetered, throttled and on a rolling cadence is planned ([#1761](https://github.com/Capsulsaurus/Capsule/issues/1761)).
 
 :::
 
@@ -100,15 +100,15 @@ The server's equivalent is [](/design/filesystem/operations/#integrity-scrub).
 
 R1. Irreplaceable data is never removed without the user's explicit confirmation.
 
-R2 (planned #1595). A cache entry of no known asset is deleted. Stale temporary files already are (:rule[S1]).
+R2. A repair deletes the cache entries of an asset with no file in the library. An asset that merely failed to open keeps its own. Stale temporary files already go (:rule[S1]).
 
 R3. A bundle without a row is re-indexed from its sidecar and chain. Losing the whole index rebuilds it the same way, idempotently: rows, user tags, trash state and stacks. Index-only state is lost, so a rebuild is never a way to change schemas.
 
-R4 (planned #1721). A sidecar without its original is expected under a metadata-only scope and is not a fault. Today opening skips such an asset with a warning, so it is in no view until its original is back.
+R4. An asset whose original is not on this device is not a fault. It opens, is listed, edited and trashed as any other, and whatever needs the bytes is refused by name. A backup or an export to another device needs every original: it checks first, names each one that is not here, and writes nothing.
 
-R5 (planned #1595). An original with no sidecar, a sidecar that will not parse and one whose signature fails are kept byte for byte in quarantine with the reason, and shown. The current sidecar is fetched first, and nothing is overwritten.
+R5. An original with no sidecar, a sidecar that will not parse and one whose signature fails are kept byte for byte in quarantine with the reason, and shown. A sidecar is moved only once its replacement is in hand: the one the chain commits to, opened from the sealed metadata beside it. Without that it is left and reported. A sidecar with no chain is only reported.
 
-R6 (planned #1595). A corrupt or missing original that the server holds is fetched again and its derivatives regenerated. If this was the only copy, that is shown loudly.
+R6. A corrupt or missing original that the server holds is fetched again and verified before the damaged one is moved to quarantine. Its derivatives stay: they are bound to the same digest. If no server receipt is held for it, this may have been the only copy, and that is shown loudly. Each file is looked at again before anything of it moves, so an old report never costs healthy data.
 
 R7. Every repair is logged.
 
@@ -131,6 +131,8 @@ D3. The survivor takes the union of albums and tags, the highest rating and the 
 ## Validation
 
 - Write order: `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_chain_rename_leaves_a_reported_chainless_sidecar`, `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_sidecar_rename_leaves_nothing_unanchored`.
+- Bundle rewrites: `capsule-library/src/lifecycle/commit/tests.rs::a_crash_between_renames_is_undone_on_open`, `capsule-library/src/lifecycle/commit/tests.rs::a_failed_edit_puts_every_file_back`, `capsule-library/src/lifecycle/commit/tests.rs::a_stack_edit_is_all_or_none`, `capsule-library/src/lifecycle/commit/tests.rs::an_unreadable_record_refuses_edits_and_stays`, `capsule-library/src/lifecycle/rebase/tests.rs::records_made_again_land_together_without_the_original`.
+- Integrity: `capsule-library/src/lifecycle/integrity/tests.rs::a_rotten_original_is_quarantined_and_put_back`, `capsule-library/src/lifecycle/integrity/tests.rs::a_damaged_sidecar_is_rebuilt_from_the_sealed_metadata`, `capsule-library/src/lifecycle/integrity/tests.rs::another_devices_sidecar_is_sound_and_rebuilt_as_it_signed_it`, `capsule-library/src/lifecycle/integrity/tests.rs::an_original_without_a_record_is_set_aside_whole`, `capsule-library/src/lifecycle/integrity/tests.rs::only_the_cache_of_an_unknown_asset_is_pruned`, `capsule-cli/src/restore/tests.rs::a_library_check_fetches_damaged_originals_back`.
 - Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`, `capsule-library/src/library/rebuild/tests.rs::a_rebuild_does_not_index_a_sidecar_without_a_readable_chain`.
 - Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
 - Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`, `capsule-library/src/library/scrub/tests.rs::opening_removes_an_interrupted_imports_plaintext_and_no_other_staging`.
@@ -139,4 +141,4 @@ D3. The survivor takes the union of albums and tags, the highest rating and the 
 
 ## Gaps
 
-Content validation, quarantine and re-fetch are [#1595](https://github.com/Capsulsaurus/Capsule/issues/1595), bundle commits [#1596](https://github.com/Capsulsaurus/Capsule/issues/1596) and deduplication [#1597](https://github.com/Capsulsaurus/Capsule/issues/1597). Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).
+A scheduled content check is [#1761](https://github.com/Capsulsaurus/Capsule/issues/1761) and deduplication [#1597](https://github.com/Capsulsaurus/Capsule/issues/1597). Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).

@@ -34,5 +34,6 @@ A verb present on one page and missing from the other is a defect in the binding
 dump step fails on it.
 
 The browser module is not a binding of `capsule-sdk`. The web client is read-only, so
-`capsule-wasm` exports only what opening a share link and sealing a guest drop need, compiled
-from `capsule-core` for `wasm32`.
+`capsule-wasm` exports what opening a share link and sealing a guest drop need, compiled from
+`capsule-core` for `wasm32`, and the client for the server's operations the web client calls,
+generated from the OpenAPI document.

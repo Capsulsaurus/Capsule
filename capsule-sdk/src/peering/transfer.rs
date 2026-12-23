@@ -143,7 +143,7 @@ pub fn artifact_address(bytes: &[u8]) -> String {
 /// fails — the same resumability and content-address verification the server download path relies
 /// on. What `sink` holds is unverified until this returns `Ok`.
 #[instrument(skip(source, sink), fields(len))]
-pub async fn pull_artifact<B: BlobSource, W: Write>(
+pub async fn pull_artifact<B: BlobSource, W: Write + Send>(
     source: &B,
     artifact_hash: &str,
     len: u64,

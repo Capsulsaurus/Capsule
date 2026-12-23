@@ -27,10 +27,8 @@
 //!   first publish, refuses any other thereafter, and refuses a document that does not verify
 //!   under it — invariant 23's second clause. Without the header every publish is a `400`.
 //!
-//! Hand-written rather than generated: the committed OpenAPI declares no request body for the
-//! publish operation, so the generated client's `publish_device_directory()` takes none. The
-//! wire below is the documented one (`application/cbor` plus the identity-key header in,
-//! `{directory_version}` out).
+//! Both operations are generated from the committed contract; their bodies are carried as the
+//! signed bytes they are.
 //!
 //! [`verify_asset`]: capsule_core::crypto::verify_asset::verify_asset
 //! [`RejectReason::UnknownDevice`]: capsule_core::crypto::verify_asset::RejectReason::UnknownDevice
@@ -38,21 +36,19 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use capsule_core::crypto::keys::{DeviceDirectory, HybridVerifyingKey};
+use capsule_core::crypto::primitives::PROTOCOL_VERSION;
 use capsule_i18n::error_codes;
-use serde::Deserialize;
 use tracing::instrument;
 use uuid::Uuid;
 
 use crate::auth::{AuthError, Session};
+use crate::client::wire::{Caller, Failed};
+use crate::rest;
 
-/// The device-directory path, appended to the caller's API base.
-const DIRECTORY_PATH: &str = "devices/directory";
+/// What a failure names as the endpoint.
+const ENDPOINT: &str = "device directory";
 
-/// The `application/cbor` media type the directory surface speaks in both directions.
-const CBOR: &str = "application/cbor";
-
-/// The header a publish names its user identity verifying key in, base64 (STANDARD) of
-/// [`HybridVerifyingKey::to_bytes`] — the anchor the server checks the signature against.
+/// The header that names the account identity key a directory verifies under.
 const IDENTITY_KEY_HEADER: &str = "X-Capsule-Identity-Key";
 
 /// Everything the device-directory flows can fail with. Callers switch on the typed variant
@@ -62,9 +58,6 @@ pub enum DirectoryError {
     /// The authenticated request itself failed (transport, session expiry, refresh).
     #[error(transparent)]
     Auth(#[from] AuthError),
-    /// Reading the response body off the wire failed.
-    #[error("reading device-directory response body failed: {0}")]
-    Body(#[source] reqwest::Error),
     /// The server rejected the document as malformed (`400`).
     #[error("the server rejected the device directory as malformed")]
     Malformed,
@@ -111,18 +104,11 @@ impl DirectoryError {
     }
 }
 
-/// The `POST` response body: the version now stored for the user.
-#[derive(Debug, Deserialize)]
-struct PublishDirectoryResponseWire {
-    directory_version: u64,
-}
-
 /// The device-directory client. Borrows an authenticated [`Session`], so every call rides the
 /// SDK's bearer/refresh machinery and no token is handled here.
 #[derive(Clone)]
 pub struct DirectoryClient {
-    session: Session,
-    base_url: String,
+    caller: Caller,
 }
 
 impl DirectoryClient {
@@ -130,8 +116,7 @@ impl DirectoryClient {
     /// against (e.g. `https://api.example.com/v1/auth`).
     pub fn new(session: Session, api_base_url: &str) -> Self {
         Self {
-            session,
-            base_url: format!("{}/{DIRECTORY_PATH}", api_base_url.trim_end_matches('/')),
+            caller: Caller::with_session(session, api_base_url),
         }
     }
 
@@ -158,22 +143,27 @@ impl DirectoryClient {
             .map_err(|e| DirectoryError::Codec(e.to_string()))?;
         let identity = BASE64.encode(identity_key.to_bytes());
         tracing::debug!(bytes = body.len(), "publishing the signed device directory");
-        let response = self
-            .session
-            .execute(|c| {
-                c.post(&self.base_url)
-                    .header(reqwest::header::CONTENT_TYPE, CBOR)
-                    .header(IDENTITY_KEY_HEADER, &identity)
-                    .body(body.clone())
+        let answer = self
+            .caller
+            .call(|client| {
+                let params: rest::PublishDeviceDirectoryParams =
+                    rest::PublishDeviceDirectoryParamsRequired {
+                        x_capsule_protocol: PROTOCOL_VERSION.into(),
+                    }
+                    .into();
+                let params = rest::PublishDeviceDirectoryParams {
+                    x_capsule_identity_key: Some(identity.clone()),
+                    ..params
+                };
+                let body = body.clone();
+                async move { client.publish_device_directory(params, body).await }
             })
-            .await?;
-
-        let status = response.status();
-        if !status.is_success() {
-            return Err(publish_status_error(status.as_u16()));
-        }
-        let wire: PublishDirectoryResponseWire =
-            response.json().await.map_err(DirectoryError::Body)?;
+            .await;
+        let wire = match answer {
+            Ok(answer) => answer.into_inner(),
+            Err(Failed::Refused(refusal)) => return Err(publish_status_error(refusal.status)),
+            Err(other) => return Err(other.into_auth(ENDPOINT).into()),
+        };
         tracing::info!(
             directory_version = wire.directory_version,
             "device directory published"
@@ -231,28 +221,37 @@ impl DirectoryClient {
         &self,
         user_id: Uuid,
     ) -> Result<(DeviceDirectory, Option<String>), DirectoryError> {
-        let url = format!("{}/{}", self.base_url, user_id.hyphenated());
-        let response = self
-            .session
-            .execute(|c| c.get(&url).header(reqwest::header::ACCEPT, CBOR))
-            .await?;
-
-        let status = response.status();
-        match status {
-            reqwest::StatusCode::OK => {}
-            reqwest::StatusCode::NOT_FOUND => return Err(DirectoryError::NotPublished),
-            other => {
+        let answer = self
+            .caller
+            .call(|client| async move {
+                client
+                    .fetch_device_directory(
+                        user_id.hyphenated().to_string(),
+                        rest::FetchDeviceDirectoryParamsRequired {
+                            x_capsule_protocol: PROTOCOL_VERSION.into(),
+                        },
+                    )
+                    .await
+            })
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(Failed::Refused(refusal)) if refusal.status == 404 => {
+                return Err(DirectoryError::NotPublished);
+            }
+            Err(Failed::Refused(refusal)) => {
                 return Err(DirectoryError::Unexpected {
-                    status: other.as_u16(),
+                    status: refusal.status,
                 });
             }
-        }
-        let identity = response
+            Err(other) => return Err(other.into_auth(ENDPOINT).into()),
+        };
+        let identity = answer
             .headers()
             .get(IDENTITY_KEY_HEADER)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        let bytes = response.bytes().await.map_err(DirectoryError::Body)?;
+        let bytes = answer.into_inner();
         let directory: DeviceDirectory = capsule_core::cbor::from_slice(&bytes)
             .map_err(|e| DirectoryError::Codec(e.to_string()))?;
         Ok((directory, identity))

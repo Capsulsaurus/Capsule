@@ -50,8 +50,8 @@ use super::ids::{
     OidcNonce, OidcState, OwnerId, PkceVerifier, SessionId, UploadId, UserId,
 };
 use super::upload::{
-    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UploadSessionRecord,
-    UploadSessionStatus, UploadSessionStore,
+    BlobRole, CommittedRange, CommittedSet, FinalizeClaim, UnclaimedDiscard, UnclaimedFail,
+    UploadSessionRecord, UploadSessionStatus, UploadSessionStore,
 };
 use super::{StoreError, StoreFuture, deadline};
 
@@ -1200,6 +1200,60 @@ pub async fn an_unclaimed_discard_never_takes_a_claimed_session(h: &dyn Harness)
         "fail_processing",
     );
 
+    let refused = upload("unclaimed-refused", "a", "uploader", 0);
+    ok(store.open(refused.clone()).await, "open");
+    match ok(
+        store
+            .fail_unclaimed(&refused.upload_id, "error.quota.suspended")
+            .await,
+        "fail_unclaimed",
+    ) {
+        UnclaimedFail::Failed(record) => {
+            assert_eq!(record.status, UploadSessionStatus::FailedProcessing);
+            assert_eq!(
+                record.failure_code.as_deref(),
+                Some("error.quota.suspended")
+            );
+            assert_eq!(
+                present(
+                    ok(store.read(&refused.upload_id).await, "read"),
+                    "a failed session keeps its record"
+                ),
+                *record
+            );
+        }
+        other => panic!("an open session must be failed, got {other:?}"),
+    }
+    for (record, status) in [
+        (&claimed, UploadSessionStatus::WaitingForProcessing),
+        (&failed, UploadSessionStatus::FailedProcessing),
+        (&refused, UploadSessionStatus::FailedProcessing),
+    ] {
+        assert_eq!(
+            ok(
+                store.fail_unclaimed(&record.upload_id, "error.other").await,
+                "fail_unclaimed"
+            ),
+            UnclaimedFail::Claimed,
+            "a {status:?} session is not failed again"
+        );
+        let held = present(
+            ok(store.read(&record.upload_id).await, "read"),
+            "the session",
+        );
+        assert_eq!(held.status, status);
+        assert_ne!(held.failure_code.as_deref(), Some("error.other"));
+    }
+    assert_eq!(
+        ok(
+            store
+                .fail_unclaimed(&UploadId::new("unclaimed-unknown"), "error.other")
+                .await,
+            "fail_unclaimed"
+        ),
+        UnclaimedFail::NotFound
+    );
+
     match ok(
         store.discard_unclaimed(&open.upload_id).await,
         "discard_unclaimed",
@@ -1246,6 +1300,65 @@ pub async fn an_unclaimed_discard_never_takes_a_claimed_session(h: &dyn Harness)
             "the refused discard left the session as it was"
         );
         ok(store.discard(&record.upload_id).await, "discard");
+    }
+}
+
+/// A claimed session does not expire at the lifetime cap, so a finalization that outlasts it
+/// still reaches its terminal state; leaving the claim starts the clock again, with time left
+/// to read the outcome.
+pub async fn a_claimed_session_outlives_the_lifetime_cap(h: &dyn Harness) {
+    let store = h.uploads();
+    let ended: [(&str, Option<&str>); 2] = [("completed", None), ("failed", Some("error.code"))];
+    for (tag, _) in ended {
+        let record = upload("outlives", tag, "uploader", 0);
+        ok(store.open(record.clone()).await, "open");
+        assert!(matches!(
+            ok(
+                store.claim_finalize(&record.upload_id).await,
+                "claim_finalize"
+            ),
+            FinalizeClaim::Won(_)
+        ));
+    }
+    let unclaimed = upload("outlives", "unclaimed", "uploader", 0);
+    ok(store.open(unclaimed.clone()).await, "open");
+
+    ok(h.advance(store.ttl()).await, "advance to the cap");
+    ok(h.advance(store.ttl()).await, "and well past it");
+    assert!(
+        ok(store.read(&unclaimed.upload_id).await, "read").is_none(),
+        "an unclaimed session still ends at the cap"
+    );
+    for (tag, failure) in ended {
+        let id = UploadId::new(format!("outlives-up-{tag}"));
+        assert!(
+            mine_claimed(store, &id).await,
+            "{tag} is still claimed past the cap"
+        );
+        let ended = match failure {
+            Some(code) => ok(store.fail_processing(&id, code).await, "fail_processing"),
+            None => ok(
+                store.set_status(&id, UploadSessionStatus::Completed).await,
+                "set_status",
+            ),
+        };
+        assert!(ended.is_some(), "{tag} takes its terminal status");
+        assert!(
+            ok(store.read(&id).await, "read").is_some(),
+            "{tag}'s outcome can be read"
+        );
+    }
+    ok(
+        h.advance(crate::store::upload::OUTCOME_GRACE).await,
+        "advance past the grace",
+    );
+    ok(h.advance(store.ttl()).await, "and the cap");
+    for (tag, _) in ended {
+        let id = UploadId::new(format!("outlives-up-{tag}"));
+        assert!(
+            ok(store.read(&id).await, "read").is_none(),
+            "{tag} does not stay for ever"
+        );
     }
 }
 
@@ -1629,11 +1742,12 @@ pub async fn the_claimed_listing_is_exactly_the_sessions_awaiting_their_finalize
         "and a re-open as claimed keeps its album entry"
     );
 
-    // And a claim that outlives its session's lifetime is not recovered: the record is gone.
+    // And a claim is still there to recover past its session's lifetime.
     ok(h.advance(store.ttl()).await, "advance to the lifetime cap");
-    assert!(
-        mine(ok(store.claimed().await, "claimed")).is_empty(),
-        "an expired claim leaves the listing"
+    assert_eq!(
+        mine(ok(store.claimed().await, "claimed")),
+        vec![idle.upload_id.clone()],
+        "a claim does not expire"
     );
 }
 
@@ -2418,6 +2532,7 @@ pub async fn run_all(h: &dyn Harness) {
     finalization_is_claimed_exactly_once(h).await;
     an_unclaimed_discard_never_takes_a_claimed_session(h).await;
     a_claimed_session_leaves_the_eviction_view(h).await;
+    a_claimed_session_outlives_the_lifetime_cap(h).await;
     a_terminal_session_takes_no_range(h).await;
     a_terminal_session_is_not_an_eviction_candidate(h).await;
     a_failed_session_carries_its_failure_code(h).await;

@@ -103,6 +103,7 @@ use crate::federation::{
     CapabilityError, CapabilityToken, FederationContext, PeerId, PutOutcome, Subscription,
     verify_received,
 };
+use crate::problem::RetryAfterHeader;
 use crate::store::{AlbumId, UserId};
 
 /// The subscription request: the capability a member's client received in a share invite.
@@ -200,6 +201,9 @@ pub enum SubscribeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -216,6 +220,7 @@ impl SubscribeRejection {
 
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_UNAVAILABLE.into(),
         }
     }
@@ -231,12 +236,16 @@ pub enum SubscriptionsRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
 impl SubscriptionsRejection {
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_UNAVAILABLE.into(),
         }
     }
@@ -545,6 +554,9 @@ pub enum PulledAlbumRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// The `Retry-After` header.
+        #[problem(headers)]
+        retry: RetryAfterHeader,
     },
 }
 
@@ -557,6 +569,7 @@ impl PulledAlbumRejection {
 
     fn unavailable() -> Self {
         Self::Unavailable {
+            retry: RetryAfterHeader::outage(),
             code: error_codes::FEDERATION_UNAVAILABLE.into(),
         }
     }

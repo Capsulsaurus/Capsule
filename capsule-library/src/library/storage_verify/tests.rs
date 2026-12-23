@@ -7,6 +7,7 @@ fn blob(stored: bool, indexed: bool, retrievable: bool) -> BlobVerdict {
         stored,
         indexed,
         retrievable,
+        deep: Some(DeepResult::Intact),
     }
 }
 
@@ -19,22 +20,99 @@ fn verdict(durable: bool, blobs: Vec<BlobVerdict>) -> StorageVerdict {
     }
 }
 
+const HASH: Hash32 = Hash32([0xAA; 32]);
+
+/// The gate's decision over a verifier answering `verdict` and a verified receipt.
+fn decide(verdict: StorageVerdict, declared: &[Hash32]) -> ReleaseDecision {
+    let verifier = MockVerifier {
+        verdict: Ok(verdict),
+        receipt_verified: Ok(true),
+        asked: Cell::new(None),
+    };
+    ReleaseGate::new(&verifier).may_release(Uuid::from_u128(1), declared, true)
+}
+
 #[test]
-fn release_requires_both_halves_and_consistent_details() {
+fn a_verdict_holds_only_what_it_answers_for_blob_by_blob() {
     let good = verdict(true, vec![blob(true, true, true)]);
-    assert!(release_is_safe(&good, true));
-    // Crypto half failed: never release.
-    assert!(!release_is_safe(&good, false));
+    assert!(good.holds(&[HASH]));
     // Server says durable but a detail row disagrees: the client's re-check wins.
-    let inconsistent = verdict(true, vec![blob(true, true, false)]);
-    assert!(!release_is_safe(&inconsistent, true));
-    // Not durable: never release.
-    assert!(!release_is_safe(
-        &verdict(false, vec![blob(true, true, true)]),
-        true
-    ));
-    // An empty verdict confirms nothing.
-    assert!(!release_is_safe(&verdict(true, vec![]), true));
+    assert!(!verdict(true, vec![blob(true, true, false)]).holds(&[HASH]));
+    assert!(!verdict(false, vec![blob(true, true, true)]).holds(&[HASH]));
+    // Declaring nothing, or being answered nothing, confirms nothing.
+    assert!(!verdict(true, vec![]).holds(&[HASH]));
+    assert!(!good.holds(&[]));
+}
+
+/// A verdict that leaves out a declared blob, answers for another in its place, or answers for
+/// more than was asked has not confirmed the declared set, whatever its aggregate says.
+#[test]
+fn a_verdict_that_leaves_out_a_declared_blob_never_releases() {
+    let other = Hash32([0xBB; 32]);
+    let one = verdict(true, vec![blob(true, true, true)]);
+    for declared in [&[HASH, other][..], &[other, HASH], &[other]] {
+        assert_eq!(
+            decide(one.clone(), declared),
+            ReleaseDecision::Retain(RetainReason::NotDurable),
+            "{declared:?}"
+        );
+    }
+    let two = verdict(true, vec![blob(true, true, true), blob(true, true, true)]);
+    assert_eq!(
+        decide(two, &[HASH]),
+        ReleaseDecision::Retain(RetainReason::NotDurable)
+    );
+}
+
+/// Durable and receipted is not enough: the server must have re-read the bytes for this answer
+/// and found them intact.
+#[test]
+fn only_an_intact_reread_releases() {
+    for (deep, expected) in [
+        (Some(DeepResult::Intact), ReleaseDecision::Release),
+        (None, ReleaseDecision::Retain(RetainReason::NotReread)),
+        (
+            Some(DeepResult::RateLimited),
+            ReleaseDecision::Retain(RetainReason::NotReread),
+        ),
+        (
+            Some(DeepResult::Unknown),
+            ReleaseDecision::Retain(RetainReason::NotReread),
+        ),
+        (
+            Some(DeepResult::Corrupt),
+            ReleaseDecision::Retain(RetainReason::ServerCopyCorrupt),
+        ),
+    ] {
+        let answer = BlobVerdict {
+            deep,
+            ..blob(true, true, true)
+        };
+        assert_eq!(
+            decide(verdict(true, vec![answer]), &[HASH]),
+            expected,
+            "{deep:?}"
+        );
+    }
+    // An unknown name from a newer server is not "intact".
+    assert_eq!(DeepResult::from_wire("mostly_fine"), DeepResult::Unknown);
+}
+
+/// Clients print these names, and scripts read them.
+#[test]
+fn every_retain_reason_has_a_stable_name() {
+    for (reason, name) in [
+        (RetainReason::NotDurable, "not_durable"),
+        (RetainReason::NotReread, "not_reread"),
+        (RetainReason::ServerCopyCorrupt, "server_copy_corrupt"),
+        (RetainReason::VerdictExpired, "verdict_expired"),
+        (RetainReason::ReceiptMissing, "receipt_missing"),
+        (RetainReason::VerifyUnavailable, "verify_unavailable"),
+        (RetainReason::ReceiptUnavailable, "receipt_unavailable"),
+        (RetainReason::ReadBackMismatch, "read_back_mismatch"),
+    ] {
+        assert_eq!(reason.as_str(), name);
+    }
 }
 
 // ─── Wiring: the gate over the `StorageVerifier` seam ──────────────────
@@ -97,7 +175,7 @@ impl StorageVerifier for MockVerifier {
 /// `POST /storage/verify` verdict + custody receipt; a non-`durable` verdict, a missing
 /// receipt, or a transport failure each retains the local copy and surfaces the reason.
 #[test]
-fn destructive_paths_gate_on_release_is_safe() {
+fn destructive_paths_gate_on_custody() {
     let asset = Uuid::from_u128(1);
     let hashes = [Hash32([0xAA; 32])];
 

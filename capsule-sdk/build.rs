@@ -48,55 +48,19 @@ fn build_rest_client() {
         .into_string()
         .expect("UTF-8 OUT_DIR path");
 
-    // spargen 0.3 split the old `Config` into `Spec` (what to read) and `Build` (how to emit),
-    // and made `Report::outcome` a method. `Spec::build` is the one-line form the crate prefers.
-    //
-    // **The Salvo document's four narrowings are gone**, and not because they were repaired:
-    // Kynos makes both defects unrepresentable. `POST /v1/albums/{album_id}/ops` declared
-    // `responses: {}` because its handler chose a status at run time, and status is part of the
-    // return type here. The three device routes took a path parameter their template never
-    // declared, and `#[kynos::get(..)]` checks at compile time that a path type's fields are
-    // exactly the template's variables. All four are generated now.
-    //
-    // **Four different ones take their place, and for a reason outside the contract**.
-    // spargen's `classify_media` knows JSON, XML, multipart, form-urlencoded, octet-stream,
-    // event-stream, NDJSON, JSON sequences and `text/*` — and no `application/cbor`. Capsule
-    // serves four operations in that media type, all of them documents that are **signed** and
-    // therefore served byte-for-byte, which is exactly why they are not JSON.
-    //
-    //   POST /v1/auth/devices/directory      the signed device directory in
-    //   GET  /v1/auth/devices/directory/{user_id}   …and back out, verbatim
-    //   POST /v1/albums/{album_id}/upgrade   the signed upgrade intent
-    //   GET  /v1/upload/{id}/receipt         the signed custody receipt
-    //
-    // Narrowing them is the instruction's own remedy — *narrow the surface, never mutilate the
-    // spec* — and the alternative is worse in a way worth naming: re-labelling them
-    // `application/octet-stream` to satisfy a generator would tell every client that a document
-    // with a schema it knows is opaque bytes, which is the thing the media type exists to deny.
-    // All four are hand-written now, and each one says in its own module doc that spargen is
-    // the only reason: `capsule_sdk::directory` covers the two device-directory operations,
-    // `capsule_sdk::upgrade` the proposal, and `capsule_sdk::verify`'s
-    // `StorageVerifyClient::fetch_receipt` the receipt. Teaching spargen the media type retires
-    // all four narrowings and all four clients — see the tracking issue on the generator.
-    let omitted = [
-        spargen::OmitRule::operation(spargen::OmitMethod::Post, "/v1/auth/devices/directory"),
-        spargen::OmitRule::operation(
-            spargen::OmitMethod::Get,
-            "/v1/auth/devices/directory/{user_id}",
-        ),
-        spargen::OmitRule::operation(spargen::OmitMethod::Post, "/v1/albums/{album_id}/upgrade"),
-        spargen::OmitRule::operation(spargen::OmitMethod::Get, "/v1/upload/{id}/receipt"),
-    ];
+    // Every operation is generated, the four `application/cbor` ones included (spargen 0.8): their
+    // documents are signed, so their bodies are carried as the bytes they are.
     // `Jiff`: the workspace's one datetime crate, should the contract ever carry a `date-time`
     // (it carries RFC 3339 strings and integer epochs today, so nothing maps to it yet); the
     // generator's default is `time`, a second datetime crate. `Closed` keeps the string enums
     // the SDK matches on exhaustive, as they were before spargen 0.8 made them open: a value
     // this build does not know is a decode failure, never a silent `Unknown`.
-    let base = spargen::Spec::new(spec.clone())
-        .with_datetime(spargen::DateTimeBackend::Jiff)
-        .with_closed_enums(spargen::StringEnums::Closed);
-    let spec_cfg = omitted.into_iter().fold(base, spargen::Spec::add_omit_rule);
-    let report = spargen::generate(&spec_cfg.build(out));
+    let report = spargen::generate(
+        &spargen::Spec::new(spec.clone())
+            .with_datetime(spargen::DateTimeBackend::Jiff)
+            .with_closed_enums(spargen::StringEnums::Closed)
+            .build(out),
+    );
 
     // `Cached` is a success: spargen verified the already-rendered module against the build
     // cache and had no work to do. Demanding `Generated` alone would fail every incremental

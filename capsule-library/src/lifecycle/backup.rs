@@ -19,7 +19,7 @@ use capsule_core::crypto::keys::{Amk, AmkVersion, DeviceDirectory, HybridVerifyi
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
-use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain};
+use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain, ProvenanceRecord};
 use capsule_core::crypto::pwkdf::WrappedSecret;
 use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
 use capsule_core::metadata::crdt::Lww;
@@ -30,7 +30,7 @@ use jiff::Timestamp;
 use uuid::Uuid;
 
 use super::album::{read_doc_file, stack_doc_path};
-use super::import::{StagedOriginal, hash_file};
+use super::import::{OriginalOwner, StagedOriginal, hash_file};
 use super::sync_apply::signed_with_its_record;
 use super::{AssetState, LifecycleError, Result, StackPlacement, Workspace, now_rfc3339};
 use crate::album_store::AlbumStoreFile;
@@ -187,7 +187,8 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// When an asset's upload bundle cannot be rebuilt or its evidence logs cannot be read: a
+    /// [`LifecycleError::OriginalsNotHere`] naming every asset whose original is not on this
+    /// device; and when an asset's upload bundle cannot be rebuilt or its evidence logs cannot be read: a
     /// delta silently missing an asset is not offered.
     #[tracing::instrument(skip_all)]
     pub fn peer_export(&self) -> Result<PeerExport> {
@@ -250,6 +251,16 @@ impl Workspace {
     /// Every managed asset as the artifact carries it, and the AMK of each `(album, epoch)` one
     /// is sealed under.
     fn backup_assets(&self) -> Result<PeerExport> {
+        // Asked first, so an export that cannot hold every photo names them all and stops
+        // before it reads or writes anything.
+        let missing = self.assets_without_original();
+        if !missing.is_empty() {
+            tracing::warn!(
+                missing = missing.len(),
+                "export: originals are not on this device; nothing is exported"
+            );
+            return Err(LifecycleError::OriginalsNotHere(missing));
+        }
         let mut assets = Vec::new();
         let mut amks: BTreeMap<(Uuid, u32), [u8; 32]> = BTreeMap::new();
 
@@ -623,30 +634,51 @@ impl Workspace {
         restored: &backup::RestoredAsset,
         directory: &DeviceDirectory,
     ) -> Result<()> {
-        let refuse = |why: String| {
+        self.chain_stands(
+            restored.asset_id,
+            restored.album_id,
+            &restored.provenance,
+            directory,
+        )
+        .map_err(|fault| {
             tracing::warn!(
                 asset_id = %restored.asset_id,
-                why,
+                why = fault.why,
                 "restore: the asset's chain does not stand; not writing it"
             );
             LifecycleError::RestoredChain {
                 asset_id: restored.asset_id,
-                why,
+                why: fault.why,
             }
+        })
+    }
+
+    /// Whether `records` are the whole verified chain of `asset_id`, as
+    /// [`Self::restored_stands`] judges one.
+    pub(super) fn chain_stands(
+        &self,
+        asset_id: Uuid,
+        album_id: Uuid,
+        records: &[ProvenanceRecord],
+        directory: &DeviceDirectory,
+    ) -> std::result::Result<(), ChainFault> {
+        let refuse = |why: String| ChainFault {
+            why,
+            pending: false,
         };
-        let authority = self
-            .authority(&restored.album_id)
-            .map_err(|error| refuse(error.to_string()))?;
-        let last = restored.provenance.len();
-        let head_epoch = restored
-            .provenance
+        let authority = self.authority(&album_id).map_err(|error| ChainFault {
+            why: error.to_string(),
+            pending: true,
+        })?;
+        let last = records.len();
+        let head_epoch = records
             .last()
             .map(|record| record.manifest.core.amk_version);
         let mut head = None;
-        for (position, record) in restored.provenance.iter().enumerate() {
+        for (position, record) in records.iter().enumerate() {
             let core = &record.manifest.core;
-            if record.asset_id != restored.asset_id
-                || core.file_id != restored.asset_id
+            if record.asset_id != asset_id
+                || core.file_id != asset_id
                 || record.prior_provenance_hash != core.prior_provenance_hash
             {
                 return Err(refuse(format!("record {position} is not one of its chain")));
@@ -666,7 +698,10 @@ impl Workspace {
                 VerifyOutcome::Pending(PendingReason::AmkNotYetLocal)
                     if position + 1 < last && Some(core.amk_version) < head_epoch => {}
                 VerifyOutcome::Pending(reason) => {
-                    return Err(refuse(format!("record {position} is pending: {reason:?}")));
+                    return Err(ChainFault {
+                        why: format!("record {position} is pending: {reason:?}"),
+                        pending: true,
+                    });
                 }
                 VerifyOutcome::TerminalReject(reason) => {
                     return Err(refuse(format!("record {position} is refused: {reason:?}")));
@@ -677,11 +712,7 @@ impl Workspace {
         if head.is_none() {
             return Err(refuse("its chain is empty".to_owned()));
         }
-        tracing::debug!(
-            asset_id = %restored.asset_id,
-            records = last,
-            "restore: the asset's chain verified"
-        );
+        tracing::debug!(%asset_id, records = last, "the asset's chain verified");
         Ok(())
     }
 
@@ -835,12 +866,23 @@ impl Workspace {
             &restored.create_metadata_blob,
             held.map(|h| h.metadata_blob.as_slice()),
         )?;
-        self.write_staged_asset(&asset, original)?;
+        // The original of the version held until now, when this one replaces it.
+        let superseded = match held.filter(|_| original.is_some()) {
+            Some(held) => self.hold_superseded(held)?,
+            None => None,
+        };
+        let fetched = self.original_is_fetched(&asset.asset_id);
+        self.write_staged_asset(&asset, original)
+            .inspect_err(|_| self.restore_superseded())?;
         self.index_asset_with_original(
             &asset,
             usize::try_from(restored.plaintext_size).unwrap_or(usize::MAX),
+            OriginalOwner::Device,
         )?;
         self.assets.insert(restored.asset_id, asset);
+        if let Some(superseded) = &superseded {
+            self.settle_replaced(superseded, fetched)?;
+        }
         Ok(())
     }
 
@@ -1006,13 +1048,6 @@ impl Workspace {
         held: Option<&SidecarV1>,
         directory: &DeviceDirectory,
     ) -> Result<SidecarV1> {
-        let refuse = |why: &str| {
-            tracing::warn!(
-                why,
-                "restore: the asset's sealed metadata does not stand; not writing it"
-            );
-            LifecycleError::RestoredMetadata(format!("asset {}: {why}", restored.asset_id))
-        };
         let blob = restored.metadata_blob.as_slice();
         if blob.is_empty() {
             tracing::warn!(
@@ -1024,8 +1059,40 @@ impl Workspace {
                 None => self.stand_in_sidecar(restored, head)?,
             });
         }
-        let Some((position, binding)) = restored
-            .provenance
+        let sidecar = self.open_sealed_sidecar(
+            restored.asset_id,
+            restored.album_id,
+            &restored.provenance,
+            blob,
+            directory,
+        )?;
+        if sidecar.hash != restored.plaintext_hash {
+            return Err(sealed_refusal(
+                restored.asset_id,
+                "the sealed sidecar describes another original",
+            ));
+        }
+        Ok(sidecar)
+    }
+
+    /// The signed sidecar `blob` seals: the metadata blob the latest metadata-bearing manifest
+    /// of `records` commits to, opened under the album key of its epoch, decoded, and verified
+    /// under
+    /// the device that manifest names, in `directory`.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::RestoredMetadata`] naming the step that failed.
+    pub(super) fn open_sealed_sidecar(
+        &self,
+        asset_id: Uuid,
+        album_id: Uuid,
+        records: &[ProvenanceRecord],
+        blob: &[u8],
+        directory: &DeviceDirectory,
+    ) -> Result<SidecarV1> {
+        let refuse = |why: &str| sealed_refusal(asset_id, why);
+        let Some((position, binding)) = records
             .iter()
             .enumerate()
             .rev()
@@ -1042,7 +1109,7 @@ impl Workspace {
             ));
         }
         let epoch = binding.amk_version.0;
-        let Some(amk) = self.album(&restored.album_id)?.amks.get(&epoch).copied() else {
+        let Some(amk) = self.album(&album_id)?.amks.get(&epoch).copied() else {
             return Err(refuse(
                 "the album key of the metadata blob's epoch is not held",
             ));
@@ -1050,7 +1117,7 @@ impl Workspace {
         let Some(nonce) = blob_nonce(blob) else {
             return Err(refuse("the metadata blob is truncated"));
         };
-        let blob_key = Amk::from_bytes(amk).derive_blob_key(&restored.asset_id, &nonce);
+        let blob_key = Amk::from_bytes(amk).derive_blob_key(&asset_id, &nonce);
         let plaintext = open_blob(&blob_key, blob)
             .map_err(|_| refuse("the metadata blob does not open under its album key"))?;
         let sidecar = SidecarV1::from_canonical_slice(&plaintext, SIDECAR_SCHEMA_V1)
@@ -1063,10 +1130,10 @@ impl Workspace {
                 "the sealed sidecar holds a write deeper than its record",
             ));
         }
-        if sidecar.uuid != restored.asset_id || sidecar.hash != restored.plaintext_hash {
-            return Err(refuse("the sealed sidecar describes another original"));
+        if sidecar.uuid != asset_id {
+            return Err(refuse("the sealed sidecar describes another asset"));
         }
-        tracing::debug!(epoch, "restore: sealed sidecar opened and verified");
+        tracing::debug!(epoch, "sealed sidecar opened and verified");
         Ok(sidecar)
     }
 
@@ -1240,6 +1307,19 @@ fn restore_evidence_log(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::rename(&tmp, path).map_err(io)?;
     tracing::debug!(log = %path.display(), bytes = bytes.len(), "backup: evidence log restored");
     Ok(())
+}
+
+/// Why a chain does not stand ([`Workspace::chain_stands`]).
+pub(super) struct ChainFault {
+    pub(super) why: String,
+    /// The checks could not finish, for want of a key or a newer build: nothing is known to be
+    /// wrong.
+    pub(super) pending: bool,
+}
+
+fn sealed_refusal(asset_id: Uuid, why: &str) -> LifecycleError {
+    tracing::warn!(%asset_id, why, "the asset's sealed metadata does not stand");
+    LifecycleError::RestoredMetadata(format!("asset {asset_id}: {why}"))
 }
 
 #[cfg(test)]

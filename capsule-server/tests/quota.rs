@@ -20,7 +20,7 @@ use capsule_server::drop::{DropStore, UploadLinkRecord};
 use capsule_server::index::{AssetIndex, BlobRecord, PendingAsset};
 use capsule_server::quota::{DEFAULT_GRACE_WINDOW, QuotaLimits, QuotaStore};
 use capsule_server::store::upload::LIFETIME_CAP;
-use capsule_server::store::{AssetId, BlobRole, Clock};
+use capsule_server::store::{AssetId, BlobRole, Clock, UploadSessionStore};
 use capsule_server::upload::reservation::ReservationSweep;
 use jiff::{SignedDuration, Timestamp};
 use kynos::http::StatusCode;
@@ -1031,4 +1031,47 @@ async fn apply(fixture: &Fixture, bearer: &str, body: &Value, expect: StatusCode
         .await
         .assert_status(expect)
         .json()
+}
+
+/// A session the server failed because its account's quota was suspended says so to its next
+/// chunk and to `HEAD`, instead of the `404` of a session that never existed.
+#[tokio::test]
+async fn a_session_failed_for_a_suspended_quota_says_so_to_its_next_chunk() {
+    let fixture = Fixture::with_quota(limits());
+    let bearer = token(&fixture).await;
+    let bytes = payload(b'u', 8192);
+    let opened = open(&fixture, &bearer, &bytes, StatusCode::CREATED).await;
+    let id = opened["id"].as_str().expect("an upload id").to_owned();
+    fixture
+        .uploads
+        .fail_unclaimed(
+            &capsule_server::store::UploadId::new(&id),
+            "error.quota.suspended",
+        )
+        .await
+        .expect("the store answers");
+
+    let refused = fixture
+        .client
+        .patch(&format!("/v1/upload/{id}"))
+        .header("authorization", &bearer)
+        .header("x-capsule-protocol", PROTOCOL_VERSION)
+        .header("x-capsule-offset", "0")
+        .header("x-capsule-checksum", &checksum(&bytes))
+        .body("application/octet-stream", bytes.clone())
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN)
+        .json::<Value>();
+    assert_eq!(refused["code"], "error.quota.suspended");
+
+    fixture
+        .client
+        .head(&format!("/v1/upload/{id}"))
+        .header("authorization", &bearer)
+        .header("x-capsule-protocol", PROTOCOL_VERSION)
+        .send()
+        .await
+        .assert_status(StatusCode::OK)
+        .assert_header("x-capsule-upload-error", "error.quota.suspended");
 }

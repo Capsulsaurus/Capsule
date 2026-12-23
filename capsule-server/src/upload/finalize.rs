@@ -110,6 +110,11 @@
 //! lands (ledger replay), and the index answers a blob it already holds as held rather than
 //! twice. A stage and a blob that are both absent stay the inconsistency they were.
 //!
+//! A finalization can also end in a **running** process without its terminal write, because the
+//! session store would not take it. A claimed session never expires
+//! ([`expiry_after`](crate::store::upload::expiry_after)), so it waits, and [`super::upkeep`]
+//! drives it again through the same [`recover`] until the store answers.
+//!
 //! There is no claim lease. A lease would let a second finalizer take over a claim whose holder
 //! is merely slow, and the slow holder's own terminal write — `FailedProcessing` on a refusal —
 //! would then race the taker's `Completed` with nothing to order them. Recovery at boot needs no
@@ -229,6 +234,10 @@ pub enum FinalizeFailure {
     #[error("the upload could not be stored durably: {0}")]
     StorageFailed(String),
 
+    /// The blob store has no room to commit the upload. Nothing was committed.
+    #[error("there is no space left to store the upload")]
+    StorageFull,
+
     /// A collaborator could not answer.
     #[error("finalization could not be completed: {0}")]
     Unavailable(String),
@@ -248,6 +257,7 @@ impl FinalizeFailure {
             Self::ReplaceIncomplete { .. } => error_codes::UPLOAD_REPLACE_INCOMPLETE,
             Self::ReplaceRefused { .. } => error_codes::UPLOAD_STALE_REVIVAL,
             Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
+            Self::StorageFull => error_codes::UPLOAD_STORAGE_FULL,
             Self::Unavailable(_) => error_codes::UPLOAD_UNAVAILABLE,
         }
     }
@@ -287,6 +297,7 @@ pub async fn start(
     attestation: &AttestationContext,
     upload: &UploadId,
 ) -> Result<Started, FinalizeFailure> {
+    let driving = super::driving::register(upload);
     let record = match context
         .sessions()
         .claim_finalize(upload)
@@ -311,6 +322,7 @@ pub async fn start(
     let (context, attestation) = (context.clone(), attestation.clone());
     let task = tokio::spawn(
         async move {
+            let _driving = driving;
             let started = std::time::Instant::now();
             let outcome = drive(&context, &attestation, &record).await;
             tracing::info!(
@@ -336,6 +348,7 @@ pub async fn finalize(
     attestation: &crate::attestation::AttestationContext,
     upload: &UploadId,
 ) -> Result<Outcome, FinalizeFailure> {
+    let _driving = super::driving::register(upload);
     // 1. Claim. Only a `Pending` or `Uploading` session transitions, so the winner is unique
     //    and the loser is told so rather than racing it.
     let record = match context
@@ -368,11 +381,12 @@ pub struct Recovery {
     pub failed: Vec<UploadId>,
 }
 
-/// Drive every session in `stranded` — claims whose finalizer is gone — to a terminal state.
+/// Drive every session in `stranded` whose finalizer is gone to a terminal state.
 ///
-/// `stranded` is what [`claimed`](crate::store::UploadSessionStore::claimed) listed **before**
-/// this process accepted a request, so no live finalizer holds any of them: the process that
-/// claimed them died between the claim and a terminal status. Each is driven through the same
+/// `stranded` is what [`claimed`](crate::store::UploadSessionStore::claimed) listed: at boot,
+/// where the process that claimed them died, and in every [`super::upkeep`] pass, where a
+/// finalizer of this process may have ended without its terminal write. One a finalizer of this
+/// process is still driving is left to it ([`super::driving`]). Each other is driven through the same
 /// steps a live claim runs, so one whose blob that process had already committed resumes at the
 /// custody ledger rather than being failed for a missing stage (see the module docs).
 ///
@@ -396,6 +410,15 @@ pub async fn recover(
             tracing::debug!(%upload, "a stranded drop deposit is not an album finalization");
             continue;
         }
+        let _driving = match take_over_stranded(context.sessions(), &upload).await {
+            Ok(Some(driving)) => driving,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::error!(%error, %upload, "could not read a stranded claim again; it is left claimed");
+                recovery.failed.push(upload);
+                continue;
+            }
+        };
         tracing::info!(
             %upload,
             asset_id = %record.asset_id,
@@ -415,6 +438,23 @@ pub async fn recover(
         "recovered the finalization claims a previous process left"
     );
     recovery
+}
+
+/// Register as the finisher of `upload`, a session listed as claimed, unless this process already
+/// has one or the session has since left its claim.
+pub(crate) async fn take_over_stranded(
+    sessions: &dyn crate::store::UploadSessionStore,
+    upload: &UploadId,
+) -> Result<Option<super::driving::Driving>, StoreError> {
+    let Some(driving) = super::driving::take_over(upload) else {
+        tracing::trace!(%upload, "a claimed session's finisher is still running");
+        return Ok(None);
+    };
+    let claimed = sessions
+        .read(upload)
+        .await?
+        .is_some_and(|record| record.status == UploadSessionStatus::WaitingForProcessing);
+    Ok(claimed.then_some(driving))
 }
 
 /// Every live session that holds every declared byte and whose finish nobody has claimed —
@@ -1515,25 +1555,34 @@ async fn complete(
 /// Best-effort by construction — it runs *because* something already failed, and a second
 /// failure here must not replace the diagnosis the caller is about to return. Every step is
 /// logged so an operator sees a stage that outlived its session or a reservation that did.
+///
+/// The status is written first. A store that would not take it leaves the claim **and** the
+/// bytes, so [`super::upkeep`] drives the session again and reaches the same refusal, rather
+/// than one about a stage that has gone.
 /// The release is [`super::reservation::release`]'s, which keeps the attribution when the
 /// bytes did reach the store before a later step failed.
 async fn fail(context: &UploadContext, upload: &UploadId, failure_code: &str) {
+    let failed = match context
+        .sessions()
+        .fail_processing(upload, failure_code)
+        .await
+    {
+        Ok(failed) => failed,
+        Err(error) => {
+            tracing::error!(%upload, %error, "a failed upload's session could not be marked; it stays claimed until it can be");
+            return;
+        }
+    };
     match context.blobs().abandon(upload).await {
         Ok(dropped) => tracing::debug!(%upload, dropped, "dropped the staged bytes"),
         Err(error) => {
             tracing::error!(%upload, %error, "a failed upload's stage could not be dropped");
         }
     }
-    match context
-        .sessions()
-        .fail_processing(upload, failure_code)
-        .await
-    {
-        Ok(Some(failed)) => super::reservation::release_logged(context, &failed).await,
-        Ok(None) => tracing::debug!(%upload, "a failed upload's session was already gone"),
-        Err(error) => {
-            tracing::error!(%upload, %error, "a failed upload's session could not be marked");
-        }
+    if let Some(failed) = failed {
+        super::reservation::release_logged(context, &failed).await;
+    } else {
+        tracing::debug!(%upload, "a failed upload's session was already gone");
     }
 }
 
@@ -1561,6 +1610,10 @@ fn not_durable(doing: &'static str) -> impl Fn(BlobError) -> FinalizeFailure {
 /// A blob-store failure, named by what was being attempted.
 fn blob_unavailable(doing: &'static str) -> impl Fn(BlobError) -> FinalizeFailure {
     move |error| {
+        if matches!(error, BlobError::StorageFull { .. }) {
+            tracing::warn!(%error, operation = doing, "a finalization found the blob store full");
+            return FinalizeFailure::StorageFull;
+        }
         tracing::error!(%error, operation = doing, "the blob store could not answer");
         FinalizeFailure::Unavailable(format!("could not {doing}"))
     }
