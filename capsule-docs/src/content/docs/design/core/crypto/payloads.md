@@ -159,4 +159,4 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 - [#1693](https://github.com/Capsulsaurus/Capsule/issues/1693): the signed root of chunk hashes.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
 - [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
-- [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): unsigned share records, stale documents, unresolved authors.
+- [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515): unsigned share records, stale documents.

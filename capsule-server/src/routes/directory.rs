@@ -46,7 +46,7 @@
 //! | publish `415 error.directory.unsupported_media_type` | **new, and it replaces a phantom.** Kynos's own `Binary` rejection declares `400`, `415` *and* a `422` a raw-bytes body cannot produce, and carries no `error.*` code; [`DirectoryBody`] delegates the enforcement and replaces only the rejection — see [`crate::body`] |
 //! | publish `409 error.directory.version_conflict` | kept — invariant 23's first clause, and the one status the whole surface exists for |
 //! | publish `403 error.directory.identity_mismatch` | **enforced here** — invariant 23's *second* clause, which nothing enforced on either side |
-//! | fetch `200` (`application/cbor`, verbatim) | kept |
+//! | fetch `200` (`application/cbor`, verbatim) | kept, and now names the identity key in `X-Capsule-Identity-Key` |
 //! | fetch `404` | kept, and now carries `error.directory.not_published`; the Salvo body had no code |
 //! | `401` | kept, and now the framework's |
 //! | `503` | kept, with `error.directory.unavailable` |
@@ -65,6 +65,7 @@ use capsule_i18n::error_codes;
 use kynos::extract::body::binary::Binary;
 use kynos::http::media::MediaType;
 use kynos::prelude::*;
+use kynos::response::headers::WithHeaders;
 use serde::{Deserialize, Serialize};
 
 use crate::attestation::AttestationContext;
@@ -117,6 +118,19 @@ pub struct IdentityHeader {
     /// layout. Required: invariant 23's second clause is undefined without it.
     #[header(rename = "X-Capsule-Identity-Key")]
     identity_key: Option<String>,
+}
+
+/// The key a fetched directory verifies under.
+///
+/// The document names no key, so a reader that has never seen the account needs it beside the
+/// bytes. A reader that has pinned one refuses any other: this server is not a witness to whose
+/// key it is.
+#[derive(HeaderParams)]
+pub struct FetchedIdentityHeader {
+    /// The account's identity public key, standard base64 over the hybrid `classical ‖ ml`
+    /// layout: the one its first publish pinned.
+    #[header(rename = "X-Capsule-Identity-Key")]
+    identity_key: String,
 }
 
 /// The account whose directory is being fetched.
@@ -343,7 +357,8 @@ pub async fn publish_device_directory(
 /// Fetch a user's signed device directory, verbatim.
 ///
 /// The response body is the exact bytes the owner signed. Re-encoding them would detach the
-/// document from its signature, and the failure would look like the *publisher's* bug.
+/// document from its signature, and the failure would look like the *publisher's* bug. The
+/// identity key the account's first publish pinned travels beside it.
 #[kynos::get(
     "/v1/auth/devices/directory/{user_id}",
     operation_id = "fetch_device_directory",
@@ -353,7 +368,7 @@ pub async fn fetch_device_directory(
     Auth(credential): Auth<AccessToken>,
     Inject(directories): Inject<DeviceDirectoryContext>,
     Path(path): Path<DirectoryPath>,
-) -> Result<Binary<Cbor>, FetchRejection> {
+) -> Result<WithHeaders<Binary<Cbor>, FetchedIdentityHeader>, FetchRejection> {
     let target = UserId::new(&path.user_id);
     let published = directories
         .store()
@@ -378,7 +393,12 @@ pub async fn fetch_device_directory(
         version = published.directory_version,
         "serving a device directory"
     );
-    Ok(Binary::new(published.document))
+    Ok(WithHeaders::new(
+        Binary::new(published.document),
+        FetchedIdentityHeader {
+            identity_key: BASE64.encode(&published.identity_key),
+        },
+    ))
 }
 
 impl PublishRejection {

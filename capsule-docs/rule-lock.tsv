@@ -452,12 +452,13 @@ design/cryptography/comments	A6	b04ad73dc9a81d1e
 design/cryptography/devices	D1	7314734c662825be
 design/cryptography/devices	D2	3434c00b779028f5
 design/cryptography/devices	D3	888e5552520708b3
-design/cryptography/devices	D4	cebc98e534c9f789
+design/cryptography/devices	D4	32b0548e97e8871f
 design/cryptography/devices	D5	ee19987fa6e4f529
 design/cryptography/devices	D6	0ee67edbc37965f0
 design/cryptography/devices	D7	e4cd6609d5380c3a
 design/cryptography/devices	D8	af354f39c926997c
 design/cryptography/devices	D9	3e53161790fcbe16
+design/cryptography/devices	D10	a4912059527f480a
 design/cryptography/devices	E1	b3952b9ab94ccf65
 design/cryptography/devices	E2	b1d3679f5d60e4ba
 design/cryptography/devices	E3	68a39b3577c4c7ab
@@ -784,7 +785,7 @@ design/federation	S5	60ac55eb132eaea0
 design/federation/albums	A1	5c35ab0f4a026a76
 design/federation/albums	A2	367490c68aaebf52
 design/federation/albums	A3	e033aeaa7eaa0bb4
-design/federation/albums	A4	5524bd4d61b97504
+design/federation/albums	A4	be778fc4440e61e5
 design/federation/albums	M1	7b759902ac510aba
 design/federation/albums	M2	bd435e173ca59cff
 design/federation/albums	M3	b1a960ecbc53221f

@@ -704,7 +704,7 @@ fn a_record_signed_before_the_account_id_was_bound_is_signed_again() {
 
     let wire = ws.seal_album_group_op(&album).unwrap();
     let opened = ws
-        .open_album_group_op(&album, &wire, ws.device_directory())
+        .open_album_group_op(&album, &wire, &ws.user_id())
         .unwrap();
     assert_eq!(opened.author(), Some(ws.author()));
 

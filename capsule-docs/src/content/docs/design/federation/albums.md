@@ -19,7 +19,7 @@ A stranger may try to inject an album into someone's view. A participant may for
 
 Two limits apply:
 
-- Nothing in production finds the author's key with which to check an assertion ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516)), and no client has a command for aggregated albums.
+- The library can make, open and merge assertions, and no client has a command for aggregated albums.
 
 - There is no kick from the group. Each contributor controls only their own album.
 
@@ -45,7 +45,7 @@ A2. It is sealed under the album's key, so no server can read it. Unknown keys a
 
 A3. The assertion is signed by the contributor's device key, and names the device and its account (:rule[design/cryptography/keys#I5]).
 
-A4 (planned #1516). A reader verifies the signature both when it opens the operation and when it merges the assertion, under the author's key resolved from the directory, and refuses one that is absent or invalid. Whoever emits a merged assertion signs it again.
+A4. A reader verifies the signature both when it opens the operation and when it merges the assertion. It says which account it expects, the one whose album it is, and finds the device in the directory it holds of that account (:rule[design/cryptography/devices#D10]). It refuses an assertion that is unsigned or does not verify, and one from an account whose devices it has never seen. Whoever emits a merged assertion signs it again.
 
 :::
 
@@ -83,8 +83,8 @@ Leaving removes one's own assertion. Unsharing one's own album additionally cuts
 
 ## Validation
 
-`federation/tests.rs::injection_is_refused_by_the_inclusion_rule`, `federation/tests.rs::assertion_signs_and_verifies_and_tamper_is_caught`, `federation/tests.rs::signing_bytes_commit_to_group_facts`, `federation/tests.rs::rename_converges_by_lww_regardless_of_order`, `federation/tests.rs::partial_view_degrades_visibly_without_removal`, `federation/tests.rs::moderation_drops_a_single_origin` and `federation/tests.rs::an_assertion_keeps_unknown_keys_under_the_signature`.
+`federation/tests.rs::injection_is_refused_by_the_inclusion_rule`, `federation/tests.rs::assertion_signs_and_verifies_and_tamper_is_caught`, `federation/tests.rs::signing_bytes_commit_to_group_facts`, `federation/tests.rs::rename_converges_by_lww_regardless_of_order`, `federation/tests.rs::partial_view_degrades_visibly_without_removal`, `federation/tests.rs::moderation_drops_a_single_origin` and `federation/tests.rs::an_assertion_keeps_unknown_keys_under_the_signature`; in the library `lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer` and `lifecycle/groups/tests.rs::a_merge_refuses_an_assertion_its_writer_did_not_sign`.
 
 ## Gaps
 
-[#1516](https://github.com/Capsulsaurus/Capsule/issues/1516).
+- [#1770](https://github.com/Capsulsaurus/Capsule/issues/1770): no command makes or shows an aggregated album.

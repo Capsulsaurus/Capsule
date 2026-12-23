@@ -107,9 +107,9 @@ const CLIENT: &[Row<5>] = &[
         cells: &[
             "The writing device, which it names",
             "Map without `signature`, with the carrying album's id",
-            "The named device in the directory the caller supplies, at the open and at the merge",
+            "The named device in the directory held of the album's owner, at the open and at the merge",
             "Sealed",
-            "Nothing resolves the author ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516))",
+            "Built in the library",
         ],
     },
     Row {

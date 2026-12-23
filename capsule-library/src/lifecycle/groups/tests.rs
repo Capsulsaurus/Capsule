@@ -1,6 +1,7 @@
 use tempfile::TempDir;
 
 use super::super::fast_workspace;
+use super::*;
 
 // ── Aggregated federated albums ──────────────────────────────────────
 
@@ -33,7 +34,7 @@ fn album_group_assertion_op_is_amk_sealed_and_opaque() {
 
     // A member (holds the AMK) re-opens it to the exact reconciled assertion.
     let opened = ws
-        .open_album_group_op(&album, &wire, ws.device_directory())
+        .open_album_group_op(&album, &wire, &ws.user_id())
         .unwrap();
     assert_eq!(opened.group_id, invite.group_id);
     assert_eq!(opened.name(), Some("Summer-Roadtrip-Secret"));
@@ -44,7 +45,7 @@ fn album_group_assertion_op_is_amk_sealed_and_opaque() {
     let lib2 = TempDir::new().unwrap();
     let ws2 = fast_workspace(lib2.path());
     assert!(
-        ws2.open_album_group_op(&album, &wire, ws.device_directory())
+        ws2.open_album_group_op(&album, &wire, &ws.user_id())
             .is_err()
     );
 }
@@ -77,11 +78,20 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
     bob.import_asset(b_album, &img).unwrap();
     bob.join_album_group(b_album, &invite, "bob.tld").unwrap();
 
-    // Alice reads Bob's assertion off the feed and folds it in (LWW name + hint union).
+    // Alice reads Bob's assertion off the feed and folds it in (LWW name + hint union), once she
+    // holds his devices.
     let bob_assertion = bob.album_group_assertion(&b_album).unwrap().clone();
+    let bob_id = bob.user_id();
+    assert!(matches!(
+        alice.merge_album_group_assertion(b_album, &bob_assertion, &bob_id),
+        Err(LifecycleError::UnknownAuthor(unknown)) if unknown == bob_id
+    ));
+    alice
+        .trust_author(bob_id, &bob.user_ik_public(), bob.device_directory())
+        .unwrap();
     assert!(
         alice
-            .merge_album_group_assertion(b_album, &bob_assertion, bob.device_directory())
+            .merge_album_group_assertion(b_album, &bob_assertion, &bob_id)
             .unwrap()
     );
 
@@ -174,7 +184,7 @@ fn a_group_operation_must_be_signed_by_the_albums_writer() {
     ws.create_album_group(album, "G", "a.tld").unwrap();
     let keys = ws.album(&album).unwrap();
     let amk = Amk::from_bytes(keys.amks[&keys.current_epoch]);
-    let author = ws.device_directory().clone();
+    let author = ws.user_id();
 
     let signed = ws.album_group_assertion(&album).unwrap().clone();
     let mut unsigned = signed.clone();
@@ -217,16 +227,18 @@ fn a_merge_refuses_an_assertion_its_writer_did_not_sign() {
     let mut unsigned = signed.clone();
     unsigned.unsign();
 
-    let bob_ik = bob.device_directory().clone();
-    let alice_ik = alice.device_directory().clone();
+    let (bob_id, alice_id) = (bob.user_id(), alice.user_id());
+    alice
+        .trust_author(bob_id, &bob.user_ik_public(), bob.device_directory())
+        .unwrap();
     assert!(
         alice
-            .merge_album_group_assertion(b_album, &unsigned, &bob_ik)
+            .merge_album_group_assertion(b_album, &unsigned, &bob_id)
             .is_err()
     );
     assert!(
         alice
-            .merge_album_group_assertion(b_album, &signed, &alice_ik)
+            .merge_album_group_assertion(b_album, &signed, &alice_id)
             .is_err()
     );
     assert!(
@@ -236,12 +248,12 @@ fn a_merge_refuses_an_assertion_its_writer_did_not_sign() {
 
     assert!(
         alice
-            .merge_album_group_assertion(b_album, &signed, &bob_ik)
+            .merge_album_group_assertion(b_album, &signed, &bob_id)
             .unwrap()
     );
     assert!(
         alice
-            .merge_album_group_assertion(b_album, &unsigned, &bob_ik)
+            .merge_album_group_assertion(b_album, &unsigned, &bob_id)
             .is_err()
     );
     assert_eq!(alice.album_group_assertion(&b_album), Some(&signed));
@@ -256,7 +268,7 @@ fn an_assertion_merged_into_is_signed_again_when_emitted() {
     let album = ws.create_album("A").unwrap();
     let other = ws.create_album("B").unwrap();
     ws.create_album_group(album, "Trip", "a.tld").unwrap();
-    let author = ws.device_directory().clone();
+    let author = ws.user_id();
 
     let mut later = ws.album_group_assertion(&album).unwrap().clone();
     later.rename("Voyage", "2999-01-01T00:00:00Z", uuid::Uuid::now_v7());

@@ -33,6 +33,7 @@
 //! [`ReferenceAuthority`]: capsule_core::crypto::authority::ReferenceAuthority
 
 mod album;
+mod authors;
 mod backup;
 mod derivatives;
 mod drops;
@@ -79,6 +80,7 @@ use uuid::Uuid;
 use zeroize::Zeroize;
 
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
+pub use self::authors::AuthorRefusal;
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
@@ -244,6 +246,19 @@ pub enum LifecycleError {
     /// account it was expected from. Nothing is merged.
     #[error("document {0} does not verify under a device of the account it is expected from")]
     UnverifiedDocument(Uuid),
+    /// [`trust_author`](Workspace::trust_author) refused another account's identity key or
+    /// device directory. What this device held of that account is unchanged.
+    #[error("account {user_id} is not trusted: {reason}")]
+    UntrustedAuthor {
+        /// The account.
+        user_id: Uuid,
+        /// Why it was refused.
+        reason: AuthorRefusal,
+    },
+    /// Something is expected from an account whose devices this device has never seen
+    /// ([`trust_author`](Workspace::trust_author)).
+    #[error("this device does not know the devices of account {0}")]
+    UnknownAuthor(Uuid),
     /// Joining the asset to the stack would split the stack across container albums: every
     /// member of a stack belongs to the same album.
     #[error("stack {stack_id} lives in album {stack_album}; asset is in album {asset_album}")]
