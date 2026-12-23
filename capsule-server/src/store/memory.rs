@@ -27,10 +27,10 @@ use super::auth::{
 };
 use super::ceremony::{
     CHALLENGE_TTL, ChallengeStore, ChannelStore, DEVICE_SLOW_DOWN_STEP, DevicePollSlot, Direction,
-    DrainOutcome, ENROLLMENT_CODE_TTL, EnrollmentStore, OIDC_AUTHORIZATION_TTL, OIDC_DEVICE_TTL,
-    OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization, PendingDeviceAuthorization,
-    PendingEnrollment, RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome, RelayPayload,
-    RevokeAllChallenge,
+    DrainOutcome, ENROLLMENT_CODE_TTL, EnrollmentStore, MAILBOX_CAPACITY, OIDC_AUTHORIZATION_TTL,
+    OIDC_DEVICE_TTL, OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization,
+    PendingDeviceAuthorization, PendingEnrollment, RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome,
+    RelayPayload, RevokeAllChallenge,
 };
 use super::ids::{
     AlbumId, ChallengeToken, ChannelId, EnrollmentCode, LineageId, OidcDeviceHandle, OidcState,
@@ -1409,6 +1409,10 @@ impl ChannelStore for InMemoryChannels {
                 .mailboxes
                 .entry((channel.clone(), direction))
                 .or_default();
+            if mailbox.len() >= MAILBOX_CAPACITY {
+                tracing::debug!(%channel, "relay send found a full mailbox");
+                return Ok(RelayOutcome::Full);
+            }
             mailbox.push(payload);
             let depth = mailbox.len();
             tracing::debug!(

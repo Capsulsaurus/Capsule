@@ -8077,11 +8077,11 @@
   },
   "error.enrollment.at_capacity": {
     "message": "This server is handling too many enrollment attempts right now. Please try again shortly.",
-    "context": "HTTP 429 on POST /v1/auth/devices/enroll/redeem: the redemption rate-limit store is holding as many distinct codes as it will hold, so this code could not be given a window of its own. Saturated by design rather than broken - distinct from error.auth.unavailable, which is a 500 meaning a store could not answer at all. The `retry_after` member is an upper bound: it is the limiter window, after which a lapsed window frees room."
+    "context": "HTTP 429 on the device-add routes under /v1/auth/devices/enroll: the limiter that protects the route is counting as many callers as it can hold, or the other device has not collected what was already sent to it. Not an outage, and it clears by the time in Retry-After."
   },
   "error.enrollment.rate_limited": {
     "message": "Too many device-add attempts. Please wait and try again.",
-    "context": "HTTP 429 on POST /devices/enroll: the caller exceeded the per-user enrollment-code issuance budget for the current window."
+    "context": "HTTP 429 on the device-add routes under /v1/auth/devices/enroll: too many codes were asked for or typed, or too much was sent through one device add, in the current window."
   },
   "error.enrollment.relay_malformed": {
     "message": "The device-add request could not be read.",

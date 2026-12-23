@@ -4721,6 +4721,15 @@ impl Fixture {
             .expect("the in-memory counters answer");
     }
 
+    /// Refill the per-source budgets that bound redeeming a code and beginning a provider sign-in,
+    /// for a case about the buckets behind them.
+    pub(crate) async fn refill_sources(&self) {
+        let source = capsule_server::client_addr::ClientAddr::new(None).source_key();
+        self.refill(&CounterKey::EnrollmentRedeemSource(source.clone()))
+            .await;
+        self.refill(&CounterKey::OidcBeginSource(source)).await;
+    }
+
     /// The working server whose rate-limit counters hold at most `ceiling` keys **per
     /// partition**.
     ///

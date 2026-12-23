@@ -1134,6 +1134,7 @@ impl AuthClient {
                     | rest::CompleteOidcLoginError::Status422(problem)
                     | rest::CompleteOidcLoginError::Status425(problem)
                     | rest::CompleteOidcLoginError::Status426(problem)
+                    | rest::CompleteOidcLoginError::Status429(problem)
                     | rest::CompleteOidcLoginError::Status503(problem)
                     | rest::CompleteOidcLoginError::Status413(problem) => Some(*problem),
                 })

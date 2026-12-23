@@ -81,9 +81,9 @@ pub use self::auth::{AuthStateStore, CohortRecord, CohortStore, SessionRecord};
 pub use self::ceremony::{
     CHALLENGE_TTL, ChallengeStore, ChannelStore, DEVICE_POLL_FLOOR, DEVICE_SLOW_DOWN_STEP,
     DevicePollSlot, Direction, DrainOutcome, ENROLLMENT_CODE_TTL, EnrollmentStore,
-    OIDC_AUTHORIZATION_TTL, OIDC_DEVICE_TTL, OidcAuthorizationStore, OidcDeviceStore,
-    PendingAuthorization, PendingDeviceAuthorization, PendingEnrollment, RELAY_CHANNEL_TTL,
-    RelayChannel, RelayOutcome, RelayPayload, RevokeAllChallenge,
+    MAILBOX_CAPACITY, OIDC_AUTHORIZATION_TTL, OIDC_DEVICE_TTL, OidcAuthorizationStore,
+    OidcDeviceStore, PendingAuthorization, PendingDeviceAuthorization, PendingEnrollment,
+    RELAY_CHANNEL_TTL, RelayChannel, RelayOutcome, RelayPayload, RevokeAllChallenge,
 };
 pub use self::cohorts_postgres::PostgresCohorts;
 pub use self::ids::{

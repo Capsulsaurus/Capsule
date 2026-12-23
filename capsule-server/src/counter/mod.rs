@@ -238,8 +238,7 @@ pub enum CounterKey {
     /// keyed on one is a map an unauthenticated caller grows a row at a time. Every refusal goes
     /// to [`Self::OidcAuthorizeRefused`] instead.
     ///
-    /// A per-source key is the better one and is waiting on the same missing fact as
-    /// [`Self::RegistrationSource`].
+    /// [`Self::OidcBeginSource`] is charged first, so no one address can spend this bucket.
     OidcAuthorize(String),
     /// Every OIDC authorize whose redirect the policy refused, in one bucket.
     ///
@@ -375,6 +374,36 @@ pub enum CounterKey {
     ShareSourceBytes(String),
     /// Ciphertext served through one share link, in kibibytes. Keyed on the opaque id.
     ShareLinkBytes(String),
+    /// Token refreshes of one sign-in's lineage (design/sessions.md, L4).
+    ///
+    /// Keyed on the lineage a verified refresh token carries, so the key is one this server
+    /// signed. A stolen token and the honest client share the budget, and every other sign-in
+    /// keeps its own.
+    RefreshLineage(String),
+    /// Challenges issued to one account for signing out everywhere.
+    SignOutChallenge(UserId),
+    /// Provider sign-ins begun from one source address, by redirect or by device code.
+    ///
+    /// Keyed as [`Self::ShareSource`] is, and charged before [`Self::OidcAuthorize`],
+    /// [`Self::OidcAuthorizeRefused`] and [`Self::OidcDevice`], so one address cannot spend the
+    /// buckets everybody shares.
+    OidcBeginSource(String),
+    /// Provider callbacks presented from one source address, whether their `state` is known or
+    /// not.
+    OidcCallbackSource(String),
+    /// Enrollment codes issued to one account.
+    EnrollmentIssue(UserId),
+    /// Enrollment codes presented from one source address.
+    ///
+    /// Keyed as [`Self::ShareSource`] is, and charged before [`Self::EnrollmentRedemption`],
+    /// which is one bucket for the deployment.
+    EnrollmentRedeemSource(String),
+    /// Payloads relayed through one enrollment channel, posted or drained.
+    ///
+    /// Keyed on the channel once it is known to be live, so a made-up handle mints no key.
+    EnrollmentRelay(String),
+    /// Fetches of one account's master-key escrow and sealed identity, counted together.
+    RecoveryFetch(UserId),
 }
 
 /// Which of the two spellings an enrollment code was presented in.
@@ -439,6 +468,14 @@ impl CounterKey {
             Self::PeerPullErrors(_) => "peer_pull_errors",
             Self::PeerPullCpu(_) => "peer_pull_cpu",
             Self::CapabilityMints(_) => "capability_mints",
+            Self::RecoveryFetch(_) => "recovery_fetch",
+            Self::EnrollmentRelay(_) => "enrollment_relay",
+            Self::EnrollmentRedeemSource(_) => "enrollment_redeem_source",
+            Self::EnrollmentIssue(_) => "enrollment_issue",
+            Self::OidcCallbackSource(_) => "oidc_callback_source",
+            Self::OidcBeginSource(_) => "oidc_begin_source",
+            Self::SignOutChallenge(_) => "sign_out_challenge",
+            Self::RefreshLineage(_) => "refresh_lineage",
             Self::ShareLinkBytes(_) => "share_link_bytes",
             Self::ShareSourceBytes(_) => "share_source_bytes",
             Self::SessionReauth(_) => "session_reauth",
@@ -487,6 +524,14 @@ impl CounterKey {
             Self::PeerPullErrors(_) => Slot::PeerPullErrors,
             Self::PeerPullCpu(_) => Slot::PeerPullCpu,
             Self::CapabilityMints(_) => Slot::CapabilityMints,
+            Self::RecoveryFetch(_) => Slot::RecoveryFetch,
+            Self::EnrollmentRelay(_) => Slot::EnrollmentRelay,
+            Self::EnrollmentRedeemSource(_) => Slot::EnrollmentRedeemSource,
+            Self::EnrollmentIssue(_) => Slot::EnrollmentIssue,
+            Self::OidcCallbackSource(_) => Slot::OidcCallbackSource,
+            Self::OidcBeginSource(_) => Slot::OidcBeginSource,
+            Self::SignOutChallenge(_) => Slot::SignOutChallenge,
+            Self::RefreshLineage(_) => Slot::RefreshLineage,
             Self::ShareLinkBytes(_) => Slot::ShareLinkBytes,
             Self::ShareSourceBytes(_) => Slot::ShareSourceBytes,
             Self::SessionReauth(_) => Slot::SessionReauth,
@@ -515,13 +560,19 @@ impl CounterKey {
             Self::ShareLink(_) | Self::ShareLinkBytes(_) => ceilings::SHARE_LINK,
             Self::DropLink(_) => ceilings::DROP_LINK,
             Self::ShareSource(_)
+            | Self::EnrollmentRedeemSource(_)
+            | Self::OidcCallbackSource(_)
+            | Self::OidcBeginSource(_)
             | Self::ShareSourceBytes(_)
             | Self::SignInSource(_)
             | Self::DropSource(_)
             | Self::RegistrationSource(_) => ceilings::SOURCE_ADDRESS,
             Self::UploadSessionsSource(_) => ceilings::UPLOAD_SESSIONS_SOURCE,
             Self::UploadChunksSource(_) => ceilings::UPLOAD_CHUNKS_SOURCE,
-            Self::DeepVerify(_) => ceilings::DEEP_VERIFY,
+            Self::DeepVerify(_)
+            | Self::RecoveryFetch(_)
+            | Self::EnrollmentIssue(_)
+            | Self::SignOutChallenge(_) => ceilings::DEEP_VERIFY,
             Self::UploadSessions(_) | Self::UploadChunks(_) => ceilings::UPLOADING_ACCOUNT,
             Self::SecondFactor(_) | Self::SecondFactorSpent(_) => ceilings::SECOND_FACTOR,
             Self::OidcAuthorize(_) => ceilings::OIDC_AUTHORIZE,
@@ -539,7 +590,8 @@ impl CounterKey {
             Self::FederatedHints(_) => ceilings::FEDERATED_HINTS,
             Self::FederatedHintNonce(_) => ceilings::FEDERATED_HINT_NONCE,
             Self::CapabilityMints(_) => ceilings::CAPABILITY_MINTS,
-            Self::SessionReauth(_) => ceilings::SESSION_REAUTH,
+            Self::EnrollmentRelay(_) => ceilings::ENROLLMENT_RELAY,
+            Self::SessionReauth(_) | Self::RefreshLineage(_) => ceilings::SESSION_REAUTH,
             Self::SignInDevice(_) => ceilings::SIGN_IN_DEVICE,
             Self::SignInAddress(_) => ceilings::SIGN_IN_ADDRESS,
             Self::SecondFactorAccount(_) | Self::SecondFactorEnrolment(_) => {
@@ -555,6 +607,9 @@ impl CounterKey {
             Self::SecondFactorEnrolment(user)
             | Self::SecondFactorAccount(user)
             | Self::DeepVerify(user)
+            | Self::RecoveryFetch(user)
+            | Self::EnrollmentIssue(user)
+            | Self::SignOutChallenge(user)
             | Self::UploadSessions(user)
             | Self::UploadChunks(user)
             | Self::CapabilityMints(user) => user.as_str(),
@@ -585,6 +640,11 @@ impl CounterKey {
             | Self::SessionReauth(scope)
             | Self::ShareSourceBytes(scope)
             | Self::ShareLinkBytes(scope)
+            | Self::RefreshLineage(scope)
+            | Self::OidcBeginSource(scope)
+            | Self::OidcCallbackSource(scope)
+            | Self::EnrollmentRedeemSource(scope)
+            | Self::EnrollmentRelay(scope)
             | Self::RegistrationSource(scope) => scope,
             // The two unit variants are each **one** global bucket by construction — that is why
             // they are unit variants rather than a scoped one carrying a sentinel string (see
@@ -986,6 +1046,11 @@ pub mod ceilings {
     /// [`CounterKey::SessionReauth`](super::CounterKey::SessionReauth) — 15-minute window, keyed
     /// on a live session, so bounded by the directory.
     pub const SESSION_REAUTH: usize = 10_000;
+
+    /// [`CounterKey::EnrollmentRelay`](super::CounterKey::EnrollmentRelay) — one-minute window,
+    /// keyed on a live channel, so bounded by the codes redeemed in ten minutes
+    /// ([`ENROLLMENT_REDEMPTION`](super::budgets::ENROLLMENT_REDEMPTION)).
+    pub const ENROLLMENT_RELAY: usize = 10_000;
 }
 
 /// A deterministic in-memory adapter.
@@ -1066,6 +1131,14 @@ partition_slots!(
     PeerPullErrors,
     PeerPullCpu,
     CapabilityMints,
+    RecoveryFetch,
+    EnrollmentRelay,
+    EnrollmentRedeemSource,
+    EnrollmentIssue,
+    OidcCallbackSource,
+    OidcBeginSource,
+    SignOutChallenge,
+    RefreshLineage,
     ShareLinkBytes,
     ShareSourceBytes,
     SessionReauth,

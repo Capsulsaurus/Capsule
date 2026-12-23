@@ -55,7 +55,7 @@ O2. A redirect URI is admitted if it equals the configured one exactly. `http` o
 
 O3. The counter key is chosen after the redirect is validated, and every refused redirect shares one bucket, so a caller cannot mint counter keys ([](/design/rate-limits/)). The ceremony store has a capacity of its own.
 
-O4 (planned #1542). Beginning and calling back are charged per source address first, so one caller cannot spend the deployment-wide buckets or probe `state`.
+O4. Beginning and calling back are charged per source address first, so one caller cannot spend the deployment-wide buckets or probe `state`.
 
 O5. `state` is single-use and is burned on the first callback whatever the outcome. Unknown, spent and expired are one answer.
 
@@ -97,7 +97,7 @@ A headless client uses the device authorization grant of RFC 8628. The server pr
 
 :::rules[Device grant]{complete}
 
-G1. Begin checks the binding's shape, then a deployment-wide budget, then store capacity. The ceremony lives for the provider's lifetime or 15 minutes, whichever is shorter.
+G1. Begin checks the binding's shape, then its budgets, then store capacity. The ceremony lives for the provider's lifetime or 15 minutes, whichever is shorter.
 
 G2. The polling interval is enforced by the server: the provider's value, at least 5 seconds, raised by 5 on every slow-down. A poll that comes early is refused without asking the provider.
 
@@ -109,7 +109,7 @@ G5. A pending answer, a slow-down and an unreachable provider keep the ceremony.
 
 G6. A verification address is held to the endpoint rule of :rule[O9], and a user code to 64 characters without control characters. A provider without the grant is reported as such and not as an outage.
 
-G7 (planned #1542). Begin is charged per source address before the deployment-wide budget.
+G7. Begin is charged per source address before the deployment-wide budget.
 
 :::
 
@@ -173,8 +173,7 @@ The remaining work, most valuable first ([#1708](https://github.com/Capsulsaurus
 1. Deprovisioning: a way for a disabled account to lose its sessions. The design is open.
 2. A limit on who may sign in, by a claim the operator names.
 3. A required strength of login, by `acr` or `amr`.
-4. Budgets per source address: :rule[O4] and :rule[G7].
-5. Client authentication without a shared secret.
+4. Client authentication without a shared secret.
 
 ## Validation
 
@@ -182,8 +181,8 @@ An in-process mock provider covers the flow without a network: `oidc.rs::every_t
 
 Passwords disabled: `auth.rs::an_oidc_only_server_refuses_before_the_account_directory_is_asked` and `profile.rs::an_oidc_only_server_refuses_a_password_change_and_leaves_the_session_as_it_was`. Fresh credentials: `oidc.rs::a_provider_sign_in_is_fresh_only_when_the_token_proves_it`, `oidc.rs::a_second_factor_does_not_make_an_old_provider_sign_in_fresh`, `oidc.rs::reauthenticating_refreshes_the_session_that_asked_and_opens_nothing` and `oidc.rs::a_reauthentication_that_proves_nothing_changes_nothing`.
 
-Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. Nothing tests :rule[O4] or :rule[G7], because they are not built.
+Round trips against a real provider are in `oidc_dex.rs::capsule_auth_login_oidc_round_trips_against_dex` and need a container. `oidc.rs::beginning_and_calling_back_are_budgeted_per_source` covers :rule[O4] and :rule[G7].
 
 ## Gaps
 
-The planned rules above, and the items of the hardening order that have no rule yet ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).
+The items of the hardening order that have no rule yet ([#1708](https://github.com/Capsulsaurus/Capsule/issues/1708)).

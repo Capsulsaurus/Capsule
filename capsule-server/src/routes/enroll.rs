@@ -21,6 +21,7 @@
 //! | `503 error.auth.unavailable` | a store could not answer |
 
 use capsule_i18n::error_codes;
+use jiff::SignedDuration;
 use kynos::prelude::*;
 use kynos::response::status::NoContent;
 use serde::{Deserialize, Serialize};
@@ -28,9 +29,8 @@ use uuid::Uuid;
 
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::auth::AccessToken;
-use crate::counter::{
-    CounterContext, CounterKey, EnrollmentSpelling, Verdict, budgets, unix_seconds,
-};
+use crate::client_addr::ClientAddr;
+use crate::counter::{CounterContext, CounterKey, EnrollmentSpelling, budgets, unix_seconds};
 use crate::enrollment::{EnrollmentContext, MAX_RELAY_BYTES};
 use crate::store::{
     ChannelId, Direction, DrainOutcome, EnrollmentCode, PendingEnrollment, RelayChannel,
@@ -111,6 +111,18 @@ pub struct DrainResponse {
 /// Why a code was not issued.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum IssueRejection {
+    /// Too many codes for this account. Wait until `retry_after`.
+    #[error("too many device adds were started; wait and try again")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// The session has not proved a credential recently enough.
     #[error("starting a device add needs a fresh local authorization")]
     #[problem(status = 403, title = "Local authorization required")]
@@ -183,6 +195,18 @@ pub enum RedeemRejection {
 /// Why a relay operation failed.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum RelayRejection {
+    /// Too many operations on this channel, or its mailbox is full. Wait until `retry_after`.
+    #[error("this device add is sending too much; wait and try again")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// The direction is not one of the two, or the payload is not carryable.
     #[error("{detail}")]
     #[problem(status = 400, title = "Malformed relay request")]
@@ -213,6 +237,44 @@ pub enum RelayRejection {
     },
 }
 
+/// Why a channel was not closed.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum CloseChannelRejection {
+    /// The handle names no live channel of this account's.
+    #[error("that device-add session has ended")]
+    #[problem(status = 404, title = "Channel not found")]
+    NoChannel {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
+    /// A store could not answer.
+    #[error("the relay could not be reached")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+}
+
+super::limited_on_accounts!(
+    IssueRejection,
+    ENROLLMENT_RATE_LIMITED,
+    ENROLLMENT_AT_CAPACITY
+);
+super::limited_on_accounts!(
+    RedeemRejection,
+    ENROLLMENT_RATE_LIMITED,
+    ENROLLMENT_AT_CAPACITY
+);
+super::limited_on_accounts!(
+    RelayRejection,
+    ENROLLMENT_RATE_LIMITED,
+    ENROLLMENT_AT_CAPACITY
+);
+
 /// Issue a one-time enrollment code for the caller's account.
 ///
 /// Gated on a recent credential presentation, not merely on a valid session — a stolen token
@@ -226,6 +288,7 @@ pub enum RelayRejection {
 pub async fn issue_enrollment_code(
     Auth(credential): Auth<AccessToken>,
     Inject(enrollment): Inject<EnrollmentContext>,
+    Inject(counters): Inject<CounterContext>,
 ) -> Result<Json<EnrollmentCodeResponse>, IssueRejection> {
     let user = UserId::new(credential.user.as_str());
     let now = enrollment.clock().now();
@@ -244,6 +307,13 @@ pub async fn issue_enrollment_code(
             code: error_codes::ENROLLMENT_LOCAL_AUTH_REQUIRED.into(),
         });
     }
+
+    counters
+        .admit(
+            &CounterKey::EnrollmentIssue(user.clone()),
+            budgets::ENROLLMENT_ISSUE,
+        )
+        .await?;
 
     // Collision-checked at generation, per the contract. A UUIDv4 collision is not a real event;
     // asking is cheap and the alternative is a silently overwritten pending enrollment.
@@ -282,6 +352,7 @@ pub async fn issue_enrollment_code(
     tag = EnrollmentTag
 )]
 pub async fn redeem_enrollment_code(
+    client: ClientAddr,
     Inject(enrollment): Inject<EnrollmentContext>,
     Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
@@ -290,12 +361,20 @@ pub async fn redeem_enrollment_code(
     let offered = request.code.trim();
     let presented = EnrollmentCode::new(offered);
 
+    // The source first, so one address cannot spend the bucket below, which everybody shares.
+    counters
+        .admit(
+            &CounterKey::EnrollmentRedeemSource(client.source_key()),
+            budgets::ENROLLMENT_REDEEM_SOURCE,
+        )
+        .await?;
+
     // Charged **before** the redemption is attempted, and charged on every attempt whatever the
     // outcome. A limiter that only counted failures would let a caller who guesses
     // right on the last try escape it, and one charged after the fact would let a burst through
     // while the first attempt was still resolving.
     //
-    // Keyed on the presented code's **spelling**, never on its value and never on a source
+    // Keyed on the presented code's **spelling**, never on its value and not only on a source
     // address (issue #528). A key built from the value gives every wrong guess a fresh budget,
     // because every wrong guess is a different string; a per-address key misses the caller
     // behind many addresses. A miss names no pending enrollment, so it cannot be charged to the
@@ -324,36 +403,7 @@ pub async fn redeem_enrollment_code(
         scope = key.scope(),
         "charging a redemption"
     );
-    let verdict = counters.hit(&key, budget).await.map_err(|error| {
-        // Fail closed. A limiter an attacker turns off by loading the counter store is not a
-        // limiter — but a *full* partition is the limiter working, not a broken store, and a
-        // caller told `500` cannot tell the difference.
-        if let Some(retry_after) = counters.capacity_refusal(&error, budget) {
-            tracing::warn!(%error, "the redemption limiter is at capacity");
-            RedeemRejection::RateLimited {
-                code: error_codes::ENROLLMENT_AT_CAPACITY.into(),
-                retry_after: unix_seconds(retry_after),
-            }
-        } else {
-            tracing::error!(%error, "the redemption counter could not be reached");
-            RedeemRejection::Unavailable {
-                code: error_codes::AUTH_UNAVAILABLE.into(),
-            }
-        }
-    })?;
-    if let Verdict::Limited { retry_after } = verdict {
-        // Debug, not warn: under a flood this fires once per refused request, and the limiter
-        // exists so that a flood costs the server little — its log included.
-        tracing::debug!(
-            key = key.as_str(),
-            scope = key.scope(),
-            "the redemption budget is spent"
-        );
-        return Err(RedeemRejection::RateLimited {
-            code: error_codes::ENROLLMENT_RATE_LIMITED.into(),
-            retry_after: unix_seconds(retry_after),
-        });
-    }
+    counters.admit(&key, budget).await?;
 
     let redeemed = enrollment
         .enrollments()
@@ -404,6 +454,39 @@ pub async fn redeem_enrollment_code(
     }))
 }
 
+/// How long a sender whose mailbox is full is told to wait. The other device empties it by
+/// draining it, which it does every few seconds while the ceremony runs.
+const MAILBOX_RETRY: SignedDuration = SignedDuration::from_secs(5);
+
+/// Charge one relay operation to `channel`, which must be live.
+///
+/// The handle is caller input, so it is looked up before a counter is keyed on it: a made-up one
+/// is refused having minted no key, and there is nothing to find by trying more of them.
+async fn charge_relay(
+    enrollment: &EnrollmentContext,
+    counters: &CounterContext,
+    channel: &ChannelId,
+) -> Result<(), RelayRejection> {
+    let live = enrollment
+        .channels()
+        .lookup(channel)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "the channel store could not be read");
+            RelayRejection::unavailable()
+        })?;
+    if live.is_none() {
+        return Err(RelayRejection::no_channel());
+    }
+    counters
+        .admit(
+            &CounterKey::EnrollmentRelay(channel.as_str().to_owned()),
+            budgets::ENROLLMENT_RELAY,
+        )
+        .await?;
+    Ok(())
+}
+
 /// Append a payload to one of a channel's two mailboxes.
 ///
 /// Unauthenticated and gated by the handle alone. The relay is a dumb pipe by design — see
@@ -415,6 +498,7 @@ pub async fn redeem_enrollment_code(
 )]
 pub async fn relay_enrollment_payload(
     Inject(enrollment): Inject<EnrollmentContext>,
+    Inject(counters): Inject<CounterContext>,
     Path(path): Path<ChannelPath>,
     Json(request): Json<RelayRequest>,
 ) -> Result<NoContent, RelayRejection> {
@@ -427,6 +511,7 @@ pub async fn relay_enrollment_payload(
     }
 
     let channel = ChannelId::new(&path.channel_id);
+    charge_relay(&enrollment, &counters, &channel).await?;
     let outcome = enrollment
         .channels()
         .enqueue(&channel, direction, RelayPayload::new(request.payload))
@@ -442,6 +527,14 @@ pub async fn relay_enrollment_payload(
             Ok(NoContent)
         }
         RelayOutcome::NoChannel => Err(RelayRejection::no_channel()),
+        RelayOutcome::Full => {
+            tracing::warn!("a relay mailbox is full");
+            let now = enrollment.clock().now();
+            Err(RelayRejection::RateLimited {
+                code: error_codes::ENROLLMENT_AT_CAPACITY.into(),
+                retry_after: unix_seconds(crate::store::deadline(now, MAILBOX_RETRY)),
+            })
+        }
     }
 }
 
@@ -456,11 +549,13 @@ pub async fn relay_enrollment_payload(
 )]
 pub async fn drain_enrollment_channel(
     Inject(enrollment): Inject<EnrollmentContext>,
+    Inject(counters): Inject<CounterContext>,
     Path(path): Path<ChannelPath>,
     Query(query): Query<DrainQuery>,
 ) -> Result<Json<DrainResponse>, RelayRejection> {
     let direction = direction(&query.direction)?;
     let channel = ChannelId::new(&path.channel_id);
+    charge_relay(&enrollment, &counters, &channel).await?;
 
     let outcome = enrollment
         .channels()
@@ -498,7 +593,7 @@ pub async fn close_enrollment_channel(
     Auth(credential): Auth<AccessToken>,
     Inject(enrollment): Inject<EnrollmentContext>,
     Path(path): Path<ChannelPath>,
-) -> Result<NoContent, RelayRejection> {
+) -> Result<NoContent, CloseChannelRejection> {
     let user = UserId::new(credential.user.as_str());
     let channel = ChannelId::new(&path.channel_id);
 
@@ -508,13 +603,13 @@ pub async fn close_enrollment_channel(
         .await
         .map_err(|error| {
             tracing::error!(%error, %user, "the channel store could not be read");
-            RelayRejection::unavailable()
+            CloseChannelRejection::unavailable()
         })?;
 
     // Read before closing, so another account's channel is refused without being ended.
     let Some(_) = held.filter(|record| record.initiator_user_id == user) else {
         tracing::info!(%user, "a channel close found nothing of this account's");
-        return Err(RelayRejection::no_channel());
+        return Err(CloseChannelRejection::no_channel());
     };
 
     enrollment
@@ -523,7 +618,7 @@ pub async fn close_enrollment_channel(
         .await
         .map_err(|error| {
             tracing::error!(%error, %user, "the channel store could not close");
-            RelayRejection::unavailable()
+            CloseChannelRejection::unavailable()
         })?;
 
     tracing::info!(%user, "an enrollment channel was closed by its initiator");
@@ -610,6 +705,22 @@ impl IssueRejection {
 }
 
 impl RelayRejection {
+    /// The handle names no live channel.
+    fn no_channel() -> Self {
+        Self::NoChannel {
+            code: error_codes::ENROLLMENT_CHANNEL_NOT_FOUND.into(),
+        }
+    }
+
+    /// A store could not answer.
+    fn unavailable() -> Self {
+        Self::Unavailable {
+            code: error_codes::AUTH_UNAVAILABLE.into(),
+        }
+    }
+}
+
+impl CloseChannelRejection {
     /// The handle names no live channel.
     fn no_channel() -> Self {
         Self::NoChannel {

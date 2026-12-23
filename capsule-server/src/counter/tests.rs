@@ -431,7 +431,7 @@ fn every_ceiling_is_sized_from_its_own_window() {
 }
 
 #[test]
-fn every_budget_is_declared_in_one_place() {
+fn related_budgets_stand_in_order() {
     // A budget written inline at its call site is a budget nobody can review against the threat
     // model, and the two pairs the contracts call "the same two limiters" would drift the first
     // time one was tuned.
@@ -610,7 +610,101 @@ fn one_key_per_variant() -> Vec<CounterKey> {
         CounterKey::SessionReauth(String::new()),
         CounterKey::ShareSourceBytes(String::new()),
         CounterKey::ShareLinkBytes(String::new()),
+        CounterKey::RefreshLineage(String::new()),
+        CounterKey::SignOutChallenge(UserId::new("u")),
+        CounterKey::OidcBeginSource(String::new()),
+        CounterKey::OidcCallbackSource(String::new()),
+        CounterKey::EnrollmentIssue(UserId::new("u")),
+        CounterKey::EnrollmentRedeemSource(String::new()),
+        CounterKey::EnrollmentRelay(String::new()),
+        CounterKey::RecoveryFetch(UserId::new("u")),
     ]
+}
+
+/// The constants of [`budgets`] that `key` is charged against.
+///
+/// Exhaustive on purpose: a new variant does not compile until it names its budget here, and the
+/// test below then fails until the design page names it too.
+fn budgets_of(key: &CounterKey) -> &'static [&'static str] {
+    match key {
+        CounterKey::EnrollmentRedemption(_) => &["ENROLLMENT_REDEMPTION"],
+        CounterKey::EnrollmentRedemptionMalformed => &["ENROLLMENT_REDEMPTION_MALFORMED"],
+        CounterKey::EnrollmentRedeemSource(_) => &["ENROLLMENT_REDEEM_SOURCE"],
+        CounterKey::EnrollmentIssue(_) => &["ENROLLMENT_ISSUE"],
+        CounterKey::EnrollmentRelay(_) => &["ENROLLMENT_RELAY"],
+        CounterKey::ShareLink(_) => &["SHARE_LINK"],
+        CounterKey::ShareLinkBytes(_) => &["SHARE_LINK_KIBIBYTES"],
+        CounterKey::ShareSource(_) => &["SHARE_SOURCE"],
+        CounterKey::ShareSourceBytes(_) => &["SHARE_SOURCE_KIBIBYTES"],
+        CounterKey::DropLink(_) => &["DROP_LINK"],
+        CounterKey::DropSource(_) => &["DROP_SOURCE"],
+        CounterKey::DeepVerify(_) => &["DEEP_VERIFY_KIBIBYTES"],
+        CounterKey::UploadSessions(_) => &["UPLOAD_SESSIONS"],
+        CounterKey::UploadChunks(_) => &["UPLOAD_CHUNKS"],
+        CounterKey::UploadSessionsSource(_) => &["UPLOAD_SESSIONS_SOURCE"],
+        CounterKey::UploadChunksSource(_) => &["UPLOAD_CHUNKS_SOURCE"],
+        CounterKey::SecondFactor(_) => &["SECOND_FACTOR"],
+        CounterKey::SecondFactorAccount(_) => &["SECOND_FACTOR_ACCOUNT"],
+        CounterKey::SecondFactorSpent(_) => &["SECOND_FACTOR_SPENT"],
+        CounterKey::SecondFactorEnrolment(_) => &["SECOND_FACTOR_ENROLMENT"],
+        CounterKey::RegistrationSource(_) => &["REGISTRATION_SOURCE"],
+        CounterKey::SignInSource(_) => &["SIGN_IN_SOURCE"],
+        CounterKey::SignInAddress(_) => &["SIGN_IN_ADDRESS"],
+        CounterKey::SignInDevice(_) => &["SIGN_IN_DEVICE"],
+        CounterKey::SessionReauth(_) => &["SESSION_REAUTH"],
+        CounterKey::RefreshLineage(_) => &["REFRESH_LINEAGE"],
+        CounterKey::SignOutChallenge(_) => &["SIGN_OUT_CHALLENGE"],
+        CounterKey::RecoveryFetch(_) => &["RECOVERY_FETCH"],
+        CounterKey::OidcBeginSource(_) => &["OIDC_BEGIN_SOURCE"],
+        CounterKey::OidcCallbackSource(_) => &["OIDC_CALLBACK_SOURCE"],
+        CounterKey::OidcAuthorize(_) => &["OIDC_AUTHORIZE"],
+        CounterKey::OidcAuthorizeRefused => &["OIDC_AUTHORIZE_REFUSED"],
+        CounterKey::OidcDevice => &["OIDC_DEVICE"],
+        CounterKey::PeerRequests(_) => &["PEER_REQUESTS", "PEER_REQUESTS_PROBATION"],
+        CounterKey::PeerBytes(_) => &["PEER_KIBIBYTES", "PEER_KIBIBYTES_PROBATION"],
+        CounterKey::PeerPullErrors(_) => &["PEER_PULL_ERRORS", "PEER_PULL_ERRORS_PROBATION"],
+        CounterKey::PeerPullCpu(_) => &["PEER_PULL_CPU_MILLIS", "PEER_PULL_CPU_MILLIS_PROBATION"],
+        CounterKey::FederatedReports(_) => &["FEDERATED_REPORTS"],
+        CounterKey::PeerReports(_) => &["PEER_REPORTS"],
+        CounterKey::FederatedIntake(_) => &["FEDERATED_INTAKE"],
+        CounterKey::FederatedReportNonce(_) => &["FEDERATED_REPORT_NONCE"],
+        CounterKey::FederatedRequestNonce(_) => &["FEDERATED_REQUEST_NONCE"],
+        CounterKey::FederatedHints(_) => &["FEDERATED_HINTS"],
+        CounterKey::FederatedHintNonce(_) => &["FEDERATED_HINT_NONCE"],
+        CounterKey::CapabilityMints(_) => &["CAPABILITY_MINTS"],
+    }
+}
+
+/// Every budget is declared in `budgets.rs`, charged by a key, and named in the table of
+/// design/rate-limits.md, and none is in only one or two of the three.
+#[test]
+fn every_key_has_a_documented_budget_and_every_documented_budget_a_key() {
+    use std::collections::BTreeSet;
+
+    let keyed: BTreeSet<&str> = one_key_per_variant()
+        .iter()
+        .flat_map(budgets_of)
+        .copied()
+        .collect();
+
+    let declared: BTreeSet<&str> = include_str!("budgets.rs")
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub const ")?.split_once(": "))
+        .filter(|(_, kind)| kind.starts_with("Budget ") || kind.starts_with("Backoff "))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(keyed, declared, "a budget no key is charged against");
+
+    let page = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../capsule-docs/src/content/docs/design/rate-limits.md"
+    ))
+    .expect("the design page is in the repository");
+    let documented: BTreeSet<&str> = page
+        .lines()
+        .filter_map(|line| line.strip_prefix("| `")?.split('`').next())
+        .collect();
+    assert_eq!(keyed, documented, "the table and the code disagree");
 }
 
 /// Drive one store future to completion on a runtime of its own, off any test runtime.

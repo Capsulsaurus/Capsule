@@ -6,6 +6,7 @@
 
 mod support;
 
+use capsule_server::counter::budgets;
 use kynos::http::StatusCode;
 use serde_json::Value;
 use support::Fixture;
@@ -627,4 +628,28 @@ async fn album_key_escrows_are_scoped_to_their_account_and_refused_with_codes() 
     .await
     .json();
     assert_eq!(problem["code"], "error.escrow.unavailable");
+}
+
+#[tokio::test]
+async fn recovery_fetches_are_budgeted_per_account() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    store(&fixture, &bearer, wrapped(1, 64), StatusCode::OK).await;
+    store_identity(&fixture, &bearer, wrapped(2, 64), StatusCode::OK).await;
+
+    // One budget for both blobs: a recovery reads one of each.
+    for _ in 0..budgets::RECOVERY_FETCH.limit / 2 {
+        fetch(&fixture, &bearer, StatusCode::OK).await;
+        fetch_identity(&fixture, &bearer, StatusCode::OK).await;
+    }
+    let refused: Value = fetch(&fixture, &bearer, StatusCode::TOO_MANY_REQUESTS)
+        .await
+        .json();
+    assert_eq!(refused["code"], "error.auth.rate_limited");
+    fetch_identity(&fixture, &bearer, StatusCode::TOO_MANY_REQUESTS).await;
+
+    // Another account is not refused, and a new recovery blob can still be stored.
+    let other = fixture.other_bearer("somebody-else").await;
+    fetch(&fixture, &other, StatusCode::NOT_FOUND).await;
+    store(&fixture, &bearer, wrapped(3, 64), StatusCode::OK).await;
 }

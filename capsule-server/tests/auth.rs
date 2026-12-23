@@ -15,11 +15,12 @@ mod support;
 
 use capsule_server::activity::{ActivityKind, ActivityStore as _};
 use capsule_server::auth::{ACCESS_TOKEN_TTL, TokenKind};
+use capsule_server::counter::budgets;
 use capsule_server::routes::auth::TokenResponse;
 use capsule_server::store::{AuthStateStore, Clock, LineageId, SessionId};
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
-use serde_json::json;
+use serde_json::{Value, json};
 use support::{EMAIL, Fixture, PASSWORD, SESSION_HARD_CAP, SESSION_TTL, user};
 
 /// Post a JSON body to `path`, as a well-formed client would.
@@ -1958,4 +1959,31 @@ async fn server_info_says_whether_passwords_are_accepted() {
 
         fixture.client.assert_conformance();
     }
+}
+
+#[tokio::test]
+async fn refreshes_are_budgeted_per_lineage() {
+    let fixture = Fixture::working();
+    let mut pair = login(&fixture).await;
+    let other = login(&fixture).await;
+    for _ in 0..budgets::REFRESH_LINEAGE.limit {
+        pair = present_refresh(&fixture, &pair.refresh_token)
+            .await
+            .assert_status(StatusCode::OK)
+            .json();
+    }
+    let refused = present_refresh(&fixture, &pair.refresh_token).await;
+    refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.header("retry-after").is_some());
+    assert_eq!(refused.json::<Value>()["code"], "error.auth.rate_limited");
+
+    // Another sign-in of the same account keeps its own, and the refused one lost nothing: its
+    // token still works once the window is over.
+    present_refresh(&fixture, &other.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
+    fixture.clock.advance(budgets::REFRESH_LINEAGE.window);
+    present_refresh(&fixture, &pair.refresh_token)
+        .await
+        .assert_status(StatusCode::OK);
 }

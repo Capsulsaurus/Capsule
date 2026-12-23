@@ -68,7 +68,8 @@ use crate::auth::oidc::{
 use crate::auth::{
     AccessToken, AuthContext, DirectoryError, EnrollmentState, TotpContext, freshness,
 };
-use crate::counter::{CounterContext, CounterKey, budgets};
+use crate::client_addr::ClientAddr;
+use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::store::{
     AuthorizationCode, DevicePollSlot, LineageId, OidcDeviceHandle, OidcState,
     PendingAuthorization, PendingDeviceAuthorization, StoreError,
@@ -211,6 +212,9 @@ pub enum OidcAuthorizeRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// The pending-ceremony store is at its ceiling. Retryable: ceremonies expire in minutes.
@@ -248,6 +252,18 @@ pub enum OidcAuthorizeRejection {
 /// Why a callback did not open a session.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum OidcCallbackRejection {
+    /// Too many callbacks from this address. Wait until `retry_after`.
+    #[error("too many sign-ins were completed from here; wait and try again")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// The `state` is unknown, already redeemed, or expired. One answer for all three.
     #[error("that sign-in has expired or was already completed; start again")]
     #[problem(status = 401, title = "Sign-in expired")]
@@ -334,12 +350,6 @@ impl OidcAuthorizeRejection {
         }
     }
 
-    fn rate_limited() -> Self {
-        Self::RateLimited {
-            code: error_codes::AUTH_RATE_LIMITED.into(),
-        }
-    }
-
     /// The store refused a write because it is full.
     fn at_capacity() -> Self {
         Self::AtCapacity {
@@ -361,6 +371,9 @@ impl OidcAuthorizeRejection {
         }
     }
 }
+
+super::limited_on_accounts!(OidcAuthorizeRejection);
+super::limited_on_accounts!(OidcCallbackRejection);
 
 impl OidcCallbackRejection {
     fn state_invalid() -> Self {
@@ -451,20 +464,22 @@ impl From<LoginReply> for OidcCallbackReply {
 /// known yet — the ceremony carries fresh random `state`, `nonce` and PKCE material and the
 /// admitted redirect URI, and the record behind the `state` lives for ten minutes.
 ///
-/// Bounded twice, because it is an unauthenticated write into a store: a budget per redirect
-/// host ([`budgets::OIDC_AUTHORIZE`]) answers `429` before anything is done, and the store's
-/// own ceiling answers `503` when it is nevertheless full.
+/// Bounded three times, because it is an unauthenticated write into a store: a budget per source
+/// address ([`budgets::OIDC_BEGIN_SOURCE`]) and then one per redirect host
+/// ([`budgets::OIDC_AUTHORIZE`]) answer `429` before anything is done, and the store's own
+/// ceiling answers `503` when it is nevertheless full.
 #[kynos::post(
     "/v1/auth/oidc/authorize",
     operation_id = "begin_oidc_login",
     tag = OidcTag
 )]
 pub async fn begin_oidc_login(
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcAuthorizeRequest>,
 ) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
-    begin_ceremony(&oidc, &counters, &request, None).await
+    begin_ceremony(&oidc, &counters, client, &request, None).await
 }
 
 /// Begin proving a credential again through the identity provider, for the session that asks.
@@ -484,11 +499,22 @@ pub async fn begin_oidc_login(
 )]
 pub async fn begin_oidc_reauthentication(
     Auth(credential): Auth<AccessToken>,
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcAuthorizeRequest>,
 ) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
-    begin_ceremony(&oidc, &counters, &request, Some(credential.lineage)).await
+    begin_ceremony(&oidc, &counters, client, &request, Some(credential.lineage)).await
+}
+
+/// Charge one begun ceremony, of either flow, to the address it came from.
+async fn charge_begin_source(counters: &CounterContext, client: ClientAddr) -> Result<(), Refusal> {
+    counters
+        .admit(
+            &CounterKey::OidcBeginSource(client.source_key()),
+            budgets::OIDC_BEGIN_SOURCE,
+        )
+        .await
 }
 
 /// Begin a ceremony: an ordinary sign-in, or the re-authentication of the lineage
@@ -496,6 +522,7 @@ pub async fn begin_oidc_reauthentication(
 async fn begin_ceremony(
     oidc: &OidcContext,
     counters: &CounterContext,
+    client: ClientAddr,
     request: &OidcAuthorizeRequest,
     reauthenticates: Option<LineageId>,
 ) -> Result<Json<OidcAuthorizationResponse>, OidcAuthorizeRejection> {
@@ -510,6 +537,9 @@ async fn begin_ceremony(
             tracing::info!("an OIDC sign-in carried a binding challenge that is not an S256 hash");
             return Err(OidcAuthorizeRejection::binding_malformed());
         }
+
+        // The source first, so one address cannot spend the buckets below, which everybody shares.
+        charge_begin_source(counters, client).await?;
 
         // The redirect is validated *before* the budget is charged, and the order is the
         // security property rather than a preference. `redirect_uri` is caller-supplied and
@@ -539,18 +569,7 @@ async fn begin_ceremony(
                 budgets::OIDC_AUTHORIZE_REFUSED,
             )
         };
-        let verdict = counters.hit(&key, budget).await.map_err(|error| {
-            // Fail closed, like every other limiter in this crate.
-            tracing::error!(%error, "the OIDC authorize limiter could not be reached");
-            OidcAuthorizeRejection::store_unavailable()
-        })?;
-        if !verdict.admits() {
-            tracing::warn!(
-                counter = key.as_str(),
-                "an OIDC sign-in was refused: the budget for this bucket is spent"
-            );
-            return Err(OidcAuthorizeRejection::rate_limited());
-        }
+        counters.admit(&key, budget).await?;
 
         // Fresh per ceremony. The verifier never leaves this server; its challenge goes in the
         // URL, and the verifier itself is redeemed at the token endpoint by the callback.
@@ -640,13 +659,23 @@ async fn begin_ceremony(
     tag = OidcTag
 )]
 pub async fn complete_oidc_login(
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(auth): Inject<AuthContext>,
     Inject(totp): Inject<TotpContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcCallbackRequest>,
 ) -> Result<OidcCallbackReply, OidcCallbackRejection> {
     async move {
+        // Before the `state` is looked up, so a flood of invented ones is refused without a read.
+        counters
+            .admit(
+                &CounterKey::OidcCallbackSource(client.source_key()),
+                budgets::OIDC_CALLBACK_SOURCE,
+            )
+            .await?;
+
         // Burned first. `consume` is destructive on every attempt, so a replayed state — and a
         // stolen code arriving on it — finds nothing, and two callbacks racing one state resolve
         // to one winner here.
@@ -1030,6 +1059,9 @@ pub enum OidcDeviceRejection {
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
     },
 
     /// The pending-device store is at its ceiling. Retryable: ceremonies expire in minutes.
@@ -1052,6 +1084,8 @@ pub enum OidcDeviceRejection {
     },
 }
 
+super::limited_on_accounts!(OidcDeviceRejection);
+
 impl OidcDeviceRejection {
     fn binding_malformed() -> Self {
         Self::BindingMalformed {
@@ -1068,12 +1102,6 @@ impl OidcDeviceRejection {
     fn unsupported() -> Self {
         Self::NotOffered {
             code: error_codes::AUTH_OIDC_DEVICE_UNSUPPORTED.into(),
-        }
-    }
-
-    fn rate_limited() -> Self {
-        Self::RateLimited {
-            code: error_codes::AUTH_RATE_LIMITED.into(),
         }
     }
 
@@ -1236,7 +1264,8 @@ impl OidcDevicePollRejection {
 /// Begin a sign-in through the identity provider for a client with no browser of its own.
 ///
 /// Unauthenticated, like the authorize, and bounded the same way: the binding's shape first, then
-/// one deployment-wide budget ([`budgets::OIDC_DEVICE`], `429`), then the provider, then the
+/// a budget per source address ([`budgets::OIDC_BEGIN_SOURCE`]) and a deployment-wide one
+/// ([`budgets::OIDC_DEVICE`]), both `429`, then the provider, then the
 /// store's own ceiling (`503`). The provider is asked before anything is written, so a provider
 /// without the grant, or an unconfigured deployment, writes nothing. The provider's device code
 /// stays here; the client gets a handle of the server's own.
@@ -1246,6 +1275,7 @@ impl OidcDevicePollRejection {
     tag = OidcTag
 )]
 pub async fn begin_oidc_device_login(
+    client: ClientAddr,
     Inject(oidc): Inject<OidcContext>,
     Inject(counters): Inject<CounterContext>,
     Json(request): Json<OidcDeviceRequest>,
@@ -1257,18 +1287,10 @@ pub async fn begin_oidc_device_login(
             return Err(OidcDeviceRejection::binding_malformed());
         }
 
-        let key = CounterKey::OidcDevice;
-        let verdict = counters.hit(&key, budgets::OIDC_DEVICE).await.map_err(|error| {
-            tracing::error!(%error, "the OIDC device limiter could not be reached");
-            OidcDeviceRejection::store_unavailable()
-        })?;
-        if !verdict.admits() {
-            tracing::warn!(
-                counter = key.as_str(),
-                "an OIDC device sign-in was refused: the budget is spent"
-            );
-            return Err(OidcDeviceRejection::rate_limited());
-        }
+        charge_begin_source(&counters, client).await?;
+        counters
+            .admit(&CounterKey::OidcDevice, budgets::OIDC_DEVICE)
+            .await?;
 
         let device = oidc.provider().begin_device().await.map_err(|error| match error {
             ProviderError::NotConfigured => {

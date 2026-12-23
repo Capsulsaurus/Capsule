@@ -26,7 +26,6 @@ What is missing today matters more than what is there:
 - **The master key is never transferred.** The channel's key agreement and seal are not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514)). A device added now is listed in the directory and cannot decrypt the library.
 - There is no recovery key, no confirmation of the recovery secret and no unconfirmed-setup state ([#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)).
 - Registration does not carry the identity key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
-- A relay mailbox has no bound on the number of payloads, and redemption has no budget per source (:rule[design/rate-limits#B5]).
 - No client has a command or a screen for adding a device. The ceremony runs only in tests.
 
 A server cannot check a fingerprint or a passcode. What it checks is that the account holder proved a credential within a few minutes. The local prompt is the client's own and the server takes it on trust.
@@ -123,11 +122,11 @@ C3. Redemption is charged before the code is looked up, successes included, and 
 
 C4. The limiter fails closed. An unreachable counter store refuses the redemption and never admits it unbudgeted.
 
-C5 (planned #1542). Redemption is charged per source before the shared bucket, and the relay per channel.
+C5. Redemption is charged per source before the shared bucket, and the relay per channel.
 
 C6. The relay stores opaque payloads up to a fixed size, delivers each once, in order and only in its direction, and closes with the ceremony's window or when A says so. Anyone who holds the channel handle may post. The integrity of the ceremony never rests on the code or on the relay.
 
-C7 (planned #1542). A mailbox holds at most 16 payloads, so a leaked handle cannot fill the server's storage.
+C7. A mailbox holds at most 16 payloads, so a leaked handle cannot fill the server's storage.
 
 C8 (planned #1582). The client that asks for a code first asks for local authorization on that device.
 

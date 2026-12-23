@@ -381,3 +381,50 @@ pub const SIGN_IN_DEVICE: Budget = Budget::new(10, SignedDuration::from_hours(24
 /// Five in fifteen minutes, cleared by a success. It bounds what a stolen session can guess, and
 /// a stranger cannot spend it.
 pub const SESSION_REAUTH: Budget = Budget::new(5, SignedDuration::from_mins(15));
+
+/// Token refreshes of one lineage.
+///
+/// An access token lives a quarter of an hour, so an honest client refreshes four times an hour.
+/// Twenty leaves room for a client that restarts often, and keeps a stolen token from turning
+/// over faster.
+pub const REFRESH_LINEAGE: Budget = Budget::new(20, SignedDuration::from_hours(1));
+
+/// Global sign-out challenges for one account.
+///
+/// Each is a row the server keeps until it expires. A person signs out everywhere once.
+pub const SIGN_OUT_CHALLENGE: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// Provider sign-ins begun from one source address, charged before the shared buckets.
+///
+/// A sixth of what those hold, so it takes six addresses at full speed to deny a provider sign-in
+/// to anybody else.
+pub const OIDC_BEGIN_SOURCE: Budget = Budget::new(10, SignedDuration::from_mins(1));
+
+/// Provider callbacks from one source address.
+///
+/// Three for each sign-in one address may begin, so a retry is never refused for its own sake. A
+/// `state` has too many values to search at any rate; this bounds the store reads and the
+/// exchanges asked of the provider.
+pub const OIDC_CALLBACK_SOURCE: Budget = Budget::new(30, SignedDuration::from_mins(1));
+
+/// Enrollment codes issued to one account.
+///
+/// Every live code is one more an eight-digit guess can hit, so what an account can have pending
+/// is part of the argument [`ENROLLMENT_REDEMPTION`] makes.
+pub const ENROLLMENT_ISSUE: Budget = Budget::new(10, SignedDuration::from_hours(1));
+
+/// Enrollment codes presented from one source address, charged before [`ENROLLMENT_REDEMPTION`].
+///
+/// A third of the shared bucket, so one address cannot stop everybody else from adding a device.
+pub const ENROLLMENT_REDEEM_SOURCE: Budget = Budget::new(10, SignedDuration::from_mins(1));
+
+/// Relay operations on one enrollment channel, posts and drains together.
+///
+/// Two devices each asking once a second.
+pub const ENROLLMENT_RELAY: Budget = Budget::new(120, SignedDuration::from_mins(1));
+
+/// Fetches of one account's escrow and sealed identity, together.
+///
+/// A recovery reads each once, so this is five recoveries an hour. What leaves is material to
+/// guess at offline, and a client that reads it over and over is not recovering.
+pub const RECOVERY_FETCH: Budget = Budget::new(10, SignedDuration::from_hours(1));

@@ -41,9 +41,9 @@ use uuid::Uuid;
 use super::auth::{AuthStateStore, CohortStore, SessionRecord};
 use super::ceremony::{
     ChallengeStore, ChannelStore, DEVICE_SLOW_DOWN_STEP, DevicePollSlot, Direction, DrainOutcome,
-    EnrollmentStore, OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization,
-    PendingDeviceAuthorization, PendingEnrollment, RelayChannel, RelayOutcome, RelayPayload,
-    RevokeAllChallenge,
+    EnrollmentStore, MAILBOX_CAPACITY, OidcAuthorizationStore, OidcDeviceStore,
+    PendingAuthorization, PendingDeviceAuthorization, PendingEnrollment, RelayChannel,
+    RelayOutcome, RelayPayload, RevokeAllChallenge,
 };
 use super::ids::{
     AssetId, ChallengeToken, ChannelId, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle,
@@ -2159,6 +2159,33 @@ pub async fn relayed_payloads_drain_in_order_and_by_direction(h: &dyn Harness) {
         ok(store.drain(&channel, Direction::ToInitiator).await, "drain"),
         DrainOutcome::Drained(vec![RelayPayload::new("toward-a")]),
         "and draining one direction leaves the other intact"
+    );
+
+    // The bound holds against posts at once, and a drain makes room again.
+    let post = || store.enqueue(&channel, Direction::ToEnrollee, RelayPayload::new("flood"));
+    for _ in 1..MAILBOX_CAPACITY {
+        ok(post().await, "enqueue");
+    }
+    let (first, second, third) = tokio::join!(post(), post(), post());
+    let refused = [first, second, third]
+        .into_iter()
+        .filter(|outcome| matches!(outcome, Ok(RelayOutcome::Full)))
+        .count();
+    assert_eq!(refused, 2, "one of three racing posts takes the last place");
+    let DrainOutcome::Drained(held) =
+        ok(store.drain(&channel, Direction::ToEnrollee).await, "drain")
+    else {
+        panic!("the channel is live");
+    };
+    assert_eq!(held.len(), MAILBOX_CAPACITY);
+    assert_eq!(
+        ok(
+            store
+                .enqueue(&channel, Direction::ToEnrollee, RelayPayload::new("after"))
+                .await,
+            "enqueue"
+        ),
+        RelayOutcome::Enqueued { depth: 1 }
     );
 }
 

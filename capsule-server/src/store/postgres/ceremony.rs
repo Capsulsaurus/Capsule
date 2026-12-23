@@ -15,9 +15,9 @@ use crate::postgres::error::Port;
 use crate::postgres::time::to_micros;
 use crate::store::ceremony::{
     ChallengeStore, ChannelStore, DEVICE_SLOW_DOWN_STEP, DevicePollSlot, Direction, DrainOutcome,
-    EnrollmentStore, OidcAuthorizationStore, OidcDeviceStore, PendingAuthorization,
-    PendingDeviceAuthorization, PendingEnrollment, RelayChannel, RelayOutcome, RelayPayload,
-    RevokeAllChallenge,
+    EnrollmentStore, MAILBOX_CAPACITY, OidcAuthorizationStore, OidcDeviceStore,
+    PendingAuthorization, PendingDeviceAuthorization, PendingEnrollment, RelayChannel,
+    RelayOutcome, RelayPayload, RevokeAllChallenge,
 };
 use crate::store::{
     ChallengeToken, ChannelId, Clock, DeviceCode, EnrollmentCode, LineageId, OidcDeviceHandle,
@@ -292,7 +292,7 @@ async fn hold_live_channel(
     let row = transaction
         .query_one_raw(statement(
             "SELECT 1 AS live FROM enrollment_channels \
-             WHERE channel_id = $1 AND expires_at > $2 FOR SHARE",
+             WHERE channel_id = $1 AND expires_at > $2 FOR NO KEY UPDATE",
             [
                 Value::from(channel.as_str().to_owned()),
                 Value::from(to_micros(now)),
@@ -381,18 +381,20 @@ impl ChannelStore for PostgresChannels {
                 tracing::debug!("relay append found no live channel");
                 return Ok(RelayOutcome::NoChannel);
             }
-            let depth = transaction
+            let row = transaction
                 .query_one_raw(statement(
-                    "WITH appended AS (INSERT INTO enrollment_mailbox \
+                    "WITH held AS (SELECT count(*) AS depth FROM enrollment_mailbox \
+                                   WHERE channel_id = $1 AND direction = $2), \
+                          appended AS (INSERT INTO enrollment_mailbox \
                                          (channel_id, direction, payload) \
-                                       VALUES ($1, $2, $3) RETURNING 1) \
-                     SELECT (SELECT count(*) FROM enrollment_mailbox \
-                             WHERE channel_id = $1 AND direction = $2) \
-                            + (SELECT count(*) FROM appended) AS depth",
+                                       SELECT $1, $2, $3 FROM held WHERE held.depth < $4 \
+                                       RETURNING 1) \
+                     SELECT held.depth, (SELECT count(*) FROM appended) AS appended FROM held",
                     [
                         Value::from(channel.as_str().to_owned()),
                         Value::from(direction.as_str()),
                         Value::from(payload.as_str().to_owned()),
+                        Value::from(i64::try_from(MAILBOX_CAPACITY).unwrap_or(i64::MAX)),
                     ],
                 ))
                 .await
@@ -401,12 +403,19 @@ impl ChannelStore for PostgresChannels {
                     store: CHANNELS.store,
                     detail: "the relay append returned no depth".to_owned(),
                 })?;
-            let depth: i64 = column(CHANNELS, &depth, "depth")?;
+            let appended: i64 = column(CHANNELS, &row, "appended")?;
+            let depth: i64 = column(CHANNELS, &row, "depth")?;
             transaction
                 .commit()
                 .await
                 .map_err(CHANNELS.failing("committing a relay append"))?;
-            let depth = usize::try_from(depth).unwrap_or(usize::MAX);
+            if appended == 0 {
+                tracing::debug!(depth, "relay append found a full mailbox");
+                return Ok(RelayOutcome::Full);
+            }
+            let depth = usize::try_from(depth)
+                .unwrap_or(usize::MAX)
+                .saturating_add(1);
             tracing::debug!(
                 direction = direction.as_str(),
                 depth,

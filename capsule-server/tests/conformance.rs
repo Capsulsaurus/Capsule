@@ -2972,6 +2972,24 @@ async fn walk_every_declared_response() {
     let channel = opened["channel_id"].as_str().expect("a channel").to_owned();
     let relay_path = format!("/v1/auth/devices/enroll/channel/{channel}");
 
+    // 429 on the relay, both ways: the channel's own budget.
+    let channel_key = CounterKey::EnrollmentRelay(channel.clone());
+    fixture
+        .spend_budget(&channel_key, budgets::ENROLLMENT_RELAY)
+        .await;
+    client
+        .post(&relay_path)
+        .json(&json!({ "direction": "to_enrollee", "payload": "x" }))
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    client
+        .get(&format!("{relay_path}?direction=to_enrollee"))
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.refill(&channel_key).await;
+
     // The relay's own answers.
     client
         .post(&relay_path)
@@ -3092,16 +3110,21 @@ async fn walk_every_declared_response() {
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.channels.set_unavailable(false);
 
-    // 429 on redeem: the fallback spelling's deployment-wide budget, spent by distinct wrong
-    // guesses (issue #528). Eight digits, because only a guess shaped like the fallback
-    // is charged to that bucket — anything else is charged to the one malformed bucket.
-    for index in 0..30 {
-        client
-            .post("/v1/auth/devices/enroll/redeem")
-            .json(&serde_json::json!({ "code": format!("{:08}", 90_000_000 + index) }))
-            .send()
-            .await;
-    }
+    // 429 on redeem: the budget of the source it came from, and then with that refilled, the
+    // fallback spelling's deployment-wide one (issue #528). Eight digits, because only a guess
+    // shaped like the fallback is charged to that bucket.
+    let source = CounterKey::EnrollmentRedeemSource(
+        capsule_server::client_addr::ClientAddr::new(None).source_key(),
+    );
+    fixture.refill(&source).await;
+    fixture
+        .spend_budget(
+            &CounterKey::EnrollmentRedemption(
+                capsule_server::counter::EnrollmentSpelling::Fallback,
+            ),
+            budgets::ENROLLMENT_REDEMPTION,
+        )
+        .await;
     client
         .post("/v1/auth/devices/enroll/redeem")
         .json(&serde_json::json!({ "code": "99999999" }))
@@ -3875,6 +3898,9 @@ async fn walk_every_declared_response() {
 
     // ── The second factor ────────────────────────────────────────────────────────
     totp_block(client, &fixture).await;
+
+    // ── The per-account and per-source budgets of sign-in (#1542) ──────────────────────────
+    account_budgets_block(client, &fixture, &bearer, &rotated.refresh_token).await;
 
     // ── Signing in through an identity provider ───────────────────────────────────
     oidc_block(client, &fixture).await;
@@ -6453,6 +6479,82 @@ async fn upgrade_block(
         .assert_status(StatusCode::BAD_REQUEST);
 }
 
+/// The `429` of the routes whose budget the walk above does not reach on its own.
+async fn account_budgets_block(
+    client: &support::Client,
+    fixture: &Fixture,
+    bearer: &str,
+    refresh_token: &str,
+) {
+    let user = support::user();
+    let lineage = fixture
+        .tokens
+        .verify(refresh_token, capsule_server::auth::TokenKind::Refresh)
+        .expect("the server's own signer reads it")
+        .lineage
+        .expect("a refresh token carries its lineage");
+    let source = capsule_server::client_addr::ClientAddr::new(None).source_key();
+    let spent = [
+        (
+            CounterKey::RefreshLineage(lineage.as_str().to_owned()),
+            budgets::REFRESH_LINEAGE,
+        ),
+        (
+            CounterKey::SignOutChallenge(user.clone()),
+            budgets::SIGN_OUT_CHALLENGE,
+        ),
+        (
+            CounterKey::EnrollmentIssue(user.clone()),
+            budgets::ENROLLMENT_ISSUE,
+        ),
+        (
+            CounterKey::RecoveryFetch(user.clone()),
+            budgets::RECOVERY_FETCH,
+        ),
+        (
+            CounterKey::OidcCallbackSource(source),
+            budgets::OIDC_CALLBACK_SOURCE,
+        ),
+    ];
+    for (key, budget) in &spent {
+        fixture.spend_budget(key, *budget).await;
+    }
+    for path in ["/v1/auth/logout/all/challenge", "/v1/auth/devices/enroll"] {
+        client
+            .post(path)
+            .header("authorization", bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    }
+    for path in ["/v1/auth/escrow", "/v1/auth/escrow/identity"] {
+        client
+            .get(path)
+            .header("authorization", bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    }
+    client
+        .post("/v1/auth/refresh")
+        .json(&json!({ "refresh_token": refresh_token }))
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    client
+        .post("/v1/auth/oidc/callback")
+        .json(&support::oidc_callback_body(
+            &json!("never-issued"),
+            support::GOOD_CODE,
+        ))
+        .send()
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    for (key, _) in &spent {
+        fixture.refill(key).await;
+    }
+}
+
 /// Every declared response of `POST /v1/auth/oidc/authorize` and `POST /v1/auth/oidc/callback`,
 /// driven through the fixture's provider double.
 ///
@@ -6488,19 +6590,19 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.oidc_authorizations.set_full(false);
-    for _ in 0..60 {
-        client
-            .post("/v1/auth/oidc/authorize")
-            .json(&support::oidc_authorize_body("http://[::1]:4242/budget"))
-            .send()
-            .await;
-    }
+    fixture
+        .spend_budget(
+            &CounterKey::OidcAuthorize("[::1]".to_owned()),
+            budgets::OIDC_AUTHORIZE,
+        )
+        .await;
     client
         .post("/v1/auth/oidc/authorize")
         .json(&support::oidc_authorize_body("http://[::1]:4242/budget"))
         .send()
         .await
         .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    fixture.refill_sources().await;
     let begun: serde_json::Value = client
         .post("/v1/auth/oidc/authorize")
         .json(&support::oidc_authorize_body(REDIRECT))
@@ -6564,6 +6666,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);
     fixture.idp.set_unavailable(false);
 
+    fixture.refill_sources().await;
     let begun: serde_json::Value = client
         .post("/v1/auth/oidc/authorize")
         .json(&support::oidc_authorize_body(REDIRECT))
@@ -6594,6 +6697,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
             email_verified: true,
             auth_time: None,
         });
+    fixture.refill_sources().await;
     let begun: serde_json::Value = client
         .post("/v1/auth/oidc/authorize")
         .json(&support::oidc_authorize_body(REDIRECT))
@@ -6646,6 +6750,7 @@ async fn oidc_block(client: &support::Client, fixture: &Fixture) {
         .send()
         .await
         .assert_status(StatusCode::NO_CONTENT);
+    fixture.refill_sources().await;
     let begun: serde_json::Value = client
         .post("/v1/auth/oidc/authorize")
         .json(&support::oidc_authorize_body(REDIRECT))
@@ -6674,6 +6779,7 @@ async fn oidc_reauthentication_block(
     fixture: &Fixture,
     signed: &TokenResponse,
 ) {
+    fixture.refill_sources().await;
     const REDIRECT: &str = "http://127.0.0.1:4242/callback";
     let bearer = format!("Bearer {}", signed.access_token);
     let begin = |redirect: &'static str| {
@@ -6766,6 +6872,7 @@ async fn oidc_reauthentication_block(
 /// `subject-1` — which is what makes the poll's `202` reachable here. The 400 and 426 are also
 /// the gate's; the 413 is the body-size loop's.
 async fn oidc_device_block(client: &support::Client, fixture: &Fixture) {
+    fixture.refill_sources().await;
     use support::DeviceAnswer;
 
     let interval = jiff::SignedDuration::from_secs(5);

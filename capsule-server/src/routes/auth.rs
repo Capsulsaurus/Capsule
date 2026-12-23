@@ -499,6 +499,18 @@ super::limited_on_accounts!(LoginRejection);
 /// Why a refresh was refused.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum RefreshRejection {
+    /// Too many refreshes of this sign-in. Wait until `retry_after`.
+    #[error("the session was refreshed too often; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// The presented token did not verify, had expired, was the wrong kind, or named a session
     /// the server no longer holds.
     ///
@@ -522,6 +534,8 @@ pub enum RefreshRejection {
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(RefreshRejection);
 
 impl RefreshRejection {
     fn session_expired() -> Self {
@@ -1016,6 +1030,7 @@ fn refresh_lifetime(
 pub async fn refresh_token(
     Inject(auth): Inject<AuthContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
     Json(request): Json<RefreshRequest>,
 ) -> Result<Json<TokenResponse>, RefreshRejection> {
     // `TokenKind::Refresh` is the argument, not a check somebody has to remember: the Salvo
@@ -1027,6 +1042,17 @@ pub async fn refresh_token(
             tracing::info!(%error, "a refresh was refused: the token was not honoured");
             RefreshRejection::session_expired()
         })?;
+    // Keyed on a lineage the signature vouches for, so a caller cannot mint a key by inventing
+    // one. A token that does not verify costs a signature check and names nothing to charge.
+    // One issued before tokens carried a lineage is charged to its session, which it can refresh
+    // once.
+    let scope = presented.lineage.as_ref().map_or_else(
+        || presented.session.as_str().to_owned(),
+        |lineage| lineage.as_str().to_owned(),
+    );
+    counters
+        .admit(&CounterKey::RefreshLineage(scope), budgets::REFRESH_LINEAGE)
+        .await?;
 
     let live = auth
         .sessions()
@@ -1394,6 +1420,33 @@ pub struct RevokeAllResponse {
     pub revoked: u64,
 }
 
+/// Why no challenge for a global sign-out was issued.
+#[derive(Debug, thiserror::Error, ApiError)]
+pub enum RevokeChallengeRejection {
+    /// Too many challenges for this account. Wait until `retry_after`.
+    #[error("too many global sign-outs were started; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
+    /// A store could not answer.
+    #[error("the global sign-out could not be started")]
+    #[problem(status = 503, title = "Service unavailable")]
+    Unavailable {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+}
+
+super::limited_on_accounts!(RevokeChallengeRejection);
+
 /// Why a global sign-out did not happen.
 ///
 /// **Nothing partial happens on any of these.** A refused revoke closes no session, so a client
@@ -1452,8 +1505,15 @@ pub enum RevokeAllRejection {
 pub async fn revoke_all_challenge(
     Auth(credential): Auth<AccessToken>,
     Inject(auth): Inject<AuthContext>,
-) -> Result<Json<RevokeChallengeResponse>, RevokeAllRejection> {
+    Inject(counters): Inject<CounterContext>,
+) -> Result<Json<RevokeChallengeResponse>, RevokeChallengeRejection> {
     let user = UserId::new(credential.user.as_str());
+    counters
+        .admit(
+            &CounterKey::SignOutChallenge(user.clone()),
+            budgets::SIGN_OUT_CHALLENGE,
+        )
+        .await?;
     // Full-entropy and unguessable: a challenge that could be predicted would let an attacker
     // who has separately obtained a signature pre-compute a proof.
     let token = ChallengeToken::new(Uuid::new_v4().to_string());
@@ -1470,7 +1530,7 @@ pub async fn revoke_all_challenge(
         .await
         .map_err(|error| {
             store_unavailable(&error, "issue a revoke-all challenge");
-            RevokeAllRejection::Unavailable {
+            RevokeChallengeRejection::Unavailable {
                 code: error_codes::AUTH_UNAVAILABLE.into(),
             }
         })?;

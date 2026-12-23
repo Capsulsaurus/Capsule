@@ -68,7 +68,7 @@ L2. A lineage id is minted at sign-in and carried in every refresh token. A refr
 
 L3. A retry within 60 seconds of the rotation receives a fresh pair for the same successor, provided the successor has not been refreshed. Outside that window it is reuse.
 
-L4 (planned #1542). Refreshes are budgeted per lineage, so a stolen token cannot rotate faster than an honest client.
+L4. Refreshes are budgeted per lineage, so a stolen token cannot rotate faster than an honest client. A refusal for this is `429` and ends nothing.
 
 :::
 
@@ -126,4 +126,4 @@ No test covers rotating the token key.
 
 ## Gaps
 
-The planned rules above, and nothing else known.
+None known.

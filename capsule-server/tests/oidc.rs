@@ -660,6 +660,7 @@ async fn a_device_token_is_verified_by_every_check_but_carries_no_nonce() {
 // ===========================================================================================
 
 use capsule_server::auth::oidc::VerifiedIdentity;
+use capsule_server::counter::{CounterKey, CounterStore as _, Verdict, budgets};
 use capsule_server::routes::auth::TokenResponse;
 use capsule_server::store::{AuthStateStore, Clock as _, OIDC_AUTHORIZATION_TTL};
 use kynos::http::StatusCode;
@@ -675,6 +676,7 @@ fn code_of(body: &Value) -> &str {
 
 /// Begin a ceremony through the route and return its body.
 async fn authorize(fixture: &Fixture, redirect_uri: &str) -> Value {
+    fixture.refill_sources().await;
     fixture
         .client
         .post("/v1/auth/oidc/authorize")
@@ -1628,6 +1630,7 @@ async fn a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled() {
     // Sixty distinct hosts, none of them admitted: sixty `400`s, and the refusal budget is
     // exactly spent.
     for index in 0..60 {
+        fixture.refill_sources().await;
         let body: Value = fixture
             .client
             .post("/v1/auth/oidc/authorize")
@@ -1644,10 +1647,11 @@ async fn a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled() {
 
     assert_eq!(
         fixture.counters.len(),
-        1,
-        "sixty caller-chosen hosts must share one bucket, not mint sixty"
+        2,
+        "sixty caller-chosen hosts must share one bucket beside their source's, not mint sixty"
     );
 
+    fixture.refill_sources().await;
     // And the refusals are throttled rather than free: the sixty-first is `429`, on a host
     // nothing has ever seen before.
     let body: Value = fixture
@@ -1662,14 +1666,14 @@ async fn a_refused_redirect_cannot_mint_a_counter_key_and_is_still_throttled() {
         .assert_status(StatusCode::TOO_MANY_REQUESTS)
         .json();
     assert_eq!(code_of(&body), "error.auth.rate_limited");
-    assert_eq!(fixture.counters.len(), 1, "the 429 minted nothing either");
+    assert_eq!(fixture.counters.len(), 2, "the 429 minted nothing either");
 
     // The admitted path is a different bucket and is unaffected by the spent refusal budget:
     // a flood of invalid redirects must not deny sign-in to the clients the policy admits.
     authorize(&fixture, REDIRECT).await;
     assert_eq!(
         fixture.counters.len(),
-        2,
+        3,
         "the admitted host is its own bucket"
     );
     fixture.client.assert_conformance();
@@ -1697,7 +1701,7 @@ async fn a_redirect_that_is_not_a_url_mints_no_key_of_its_own() {
             .json();
         assert_eq!(code_of(&body), "error.auth.oidc_redirect_invalid");
     }
-    assert_eq!(fixture.counters.len(), 1);
+    assert_eq!(fixture.counters.len(), 2, "the source's and the refusals'");
     fixture.client.assert_conformance();
 }
 
@@ -1823,6 +1827,7 @@ const INTERVAL: SignedDuration = SignedDuration::from_secs(5);
 
 /// Begin a device sign-in through the route and return its body.
 async fn device_begin(fixture: &Fixture) -> Value {
+    fixture.refill_sources().await;
     fixture
         .client
         .post("/v1/auth/oidc/device")
@@ -2319,4 +2324,77 @@ async fn the_device_grant_round_trips_over_the_wire() {
         "error.auth.oidc_token_invalid"
     );
     fixture.client.assert_conformance();
+}
+
+#[tokio::test]
+async fn beginning_and_calling_back_are_budgeted_per_source() {
+    let fixture = Fixture::working();
+    let post = |path: &'static str, body: Value, peer: &'static str| {
+        fixture
+            .client
+            .post(path)
+            .peer(peer.parse().expect("an address"))
+            .json(&body)
+            .send()
+    };
+    let (greedy, other) = ("203.0.113.9:4242", "198.51.100.7:4242");
+
+    // Both flows and every redirect spend one budget, admitted or not.
+    let limit = budgets::OIDC_BEGIN_SOURCE.limit;
+    for _ in 0..limit - 2 {
+        post(
+            "/v1/auth/oidc/authorize",
+            support::oidc_authorize_body(REDIRECT),
+            greedy,
+        )
+        .await
+        .assert_status(StatusCode::OK);
+    }
+    let foreign = support::oidc_authorize_body("https://attacker.example/cb");
+    post("/v1/auth/oidc/authorize", foreign, greedy)
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    post("/v1/auth/oidc/device", support::oidc_device_body(), greedy)
+        .await
+        .assert_status(StatusCode::OK);
+    for (path, body) in [
+        (
+            "/v1/auth/oidc/authorize",
+            support::oidc_authorize_body(REDIRECT),
+        ),
+        ("/v1/auth/oidc/device", support::oidc_device_body()),
+    ] {
+        let refused = post(path, body.clone(), greedy).await;
+        refused.assert_status(StatusCode::TOO_MANY_REQUESTS);
+        assert!(refused.header("retry-after").is_some(), "{path}");
+        assert_eq!(code_of(&refused.json()), "error.auth.rate_limited");
+        // What was refused spent nothing of the bucket everybody shares.
+        post(path, body, other).await.assert_status(StatusCode::OK);
+    }
+    let shared = CounterKey::OidcAuthorize("127.0.0.1".to_owned());
+    let left = fixture
+        .counters
+        .peek(&shared, budgets::OIDC_AUTHORIZE, fixture.now())
+        .await
+        .expect("the in-memory counters answer");
+    assert_eq!(
+        left,
+        Verdict::Admitted {
+            remaining: budgets::OIDC_AUTHORIZE.limit - (limit - 2) - 1
+        }
+    );
+
+    // The callback, whether or not the `state` is one.
+    let stray = || support::oidc_callback_body(&json!("never-issued"), support::GOOD_CODE);
+    for _ in 0..budgets::OIDC_CALLBACK_SOURCE.limit {
+        post("/v1/auth/oidc/callback", stray(), greedy)
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    post("/v1/auth/oidc/callback", stray(), greedy)
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS);
+    post("/v1/auth/oidc/callback", stray(), other)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
 }

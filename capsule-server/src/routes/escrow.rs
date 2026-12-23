@@ -66,6 +66,7 @@ use crate::activity::{ActivityContext, ActivityKind};
 use crate::album::is_canonical_album_id;
 use crate::auth::{AccessToken, AuthenticatedSession};
 use crate::body::{CodedMedia, OpaqueBody};
+use crate::counter::{CounterContext, CounterKey, budgets};
 use crate::escrow::{
     AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, MalformedEscrow, Replaced,
     admissible, admissible_album_keys,
@@ -154,6 +155,18 @@ pub enum StoreEscrowRejection {
 /// Why an escrow was not returned.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum FetchEscrowRejection {
+    /// Too many fetches of this account's recovery material. Wait until `retry_after`.
+    #[error("the recovery backup was fetched too often; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// This account has escrowed nothing.
     #[error("no escrow has been stored for this account")]
     #[problem(status = 404, title = "Not found")]
@@ -172,6 +185,8 @@ pub enum FetchEscrowRejection {
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(FetchEscrowRejection);
 
 /// Store the caller's wrapped master key, replacing whatever they had.
 ///
@@ -243,8 +258,15 @@ pub async fn fetch_escrow(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
 ) -> Result<Binary<OctetStream>, FetchEscrowRejection> {
     let user = UserId::new(credential.user.as_str());
+    counters
+        .admit(
+            &CounterKey::RecoveryFetch(user.clone()),
+            budgets::RECOVERY_FETCH,
+        )
+        .await?;
     let held = escrow
         .escrows()
         .fetch(&user)
@@ -290,6 +312,18 @@ pub struct StoreSealedIdentityResponse {
 /// Why a sealed identity was not returned.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum FetchSealedIdentityRejection {
+    /// Too many fetches of this account's recovery material. Wait until `retry_after`.
+    #[error("the recovery backup was fetched too often; try again later")]
+    #[problem(status = 429, title = "Too many attempts")]
+    RateLimited {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+        /// When the caller may retry, as Unix seconds. An upper bound: one limiter window.
+        #[problem(extension)]
+        retry_after: u64,
+    },
+
     /// This account has stored no sealed identity.
     #[error("no sealed identity has been stored for this account")]
     #[problem(status = 404, title = "Not found")]
@@ -308,6 +342,8 @@ pub enum FetchSealedIdentityRejection {
         code: crate::problem::Code,
     },
 }
+
+super::limited_on_accounts!(FetchSealedIdentityRejection);
 
 /// Store the caller's user identity key sealed under their master key, replacing whatever they
 /// had.
@@ -373,8 +409,15 @@ pub async fn fetch_sealed_identity(
     Auth(credential): Auth<AccessToken>,
     Inject(escrow): Inject<EscrowContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(counters): Inject<CounterContext>,
 ) -> Result<Binary<OctetStream>, FetchSealedIdentityRejection> {
     let user = UserId::new(credential.user.as_str());
+    counters
+        .admit(
+            &CounterKey::RecoveryFetch(user.clone()),
+            budgets::RECOVERY_FETCH,
+        )
+        .await?;
     let held = escrow
         .escrows()
         .fetch_identity(&user)

@@ -143,10 +143,11 @@ pub enum RecoveryError {
         /// English detail from the problem body.
         detail: String,
     },
-    /// The escrow store could not answer (`500`). Transient, and coded
-    /// `error.escrow.unavailable` — which is why it is not folded into
+    /// The server cannot serve this right now: the store is out (`503`,
+    /// `error.escrow.unavailable`) or the account's fetches are over budget (`429`,
+    /// `error.auth.rate_limited`). Transient, and coded — which is why it is not folded into
     /// [`Transport`](RecoveryError::Transport): a caller that localizes codes has one to show.
-    #[error("the escrow store could not answer: {detail}")]
+    #[error("the server cannot serve the escrow right now: {detail}")]
     Unavailable {
         /// The stable `error.*` catalog code the refusal carried.
         code: Option<String>,
@@ -858,7 +859,9 @@ fn fetch_escrow_error(error: rest::Error<rest::FetchEscrowError>) -> RecoveryErr
             },
             rest::FetchEscrowError::Status401(problem)
             | rest::FetchEscrowError::Status403(problem) => refused(&problem),
-            rest::FetchEscrowError::Status503(problem) => unavailable(&problem),
+            // `429` is the account's fetch budget: like an outage, the same call works later.
+            rest::FetchEscrowError::Status429(problem)
+            | rest::FetchEscrowError::Status503(problem) => unavailable(&problem),
             // Declared by the transport backstop and unreachable on a body-less `GET`; kept
             // honest rather than folded into a class it does not belong to.
             rest::FetchEscrowError::Status413(problem) => RecoveryError::Unexpected {
@@ -927,7 +930,9 @@ fn fetch_sealed_identity_error(
             },
             rest::FetchSealedIdentityError::Status401(problem)
             | rest::FetchSealedIdentityError::Status403(problem) => refused(&problem),
-            rest::FetchSealedIdentityError::Status503(problem) => unavailable(&problem),
+            // `429` is the account's fetch budget: like an outage, the same call works later.
+            rest::FetchSealedIdentityError::Status429(problem)
+            | rest::FetchSealedIdentityError::Status503(problem) => unavailable(&problem),
             rest::FetchSealedIdentityError::Status413(problem) => RecoveryError::Unexpected {
                 status: 413,
                 code: Some(problem.code.clone()),

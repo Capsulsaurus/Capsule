@@ -149,6 +149,31 @@ describe('the device token', () => {
     });
 });
 
+describe('a refresh the server puts off', () => {
+    const answering = (status: number) =>
+        (async () => new Response('{}', { status })) as unknown as typeof fetch;
+
+    test('keeps the session', async () => {
+        for (const status of [429, 503]) {
+            globalThis.fetch = answering(status);
+            expect(await refreshAccessToken()).toBe(false);
+            expect(localStorage.getItem('capsule_refresh_token')).toBe(
+                'refresh',
+            );
+            localStorage.setItem('capsule_token_expiry', '0');
+            await expect(authFetch('/sessions')).rejects.toMatchObject({
+                status: 503,
+            });
+        }
+    });
+
+    test('and a refused one ends it', async () => {
+        globalThis.fetch = answering(401);
+        expect(await refreshAccessToken()).toBe(false);
+        expect(localStorage.getItem('capsule_refresh_token')).toBeNull();
+    });
+});
+
 describe('the protocol handshake', () => {
     test('is the version capsule-core speaks', () => {
         // `import.meta.dir` is `capsule-web/src/lib`; three levels up is the repository root.

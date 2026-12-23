@@ -6,6 +6,10 @@
 /// (`503`), and every limited account route answers the three refusals alike.
 macro_rules! limited_on_accounts {
     ($rejection:ty) => {
+        $crate::routes::limited_on_accounts!($rejection, AUTH_RATE_LIMITED, AUTH_AT_CAPACITY);
+    };
+    // The same table under another surface's two codes.
+    ($rejection:ty, $limited:ident, $capacity:ident) => {
         impl From<crate::counter::Refusal> for $rejection {
             fn from(refusal: crate::counter::Refusal) -> Self {
                 use capsule_i18n::error_codes;
@@ -13,11 +17,11 @@ macro_rules! limited_on_accounts {
                 use crate::counter::{Refusal, unix_seconds};
                 match refusal {
                     Refusal::Limited { retry_after } => Self::RateLimited {
-                        code: error_codes::AUTH_RATE_LIMITED.into(),
+                        code: error_codes::$limited.into(),
                         retry_after: unix_seconds(retry_after),
                     },
                     Refusal::AtCapacity { retry_after } => Self::RateLimited {
-                        code: error_codes::AUTH_AT_CAPACITY.into(),
+                        code: error_codes::$capacity.into(),
                         retry_after: unix_seconds(retry_after),
                     },
                     Refusal::Unreachable => Self::Unavailable {
