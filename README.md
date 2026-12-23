@@ -8,6 +8,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/licence-AGPL--3.0-blue" alt="Licence: AGPL-3.0"></a>
   <a href="https://github.com/Capsulsaurus/Capsule/actions/workflows/ci.yml"><img src="https://github.com/Capsulsaurus/Capsule/actions/workflows/ci.yml/badge.svg?branch=master" alt="CI"></a>
+  <a href="https://haiscale.amolven.com/M2/"><img src="https://haiscale.amolven.com/badge/M2.svg" alt="HAI Scale: M2 — Mixed, even split" height="20"></a>
 </p>
 
 **Capsule** is an end-to-end encrypted photo library and server, written in Rust. The server stores
