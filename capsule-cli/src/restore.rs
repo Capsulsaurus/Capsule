@@ -298,6 +298,20 @@ pub async fn restore_entries<B: BlobSource + Sync>(
     entries: Vec<FeedEntry>,
     options: &RestoreOptions,
 ) -> std::io::Result<RestoreSummary> {
+    restore_entries_on(&File::sync_all, workspace, source, entries, options).await
+}
+
+/// How a complete staging file is flushed: [`File::sync_all`], or a test's refusing disk.
+type Flush<'a> = dyn Fn(&File) -> io::Result<()> + Sync + 'a;
+
+/// [`restore_entries`], flushing each complete original with `flush`.
+async fn restore_entries_on<B: BlobSource + Sync>(
+    flush: &Flush<'_>,
+    workspace: &Workspace,
+    source: &B,
+    entries: Vec<FeedEntry>,
+    options: &RestoreOptions,
+) -> std::io::Result<RestoreSummary> {
     let staging = options.out.join(STAGING_DIR);
     std::fs::create_dir_all(&staging)?;
     let present = present_stems(&options.out)?;
@@ -347,6 +361,7 @@ pub async fn restore_entries<B: BlobSource + Sync>(
             fetcher: &fetcher,
             staging: &staging,
             out: &options.out,
+            flush,
         };
         match run.restore(&head, &mut outcome).await {
             Ok(path) => {
@@ -406,6 +421,7 @@ struct AssetRestore<'a, B> {
     fetcher: &'a RangedFetcher,
     staging: &'a Path,
     out: &'a Path,
+    flush: &'a Flush<'a>,
 }
 
 impl<B: BlobSource + Sync> AssetRestore<'_, B> {
@@ -472,8 +488,13 @@ impl<B: BlobSource + Sync> AssetRestore<'_, B> {
                         .as_ref()
                         .map_or("bin", |sidecar| extension_for(&sidecar.content_type));
                     let target = self.out.join(format!("{}.{ext}", head.asset));
-                    match commit_staged(file, &staged, &target) {
+                    match commit_staged(file, &staged, &target, self.flush) {
                         Ok(()) => return Ok(target),
+                        // The staging file is whole, or cut at its last whole chunk by the next
+                        // run: a full disk or a refused rename costs no second download.
+                        Err(error) if !is_failed_flush(&error) => {
+                            return Err(write_failure(&error));
+                        }
                         Err(error) if restarted => {
                             discard_staged(&staged);
                             return Err(storage_fault(&error));
@@ -706,12 +727,9 @@ fn write_failure(error: &io::Error) -> AssetRestoreFailure {
     AssetRestoreFailure::new("write", error.to_string())
 }
 
-/// The failure for a disk that refused to flush the original twice.
+/// The failure for a disk that refused to flush the original twice, from its [`FailedFlush`].
 fn storage_fault(error: &io::Error) -> AssetRestoreFailure {
-    AssetRestoreFailure::new(
-        "local_storage",
-        format!("this device's storage failed to save the original: {error}"),
-    )
+    AssetRestoreFailure::new("local_storage", error.to_string())
 }
 
 fn lifecycle_failure(error: &LifecycleError) -> AssetRestoreFailure {
@@ -784,8 +802,11 @@ pub const MAX_METADATA_BLOB_BYTES: u64 = capsule_sdk::upload::PROTOCOL_MAX_CHUNK
 /// Move a fully written staging file into place as `target`, so that `target` is either absent
 /// or complete: flushed to disk, then renamed (`staging` is under `OUT`, on the same filesystem,
 /// so the rename is atomic).
-fn commit_staged(file: File, staged: &Path, target: &Path) -> io::Result<()> {
-    file.sync_all()?;
+///
+/// A flush the disk refuses is told apart ([`is_failed_flush`]) from a full disk and from a refused
+/// rename, after which the staging file is still good.
+fn commit_staged(file: File, staged: &Path, target: &Path, flush: &Flush<'_>) -> io::Result<()> {
+    flush(&file).map_err(failed_flush)?;
     drop(file);
     std::fs::rename(staged, target)?;
     // Persist the rename itself. Best effort: not every platform opens a directory for sync.

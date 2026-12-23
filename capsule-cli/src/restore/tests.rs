@@ -990,6 +990,114 @@ fn a_media_type_names_its_extension_and_anything_else_is_bin() {
     assert_eq!(extension_for("application/x-unknown"), "bin");
 }
 
+/// Restore `fx`'s one asset with a disk that answers each flush of the complete original from
+/// `flushes`, in order.
+async fn restore_on_a_disk(
+    fx: &Fixture,
+    source: &MockSource,
+    out: &Scratch,
+    flushes: Vec<io::Result<()>>,
+) -> RestoreSummary {
+    let flushes = Mutex::new(flushes.into_iter());
+    let flush = |_: &File| {
+        let next = flushes.lock().expect("the flushes").next();
+        next.expect("no flush past the listed ones")
+    };
+    let summary = restore_entries_on(
+        &flush,
+        &fx.workspace,
+        source,
+        fx.entries.clone(),
+        &options(out.path(), RestoreScope::Library),
+    )
+    .await
+    .expect("the run completes");
+    assert_eq!(
+        flushes.lock().expect("the flushes").len(),
+        0,
+        "every flush was asked for"
+    );
+    summary
+}
+
+fn refused_flush() -> io::Result<()> {
+    Err(io::Error::other("the disk is failing"))
+}
+
+/// Which bytes a refused flush saved is unknown, so the original starts over from its first
+/// byte, once: a disk that takes the second flush has the original, and one that refuses it too
+/// is reported as this device's storage failing, with nothing left to resume from.
+#[tokio::test]
+async fn a_refused_flush_starts_the_original_over_once() {
+    let fx = fixture("refused-flush", 1);
+    let hash = fx.entries[0]
+        .blobs
+        .original
+        .clone()
+        .unwrap()
+        .ciphertext_hash;
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-flush-recovers");
+    let summary = restore_on_a_disk(&fx, &source, &out, vec![refused_flush(), Ok(())]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
+    assert_eq!(
+        restored_bytes(outcome),
+        fx.workspace.read_plaintext(&fx.assets[0]).unwrap()
+    );
+    assert_eq!(source.requests_for(&hash), [0, 0], "fetched whole, twice");
+
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("refused-flush-fails");
+    let summary =
+        restore_on_a_disk(&fx, &source, &out, vec![refused_flush(), refused_flush()]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    let failure = outcome.error.as_ref().expect("the asset failed");
+    assert_eq!(failure.kind, "local_storage");
+    assert_eq!(
+        failure.message,
+        "this device's storage failed to save the original: the disk is failing"
+    );
+    assert_eq!(source.requests_for(&hash), [0, 0], "and never a third time");
+    assert!(!staged_original(&out, &hash).exists());
+    assert!(present_stems(out.path()).unwrap().is_empty());
+}
+
+/// A full disk lost nothing that was flushed: the asset fails as a write, its staging file is
+/// kept, and the next run asks only for what the file does not hold.
+#[tokio::test]
+async fn a_full_disk_at_the_last_flush_keeps_the_staging_file() {
+    let fx = fixture("full-disk", 1);
+    let hash = fx.entries[0]
+        .blobs
+        .original
+        .clone()
+        .unwrap()
+        .ciphertext_hash;
+    let source = MockSource::new(fx.blobs.clone());
+    let out = Scratch::new("full-disk-out");
+
+    let full = Err(io::ErrorKind::StorageFull.into());
+    let summary = restore_on_a_disk(&fx, &source, &out, vec![full]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(
+        outcome.error.as_ref().expect("the asset failed").kind,
+        "write"
+    );
+    assert_eq!(source.requests_for(&hash), [0], "not downloaded again");
+    assert!(staged_original(&out, &hash).exists());
+
+    let summary = restore_on_a_disk(&fx, &source, &out, vec![Ok(())]).await;
+    let outcome = outcome_of(&summary, fx.assets[0]);
+    assert_eq!(outcome.status, AssetRestoreStatus::Restored, "{outcome:#?}");
+    assert!(outcome.resumed_bytes >= HELD_CIPHERTEXT, "{outcome:#?}");
+    assert_eq!(
+        restored_bytes(outcome),
+        fx.workspace.read_plaintext(&fx.assets[0]).unwrap()
+    );
+}
+
 /// `library check --repair` over the same server: a damaged and a missing original come back
 /// byte for byte, one the server does not list says so, and the damaged bytes are kept.
 #[tokio::test]
