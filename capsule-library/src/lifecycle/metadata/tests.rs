@@ -4,7 +4,7 @@ use capsule_core::ml::{CANONICAL_PARTITION, FixtureRunner, TaskKind};
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use tempfile::TempDir;
 
-use super::super::fast_workspace;
+use super::super::{FAST_PARAMS, fast_workspace};
 use super::*;
 
 /// A workspace holding one imported asset with `bytes` as its plaintext.
@@ -288,6 +288,52 @@ fn re_deriving_the_imported_capture_time_never_displaces_a_user_correction() {
         .correct_imported_capture_timestamp(&Uuid::now_v7(), ResolvedCapture::outside(exif))
         .unwrap_err();
     assert!(matches!(err, LifecycleError::NotFound(_)), "{err:?}");
+}
+
+/// Re-deriving the capture time replaces `capture_tz` whole, and keeps the keys a newer version put
+/// inside the one it replaces.
+#[test]
+fn re_deriving_the_imported_capture_time_keeps_the_unknown_keys_of_its_zone() {
+    use std::collections::BTreeMap;
+
+    use capsule_core::cbor::Unknown;
+    use capsule_core::domain::CaptureTzSource;
+    use capsule_core::sidecar::CaptureTz;
+    use ciborium::value::Value;
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF a newer zone");
+    let newer = BTreeMap::from([("confidence".to_owned(), Value::Integer(3.into()))]);
+    let unknown = Unknown::try_from(newer).unwrap();
+    ws.assets.get_mut(&id).unwrap().sidecar.capture_tz = Some(CaptureTz {
+        unknown: unknown.clone(),
+        ..CaptureTz::new(CaptureTzSource::Floating)
+    });
+
+    let exif = Timestamp::from_second(1_000_000_000).unwrap();
+    let recovered = ResolvedCapture {
+        tz: Some(CaptureTz::new(CaptureTzSource::OffsetExif)),
+        ..ResolvedCapture::outside(exif)
+    };
+    ws.correct_imported_capture_timestamp(&id, recovered)
+        .unwrap();
+
+    let expected = CaptureTz {
+        unknown,
+        ..CaptureTz::new(CaptureTzSource::OffsetExif)
+    };
+    assert_eq!(
+        ws.asset(&id).unwrap().sidecar.capture_tz.as_ref(),
+        Some(&expected)
+    );
+    assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+    drop(ws);
+    let ws = Workspace::open(lib.path(), b"passphrase", FAST_PARAMS).unwrap();
+    assert_eq!(
+        ws.asset(&id).unwrap().sidecar.capture_tz.as_ref(),
+        Some(&expected)
+    );
 }
 
 /// A location edit is a signed `metadata-update` into the `gps_user` register: a manual fix,

@@ -5,6 +5,7 @@
 //! `Workspace` directly, which — with this file importing `ml` — made the two modules mutually
 //! recursive; the trait inverts that edge without moving any behaviour.
 
+use capsule_core::cbor::OpenValue;
 use capsule_core::crypto::provenance::Action;
 use capsule_core::domain::EntryDatum;
 use capsule_core::metadata::crdt::AddId;
@@ -142,7 +143,8 @@ impl Workspace {
     /// metadata — the `capsule repair capture-time` pass, for libraries imported while the EXIF
     /// parser could not read `DateTimeOriginal`. It is not a user edit: a user's correction goes
     /// through [`set_capture_timestamp`](Self::set_capture_timestamp), which this never
-    /// displaces. One signed `metadata-update`; the bundle is not relocated.
+    /// displaces. The keys inside the replaced `capture_tz` that this build does not know are kept.
+    /// One signed `metadata-update`; the bundle is not relocated.
     #[tracing::instrument(skip_all, fields(asset_id = %asset_id, capture = %capture.time))]
     pub fn correct_imported_capture_timestamp(
         &mut self,
@@ -156,9 +158,10 @@ impl Workspace {
             .sidecar
             .capture_timestamp
             .clone();
-        let ResolvedCapture { time, tz } = capture;
+        let ResolvedCapture { time, mut tz } = capture;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _add_id| {
             s.capture_timestamp = time.to_string();
+            tz.carry(&s.capture_tz);
             s.capture_tz = tz;
         })?;
         tracing::info!(
