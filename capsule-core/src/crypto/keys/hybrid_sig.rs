@@ -26,7 +26,7 @@ use ed25519_dalek::{
 };
 use ml_dsa::{
     B32, EncodedSignature, EncodedVerifyingKey, Keypair as _, MlDsa65, Signature as MlSignature,
-    Signer as _, SigningKey as MlSigningKey, Verifier as _, VerifyingKey as MlVerifyingKey,
+    SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey,
 };
 use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use serde::{Deserialize, Serialize};

@@ -194,7 +194,7 @@ sha3 = "0.12"            # SHA3-256 combiner for the X-Wing KEM
 shake = "0.1"
 argon2 = { workspace = true }
 zeroize = { workspace = true }
-ed25519-dalek = "2"
+ed25519-dalek = { workspace = true }
 # RustCrypto NIST P-256 ECDSA + ECDH — the classical half of the hardware-backed hybrid device
 # keys (Secure Enclave / StrongBox / TPM expose P-256, not Ed25519/X25519). `ecdsa` backs the
 # hybrid DSK (`crypto::keys::p256`); `ecdh` backs the hybrid DEK's hardware-bound classical half
@@ -206,7 +206,7 @@ p256 = { version = "0.14", default-features = false, features = ["ecdsa", "ecdh"
 ml-dsa = { version = "0.1", features = ["zeroize"] }
 # RustCrypto FIPS-203 (ML-KEM-768), the PQ half of the X-Wing device KEM. As above.
 ml-kem = { version = "0.3", features = ["zeroize"] }
-x25519-dalek = "2"       # RustCrypto X25519 — classical half of the X-Wing device KEM
+x25519-dalek = "3"       # RustCrypto X25519 — classical half of the X-Wing device KEM
 getrandom = "0.4"        # OS CSPRNG for keys, salts, nonce prefixes
 tar = "0.4"              # deterministic uncompressed POSIX tar backup container
 # Shamir secret sharing (opt-in 2-of-3 recovery). The maintained `sharks` fork with uniform
