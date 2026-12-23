@@ -2777,6 +2777,47 @@ async fn an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted(
     indexed_create_an_edit_superseded(true).await;
 }
 
+/// **An evicted original is not a failed push.** An asset whose create the server indexed and
+/// whose original has left this device has nothing here to upload, so a push skips it as
+/// `indexed`; one the server does not list still fails, because its create has to be uploaded.
+#[tokio::test]
+async fn an_indexed_asset_without_its_original_here_is_skipped_and_fails_once_unlisted() {
+    let EscrowRun {
+        _scratch,
+        mut ws,
+        full_album,
+        held_back,
+        ..
+    } = escrow_run().await;
+    let at_create = listed_with_original(&ws, &held_back, 0);
+    std::fs::remove_file(ws.original_path(&held_back).expect("held")).expect("the original goes");
+    let only = || PushRun {
+        assets: Some(vec![held_back]),
+        ..PushRun::default()
+    };
+
+    let (remote, session, _seen) = live_records_mock(held_back, full_album, vec![at_create]).await;
+    let listed = push_with(&remote, &mut ws, session, PushOptions::default(), only())
+        .await
+        .expect("the run completes");
+    assert_eq!(
+        listed.outcomes[0].status,
+        AssetPushStatus::Indexed,
+        "{listed:#?}"
+    );
+    assert_eq!(failed_run_reason(&listed), None);
+
+    let (remote, session, _seen) = live_records_mock(held_back, full_album, Vec::new()).await;
+    let unlisted = push_with(&remote, &mut ws, session, PushOptions::default(), only())
+        .await
+        .expect("the run completes");
+    assert_eq!(unlisted.failed_assets, 1, "{unlisted:#?}");
+    assert_eq!(
+        unlisted.outcomes[0].error.as_ref().map(|e| e.kind),
+        Some("bundle")
+    );
+}
+
 /// The shared body of the two tests above; `legacy` removes the kept copy of the create's blob.
 async fn indexed_create_an_edit_superseded(legacy: bool) {
     let EscrowRun {
