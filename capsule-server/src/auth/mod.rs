@@ -15,6 +15,7 @@
 //! | What an account keeps about itself | [`AccountProfiles`] | an ordinary authenticated write |
 //! | Replacing a password | [`PasswordChange`] | a credential rotation, and separate for that reason |
 //! | Token minting and reading | [`SessionTokens`] | a pure function of a key and a clock, so a concrete type rather than a port |
+//! | What protects account secrets at rest | [`account_key`] | one server key, a derived key per use |
 //! | Whether a credential was proved recently | [`freshness`] | one window for every operation gated on it |
 //! | Presenting a credential | [`AccessToken`] | a Kynos `SecurityScheme`, which is the only way to guard an operation *and* describe it |
 //!
@@ -56,6 +57,7 @@
 //! suites over them. [`SessionTokens`] is not a trait at all, for the reason `credential`
 //! records: it is a pure function of a key and a clock.
 
+pub mod account_key;
 pub mod accounts_memory;
 pub mod accounts_postgres;
 pub mod conformance;
@@ -71,6 +73,7 @@ pub mod totp;
 
 use std::sync::Arc;
 
+pub use self::account_key::AccountKey;
 pub use self::accounts_memory::InMemoryAccounts;
 pub use self::accounts_postgres::PostgresAccounts;
 pub use self::credential::{CredentialError, Credentials};

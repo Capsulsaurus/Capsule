@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "[Ţĥåţ åļƀûɱ îšñ'ţ ýöûŕš, öŕ ðöéšñ'ţ éẋîšţ. one two three]",
   "error.album.upgrade_proposer": "[Öñļý åñ åðɱîñ ðéṽîçé öñ ţĥîš åççöûñţ çåñ ûþĝŕåðé åñ åļƀûɱ. one two three four five]",
   "error.auth.account_locked": "[Ţĥîš åççöûñţ îš ļöçķéð åƒţéŕ ţöö ɱåñý ƒåîļéð šîĝñ-îñ åţţéɱþţš. one two three four five]",
+  "error.auth.credential_stale": "[Çöñƒîŕɱ îţ'š ýöû ƀý šîĝñîñĝ îñ åĝåîñ, ţĥéñ ŕéţŕý. one two three four]",
   "error.auth.current_password_invalid": "[Ţĥåţ îš ñöţ ýöûŕ çûŕŕéñţ þåššŵöŕð. one two three]",
   "error.auth.invalid_credentials": "[Îñṽåļîð éɱåîļ öŕ þåššŵöŕð. one two three]",
   "error.auth.oidc_address_taken": "[Åñ åççöûñţ ŵîţĥ ţĥåţ éɱåîļ åððŕéšš åļŕéåðý éẋîšţš ĥéŕé. Šîĝñ îñ ŵîţĥ îţš þåššŵöŕð îñšţéåð. one two three four five six seven]",

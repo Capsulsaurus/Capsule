@@ -20,11 +20,10 @@ A server whose operator has an identity provider should turn passwords off and u
 
 The server is not trusted with content, so a password it verifies must not open anything encrypted. An attacker with a phished password, a stolen session or a copy of the database must not gain the account's write identity. A stranger who knows an address must not be able to lock its owner out.
 
-Four limits apply today, and each has an issue:
+Three limits apply today, and each has an issue:
 
 - The server pins a password account's identity at its first directory publish, not at registration. Whoever holds the password before that publish can pin their own key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 - Ten consecutive failures lock an account, so a stranger can keep an owner out ([#1374](https://github.com/Capsulsaurus/Capsule/issues/1374)).
-- TOTP secrets are stored in the clear, and adding a factor needs only a session ([#1373](https://github.com/Capsulsaurus/Capsule/issues/1373)).
 - Concurrent Argon2 work is not bounded, so sign-in attempts can exhaust memory ([#1375](https://github.com/Capsulsaurus/Capsule/issues/1375)).
 
 ## Design
@@ -110,7 +109,7 @@ T5 (planned #1577). Verifying an enrolment and disabling a factor are charged to
 
 T6. Enrolment gates nothing until a code confirms it. It is refused over a confirmed factor and replaces a pending one.
 
-T7 (planned #1373). Enrolment requires a fresh credential ([](/design/authorization/#freshness-gated-operations)).
+T7. Enrolment requires a fresh credential ([](/design/authorization/#freshness-gated-operations)).
 
 T8. Disabling a factor requires a live code, not only a session. Nobody can remove it for someone who lost their authenticator, so that person is locked out of the account ([#1715](https://github.com/Capsulsaurus/Capsule/issues/1715)).
 
@@ -118,7 +117,7 @@ T9. A code is accepted at most once, by compare-and-set on the highest step used
 
 T10. Parameters are fixed: SHA-1, 6 digits, a 30-second step and one step of drift.
 
-T11 (planned #1373). The secret is sealed at rest under a server key that is independent of the token key. A database leak then yields no factor, and rotating the token key strands none.
+T11. The secret is sealed at rest, bound to its account, under a server key that is independent of the token key. A database leak then yields no factor, and rotating the token key strands none. Losing the sealing key loses every factor.
 
 T12. A failure of the factor store fails the sign-in closed.
 
@@ -216,7 +215,7 @@ A directory or session store that cannot answer is a server error, never a refus
 
 - Identity anchor: `directory.rs::a_second_identity_key_cannot_take_over_an_anchored_account` and `directory.rs::a_document_that_does_not_verify_under_its_declared_key_is_refused`.
 - Registration: `auth.rs::a_password_under_the_floor_is_refused_before_anything_is_written`, `auth.rs::a_taken_address_is_refused_and_writes_nothing`, `auth.rs::registration_is_rate_limited_per_source_address` and `auth.rs::an_ipv6_source_is_limited_per_slash_64`.
-- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
+- Second factor: `totp.rs::a_confirmed_factor_makes_a_password_alone_insufficient`, `totp.rs::a_code_is_good_once_even_inside_its_own_window`, `totp.rs::five_wrong_codes_exhaust_one_challenge_and_not_the_account`, `totp.rs::disabling_needs_a_live_code_and_not_just_a_session`, `totp.rs::a_stale_session_cannot_bind_an_authenticator`, `capsule-server/src/auth/account_key/tests.rs::a_sealed_secret_opens_for_its_own_account_alone` and `totp.rs::a_second_factor_store_outage_fails_the_sign_in_closed`.
 - Profile: `profile.rs::an_email_cannot_be_changed_through_the_profile` and `profile.rs::a_password_change_ends_every_other_session_and_keeps_this_one`.
 - Refusals: `auth.rs::a_wrong_password_and_an_unknown_account_are_the_same_answer`.
 

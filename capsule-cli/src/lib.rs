@@ -121,10 +121,17 @@ fn session_store() -> Result<session::SessionStore> {
     Ok(session::SessionStore::new(path))
 }
 
+/// What the CLI says when the server wants a recent credential.
+const CREDENTIAL_STALE: &str = "The server wants to confirm it is you. Run 'capsule auth reauth' \
+                                (with --oidc if you sign in through an identity provider), then \
+                                run this command again.";
+
 /// A human-readable reason for a networked-command failure: the English catalog message for
 /// the stable `error.*` code when the error carries one, else the English detail.
 fn describe_remote_error(error: &remote::RemoteError) -> String {
     match error.error_code() {
+        // The one refusal whose remedy is another command.
+        Some(capsule_i18n::error_codes::AUTH_CREDENTIAL_STALE) => CREDENTIAL_STALE.to_owned(),
         Some(code) => error_message(code),
         None => error.to_string(),
     }

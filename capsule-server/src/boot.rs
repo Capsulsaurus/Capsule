@@ -67,7 +67,7 @@ use crate::auth::oidc::{
 };
 use crate::auth::totp::postgres::PostgresTotp;
 use crate::auth::{
-    AccountDirectory, AccountProfiles, AccountRegistry, AuthCollaborators, AuthContext,
+    AccountDirectory, AccountKey, AccountProfiles, AccountRegistry, AuthCollaborators, AuthContext,
     Credentials, InMemoryAccounts, InMemoryTotp, PasswordChange, PostgresAccounts, SessionTokens,
     TotpCodes, TotpContext, TotpStore,
 };
@@ -439,10 +439,51 @@ async fn assemble_on(config: &Config, clock: Arc<dyn Clock>) -> Result<Assembled
             let connection = open_durable_database(config).await?;
             let state = state_stores(config, &connection, &base.clock);
             let stores = base.durable(&connection, &state);
-            let ports = durable_ports(config, &stores.clock, &connection, &state)?;
+            let account_key = account_key(config)?;
+            seal_second_factors(&connection, &account_key).await?;
+            let ports = durable_ports(config, &stores.clock, &connection, &state, account_key)?;
             compose(config, stores, ports, "the Postgres adapters")
         }
     }
+}
+
+/// The keys derived from `ACCOUNT_SECRET_KEY`.
+fn account_key(config: &Config) -> Result<Arc<AccountKey>, BootError> {
+    let master = config.account_secret_key.ok_or(BootError::Missing {
+        key: "ACCOUNT_SECRET_KEY",
+    })?;
+    Ok(Arc::new(AccountKey::new(&master)))
+}
+
+/// Seal the second-factor secrets an earlier server stored as text, before anything reads one.
+///
+/// A secret this key does not open is an account whose owner cannot sign in, and every such
+/// account is the same mistake: the wrong `ACCOUNT_SECRET_KEY`. It is an `ERROR` and not a
+/// refusal, because everybody else can.
+async fn seal_second_factors(
+    connection: &DatabaseConnection,
+    key: &Arc<AccountKey>,
+) -> Result<(), BootError> {
+    let report = PostgresTotp::new(connection.clone(), key.clone())
+        .seal_legacy()
+        .await
+        .map_err(|error| BootError::Database {
+            detail: error.to_string(),
+        })?;
+    if report.sealed > 0 {
+        tracing::info!(
+            sealed = report.sealed,
+            "sealed second-factor secrets held as text"
+        );
+    }
+    if report.unopenable > 0 {
+        tracing::error!(
+            accounts = report.unopenable,
+            "second-factor secrets do not open under ACCOUNT_SECRET_KEY; those accounts cannot \
+             finish a sign-in until the key they were sealed under is restored"
+        );
+    }
+    Ok(())
 }
 
 /// Say, at `WARN` and on every start, that this process runs on the in-memory adapters.
@@ -1040,6 +1081,7 @@ fn durable_ports(
     clock: &Arc<dyn Clock>,
     connection: &DatabaseConnection,
     state: &PostgresStores,
+    account_key: Arc<AccountKey>,
 ) -> Result<Ports, BootError> {
     let db = || connection.clone();
     Ok(Ports {
@@ -1053,7 +1095,7 @@ fn durable_ports(
         sessions: state.auth(),
         challenges: state.challenges(),
         cohorts: Arc::new(PostgresCohorts::new(db())),
-        totp: Arc::new(PostgresTotp::new(db())),
+        totp: Arc::new(PostgresTotp::new(db(), account_key)),
         albums: Arc::new(PostgresAlbums::new(db())),
         members: Arc::new(PostgresMembership::new(db())),
         directories: Arc::new(PostgresDeviceDirectory::new(db())),

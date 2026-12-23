@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "\u200f\u202eThat album isn't yours, or doesn't exist.\u202c\u200f",
   "error.album.upgrade_proposer": "\u200f\u202eOnly an admin device on this account can upgrade an album.\u202c\u200f",
   "error.auth.account_locked": "\u200f\u202eThis account is locked after too many failed sign-in attempts.\u202c\u200f",
+  "error.auth.credential_stale": "\u200f\u202eConfirm it's you by signing in again, then retry.\u202c\u200f",
   "error.auth.current_password_invalid": "\u200f\u202eThat is not your current password.\u202c\u200f",
   "error.auth.invalid_credentials": "\u200f\u202eInvalid email or password.\u202c\u200f",
   "error.auth.oidc_address_taken": "\u200f\u202eAn account with that email address already exists here. Sign in with its password instead.\u202c\u200f",

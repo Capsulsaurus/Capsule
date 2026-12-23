@@ -74,6 +74,53 @@ async fn a_stored_escrow_comes_back_byte_for_byte() {
 }
 
 #[tokio::test]
+async fn a_stale_session_cannot_overwrite_the_recovery_path() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    store(&fixture, &bearer, wrapped(1, 512), StatusCode::OK).await;
+    fixture.clock.advance(jiff::SignedDuration::from_mins(6));
+
+    // Refused before the body is read, so a client can ask before it shows a person a secret.
+    for blob in [wrapped(2, 512), Vec::new()] {
+        for path in ["/v1/auth/escrow", "/v1/auth/escrow/identity"] {
+            let refused: Value = fixture
+                .client
+                .put(path)
+                .header("authorization", &bearer)
+                .body("application/octet-stream", blob.clone())
+                .send()
+                .await
+                .assert_status(StatusCode::FORBIDDEN)
+                .json();
+            assert_eq!(refused["code"], "error.auth.credential_stale");
+        }
+    }
+    let held = fetch(&fixture, &bearer, StatusCode::OK).await;
+    assert_eq!(held.bytes().as_ref(), wrapped(1, 512).as_slice());
+
+    // The album slots are written by every push and stay open.
+    fixture
+        .client
+        .put("/v1/auth/escrow/albums/0198f3c2-9c4a-7b3d-8f21-4d7c9a1b2e35")
+        .header("authorization", &bearer)
+        .body("application/octet-stream", wrapped(3, 64))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    // Proving the password again opens the gate on the same session.
+    fixture
+        .client
+        .post("/v1/auth/reauthenticate")
+        .header("authorization", &bearer)
+        .json(&serde_json::json!({ "password": support::PASSWORD }))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    store(&fixture, &bearer, wrapped(2, 512), StatusCode::OK).await;
+}
+
+#[tokio::test]
 async fn a_rotation_replaces_the_escrow_and_the_old_one_is_gone() {
     // The single-active-escrow rule, which is the whole point of a guided re-wrap: the lost
     // recovery secret has to stop working.

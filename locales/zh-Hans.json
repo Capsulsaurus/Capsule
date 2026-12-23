@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.credential_stale": {
+    "message": "请重新登录以确认是你本人，然后重试。",
+    "origin": "machine",
+    "source": "a73d050def748d94"
+  },
   "error.auth.current_password_invalid": {
     "message": "这不是您的当前密码。",
     "origin": "machine",

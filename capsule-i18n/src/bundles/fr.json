@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "Cet album ne vous appartient pas ou n'existe pas.",
   "error.album.upgrade_proposer": "Seul un appareil administrateur de ce compte peut mettre à niveau un album.",
   "error.auth.account_locked": "Ce compte est verrouillé après un trop grand nombre de tentatives de connexion infructueuses.",
+  "error.auth.credential_stale": "Confirmez votre identité en vous reconnectant, puis réessayez.",
   "error.auth.current_password_invalid": "Ce n'est pas votre mot de passe actuel.",
   "error.auth.invalid_credentials": "E-mail ou mot de passe incorrect.",
   "error.auth.oidc_address_taken": "Un compte avec cette adresse e-mail existe déjà ici. Connectez-vous plutôt avec son mot de passe.",

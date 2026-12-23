@@ -50,7 +50,7 @@ a private report.
 ### It refuses to start
 
 - **Exit status 2, naming variables.** A durable server needs `DATABASE_URL`, `BLOB_ROOT`,
-  `JWT_ED25519_DER` and `ATTESTATION_KEY_SEED`, and names every missing one at once. See
+  `JWT_ED25519_DER`, `ATTESTATION_KEY_SEED` and `ACCOUNT_SECRET_KEY`, and names every missing one at once. See
   [](/guides/self-hosting/#configure).
 - **The database schema is older than the binary.** `serve` never migrates. Run
   `capsule-server-migration up` on every upgrade, before `serve`

@@ -155,6 +155,13 @@ fn durable_environment(root: &std::path::Path) -> BTreeMap<String, String> {
                 [9_u8; 64].as_slice(),
             ),
         ),
+        (
+            "ACCOUNT_SECRET_KEY".to_owned(),
+            base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                [8_u8; 32].as_slice(),
+            ),
+        ),
     ]
     .into_iter()
     .collect()
@@ -409,6 +416,13 @@ async fn a_durable_backend_with_oidc_configured_goes_on_to_the_probes() {
             base64::Engine::encode(
                 &base64::engine::general_purpose::STANDARD,
                 [9_u8; 64].as_slice(),
+            ),
+        ),
+        (
+            "ACCOUNT_SECRET_KEY".to_owned(),
+            base64::Engine::encode(
+                &base64::engine::general_purpose::STANDARD,
+                [8_u8; 32].as_slice(),
             ),
         ),
         (

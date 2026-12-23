@@ -489,6 +489,40 @@ impl RecoveryClient {
         EscrowCache::from_wire(&bytes)
     }
 
+    /// Whether the server would take a new escrow from this session now, before a person is
+    /// shown a secret that a refusal would throw away.
+    ///
+    /// The server takes one only from a session whose credential was presented in the last few
+    /// minutes, and it alone knows its clock and its window. It checks that before it reads the
+    /// body, so an empty body is the question: a session that is too old is refused for being old,
+    /// and any other for being empty. Nothing is written either way.
+    ///
+    /// # Errors
+    ///
+    /// [`RecoveryError::Unauthorized`] with `error.auth.credential_stale` when the person has to
+    /// present a credential first ([`Session::reauthenticate`]), and the refusals
+    /// [`store_escrow`](Self::store_escrow) maps for anything else.
+    #[instrument(skip_all)]
+    pub async fn ensure_fresh(&self) -> Result<(), RecoveryError> {
+        let answer = self
+            .client
+            .store_escrow(
+                rest::StoreEscrowParamsRequired {
+                    x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+                },
+                rest::types::StoreEscrowBody::from(Vec::new()),
+            )
+            .await
+            .map_err(store_escrow_error);
+        match answer {
+            Err(RecoveryError::Malformed { .. }) => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(RecoveryError::InvalidResponse(
+                "the server stored an empty escrow".to_owned(),
+            )),
+        }
+    }
+
     /// Store or replace the caller's escrow blob (`PUT /v1/auth/escrow`). Single active
     /// escrow: the server overwrites any prior blob in the same transaction.
     ///

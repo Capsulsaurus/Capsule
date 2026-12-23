@@ -42,6 +42,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, STANDARD_NO_PAD as BASE64_NO_PAD};
 use jiff::SignedDuration;
 
+use crate::auth::account_key::ACCOUNT_KEY_LEN;
 use crate::auth::oidc::{ClientSecret, RedirectPolicy};
 use crate::client_addr::{DEFAULT_TRUSTED_PROXY_HEADER, ProxyTrust};
 use crate::sync::CURSOR_KEY_LEN;
@@ -104,6 +105,9 @@ const CURSOR_KEY_INFO: &[u8] = b"capsule/sync-cursor-mac/v1";
 
 /// HKDF `info` for the attestation seed derived from the token-signing key.
 const ATTESTATION_SEED_INFO: &[u8] = b"capsule/attestation-seed/v1";
+
+/// HKDF `info` for the account secret key derived from the token-signing key.
+const ACCOUNT_KEY_INFO: &[u8] = b"capsule/account-secret-key/v1";
 
 /// Where a setting is read from.
 ///
@@ -372,6 +376,8 @@ pub struct Config {
     pub sync_cursor_mac_key: Option<[u8; CURSOR_KEY_LEN]>,
     /// The seed the attestation signing key is built from.
     pub attestation_key_seed: Option<[u8; ATTESTATION_SEED_LEN]>,
+    /// The key account secrets are protected under at rest ([`crate::auth::account_key`]).
+    pub account_secret_key: Option<[u8; ACCOUNT_KEY_LEN]>,
     /// The oldest `protocol_version` accepted for writes (`YYYY-MM-DD`, validated).
     pub protocol_min: String,
     /// The newest `protocol_version` this server speaks (`YYYY-MM-DD`, validated).
@@ -575,6 +581,7 @@ impl fmt::Debug for Config {
             signing_key_der,
             sync_cursor_mac_key,
             attestation_key_seed,
+            account_secret_key,
             protocol_min,
             protocol_max,
             min_client_build,
@@ -614,6 +621,10 @@ impl fmt::Debug for Config {
             .field(
                 "attestation_key_seed",
                 &format_args!("{}", redacted(attestation_key_seed.as_ref())),
+            )
+            .field(
+                "account_secret_key",
+                &format_args!("{}", redacted(account_secret_key.as_ref())),
             )
             .field("protocol_min", protocol_min)
             .field("protocol_max", protocol_max)
@@ -830,6 +841,18 @@ impl Config {
             ),
             Backends::Durable => None,
         });
+        // Required rather than derived, for a reason of its own: the token key is rotated after a
+        // suspected leak, and a key derived from it would take every sealed secret with it.
+        let account_secret_key =
+            decode_fixed::<ACCOUNT_KEY_LEN>(env, "ACCOUNT_SECRET_KEY", &mut faults).or_else(|| {
+                match backends {
+                    Backends::Memory => derive::<ACCOUNT_KEY_LEN>(
+                        signing_key_der.as_ref()?.expose(),
+                        ACCOUNT_KEY_INFO,
+                    ),
+                    Backends::Durable => None,
+                }
+            });
 
         // ── The OIDC relying party ──────────────────────────────────────────────────────
         let oidc = read_oidc(env, &mut faults);
@@ -1099,6 +1122,12 @@ impl Config {
                             key: "ATTESTATION_KEY_SEED",
                         });
                     }
+                    // A present-but-malformed value has already faulted above.
+                    if account_secret_key.is_none() && env.var("ACCOUNT_SECRET_KEY").is_none() {
+                        faults.push(ConfigFault::Missing {
+                            key: "ACCOUNT_SECRET_KEY",
+                        });
+                    }
                 }
             }
         }
@@ -1117,6 +1146,7 @@ impl Config {
                 signing_key_der,
                 sync_cursor_mac_key,
                 attestation_key_seed,
+                account_secret_key,
                 protocol_min,
                 protocol_max,
                 min_client_build,

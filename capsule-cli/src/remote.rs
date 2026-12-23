@@ -921,7 +921,9 @@ pub struct EscrowSetup {
 ///    the account anchored its own, so a recovery from this escrow could never join it;
 /// 2. unless `replace`, refuse with [`RemoteError::EscrowAlreadyStored`] when the account
 ///    already has an escrow (`GET /v1/auth/escrow`): storing another would retire the secret
-///    that opens it, and that may belong to another library of the same account;
+///    that opens it, and that may belong to another library of the same account; and refuse a
+///    session whose credential is too old for the server to take an escrow from
+///    ([`RecoveryClient::ensure_fresh`]);
 /// 3. mint a recovery secret and hand it to `confirm`, which shows it once and runs the
 ///    type-back gate; `false` is [`RemoteError::RecoverySecretNotConfirmed`];
 /// 4. bind the library to the server's id (`Workspace::bind_account_id`), which keeps its own
@@ -1007,6 +1009,9 @@ async fn escrow_with(
             Err(error) => return Err(error.into()),
         }
     }
+
+    // Last before the mint, so the secret is not shown and typed back only to be refused.
+    recovery.ensure_fresh().await?;
 
     let secret = MintedSecret::generate();
     if !confirm(&secret) {

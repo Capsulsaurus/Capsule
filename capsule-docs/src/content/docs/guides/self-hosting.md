@@ -21,7 +21,6 @@ Read this before the rest. Each of these is designed and **not built**, and the 
 | ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
 | A quota on new accounts             | Anyone who can register can fill your disk                    | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
 | A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
-| Sealing of second-factor secrets    | A leaked database or backup discloses them                    | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
 | A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
 | A lock on the blob directory        | Nothing stops two servers from sharing one                    | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
 | Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
@@ -303,6 +302,7 @@ naming every missing variable at once, without:
 | `BLOB_ROOT`            | Blob directory                                                                |
 | `JWT_ED25519_DER`      | Base64 Ed25519 key that signs session tokens                                  |
 | `ATTESTATION_KEY_SEED` | Base64 seed that signs custody receipts; must be independent of the token key |
+| `ACCOUNT_SECRET_KEY` | 32 random bytes in base64, which seal second-factor secrets in the database; independent of both |
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every
@@ -311,6 +311,10 @@ naming every missing variable at once, without:
   of the key mints tokens rather than replaying them. Keep it in your secret store, never in the
   database or in the backups of it, and rotate it after a suspected leak, which signs every device
   out.
+
+- **Never lose `ACCOUNT_SECRET_KEY`.** Nobody with an authenticator can finish a sign-in without it, and it
+  cannot be rotated. It protects second factors from whoever copies the database or a dump of it, so keep it apart
+  from both.
 
 Two more have defaults that suit only a server on your own machine, and `serve` does not warn about them:
 
@@ -451,8 +455,8 @@ that way.
 
 ### Restoring onto a new host
 
-1. Start an empty PostgreSQL, and set the same `JWT_ED25519_DER` and
-   `ATTESTATION_KEY_SEED` as the old host.
+1. Start an empty PostgreSQL, and set the same `JWT_ED25519_DER`,
+   `ATTESTATION_KEY_SEED` and `ACCOUNT_SECRET_KEY` as the old host.
 2. Restore the database. The dump carries the schema and its migration record, so do not run
    `capsule-server-migration up` first:
    `pg_restore --no-owner --exit-on-error --dbname "$DATABASE_URL" capsule.dump`.

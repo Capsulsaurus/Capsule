@@ -21,6 +21,7 @@
 //! | Status | Verdict |
 //! | --- | --- |
 //! | enroll `200` | a secret, and the `otpauth://` URI an app scans |
+//! | enroll `403 error.auth.credential_stale` | nobody has presented a credential on this session recently. A thief holding a token would otherwise bind an authenticator of their own and lock the owner out |
 //! | enroll `409 error.auth.totp_already_active` | there is a **confirmed** factor already. A pending one is replaced silently — nothing is protecting an unconfirmed secret |
 //! | confirm `204` | the factor is on |
 //! | confirm `409 error.auth.totp_not_pending` | nothing is waiting to be confirmed |
@@ -167,6 +168,14 @@ impl fmt::Debug for VerifyLoginRequest {
 /// Why an enrollment was not started.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum EnrollRejection {
+    /// The session's credential was presented too long ago.
+    #[error("sign in again to turn on two-factor authentication")]
+    #[problem(status = 403, title = "Credential too old")]
+    CredentialStale {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
     /// There is already a confirmed second factor.
     #[error("two-factor authentication is already active on this account")]
     #[problem(status = 409, title = "Already active")]
@@ -307,8 +316,14 @@ pub async fn totp_enroll(
     Inject(totp): Inject<TotpContext>,
 ) -> Result<Json<EnrollmentResponse>, EnrollRejection> {
     let user = UserId::new(credential.user.as_str());
-    let secret = TotpCodes::generate_secret();
     let now = auth.clock().now();
+    if !credential.is_fresh(now) {
+        tracing::info!(%user, "an enrollment was refused: the session's credential is stale");
+        return Err(EnrollRejection::CredentialStale {
+            code: error_codes::AUTH_CREDENTIAL_STALE.into(),
+        });
+    }
+    let secret = TotpCodes::generate_secret();
 
     // The URI is built *before* the write, so a secret this server cannot turn into a usable
     // authenticator is never stored. The account name is the account id rather than the email:

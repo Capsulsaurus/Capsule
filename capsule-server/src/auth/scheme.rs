@@ -139,6 +139,15 @@ pub struct AuthenticatedSession {
     pub last_active_at: jiff::Timestamp,
 }
 
+impl AuthenticatedSession {
+    /// Whether the credential behind this session is recent enough at `now` for an operation that
+    /// could lose the account ([`super::freshness`]).
+    #[must_use]
+    pub fn is_fresh(&self, now: jiff::Timestamp) -> bool {
+        super::freshness::is_fresh(self.authenticated_at, now)
+    }
+}
+
 /// A Capsule access token, presented as an RFC 6750 bearer credential.
 ///
 /// The credential a handler receives is an [`AuthenticatedSession`] — the account, the session

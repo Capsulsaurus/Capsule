@@ -71,6 +71,9 @@ pub mod error_codes {
     /// `error.auth.account_locked`
     pub const AUTH_ACCOUNT_LOCKED: &str = "error.auth.account_locked";
 
+    /// `error.auth.credential_stale`
+    pub const AUTH_CREDENTIAL_STALE: &str = "error.auth.credential_stale";
+
     /// `error.auth.current_password_invalid`
     pub const AUTH_CURRENT_PASSWORD_INVALID: &str = "error.auth.current_password_invalid";
 

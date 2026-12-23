@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.credential_stale": {
+    "message": "फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।",
+    "origin": "machine",
+    "source": "a73d050def748d94"
+  },
   "error.auth.current_password_invalid": {
     "message": "यह आपका वर्तमान पासवर्ड नहीं है।",
     "origin": "machine",

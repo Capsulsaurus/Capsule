@@ -38,6 +38,7 @@
 //! | Status | Verdict |
 //! | --- | --- |
 //! | store `200` | the escrow is held; the body says whether it displaced one |
+//! | store `403 error.auth.credential_stale` | the master key's and the identity's slots alone: nobody has presented a credential on this session recently. Checked before the body, so a client can ask with an empty one. The album slots are not gated, because every push writes them |
 //! | store `400 error.escrow.malformed` | empty, or past the coarse ceiling — the only judgement the server is entitled to make |
 //! | store `415` | the body is not `application/octet-stream`; [`crate::body`] replaces the framework's uncoded rejection |
 //! | fetch `404 error.escrow.not_stored` | this account has escrowed nothing |
@@ -63,7 +64,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::{ActivityContext, ActivityKind};
 use crate::album::is_canonical_album_id;
-use crate::auth::AccessToken;
+use crate::auth::{AccessToken, AuthenticatedSession};
 use crate::body::{CodedMedia, OpaqueBody};
 use crate::escrow::{
     AlbumKeyRecord, AlbumKeysStored, EscrowContext, EscrowRecord, MalformedEscrow, Replaced,
@@ -118,6 +119,17 @@ pub struct StoreEscrowResponse {
 /// Why an escrow was not stored.
 #[derive(Debug, thiserror::Error, ApiError)]
 pub enum StoreEscrowRejection {
+    /// The session's credential was presented too long ago.
+    ///
+    /// These two slots are the account's whole recovery path, so a stolen token alone must not
+    /// overwrite them.
+    #[error("sign in again to change this account's recovery backup")]
+    #[problem(status = 403, title = "Credential too old")]
+    CredentialStale {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
     /// The body cannot be an escrow at any version.
     #[error("{detail}")]
     #[problem(status = 400, title = "Malformed escrow")]
@@ -173,6 +185,7 @@ pub async fn store_escrow(
     Inject(activity): Inject<ActivityContext>,
     body: EscrowBody,
 ) -> Result<Json<StoreEscrowResponse>, StoreEscrowRejection> {
+    require_fresh(&credential, &escrow)?;
     let user = UserId::new(credential.user.as_str());
     let blob = body.into_vec();
 
@@ -302,6 +315,7 @@ pub async fn store_sealed_identity(
     Inject(escrow): Inject<EscrowContext>,
     body: EscrowBody,
 ) -> Result<Json<StoreSealedIdentityResponse>, StoreEscrowRejection> {
+    require_fresh(&credential, &escrow)?;
     let user = UserId::new(credential.user.as_str());
     let blob = body.into_vec();
 
@@ -367,6 +381,23 @@ pub async fn fetch_sealed_identity(
 
     tracing::debug!(%user, bytes = held.blob.len(), "serving a sealed identity");
     Ok(Binary::new(held.blob))
+}
+
+/// Refuse a session nobody has presented a credential on recently.
+fn require_fresh(
+    credential: &AuthenticatedSession,
+    escrow: &EscrowContext,
+) -> Result<(), StoreEscrowRejection> {
+    if credential.is_fresh(escrow.clock().now()) {
+        return Ok(());
+    }
+    tracing::info!(
+        user = %credential.user,
+        "a recovery write was refused: the session's credential is stale"
+    );
+    Err(StoreEscrowRejection::CredentialStale {
+        code: error_codes::AUTH_CREDENTIAL_STALE.into(),
+    })
 }
 
 impl StoreEscrowRejection {

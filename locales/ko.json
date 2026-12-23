@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.credential_stale": {
+    "message": "다시 로그인하여 본인임을 확인한 후 다시 시도해 주세요.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
+  },
   "error.auth.current_password_invalid": {
     "message": "현재 비밀번호가 올바르지 않습니다.",
     "origin": "machine",

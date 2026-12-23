@@ -4095,7 +4095,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Credential too old",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -4911,7 +4911,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Credential too old",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -7430,7 +7430,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Credential too old",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",

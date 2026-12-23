@@ -1217,7 +1217,9 @@ async fn an_address_another_account_holds_is_refused_never_linked() {
 #[tokio::test]
 async fn a_confirmed_second_factor_turns_the_callback_into_a_challenge() {
     let fixture = Fixture::working();
-    // Sign in once so the federated account exists, then enroll a factor on it.
+    // Sign in once so the federated account exists, then enroll a factor on it. Enrolling needs
+    // a credential the provider dated.
+    fixture.idp.set_auth_time(Some(fixture.clock.now()));
     let begun = authorize(&fixture, REDIRECT).await;
     let first: TokenResponse = callback(
         &fixture,

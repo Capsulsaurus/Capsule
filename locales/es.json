@@ -9734,6 +9734,11 @@
     "origin": "machine",
     "source": "f336fe2953645e74"
   },
+  "error.auth.credential_stale": {
+    "message": "Confirma que eres tú iniciando sesión de nuevo y vuelve a intentarlo.",
+    "origin": "machine",
+    "source": "a73d050def748d94"
+  },
   "error.auth.current_password_invalid": {
     "message": "Esa no es tu contraseña actual.",
     "origin": "machine",

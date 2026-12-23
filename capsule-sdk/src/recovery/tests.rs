@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use capsule_core::backup::recover_master_key;
@@ -44,6 +44,8 @@ struct EscrowStore {
     puts: Arc<AtomicU64>,
     /// `GET`s answered so far — how a test sees whether `verify` refreshed.
     fetches: Arc<AtomicU64>,
+    /// Whether the session is too old to store one.
+    stale: Arc<AtomicBool>,
 }
 
 impl EscrowStore {
@@ -229,6 +231,15 @@ fn escrow_handler(store: EscrowStore) -> Handler {
                 return MockResponse::bytes(501, Vec::new());
             }
             match req.method.as_str() {
+                // As the server does: the credential before the body, then the body.
+                "PUT" if store.stale.load(Ordering::SeqCst) => MockResponse::problem(
+                    403,
+                    error_codes::AUTH_CREDENTIAL_STALE,
+                    "sign in again to change this account's recovery backup",
+                ),
+                "PUT" if req.body.is_empty() => {
+                    MockResponse::problem(400, error_codes::ESCROW_MALFORMED, "empty")
+                }
                 "PUT" => {
                     let replaced = store.blob.lock().unwrap().replace(req.body).is_some();
                     let n = store.puts.fetch_add(1, Ordering::SeqCst);
@@ -312,6 +323,22 @@ async fn escrow_store_fetch_round_trip() {
         *recover_master_key(cache.blob(), b"correct horse battery staple").unwrap(),
         master
     );
+}
+
+/// Asking whether an escrow would be taken writes nothing, and tells a stale credential from a
+/// fresh one.
+#[tokio::test]
+async fn asking_for_freshness_writes_nothing() {
+    let store = EscrowStore::default();
+    let base = start_mock(escrow_handler(store.clone())).await;
+    let client = RecoveryClient::new(session_for(&base), &base).unwrap();
+    client.ensure_fresh().await.unwrap();
+
+    store.stale.store(true, Ordering::SeqCst);
+    let error = client.ensure_fresh().await.unwrap_err();
+    assert_eq!(error.error_code(), Some(error_codes::AUTH_CREDENTIAL_STALE));
+    assert!(store.fetch().is_none());
+    assert_eq!(store.puts.load(Ordering::SeqCst), 0);
 }
 
 /// `store_escrow` returns what the server answered: a first escrow is not a replacement,

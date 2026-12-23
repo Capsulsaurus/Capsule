@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "वह एल्बम आपका नहीं है, या मौजूद नहीं है।",
   "error.album.upgrade_proposer": "केवल इस खाते का कोई एडमिन डिवाइस ही एल्बम को अपग्रेड कर सकता है।",
   "error.auth.account_locked": "साइन इन के बहुत अधिक विफल प्रयासों के बाद यह खाता लॉक हो गया है।",
+  "error.auth.credential_stale": "फिर से साइन इन करके पुष्टि करें कि यह आप ही हैं, फिर दोबारा कोशिश करें।",
   "error.auth.current_password_invalid": "यह आपका वर्तमान पासवर्ड नहीं है।",
   "error.auth.invalid_credentials": "ईमेल या पासवर्ड ग़लत है।",
   "error.auth.oidc_address_taken": "उस ईमेल पते वाला खाता यहाँ पहले से मौजूद है। इसके बजाय उसके पासवर्ड से साइन इन करें।",

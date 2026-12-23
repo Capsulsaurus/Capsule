@@ -171,6 +171,23 @@ async fn confirming_with_nothing_pending_is_refused() {
 }
 
 #[tokio::test]
+async fn a_stale_session_cannot_bind_an_authenticator() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.clock.advance(SignedDuration::from_mins(6));
+    let refused: Value = fixture
+        .client
+        .post("/v1/auth/totp/enroll")
+        .header("authorization", &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::FORBIDDEN)
+        .json();
+    assert_eq!(refused["code"], "error.auth.credential_stale");
+    assert!(fixture.totp.secret_of(&support::user()).is_none());
+}
+
+#[tokio::test]
 async fn enrolling_over_an_active_factor_is_refused_and_keeps_the_old_secret() {
     // The refusal exists because the alternative lets a stolen session swap the factor for one
     // the attacker holds, without ever presenting a code.

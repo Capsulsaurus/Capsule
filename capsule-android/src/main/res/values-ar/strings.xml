@@ -1929,6 +1929,7 @@
     <string name="error_album_upgrade_not_found">هذا الألبوم ليس لك، أو غير موجود.</string>
     <string name="error_album_upgrade_proposer">لا يمكن ترقية الألبوم إلا من جهاز مسؤول على هذا الحساب.</string>
     <string name="error_auth_account_locked">هذا الحساب مقفل بعد محاولات تسجيل دخول فاشلة كثيرة جدًا.</string>
+    <string name="error_auth_credential_stale">أكّد هويتك بتسجيل الدخول مرة أخرى، ثم أعد المحاولة.</string>
     <string name="error_auth_current_password_invalid">هذه ليست كلمة المرور الحالية.</string>
     <string name="error_auth_invalid_credentials">البريد الإلكتروني أو كلمة المرور غير صحيحة.</string>
     <string name="error_auth_oidc_address_taken">يوجد هنا بالفعل حساب بعنوان البريد الإلكتروني هذا. سجّل الدخول بكلمة مروره بدلًا من ذلك.</string>

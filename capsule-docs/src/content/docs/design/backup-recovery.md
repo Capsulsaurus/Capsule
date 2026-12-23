@@ -80,7 +80,7 @@ E6 (planned #1444). Sealed-identity and album slots are signed by an unrevoked d
 
 E7 (planned #1444). Each device remembers the generation and hash it last saw, and an unexpected change raises an alert naming the key that signed it. The server records every replacement in the [](/design/activity-log/).
 
-E8 (planned #1373). Escrow writes also need fresh authentication.
+E8. Storing the escrow or the sealed identity also needs a fresh credential (:rule[design/authorization#F3]).
 
 E9 (planned #1437). Every fetch of the escrow is recorded in the activity log.
 
@@ -332,7 +332,7 @@ R3 (planned #1636). The user types the new secret back, shares are re-issued if 
 
 ## Validation
 
-- Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_refused_store_leaves_the_held_escrow_alone`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`.
+- Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_refused_store_leaves_the_held_escrow_alone`, `capsule-server/tests/escrow.rs::a_stale_session_cannot_overwrite_the_recovery_path`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`.
 - Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
@@ -342,4 +342,4 @@ R3 (planned #1636). The user types the new secret back, shares are re-issued if 
 
 ## Gaps
 
-Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), fresh authentication [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373), fetch log [#1437](https://github.com/Capsulsaurus/Capsule/issues/1437), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), fetch log [#1437](https://github.com/Capsulsaurus/Capsule/issues/1437), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

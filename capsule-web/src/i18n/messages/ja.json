@@ -1946,6 +1946,7 @@
   "error.album.upgrade_not_found": "そのアルバムはあなたのものではないか、存在しません。",
   "error.album.upgrade_proposer": "アルバムをアップグレードできるのは、このアカウントの管理者デバイスのみです。",
   "error.auth.account_locked": "サインインの失敗が多すぎるため、このアカウントはロックされています。",
+  "error.auth.credential_stale": "もう一度サインインして本人確認を行ってから、再試行してください。",
   "error.auth.current_password_invalid": "現在のパスワードが正しくありません。",
   "error.auth.invalid_credentials": "メールアドレスまたはパスワードが正しくありません。",
   "error.auth.oidc_address_taken": "そのメールアドレスのアカウントはすでに存在します。代わりにそのアカウントのパスワードでサインインしてください。",

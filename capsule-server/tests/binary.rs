@@ -52,6 +52,10 @@ const EXAMPLE_DER: &str = "MC4CAQAwBQYDK2VwBCIEIN6eTvXEL7xMZWHY8rTk7VbQSGSuRkle5
 const EXAMPLE_SEED: &str =
     "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ==";
 
+/// A 32-byte account secret key, base64. Not derived either: rotating the token key would strand
+/// every sealed second-factor secret.
+const EXAMPLE_ACCOUNT_KEY: &str = "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=";
+
 /// The address the operating system will pick a port under.
 const EPHEMERAL: &str = "127.0.0.1:0";
 
@@ -82,6 +86,7 @@ fn server(args: &[&str]) -> Command {
         "JWT_ED25519_DER",
         "SYNC_CURSOR_MAC_KEY",
         "ATTESTATION_KEY_SEED",
+        "ACCOUNT_SECRET_KEY",
         "SERVER_HOST",
         "SERVER_PORT",
         "SERVER_DOMAIN",
@@ -391,6 +396,7 @@ fn a_leftover_valkey_url_does_not_stand_in_for_the_database() {
     ])
     .env("JWT_ED25519_DER", EXAMPLE_DER)
     .env("ATTESTATION_KEY_SEED", EXAMPLE_SEED)
+    .env("ACCOUNT_SECRET_KEY", EXAMPLE_ACCOUNT_KEY)
     .env("VALKEY_URL", "redis://127.0.0.1:1"));
     assert_eq!(code, Some(2), "{stderr}");
     assert!(
@@ -433,6 +439,7 @@ fn a_durable_serve_is_refused_without_an_attestation_seed_of_its_own() {
     .env("DATABASE_URL", "postgres://capsule@127.0.0.1:1/capsule"));
     assert_eq!(code, Some(2), "{stderr}");
     assert!(stderr.contains("ATTESTATION_KEY_SEED"), "{stderr}");
+    assert!(stderr.contains("ACCOUNT_SECRET_KEY"), "{stderr}");
 }
 
 #[test]
@@ -854,10 +861,10 @@ fn a_maintenance_command_runs_on_the_template_as_shipped() {
     // `ConfigFault::Invalid` rather than an absence, and no `Demands` arm can excuse it.
     let template = shipped_template();
     assert!(
-        !template
-            .iter()
-            .any(|(key, _)| key == "ATTESTATION_KEY_SEED" || key == "JWT_ED25519_DER"),
-        "both secrets must ship commented out: {template:?}"
+        !template.iter().any(|(key, _)| key == "ATTESTATION_KEY_SEED"
+            || key == "ACCOUNT_SECRET_KEY"
+            || key == "JWT_ED25519_DER"),
+        "every key must ship commented out: {template:?}"
     );
 
     let root = tempfile::tempdir().expect("a scratch directory");
@@ -899,7 +906,9 @@ mod postgres_conformance {
     use capsule_test_postgres::{DATABASE, GATE, PostgresContainer, Request};
     use server_migration::MigratorTrait as _;
 
-    use super::{EXAMPLE_SEED, Serving, run, seeded_blob, seeded_root, server};
+    use super::{
+        EXAMPLE_ACCOUNT_KEY, EXAMPLE_SEED, Serving, run, seeded_blob, seeded_root, server,
+    };
 
     /// A migrated Postgres, held for the length of a case.
     struct Backends {
@@ -909,10 +918,11 @@ mod postgres_conformance {
 
     impl Backends {
         /// The settings a durable process needs on top of its blob root and signing key.
-        fn environment(&self) -> [(&str, &str); 2] {
+        fn environment(&self) -> [(&str, &str); 3] {
             [
                 ("DATABASE_URL", self.database_url.as_str()),
                 ("ATTESTATION_KEY_SEED", EXAMPLE_SEED),
+                ("ACCOUNT_SECRET_KEY", EXAMPLE_ACCOUNT_KEY),
             ]
         }
     }
@@ -1081,6 +1091,7 @@ fn sigterm_before_the_listener_binds_stops_cleanly() {
         )
         .env("JWT_ED25519_DER", EXAMPLE_DER)
         .env("ATTESTATION_KEY_SEED", EXAMPLE_SEED)
+        .env("ACCOUNT_SECRET_KEY", EXAMPLE_ACCOUNT_KEY)
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()

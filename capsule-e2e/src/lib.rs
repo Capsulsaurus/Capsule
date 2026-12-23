@@ -131,6 +131,10 @@ pub const PAGE_SIZE: u32 = 64;
 pub const ATTESTATION_KEY_SEED: &str =
     "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQ==";
 
+/// A 32-byte account secret key, base64: what a durable deployment seals second-factor secrets
+/// under. A drill that boots a second host keeps it, as it keeps the seed.
+pub const ACCOUNT_SECRET_KEY: &str = "CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=";
+
 /// Where a durable [`Server`] finds its one external service.
 #[derive(Debug, Clone)]
 pub struct DurableBackends {
@@ -217,6 +221,10 @@ impl Server {
         env.insert(
             "ATTESTATION_KEY_SEED".to_owned(),
             ATTESTATION_KEY_SEED.to_owned(),
+        );
+        env.insert(
+            "ACCOUNT_SECRET_KEY".to_owned(),
+            ACCOUNT_SECRET_KEY.to_owned(),
         );
         Self::serve(blob_root, env, &Overrides::default()).await
     }

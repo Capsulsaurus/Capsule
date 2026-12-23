@@ -1929,6 +1929,7 @@
     <string name="error_album_upgrade_not_found">該相簿不屬於您，或不存在。</string>
     <string name="error_album_upgrade_proposer">只有此帳號上的管理裝置才能升級相簿。</string>
     <string name="error_auth_account_locked">由於登入失敗次數過多，此帳號已被鎖定。</string>
+    <string name="error_auth_credential_stale">請重新登入以確認是您本人，然後再試一次。</string>
     <string name="error_auth_current_password_invalid">這不是您目前的密碼。</string>
     <string name="error_auth_invalid_credentials">電子郵件或密碼無效。</string>
     <string name="error_auth_oidc_address_taken">此處已有使用該電子郵件地址的帳號。請改用該帳號的密碼登入。</string>

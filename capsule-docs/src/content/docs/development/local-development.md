@@ -109,9 +109,9 @@ mise run serve-deps                                  # Postgres, on loopback
 mise run serve
 ```
 
-Both secrets, `JWT_ED25519_DER` and `ATTESTATION_KEY_SEED`, ship commented out, so an unedited copy
-refuses to start; uncomment each and supply your own. `ATTESTATION_KEY_SEED` MUST be independent of
-the token key ([](/design/transfer/durability/#custody-receipts)). Values are literal, with no shell
+The three keys, `JWT_ED25519_DER`, `ATTESTATION_KEY_SEED` and `ACCOUNT_SECRET_KEY`, ship commented out, so an unedited copy
+refuses to start; uncomment each and supply your own. `ATTESTATION_KEY_SEED` and `ACCOUNT_SECRET_KEY` MUST be
+independent of the token key ([](/design/transfer/durability/#custody-receipts)). Values are literal, with no shell
 expressions, because podman, compose and systemd read the file too.
 
 `serve` checks `DATABASE_URL`'s schema against its migrations and refuses if it is behind, naming

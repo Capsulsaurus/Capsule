@@ -21,6 +21,7 @@ Environment=API_BASE_URL=https://capsule.example/v1
 Secret=capsule-database-url,type=env,target=DATABASE_URL
 Secret=capsule-jwt-ed25519-der,type=env,target=JWT_ED25519_DER
 Secret=capsule-attestation-key-seed,type=env,target=ATTESTATION_KEY_SEED
+Secret=capsule-account-secret-key,type=env,target=ACCOUNT_SECRET_KEY
 # A confidential OIDC client's secret, created the same way. The other OIDC settings are
 # Environment= lines.
 # Secret=capsule-oidc-client-secret,type=env,target=OIDC_CLIENT_SECRET
