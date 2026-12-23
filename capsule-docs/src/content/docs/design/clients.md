@@ -101,7 +101,7 @@ A browser holds neither hardware-bound device keys nor write-tier keys, so the w
 
 :::rules[The browser]{complete}
 
-W1. The web client is permanently read-only: authenticated viewing, share links ([](/design/share-links/)) and guest upload links ([](/design/web-upload/)). It never writes library state or enrolls a device.
+W1. The web client is permanently read-only: viewing an account's library, share links ([](/design/share-links/)) and guest upload links ([](/design/web-upload/)). It never writes library state or enrolls a device, and shows no control that would. A signed-in visitor sees counts and albums but no photo yet, because the browser holds no key to open one.
 
 W2. Every promise made to a visitor, that a link's fragment, a passphrase or a drop's plaintext never reaches the server, is stated with this bound: it holds only while the server serves honest code.
 

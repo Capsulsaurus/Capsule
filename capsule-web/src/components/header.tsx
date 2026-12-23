@@ -1,5 +1,5 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import { BellIcon, MountainIcon, UploadIcon } from 'lucide-react';
+import { BellIcon, MountainIcon } from 'lucide-react';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,6 @@ import { profileLabel, profileSubtitle } from '@/lib/api';
 import { useAuth } from '@/lib/auth-context';
 import { APP_NAME } from '@/lib/constant';
 import { ModeToggle } from './ui/mode-toggle';
-import { UploadDialog } from './upload-dialog';
 
 export const Header = () => {
     const { user, isAuthenticated, logout } = useAuth();
@@ -62,14 +61,6 @@ export const Header = () => {
                     />
                 </div>
                 <div className="flex items-center gap-2">
-                    <UploadDialog>
-                        <Button variant="ghost" size="icon">
-                            <UploadIcon className="h-5 w-5" />
-                            <span className="sr-only">
-                                <FormattedMessage id="common.upload" />
-                            </span>
-                        </Button>
-                    </UploadDialog>
                     <Button variant="ghost" size="icon">
                         <BellIcon className="h-5 w-5" />
                         <span className="sr-only">

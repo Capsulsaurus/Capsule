@@ -1,20 +1,8 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Check, FolderInput, PlayCircle, Share, Trash2 } from 'lucide-react';
+import { Check, PlayCircle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FormattedMessage, useIntl } from 'react-intl';
-import { toast } from 'sonner';
-import {
-    ContextMenu,
-    ContextMenuContent,
-    ContextMenuItem,
-    ContextMenuSeparator,
-    ContextMenuSub,
-    ContextMenuSubContent,
-    ContextMenuSubTrigger,
-    ContextMenuTrigger,
-} from '@/components/ui/context-menu';
-import { useAlbums } from '@/data/hooks';
-import type { Album, Asset } from '@/domain';
+import type { Asset } from '@/domain';
 import { LazyImage } from './lazy-image';
 
 interface AssetGridProps {
@@ -62,9 +50,7 @@ interface RowData {
 }
 
 export const AssetGrid = ({ assets, onAssetClick }: AssetGridProps) => {
-    const intl = useIntl();
     const { ref: containerRef, size } = useElementSize<HTMLDivElement>();
-    const { data: albums = [] } = useAlbums();
 
     // Selection State
     const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -126,36 +112,6 @@ export const AssetGrid = ({ assets, onAssetClick }: AssetGridProps) => {
         }
         setSelectedIds(newSelected);
         setLastClickedId(assetId);
-    };
-
-    const handleContextMenu = (asset: Asset, _e: React.MouseEvent) => {
-        // If right clicking an item that is NOT selected, select it (and deselect others)
-        // mimics standard OS behavior
-        if (!selectedIds.has(asset.id)) {
-            setSelectedIds(new Set([asset.id]));
-            setLastClickedId(asset.id);
-        }
-    };
-
-    // Actions
-    const handleMoveToAlbum = (albumTitle: string) => {
-        toast.success(
-            intl.formatMessage(
-                { id: 'assets.moved_to_album' },
-                { count: selectedIds.size, album: albumTitle },
-            ),
-        );
-        setSelectedIds(new Set());
-    };
-
-    const handleDelete = () => {
-        toast.success(
-            intl.formatMessage(
-                { id: 'assets.deleted' },
-                { count: selectedIds.size },
-            ),
-        );
-        setSelectedIds(new Set());
     };
 
     // Linear Partition / Greedy Row Layout
@@ -245,14 +201,10 @@ export const AssetGrid = ({ assets, onAssetClick }: AssetGridProps) => {
                     <VirtualList
                         rows={rows}
                         containerRef={containerRef}
-                        albums={albums}
                         // Props for Item
                         selectedIds={selectedIds}
                         onAssetClick={handleAssetClick}
                         onToggleSelection={toggleSelection}
-                        onContextMenu={handleContextMenu}
-                        onMoveToAlbum={handleMoveToAlbum}
-                        onDelete={handleDelete}
                     />
                 )}
 
@@ -269,28 +221,20 @@ export const AssetGrid = ({ assets, onAssetClick }: AssetGridProps) => {
 interface VirtualListProps {
     rows: RowData[];
     containerRef: React.RefObject<HTMLDivElement | null>;
-    albums: Album[];
     selectedIds: Set<string>;
     onAssetClick: (
         asset: Asset,
         e: React.MouseEvent | React.KeyboardEvent,
     ) => void;
     onToggleSelection: (id: string) => void;
-    onContextMenu: (asset: Asset, e: React.MouseEvent) => void;
-    onMoveToAlbum: (title: string) => void;
-    onDelete: () => void;
 }
 
 const VirtualList = ({
     rows,
     containerRef,
-    albums,
     selectedIds,
     onAssetClick,
     onToggleSelection,
-    onContextMenu,
-    onMoveToAlbum,
-    onDelete,
 }: VirtualListProps) => {
     const rowVirtualizer = useVirtualizer({
         count: rows.length,
@@ -326,17 +270,11 @@ const VirtualList = ({
                             >
                                 <AssetCard
                                     asset={item.asset}
-                                    albums={albums}
                                     selected={selectedIds.has(item.asset.id)}
                                     onClick={(e) => onAssetClick(item.asset, e)}
                                     onToggle={() =>
                                         onToggleSelection(item.asset.id)
                                     }
-                                    onContextMenu={(e) =>
-                                        onContextMenu(item.asset, e)
-                                    }
-                                    onMoveToAlbum={onMoveToAlbum}
-                                    onDelete={onDelete}
                                 />
                             </div>
                         ))}
@@ -349,115 +287,66 @@ const VirtualList = ({
 
 interface AssetCardProps {
     asset: Asset;
-    albums: Album[];
     selected: boolean;
     onClick: (e: React.MouseEvent | React.KeyboardEvent) => void;
     onToggle: () => void;
-    onContextMenu: (e: React.MouseEvent) => void;
-    onMoveToAlbum: (title: string) => void;
-    onDelete: () => void;
 }
 
-const AssetCard = ({
-    asset,
-    albums,
-    selected,
-    onClick,
-    onToggle,
-    onContextMenu,
-    onMoveToAlbum,
-    onDelete,
-}: AssetCardProps) => {
+const AssetCard = ({ asset, selected, onClick, onToggle }: AssetCardProps) => {
     const intl = useIntl();
     return (
-        <ContextMenu>
-            <ContextMenuTrigger asChild>
-                <div
-                    className={`group relative w-full h-full bg-muted rounded-md overflow-hidden cursor-pointer hover:shadow-lg transition-all
+        <div
+            className={`group relative w-full h-full bg-muted rounded-md overflow-hidden cursor-pointer hover:shadow-lg transition-all
                         ${selected ? 'ring-2 ring-primary ring-offset-2' : ''}
                     `}
-                    onKeyUp={onClick}
-                    onContextMenu={onContextMenu}
-                >
-                    <LazyImage
-                        src={asset.url}
-                        alt={intl.formatMessage({ id: 'assets.alt' })}
-                        className={`transition-transform duration-300 group-hover:scale-105 ${selected ? 'scale-105' : ''}`}
-                    />
+            onKeyUp={onClick}
+        >
+            <LazyImage
+                src={asset.url}
+                alt={intl.formatMessage({ id: 'assets.alt' })}
+                className={`transition-transform duration-300 group-hover:scale-105 ${selected ? 'scale-105' : ''}`}
+            />
 
-                    {/* Dark overlay on hover or when selected to make icons visible */}
-                    <div
-                        className={`absolute inset-0 bg-black/0 transition-colors duration-200
+            {/* Dark overlay on hover or when selected to make icons visible */}
+            <div
+                className={`absolute inset-0 bg-black/0 transition-colors duration-200
                         ${selected ? 'bg-black/10' : 'group-hover:bg-black/10'}
                     `}
-                    />
+            />
 
-                    {/* Selection Checkbox - Visible on hover or if selected */}
-                    <div
-                        className={`absolute top-2 start-2 transition-opacity duration-200 z-10
+            {/* Selection Checkbox - Visible on hover or if selected */}
+            <div
+                className={`absolute top-2 start-2 transition-opacity duration-200 z-10
                             ${selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}
                         `}
-                        onKeyUp={(e) => {
-                            e.stopPropagation(); // Don't trigger main click
-                            onToggle();
-                        }}
-                    >
-                        <div
-                            className={`w-5 h-5 rounded-full border-2 flex items-center justify-center
+                onKeyUp={(e) => {
+                    e.stopPropagation(); // Don't trigger main click
+                    onToggle();
+                }}
+            >
+                <div
+                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center
                             ${selected ? 'bg-primary border-primary' : 'bg-black/20 border-white hover:bg-black/40'}
                         `}
-                        >
-                            {selected && (
-                                <Check className="w-3 h-3 text-primary-foreground" />
-                            )}
-                        </div>
-                    </div>
-
-                    {asset.type === 'video' && (
-                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white drop-shadow-md pointer-events-none">
-                            <PlayCircle className="w-8 h-8 fill-black/20" />
-                        </div>
-                    )}
-
-                    {asset.duration && (
-                        <div className="absolute bottom-2 end-2 text-[10px] font-medium text-white bg-black/60 px-1.5 py-0.5 rounded-sm pointer-events-none">
-                            {asset.duration}
-                        </div>
+                >
+                    {selected && (
+                        <Check className="w-3 h-3 text-primary-foreground" />
                     )}
                 </div>
-            </ContextMenuTrigger>
-            <ContextMenuContent className="w-52">
-                <ContextMenuSub>
-                    <ContextMenuSubTrigger>
-                        <FolderInput className="w-4 h-4 me-2" />
-                        <FormattedMessage id="assets.move_to_album" />
-                    </ContextMenuSubTrigger>
-                    <ContextMenuSubContent className="w-48">
-                        {albums.map((album) => (
-                            <ContextMenuItem
-                                key={album.id}
-                                onClick={() => onMoveToAlbum(album.title)}
-                            >
-                                {album.title}
-                            </ContextMenuItem>
-                        ))}
-                    </ContextMenuSubContent>
-                </ContextMenuSub>
-                <ContextMenuSeparator />
-                <ContextMenuItem>
-                    <Share className="w-4 h-4 me-2" />
-                    <FormattedMessage id="common.share" />
-                </ContextMenuItem>
-                <ContextMenuSeparator />
-                <ContextMenuItem
-                    className="text-destructive focus:text-destructive"
-                    onClick={onDelete}
-                >
-                    <Trash2 className="w-4 h-4 me-2" />
-                    <FormattedMessage id="common.delete" />
-                </ContextMenuItem>
-            </ContextMenuContent>
-        </ContextMenu>
+            </div>
+
+            {asset.type === 'video' && (
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-white drop-shadow-md pointer-events-none">
+                    <PlayCircle className="w-8 h-8 fill-black/20" />
+                </div>
+            )}
+
+            {asset.duration && (
+                <div className="absolute bottom-2 end-2 text-[10px] font-medium text-white bg-black/60 px-1.5 py-0.5 rounded-sm pointer-events-none">
+                    {asset.duration}
+                </div>
+            )}
+        </div>
     );
 };
 
