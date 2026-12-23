@@ -153,7 +153,7 @@ A verdict can be requested signed, so the answer "I no longer hold this" becomes
 
 S1. The client draws a fresh 32-byte nonce per request. The signature covers it, so an attestation proves the server looked after being asked.
 
-S2. The attestation's version and fields keep it from being mistaken for a receipt, which the same key signs.
+S2. The same key signs receipts. An attestation is signed as its own kind of object, so its signature never verifies as a receipt's, whatever the two hold (:rule[design/core/crypto/signature-coverage#N7]).
 
 S3. Signing spends 64 MiB of the deep-verify budget. A throttled signed request is refused whole with `429`, never downgraded to an unsigned answer.
 

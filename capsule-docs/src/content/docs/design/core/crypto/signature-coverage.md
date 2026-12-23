@@ -55,6 +55,8 @@ N7.2. Signing and verifying take the kind as an argument with no default, so cod
 
 :::
 
+:rule[N7] changed the bytes of every hybrid signature in place. No protocol date moved, no reader for the older form was kept, and nothing migrates, which only [](/design/foundations/version-registry/#before-the-freeze) allows. So a build with the contexts refuses everything that an earlier build signed: manifests, sidecars, device directories, album documents and epoch ledgers, custody receipts and storage attestations, owner ledgers, and backups. Refused is not lost. A device keeps the records it refuses (:rule[design/filesystem/client#L10]), a server collects nothing while an owner ledger does not verify (:rule[design/filesystem/server#GC9]), and the build that wrote the data still reads it.
+
 :::rules[How signatures connect]{complete}
 
 C1. A blob is signed through its address. The manifest signs the addresses of the original and the metadata blob, and a derivative manifest its own. A valid blob is one whose address a valid manifest names.
