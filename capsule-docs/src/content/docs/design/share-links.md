@@ -28,7 +28,6 @@ More limits apply today:
 
 - **An album link carries the album's keys and not one key per asset.** A viewer of an album link can decrypt everything written under those epochs, including assets added later, if it obtains the bytes ([#1365](https://github.com/Capsulsaurus/Capsule/issues/1365)).
 - The record and the scope are not signed, so a server that also has the secret can alter them unnoticed ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)), and the suite selector of the scope's seal is not authenticated ([#1410](https://github.com/Capsulsaurus/Capsule/issues/1410)).
-- A takedown does not reach share links ([#1372](https://github.com/Capsulsaurus/Capsule/issues/1372)).
 - What a viewer has fetched cannot be recalled. Revocation stops the next request.
 
 ## Design
@@ -88,7 +87,7 @@ S6. Liveness, revocation and expiry are read from the database on every request,
 
 S7. Ciphertext is served as `private`, so no shared cache holds it.
 
-S8 (planned #1372). A serving hold on an asset applies to the share path, which answers the `404` ([](/design/moderation/#takedown)).
+S8. A link reaches a blob through its issuer. A blob some asset references is served only while the issuer could read it through an asset that is under no serving hold ([](/design/moderation/#takedown)) and is live, or in the trash inside its window. Otherwise the answer is the `404`. So a takedown and a lost membership both reach the links that exist.
 
 S9 (planned #1610). Only the album's home server serves a link. Another server answers with a structured pointer to the home server, never with a redirect, which could be abused, and never with content.
 
@@ -174,7 +173,7 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 
 Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::passphrase_unwrap_is_client_side`, `sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `sharing/tests.rs::the_metadata_key_is_not_the_scope_wrap_key` and `sharing/tests.rs::a_record_that_breaks_a_rule_is_malformed`. Server: `share.rs::every_refusal_on_the_public_path_is_one_answer`, `share.rs::a_link_cannot_be_walked_into_a_blob_it_does_not_name`, `share.rs::the_public_path_is_rate_limited_per_source_independently_of_the_link`, `share.rs::revocation_takes_effect_immediately_and_is_only_the_owners`, `share.rs::an_unreachable_store_refuses_rather_than_answering_not_found`, `share.rs::a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer`, `share.rs::a_metadata_record_that_would_cross_the_hard_limit_is_refused`, `share.rs::a_cancelled_issue_still_releases_the_charge_a_failed_store_owes` and `share.rs::the_collector_keeps_a_live_links_record_and_reclaims_a_revoked_ones`. Privacy: `sharing/tests.rs::the_retention_opt_in_applies_to_one_link_only`. `capsule-e2e/tests/case_14_share_link.rs` runs a link end to end.
 
-`sharing/tests.rs::share_link_album_scope_with_passphrase` pins today's album-key scope, which :rule[K3] replaces. Nothing tests :rule[S5], :rule[S8], :rule[S9], :rule[K6] or :rule[L1]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
+`sharing/tests.rs::share_link_album_scope_with_passphrase` pins today's album-key scope, which :rule[K3] replaces. `blob.rs::a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed`, `blob.rs::a_share_link_stops_when_its_asset_leaves_the_trash` and `blob.rs::a_share_link_reaches_no_further_than_its_issuer` hold :rule[S8], and `capsule-web/src/lib/share-open.test.ts` the client's half of :rule[S9]. Nothing tests :rule[S5], :rule[K6] or :rule[L1]. For :rule[L2], `xtask/tests/repo_scripts.rs` tests the comparison. That two builds give the same bytes was tried by hand, in two directories with separate package caches, and no gate repeats it.
 
 ## Gaps
 

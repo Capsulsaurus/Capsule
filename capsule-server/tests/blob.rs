@@ -1805,3 +1805,138 @@ async fn a_held_asset_in_trash_is_gone_inside_its_window() {
             .assert_status(StatusCode::GONE);
     }
 }
+
+// ===========================================================================================
+// Share links reach a blob through their issuer (#1372)
+// ===========================================================================================
+
+/// A share link `bearer` issues over a sealed record and `address`, as its opaque id.
+async fn shared_link(fixture: &Fixture, bearer: &str, tag: u8, address: &ContentAddress) -> String {
+    use base64::Engine as _;
+    let id = format!("{tag:02x}").repeat(16);
+    let record = payload(tag, 64);
+    let metadata = support::checksum(&record);
+    fixture
+        .client
+        .post("/v1/shares")
+        .header("authorization", bearer)
+        .json(&serde_json::json!({
+            "opaque_id": id,
+            "metadata_hash": metadata,
+            "serves": [metadata, address.as_str()],
+            "metadata_blob": base64::engine::general_purpose::STANDARD.encode(&record),
+        }))
+        .send()
+        .await
+        .assert_status(StatusCode::CREATED);
+    // The record is no asset's, and is served whatever happens to the assets.
+    fixture
+        .client
+        .get(&format!("/s/{id}/blob/{metadata}"))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    id
+}
+
+/// The status and the body an anonymous viewer of link `id` gets for `address`.
+async fn viewed(fixture: &Fixture, id: &str, address: &str) -> (StatusCode, Vec<u8>) {
+    let response = fixture
+        .client
+        .get(&format!("/s/{id}/blob/{address}"))
+        .send()
+        .await;
+    let body = if response.status() == StatusCode::OK {
+        response.bytes().to_vec()
+    } else {
+        support::without_request_id(response.json())
+            .to_string()
+            .into_bytes()
+    };
+    (response.status(), body)
+}
+
+#[tokio::test]
+async fn a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let bytes = ciphertext();
+    let address = published_original(&fixture, "shared-then-held", &bytes).await;
+    let id = shared_link(&fixture, &bearer, 0xa1, &address).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes.clone())
+    );
+
+    let asset = AssetId::new("shared-then-held");
+    fixture
+        .index
+        .set_hold(&asset, Some(ServingHold::Takedown))
+        .await
+        .expect("the hold is placed");
+    let held = viewed(&fixture, &id, address.as_str()).await;
+    assert_eq!(held.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        held,
+        viewed(&fixture, &id, &support::checksum(b"never served")).await,
+        "a takedown must not be legible to a viewer"
+    );
+
+    fixture
+        .index
+        .set_hold(&asset, None)
+        .await
+        .expect("the hold is lifted");
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes)
+    );
+}
+
+#[tokio::test]
+async fn a_share_link_stops_when_its_asset_leaves_the_trash() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let address = published_original(&fixture, "shared-then-deleted", &ciphertext()).await;
+    let id = shared_link(&fixture, &bearer, 0xa2, &address).await;
+    let until = capsule_server::store::Clock::now(&*fixture.clock) + WINDOW;
+    trash(&fixture, &AssetId::new("shared-then-deleted"), Some(until)).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::OK
+    );
+    fixture.clock.advance(WINDOW);
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn a_share_link_reaches_no_further_than_its_issuer() {
+    // The address of somebody else's asset is not a secret forever, and naming one in `serves`
+    // must not publish it. The issuer's own hold does not hide another holder's copy either.
+    let fixture = Fixture::working();
+    let bytes = ciphertext();
+    let address = published_original(&fixture, "not-mallorys", &bytes).await;
+    let mallory = fixture.other_bearer(MALLORY).await;
+    let id = shared_link(&fixture, &mallory, 0xa3, &address).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    // Bob may lend what the roster lets him read, for as long as it does.
+    roster(&fixture, 1, &[(BOB, MemberRole::Reader)]).await;
+    let bob = fixture.other_bearer(BOB).await;
+    let id = shared_link(&fixture, &bob, 0xa4, &address).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes)
+    );
+    roster(&fixture, 2, &[]).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::NOT_FOUND
+    );
+}

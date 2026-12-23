@@ -36860,7 +36860,7 @@
           "shares"
         ],
         "summary": "Ciphertext for one of the link's blobs, ranged.",
-        "description": "The membership check is the security property: a link serves the addresses its record\nenumerates and nothing else, so it cannot be walked sideways into the album's unstripped\nmetadata. A blob the link does not name is the same `404` as a link that does not exist.\n\nA delivery that carries bytes is recorded in the owner's activity log, aggregated: one\n`share_link.served` per link per window, naming the link and never the blob, and written\noff the response path so it neither slows nor refuses the serve.",
+        "description": "The membership check is the security property: a link serves the addresses its record\nenumerates and nothing else, so it cannot be walked sideways into the album's unstripped\nmetadata. A blob the link does not name is the same `404` as a link that does not exist.\n\nA blob of an asset under a takedown, or of one the issuer can no longer read, is that `404` too:\na link never reaches further than the account that issued it.\n\nA delivery that carries bytes is recorded in the owner's activity log, aggregated: one\n`share_link.served` per link per window, naming the link and never the blob, and written\noff the response path so it neither slows nor refuses the serve.",
         "operationId": "share_blob",
         "parameters": [
           {

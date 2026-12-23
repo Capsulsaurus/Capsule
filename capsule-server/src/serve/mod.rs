@@ -97,8 +97,9 @@
 //! role.
 //!
 //! Non-accounts are not locked out of shared content either: `/s/{id}/blob/{hash}` serves
-//! exactly the addresses a share link enumerates, and the drop surface serves its own. Neither
-//! routes through here.
+//! exactly the addresses a share link enumerates, and the drop surface serves its own. A share
+//! link asks [`shareable`] whether its issuer could still read the blob; the drop surface does not
+//! route through here.
 //!
 //! # Trash is readable until its window closes (#1192)
 //!
@@ -142,7 +143,7 @@ pub use self::authority::{
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 use crate::index::{AssetIndex, AssetState, BlobReference};
 use crate::loss::ReadFailures;
-use crate::store::{Clock, UserId};
+use crate::store::{Clock, OwnerId, UserId};
 
 /// The media serving module's collaborators, as one injectable value.
 ///
@@ -442,6 +443,46 @@ pub async fn resolve(
             ServeUnavailable("the loss could not be recorded".to_owned())
         })?;
     Ok(ServeResolution::Gone)
+}
+
+/// Whether a share link its issuer `issuer` made may serve `address` now (#1372).
+///
+/// The issuer cannot lend out more than it could read: an address some asset references is served
+/// only while the issuer is entitled to one that is under no serving hold and is live, or in
+/// trash inside its window. An address **no** asset references is served, because a link also
+/// names its own sealed metadata record, which is no asset's.
+///
+/// # Errors
+///
+/// Returns [`ServeUnavailable`] when the index or the authority could not answer.
+#[tracing::instrument(skip(context), fields(%issuer, %address))]
+pub async fn shareable(
+    context: &ServeContext,
+    issuer: &UserId,
+    address: &ContentAddress,
+) -> Result<bool, ServeUnavailable> {
+    let references = context
+        .index()
+        .find_references(address)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "the asset index could not resolve a shared address");
+            ServeUnavailable("the index could not answer".to_owned())
+        })?;
+    if references.is_empty() {
+        tracing::trace!("no asset references the shared address");
+        return Ok(true);
+    }
+    let now = context.clock().now();
+    let issuer = OwnerId::new(issuer.as_str());
+    let decided =
+        decide_over_holders(context, ReadPrincipal::Account(&issuer), references, now).await?;
+    let serves =
+        decided.is_ok_and(|reference| reference.hold.is_none() && reference.readable_at(now));
+    if !serves {
+        tracing::info!("a shared blob is held, deleted or no longer the issuer's to read");
+    }
+    Ok(serves)
 }
 
 /// Fold the read authority over every holder of an address (#462).

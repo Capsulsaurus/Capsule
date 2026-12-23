@@ -27,7 +27,7 @@
 //! | issue `403 error.quota.exceeded` | a `metadata_blob` whose new bytes would carry the account to its hard limit |
 //! | issue `403 error.quota.suspended` | any link from an account whose quota the operator suspended (#705) |
 //! | serve `200` / `206` / `416` | the metadata, the wrapped secret, and ranged ciphertext |
-//! | serve `404` | **one answer** for a malformed id, an unknown link, a revoked one, an expired one, a blob the link does not name, and a link with no wrapped secret |
+//! | serve `404` | **one answer** for a malformed id, an unknown link, a revoked one, an expired one, a blob the link does not name, a blob its issuer may no longer read or that is under a takedown, and a link with no wrapped secret |
 //! | serve `429 error.share.rate_limited` / `error.share.at_capacity` | the per-source or per-link budget is spent, or its limiter partition is full, with a `retry_after` |
 //! | `401` / `403` | the framework's, on the two owner operations only |
 //! | `503 error.share.unavailable` | a store could not answer, the limiter's included |
@@ -55,7 +55,7 @@ use crate::counter::{CounterContext, CounterKey, Refusal, budgets};
 use crate::moderation::{self, ModerationContext, NotActive};
 use crate::problem::RetryAfterHeader;
 use crate::quota::{QuotaContext, WriteClass};
-use crate::serve::BlobSource;
+use crate::serve::{BlobSource, ServeContext};
 use crate::share::{
     IssueOutcome, MAX_SHARE_METADATA_BYTES, ShareContext, ShareRecord, is_opaque_id,
 };
@@ -546,6 +546,9 @@ pub async fn share_wrapped_secret(
 /// enumerates and nothing else, so it cannot be walked sideways into the album's unstripped
 /// metadata. A blob the link does not name is the same `404` as a link that does not exist.
 ///
+/// A blob of an asset under a takedown, or of one the issuer can no longer read, is that `404` too:
+/// a link never reaches further than the account that issued it.
+///
 /// A delivery that carries bytes is recorded in the owner's activity log, aggregated: one
 /// `share_link.served` per link per window, naming the link and never the blob, and written
 /// off the response path so it neither slows nor refuses the serve.
@@ -556,6 +559,7 @@ pub async fn share_wrapped_secret(
 )]
 pub async fn share_blob(
     Inject(share): Inject<ShareContext>,
+    Inject(serve): Inject<ServeContext>,
     Inject(counters): Inject<CounterContext>,
     Inject(activity): Inject<ActivityContext>,
     client: ClientAddr,
@@ -570,6 +574,16 @@ pub async fn share_blob(
     };
     if !record.serves(&address) {
         tracing::info!("a share link was asked for a blob it does not serve");
+        return Err(ShareRejection::NotFound);
+    }
+    // A takedown answers the public path like a link that never existed, never `410` (#1372).
+    if !crate::serve::shareable(&serve, &record.owner_id, &address)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "a shared address could not be checked for a serving hold");
+            ShareRejection::unavailable()
+        })?
+    {
         return Err(ShareRejection::NotFound);
     }
 
