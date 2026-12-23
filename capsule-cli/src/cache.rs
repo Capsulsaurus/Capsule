@@ -273,7 +273,7 @@ pub fn current_plan<S: ConnectionClassSource>(source: S, base: BaseBudget) -> Pl
 
 /// Run one eviction sweep under the budget `source`'s class allows from `base`.
 /// `run_sweep` is the sweep itself, normally
-/// `|budget| capsule_library::library::cache_sweep(&library.db, budget)`.
+/// `|budget| capsule_library::library::cache_sweep(&library.db, &library.root, budget)`.
 ///
 /// # Errors
 ///

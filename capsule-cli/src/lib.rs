@@ -2536,7 +2536,7 @@ fn cache_sweep_library(library: &Path, json: bool) -> Result<()> {
     let base = base_cache_budget()?;
     let lib = open_library_or_err(library)?;
     let report = cache::sweep(DesktopConnectionClass::new(), base, |budget| {
-        capsule_library::library::cache_sweep(&lib.db, budget)
+        capsule_library::library::cache_sweep(&lib.db, &lib.root, budget)
     })
     .map_err(|e| eyre!("Cache sweep failed: {e}"))?;
     lib.close()

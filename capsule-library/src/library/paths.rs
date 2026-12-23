@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use uuid::Uuid;
 
@@ -84,6 +84,25 @@ pub fn receipts_path(root: &Path, uuid: &Uuid, capture_utc: Option<i64>) -> Path
 pub fn attestations_path(root: &Path, uuid: &Uuid, capture_utc: Option<i64>) -> PathBuf {
     let (year, month) = date_parts(capture_utc);
     media_dir(root, year, month).join(format!("{}.attestations.cbor", uuid.simple()))
+}
+
+/// Where a path recorded in the index lies in the library at `root` today, or `None` when it
+/// names nothing in a library's `media/` or `index/` tree.
+///
+/// A recorded path is absolute, so it still names the old place after the library is moved, and
+/// the first library's files after it is copied. Only the part from `media/` or `index/` on is
+/// read, and the answer is always inside `root`.
+pub(crate) fn recorded_path_within(root: &Path, recorded: &Path) -> Option<PathBuf> {
+    let parts: Vec<Component<'_>> = recorded.components().collect();
+    let tree = parts
+        .iter()
+        .rposition(|part| ["media", "index"].iter().any(|t| part.as_os_str() == *t))?;
+    let within = &parts[tree..];
+    (within.len() > 1
+        && within
+            .iter()
+            .all(|part| matches!(part, Component::Normal(_))))
+    .then(|| root.join(within.iter().collect::<PathBuf>()))
 }
 
 /// The `.cbor` files the library keeps under `media/` that are not an asset's sidecar: the

@@ -24,7 +24,8 @@ use super::super::{
     AssetState, CREATE_METADATA_DIR, LifecycleError, Result, Workspace, asset_is_deleted, media_dir,
 };
 use crate::library::paths::{
-    ThumbnailSize, meta_cache_path, thumbnail_path, transcode_h264_path, transcode_live_path,
+    ThumbnailSize, meta_cache_path, recorded_path_within, thumbnail_path, transcode_h264_path,
+    transcode_live_path,
 };
 use crate::utils::paths::{sync_dir, write_durable};
 
@@ -515,12 +516,7 @@ impl Workspace {
             .representations_for(&asset_id.to_string())
             .map_err(|e| LifecycleError::Db(e.to_string()))?;
         for row in rows {
-            let recorded = Path::new(&row.path);
-            let path = self.root.join(recorded);
-            let climbs = recorded
-                .components()
-                .any(|c| matches!(c, std::path::Component::ParentDir));
-            if path.starts_with(&self.root) && !climbs {
+            if let Some(path) = recorded_path_within(&self.root, Path::new(&row.path)) {
                 paths.push(path);
             } else {
                 tracing::warn!(path = %row.path, tier = %row.tier, "purge: cache row names a path outside the library; left alone");

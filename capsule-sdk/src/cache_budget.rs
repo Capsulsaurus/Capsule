@@ -227,7 +227,7 @@ impl<S: ConnectionClassSource> CacheBudget<S> {
     }
 
     /// Re-plan if the class changed, then run `sweep` (normally
-    /// `|budget| capsule_library::library::cache_sweep(&db, budget)`) under the planned budget.
+    /// `|budget| capsule_library::library::cache_sweep(&db, root, budget)`) under the planned budget.
     ///
     /// # Errors
     ///

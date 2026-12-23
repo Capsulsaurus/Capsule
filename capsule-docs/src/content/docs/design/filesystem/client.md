@@ -106,6 +106,8 @@ C5. An evicted representation is fetched again when needed ([](/design/transfer/
 
 C6. Releasing an original the device owns passes the verify-before-destroy gate ([](/design/transfer/durability/#verify-before-destroy)). Afterwards it is an ordinary asset that can be fetched again (:rule[design/filesystem/maintenance#R4]).
 
+C7. A sweep deletes only files of the library it sweeps, whatever path the index recorded, because a library may have been copied or moved. An entry that names none of its files is kept and does not count towards the budget.
+
 :::
 
 ### User-driven reclamation
