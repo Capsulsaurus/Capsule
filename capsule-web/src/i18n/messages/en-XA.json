@@ -2120,6 +2120,7 @@
   "error.upload.size_exceeded": "[Ţĥé ûþļöåð šéñţ ɱöŕé ðåţå ţĥåñ îţ ðéçļåŕéð. one two three four]",
   "error.upload.source_changed": "[Ţĥîš ƒîļé çĥåñĝéð ŵĥîļé îţ ŵåš ûþļöåðîñĝ, šö îţš ûþļöåð ŵåš šţöþþéð. one two three four five]",
   "error.upload.stale_revival": "[Ţĥîš çĥåñĝé îš ƀåšéð öñ åñ öûţ-öƒ-ðåţé ṽéŕšîöñ öƒ ţĥé îţéɱ. one two three four five]",
+  "error.upload.storage_failed": "[Ţĥé šéŕṽéŕ ĥîţ å šţöŕåĝé þŕöƀļéɱ. Þļéåšé ţŕý åĝåîñ. one two three four]",
   "error.upload.storage_full": "[Ţĥé šéŕṽéŕ îš öûţ öƒ šţöŕåĝé šþåçé. Ûþļöåðîñĝ ŵîļļ ŕéšûɱé öñçé šþåçé îš ƒŕééð. one two three four five six]",
   "error.upload.storage_inconsistent": "[Ţĥé šéŕṽéŕ ĥîţ å šţöŕåĝé þŕöƀļéɱ. Þļéåšé ţŕý åĝåîñ. one two three four]",
   "error.upload.timestamp_out_of_range": "[Ýöûŕ ðéṽîçé'š çļöçķ åþþéåŕš ţö ƀé ŵŕöñĝ. Çĥéçķ îţš ðåţé åñð ţîɱé. one two three four five]",

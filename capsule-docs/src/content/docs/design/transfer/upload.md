@@ -237,7 +237,7 @@ F5 (planned #1357). Each blob's header is compared with the manifest that names 
 
 F6. The stage is renamed onto its content address and the directory synced before anything names it.
 
-F7 (planned #1367). When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. Today the stage is discarded.
+F7 (planned #1367). When a file already sits at the address the verified stage replaces it, so a copy nobody re-read never displaces bytes just verified, and the address is held against the collector until the index transaction commits. The replacement is built; the hold is not.
 
 F8. The owner ledger entry is durable before the index is touched ([](/design/filesystem/ledger/)).
 
@@ -339,7 +339,7 @@ X1 (planned #1635). A full disk is `507 error.upload.storage_full` and a store o
 
 X2 (planned #1467). Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
 
-X3 (planned #1368). A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` (:rule[design/transfer#F1]).
+X3. A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` (:rule[design/transfer#F1]).
 
 X4. A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)).
 
@@ -353,8 +353,9 @@ X4. A request refused because it arrived in early data is `425 error.request.too
 - Crash recovery: `capsule-server/tests/upload.rs::a_claim_whose_process_died_after_ledgering_custody_completes_at_boot`, `capsule-server/tests/upload.rs::a_recovered_claim_with_neither_stage_nor_blob_fails_rather_than_completing`.
 - Adoption: `capsule-server/tests/upload.rs::a_second_asset_refused_as_a_duplicate_adopts_the_blob`, `capsule-server/tests/upload.rs::a_duplicate_whose_bytes_are_gone_opens_a_session_instead_of_adopting`.
 - Slow bodies: `capsule-server/tests/upload.rs::a_chunk_body_that_trickles_below_the_minimum_rate_is_refused`.
-- Not tested: a failing flush, a handler panic, and two processes on one root.
+- Failed flush: `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
+- Not tested: a handler panic, and two processes on one root.
 
 ## Gaps
 
-Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.
+Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), hashing pool [#1377](https://github.com/Capsulsaurus/Capsule/issues/1377), header check [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481). New sessions are advertised one range at a time, so the parallel admission above is exercised only by tests.

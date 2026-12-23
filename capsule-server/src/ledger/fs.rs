@@ -16,6 +16,12 @@
 //! is returned: the bytes were never acknowledged, and leaving them would make the next append's
 //! frame unreadable.
 //!
+//! A flush that fails is different: the kernel may have dropped the pages and marked them clean,
+//! so nothing says what the disk holds. The owner's ledger is **sealed** for the life of the
+//! process ([`LedgerError::Sealed`]) and the root marked degraded, and the frame is left where it
+//! is. The first append after a restart drops the last segment's cached pages before it reads
+//! the tail, so what it chains onto is what the device holds.
+//!
 //! # Attachments
 //!
 //! `ledger/{owner_id}/attachments/{key}` holds what [`OwnerLedger::attach`] keeps, one file per
@@ -49,7 +55,7 @@
 //! position another process took. A failed append's cut-back goes to the length observed under
 //! the same lock, so it can only remove its own bytes. The lock is advisory, and every writer is this adapter.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -64,6 +70,7 @@ use super::{
     sign_entry,
 };
 use crate::attestation::ReceiptSigner;
+use crate::blob::RootFaults;
 use crate::store::OwnerId;
 
 /// The directory under the blob root the ledgers live in.
@@ -97,25 +104,6 @@ fn backend(operation: &'static str, error: &std::io::Error) -> LedgerError {
     }
 }
 
-/// Make a directory entry durable. See the module docs.
-#[cfg(unix)]
-async fn sync_dir(path: &Path) -> Result<(), LedgerError> {
-    let directory = tokio::fs::File::open(path)
-        .await
-        .map_err(|error| backend("open a directory to sync it", &error))?;
-    directory
-        .sync_all()
-        .await
-        .map_err(|error| backend("sync a directory", &error))
-}
-
-/// No-op: fsyncing a directory is a Unix primitive, and no other platform is a supported
-/// deployment.
-#[cfg(not(unix))]
-async fn sync_dir(_path: &Path) -> Result<(), LedgerError> {
-    Ok(())
-}
-
 /// Where an owner's ledger currently ends.
 #[derive(Debug, Clone)]
 struct Tail {
@@ -134,6 +122,13 @@ pub struct FilesystemLedger {
     segment_bytes: u64,
     /// One lock per owner, holding the tail once an append has read it.
     owners: std::sync::Mutex<BTreeMap<OwnerId, Arc<tokio::sync::Mutex<Option<Tail>>>>>,
+    /// The owners whose ledger a failed flush sealed.
+    sealed: std::sync::Mutex<BTreeSet<OwnerId>>,
+    /// Shared with the blob store over the same root.
+    faults: RootFaults,
+    /// The next append's flush fails.
+    #[cfg(test)]
+    pub(super) fail_flush: std::sync::atomic::AtomicBool,
 }
 
 impl FilesystemLedger {
@@ -160,13 +155,131 @@ impl FilesystemLedger {
         tokio::fs::create_dir_all(&dir)
             .await
             .map_err(|error| backend("create the ledger directory", &error))?;
-        sync_dir(root).await?;
-        tracing::info!(dir = %dir.display(), segment_bytes, "opened the owner ledgers");
-        Ok(Self {
+        let ledger = Self {
             dir,
             segment_bytes: segment_bytes.max(1),
             owners: std::sync::Mutex::new(BTreeMap::new()),
-        })
+            sealed: std::sync::Mutex::default(),
+            faults: RootFaults::default(),
+            #[cfg(test)]
+            fail_flush: std::sync::atomic::AtomicBool::new(false),
+        };
+        ledger.sync_dir(root).await?;
+        tracing::info!(dir = %ledger.dir.display(), segment_bytes, "opened the owner ledgers");
+        Ok(ledger)
+    }
+
+    /// Record a failed flush on `faults`, the mark the blob store over the same root carries.
+    #[must_use]
+    pub fn sharing(mut self, faults: RootFaults) -> Self {
+        self.faults = faults;
+        self
+    }
+
+    /// Mark the root and name the failure.
+    fn flush_failed(&self, operation: &'static str, error: &std::io::Error) -> LedgerError {
+        self.faults.flush_failed(operation, error);
+        LedgerError::FlushFailed {
+            operation,
+            detail: error.to_string(),
+        }
+    }
+
+    /// Fsync a directory. A no-op off Unix.
+    async fn sync_dir(&self, path: &Path) -> Result<(), LedgerError> {
+        if cfg!(not(unix)) {
+            return Ok(());
+        }
+        let directory = tokio::fs::File::open(path)
+            .await
+            .map_err(|error| backend("open a directory to sync it", &error))?;
+        directory
+            .sync_all()
+            .await
+            .map_err(|error| self.flush_failed("sync a directory", &error))
+    }
+
+    /// Whether `owner`'s ledger is sealed.
+    fn is_sealed(&self, owner: &OwnerId) -> bool {
+        self.sealed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(owner)
+    }
+
+    /// Seal `owner`'s ledger when `error` is a failed flush, and hand the error back.
+    fn seal_on_failed_flush(&self, owner: &OwnerId, error: LedgerError) -> LedgerError {
+        if matches!(error, LedgerError::FlushFailed { .. }) {
+            tracing::error!(
+                %owner,
+                %error,
+                "a flush of an owner ledger failed; the ledger takes no appends until a restart"
+            );
+            self.sealed
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(owner.clone());
+        }
+        error
+    }
+
+    /// Cut a segment back to `len` and make the cut durable.
+    async fn cut(&self, path: &Path, len: u64) -> Result<(), LedgerError> {
+        let file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .await
+            .map_err(|error| backend("open a ledger segment to cut it", &error))?;
+        file.set_len(len)
+            .await
+            .map_err(|error| backend("cut a ledger segment", &error))?;
+        file.sync_all()
+            .await
+            .map_err(|error| self.flush_failed("sync a cut ledger segment", &error))
+    }
+
+    /// Append `frame` to the segment at `path`, whose length is `len`, and fsync it.
+    ///
+    /// A write that fails is cut back; a flush that fails is not, because nothing says what
+    /// reached the disk.
+    async fn write_frame(&self, path: &Path, len: u64, frame: &[u8]) -> Result<(), LedgerError> {
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .await
+            .map_err(|error| backend("open a ledger segment", &error))?;
+        // The flush waits for the write itself, whose error `sync_all` would keep.
+        let written = async {
+            file.write_all(frame).await?;
+            file.flush().await
+        }
+        .await;
+        if let Err(error) = written {
+            if let Err(cut_error) = self.cut(path, len).await {
+                tracing::error!(
+                    segment = %path.display(),
+                    %cut_error,
+                    "a failed ledger append could not be cut back"
+                );
+                if matches!(cut_error, LedgerError::FlushFailed { .. }) {
+                    return Err(cut_error);
+                }
+            }
+            return Err(backend("append to a ledger segment", &error));
+        }
+        #[cfg(test)]
+        if self
+            .fail_flush
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(
+                self.flush_failed("sync a ledger segment", &std::io::Error::other("injected"))
+            );
+        }
+        file.sync_all()
+            .await
+            .map_err(|error| self.flush_failed("sync a ledger segment", &error))
     }
 
     /// The directory the ledgers live in.
@@ -203,6 +316,13 @@ impl FilesystemLedger {
         let mut entries = Vec::new();
         let mut last = None;
         let count = segments.len();
+        // Only the last segment is ever written, so only it can differ from what the page cache
+        // says after a failed flush.
+        if let Some((_, tail)) = segments.last() {
+            crate::page_cache::evict(tail)
+                .await
+                .map_err(|error| backend("re-read a ledger segment from disk", &error))?;
+        }
         for (index, (_, path)) in segments.into_iter().enumerate() {
             let bytes = read(&path).await?;
             let decoded = decode_frames(&bytes);
@@ -218,7 +338,7 @@ impl FilesystemLedger {
                         cut = bytes.len() - decoded.whole_len,
                         "cut a torn tail off an owner ledger before appending"
                     );
-                    cut(&path, decoded.whole_len as u64).await?;
+                    self.cut(&path, decoded.whole_len as u64).await?;
                 }
                 Some(damage) => {
                     return Err(LedgerError::Damaged {
@@ -264,7 +384,7 @@ impl FilesystemLedger {
     async fn ensure_owner_dir(&self, owner: &OwnerId) -> Result<PathBuf, LedgerError> {
         let path = self.owner_dir(owner);
         match tokio::fs::create_dir(&path).await {
-            Ok(()) => sync_dir(&self.dir).await?,
+            Ok(()) => self.sync_dir(&self.dir).await?,
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
             Err(error) => return Err(backend("create an owner's ledger directory", &error)),
         }
@@ -387,47 +507,6 @@ async fn read(path: &Path) -> Result<Vec<u8>, LedgerError> {
         .map_err(|error| backend("read a ledger segment", &error))
 }
 
-/// Cut `path` back to `len` bytes, durably.
-async fn cut(path: &Path, len: u64) -> Result<(), LedgerError> {
-    let file = tokio::fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .await
-        .map_err(|error| backend("open a ledger segment to cut it", &error))?;
-    file.set_len(len)
-        .await
-        .map_err(|error| backend("cut a ledger segment", &error))?;
-    file.sync_all()
-        .await
-        .map_err(|error| backend("sync a cut ledger segment", &error))
-}
-
-/// Write `frame` at the end of `path` and make it durable, cutting back to `len` on failure.
-async fn write_frame(path: &Path, len: u64, frame: &[u8]) -> Result<(), LedgerError> {
-    let mut file = tokio::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .await
-        .map_err(|error| backend("open a ledger segment", &error))?;
-    let written = async {
-        file.write_all(frame).await?;
-        file.sync_all().await
-    }
-    .await;
-    if let Err(error) = written {
-        if let Err(cut_error) = cut(path, len).await {
-            tracing::error!(
-                segment = %path.display(),
-                %cut_error,
-                "a failed ledger append could not be cut back; the next append will cut its torn tail"
-            );
-        }
-        return Err(backend("append to a ledger segment", &error));
-    }
-    Ok(())
-}
-
 impl OwnerLedger for FilesystemLedger {
     fn append<'a>(
         &'a self,
@@ -440,6 +519,11 @@ impl OwnerLedger for FilesystemLedger {
             check_owner_id(owner)?;
             let lock = self.lock_for(owner);
             let mut cached = lock.lock().await;
+            if self.is_sealed(owner) {
+                return Err(LedgerError::Sealed {
+                    owner: owner.clone(),
+                });
+            }
             // The directory first, because the cross-process lock file lives in it.
             let dir = self.ensure_owner_dir(owner).await?;
             let _across_processes =
@@ -453,9 +537,14 @@ impl OwnerLedger for FilesystemLedger {
                 Some(tail) if self.still_current(owner, &tail).await? => tail,
                 Some(_) => {
                     tracing::debug!(%owner, "another process appended to this ledger; re-reading its tail");
-                    self.load_tail(owner).await?
+                    self.load_tail(owner)
+                        .await
+                        .map_err(|error| self.seal_on_failed_flush(owner, error))?
                 }
-                None => self.load_tail(owner).await?,
+                None => self
+                    .load_tail(owner)
+                    .await
+                    .map_err(|error| self.seal_on_failed_flush(owner, error))?,
             };
 
             let entry = sign_entry(owner, tail.head, event, recorded_at, signer);
@@ -470,14 +559,16 @@ impl OwnerLedger for FilesystemLedger {
                 ),
             };
 
-            if let Err(error) = write_frame(&path, len, &frame).await {
+            if let Err(error) = self.write_frame(&path, len, &frame).await {
                 // The tail is unchanged on disk (or torn, which the next load cuts), so forget
                 // it rather than trust it.
                 tracing::error!(%owner, %error, "an owner ledger append failed");
-                return Err(error);
+                return Err(self.seal_on_failed_flush(owner, error));
             }
             if created {
-                sync_dir(&self.owner_dir(owner)).await?;
+                self.sync_dir(&self.owner_dir(owner))
+                    .await
+                    .map_err(|error| self.seal_on_failed_flush(owner, error))?;
             }
 
             *cached = Some(Tail {
@@ -570,7 +661,7 @@ impl OwnerLedger for FilesystemLedger {
             let owner_dir = self.ensure_owner_dir(owner).await?;
             let dir = owner_dir.join(ATTACHMENT_DIR);
             match tokio::fs::create_dir(&dir).await {
-                Ok(()) => sync_dir(&owner_dir).await?,
+                Ok(()) => self.sync_dir(&owner_dir).await?,
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => {
                     return Err(backend("create an owner's attachment directory", &error));
@@ -582,7 +673,11 @@ impl OwnerLedger for FilesystemLedger {
             let written = async {
                 let mut file = tokio::fs::File::create(&partial).await?;
                 file.write_all(&bytes).await?;
-                file.sync_all().await?;
+                file.flush().await?;
+                if let Err(error) = file.sync_all().await {
+                    self.faults.flush_failed("sync an attachment", &error);
+                    return Err(error);
+                }
                 tokio::fs::rename(&partial, &target).await
             }
             .await;
@@ -599,7 +694,7 @@ impl OwnerLedger for FilesystemLedger {
                 tracing::error!(%owner, %key, %error, "an owner ledger attachment could not be written");
                 return Err(backend("write an attachment", &error));
             }
-            sync_dir(&dir).await?;
+            self.sync_dir(&dir).await?;
             tracing::debug!(%owner, %key, bytes = bytes.len(), "attached a document to an owner ledger");
             Ok(())
         })

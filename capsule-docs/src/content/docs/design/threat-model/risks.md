@@ -235,7 +235,7 @@ R9 (planned #1480). A purge pass does not run when the two disagree by more than
 
 :::rules[Mitigation]{complete}
 
-R10 (planned #1368, #1369). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
+R10 (planned #1369). :rule[T5] covers every `fsync` and rename site, and the deep read for a release bypasses or drops the page cache for that blob first.
 
 :::
 

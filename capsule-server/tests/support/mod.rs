@@ -2696,6 +2696,8 @@ pub(crate) struct SwallowingBlobs {
     puts_unavailable: AtomicBool,
     /// Park every [`BlobStore::put`] until the test lets it go.
     held_puts: Mutex<Option<PutHold>>,
+    /// Refuse every write as a store whose flush failed does, until the "restart".
+    degraded: AtomicBool,
 }
 
 /// A `put` parked by [`SwallowingBlobs::hold_puts`].
@@ -2723,7 +2725,13 @@ impl SwallowingBlobs {
             held_staged_reads: Mutex::new(None),
             puts_unavailable: AtomicBool::new(false),
             held_puts: Mutex::new(None),
+            degraded: AtomicBool::new(false),
         }
+    }
+
+    /// Refuse writes as a store whose flush failed does, or stop.
+    pub(crate) fn set_degraded(&self, degraded: bool) {
+        self.degraded.store(degraded, Ordering::SeqCst);
     }
 
     /// Park every subsequent `put` until the returned hold releases it.
@@ -2861,6 +2869,15 @@ impl SwallowingBlobs {
 }
 
 impl BlobStore for SwallowingBlobs {
+    fn admits_writes(&self) -> BlobFuture<'_, ()> {
+        Box::pin(async move {
+            if self.degraded.load(Ordering::SeqCst) {
+                return Err(BlobError::Degraded);
+            }
+            self.inner.admits_writes().await
+        })
+    }
+
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         if self.full_next_begin.swap(false, Ordering::SeqCst) {
             return Box::pin(async move {
@@ -2883,6 +2900,9 @@ impl BlobStore for SwallowingBlobs {
                 self.inner.abandon(upload).await?;
                 Ok(offset + bytes.len() as u64)
             });
+        }
+        if self.degraded.load(Ordering::SeqCst) {
+            return Box::pin(async move { Err(BlobError::Degraded) });
         }
         if self.full_next_append.swap(false, Ordering::SeqCst) {
             return Box::pin(async move {
@@ -2956,6 +2976,9 @@ impl BlobStore for SwallowingBlobs {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         Box::pin(async move {
+            if self.degraded.load(Ordering::SeqCst) {
+                return Err(BlobError::Degraded);
+            }
             let placement = self.inner.commit(upload, address).await?;
             if let Some(hold) = hold {
                 hold.entered.notify_one();

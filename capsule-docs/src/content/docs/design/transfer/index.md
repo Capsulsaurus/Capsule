@@ -65,11 +65,11 @@ I1. Blobs are immutable and content-addressed. A blob is named by the hash of it
 
 I2. The wire is strict. A request that violates the contract is rejected with a machine-readable `error.*` code, never silently corrected or partially honoured.
 
-I3 (planned #1368). A chunk is acknowledged only after it is durably committed: the server fsyncs the staged range and records it before answering `204`, and no write touches a committed byte. The order is built; what is not is the failed flush, after which a retry of the same range can still be acknowledged.
+I3. A chunk is acknowledged only after it is durably committed: the server fsyncs the staged range and records it before answering `204`, and no write touches a committed byte.
 
 I4. Finalize re-hashes before commit. The server recomputes the content hash over the staged bytes and re-runs the envelope checks before the blob takes its address. A mismatch is corruption, never retried by the server.
 
-I5 (planned #1367, #1368). An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The order is built; a concurrent collector, and a commit onto an address whose directory sync failed, still break it.
+I5 (planned #1367). An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The order is built; a concurrent collector, and a commit onto an address whose directory sync failed, still break it.
 
 I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
 
@@ -113,13 +113,13 @@ A failed flush is the dangerous fault. After `fsync` reports an error the kernel
 
 :::rules[Failed flush]{complete}
 
-F1 (planned #1368). An `fsync` error on a staged range fails the whole session with `error.upload.storage_failed` and deletes the stage. The flush is never retried; the client re-creates the session onto a fresh file.
+F1. An `fsync` error on a staged range fails the whole session with `error.upload.storage_failed` and deletes the stage. The flush is never retried; the client re-creates the session onto a fresh file.
 
-F2 (planned #1368). An error while committing a blob or syncing its directory fails finalization and writes no index row. A later commit of the same address replaces whatever the rename left with freshly verified bytes.
+F2. An error while committing a blob or syncing its directory fails finalization and writes no index row. A later commit of the same address replaces whatever the rename left with freshly verified bytes.
 
-F3 (planned #1592). An `fsync` error on an owner-ledger append seals the segment: the process appends nothing more to it and refuses the owner's writes until a restart re-verifies the tail against its anchor. Today the append is cut back and the next one proceeds.
+F3. An `fsync` error on an owner-ledger append seals that owner's ledger: the process appends nothing more to it and refuses the owner's writes until a restart reads the tail back from the device and checks it against its anchor.
 
-F4 (planned #1543). Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
+F4. Any of :rule[F1] to :rule[F3] marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
 
 F5 (planned #1593). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
 
@@ -212,8 +212,9 @@ D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadlin
 - Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
 - No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
 - Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
-- Not tested: a failing `fsync`, a power cut, and a client flush failure (:rule[F5]). No hook injects them.
+- Failed flush: `capsule-server/src/blob/fs/tests.rs::a_failed_flush_degrades_the_root_until_it_is_reopened`, `capsule-server/src/blob/fs/tests.rs::a_commit_whose_directory_flush_failed_is_replaced_by_the_next`, `capsule-server/src/ledger/tests.rs::a_failed_flush_seals_the_owners_ledger_until_a_restart` and `capsule-server/tests/upload.rs::a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one`.
+- Not tested: a power cut, and a client flush failure (:rule[F5]). The failed flushes above are injected, not a device's.
 
 ## Gaps
 
-Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).
+Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

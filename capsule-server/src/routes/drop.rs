@@ -1210,6 +1210,12 @@ pub async fn append_drop_chunk(
             tracing::error!("a drop's stage and its session disagree");
             return Err(DropChunkRejection::internal());
         }
+        chunk::Accepted::StorageFailed => {
+            deposit::storage_failed(&drops, &id).await;
+            return Err(DropChunkRejection::Internal {
+                code: error_codes::UPLOAD_STORAGE_FAILED.into(),
+            });
+        }
         chunk::Accepted::SessionGone => return Err(DropChunkRejection::NotFound),
     };
 

@@ -73,7 +73,21 @@ impl InMemoryBlobStore {
     }
 }
 
+/// Whether the write found its address occupied.
+fn placement(occupied: bool) -> Placement {
+    if occupied {
+        Placement::AlreadyPresent
+    } else {
+        Placement::Stored
+    }
+}
+
 impl BlobStore for InMemoryBlobStore {
+    /// Memory has no flush to fail.
+    fn admits_writes(&self) -> BlobFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         Box::pin(async move {
             check_upload_id(upload)?;
@@ -172,15 +186,10 @@ impl BlobStore for InMemoryBlobStore {
                     upload: upload.clone(),
                 })?;
 
-            if state.blobs.contains_key(address) {
-                tracing::info!(%upload, %address, "committed onto an address already present");
-                return Ok(Placement::AlreadyPresent);
-            }
-
             let size = bytes.len();
-            state.blobs.insert(address.clone(), bytes);
-            tracing::info!(%upload, %address, size, "committed a blob");
-            Ok(Placement::Stored)
+            let occupied = state.blobs.insert(address.clone(), bytes).is_some();
+            tracing::info!(%upload, %address, size, occupied, "committed a blob");
+            Ok(placement(occupied))
         })
     }
 
@@ -191,12 +200,12 @@ impl BlobStore for InMemoryBlobStore {
     ) -> BlobFuture<'a, Placement> {
         Box::pin(async move {
             let mut state = lock(&self.state);
-            if state.blobs.contains_key(address) {
-                return Ok(Placement::AlreadyPresent);
-            }
-            state.blobs.insert(address.clone(), bytes.to_vec());
-            tracing::info!(%address, size = bytes.len(), "stored a blob");
-            Ok(Placement::Stored)
+            let occupied = state
+                .blobs
+                .insert(address.clone(), bytes.to_vec())
+                .is_some();
+            tracing::info!(%address, size = bytes.len(), occupied, "stored a blob");
+            Ok(placement(occupied))
         })
     }
 

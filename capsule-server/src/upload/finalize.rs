@@ -222,6 +222,10 @@ pub enum FinalizeFailure {
         reason: &'static str,
     },
 
+    /// The bytes could not be made durable: a flush failed, now or earlier in this process.
+    #[error("the upload could not be stored durably: {0}")]
+    StorageFailed(String),
+
     /// A collaborator could not answer.
     #[error("finalization could not be completed: {0}")]
     Unavailable(String),
@@ -240,6 +244,7 @@ impl FinalizeFailure {
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
             Self::ReplaceIncomplete { .. } => error_codes::UPLOAD_REPLACE_INCOMPLETE,
             Self::ReplaceRefused { .. } => error_codes::UPLOAD_STALE_REVIVAL,
+            Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
             Self::Unavailable(_) => error_codes::UPLOAD_UNAVAILABLE,
         }
     }
@@ -624,7 +629,7 @@ async fn run_claimed(
             .blobs()
             .commit(upload, &address)
             .await
-            .map_err(blob_unavailable("commit the staged upload"))?,
+            .map_err(commit_failed)?,
         Source::Committed(_) => Placement::AlreadyPresent,
     };
 
@@ -1467,6 +1472,18 @@ fn unavailable(doing: &'static str) -> impl Fn(StoreError) -> FinalizeFailure {
     move |error| {
         tracing::error!(%error, operation = doing, "the upload session store could not answer");
         FinalizeFailure::Unavailable(format!("could not {doing}"))
+    }
+}
+
+/// Why a commit failed. One whose flush failed says so, because the client then re-creates the
+/// session instead of waiting for a store that will not recover on its own.
+fn commit_failed(error: BlobError) -> FinalizeFailure {
+    match error {
+        BlobError::FlushFailed { .. } | BlobError::Degraded => {
+            tracing::error!(%error, "a finalization could not make its blob durable");
+            FinalizeFailure::StorageFailed(error.to_string())
+        }
+        other => blob_unavailable("commit the staged upload")(other),
     }
 }
 

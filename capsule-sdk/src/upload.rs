@@ -1455,6 +1455,10 @@ enum Settled {
     /// The session went away (`404`) before it reached finalization: re-create it, as for
     /// `session_not_found`.
     Lost,
+    /// The server could not make the session's bytes durable (`storage_failed`) and dropped
+    /// them: wait, then re-create the session and send the blob again. Carries the refusal,
+    /// which ends the transfer when no budget is left for that.
+    StorageFailed(WaitAsked),
 }
 
 /// What opening a session for a blob found.
@@ -2405,6 +2409,20 @@ impl UploadClient {
                         return Ok(self.merged(request, asset_ref));
                     }
                 }
+                Settled::StorageFailed(refusal) => {
+                    let wait = recovery
+                        .server_wait(refusal, "re-create after a server storage failure")?;
+                    tracing::warn!(%session_id, ?wait, "the server lost the session to a storage failure; waiting, then sending the blob again");
+                    self.sleeper.sleep(wait).await;
+                    cursor.step.cause(0, size);
+                    cursor.step.recreate = true;
+                    if let StepTaken::Merged(asset_ref) = self
+                        .take_step(&mut cursor, request, strategy, recovery)
+                        .await?
+                    {
+                        return Ok(self.merged(request, asset_ref));
+                    }
+                }
                 Settled::HashMismatch(refusal) => {
                     match data.check_unchanged() {
                         Err(changed) => {
@@ -2986,6 +3004,14 @@ impl UploadClient {
                         "the server refused session {session_id} at finalization ({})",
                         info.error_code.as_deref().unwrap_or("no code given")
                     );
+                    if info.error_code.as_deref() == Some(error_codes::UPLOAD_STORAGE_FAILED) {
+                        return Ok(Settled::StorageFailed(WaitAsked {
+                            status: 200,
+                            code: info.error_code,
+                            message,
+                            after: None,
+                        }));
+                    }
                     let hash_refused = info.error_code.as_deref()
                         == Some(error_codes::UPLOAD_CONTENT_HASH_MISMATCH);
                     let refusal = UploadError::Rejected {

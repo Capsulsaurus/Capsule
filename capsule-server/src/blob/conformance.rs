@@ -442,8 +442,9 @@ pub async fn committing_places_the_staged_bytes_at_their_content_address(h: &dyn
     );
 }
 
-/// A finalized blob is immutable, and a duplicate is never stored twice.
-pub async fn committing_onto_an_occupied_address_keeps_the_bytes_already_there(h: &dyn Harness) {
+/// A commit onto an occupied address leaves the bytes just verified, so a file a failed flush
+/// left behind is repaired by the next upload of the same blob.
+pub async fn committing_onto_an_occupied_address_replaces_the_bytes_there(h: &dyn Harness) {
     let store = h.store();
     let case = "commit-dedup";
     let address = address(case, 1);
@@ -451,13 +452,13 @@ pub async fn committing_onto_an_occupied_address_keeps_the_bytes_already_there(h
     let second = upload(case, "second");
 
     assert_eq!(
-        stage_and_commit(h, &first, &address, b"the original bytes").await,
+        stage_and_commit(h, &first, &address, b"damaged").await,
         Placement::Stored
     );
     assert_eq!(
-        stage_and_commit(h, &second, &address, b"different").await,
+        stage_and_commit(h, &second, &address, b"the verified bytes").await,
         Placement::AlreadyPresent,
-        "a blob already present is never stored twice"
+        "the address was occupied"
     );
 
     assert_eq!(
@@ -465,8 +466,8 @@ pub async fn committing_onto_an_occupied_address_keeps_the_bytes_already_there(h
             ok(store.read_at(&address, 0, 64).await, "read_at"),
             "the first blob"
         ),
-        b"the original bytes".to_vec(),
-        "a finalized blob is immutable; the second write must not have replaced it"
+        b"the verified bytes".to_vec(),
+        "the bytes the caller just hashed are the ones the address serves"
     );
     assert_eq!(
         ok(store.staged_len(&second).await, "staged_len"),
@@ -521,8 +522,8 @@ pub async fn staged_bytes_are_not_a_blob_until_they_are_committed(h: &dyn Harnes
 // Put and read
 // ===========================================================================================
 
-/// A whole-blob write stores its bytes and, like a commit, never overwrites.
-pub async fn put_stores_bytes_at_its_address_and_never_overwrites(h: &dyn Harness) {
+/// A whole-blob write stores its bytes and, like a commit, replaces what the address held.
+pub async fn put_stores_bytes_at_its_address_and_replaces_what_was_there(h: &dyn Harness) {
     let store = h.store();
     let case = "put";
     let envelope = address(case, 1);
@@ -537,7 +538,9 @@ pub async fn put_stores_bytes_at_its_address_and_never_overwrites(h: &dyn Harnes
     );
     assert_eq!(
         ok(
-            store.put(&envelope, b"something else entirely").await,
+            store
+                .put(&envelope, b"the verified manifest envelope")
+                .await,
             "put"
         ),
         Placement::AlreadyPresent
@@ -547,7 +550,7 @@ pub async fn put_stores_bytes_at_its_address_and_never_overwrites(h: &dyn Harnes
             ok(store.read_at(&envelope, 0, 128).await, "read_at"),
             "the blob"
         ),
-        b"a signed manifest envelope".to_vec()
+        b"the verified manifest envelope".to_vec()
     );
 
     assert_eq!(ok(store.put(&empty, b"").await, "put"), Placement::Stored);
@@ -960,11 +963,11 @@ pub async fn run_all(h: &dyn Harness) {
     an_upload_id_that_cannot_name_a_file_is_refused_by_every_operation(h).await;
 
     committing_places_the_staged_bytes_at_their_content_address(h).await;
-    committing_onto_an_occupied_address_keeps_the_bytes_already_there(h).await;
+    committing_onto_an_occupied_address_replaces_the_bytes_there(h).await;
     committing_an_upload_that_was_never_staged_is_not_staged(h).await;
     staged_bytes_are_not_a_blob_until_they_are_committed(h).await;
 
-    put_stores_bytes_at_its_address_and_never_overwrites(h).await;
+    put_stores_bytes_at_its_address_and_replaces_what_was_there(h).await;
     an_absent_address_stats_and_reads_as_none(h).await;
     a_ranged_read_returns_exactly_its_window_and_clamps_at_the_end(h).await;
     a_staged_upload_reads_back_in_windows(h).await;

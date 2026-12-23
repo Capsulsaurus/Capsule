@@ -219,6 +219,67 @@ async fn a_reopened_ledger_continues_the_chain_it_finds_on_disk() {
     );
 }
 
+/// A flush that fails seals the owner's ledger and degrades the root. Another owner's still
+/// appends, and a restart reads the tail back and goes on from it (transfer/index.md, F3).
+#[tokio::test]
+async fn a_failed_flush_seals_the_owners_ledger_until_a_restart() {
+    let root = tempfile::tempdir().expect("a temporary directory");
+    let signer = key();
+    let owner = OwnerId::new("sealed");
+    let faults = crate::blob::RootFaults::default();
+    let ledger = FilesystemLedger::open(root.path())
+        .await
+        .expect("open")
+        .sharing(faults.clone());
+    append_one(&ledger, &signer, owner.clone(), 1)
+        .await
+        .expect("append");
+
+    ledger
+        .fail_flush
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = append_one(&ledger, &signer, owner.clone(), 2).await;
+    assert!(
+        matches!(failed, Err(LedgerError::FlushFailed { .. })),
+        "{failed:?}"
+    );
+    assert!(faults.degraded(), "the blob store stops writing too");
+    let before = std::fs::read(root.path().join("ledger/sealed/1.log")).expect("read");
+    let refused = append_one(&ledger, &signer, owner.clone(), 3).await;
+    assert!(
+        matches!(refused, Err(LedgerError::Sealed { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("ledger/sealed/1.log")).expect("read"),
+        before,
+        "nothing is written or cut after the failure"
+    );
+    append_one(&ledger, &signer, OwnerId::new("other"), 1)
+        .await
+        .expect("another owner's ledger is not sealed");
+    drop(ledger);
+
+    let restarted = FilesystemLedger::open(root.path()).await.expect("reopen");
+    append_one(&restarted, &signer, owner.clone(), 4)
+        .await
+        .expect("append after a restart");
+    let entries = restarted.scan(&owner).await.expect("scan").entries.len();
+    assert_one_chain(&restarted, &owner, &signer, entries).await;
+}
+
+/// Append one event to `owner`'s ledger.
+async fn append_one(
+    ledger: &FilesystemLedger,
+    signer: &LocalAttestationKey,
+    owner: OwnerId,
+    tag: u64,
+) -> Result<LedgerEntry, LedgerError> {
+    ledger
+        .append(&owner, event(tag), Timestamp::UNIX_EPOCH, signer)
+        .await
+}
+
 /// Two adapters on one blob root, as the server and a `purge --apply` run from cron are (#767):
 /// each holds its own in-process lock and cached tail, so only the cross-process lock and the
 /// on-disk re-check keep them on one chain.

@@ -1862,6 +1862,58 @@ async fn a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands()
     );
 }
 
+/// A failed flush fails the session, and until a restart the store opens no new one and still
+/// reads (transfer/index.md, F1 and F4).
+#[tokio::test]
+async fn a_failed_flush_fails_the_session_and_the_degraded_root_opens_no_new_one() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (first, second, whole) = blob();
+    let id = fixture.open_session(&whole, "original", &bearer).await;
+    fixture
+        .chunk(&id, 0, &first, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+
+    fixture.blobs.set_degraded(true);
+    let failed = fixture.chunk(&id, 4096, &second, &bearer).send().await;
+    failed.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    let problem: serde_json::Value = failed.json();
+    assert_eq!(problem["code"], "error.upload.storage_failed");
+    assert_eq!(
+        fixture.blobs.staged_len_for_test(&id).await,
+        None,
+        "the stage is deleted, never flushed again"
+    );
+    let head = head(&fixture, &bearer, &id).await;
+    head.assert_status(StatusCode::OK);
+    head.assert_header("x-capsule-upload-status", "failed_processing");
+    head.assert_header("x-capsule-upload-error", "error.upload.storage_failed");
+    // The retry of the same chunk cannot turn the lost range into an acknowledged one.
+    fixture
+        .chunk(&id, 4096, &second, &bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::CONFLICT);
+
+    let create = || {
+        fixture
+            .client
+            .post("/v1/upload")
+            .header("authorization", &bearer)
+            .header("x-capsule-protocol", PROTOCOL_VERSION)
+            .json(&create_request(&fixture.clock, &whole, "original"))
+            .send()
+    };
+    let refused = create().await;
+    refused.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    assert_waits(&refused, &fixture, "error.upload.unavailable");
+
+    fixture.blobs.set_degraded(false);
+    create().await.assert_status(StatusCode::CREATED);
+}
+
 #[tokio::test]
 async fn a_full_disk_at_creation_is_a_507_that_leaves_no_session() {
     let fixture = Fixture::working();

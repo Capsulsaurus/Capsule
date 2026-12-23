@@ -2120,6 +2120,7 @@
   "error.upload.size_exceeded": "أرسل الرفع بيانات أكثر مما أعلن عنه.",
   "error.upload.source_changed": "تغيّر هذا الملف أثناء رفعه، لذلك أُوقف رفعه.",
   "error.upload.stale_revival": "يستند هذا التغيير إلى نسخة قديمة من العنصر.",
+  "error.upload.storage_failed": "واجه الخادم مشكلة في التخزين. يُرجى المحاولة مرة أخرى.",
   "error.upload.storage_full": "نفدت مساحة التخزين على الخادم. سيُستأنف الرفع بمجرد تحرير مساحة.",
   "error.upload.storage_inconsistent": "واجه الخادم مشكلة في التخزين. يُرجى المحاولة مرة أخرى.",
   "error.upload.timestamp_out_of_range": "يبدو أن ساعة جهازك غير صحيحة. تحقّق من التاريخ والوقت.",

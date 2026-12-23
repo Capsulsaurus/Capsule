@@ -2103,6 +2103,7 @@
     <string name="error_upload_size_exceeded">O envio enviou mais dados do que declarou.</string>
     <string name="error_upload_source_changed">Este arquivo mudou enquanto era enviado, então o envio foi interrompido.</string>
     <string name="error_upload_stale_revival">Esta alteração se baseia em uma versão desatualizada do item.</string>
+    <string name="error_upload_storage_failed">O servidor teve um problema de armazenamento. Tente novamente.</string>
     <string name="error_upload_storage_full">O servidor está sem espaço de armazenamento. O envio será retomado quando houver espaço livre.</string>
     <string name="error_upload_storage_inconsistent">O servidor teve um problema de armazenamento. Tente novamente.</string>
     <string name="error_upload_timestamp_out_of_range">O relógio do seu dispositivo parece estar errado. Verifique a data e a hora.</string>

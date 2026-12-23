@@ -10609,6 +10609,11 @@
     "origin": "machine",
     "source": "3f5a359148a3bb0e"
   },
+  "error.upload.storage_failed": {
+    "message": "서버에 저장소 문제가 발생했습니다. 다시 시도해 주세요.",
+    "origin": "machine",
+    "source": "db76c20e9c6fa1bf"
+  },
   "error.upload.storage_inconsistent": {
     "message": "서버에 저장소 문제가 발생했습니다. 다시 시도해 주세요.",
     "origin": "machine",

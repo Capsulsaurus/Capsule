@@ -88,6 +88,7 @@ pub mod membership;
 pub mod moderation;
 pub mod negotiation;
 mod openapi;
+mod page_cache;
 pub mod postgres;
 pub mod problem;
 pub mod quota;

@@ -74,6 +74,13 @@ A server that is running prints `listening on <url>` to stdout.
   guest uploads until the proxy is named in `TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`. Limits on
   single sign-on are for the whole server, and naming the proxy does not change them ([](/guides/self-hosting/#configure)).
 
+### Every upload fails after a disk error
+
+A log line at `ERROR` saying a flush of the blob root failed means the disk could not store what it
+was given. The server then refuses new uploads (`503 error.upload.unavailable`) and keeps serving
+reads until it restarts. Check the disk and the kernel log and replace the disk if it is failing,
+then restart the server and run `capsule-server scrub`. Clients send the interrupted files again.
+
 ### The index and the blob store disagree
 
 `capsule-server scrub` is a read-only integrity check, and it exits non-zero on any finding. After

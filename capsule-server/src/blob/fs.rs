@@ -18,6 +18,13 @@
 //! 3. `rename` the staged file onto its content address;
 //! 4. fsync the shard directory the rename landed in.
 //!
+//! A commit onto an address that already holds a file renames over it. What stands there may be
+//! what a rename left whose directory flush failed, so the freshly verified bytes replace it
+//! (design/transfer/index.md, F2). The bytes are the same, so a reader sees no difference.
+//!
+//! A flush that fails is never retried: the operation answers [`BlobError::FlushFailed`] and
+//! every later write answers [`BlobError::Degraded`] until a restart ([`RootFaults`]).
+//!
 //! Only then may the caller commit its Postgres row. Skipping step 4 would trade the benign
 //! failure for the dangerous one: a lost blob under a committed row is a **dangling reference**,
 //! which design/filesystem/server.md makes a loud integrity error that is never auto-deleted,
@@ -41,7 +48,7 @@ use super::address::{
 };
 use super::{
     BlobError, BlobFuture, BlobPage, BlobStat, BlobStore, Placement, QuarantineReason,
-    QuarantinedBlob, check_upload_id, window,
+    QuarantinedBlob, RootFaults, check_upload_id, window,
 };
 use crate::store::UploadId;
 
@@ -61,38 +68,23 @@ fn backend(operation: &'static str, error: &std::io::Error) -> BlobError {
     }
 }
 
-/// Write `bytes` at `file`'s position and make them durable.
+/// Write `bytes` and wait for the last of them to reach the kernel.
 ///
-/// One step for [`FilesystemBlobStore::write_staged`]'s purposes: a failure anywhere in it
-/// leaves an unknown number of bytes behind, which is harmless because the session's committed
-/// set, not the file, says which bytes count.
-async fn write_durably(file: &mut tokio::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+/// The `flush` is not decoration: a `tokio` file hands a write to a worker thread and reports its
+/// error on the *next* call, and `sync_all` waits for that write but keeps its error to itself.
+async fn write_all(file: &mut tokio::fs::File, bytes: &[u8]) -> std::io::Result<()> {
     file.write_all(bytes).await?;
-    // Durable before the range is recorded: the record is the commit point, and it may lag the
-    // file but must never lead it.
-    file.sync_all().await
+    file.flush().await
 }
 
-/// Make a directory entry durable.
-///
-/// See the module docs: without this a `rename` or a `mkdir` can be lost by a crash even though
-/// the call returned.
-#[cfg(unix)]
-async fn sync_dir(path: &Path) -> Result<(), BlobError> {
-    let directory = tokio::fs::File::open(path)
-        .await
-        .map_err(|error| backend("open a directory to sync it", &error))?;
-    directory
-        .sync_all()
-        .await
-        .map_err(|error| backend("sync a directory", &error))
-}
-
-/// No-op: fsyncing a directory is a Unix primitive, and no other platform is a supported
-/// deployment. See the module docs.
-#[cfg(not(unix))]
-async fn sync_dir(_path: &Path) -> Result<(), BlobError> {
-    Ok(())
+/// Where a test makes the next flush fail.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FlushSite {
+    /// A staged range's.
+    Range,
+    /// The shard directory's, after the rename.
+    Shard,
 }
 
 /// Create `path`, reporting whether this call is the one that made it.
@@ -155,6 +147,16 @@ pub struct FilesystemBlobStore {
     /// a real file without filling a real filesystem.
     #[cfg(test)]
     short_write: std::sync::Mutex<Option<usize>>,
+    /// The next flush at this site fails.
+    #[cfg(test)]
+    fail_flush: std::sync::Mutex<Option<FlushSite>>,
+    /// Shared with the owner ledgers under this root.
+    faults: RootFaults,
+    /// The shard directories whose entry in their parent this process has flushed.
+    ///
+    /// A directory that already exists proves nothing: a process that died between creating it
+    /// and flushing its parent left it in the page cache only.
+    flushed_shards: std::sync::Mutex<std::collections::HashSet<PathBuf>>,
 }
 
 impl FilesystemBlobStore {
@@ -178,18 +180,98 @@ impl FilesystemBlobStore {
                 .await
                 .map_err(|error| backend("create a blob store directory", &error))?;
         }
-        sync_dir(&root).await?;
-
-        tracing::info!(root = %root.display(), "opened the blob store");
-        Ok(Self {
+        let store = Self {
             root,
             #[cfg(test)]
             short_write: std::sync::Mutex::new(None),
-        })
+            #[cfg(test)]
+            fail_flush: std::sync::Mutex::new(None),
+            faults: RootFaults::default(),
+            flushed_shards: std::sync::Mutex::default(),
+        };
+        store.sync_dir(&store.root).await?;
+
+        tracing::info!(root = %store.root.display(), "opened the blob store");
+        Ok(store)
+    }
+
+    /// The mark a failed flush leaves on this root, for the other writers under it.
+    #[must_use]
+    pub fn faults(&self) -> RootFaults {
+        self.faults.clone()
+    }
+
+    /// Refuse a write once a flush has failed.
+    fn check_not_degraded(&self) -> Result<(), BlobError> {
+        if self.faults.degraded() {
+            return Err(BlobError::Degraded);
+        }
+        Ok(())
+    }
+
+    /// Fsync a directory, committing the entries a rename or a create left in it.
+    ///
+    /// On a non-Unix target this is a no-op; see the module docs for what that costs.
+    #[cfg(unix)]
+    async fn sync_dir(&self, path: &Path) -> Result<(), BlobError> {
+        let directory = tokio::fs::File::open(path)
+            .await
+            .map_err(|error| backend("open a directory to sync it", &error))?;
+        self.sync_file(&directory, "sync a directory").await
+    }
+
+    /// The non-Unix stand-in for [`Self::sync_dir`].
+    #[cfg(not(unix))]
+    async fn sync_dir(&self, _path: &Path) -> Result<(), BlobError> {
+        Ok(())
+    }
+
+    /// Fsync `file` once. A failure degrades the root: it is never retried.
+    async fn sync_file(
+        &self,
+        file: &tokio::fs::File,
+        operation: &'static str,
+    ) -> Result<(), BlobError> {
+        file.sync_all()
+            .await
+            .map_err(|error| self.flush_failed(operation, &error))
+    }
+
+    /// Mark the root and name the failure.
+    fn flush_failed(&self, operation: &'static str, error: &std::io::Error) -> BlobError {
+        self.faults.flush_failed(operation, error);
+        BlobError::FlushFailed {
+            operation,
+            detail: error.to_string(),
+        }
+    }
+
+    /// Whether a test armed a failure at `site`, disarming it.
+    #[cfg(test)]
+    fn take_flush_fault(&self, site: FlushSite) -> bool {
+        let mut armed = self
+            .fail_flush
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let hit = *armed == Some(site);
+        if hit {
+            *armed = None;
+        }
+        hit
+    }
+
+    /// Fsync the shard directory a rename landed in.
+    async fn sync_shard(&self, shard: &Path) -> Result<(), BlobError> {
+        #[cfg(test)]
+        if self.take_flush_fault(FlushSite::Shard) {
+            return Err(self.flush_failed("sync a directory", &std::io::Error::other("injected")));
+        }
+        self.sync_dir(shard).await
     }
 
     /// Write `bytes` to an open stage, honouring a short write a unit test armed.
-    async fn write_chunk(&self, file: &mut tokio::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    async fn write_chunk(&self, file: &mut tokio::fs::File, bytes: &[u8]) -> Result<(), BlobError> {
+        const WRITE: &str = "write to a staging file";
         #[cfg(test)]
         {
             let armed = self
@@ -198,12 +280,28 @@ impl FilesystemBlobStore {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             if let Some(written) = armed {
-                file.write_all(&bytes[..written.min(bytes.len())]).await?;
-                file.sync_all().await?;
-                return Err(std::io::Error::from(ErrorKind::StorageFull));
+                file.write_all(&bytes[..written.min(bytes.len())])
+                    .await
+                    .map_err(|error| backend(WRITE, &error))?;
+                self.sync_file(file, "sync a staged range").await?;
+                return Err(backend(
+                    WRITE,
+                    &std::io::Error::from(ErrorKind::StorageFull),
+                ));
             }
         }
-        write_durably(file, bytes).await
+        write_all(file, bytes)
+            .await
+            .map_err(|error| backend(WRITE, &error))?;
+        #[cfg(test)]
+        if self.take_flush_fault(FlushSite::Range) {
+            return Err(
+                self.flush_failed("sync a staged range", &std::io::Error::other("injected"))
+            );
+        }
+        // Durable before the range is recorded: the record is the commit point, and it may lag
+        // the file but must never lead it.
+        self.sync_file(file, "sync a staged range").await
     }
 
     /// The tree this store owns.
@@ -229,16 +327,28 @@ impl FilesystemBlobStore {
         let [first_name, second_name] = address.shard();
 
         let first = blobs.join(first_name);
-        if create_dir(&first).await? {
-            sync_dir(&blobs).await?;
-        }
-
+        self.ensure_dir(&first, &blobs).await?;
         let second = first.join(second_name);
-        if create_dir(&second).await? {
-            sync_dir(&first).await?;
-        }
-
+        self.ensure_dir(&second, &first).await?;
         Ok(second)
+    }
+
+    /// Make sure `path` exists and that its entry in `parent` is durable.
+    async fn ensure_dir(&self, path: &Path, parent: &Path) -> Result<(), BlobError> {
+        let created = create_dir(path).await?;
+        let known = self
+            .flushed_shards
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(path);
+        if created || !known {
+            self.sync_dir(parent).await?;
+            self.flushed_shards
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(path.to_owned());
+        }
+        Ok(())
     }
 
     /// Drop `address`'s shard directories once they hold nothing.
@@ -253,9 +363,9 @@ impl FilesystemBlobStore {
         let second = shard_dir(&self.root, address);
 
         if tokio::fs::remove_dir(&second).await.is_ok() {
-            let _ = sync_dir(&first).await;
+            let _ = self.sync_dir(&first).await;
             if tokio::fs::remove_dir(&first).await.is_ok() {
-                let _ = sync_dir(&blobs).await;
+                let _ = self.sync_dir(&blobs).await;
             }
         }
     }
@@ -343,17 +453,20 @@ impl FilesystemBlobStore {
 }
 
 impl BlobStore for FilesystemBlobStore {
+    fn admits_writes(&self) -> BlobFuture<'_, ()> {
+        Box::pin(async move { self.check_not_degraded() })
+    }
+
     fn begin<'a>(&'a self, upload: &'a UploadId) -> BlobFuture<'a, ()> {
         Box::pin(async move {
             check_upload_id(upload)?;
+            self.check_not_degraded()?;
             let path = self.staged_path(upload);
             let file = tokio::fs::File::create(&path)
                 .await
                 .map_err(|error| backend("create a staging file", &error))?;
-            file.sync_all()
-                .await
-                .map_err(|error| backend("sync a staging file", &error))?;
-            sync_dir(&incoming_dir(&self.root)).await?;
+            self.sync_file(&file, "sync a staging file").await?;
+            self.sync_dir(&incoming_dir(&self.root)).await?;
             tracing::debug!(%upload, path = %path.display(), "staged an upload");
             Ok(())
         })
@@ -367,6 +480,7 @@ impl BlobStore for FilesystemBlobStore {
     ) -> BlobFuture<'a, u64> {
         Box::pin(async move {
             check_upload_id(upload)?;
+            self.check_not_degraded()?;
             // Never `create`: a stage that is gone was abandoned with its session, and a write
             // that recreated it would leave an orphan no session names.
             let mut file = match tokio::fs::OpenOptions::new()
@@ -389,7 +503,7 @@ impl BlobStore for FilesystemBlobStore {
                 // Whatever part of the range reached the disk is outside the committed set, so
                 // it is garbage the retry of the same range overwrites; nothing to cut back.
                 tracing::warn!(%upload, offset, len = bytes.len(), %error, "a staged write failed");
-                return Err(backend("write to a staging file", &error));
+                return Err(error);
             }
 
             let length = file
@@ -451,7 +565,7 @@ impl BlobStore for FilesystemBlobStore {
             check_upload_id(upload)?;
             match tokio::fs::remove_file(self.staged_path(upload)).await {
                 Ok(()) => {
-                    sync_dir(&incoming_dir(&self.root)).await?;
+                    self.sync_dir(&incoming_dir(&self.root)).await?;
                     tracing::debug!(%upload, "abandoned a stage");
                     Ok(true)
                 }
@@ -488,6 +602,7 @@ impl BlobStore for FilesystemBlobStore {
     ) -> BlobFuture<'a, Placement> {
         Box::pin(async move {
             check_upload_id(upload)?;
+            self.check_not_degraded()?;
             let staged = self.staged_path(upload);
             let Some(size) = self.staged_length(upload).await? else {
                 return Err(BlobError::NotStaged {
@@ -498,29 +613,26 @@ impl BlobStore for FilesystemBlobStore {
             let shard = self.ensure_shard(address).await?;
             let target = shard.join(address.file_name());
 
-            if tokio::fs::try_exists(&target)
+            let occupied = tokio::fs::try_exists(&target)
                 .await
-                .map_err(|error| backend("check whether a blob is already stored", &error))?
-            {
-                tokio::fs::remove_file(&staged)
-                    .await
-                    .map_err(|error| backend("discard a duplicate staging file", &error))?;
-                sync_dir(&incoming_dir(&self.root)).await?;
-                tracing::info!(%upload, %address, "committed onto an address already present");
-                return Ok(Placement::AlreadyPresent);
-            }
+                .map_err(|error| backend("check whether a blob is already stored", &error))?;
 
-            // A concurrent commit of the *same* address can still land between the check and the
-            // rename. It is harmless by construction: both files are the same content address, so
-            // whichever entry survives holds the same bytes.
+            // Renamed over an occupied address too. The file there may be what a rename left
+            // whose directory flush failed, and these bytes were hashed a moment ago. A
+            // concurrent commit of the same address is harmless for the same reason: whichever
+            // entry survives holds the same bytes.
             tokio::fs::rename(&staged, &target).await.map_err(|error| {
                 backend("rename a staged upload onto its content address", &error)
             })?;
-            sync_dir(&shard).await?;
-            sync_dir(&incoming_dir(&self.root)).await?;
+            self.sync_shard(&shard).await?;
+            self.sync_dir(&incoming_dir(&self.root)).await?;
 
-            tracing::info!(%upload, %address, size, path = %target.display(), "committed a blob");
-            Ok(Placement::Stored)
+            tracing::info!(%upload, %address, size, occupied, path = %target.display(), "committed a blob");
+            Ok(if occupied {
+                Placement::AlreadyPresent
+            } else {
+                Placement::Stored
+            })
         })
     }
 
@@ -530,14 +642,12 @@ impl BlobStore for FilesystemBlobStore {
         bytes: &'a [u8],
     ) -> BlobFuture<'a, Placement> {
         Box::pin(async move {
+            self.check_not_degraded()?;
             let shard = self.ensure_shard(address).await?;
             let target = shard.join(address.file_name());
-            if tokio::fs::try_exists(&target)
+            let occupied = tokio::fs::try_exists(&target)
                 .await
-                .map_err(|error| backend("check whether a blob is already stored", &error))?
-            {
-                return Ok(Placement::AlreadyPresent);
-            }
+                .map_err(|error| backend("check whether a blob is already stored", &error))?;
 
             // The temp lives *inside the target shard*: same directory is a stronger guarantee
             // than same filesystem and needs no configuration to stay true, and a temp a crash
@@ -549,21 +659,23 @@ impl BlobStore for FilesystemBlobStore {
             let mut file = tokio::fs::File::create(&temp)
                 .await
                 .map_err(|error| backend("create a temporary blob", &error))?;
-            file.write_all(bytes)
+            write_all(&mut file, bytes)
                 .await
                 .map_err(|error| backend("write a blob", &error))?;
-            file.sync_all()
-                .await
-                .map_err(|error| backend("sync a blob", &error))?;
+            self.sync_file(&file, "sync a blob").await?;
             drop(file);
 
             tokio::fs::rename(&temp, &target)
                 .await
                 .map_err(|error| backend("rename a blob onto its content address", &error))?;
-            sync_dir(&shard).await?;
+            self.sync_shard(&shard).await?;
 
-            tracing::info!(%address, size = bytes.len(), path = %target.display(), "stored a blob");
-            Ok(Placement::Stored)
+            tracing::info!(%address, size = bytes.len(), occupied, path = %target.display(), "stored a blob");
+            Ok(if occupied {
+                Placement::AlreadyPresent
+            } else {
+                Placement::Stored
+            })
         })
     }
 
@@ -637,7 +749,7 @@ impl BlobStore for FilesystemBlobStore {
         Box::pin(async move {
             match tokio::fs::remove_file(blob_path(&self.root, address)).await {
                 Ok(()) => {
-                    sync_dir(&shard_dir(&self.root, address)).await?;
+                    self.sync_dir(&shard_dir(&self.root, address)).await?;
                     self.prune_shard(address).await;
                     tracing::info!(%address, "removed a blob");
                     Ok(true)
@@ -680,20 +792,18 @@ impl BlobStore for FilesystemBlobStore {
             let mut file = tokio::fs::File::create(&path)
                 .await
                 .map_err(|error| backend("create a quarantine record", &error))?;
-            file.write_all(record.to_string().as_bytes())
+            write_all(&mut file, record.to_string().as_bytes())
                 .await
                 .map_err(|error| backend("write a quarantine record", &error))?;
-            file.sync_all()
-                .await
-                .map_err(|error| backend("sync a quarantine record", &error))?;
+            self.sync_file(&file, "sync a quarantine record").await?;
             drop(file);
-            sync_dir(&held).await?;
+            self.sync_dir(&held).await?;
             match tokio::fs::rename(&source, &destination).await {
                 Ok(()) => {}
                 Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
                 Err(error) => return Err(backend("move a blob into quarantine", &error)),
             }
-            sync_dir(&held).await?;
+            self.sync_dir(&held).await?;
             self.prune_shard(address).await;
 
             tracing::warn!(%address, code = %reason.code, detail = %reason.detail, "quarantined a blob");

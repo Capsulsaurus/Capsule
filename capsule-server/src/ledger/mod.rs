@@ -204,6 +204,24 @@ pub enum LedgerError {
         fault: ChainFault,
     },
 
+    /// An `fsync` failed, so what was written is not durable. The root is degraded
+    /// ([`crate::blob::RootFaults`]).
+    #[error("the owner ledger could not {operation}, so the write is not durable: {detail}")]
+    FlushFailed {
+        /// What was being flushed, for the log line.
+        operation: &'static str,
+        /// The backend's own description of the failure.
+        detail: String,
+    },
+
+    /// A flush of this owner's ledger failed earlier in this process, so it takes no appends
+    /// until a restart reads its tail back from the device.
+    #[error("the ledger of {owner} is sealed until the server restarts: a flush of it failed")]
+    Sealed {
+        /// The owner whose ledger is sealed.
+        owner: OwnerId,
+    },
+
     /// An attachment past [`MAX_ATTACHMENT_BYTES`]: refused when kept, and not read back.
     ///
     /// Distinct from [`LedgerError::Backend`] because reading one back is damage found, not a

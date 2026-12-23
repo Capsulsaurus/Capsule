@@ -58,6 +58,7 @@ The client re-plans from the committed set it reads, never from its own record o
 | `error.protocol.version_unsupported`                                     | Stop; prompt to update                                                                                                    |
 | `error.quota.exceeded`, `error.quota.suspended`                          | Pause; show the remediable state                                                                                          |
 | `error.upload.rate_limited`, `unavailable`, `storage_full`               | Back off, then resume from `HEAD`                                                                                         |
+| `error.upload.storage_failed`                                            | Back off, re-create the session, restart the blob (:rule[R7])                                                             |
 | `error.upload.storage_inconsistent`, and any other `5xx`, `408` or `425` | Back off, then resume from `HEAD`                                                                                         |
 | other `4xx`                                                              | Fail the blob; never retry unchanged                                                                                      |
 
@@ -75,7 +76,7 @@ R5. Each `HEAD` reporting less than was acknowledged costs one recovery from a b
 
 R6. A chunk answered with a `5xx` may have been kept, so its wait resumes from `HEAD`, never from the client's own offset.
 
-R7 (planned #1368). `error.upload.storage_failed` backs off, then re-creates the session and restarts the blob, charging the recovery budget.
+R7. `error.upload.storage_failed` backs off, then re-creates the session and restarts the blob, charging the recovery budget.
 
 R8 (planned #1481). A courier answered `error.upload.handoff_closed` stops, and keeps its copy until it fetches custody of every member itself ([](/design/peering/#delegation)).
 
@@ -184,4 +185,4 @@ W9. A hand-off to a courier is not a lane: the courier uploads the bundle from i
 
 ## Gaps
 
-Missing epoch key [#1491](https://github.com/Capsulsaurus/Capsule/issues/1491), failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481), scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).
+Missing epoch key [#1491](https://github.com/Capsulsaurus/Capsule/issues/1491), hand-offs [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481), scheduler [#1387](https://github.com/Capsulsaurus/Capsule/issues/1387).

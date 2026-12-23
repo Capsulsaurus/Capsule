@@ -56,9 +56,9 @@ B1. The tree is on one filesystem that meets [](#blob-root-filesystem-contract),
 
 B2. Commit order is: staged bytes fsynced, each newly created shard directory fsynced in its parent, rename, destination directory fsynced, and only then an index row.
 
-B3 (planned #1367). A commit onto an address already present renames the verified stage over the file there. Today the stage is discarded and the unread file kept.
+B3. A commit onto an address already present renames the verified stage over the file there, which nobody has re-read since it was stored.
 
-B4 (planned #1368). A failed flush is never retried and fails the operation it belongs to (:rule[design/transfer#F1]).
+B4. A failed flush is never retried and fails the operation it belongs to (:rule[design/transfer#F1]).
 
 B5. The shard path is derived from the 64-character digest. Changing the digest is a layout change, refused at compile time.
 
@@ -132,7 +132,7 @@ U3 (planned #1479). A superseded record becomes collectable once a later device-
 
 :::rules[One object per address]{complete}
 
-D1. A blob already present is never stored twice. The store is global; every reference, and every duplicate check, is owner-scoped.
+D1. A blob already present is never stored twice: one address is one file. The store is global; every reference, and every duplicate check, is owner-scoped.
 
 D2. Whether a blob is referenced is decided by a query over committed rows, never by a stored counter. A counter that drifts low deletes a live photo.
 
@@ -242,4 +242,4 @@ Every write is structurally validated before any state is persisted ([](/design/
 
 ## Gaps
 
-Collector race and replace-on-commit [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), drops and sessions as references [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366), failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).
+Collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), drops and sessions as references [#1366](https://github.com/Capsulsaurus/Capsule/issues/1366), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), root lock [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243), checkpoints [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479), default album [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477).

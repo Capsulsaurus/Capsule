@@ -57,7 +57,7 @@ L5. Uploads, adoptions, lifecycle writes, retention purges and device-directory 
 
 L6. The ledger is never rewritten. The only bytes cut are those after the last whole entry when no entry starts anywhere after them; they were never acknowledged. Damage followed by an entry refuses further appends.
 
-L7 (planned #1592). An `fsync` error seals the segment until a restart re-checks the tail (:rule[design/transfer#F3]). Today the append is cut back and the next one proceeds.
+L7. An `fsync` error seals the owner's ledger until a restart re-checks the tail (:rule[design/transfer#F3]). The frame is not cut back, because nothing says what reached the disk.
 
 L8. A directory version's signed document and its identity key are attached beside the ledger before the entry that names them, so a rebuild needs nothing else to verify manifests against it.
 

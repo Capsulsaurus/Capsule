@@ -8507,6 +8507,10 @@
     "message": "The server is out of storage space. Uploading will resume once space is freed.",
     "context": "HTTP 507 on POST /v1/upload and PATCH /v1/upload/{id}: the server's disk is full (ENOSPC). Nothing partial was kept, so the client waits per Retry-After, then resumes from HEAD at the same offset. Not the user's quota: that is error.quota.exceeded."
   },
+  "error.upload.storage_failed": {
+    "message": "The server hit a storage problem. Please try again.",
+    "context": "HTTP 500 on PATCH /v1/upload/{id} and /d/{opaque-id}/{upload_id}, and a session's recorded failure code: the server's disk reported an error while the bytes were being made durable, so nothing sent so far is trusted. The session is failed; the client creates a new one and sends the file again from the start."
+  },
   "error.upload.storage_inconsistent": {
     "message": "The server hit a storage problem. Please try again.",
     "context": "HTTP 500: the upload file's on-disk length diverged from the session's expected offset. Server-side inconsistency, never the client's fault."

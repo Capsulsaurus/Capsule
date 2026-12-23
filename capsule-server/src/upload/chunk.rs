@@ -278,6 +278,10 @@ pub enum Accepted {
     /// The blob store is out of space. Nothing was committed, so the same range lands once
     /// space is freed.
     StorageFull,
+    /// The range could not be made durable: its `fsync` failed, or an earlier one did and the
+    /// store takes no more writes. The caller fails the session; the range is never flushed
+    /// again.
+    StorageFailed,
     /// The session stopped accepting chunks: finalization has claimed it, or it is terminal.
     NotActive,
     /// The session vanished — expired, discarded, cancelled — before or while this range was
@@ -578,6 +582,12 @@ pub async fn write_range(
                 "a range was refused: the blob store is out of space"
             );
             return Ok(Accepted::StorageFull);
+        }
+        Err(
+            error @ (crate::blob::BlobError::FlushFailed { .. } | crate::blob::BlobError::Degraded),
+        ) => {
+            tracing::error!(%error, upload_id = %id, offset, "a range could not be made durable; its session fails");
+            return Ok(Accepted::StorageFailed);
         }
         Err(other) => {
             tracing::error!(%other, upload_id = %id, offset, "the range could not be staged");

@@ -71,10 +71,10 @@ conformance_cases! {
     the_staged_listing_is_ordered_and_holds_only_open_uploads,
     an_upload_id_that_cannot_name_a_file_is_refused_by_every_operation,
     committing_places_the_staged_bytes_at_their_content_address,
-    committing_onto_an_occupied_address_keeps_the_bytes_already_there,
+    committing_onto_an_occupied_address_replaces_the_bytes_there,
     committing_an_upload_that_was_never_staged_is_not_staged,
     staged_bytes_are_not_a_blob_until_they_are_committed,
-    put_stores_bytes_at_its_address_and_never_overwrites,
+    put_stores_bytes_at_its_address_and_replaces_what_was_there,
     an_absent_address_stats_and_reads_as_none,
     a_ranged_read_returns_exactly_its_window_and_clamps_at_the_end,
     a_staged_upload_reads_back_in_windows,
@@ -138,6 +138,101 @@ async fn a_short_write_on_a_full_disk_is_overwritten_by_the_retry() {
             .await
             .expect("read_staged_at"),
         Some(b"0123456789".to_vec())
+    );
+}
+
+impl TempStore {
+    fn fail_next_flush(&self, site: FlushSite) {
+        *self
+            .store
+            .fail_flush
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(site);
+    }
+
+    /// The same root as a restarted process opens it.
+    async fn restart(&self) -> FilesystemBlobStore {
+        FilesystemBlobStore::open(&self.root)
+            .await
+            .expect("the root reopens")
+    }
+}
+
+/// A flush that fails is not retried: every write is refused until a restart, and reads go on.
+#[tokio::test]
+async fn a_failed_flush_degrades_the_root_until_it_is_reopened() {
+    let temp = TempStore::open().await;
+    let kept = address("ab");
+    temp.store.put(&kept, b"kept").await.expect("put");
+    let upload = UploadId::new("failed-flush");
+    temp.store.begin(&upload).await.expect("begin");
+
+    temp.fail_next_flush(FlushSite::Range);
+    let failed = temp.store.write_staged(&upload, 0, b"0123").await;
+    assert!(
+        matches!(failed, Err(BlobError::FlushFailed { .. })),
+        "{failed:?}"
+    );
+
+    let next = UploadId::new("after");
+    let refusals = [
+        temp.store.admits_writes().await,
+        temp.store.begin(&next).await,
+        temp.store.write_staged(&upload, 0, b"0123").await.map(drop),
+        temp.store.commit(&upload, &address("cd")).await.map(drop),
+        temp.store.put(&address("ef"), b"new").await.map(drop),
+    ];
+    for refused in refusals {
+        assert!(matches!(refused, Err(BlobError::Degraded)), "{refused:?}");
+    }
+    assert_eq!(
+        temp.store.read_at(&kept, 0, 16).await.expect("reads go on"),
+        Some(b"kept".to_vec())
+    );
+    assert!(
+        temp.store.abandon(&upload).await.expect("abandon"),
+        "a stage can still be dropped"
+    );
+
+    temp.restart()
+        .await
+        .begin(&next)
+        .await
+        .expect("a restart clears the mark");
+}
+
+/// A rename whose directory flush failed is a failed commit, and the next commit of the address
+/// replaces the file it left.
+#[tokio::test]
+async fn a_commit_whose_directory_flush_failed_is_replaced_by_the_next() {
+    let temp = TempStore::open().await;
+    let target = address("ab12");
+    let upload = UploadId::new("first");
+    temp.store.begin(&upload).await.expect("begin");
+    temp.store
+        .write_staged(&upload, 0, b"verified")
+        .await
+        .expect("write");
+    temp.fail_next_flush(FlushSite::Shard);
+    let failed = temp.store.commit(&upload, &target).await;
+    assert!(
+        matches!(failed, Err(BlobError::FlushFailed { .. })),
+        "{failed:?}"
+    );
+
+    // What a crash could leave under the name the rename made.
+    std::fs::write(blob_path(&temp.root, &target), b"\0\0\0").expect("damage it");
+    let restarted = temp.restart().await;
+    let again = UploadId::new("second");
+    restarted.begin(&again).await.expect("begin");
+    restarted
+        .write_staged(&again, 0, b"verified")
+        .await
+        .expect("write");
+    restarted.commit(&again, &target).await.expect("commit");
+    assert_eq!(
+        restarted.read_at(&target, 0, 16).await.expect("read"),
+        Some(b"verified".to_vec())
     );
 }
 

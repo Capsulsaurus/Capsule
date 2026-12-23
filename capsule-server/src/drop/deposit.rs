@@ -85,6 +85,9 @@ pub enum DepositFailure {
         /// The stage's length, or `None` when there is no stage at all.
         on_disk: Option<u64>,
     },
+    /// The bytes could not be made durable: a flush failed, now or earlier in this process.
+    #[error("the drop could not be stored durably: {0}")]
+    StorageFailed(String),
     /// A collaborator could not answer.
     #[error("the drop could not be deposited: {0}")]
     Unavailable(String),
@@ -101,6 +104,7 @@ impl DepositFailure {
         match self {
             Self::ContentHashMismatch { .. } => error_codes::UPLOAD_CONTENT_HASH_MISMATCH,
             Self::StorageInconsistent { .. } => error_codes::UPLOAD_STORAGE_INCONSISTENT,
+            Self::StorageFailed(_) => error_codes::UPLOAD_STORAGE_FAILED,
             Self::Unavailable(_) => error_codes::DROP_UNAVAILABLE,
         }
     }
@@ -303,7 +307,13 @@ async fn commit(
             .blobs()
             .commit(upload, &address)
             .await
-            .map_err(blob_unavailable("commit the staged drop"))?;
+            .map_err(|error| match error {
+                BlobError::FlushFailed { .. } | BlobError::Degraded => {
+                    tracing::error!(%error, %upload, "a deposit could not make its blob durable");
+                    DepositFailure::StorageFailed(error.to_string())
+                }
+                other => blob_unavailable("commit the staged drop")(other),
+            })?;
     }
     Ok(address)
 }
@@ -422,6 +432,13 @@ async fn recompute_hash(
         "recomputed a drop's ciphertext hash"
     );
     Ok(hasher.finalize().to_hex())
+}
+
+/// Fail a drop session whose bytes the store could not make durable, claimed or not.
+pub(crate) async fn storage_failed(drops: &DropContext, upload: &UploadId) {
+    // Serialised with admission, so no range is admitted against a session being failed.
+    let _turn = crate::upload::chunk::admission_turn(upload).await;
+    fail(drops, upload, error_codes::UPLOAD_STORAGE_FAILED).await;
 }
 
 /// Leave a claimed session whose drop was not filed terminal: the stage goes, the link gets its

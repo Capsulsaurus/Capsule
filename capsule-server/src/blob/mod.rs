@@ -96,9 +96,9 @@
 //!
 //! - **It does not hash.** The caller supplies a verified [`ContentAddress`]; the store places
 //!   bytes at it. Re-hashing on every commit would be a second full read of every upload on the
-//!   hot path, and the upload protocol already hashes each chunk on arrival. The store's own
-//!   invariant is *immutability* — a committed address is never overwritten — which is what
-//!   makes a wrong address a caller bug rather than silent corruption of a good blob.
+//!   hot path, and the upload protocol already hashes each chunk on arrival. A write onto an
+//!   occupied address replaces the file with the caller's verified bytes, so handing the store
+//!   an address the bytes do not hash to is a caller bug that would damage a good blob.
 //! - **It does not own `.server/`.** The schema version and the operator's configuration are
 //!   plaintext server metadata, not blobs; nothing in this change reads them.
 //! - **It does not count references.** Reference counting is a query over committed Postgres
@@ -107,6 +107,7 @@
 
 pub mod address;
 pub mod conformance;
+pub mod faults;
 pub mod fs;
 pub mod memory;
 
@@ -117,6 +118,7 @@ use std::pin::Pin;
 use jiff::Timestamp;
 
 pub use self::address::{ContentAddress, MalformedAddress};
+pub use self::faults::RootFaults;
 pub use self::fs::FilesystemBlobStore;
 pub use self::memory::InMemoryBlobStore;
 use crate::store::UploadId;
@@ -168,6 +170,21 @@ pub enum BlobError {
         operation: &'static str,
     },
 
+    /// An `fsync` failed. The bytes are not durable, and flushing again could succeed over data
+    /// that is gone, so the write is abandoned and the root is degraded.
+    #[error("the blob store could not {operation}, so the write is not durable: {detail}")]
+    FlushFailed {
+        /// What was being flushed, for the log line.
+        operation: &'static str,
+        /// The backend's own description of the failure.
+        detail: String,
+    },
+
+    /// An earlier flush failed in this process, so the root takes no writes until a restart
+    /// ([`RootFaults`]). Reads still answer.
+    #[error("the blob store takes no writes: a flush failed since the process started")]
+    Degraded,
+
     /// An upload identifier that cannot name a file.
     ///
     /// Every adapter refuses one, not only the filesystem: an identifier that is a path segment
@@ -184,12 +201,13 @@ pub enum BlobError {
 ///
 /// Deduplication is the point (design/filesystem/server.md, "Content-Addressing and
 /// Deduplication"): a blob already present is never stored twice, and a finalized blob is
-/// immutable — so an occupied address is a success that wrote nothing, never an overwrite.
+/// immutable. An occupied address is a success whose file was replaced by the caller's verified
+/// bytes, which are the same bytes unless what stood there was damaged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
     /// The bytes were written and the address is now occupied.
     Stored,
-    /// The address was already occupied; the existing bytes are untouched.
+    /// The address was already occupied, and now holds the bytes just written.
     AlreadyPresent,
 }
 
@@ -258,6 +276,12 @@ pub struct QuarantinedBlob {
 /// Every method is total over its inputs — absence is `None` or `false`, never an error — so the
 /// recovery paths that walk a damaged store keep walking.
 pub trait BlobStore: fmt::Debug + Send + Sync {
+    /// Whether the store takes new bytes now: `Ok`, or [`BlobError::Degraded`].
+    ///
+    /// Asked before a session is opened, so a client is told to wait rather than handed a session
+    /// whose first write fails.
+    fn admits_writes(&self) -> BlobFuture<'_, ()>;
+
     // ── Staging ───────────────────────────────────────────────────────────────────────────
 
     /// Open an empty staging file for `upload`, replacing any bytes already staged under that

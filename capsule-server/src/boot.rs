@@ -871,18 +871,19 @@ async fn base(config: &Config, clock: Arc<dyn Clock>) -> Result<Base, BootError>
                     detail: error.to_string(),
                 })?,
         );
+    let faults = blobs.faults();
     // The owner ledger lives under the blob root, beside the blobs it accounts for, on both
     // backends: it is what makes the index rebuildable, so a deployment without it would be one
     // whose backup of `BLOB_ROOT` is not enough. Refused like the blob root itself.
-    let ledger =
-        Arc::new(
-            FilesystemLedger::open(&root)
-                .await
-                .map_err(|error| BootError::BlobRoot {
-                    root: root.display().to_string(),
-                    detail: error.to_string(),
-                })?,
-        );
+    let ledger = Arc::new(
+        FilesystemLedger::open(&root)
+            .await
+            .map_err(|error| BootError::BlobRoot {
+                root: root.display().to_string(),
+                detail: error.to_string(),
+            })?
+            .sharing(faults),
+    );
     // Every deployment runs `QuotaLimits::unlimited()` until limits are configurable, as the
     // quota contexts below do, so the budget is the configured share of that same hard limit:
     // a figure nothing reaches today, on the same predicate a limited deployment runs.

@@ -2120,6 +2120,7 @@
   "error.upload.size_exceeded": "अपलोड ने अपने घोषित आकार से अधिक डेटा भेजा।",
   "error.upload.source_changed": "अपलोड के दौरान यह फ़ाइल बदल गई, इसलिए इसका अपलोड रोक दिया गया।",
   "error.upload.stale_revival": "यह परिवर्तन आइटम के पुराने संस्करण पर आधारित है।",
+  "error.upload.storage_failed": "सर्वर को स्टोरेज समस्या आई। कृपया फिर से प्रयास करें।",
   "error.upload.storage_full": "सर्वर का स्टोरेज भर गया है। जगह ख़ाली होने पर अपलोड फिर से शुरू होगा।",
   "error.upload.storage_inconsistent": "सर्वर को स्टोरेज समस्या आई। कृपया फिर से प्रयास करें।",
   "error.upload.timestamp_out_of_range": "आपके डिवाइस की घड़ी ग़लत लगती है। इसकी तारीख़ और समय जाँचें।",
