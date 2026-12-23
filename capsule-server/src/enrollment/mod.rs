@@ -41,13 +41,12 @@
 //! doing nothing but refreshing. `authenticated_at` is set at sign-in and carried forward
 //! untouched by a refresh, which is the whole reason it is a separate field.
 //!
-//! # Rate limiting is absent, and absent on purpose
+//! # Every step is budgeted
 //!
-//! The contract rate-limits redemption, and the catalog carries `error.enrollment.rate_limited`
-//! for it. The per-user counter that would enforce it has no port, so the status is
-//! **not declared** rather than declared and unreachable. What stands in
-//! meanwhile is not nothing: a code is single-use, lives ten minutes, and carries ≥64 bits of
-//! entropy, so the brute-force window is bounded by the TTL rather than by a counter.
+//! The routes charge a [`CounterKey`](crate::counter::CounterKey) before each operation: issuing
+//! per account, redeeming per source address and then per spelling of the code, and relaying per
+//! channel. The numbers and the argument for each are in [`budgets`](crate::counter::budgets).
+//! A code is also single-use and lives ten minutes, so a guess has little to find.
 
 use std::sync::Arc;
 
