@@ -439,6 +439,7 @@ dependencies = [
  "aead",
  "aes-gcm",
  "argon2",
+ "base64 0.23.1",
  "blahaj",
  "chromahash",
  "ciborium",

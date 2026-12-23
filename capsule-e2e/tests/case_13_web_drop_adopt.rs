@@ -55,8 +55,8 @@ async fn adopt_in_place(server: &Server) -> AdoptedInPlace {
         .create_link(LinkCaps::default(), Some("open sesame"))
         .expect("the library issues an upload link");
     let opaque_id = link.link_id.to_hex();
-    let links = DropLinkClient::new(owner.session.clone(), &server.base_url())
-        .expect("the API root parses");
+    let links =
+        DropLinkClient::new(owner.session.clone(), server.base_url()).expect("the API root parses");
     links.provision(&link).await.expect("the link provisions");
     // What the server returns to the owner is what a later session opens the drop with.
     let listed = links.list().await.expect("the owner lists its links");
