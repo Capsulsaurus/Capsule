@@ -1827,29 +1827,29 @@ pub async fn restore(
     outcome
 }
 
-/// Fetch the damaged originals `report` names and put them back
-/// ([`crate::integrity::fetch_back`]).
+/// Fetch the `wanted` originals and put each in its place in the library
+/// ([`crate::integrity::fetch_originals`]).
 ///
 /// # Errors
 ///
 /// As [`restore()`].
-#[instrument(skip_all)]
-pub async fn fetch_back(
+#[instrument(skip_all, fields(wanted = wanted.len()))]
+pub async fn fetch_originals(
     remote: &RemoteConfig,
     store: &SessionStore,
     workspace: &Workspace,
     options: &RestoreOptions,
-    report: &mut crate::integrity::CheckReport,
-) -> Result<(), RemoteError> {
+    wanted: &std::collections::BTreeSet<Uuid>,
+) -> Result<crate::integrity::FetchedOriginals, RemoteError> {
     let session = resume_session(remote, store).await?;
     let outcome = async {
         let entries = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE).await?;
-        crate::integrity::fetch_back(
+        crate::integrity::fetch_originals(
             workspace,
             &blob_source(remote, session.clone()),
             entries,
             options,
-            report,
+            wanted,
         )
         .await
         .map_err(RemoteError::RestoreOutput)

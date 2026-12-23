@@ -1114,18 +1114,20 @@ async fn a_library_check_fetches_damaged_originals_back() {
     std::fs::remove_file(path(&fx.workspace, &fx.assets[2])).unwrap();
 
     let mut report = crate::integrity::check(&mut fx.workspace, true, true).unwrap();
-    assert_eq!(report.originals_wanted().len(), 3);
+    let wanted = report.originals_wanted();
+    assert_eq!(wanted.len(), 3);
     let out = Scratch::new("check-out");
     let source = MockSource::new(fx.blobs.clone());
-    crate::integrity::fetch_back(
+    let fetched = crate::integrity::fetch_originals(
         &fx.workspace,
         &source,
         fx.entries[..2].to_vec(),
         &options(out.path(), RestoreScope::Library),
-        &mut report,
+        &wanted,
     )
     .await
     .unwrap();
+    report.settle_originals(&fetched);
 
     let state = |id: &Uuid| {
         report
@@ -1161,4 +1163,71 @@ async fn a_library_check_fetches_damaged_originals_back() {
             .unwrap()
             .is_empty()
     );
+}
+
+/// `cache fetch` after a sweep: an evicted original comes back byte for byte; one the server does
+/// not list, and an id that is not in the library, each say so.
+#[tokio::test]
+async fn a_cache_fetch_brings_evicted_originals_back() {
+    use crate::cache::{FetchReport, FetchStatus};
+
+    let fx = fixture("cache-fetch", 3);
+    let sound = fx.workspace.read_plaintext(&fx.assets[0]).unwrap();
+    let index = fx.workspace.root().join("index/library.sqlite");
+    let db = capsule_library::db::DatabaseDriver::open(&index).unwrap();
+    for asset in &fx.assets[..2] {
+        // As an original another device uploaded and this one fetched.
+        let mut row = db
+            .representations_for(&asset.to_string())
+            .unwrap()
+            .into_iter()
+            .find(|row| row.tier == "original")
+            .unwrap();
+        row.is_owned_original = false;
+        db.upsert_representation(&row).unwrap();
+    }
+    capsule_library::library::cache_sweep(&db, fx.workspace.root(), 0).unwrap();
+    let mut evicted = fx.assets[..2].to_vec();
+    evicted.sort_unstable();
+    assert_eq!(fx.workspace.assets_without_original(), evicted);
+
+    let unknown = Uuid::now_v7();
+    let asked = [fx.assets[0], fx.assets[1], fx.assets[2], unknown];
+    let mut report = FetchReport::plan(&fx.workspace, &asked);
+    assert_eq!(report.wanted(), evicted.iter().copied().collect());
+    let out = Scratch::new("cache-fetch-out");
+    let fetched = crate::integrity::fetch_originals(
+        &fx.workspace,
+        &MockSource::new(fx.blobs.clone()),
+        fx.entries[..1].to_vec(),
+        &options(out.path(), RestoreScope::Library),
+        &report.wanted(),
+    )
+    .await
+    .unwrap();
+    report.settle(&fetched);
+
+    let state = |id: &Uuid| {
+        let found = report.originals.iter().find(|o| o.asset_id == *id).unwrap();
+        (found.status, found.reason.as_deref())
+    };
+    assert_eq!(state(&fx.assets[0]), (FetchStatus::Fetched, None));
+    assert_eq!(
+        state(&fx.assets[1]),
+        (FetchStatus::Failed, Some("the server does not list it"))
+    );
+    assert_eq!(state(&fx.assets[2]), (FetchStatus::AlreadyPresent, None));
+    assert_eq!(
+        state(&unknown),
+        (
+            FetchStatus::Failed,
+            Some("this library holds no such asset")
+        )
+    );
+    assert_eq!(
+        (report.fetched, report.already_present, report.failed),
+        (1, 1, 2)
+    );
+    assert!(report.failed_run_reason().is_some());
+    assert_eq!(fx.workspace.read_plaintext(&fx.assets[0]).unwrap(), sound);
 }

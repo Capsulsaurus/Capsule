@@ -673,6 +673,25 @@ pub(crate) enum CacheCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Fetch originals that are not on this device, such as those a sweep evicted, and put each
+    /// back in the library once it verifies. A backup needs every original present. A later
+    /// sweep may evict them again. Exits non-zero when any original asked for is still absent
+    Fetch {
+        /// The assets to fetch the originals of; every absent original when none is named
+        #[arg(value_name = "ASSET")]
+        assets: Vec<Uuid>,
+        /// Path to the Capsule library
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Read the library passphrase from stdin instead of prompting, so the command
+        /// works in scripts and CI where there is no terminal.
+        #[arg(long)]
+        passphrase_stdin: bool,
+        /// Print the run as one JSON document on stdout: each original asked for and where it
+        /// ended up
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the cache budget for the current connection class, or change the base budget
     /// every class scales from (2 GiB unless set)
     Budget {

@@ -324,6 +324,15 @@ async fn dispatch(command: Commands) -> Result<()> {
         // ── Cache ─────────────────────────────────────────────────────────
         Commands::Cache { command } => match command {
             CacheCommands::Sweep { library, json } => cache_sweep_library(&library, json)?,
+            CacheCommands::Fetch {
+                assets,
+                library,
+                passphrase_stdin,
+                json,
+            } => {
+                let ws = open_workspace(&library, passphrase_stdin)?;
+                cache_fetch(&ws, &assets, json).await?;
+            }
             CacheCommands::Budget { set, reset, json } => cache_budget(set, reset, json)?,
         },
 
@@ -2866,6 +2875,63 @@ async fn restore_workspace(
     }
 }
 
+/// Fetch the `wanted` originals into `workspace`, through `.library/fetch/` where a cut-off fetch
+/// resumes. The inner error is why the whole run could not reach the server, as people read it.
+async fn fetch_originals(
+    workspace: &Workspace,
+    wanted: &std::collections::BTreeSet<uuid::Uuid>,
+) -> Result<std::result::Result<integrity::FetchedOriginals, String>> {
+    let options = restore_options(
+        restore::RestoreScope::Library,
+        workspace.root().join(".library").join("fetch"),
+    );
+    let remote = remote::RemoteConfig::from_env();
+    let fetched =
+        remote::fetch_originals(&remote, &session_store()?, workspace, &options, wanted).await;
+    Ok(fetched.map_err(|error| match error {
+        remote::RemoteError::NotAuthenticated => NOT_AUTHENTICATED.to_owned(),
+        error => describe_remote_error(&error),
+    }))
+}
+
+/// `capsule cache fetch`: bring absent originals back, and fail while one asked for is absent.
+/// A run that cannot reach the server prints nothing on stdout; one with nothing to fetch asks
+/// it nothing.
+async fn cache_fetch(workspace: &Workspace, assets: &[uuid::Uuid], json: bool) -> Result<()> {
+    let mut report = cache::FetchReport::plan(workspace, assets);
+    let wanted = report.wanted();
+    if !wanted.is_empty() {
+        let fetched = fetch_originals(workspace, &wanted)
+            .await?
+            .map_err(|reason| eyre!("cache fetch failed: {reason}"))?;
+        report.settle(&fetched);
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}",
+            format!(
+                "Fetched {} original(s) ({} already present, {} failed).",
+                report.fetched, report.already_present, report.failed
+            )
+            .cyan()
+        );
+        for original in &report.originals {
+            if let Some(reason) = &original.reason {
+                eprintln!(
+                    "{}",
+                    format!("asset {} failed: {reason}", original.asset_id).red()
+                );
+            }
+        }
+    }
+    match report.failed_run_reason() {
+        Some(reason) => Err(eyre!("cache fetch failed: {reason}")),
+        None => Ok(()),
+    }
+}
+
 /// `capsule library check`: check, repair when asked, and fail while damage is left.
 async fn check_workspace(
     workspace: &mut Workspace,
@@ -2876,19 +2942,9 @@ async fn check_workspace(
     let mut report = integrity::check(workspace, content, repair)
         .map_err(|error| eyre!("library check failed: {error}"))?;
     if repair && !report.originals_wanted().is_empty() {
-        let options = restore_options(
-            restore::RestoreScope::Library,
-            workspace.root().join(".library").join("fetch"),
-        );
-        let remote = remote::RemoteConfig::from_env();
-        let fetched =
-            remote::fetch_back(&remote, &session_store()?, workspace, &options, &mut report).await;
-        match fetched {
-            Ok(()) => {}
-            Err(remote::RemoteError::NotAuthenticated) => {
-                report.originals_unavailable(NOT_AUTHENTICATED);
-            }
-            Err(error) => report.originals_unavailable(&describe_remote_error(&error)),
+        match fetch_originals(workspace, &report.originals_wanted()).await? {
+            Ok(fetched) => report.settle_originals(&fetched),
+            Err(reason) => report.originals_unavailable(&reason),
         }
     }
     if json {

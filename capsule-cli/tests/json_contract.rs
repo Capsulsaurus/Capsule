@@ -10,7 +10,7 @@
 //! part of the contract.
 //!
 //! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
-//! `cache sweep`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
+//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
 //! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
@@ -56,6 +56,11 @@
 //! - `cache_sweep_json_on_an_empty_library_evicts_nothing` — exit 0, one JSON document: the plan
 //!   and an empty eviction list.
 //! - `cache_sweep_json_without_a_library_is_a_usage_error` — the parser's exit status 2.
+//! - `cache_fetch_json_with_every_original_present_asks_nothing` — exit 0 without a session, one
+//!   JSON document: nothing fetched and an empty list.
+//! - `cache_fetch_json_without_a_session_prints_nothing_on_stdout` — a run-level failure:
+//!   non-zero exit, empty stdout, the reason on stderr.
+//! - `cache_fetch_json_without_a_library_is_a_usage_error` — the parser's exit status 2.
 //! - `sync_json_without_a_session_prints_nothing_on_stdout` — a run-level failure: non-zero
 //!   exit, empty stdout, the progress lines and the reason on stderr.
 //! - `auth_status_json_without_a_session_reports_signed_out` — exit 0, one JSON document saying
@@ -667,6 +672,44 @@ fn cache_sweep_json_on_an_empty_library_evicts_nothing() {
 fn cache_sweep_json_without_a_library_is_a_usage_error() {
     let scratch = Scratch::new();
     insta::assert_snapshot!(run(&scratch, &["cache", "sweep", "--json"]));
+}
+
+/// `capsule cache fetch --json` over the scratch library.
+fn cache_fetch(scratch: &Scratch) -> String {
+    run(
+        scratch,
+        &[
+            "cache",
+            "fetch",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+    )
+}
+
+#[test]
+fn cache_fetch_json_with_every_original_present_asks_nothing() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    insta::assert_snapshot!(cache_fetch(&scratch));
+}
+
+#[test]
+fn cache_fetch_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    for original in files_ending_with(&scratch.library().join("media"), ".jpg") {
+        std::fs::remove_file(original).expect("the original goes");
+    }
+    insta::assert_snapshot!(cache_fetch(&scratch));
+}
+
+#[test]
+fn cache_fetch_json_without_a_library_is_a_usage_error() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(&scratch, &["cache", "fetch", "--json"]));
 }
 
 #[test]

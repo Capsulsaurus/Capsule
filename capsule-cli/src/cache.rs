@@ -8,6 +8,8 @@
 //!   `settings.json`, defaulting to [`DEFAULT_BASE_CACHE_BUDGET`] while unset.
 //! - [`sweep`] — one eviction sweep through [`CacheBudget::sweep`], rendered as the
 //!   [`SweepReport`] `capsule cache sweep --json` prints.
+//! - [`FetchReport`] — what `capsule cache fetch` asked the server for and what came back, the
+//!   other half of a sweep: an evicted original is absent until something fetches it.
 //! - [`transfer_plan`], [`path_plan`] and [`push_options`] — the bulk-transfer half: a push
 //!   samples the class through the same port, lays the CLI's path flags over it, and plans from
 //!   the resulting path snapshot; a plan that holds bulk work back stages the push so its
@@ -17,11 +19,13 @@
 //! [`InMemoryConnectionClass`](capsule_sdk::cache_budget::InMemoryConnectionClass) while the
 //! binary passes [`DesktopConnectionClass`](capsule_sdk::cache_budget::DesktopConnectionClass).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use capsule_library::import::UploadPolicy;
 use capsule_library::library::EvictionReport;
+use capsule_library::lifecycle::Workspace;
 use capsule_sdk::cache_budget::{
     CacheBudget, CachePlan, ConnectionClassSource, DEFAULT_BASE_CACHE_BUDGET, plan_for,
 };
@@ -35,7 +39,9 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use tracing::{debug, info, instrument};
+use uuid::Uuid;
 
+use crate::integrity::FetchedOriginals;
 use crate::remote;
 
 /// The CLI settings file, beside `session.json` in the config directory.
@@ -262,6 +268,128 @@ impl SweepReport {
             bytes_reclaimed: report.bytes_reclaimed,
             evicted,
         }
+    }
+}
+
+/// Where one original ended up after a `capsule cache fetch`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FetchStatus {
+    /// Fetched, verified and back in the library.
+    Fetched,
+    /// It was in the library already; nothing was asked for.
+    AlreadyPresent,
+    /// It is still not in the library; `reason` says why.
+    Failed,
+}
+
+/// One original asked for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FetchedOriginal {
+    /// The asset it belongs to.
+    pub asset_id: Uuid,
+    /// Where it ended up.
+    pub status: FetchStatus,
+    /// Why it failed, for a [`FetchStatus::Failed`] one only.
+    pub reason: Option<String>,
+}
+
+/// What one `capsule cache fetch` did: the `--json` document.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct FetchReport {
+    /// Originals fetched and put back.
+    pub fetched: usize,
+    /// Originals named that were in the library already.
+    pub already_present: usize,
+    /// Originals still absent.
+    pub failed: usize,
+    /// Every original asked for.
+    pub originals: Vec<FetchedOriginal>,
+}
+
+impl FetchReport {
+    /// The report before anything is fetched, over `assets`, or over every original `workspace`
+    /// does not hold when none are named. An original to fetch stands as failed until
+    /// [`Self::settle`] says otherwise.
+    pub fn plan(workspace: &Workspace, assets: &[Uuid]) -> Self {
+        let mut asked: Vec<Uuid> = if assets.is_empty() {
+            workspace.assets_without_original()
+        } else {
+            assets.to_vec()
+        };
+        asked.sort_unstable();
+        asked.dedup();
+        let originals = asked
+            .into_iter()
+            .map(|asset_id| {
+                let (status, reason) = if workspace.has_original(&asset_id) {
+                    (FetchStatus::AlreadyPresent, None)
+                } else if workspace.asset(&asset_id).is_some() {
+                    (FetchStatus::Failed, None)
+                } else {
+                    let unknown = "this library holds no such asset".to_owned();
+                    (FetchStatus::Failed, Some(unknown))
+                };
+                FetchedOriginal {
+                    asset_id,
+                    status,
+                    reason,
+                }
+            })
+            .collect();
+        let mut report = Self {
+            originals,
+            ..Self::default()
+        };
+        report.count();
+        report
+    }
+
+    /// The originals to ask the server for.
+    pub fn wanted(&self) -> BTreeSet<Uuid> {
+        self.originals
+            .iter()
+            .filter(|original| original.status == FetchStatus::Failed && original.reason.is_none())
+            .map(|original| original.asset_id)
+            .collect()
+    }
+
+    /// Record what became of each original that was asked for.
+    pub fn settle(&mut self, fetched: &FetchedOriginals) {
+        for original in &mut self.originals {
+            match fetched.get(&original.asset_id) {
+                Some(Ok(())) => original.status = FetchStatus::Fetched,
+                Some(Err(reason)) => original.reason = Some(reason.clone()),
+                None => {}
+            }
+        }
+        self.count();
+        info!(
+            fetched = self.fetched,
+            already_present = self.already_present,
+            failed = self.failed,
+            "cache fetch complete"
+        );
+    }
+
+    fn count(&mut self) {
+        let of = |status| {
+            self.originals
+                .iter()
+                .filter(|original| original.status == status)
+                .count()
+        };
+        (self.fetched, self.already_present, self.failed) = (
+            of(FetchStatus::Fetched),
+            of(FetchStatus::AlreadyPresent),
+            of(FetchStatus::Failed),
+        );
+    }
+
+    /// Why the run exits non-zero, or `None` when every original asked for is in the library.
+    #[must_use]
+    pub fn failed_run_reason(&self) -> Option<String> {
+        (self.failed > 0).then(|| format!("{} original(s) were not fetched", self.failed))
     }
 }
 

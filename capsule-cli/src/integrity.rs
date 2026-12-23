@@ -2,11 +2,11 @@
 //! was put back, and what is set aside (design/filesystem/maintenance).
 //!
 //! The library finds and repairs ([`Workspace::check`], [`Workspace::repair`]); what this module
-//! adds is the one repair that needs the server. A damaged or missing original is restored
-//! through [`crate::restore`], which verifies it end to end, into `.library/fetch/`, and handed
+//! adds is the one repair that needs the server. A damaged or missing original, or one the cache
+//! sweep took (`capsule cache fetch`), is restored through [`crate::restore`], which verifies it end to end, into `.library/fetch/`, and handed
 //! to [`Workspace::put_back_original`]. A cut-off fetch resumes there on the next run.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
@@ -54,7 +54,7 @@ fn is_original(damage: Damage) -> bool {
 
 impl CheckReport {
     /// The damaged originals not yet put back: what the server is asked for.
-    pub fn originals_wanted(&self) -> HashSet<Uuid> {
+    pub fn originals_wanted(&self) -> BTreeSet<Uuid> {
         self.findings
             .iter()
             .filter(|found| is_original(found.damage) && !found.repaired)
@@ -67,6 +67,20 @@ impl CheckReport {
         for found in &mut self.findings {
             if is_original(found.damage) && !found.repaired {
                 found.reason = Some(reason.to_owned());
+            }
+        }
+    }
+
+    /// Record what became of each original that was asked for.
+    pub fn settle_originals(&mut self, fetched: &FetchedOriginals) {
+        for found in &mut self.findings {
+            if !is_original(found.damage) || found.repaired {
+                continue;
+            }
+            match fetched.get(&found.asset_id) {
+                Some(Ok(())) => found.repaired = true,
+                Some(Err(reason)) => found.reason = Some(reason.clone()),
+                None => {}
             }
         }
     }
@@ -132,20 +146,22 @@ fn settle(workspace: &mut Workspace, finding: &Finding) -> CheckedFinding {
     checked
 }
 
-/// Fetch each damaged original of `report` from the server behind `source` and put it back.
-/// `entries` is a drain of the sync feed.
+/// What became of each original asked for: `Err` holds why it did not come back.
+pub type FetchedOriginals = HashMap<Uuid, Result<(), String>>;
+
+/// Fetch each `wanted` original from the server behind `source` and put it in its place in the
+/// library. `entries` is a drain of the sync feed.
 ///
 /// # Errors
 ///
-/// Only when the fetch directory cannot be created. What goes wrong for one asset is its reason.
-pub async fn fetch_back<B: BlobSource + Sync>(
+/// Only when the fetch directory cannot be created. What goes wrong for one asset is its answer.
+pub async fn fetch_originals<B: BlobSource + Sync>(
     workspace: &Workspace,
     source: &B,
     mut entries: Vec<FeedEntry>,
     options: &RestoreOptions,
-    report: &mut CheckReport,
-) -> std::io::Result<()> {
-    let wanted = report.originals_wanted();
+    wanted: &BTreeSet<Uuid>,
+) -> std::io::Result<FetchedOriginals> {
     entries.retain(|entry| {
         std::str::from_utf8(&entry.asset_id)
             .ok()
@@ -153,32 +169,28 @@ pub async fn fetch_back<B: BlobSource + Sync>(
             .is_some_and(|id| wanted.contains(&id))
     });
     let summary = restore::restore_entries(workspace, source, entries, options).await?;
-    for found in &mut report.findings {
-        if !is_original(found.damage) || found.repaired {
-            continue;
-        }
-        let id = found.asset_id.to_string();
-        let outcome = summary.outcomes.iter().find(|o| o.asset_id == id);
-        let Some(outcome) = outcome else {
-            found.reason = Some("the server does not list it".to_owned());
-            continue;
-        };
+    let place = |id: &Uuid| {
+        let named = id.to_string();
+        let outcome = summary
+            .outcomes
+            .iter()
+            .find(|outcome| outcome.asset_id == named)
+            .ok_or_else(|| "the server does not list it".to_owned())?;
         let (AssetRestoreStatus::Restored | AssetRestoreStatus::AlreadyPresent, Some(path)) =
             (outcome.status, outcome.path.as_ref())
         else {
-            found.reason = outcome.error.as_ref().map(|error| error.message.clone());
-            continue;
+            return Err(outcome.error.as_ref().map_or_else(
+                || "it was not fetched".to_owned(),
+                |error| error.message.clone(),
+            ));
         };
-        let placed = workspace.put_back_original(&found.asset_id, path.as_ref());
+        let placed = workspace.put_back_original(id, path.as_ref());
         if let Err(error) = std::fs::remove_file(path) {
-            tracing::warn!(path, %error, "library check: a fetched original was not cleaned up");
+            tracing::warn!(path, %error, "a fetched original was not cleaned up");
         }
-        match placed {
-            Ok(_) => found.repaired = true,
-            Err(error) => found.reason = Some(error.to_string()),
-        }
-    }
-    Ok(())
+        placed.map(|_| ()).map_err(|error| error.to_string())
+    };
+    Ok(wanted.iter().map(|id| (*id, place(id))).collect())
 }
 
 fn describe(damage: Damage) -> &'static str {
