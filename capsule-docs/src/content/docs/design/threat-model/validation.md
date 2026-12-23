@@ -136,7 +136,7 @@ Enforced inside the critical section that mints the sequence number, for lifecyc
 ### On the sync feed, directory publish, and federated reports
 
 - **22.** `sync_cursor` carries a server-only MAC; a forged cursor → `400`. Clients separately enforce `sync_seq` monotonicity ([](/design/sync/#discovering-what-changed)).
-- **23.** `DeviceDirectory` publish: `directory_version` strictly increases (else `409`) and its User IK signature verifies under the account's stored **identity anchor** ([](/design/authentication/#the-identity-anchor)), which the key named in `X-Capsule-Identity-Key` must equal; where an account has no anchor yet, its first publish pins that key → else `403` ([](/design/cryptography/keys/#device-directory)).
+- **23.** `DeviceDirectory` publish: `directory_version` strictly increases (else `409`) and its User IK signature verifies under the account's stored **identity anchor** ([](/design/authentication/#the-identity-anchor)), which the key named in `X-Capsule-Identity-Key` must equal; where an account has no anchor yet, its first publish pins that key → else `403` ([](/design/cryptography/devices/#device-directory)).
 - **24.** Federated report: signature verifies under the peer's pinned key **before** its budget is charged; unpinned peer → `403` ([](/design/moderation/#federated-reporting)).
 
 ### On `PUT /v1/albums/{album_id}/roster` (album roster publish)
@@ -174,7 +174,7 @@ A client runs these before it applies any received data. Skipping one makes a cl
 
 :::rules[Client checks]{complete}
 
-C1 (planned #1628). `verify_asset` ([](/design/cryptography/keys/#write-authorization)) runs on every asset manifest, and a failure
+C1 (planned #1628). `verify_asset` ([](/design/cryptography/write-authorization/)) runs on every asset manifest, and a failure
 quarantines the asset. This includes that the epoch is one the album's authority attests.
 
 C2 (planned #1533). No client check compares a self-asserted time with a device's enrolment or revocation. Today
@@ -219,7 +219,7 @@ C14 (planned #1461). Every response body is capped after content decoding, per o
 allocation is sized from a length the server or a peer states.
 
 C15 (planned #1360). An `AlbumKeyDistribution` is accepted only if it equals the receiver's own export for that epoch,
-and never overwrites a held key ([](/design/cryptography/keys/#key-delivery-and-who-may-send-it)).
+and never overwrites a held key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 
 :::
 

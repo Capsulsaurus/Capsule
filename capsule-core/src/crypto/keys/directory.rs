@@ -22,7 +22,7 @@
 //! **absent-key** optional (`skip_serializing_if = "Option::is_none"`), so an unset one has
 //! exactly one encoding and a directory signed before a field existed still verifies.
 //!
-//! [Cryptography — Keys § Device Directory]: https://docs/design/cryptography/keys/#device-directory
+//! [Cryptography — Devices § Device Directory]: https://docs/design/cryptography/devices/#device-directory
 
 use std::collections::BTreeMap;
 
@@ -37,7 +37,7 @@ use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
 
 /// A device's published **DEK** public encapsulation key: the bytes a peer wraps a key to so
-/// that only that device can open it (SSoT: [Cryptography — Keys § Device Keys]).
+/// that only that device can open it (SSoT: [Cryptography — Devices § Device Keys]).
 ///
 /// ## One field, both compositions, discriminated by length
 ///
@@ -57,7 +57,7 @@ use crate::crypto::CryptoError;
 /// Serializes as a CBOR **byte string** (major type 2) — never an array of integers — so
 /// canonical encodings are byte-identical across implementations.
 ///
-/// [Cryptography — Keys § Device Keys]: https://docs/design/cryptography/keys/#device-keys
+/// [Cryptography — Devices § Device Keys]: https://docs/design/cryptography/devices/#device-keys
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DekPublic(pub Vec<u8>);
 

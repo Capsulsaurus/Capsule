@@ -4,7 +4,7 @@
 - **Date:** 2026-11-30
 - **Supersedes:** —
 - **Superseded by:** —
-- **Contract:** [Cryptography — Keys § Write Authorization](../capsule-docs/src/content/docs/design/cryptography/keys.md#write-authorization)
+- **Contract:** [Cryptography — Write Authorization](../capsule-docs/src/content/docs/design/cryptography/write-authorization.md)
 - **Issues:** #1505, #1359, #1360, #1476
 
 ## Context

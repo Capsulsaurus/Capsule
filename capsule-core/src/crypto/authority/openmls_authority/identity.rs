@@ -2,7 +2,7 @@
 //! LeafNode to Capsule's device identity layer.
 //!
 //! SSoT: [Cryptography — MLS](https://docs/design/cryptography/mls/) (leaf/identity binding) and
-//! [Keys — Device Directory](https://docs/design/cryptography/keys/#device-directory).
+//! [Devices — Device Directory](https://docs/design/cryptography/devices/#device-directory).
 //!
 //! MLS binds LeafNode signatures to **Ed25519** in the X-Wing suite, so the post-quantum ML-DSA
 //! half of Capsule's [hybrid signature scheme](https://docs/design/cryptography/primitives/#signature-scheme)

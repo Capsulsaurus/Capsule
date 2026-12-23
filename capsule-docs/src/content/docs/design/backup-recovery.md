@@ -110,6 +110,24 @@ K7. An escrow that opens but is inconsistent refuses the recovery and the new li
 
 Two devices that rotate the same album independently each hold an epoch the other lacks. Neither may replace the other's escrow, so the second device's new assets are held back until they are reconciled, which waits for group membership ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
 
+### Recovery Kit
+
+The escrow has one copy, on the server. A server that breaks, closes or loses that row leaves the account to whichever devices are left. Once the root keys leave the devices (:adr[0050]), no device can make a new copy, so the user needs one that depends on neither.
+
+:::rules[Offline copies of the escrow]{complete planned="#1710"}
+
+V1. Every device keeps the current sealed escrow, the sealed identity and the album escrows as the server holds them, and offers to store them again on a server that lacks them. It cannot open them.
+
+V2. Setup gives the user a recovery kit: a file with those same sealed bytes, and a printable part with the wrapped master key and the sealed identity.
+
+V3. The kit is useless without the recovery secret, and says so. It never contains the secret, and the client advises keeping the two apart.
+
+V4. Recovery accepts the kit in place of a server. The printed part alone restores the account's identity. The album keys come from the file or from any device's copy.
+
+V5. A kit records the generation of the escrow it holds. The recovery check reads it, and offers a new one when an album or epoch has been added since, or when the recovery secret changed.
+
+:::
+
 ## Recovery Paths
 
 | #   | Path                                                                  | Survives                          | Status                                                                                  |
@@ -322,4 +340,4 @@ R3 (planned #1636). The user types the new secret back, shares are re-issued if 
 
 ## Gaps
 
-Signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), fresh authentication [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373), fetch log [#1437](https://github.com/Capsulsaurus/Capsule/issues/1437), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Recovery kit and copies on devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), fresh authentication [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373), fetch log [#1437](https://github.com/Capsulsaurus/Capsule/issues/1437), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

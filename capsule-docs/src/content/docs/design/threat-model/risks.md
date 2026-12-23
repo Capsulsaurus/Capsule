@@ -365,7 +365,7 @@ R19 (planned #1605). There is one negative fixture per terminal reject reason, a
 
 :::
 
-**Status.** Partly. Negative fixtures exist (`capsule-core/src/crypto/verify_asset/tests.rs::reject_reader_signed_no_write_capability` and its neighbours). The scheduled mutation run covers the CRDT and provenance code and not this function. **Owner:** [](/design/cryptography/keys/#write-authorization).
+**Status.** Partly. Negative fixtures exist (`capsule-core/src/crypto/verify_asset/tests.rs::reject_reader_signed_no_write_capability` and its neighbours). The scheduled mutation run covers the CRDT and provenance code and not this function. **Owner:** [](/design/cryptography/write-authorization/).
 
 ### The plaintext library in OS backups
 

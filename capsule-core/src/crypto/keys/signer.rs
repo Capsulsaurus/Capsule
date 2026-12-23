@@ -1,4 +1,4 @@
-//! The signing seam (SSoT: [Cryptography — Keys § Device Keys]).
+//! The signing seam (SSoT: [Cryptography — Devices § Device Keys]).
 //!
 //! Every data-plane signature flows through [`Signer`] rather than a concrete
 //! [`HybridSigningKey`], so a **hardware-bound** device signing key can be dropped in without
@@ -10,7 +10,7 @@
 //! biometric, the element is unavailable). The software implementation never returns `Err`.
 //! The hardware-backed implementation lands with [hardware-bound key storage] (`SLICES.md`).
 //!
-//! [Cryptography — Keys § Device Keys]: https://docs/design/cryptography/keys/#device-keys
+//! [Cryptography — Devices § Device Keys]: https://docs/design/cryptography/devices/#device-keys
 //! [hardware-bound key storage]: https://docs/design/cryptography/keys/
 
 use super::hybrid_sig::{HybridSignature, HybridSigningKey, HybridVerifyingKey};

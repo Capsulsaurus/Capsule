@@ -31,7 +31,7 @@ Peering is an accelerator and never a replacement for the server. A copy on anot
 
 ## Trust Model
 
-Both devices hold keys listed in the same signed device directory ([](/design/cryptography/keys/#device-directory)). Knowing who a peer is does not make its content trusted.
+Both devices hold keys listed in the same signed device directory ([](/design/cryptography/devices/#device-directory)). Knowing who a peer is does not make its content trusted.
 
 :::rules[Trust]{complete}
 

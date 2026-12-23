@@ -93,7 +93,7 @@ that other pages own, closed for this version.
 
 F1. Re-signs under a lower `crypto_suite_id` ([](/design/cryptography/primitives/#versioning-identifiers)).
 
-F2. Signs for an epoch whose write-tier key it lacks ([](/design/cryptography/keys/#write-authorization)).
+F2. Signs for an epoch whose write-tier key it lacks ([](/design/cryptography/write-authorization/)).
 
 F3. Overwrites or truncates a provenance chain ([](/design/cryptography/provenance/#chained-append-only-structure)).
 

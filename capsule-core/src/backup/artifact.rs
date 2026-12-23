@@ -1257,7 +1257,7 @@ impl BackupArtifact {
     /// it is readable but not writable. Its public authority rides separately
     /// ([`authority_ledgers`](Self::authority_ledgers)), which is what makes it verifiable.
     ///
-    /// [Keys]: https://docs/design/cryptography/keys/#album-master-keys-amks
+    /// [Keys]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
     pub fn amk_rows(&self) -> Vec<(Uuid, u32, [u8; 32])> {
         self.ledger
             .iter()

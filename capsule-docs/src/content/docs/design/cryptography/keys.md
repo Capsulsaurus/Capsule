@@ -22,31 +22,72 @@ Someone who loses every device must get every photo back, and a server that hold
 
 The server operator reads everything the server stores. A thief has a device, or a copy of one. A user forgets a passphrase or loses all devices. Two limits come first, because the rest does not remove them.
 
-- **An enrolled device holds the whole account.** It stores the master key and so opens the identity key and every album key. A compromised device is a compromised account.
+- **An enrolled device holds the whole account.** It stores the master key and so opens the identity key and every album key. A compromised device is a compromised account ([](#taking-the-root-off-the-devices)).
 - **Nothing here protects the past.** Album keys are kept for as long as the photos are, so whoever takes a device reads what that device could read.
 
 ## Key Chain
 
-```mermaid title="Key hierarchy: the master key wraps downward to the per-encryption file key"
-flowchart TB
-    RS["Recovery secret<br/>held by the user"]:::accent
-    MK["Account master key"]:::accent
-    IK["User identity key (IK)"]:::client
-    DEV["Device keys<br/>DSK / DEK, software halves"]:::client
-    AMK["AMK_v{n}<br/>one per album and epoch"]:::client
-    FK["File key<br/>one per encryption"]:::client
-    BLOB["Sealed blob"]:::server
-    RS -->|"Argon2id, wraps (escrow)"| MK
-    MK -->|seals| IK
-    MK -->|seals| DEV
-    MK -->|"seals (album escrow)"| AMK
-    AMK -->|derives| FK
-    FK -->|keys| BLOB
-```
+**The master key is :size[MasterKey]{file="capsule-core/src/crypto/keys/master.rs"} from the operating system's random generator.** Nothing is computed to make it, it is not derived from a password, and everything else in the account hangs from it. It encrypts no photo.
 
-The **master key** is 32 random bytes and the only key with a copy off-device that a person can open. It encrypts no photo. It seals the identity key, the software halves of device keys, and each album's key escrow. The **identity key** signs the list of the account's devices. **Device keys** sign writes and receive wraps. An **album master key** (AMK) opens one album for one epoch. A **file key** opens one encryption of one file.
+Open an entry to see how each key is made, what opens it and where it is specified. Sizes are read from the code. An entry hangs from the key that opens or makes it.
 
-The direction matters. Keys wrap downward and never up: no album key depends on a device key, so losing a device loses nothing.
+:::key-tree
+
+- **Recovery secret**: at least 128 random bits, held by the user
+
+  Capsule mints 256 bits and shows them once. Argon2id turns the secret into a wrap key ([](/design/cryptography/primitives/#password-based-kdf)). The server stores what it wraps and never sees it ([](/design/backup-recovery/#master-key-escrow)).
+  - **Master key**: :size[MasterKey]{file="capsule-core/src/crypto/keys/master.rs"}, random
+
+    Opened by the recovery secret, or on a device by the library passphrase. It seals each secret below under a subkey of its own (:source[SealPurpose]{file="capsule-core/src/crypto/keys/master.rs"}).
+    - **Identity key**: private :size[SEED_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs" times="2"}, public :size[ED_PK_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"} and :size[ML_PK_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}
+
+      Two random seeds, one for Ed25519 and one for ML-DSA-65. Signs the list of the account's devices ([](#user-identity-keys-user-iks)). :source[HybridSigningKey]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}
+
+    - **Device signing key**: the same shape, one pair per device
+
+      Signs manifests as this device. With a secure element the classical half is a P-256 key that never leaves it, and only the ML-DSA-65 seed is sealed here ([](/design/cryptography/devices/#device-keys)). :source[P256HybridSigningKey]{file="capsule-core/src/crypto/keys/p256.rs"}
+
+    - **Device encryption key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, public :size[DEK_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem.rs"} or :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}
+
+      Others send keys to this device by encapsulating to it ([](/design/cryptography/primitives/#kem)). The larger public key is the one with a P-256 half in hardware. :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"}
+
+    - **Album escrow**: one sealed blob per album
+
+      Holds every epoch's album key, the write and admin seeds and the album's authority ([](/design/backup-recovery/#album-key-escrow)). :source[PersistedAlbum]{file="capsule-core/src/crypto/keys/albumstore.rs"}
+      - **Album master key (AMK)**: :size[Amk]{file="capsule-core/src/crypto/keys/album.rs"} per album and epoch
+
+        Random today. In an MLS album it will come from the group's key schedule ([](/design/cryptography/album-keys/#where-an-amk-comes-from)). Every member holds it, and it opens the album for one epoch. :source[Amk]{file="capsule-core/src/crypto/keys/album.rs"}
+        - **File key**: :size[derive_file_key]{file="capsule-core/src/crypto/keys/album.rs"}, one per encryption
+
+          HKDF-SHA512 of the AMK, salted with the file id and the random nonce prefix of that one encryption ([](/design/cryptography/encryption/#asset-key-derivation)). :source[derive_file_key]{file="capsule-core/src/crypto/keys/album.rs"}
+
+        - **Metadata key**: :size[derive_blob_key]{file="capsule-core/src/crypto/keys/album.rs"}, one per write
+
+          The same derivation under another label, salted with the asset id and that write's nonce ([](/design/cryptography/encryption/#metadata-encryption)). :source[derive_blob_key]{file="capsule-core/src/crypto/keys/album.rs"}
+
+        - **Wrap key of an adopted drop**: :size[derive_wrap_key]{file="capsule-core/src/crypto/keys/album.rs"}
+
+          Wraps the random file key a guest chose ([](/design/web-upload/)). :source[derive_wrap_key]{file="capsule-core/src/crypto/keys/album.rs"}
+
+      - **Write-tier key**: private :size[SEED_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs" times="2"}, one pair per epoch
+
+        Random. Signs manifests as someone allowed to write, and only writers hold it ([](/design/cryptography/write-authorization/)).
+
+      - **Admin-tier key**: private :size[SEED_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs" times="2"}, one pair per album
+
+        Random. Signs the epoch ledger of an album that has no MLS group. Only the owner's devices and this escrow hold it ([](/design/cryptography/album-keys/#album-master-keys-amks)).
+
+    - **Drop Key**: private :size[DEK_SEED_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}, one pair per upload link
+
+      A guest seals to its public half ([](#non-registered-accounts)).
+
+  - **Backup wrap key**: :size[derive_wrap_key]{file="capsule-core/src/crypto/pwkdf.rs"}, one per artifact
+
+    Derived from the same secret with a salt of its own ([](/design/backup-recovery/#backup-artifact)).
+
+:::
+
+The direction matters. Keys open downward and never up: no album key depends on a device key, so losing a device loses nothing.
 
 :::rules[The hierarchy]{complete}
 
@@ -69,6 +110,8 @@ K7 (planned #1477). The default album's id is derived from the account's first m
 ## User Identity Keys (User IKs)
 
 The identity key is what "this is Alice" means. It is drawn at random and deliberately not derived from the master key, so that replacing a leaked master key does not make the user a stranger to everyone who verified them.
+
+**In code:** :source[HybridSigningKey]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}, published in the :source[DirectoryCore]{file="capsule-core/src/crypto/keys/directory.rs"}.
 
 :::rules[Identity key]{complete}
 
@@ -127,32 +170,6 @@ N4. A guest seals under a random key encapsulated to the Drop Key. A trusted cli
 ### Delegated/Sponsored accounts
 
 An account whose keys a sponsor holds is a draft with open flaws, and nothing of it is built. It is designed, and its damage bound stated, in [](/design/protocol/identity/sponsored-accounts/).
-
-## The Keys Below the Root
-
-### Device Keys
-
-Each device has a signing key and an encryption key, classical half in hardware where there is any: [](/design/cryptography/devices/).
-
-### Device Directory
-
-The identity key signs the list of a user's devices, which is how anyone else learns which device keys to trust: [](/design/cryptography/devices/#device-directory).
-
-### Album Master Keys (AMKs)
-
-One 32-byte key opens an album for one epoch: [](/design/cryptography/album-keys/).
-
-### Where an AMK Comes From
-
-In an MLS album, from the group's key schedule, once: [](/design/cryptography/album-keys/#where-an-amk-comes-from).
-
-### Key Delivery and Who May Send It
-
-A joiner is handed the keys it cannot compute, and checks who sent them: [](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it).
-
-### Write Authorization
-
-Reading needs an AMK. Writing needs a separate key, which the album attests per epoch: [](/design/cryptography/write-authorization/).
 
 ## Key Rotation and Revocation
 
@@ -214,6 +231,20 @@ Z8. The first directory publish pins the recovery key, and the directory's signe
 :::
 
 The recovery public key lets its holder test a guess at the recovery secret offline, for one Argon2id evaluation each, and every peer has it. The server can already do so with the escrow. Against a secret of at least 128 random bits this is infeasible. The recovery key is therefore no second root ([](/design/backup-recovery/#single-root-invariant)): it is a public commitment to the same secret.
+
+### Taking the Root Off the Devices
+
+Everything above still leaves the worst case in place: one compromised device is the account. The planned answer is to stop keeping the root there (:adr[0050], [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710)). The master key and the identity key would be opened only with the recovery secret, while it is needed. A device would hold its own keys and the album keys it uses.
+
+| After a device is compromised | Today                                       | With the root off the devices                                       |
+| ----------------------------- | ------------------------------------------- | ------------------------------------------------------------------- |
+| Photos it could read          | Readable                                    | Readable. Nothing can take that back                                |
+| Every other album             | Readable, through the escrows               | Closed                                                              |
+| Signing as the account        | Possible until the identity is replaced     | Not possible                                                        |
+| Enrolling devices             | Possible                                    | Not possible                                                        |
+| Stopping it                   | Replace the identity, master and album keys | Refused by the server and peers at once, then a new epoch per album |
+
+The costs are real: enrolling a device may need the recovery secret, and a lost recovery secret can no longer be replaced from a surviving device. The escrow also needs a copy off the server ([](/design/backup-recovery/#recovery-kit)).
 
 ### Master-Key Compromise
 
@@ -279,6 +310,7 @@ Not tested, because unbuilt: master-key rotation, identity rotation and its lock
 
 ## Gaps
 
+- [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710): root keys are on every device.
 - [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361): recovery-rooted identity rotation.
 - [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477): the default album id is not stored.
 - [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): album links carry AMKs.

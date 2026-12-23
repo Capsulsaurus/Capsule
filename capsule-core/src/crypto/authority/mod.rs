@@ -21,9 +21,9 @@
 //! [`Authority`] enum lets a caller store either without naming a concrete backend.
 //!
 //! [`verify_asset`]: crate::crypto::verify_asset::verify_asset
-//! SSoT for the rules this seam encodes: [Keys — Write Authorization].
+//! SSoT for the rules this seam encodes: [Write Authorization].
 //!
-//! [Keys — Write Authorization]: https://docs/design/cryptography/keys/#write-authorization
+//! [Write Authorization]: https://docs/design/cryptography/write-authorization/
 
 mod reference;
 

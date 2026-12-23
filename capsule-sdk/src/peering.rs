@@ -33,7 +33,7 @@
 //! received asset is still re-verified by restore (ciphertext hash, STREAM tags, `verify_asset`).
 //!
 //! [Peering]: https://docs/design/peering/
-//! [device directory]: https://docs/design/cryptography/keys/#device-directory
+//! [device directory]: https://docs/design/cryptography/devices/#device-directory
 //! [backup artifact]: https://docs/design/backup-recovery/#backup-artifact
 
 pub mod channel;

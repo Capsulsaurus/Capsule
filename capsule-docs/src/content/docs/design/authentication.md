@@ -29,7 +29,7 @@ Four limits apply today, and each has an issue:
 
 ## Design
 
-The **master key** is held by the client and is the root of the account. Its identity key signs the device directory ([](/design/cryptography/keys/#device-directory)), which names the devices allowed to write. The server stores the public half as the account's **identity anchor**. Everything that changes who may write verifies under the anchor, and no credential the server checks can replace it.
+The **master key** is held by the client and is the root of the account. Its identity key signs the device directory ([](/design/cryptography/devices/#device-directory)), which names the devices allowed to write. The server stores the public half as the account's **identity anchor**. Everything that changes who may write verifies under the anchor, and no credential the server checks can replace it.
 
 ```mermaid title="What each secret can do"
 flowchart LR

@@ -15,7 +15,7 @@ governs:
   - capsule-sdk/src/directory.rs
 ---
 
-Each device has its own signing and encryption keys, listed in the account's signed device directory ([](/design/cryptography/keys/#device-directory)). Two ceremonies put a device there. The first device creates the account's keys. Every later device is admitted by one that is already listed. Coming back after losing every device is recovery and not enrollment ([](/design/backup-recovery/)).
+Each device has its own signing and encryption keys, listed in the account's signed device directory ([](/design/cryptography/devices/#device-directory)). Two ceremonies put a device there. The first device creates the account's keys. Every later device is admitted by one that is already listed. Coming back after losing every device is recovery and not enrollment ([](/design/backup-recovery/)).
 
 ## Threat
 
@@ -57,7 +57,7 @@ F1. The master key comes from the operating system's random source. The identity
 
 F2. The directory's first publish is signed by the identity key, and the account can write from then on.
 
-F3. The classical half of a device key is non-exportable in the secure element where one exists. A refusal by the element fails with an actionable error and leaves no partial state. Where the hardware path is not available both halves are software ([](/design/cryptography/keys/#device-keys)).
+F3. The classical half of a device key is non-exportable in the secure element where one exists. A refusal by the element fails with an actionable error and leaves no partial state. Where the hardware path is not available both halves are software ([](/design/cryptography/devices/#device-keys)).
 
 F4 (planned #1441). The master key, the identity key and the device keys are persisted before anything is sent, and registration carries the identity key with a proof of possession. On a provider deployment the first publish pins the anchor instead.
 

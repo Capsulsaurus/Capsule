@@ -17,6 +17,7 @@ governs:
   - capsule-core/src/crypto/keys/hybrid_sig.rs
   - capsule-core/src/crypto/keys/kem.rs
   - capsule-core/src/crypto/keys/kem_p256.rs
+  - capsule-core/src/crypto/rng.rs
 ---
 
 A photo sealed today may be opened in twenty years, by software that has since replaced half of these algorithms. The set of primitives must therefore be small, named on every stored object, and replaceable without touching what is already stored. This page is the only one that chooses a primitive. The level they aim for and the audit state of each library are [](/design/cryptography/).
@@ -27,18 +28,18 @@ Three failures are in view. An algorithm is broken later: hybrids and a suite id
 
 ## Primitives Inventory
 
-| Primitive                                  | Choice                                                              | Standard                                            | Used for                                      |
-| ------------------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------- |
-| [](#cryptographic-hash)                    | SHA-256                                                             | FIPS 180-4                                          | Content addresses, chain links                |
-| [](#key-derivation)                        | HKDF-SHA512                                                         | RFC 5869                                            | Every derived key                             |
-| [](#password-based-kdf)                    | Argon2id                                                            | RFC 9106                                            | Secrets a person types                        |
-| [](#bulk-aead)                             | AES-256-GCM, with STREAM for files                                  | SP 800-38D                                          | All user data, and key wraps                  |
-| [](#mls-control-aead)                      | ChaCha20-Poly1305                                                   | RFC 8439                                            | MLS messages                                  |
-| [](#signature-scheme)                      | Ed25519 or ECDSA P-256, **and** ML-DSA-65                           | RFC 8032, FIPS 186-5, FIPS 204                      | Identity, devices, manifests, write authority |
-| [](#kem)                                   | X25519 or P-256, **and** ML-KEM-768                                 | RFC 7748, FIPS 203, `draft-connolly-cfrg-xwing-kem` | Device and Drop keys; MLS                     |
-| [](#mls-ciphersuite)                       | `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, codepoint `0x004D` | RFC 9420                                            | Group key agreement                           |
-| [](#randomness)                            | The operating system's generator                                    |                                                     | Keys, salts, nonces                           |
-| [](/design/networking/#transport-security) | TLS 1.3                                                             | RFC 8446                                            | Transport                                     |
+| Primitive                                  | Choice and its standard                                                                                                                                                                                                                                          | Used for                                      |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| [](#cryptographic-hash)                    | [SHA-256](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) (FIPS 180-4)                                                                                                                                                                                         | Content addresses, chain links                |
+| [](#key-derivation)                        | [HKDF-SHA512](https://www.rfc-editor.org/rfc/rfc5869) (RFC 5869)                                                                                                                                                                                                 | Every derived key                             |
+| [](#password-based-kdf)                    | [Argon2id](https://www.rfc-editor.org/rfc/rfc9106) (RFC 9106)                                                                                                                                                                                                    | Secrets a person types                        |
+| [](#bulk-aead)                             | [AES-256-GCM](https://csrc.nist.gov/pubs/sp/800/38/d/final) (SP 800-38D). Files add [STREAM](https://eprint.iacr.org/2015/189) (Hoang, Reyhanitabar, Rogaway and Vizár, 2015)                                                                                    | All user data, and key wraps                  |
+| [](#mls-control-aead)                      | [ChaCha20-Poly1305](https://www.rfc-editor.org/rfc/rfc8439) (RFC 8439)                                                                                                                                                                                           | MLS messages                                  |
+| [](#signature-scheme)                      | [Ed25519](https://www.rfc-editor.org/rfc/rfc8032) (RFC 8032) or [ECDSA P-256](https://csrc.nist.gov/pubs/fips/186-5/final) (FIPS 186-5), **and** [ML-DSA-65](https://csrc.nist.gov/pubs/fips/204/final) (FIPS 204)                                               | Identity, devices, manifests, write authority |
+| [](#kem)                                   | [X-Wing](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/) (draft): [X25519](https://www.rfc-editor.org/rfc/rfc7748) (RFC 7748) **and** [ML-KEM-768](https://csrc.nist.gov/pubs/fips/203/final) (FIPS 203). In hardware, P-256 in place of X25519 | Device and Drop keys; MLS                     |
+| [](#mls-ciphersuite)                       | [MLS](https://www.rfc-editor.org/rfc/rfc9420) (RFC 9420) with a pre-standard suite, codepoint `0x004D`                                                                                                                                                           | Group key agreement                           |
+| [](#randomness)                            | The operating system's generator                                                                                                                                                                                                                                 | Keys, salts, nonces                           |
+| [](/design/networking/#transport-security) | [TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) (RFC 8446)                                                                                                                                                                                                     | Transport                                     |
 
 ## Versioning Identifiers
 
@@ -66,6 +67,8 @@ Suite ids are Capsule's own and unrelated to MLS ciphersuite codepoints.
 
 SHA-256 is used throughout, because every target has hardware for it and a content address must mean the same thing to every reader. MLS uses SHA-256 internally, which is independent of this use.
 
+**In code:** :source[hash_bytes]{file="capsule-core/src/crypto/hash.rs"} and :source[hash_reader]{file="capsule-core/src/crypto/hash.rs"}. **Main callers:** :source[verify_asset]{file="capsule-core/src/crypto/verify_asset.rs"}, sealing in :source[encrypt_asset_with_prefix]{file="capsule-core/src/crypto/encryption/stream.rs"}, the server's :source[recompute_hash]{file="capsule-server/src/upload/finalize.rs"} and its periodic :source[rehash]{file="capsule-server/src/scrub/mod.rs"}.
+
 :::rules[Hash]{complete}
 
 H1. A content address is SHA-256. It is the value the signed manifest commits to and an upload is checked against.
@@ -75,6 +78,8 @@ H1. A content address is SHA-256. It is the value the signed manifest commits to
 ### Key Derivation
 
 HKDF-SHA512 keeps a 256-bit margin against Grover's search. The danger in a key schedule is not the function but two derivations meeting: the same key for two purposes, or for two objects. A label separates purposes and a salt separates objects.
+
+**In code:** :source[hkdf_sha512]{file="capsule-core/src/crypto/kdf.rs"} and :source[derive_key32]{file="capsule-core/src/crypto/kdf.rs"}. **Main callers:** album keys in :source[derive_scoped]{file="capsule-core/src/crypto/keys/album.rs"}, the :source[MasterKey]{file="capsule-core/src/crypto/keys/master.rs"} seals, share links in :source[link_wrap_key]{file="capsule-core/src/sharing/mod.rs"}.
 
 :::rules[Derivation]{complete}
 
@@ -116,7 +121,11 @@ The floor is not the defence against guessing. That is fixed by the cost the hon
 
 ::source{file="capsule-core/src/crypto/primitives.rs" symbol="DeviceTier"}
 
-The low tier uses 128 MiB and 3 passes, the normal tier 256 MiB and 3, the desktop tier 512 MiB and 4, all with one lane.
+The bounds above are a design and not yet in code ([#1478](https://github.com/Capsulsaurus/Capsule/issues/1478)). What a writer uses today is its device's tier, and every tier is inside them:
+
+::source{file="capsule-core/src/crypto/primitives.rs" symbol="params"}
+
+**In code:** :source[wrap]{file="capsule-core/src/crypto/pwkdf.rs"}, :source[unwrap]{file="capsule-core/src/crypto/pwkdf.rs"} and :source[WrappedSecret]{file="capsule-core/src/crypto/pwkdf.rs"}. **Main callers:** the recovery escrow in :source[escrow_master_key]{file="capsule-core/src/backup/mod.rs"}, the device's :source[AccountFile]{file="capsule-core/src/crypto/keys/keystore.rs"}, share links in :source[encapsulate_scope]{file="capsule-core/src/sharing/mod.rs"}.
 
 :::rules[Password wraps]{complete}
 
@@ -136,9 +145,30 @@ P6. A writer never emits parameters that an older reader in the supported window
 
 ### Bulk AEAD
 
-AES-256-GCM is accelerated on every target. It has two well-known weaknesses. A repeated nonce under one key breaks it, so the key schedule gives every seal its own key ([](/design/cryptography/encryption/#asset-key-derivation)). It does not commit to its key, so one ciphertext can be made to open under two keys, which is what the blob commitment is for.
+AES-256-GCM is accelerated on every target. A file is sealed in chunks with the STREAM construction, in the `StreamBE32` layout of the RustCrypto [`aead` crate](https://github.com/RustCrypto/traits/blob/aead-v0.5.2/aead/src/stream.rs#L361-L450): each chunk's nonce is a random 7-byte prefix, a 4-byte big-endian counter and a 1-byte flag on the last chunk. Chunks therefore cannot be reordered, and a cut file does not open. The frame is [](/design/cryptography/encryption/#stream-construction).
+
+GCM has two well-known weaknesses, and each has its answer here:
+
+| Weakness                                                                              | What an attacker gains                                         | Answer                                                                                                                                      | State               |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| **A repeated nonce breaks the key.** Two seals under one key and nonce                | The difference of the two plaintexts, and the power to forge   | A new key for every seal, so a nonce would have to repeat together with its key ([](/design/cryptography/encryption/#asset-key-derivation)) | Built (:rule[A1])   |
+| **It does not commit to its key.** One ciphertext can be built to open under two keys | Two recipients see different photos behind one content address | A commitment to the key in the blob's header ([](/design/cryptography/encryption/#key-commitment))                                          | Planned (:rule[A4]) |
+
+**In code:** :source[encrypt_asset]{file="capsule-core/src/crypto/encryption/stream.rs"} and :source[decrypt_chunk]{file="capsule-core/src/crypto/encryption/stream.rs"} for files, :source[seal_blob]{file="capsule-core/src/crypto/encryption/blob.rs"} for metadata, :source[seal_file_key]{file="capsule-core/src/crypto/encryption/keywrap.rs"} for wraps. **Main callers:** the re-keying :source[encrypt_asset_rekey_stream]{file="capsule-core/src/crypto/encryption/rekey.rs"}, which import uses, and :source[open_remote_original_from]{file="capsule-library/src/lifecycle/sync_apply.rs"} when a photo is fetched.
 
 **Limits.** A STREAM file key seals one file, at most 2^32 chunks. What bounds the number of seals is the fresh value folded into each key. Two encryptions of one file id under one album key collide completely, key and nonce, if they draw the same 7-byte prefix. After _n_ such draws the chance is about n²/2^57: 2^-37 for 1,000 rewrites of one asset in one epoch. A metadata blob or a master-key seal draws 12 bytes, so its chance is about n²/2^97.
+
+**Why not another AEAD.** Each alternative was compared on the two weaknesses above, since they are the only reasons to leave GCM.
+
+| Candidate                                                                       | A repeated nonce                                | Commits to its key      | Rust implementation           | Verdict                                                                            |
+| ------------------------------------------------------------------------------- | ----------------------------------------------- | ----------------------- | ----------------------------- | ---------------------------------------------------------------------------------- |
+| AES-256-GCM with a key per seal (chosen)                                        | Does not arise while keys are fresh             | No, so a header adds it | Audited in an earlier release | Kept                                                                               |
+| [AES-256-GCM-SIV](https://www.rfc-editor.org/rfc/rfc8452)                       | Shows only that two plaintexts are equal        | No                      | Unaudited                     | Two passes over every chunk, against a repeat that a key per seal already prevents |
+| [XAES-256-GCM](https://c2sp.org/XAES-256-GCM)                                   | Unlikely: 192-bit nonce, a key derived per seal | No                      | Unaudited                     | Gives what the key schedule already gives                                          |
+| [XChaCha20-Poly1305](https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/) | Unlikely: 192-bit nonce                         | No                      | Audited                       | An expired draft, for no gain                                                      |
+| [AEGIS-256](https://www.rfc-editor.org/rfc/rfc10032)                            | Unlikely: 256-bit nonce                         | Not relied on here      | Not assessed                  | Young, and a second construction to audit                                          |
+
+None removes the need for the commitment, so GCM stays. The suite identifier lets a later one be adopted without touching stored blobs.
 
 :::rules[Bulk AEAD]{complete}
 
@@ -158,7 +188,15 @@ ChaCha20-Poly1305 comes with the [](#mls-ciphersuite). It protects MLS messages 
 
 ### Signature Scheme
 
-What decides the scheme is how long a signature must hold, not who makes it.
+A hybrid signature is two signatures over the same bytes, one classical and one post-quantum, and it is valid only if both are. What decides today whether a signature is hybrid is how long it must hold, not who makes it. Hybrid for everything is proposed (:adr[0051], [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711)).
+
+| Signature                                               | Must hold for   | Scheme today                                       |
+| ------------------------------------------------------- | --------------- | -------------------------------------------------- |
+| Identity, devices, manifests, albums, backups, receipts | Decades         | Ed25519 or P-256, **and** ML-DSA-65                |
+| Access tokens, federation requests and capabilities     | Minutes to days | Ed25519                                            |
+| MLS leaves                                              | One membership  | Ed25519, bound to the device by a hybrid signature |
+
+**In code:** :source[HybridSigningKey]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}, :source[HybridVerifyingKey]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"} and, with a secure element, :source[P256HybridSigningKey]{file="capsule-core/src/crypto/keys/p256.rs"}. **Main callers:** the :source[DeviceDirectory]{file="capsule-core/src/crypto/keys/directory.rs"}, manifests through :source[verify_asset]{file="capsule-core/src/crypto/verify_asset.rs"}, and album epochs in :source[Authority]{file="capsule-core/src/crypto/authority/mod.rs"}.
 
 :::rules[Signatures]{complete}
 
@@ -166,37 +204,84 @@ G1. A long-lived signature is hybrid, and both halves must verify over the same 
 
 G2. A signature that lives for minutes or days is Ed25519 alone: access tokens, and server-to-server requests and capabilities ([](/design/federation/#federation-capabilities)).
 
-G3. A key accepts only a signature whose classical half is the algorithm the key declares.
+G3. A public key declares its classical algorithm, and accepts only signatures made with that algorithm.
 
-G4. A hybrid public key is `classical || ml_dsa_65`. The last 1,952 bytes are ML-DSA-65, and the rest is Ed25519 if it has 32 bytes and P-256 in compressed SEC1 form if it has 33. No other length decodes. A third classical algorithm needs a new `crypto_suite_id` with an explicit tag, never a third length.
+G4. A hybrid public key is `classical || ml_dsa_65`, and its length says which classical algorithm it has:
 
-G5 (planned #1589). A P-256 half verifies only in its low-S form, and every signer converts the element's output to it before it leaves Capsule's code. Without this rule anyone could turn one valid signature into a second, and a record whose hash covers its signatures would get two identities.
+| Classical part | Bytes                                                                                  | ML-DSA-65 part                                                      |
+| -------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Ed25519        | :size[ED_PK_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}                    | :size[ML_PK_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"} |
+| P-256          | :size[P256_PK_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"}, compressed SEC1 | :size[ML_PK_LEN]{file="capsule-core/src/crypto/keys/hybrid_sig.rs"} |
+
+No other length decodes. A third classical algorithm needs a new `crypto_suite_id` with an explicit tag, never a third length.
+
+G5 (planned #1589). A P-256 half verifies only in its low-S form, and every signer converts the secure element's output to that form before it leaves Capsule's code.
 
 G6 (planned #1507). Every signed object states its kind and version in what is signed, so no signature can be read as another object's. Today a few objects carry a context prefix, and most are distinguished only by their fields.
 
 :::
 
-Details a reviewer will ask for. ML-DSA-65 is the deterministic variant with an empty context. Ed25519 verification is the standard one, not the strict one that also refuses small-order keys. A P-256 half is DER-encoded ECDSA over SHA-256. **Today both low-S and high-S forms are accepted**, so a P-256 signature is not unique until :rule[G5] is built: anyone can turn one into a second that also verifies. The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
+:::background[What a low-S signature is, and why it matters]
+
+An ECDSA signature is a pair of numbers `(r, s)`. For every valid pair, `(r, n - s)` is valid too, where `n` is a constant of the curve. Anyone can compute the second from the first without the key. "Low-S" means accepting only the smaller of the two, so that a message and a key have one accepted form for each signature made. Bitcoin adopted the rule for the same reason ([BIP 62](https://github.com/bitcoin/bips/blob/master/bip-0062.mediawiki#low-s-values-in-signatures)).
+
+It matters here because a record's hash can cover its signatures. With both forms accepted, one record could be given two hashes, and so two identities. Forging is not at stake: the message and the signer stay the same. Secure elements return either form, and the library Capsule uses accepts both, so Capsule has to convert.
+
+:::
+
+Details a reviewer will ask for:
+
+- ML-DSA-65 is the deterministic variant with an empty context.
+- Ed25519 verification is the standard one, not the strict one that also refuses small-order keys.
+- A P-256 half is DER-encoded ECDSA over SHA-256. **Both low-S and high-S forms are accepted** until :rule[G5] is built. The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
+- The maintainers of the `p256` crate [advise against P-256 for new applications](https://github.com/RustCrypto/elliptic-curves/tree/master/p256) as a precaution, over reports they have not assessed. Capsule uses it only where a secure element offers nothing else, and never alone.
 
 The MLS leaf key is Ed25519 because the ciphersuite fixes it ([](/design/cryptography/mls/#identity-binding)).
 
 ### KEM
 
-The device encryption key and the Drop Key are X-Wing: X25519 and ML-KEM-768 joined by SHA3-256. A device whose secure element holds the classical half uses P-256 in place of X25519. Elements offer P-256 and not X25519, and that variant is Capsule's own:
+A KEM, or key encapsulation mechanism, lets a sender make a fresh 32-byte secret that only the holder of a private key can recover. Capsule uses one wherever a key is sent to someone who is not there: to another device of the account, or by a guest to the owner of an upload link.
+
+The device encryption key and the Drop Key are X-Wing, which runs X25519 and ML-KEM-768 side by side and hashes both results into one secret. Secure elements offer P-256 and not X25519, so a device that keeps the classical half in hardware uses P-256 in its place. That variant is Capsule's own:
 
 ```text
-shared = SHA3-256(ss_mlkem || ss_p256 || ct_p256 || pk_p256 || "Capsule-P256-hybrid-KEM-v1")
+shared = SHA3-256(ss_mlkem || ss_p256 || ct_p256 || pk_p256 || label)
 ```
+
+| Name       | What it is                                                                                                                                 |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ss_mlkem` | The shared secret that ML-KEM-768 produced, 32 bytes                                                                                       |
+| `ss_p256`  | The shared secret of the P-256 Diffie-Hellman exchange, :size[P256_SS_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}                |
+| `ct_p256`  | The P-256 half of the ciphertext: the sender's one-time public key, :size[P256_POINT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} |
+| `pk_p256`  | The P-256 half of the recipient's public key, :size[P256_POINT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"}                       |
+| `label`    | `Capsule-P256-hybrid-KEM-v1`, so that this secret never equals one X-Wing makes                                                            |
+
+Hashing both secrets means an attacker needs both to compute the result. The P-256 ciphertext and key are hashed too, because the exchange alone does not tie its secret to them. ML-KEM's are left out, as in X-Wing, because ML-KEM already does.
+
+**Why SHA3-256** and not the SHA-256 used elsewhere: X-Wing specifies it, and its security proof is about that choice. SHA3 also has no length extension, so a plain hash of secret-first input is safe without HMAC. The variant follows X-Wing to stay close to something that was analysed.
+
+It is still not that thing. It will be replaced by the published `MLKEM768-P256` of [draft-irtf-cfrg-concrete-hybrid-kems](https://datatracker.ietf.org/doc/draft-irtf-cfrg-concrete-hybrid-kems/), section 4.1, before the format is frozen ([#1712](https://github.com/Capsulsaurus/Capsule/issues/1712)).
+
+**In code:** :source[DekKeypair]{file="capsule-core/src/crypto/keys/kem.rs"} and :source[encapsulate_to_public]{file="capsule-core/src/crypto/keys/kem.rs"} for X-Wing, :source[P256HybridDek]{file="capsule-core/src/crypto/keys/kem_p256.rs"} and :source[combiner]{file="capsule-core/src/crypto/keys/kem_p256.rs"} for the variant. **Main callers:** the directory's :source[DekPublic]{file="capsule-core/src/crypto/keys/directory.rs"}, which picks one, and :source[open_drop_key]{file="capsule-core/src/drop/mod.rs"} for guest drops.
 
 :::rules[KEM]{complete}
 
 E1. The two compositions have different public key and ciphertext lengths, and the length selects one. A key of any other length is refused.
 
+| Composition   | Public key                                                                  | Ciphertext                                                                      |
+| ------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| X-Wing        | :size[DEK_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}           | :size[DEK_CIPHERTEXT_LEN]{file="capsule-core/src/crypto/keys/kem.rs"}           |
+| P-256 variant | :size[DEK_P256_PUBLIC_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} | :size[DEK_P256_CIPHERTEXT_LEN]{file="capsule-core/src/crypto/keys/kem_p256.rs"} |
+
 :::
 
 ### MLS Ciphersuite
 
-The suite is X-Wing from `draft-mahy-mls-xwing`, which OpenMLS ships through libcrux. Capsule turns on the cargo feature named `draft-ietf-mls-pq-ciphersuites` on OpenMLS's component crates, because that is the feature that contains this suite. It does not use that draft's other suites. Moving to a ratified suite is [](/design/cryptography/mls/#ciphersuite-binding).
+The suite is `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, codepoint `0x004D`: X-Wing for key agreement, ChaCha20-Poly1305 for messages, Ed25519 for leaves. OpenMLS ships it through libcrux.
+
+**No current draft contains it.** It came from [draft-mahy-mls-xwing](https://datatracker.ietf.org/doc/draft-mahy-mls-xwing/), which [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites/) replaced with other suites. The OpenMLS [changelog](https://github.com/openmls/openmls/blob/main/traits/CHANGELOG.md) says so too. The cargo feature Capsule turns on has the second draft's name because that feature also carries this suite. The nearest suites of that draft are `0x0011` (X-Wing with AES-256-GCM and Ed25519) and `0x0021` (ML-KEM-768 with ML-DSA-65). Moving to a ratified suite is [](/design/cryptography/mls/#ciphersuite-binding).
+
+**In code:** :source[PINNED_CIPHERSUITE_ID]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"}. **Main callers:** :source[OpenMlsAuthority]{file="capsule-core/src/crypto/authority/openmls_authority/mod.rs"}, which no client uses yet.
 
 :::rules[MLS suite]{complete}
 
@@ -205,6 +290,8 @@ M1. Every group runs `0x004D`, and every leaf advertises that suite and no other
 :::
 
 ### Randomness
+
+**In code:** :source[fill]{file="capsule-core/src/crypto/rng.rs"} and :source[random_array]{file="capsule-core/src/crypto/rng.rs"}. **Main callers:** everything that makes a key, a salt or a nonce.
 
 :::rules[Randomness]{complete}
 
@@ -227,6 +314,8 @@ Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against pu
 
 ## Gaps
 
+- [#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), [#1712](https://github.com/Capsulsaurus/Capsule/issues/1712): hybrid signatures everywhere, and a published P-256 KEM.
+- [#1589](https://github.com/Capsulsaurus/Capsule/issues/1589): low-S signatures.
 - [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478): the Argon2id bounds are not enforced.
 - [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): verifier salts.
 - [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507): signature contexts.

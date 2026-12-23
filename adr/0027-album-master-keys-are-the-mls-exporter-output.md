@@ -4,7 +4,7 @@
 - **Date:** 2026-11-20
 - **Supersedes:** —
 - **Superseded by:** —
-- **Contract:** [Cryptography — Keys § Where an AMK Comes From](../capsule-docs/src/content/docs/design/cryptography/keys.md#where-an-amk-comes-from), [§ Key Delivery and Who May Send It](../capsule-docs/src/content/docs/design/cryptography/keys.md#key-delivery-and-who-may-send-it)
+- **Contract:** [Cryptography — Album Keys § Where an AMK Comes From](../capsule-docs/src/content/docs/design/cryptography/album-keys.md#where-an-amk-comes-from), [§ Key Delivery and Who May Send It](../capsule-docs/src/content/docs/design/cryptography/album-keys.md#key-delivery-and-who-may-send-it)
 - **Issues:** #1209
 
 ## Context

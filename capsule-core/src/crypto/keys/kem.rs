@@ -3,7 +3,7 @@
 //! The DEK is the device's key-encapsulation key: a sender encapsulates a shared secret
 //! to the device's public key, and the device decapsulates it with its private key. In
 //! Capsule it carries key wraps to a device and underlies MLS HPKE
-//! (SSoT: [Cryptography — Keys § Device Keys], [Primitives § KEM]).
+//! (SSoT: [Cryptography — Devices § Device Keys], [Primitives § KEM]).
 //!
 //! This is the hybrid the design's `crypto_suite_id = 0x0001` declares: **X-Wing**
 //! (`draft-connolly-cfrg-xwing-kem`), combining the post-quantum **ML-KEM-768** half with the
@@ -15,7 +15,7 @@
 //! restores verbatim. The seam (`encapsulate`/`decapsulate` over byte strings) is unchanged
 //! from the earlier ML-KEM-only stand-in, so callers are unaffected by the upgrade.
 //!
-//! [Cryptography — Keys § Device Keys]: https://docs/design/cryptography/keys/#device-keys
+//! [Cryptography — Devices § Device Keys]: https://docs/design/cryptography/devices/#device-keys
 //! [Primitives § KEM]: https://docs/design/cryptography/primitives/#kem
 
 use ml_kem::kem::Decapsulate;

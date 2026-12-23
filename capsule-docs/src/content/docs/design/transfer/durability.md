@@ -59,7 +59,7 @@ V3 (planned #1631). `/v1/storage/verify` answers `durable` for every declared bl
 
 V4 (planned #1369). The verdict of :rule[V3] also carries `deep = intact` for the original, from a check made after the receipt was issued. A missing or throttled deep result retains the original.
 
-V5. `verify_asset` accepts the asset ([](/design/cryptography/keys/#write-authorization)).
+V5. `verify_asset` accepts the asset ([](/design/cryptography/write-authorization/)).
 
 V6. Every other outcome retains the bytes: a transport failure, a non-durable verdict, an unverified receipt. The client retries with backoff, so a server that withholds receipts never becomes the sole holder of an only copy.
 

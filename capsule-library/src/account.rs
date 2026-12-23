@@ -17,9 +17,9 @@
 //! DSK, which is every library created before this record existed, and an element offered on
 //! reopen is ignored for it. A library with one refuses to open without its element: falling
 //! back to the software DSK would change the key the device directory publishes (SSoT:
-//! [Cryptography — Keys § Device Keys]).
+//! [Cryptography — Devices § Device Keys]).
 //!
-//! [Cryptography — Keys § Device Keys]: https://docs/design/cryptography/keys/#device-keys
+//! [Cryptography — Devices § Device Keys]: https://docs/design/cryptography/devices/#device-keys
 
 use std::fs;
 use std::path::{Path, PathBuf};

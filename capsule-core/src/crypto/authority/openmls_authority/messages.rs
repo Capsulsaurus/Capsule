@@ -2,7 +2,7 @@
 //! and the per-album [`HistoryPolicy`] that governs what a joiner is entitled to.
 //!
 //! SSoT: [Cryptography — MLS § History Delivery](https://docs/design/cryptography/mls/#history-delivery-for-new-joiners)
-//! and [Keys — AMKs](https://docs/design/cryptography/keys/#album-master-keys-amks) (the
+//! and [Album Keys — AMKs](https://docs/design/cryptography/album-keys/#album-master-keys-amks) (the
 //! read/write capability split).
 //!
 //! Three payloads ride the group's encrypted application-message channel:
@@ -27,7 +27,7 @@
 //!
 //! All are wrapped in [`MlsAppPayload`] so one deprotected application message self-describes which
 //! kind it is. The AMK content key itself is owned by
-//! [Keys — AMKs](https://docs/design/cryptography/keys/#album-master-keys-amks); this module owns
+//! [Album Keys — AMKs](https://docs/design/cryptography/album-keys/#album-master-keys-amks); this module owns
 //! only the *delivery envelope*.
 
 use serde::{Deserialize, Serialize};
@@ -84,11 +84,11 @@ pub struct AlbumKeyDistribution {
 
 /// The per-epoch **write capability** delivery: the private half of the write-tier signing
 /// keypair the committer minted for `amk_version`, sent over an MLS application message to the
-/// epoch's writers (SSoT: [Keys — AMKs], "distributed via MLS to writers only"). The public half
+/// epoch's writers (SSoT: [Album Keys — AMKs], "distributed via MLS to writers only"). The public half
 /// is attested by the epoch's commit (authenticated AAD), so this message is the *only* way a
 /// member obtains signing capability — it is never derivable from group secrets.
 ///
-/// [Keys — AMKs]: https://docs/design/cryptography/keys/#album-master-keys-amks
+/// [Album Keys — AMKs]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteTierDistribution {
     /// The epoch this write-tier key signs for.

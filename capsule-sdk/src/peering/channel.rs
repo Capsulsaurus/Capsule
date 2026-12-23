@@ -63,7 +63,7 @@
 //! address. Every check runs against the identity the handshake verified
 //! ([`PeerChannel::peer`]), never against a device id a frame claims.
 //!
-//! [device directory]: https://docs/design/cryptography/keys/#device-directory
+//! [device directory]: https://docs/design/cryptography/devices/#device-directory
 
 use std::collections::BTreeMap;
 use std::fmt;

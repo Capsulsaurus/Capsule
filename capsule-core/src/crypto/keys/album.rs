@@ -4,10 +4,10 @@
 //! epoch** (`AMK_v{n}`) — never derived from MLS ratchet state. Per-file and per-blob
 //! keys are derived from the AMK via HKDF-SHA512 with a scope-unique salt (the file/blob
 //! UUID with the write's fresh nonce folded in, so a same-id rewrite re-rolls the key) and
-//! a versioned label (SSoT: [Cryptography — Keys § Album Master Keys] and
+//! a versioned label (SSoT: [Cryptography — Album Keys § Album Master Keys] and
 //! [Encryption § Asset Key Derivation]).
 //!
-//! [Cryptography — Keys § Album Master Keys]: https://docs/design/cryptography/keys/#album-master-keys-amks
+//! [Cryptography — Album Keys § Album Master Keys]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
 //! [Encryption § Asset Key Derivation]: https://docs/design/cryptography/encryption/#asset-key-derivation
 
 use serde::{Deserialize, Serialize};

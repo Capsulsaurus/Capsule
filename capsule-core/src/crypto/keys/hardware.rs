@@ -1,4 +1,4 @@
-//! Hardware-bound device signing (SSoT: [Cryptography — Keys § Device Keys]).
+//! Hardware-bound device signing (SSoT: [Cryptography — Devices § Device Keys]).
 //!
 //! The design binds the device signing key (DSK) to a per-platform secure element — Secure
 //! Enclave (iOS), StrongBox (Android), TPM (desktop) — so the private key never leaves
@@ -13,7 +13,7 @@
 //! adapts it to [`Signer`]. The per-platform round-trip + non-exportability harness is owned by
 //! the design (`keys.md` Validation); the in-process contract is exercised here against a mock.
 //!
-//! [Cryptography — Keys § Device Keys]: https://docs/design/cryptography/keys/#device-keys
+//! [Cryptography — Devices § Device Keys]: https://docs/design/cryptography/devices/#device-keys
 
 use std::sync::Arc;
 
@@ -54,9 +54,9 @@ pub trait HardwareSigner: Send + Sync {
 /// ECDH, TPM 2.0 ECDH), so the DEK's X25519 half of [the X-Wing KEM](super::DekKeypair) is replaced by a
 /// hardware-held P-256 static key while the ML-KEM-768 half stays software-sealed. The element
 /// holds the P-256 private key and performs the ECDH so it never leaves hardware; Rust drives the
-/// ML-KEM half and the hybrid combiner (SSoT: [Cryptography — Keys § Device Keys]).
+/// ML-KEM half and the hybrid combiner (SSoT: [Cryptography — Devices § Device Keys]).
 ///
-/// [Cryptography — Keys § Device Keys]: https://docs/design/cryptography/keys/#device-keys
+/// [Cryptography — Devices § Device Keys]: https://docs/design/cryptography/devices/#device-keys
 pub trait HardwareKeyAgreement: Send + Sync {
     /// Generate (or bind to) the hardware P-256 key-agreement keypair for `key_alias`, returning
     /// its public key as **uncompressed SEC1 / x9.63** (`0x04‖x‖y`, 65 bytes — the form Secure

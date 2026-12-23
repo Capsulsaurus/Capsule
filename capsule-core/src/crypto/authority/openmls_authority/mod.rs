@@ -40,7 +40,7 @@
 //!   the server-authoritative commit chain, plus the lost-commit retry primitive.
 //!
 //! SSoT: [Cryptography — MLS](https://docs/design/cryptography/mls/),
-//! [Keys — Write Authority](https://docs/design/cryptography/keys/#write-authorization),
+//! [Write Authorization](https://docs/design/cryptography/write-authorization/),
 //! [MLS Resilience](https://docs/design/mls-resilience/),
 //! [Versioning — Album Upgrade Ceremony](https://docs/design/versioning/#album-upgrade-ceremony).
 
@@ -1047,7 +1047,7 @@ impl OpenMlsAuthority {
 
     /// Build the [`WriteTierDistribution`] application message delivering `version`'s write-tier
     /// **private** half to the epoch's writers — the only vehicle by which signing capability
-    /// exists (SSoT: [Keys — AMKs], "distributed via MLS to writers only").
+    /// exists (SSoT: [Album Keys — AMKs], "distributed via MLS to writers only").
     ///
     /// **Writer-set seam:** the recipient set is [`writers()`](Self::writers). Today that is every
     /// member, so the delivery is a single group-encrypted application message; when the roles
@@ -1055,7 +1055,7 @@ impl OpenMlsAuthority {
     /// encryption key) instead of the group channel — the seam is this method's send-path, not the
     /// message shape.
     ///
-    /// [Keys — AMKs]: https://docs/design/cryptography/keys/#album-master-keys-amks
+    /// [Album Keys — AMKs]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
     fn build_write_tier_distribution(&mut self, version: AmkVersion) -> Result<MlsMessageOut> {
         let seed = self
             .epochs

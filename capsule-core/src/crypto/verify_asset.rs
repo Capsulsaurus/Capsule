@@ -1,4 +1,4 @@
-//! The single asset-acknowledgement chokepoint (SSoT: [Keys — Write Authorization]).
+//! The single asset-acknowledgement chokepoint (SSoT: [Write Authorization]).
 //!
 //! `verify_asset` is the **only** path by which a client accepts an asset into its trusted
 //! set. It returns one of three outcomes — never a silent drop, never a silent accept:
@@ -14,7 +14,7 @@
 //! [`AlbumAuthority`]), never the server. It ships with an exhaustive negative-case test
 //! surface, since every negative is a real damage scenario.
 //!
-//! [Keys — Write Authorization]: https://docs/design/cryptography/keys/#write-authorization
+//! [Write Authorization]: https://docs/design/cryptography/write-authorization/
 
 use uuid::Uuid;
 

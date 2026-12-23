@@ -25,6 +25,7 @@ The server may reorder, withhold and replay. A member may send any message the p
 
 - **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
 - **A receiving member does not verify a new leaf's hybrid binding**, and neither does a joiner. Only the device that adds a leaf does. Everyone else admits the leaf on Ed25519 alone (:rule[B3]).
+- **The binding itself is too narrow** against an attacker who can forge Ed25519 ([](#identity-binding)).
 - **Nothing checks that a committer was entitled to commit** ([](/design/cryptography/album-keys/#who-may-commit)), or that a key delivery came from the committer ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
 - **The history policy is told to the joiner, not bound into the group.**
 - **MLS secrecy does not extend to photos** ([](#forward-secrecy--post-compromise-security)).
@@ -41,7 +42,9 @@ S1. A group runs the suite of [](/design/cryptography/primitives/#mls-ciphersuit
 
 ## Identity Binding
 
-The suite signs with Ed25519 alone, so MLS by itself says nothing post-quantum about who is in the group. Capsule puts that in the leaf's credential: the device's DSK signs the leaf key with both halves, and the DSK is in the user's directory, which the identity key signs. A forged leaf then needs both algorithms broken.
+The suite signs with Ed25519 alone, so MLS by itself says nothing post-quantum about who is in the group. Capsule puts that in the leaf's credential: the device's DSK signs the leaf key with both halves, and the DSK is in the user's directory, which the identity key signs. Adding a device whose key was never bound then needs both algorithms broken.
+
+**The binding does not cover the keys a Welcome is encrypted to.** A KeyPackage carries an init key and an encryption key, and only the leaf's Ed25519 key signs those. An attacker who breaks Ed25519 can copy a genuine binding out of a published KeyPackage, put their own encryption keys beside it, and be sent the next epoch's secrets. The binding must cover the whole KeyPackage, or the leaf key must itself be post-quantum, before any production album is a group ([#1711](https://github.com/Capsulsaurus/Capsule/issues/1711), :adr[0051]).
 
 ```mermaid title="From a user's identity to a leaf"
 flowchart LR
