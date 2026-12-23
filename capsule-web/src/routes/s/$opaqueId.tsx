@@ -25,12 +25,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
     decryptShareBlob,
-    initShareWasm,
     loadShare,
     openShare,
     type ShareMetadata,
     shareOpenCode,
 } from '@/lib/share-open';
+import { openApi } from '@/lib/wasm';
 
 export const Route = createFileRoute('/s/$opaqueId')({
     component: ShareViewer,
@@ -81,7 +81,7 @@ function ShareViewer() {
             passphrase: string | null,
         ): Promise<'ok' | 'wrong' | 'error'> => {
             try {
-                await initShareWasm();
+                const api = await openApi(SHARE_BASE);
                 // Opening validates the fragment secret (and passphrase) client-side. With the
                 // scope open we decrypt each covered image blob in the browser: fetch the
                 // ciphertext, derive the per-file key from the scope, STREAM-decrypt via
@@ -104,12 +104,9 @@ function ShareViewer() {
                             // stay as their (privacy-stripped) metadata card.
                             if (!asset.contentType.startsWith('image/')) return;
                             try {
-                                const blobRes = await fetch(
-                                    `${SHARE_BASE}/s/${opaqueId}/blob/${asset.contentHash}`,
-                                );
-                                if (!blobRes.ok) return;
-                                const ciphertext = new Uint8Array(
-                                    await blobRes.arrayBuffer(),
+                                const ciphertext = await api.shareBlob(
+                                    opaqueId,
+                                    asset.contentHash,
                                 );
                                 const plaintext = decryptShareBlob(
                                     scope,
@@ -151,10 +148,8 @@ function ShareViewer() {
                 return;
             }
             try {
-                await initShareWasm();
                 const loaded = await loadShare(
-                    fetch,
-                    SHARE_BASE,
+                    await openApi(SHARE_BASE),
                     opaqueId,
                     fragment,
                 );

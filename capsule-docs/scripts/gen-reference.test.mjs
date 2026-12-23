@@ -777,6 +777,19 @@ describe('the SDK pages', () => {
         expect(scope.members[0].doc).toBe('');
     });
 
+    it('reads an interface and a public constructor of a wasm digest', () => {
+        const page = renderWasmPage(
+            wasm,
+            parseWasmSurface(
+                'export interface Tokens {\n    readonly device?: string | null;\n}\n' +
+                    'export class Api {\n    constructor(base: string);\n}\n',
+            ),
+        );
+        expect(page).toContain('## Interfaces');
+        expect(page).toContain('readonly device?: string | null;');
+        expect(page).toContain('constructor(base: string);');
+    });
+
     it('refuses a wasm digest line it does not recognize', () => {
         expect(() =>
             parseWasmSurface('export const answer: number;\n'),

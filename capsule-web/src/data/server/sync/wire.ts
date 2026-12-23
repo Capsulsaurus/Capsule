@@ -4,9 +4,8 @@
  * This module used to be a hand-rolled Protobuf + gRPC-web codec: 410 lines of varint and
  * length-delimited framing, written because browsers cannot speak native gRPC and pulling a
  * `protobuf-es`/`connect-web` toolchain into the bun build to read a handful of fields was not
- * worth it. The feed is REST/JSON now and the whole codec is gone — the
- * server's own OpenAPI document is the contract, `JSON.parse` is the parser, and the framing
- * problem does not exist.
+ * worth it. The feed is REST/JSON now and the whole codec is gone: the generated client reads the
+ * page, and what is left is its shape in this module's terms.
  *
  * What is kept is the **shape** these types present to `store.ts`, so the store's validation
  * rules — forward-version rejection and per-album anti-rewind — are unchanged by the transport
@@ -15,6 +14,11 @@
  * INVARIANT — the signed `AssetManifest` (`manifestCbor`) and the encrypted metadata blob travel
  * as OPAQUE values and are never decoded here: the browser holds no album keys (`gateway.ts`).
  */
+
+import type {
+    SyncEntry as ContractEntry,
+    SyncPageResponse,
+} from '@/generated/wasm/capsule_wasm';
 
 /** What changed for an asset, as `WireChangeKind` spells it on the wire. */
 export enum ChangeKind {
@@ -100,34 +104,6 @@ export interface SyncRequest {
     pageSize?: number;
 }
 
-/** The document's `SyncBlobRef`, before it is grouped by role. */
-interface WireBlobRef {
-    role: string;
-    hash: string;
-    size: number;
-}
-
-/** The document's `SyncEntry`. */
-interface WireSyncEntry {
-    asset_id: string;
-    album_id: string;
-    protocol_version: string;
-    sync_seq: number;
-    change: string;
-    manifest_cbor?: string | null;
-    metadata_blob?: string | null;
-    blobs: WireBlobRef[];
-    original_held: boolean;
-    changed_at: string;
-}
-
-/** The document's `SyncPageResponse`. */
-interface WireSyncPage {
-    entries: WireSyncEntry[];
-    next_cursor: string;
-    has_more: boolean;
-}
-
 /** A page body that is not the shape the contract promises. */
 export class SyncDecodeError extends Error {
     constructor(message: string) {
@@ -136,41 +112,12 @@ export class SyncDecodeError extends Error {
     }
 }
 
-/** Read a wire role, refusing one the closed enum does not name. */
-function decodeRole(role: string): BlobRole {
-    switch (role) {
-        case 'original':
-            return BlobRole.Original;
-        case 'derivative':
-            return BlobRole.Derivative;
-        case 'metadata':
-            return BlobRole.Metadata;
-        case 'provenance':
-            return BlobRole.Provenance;
-        case 'backup':
-            return BlobRole.Backup;
-        default:
-            throw new SyncDecodeError(
-                `unknown blob role ${JSON.stringify(role)}`,
-            );
-    }
-}
-
-/** Read a wire change kind, refusing one the closed enum does not name. */
-function decodeChange(change: string): ChangeKind {
-    switch (change) {
-        case 'created':
-            return ChangeKind.Created;
-        case 'updated':
-            return ChangeKind.Updated;
-        case 'deleted':
-            return ChangeKind.Deleted;
-        default:
-            throw new SyncDecodeError(
-                `unknown change kind ${JSON.stringify(change)}`,
-            );
-    }
-}
+/** Every change kind, by its wire spelling: the contract's enum is closed. */
+const CHANGE_KINDS: Record<ContractEntry['change'], ChangeKind> = {
+    created: ChangeKind.Created,
+    updated: ChangeKind.Updated,
+    deleted: ChangeKind.Deleted,
+};
 
 /**
  * Group an entry's blob list by role.
@@ -180,82 +127,41 @@ function decodeChange(change: string): ChangeKind {
  * backup blobs are addressed elsewhere in the entry or are not the browser's business, so they
  * are dropped here rather than carried into a shape that has nowhere to put them.
  */
-function groupBlobs(blobs: WireBlobRef[]): BlobManifest {
+function groupBlobs(blobs: ContractEntry['blobs']): BlobManifest {
     const manifest: BlobManifest = { derivatives: [] };
     for (const blob of blobs) {
-        const ref: BlobRef = {
-            ciphertextHash: blob.hash,
-            role: decodeRole(blob.role),
-            size: BigInt(blob.size),
-        };
-        if (ref.role === BlobRole.Original) {
-            manifest.original = ref;
-        } else if (ref.role === BlobRole.Derivative) {
-            manifest.derivatives.push(ref);
+        const at = { ciphertextHash: blob.hash, size: BigInt(blob.size) };
+        if (blob.role === 'original') {
+            manifest.original = { ...at, role: BlobRole.Original };
+        } else if (blob.role === 'derivative') {
+            manifest.derivatives.push({ ...at, role: BlobRole.Derivative });
         }
     }
     return manifest;
 }
 
 /**
- * Decode one page body.
+ * A page as the store takes it.
  *
- * Structural rather than trusting: a body missing a required field is a `SyncDecodeError` and
- * not `undefined` propagating into the store, because the store's anti-rewind check compares
- * sequence numbers and `undefined` compares false against everything.
+ * The generated client has already refused a page that lacks a required member or names a change
+ * or a role the contract does not, so an entry that reaches here is whole: the store's
+ * anti-rewind check compares sequence numbers, and `undefined` compares false against everything.
  */
-export function decodeSyncResponse(body: unknown): SyncResponse {
-    const page = body as WireSyncPage;
-    if (
-        !page ||
-        !Array.isArray(page.entries) ||
-        typeof page.next_cursor !== 'string'
-    ) {
-        throw new SyncDecodeError(
-            'sync page is missing `entries` or `next_cursor`',
-        );
-    }
-
+export function readPage(page: SyncPageResponse): SyncResponse {
     return {
-        entries: page.entries.map((entry) => {
-            if (
-                typeof entry.asset_id !== 'string' ||
-                typeof entry.album_id !== 'string' ||
-                typeof entry.protocol_version !== 'string' ||
-                typeof entry.sync_seq !== 'number' ||
-                typeof entry.changed_at !== 'string'
-            ) {
-                throw new SyncDecodeError(
-                    `sync entry is missing a required field: ${JSON.stringify(entry)}`,
-                );
-            }
-            return {
-                assetId: entry.asset_id,
-                albumId: entry.album_id,
-                protocolVersion: entry.protocol_version,
-                syncSeq: BigInt(entry.sync_seq),
-                kind: decodeChange(entry.change),
-                manifestCbor: entry.manifest_cbor ?? undefined,
-                metadataBlob: entry.metadata_blob ?? undefined,
-                blobs: groupBlobs(entry.blobs ?? []),
-                originalHeld: entry.original_held === true,
-                changedAt: entry.changed_at,
-            };
-        }),
+        entries: page.entries.map((entry) => ({
+            assetId: entry.asset_id,
+            albumId: entry.album_id,
+            protocolVersion: entry.protocol_version,
+            syncSeq: BigInt(entry.sync_seq),
+            kind: CHANGE_KINDS[entry.change],
+            manifestCbor: entry.manifest_cbor ?? undefined,
+            metadataBlob: entry.metadata_blob ?? undefined,
+            blobs: groupBlobs(entry.blobs),
+            originalHeld: entry.original_held,
+            changedAt: entry.changed_at,
+        })),
         nextCursor: page.next_cursor,
-        hasMore: page.has_more === true,
+        hasMore: page.has_more,
     };
-}
-
-/** The query string for one page request. */
-export function encodeSyncRequest(request: SyncRequest): string {
-    const params = new URLSearchParams();
-    if (request.cursor !== undefined) {
-        params.set('cursor', request.cursor);
-    }
-    if (request.pageSize !== undefined) {
-        params.set('page_size', String(request.pageSize));
-    }
-    const query = params.toString();
-    return query.length > 0 ? `?${query}` : '';
 }

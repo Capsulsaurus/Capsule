@@ -23,9 +23,9 @@
 import { ChangeKind, type SyncEntry } from './wire';
 
 /**
- * The newest album protocol pin (`YYYY-MM-DD`) this client understands — both the version
- * it advertises in `x-capsule-protocol` and the ceiling for feed-entry forward-version
- * rejection. Mirrors the server's `DEFAULT_PROTOCOL_MAX`. ISO dates compare correctly as
+ * The newest album protocol pin (`YYYY-MM-DD`) this client understands: the ceiling for
+ * feed-entry forward-version rejection. It is not the date a request names, which the generated
+ * client sets. Mirrors the server's `DEFAULT_PROTOCOL_MAX`. ISO dates compare correctly as
  * strings, so the check is a lexicographic `>`.
  */
 export const CLIENT_MAX_PROTOCOL = '2026-12-31';

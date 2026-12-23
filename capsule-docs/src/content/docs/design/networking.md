@@ -23,10 +23,7 @@ Every Capsule client talks to a server over networks it does not control, and ev
 
 The path may be hostile. It can drop, delay, throttle, reset, replay and observe. A proxy may compress or rewrite. The server may return bodies that are far larger than they claim. Content is encrypted before it leaves the client ([](/design/cryptography/encryption/)), so what transport security protects is tokens, metadata about activity, and the plaintext control traffic.
 
-Three limits apply today:
-
-- The web client writes its own calls beside the generated client ([#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
-- TLS to the server ends at the operator's proxy. Its version and key exchange are the operator's configuration, which Capsule documents and cannot enforce.
+One limit applies today. TLS to the server ends at the operator's proxy. Its version and key exchange are the operator's configuration, which Capsule documents and cannot enforce.
 
 ## Design
 
@@ -46,7 +43,7 @@ flowchart LR
 
 G1. Every request Capsule sends to a Capsule server is an operation of the committed document, built and executed by the generated client. No other code builds a URL, sets a header or decodes a body for a declared operation. A hand-written call exists only while the generator lacks a capability and an upstream request for it is open.
 
-G2 (planned #1460). The web client uses the generated client too.
+G2. The web client uses the generated client too, compiled into `capsule-wasm` from the same document and narrowed to the operations it calls. The browser's `fetch` carries it, so TLS, compression and the redirect rule there are the browser's.
 
 G3. Only the adapter that builds the transport names the backend's types. What Capsule adds is a layer at the generator's transport seam, so a change of backend keeps it.
 
@@ -150,7 +147,7 @@ A response the generated client cannot decode is a typed error, and an unknown s
 
 `client/tests.rs::every_request_carries_the_protocol_handshake`, `client/tests.rs::a_401_is_refreshed_once_and_the_call_replayed` and `client/tests.rs::a_credential_401_is_neither_refreshed_nor_replayed` cover the layers. `negotiation/tests.rs::the_latch_refuses_writes_and_never_reads` covers :rule[G4]. HTTP/3: `h3/tests.rs::early_data_is_never_taken`, `h3/tests.rs::udp_unusable_is_per_network`, `route/tests.rs::a_request_not_safe_to_send_twice_never_rides_quic`, `transport/tests.rs::the_tls_config_offers_alpn_h3_without_early_data` and `transport/tests.rs::a_certificate_the_roots_do_not_hold_fails_the_dial`. TLS: `trust/tests.rs::a_client_and_a_server_agree_on_the_hybrid_group` and `net/tests.rs::building_an_sdk_client_installs_the_post_quantum_provider` cover :rule[T4], `trust/tests.rs::a_private_ca_vouches_for_its_own_server_alone`, `transport/tests.rs::a_private_ca_is_trusted_over_quic_for_its_own_server` and `remote/tests.rs::a_private_ca_vouches_for_its_own_peer_alone` cover :rule[T5], and `trust/tests.rs::a_redirect_is_followed_only_within_its_origin` covers :rule[T6]. Body limits on the server: `limits.rs::an_over_declared_content_length_is_refused_without_reading_the_body`.
 
-`client/wire/tests.rs::only_the_transport_names_the_http_library` holds the SDK to :rule[G1] and :rule[G3]. `compression.rs::only_the_listed_operations_are_compressed` and `compression.rs::the_feed_is_encoded_and_a_blob_and_an_unlisted_list_are_not` cover :rule[C1] to :rule[C4], and `ceiling/tests.rs::a_small_body_that_decodes_past_the_cap_is_cut` and `ceiling/tests.rs::a_feed_page_past_the_cap_is_asked_for_shorter` cover :rule[H7]. `conformance.rs::every_declared_response_is_exercised` sends every write that answers `425` as early data. Nothing checks a deployment's proxy against :rule[C5].
+`client/wire/tests.rs::only_the_transport_names_the_http_library` holds the SDK to :rule[G1] and :rule[G3]. `api.test.ts` holds the web client to :rule[G2]: no shipped source calls `fetch`, and every request carries the handshake. `compression.rs::only_the_listed_operations_are_compressed` and `compression.rs::the_feed_is_encoded_and_a_blob_and_an_unlisted_list_are_not` cover :rule[C1] to :rule[C4], and `ceiling/tests.rs::a_small_body_that_decodes_past_the_cap_is_cut` and `ceiling/tests.rs::a_feed_page_past_the_cap_is_asked_for_shorter` cover :rule[H7]. `conformance.rs::every_declared_response_is_exercised` sends every write that answers `425` as early data. Nothing checks a deployment's proxy against :rule[C5].
 
 ## Gaps
 

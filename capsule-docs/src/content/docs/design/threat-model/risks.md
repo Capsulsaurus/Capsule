@@ -204,7 +204,7 @@ R7 (planned #1544, #1371). :rule[T1] covers every signed record type, the peerin
 
 ### The protocol date is restated
 
-**Medium.** The web client and the Android app type the date, and the FFI constructor takes it as an argument. One binary can then send two dates (system invariant 8): one ahead claims semantics the build lacks, one behind is refused.
+**Medium.** The Android app types the date, and the FFI constructor takes it as an argument. One binary can then send two dates (system invariant 8): one ahead claims semantics the build lacks, one behind is refused.
 
 **Why the checks miss it.** Each copy is right when typed and drifts on the next bump. **What would show it:** The CI gate of the rule.
 
@@ -214,7 +214,7 @@ R8 (planned #1471). The constant is exported over UniFFI and wasm, every literal
 
 :::
 
-**Status.** Open. The web client's literal is compared with the constant by its own test; Android's is not. **Owner:** [](/design/versioning/#protocol-version-source).
+**Status.** Open. The web client takes the constant from the wasm module, and a test checks the header it sends. Android's literal is compared with nothing. **Owner:** [](/design/versioning/#protocol-version-source).
 
 ### Server clock jumps
 

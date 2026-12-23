@@ -55,6 +55,7 @@ flowchart TB
   library --> ptpip
   core --> rawshift
   sdk -. REST .-> server
+  wasm -. REST .-> server
   server --> core
   server --> i18n
   server --> pg
@@ -119,7 +120,7 @@ quota, lifecycle and retrieval.
 | [`capsule-core-ffi`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core-ffi)           | The one static library an Apple app links, bundling the SDK's and library's uniffi surface.                                                                                                                       |
 | [`capsule-core-kotlin`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core-kotlin)     | The Android library over the SDK's shared object and its generated Kotlin bindings.                                                                                                                               |
 | [`capsule-core-swift`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core-swift)       | A SwiftPM harness proving the Swift bindings work before the app links them.                                                                                                                                      |
-| [`capsule-wasm`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-wasm)                   | The browser surface over the core: opening share links and sealing guest uploads client-side.                                                                                                                     |
+| [`capsule-wasm`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-wasm)                   | The browser surface over the core, for share links and guest uploads, and the web client's generated API client.                                                                                                  |
 | [`capsule-swift`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-swift)                 | The SwiftUI app for iPhone, iPad and Mac.                                                                                                                                                                         |
 | [`capsule-android`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-android)             | The Jetpack Compose app.                                                                                                                                                                                          |
 | [`capsule-web`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-web)                     | The web client: share links, guest upload, and an account's albums and counts. It cannot show a signed-in user's photos yet.                                                                                      |

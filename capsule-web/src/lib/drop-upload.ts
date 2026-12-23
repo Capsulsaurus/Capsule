@@ -1,6 +1,6 @@
 // Guest-drop chunked uploader.
 //
-// Speaks the drop endpoints' HTTP protocol directly. It opens a drop session
+// It opens a drop session
 // (`POST /d/{opaque-id}`) and streams the sealed ciphertext in chunks
 // (`PATCH /d/{opaque-id}/{upload-id}`) using the upload protocol's chunk rules verbatim:
 // `application/octet-stream`, an `X-Capsule-Offset`, and a per-chunk `X-Capsule-Checksum`
@@ -10,11 +10,17 @@
 // (`GET /d/{opaque-id}/{upload-id}`), because the completing chunk is answered
 // `waiting_for_processing` before the server's deposit has filed or refused the drop.
 //
-// It is hand-written rather than generated, and that is the one exception the SDK contract
-// allows: a guest holds no account, so nothing here can ride `capsule-sdk`'s authenticated
-// client, and the chunk loop is orchestration over three calls rather than a second parser.
+// Each request is a call of the generated client; what is here is the loop over three of them, and
+// what a refusal means to the guest.
 
+import type {
+    ApiFailure,
+    CapsuleApi,
+    ChunkReceipt,
+    DropStatusResponse,
+} from '@/generated/wasm/capsule_wasm';
 import type { SealedDropWire } from './drop-seal';
+import { apiFailure } from './wasm';
 
 /**
  * The client-facing failure classes a drop upload can surface. Each maps 1:1 to a `drop.error.*`
@@ -88,36 +94,20 @@ function classifyFailure(status: number, code: string | null): DropFailureCode {
     return 'generic';
 }
 
-/** The parts of a problem body this client reads. */
-interface ProblemBody {
-    code: string | null;
-    retryAfter: number | null;
+/** What to throw for a call that failed: the class of the refusal, or the error itself. */
+function toUploadError(error: unknown): unknown {
+    const failure = refusalOf(error);
+    return failure === null
+        ? error
+        : new DropUploadError(
+              classifyFailure(failure.status, failure.code ?? null),
+          );
 }
 
-/** Read a rejection's stable `error.*` code and `retry_after` seconds, where it carries them. */
-async function readProblem(res: Response): Promise<ProblemBody> {
-    try {
-        const text = await res.text();
-        if (!text) return { code: null, retryAfter: null };
-        const body = JSON.parse(text) as {
-            code?: unknown;
-            retry_after?: unknown;
-        };
-        return {
-            code: typeof body.code === 'string' ? body.code : null,
-            retryAfter:
-                typeof body.retry_after === 'number' ? body.retry_after : null,
-        };
-    } catch {
-        return { code: null, retryAfter: null };
-    }
-}
-
-/** Turn any non-ok response into a typed `DropUploadError`. */
-async function toUploadError(res: Response): Promise<DropUploadError> {
-    return new DropUploadError(
-        classifyFailure(res.status, (await readProblem(res)).code),
-    );
+/** The refusal behind `error`, or `null` when no server answered or its answer was no refusal. */
+function refusalOf(error: unknown): ApiFailure | null {
+    const failure = apiFailure(error);
+    return failure !== null && failure.status >= 400 ? failure : null;
 }
 
 /**
@@ -196,53 +186,27 @@ export function statusPollDelayMs(attempt: number): number {
     );
 }
 
-/** The parts of the drop status probe's answer this client reads. */
-interface DropStatus {
-    status: string;
-    receivedBytes: number;
-    errorCode: string | null;
-}
-
 /** What one status probe said: the session's state, a link that is gone, or nothing usable. */
 type Probe =
-    | { kind: 'status'; status: DropStatus }
+    | { kind: 'status'; status: DropStatusResponse }
     | { kind: 'gone' }
     | { kind: 'unknown' };
 
-/** Ask the session's status once. Never throws: a network failure is `unknown`. */
+/** Ask the session's status once. Never throws: whatever is not an answer is `unknown`. */
 async function probeStatus(
-    fetchImpl: typeof fetch,
-    url: string,
+    api: CapsuleApi,
+    opaqueId: string,
+    uploadId: string,
 ): Promise<Probe> {
     try {
-        const res = await fetchImpl(url, {
-            method: 'GET',
-            headers: { Accept: 'application/json' },
-        });
-        if (res.status === 404) return { kind: 'gone' };
-        if (!res.ok) return { kind: 'unknown' };
-        const body = (await res.json()) as {
-            status?: unknown;
-            received_bytes?: unknown;
-            error_code?: unknown;
-        };
-        if (typeof body.status !== 'string') return { kind: 'unknown' };
         return {
             kind: 'status',
-            status: {
-                status: body.status,
-                receivedBytes:
-                    typeof body.received_bytes === 'number'
-                        ? body.received_bytes
-                        : 0,
-                errorCode:
-                    typeof body.error_code === 'string'
-                        ? body.error_code
-                        : null,
-            },
+            status: await api.dropStatus(opaqueId, uploadId),
         };
-    } catch {
-        return { kind: 'unknown' };
+    } catch (error) {
+        return apiFailure(error)?.status === 404
+            ? { kind: 'gone' }
+            : { kind: 'unknown' };
     }
 }
 
@@ -263,29 +227,30 @@ function depositStarted(status: string): boolean {
  * an outcome.
  */
 async function awaitDeposit(
-    fetchImpl: typeof fetch,
-    url: string,
+    api: CapsuleApi,
+    opaqueId: string,
+    uploadId: string,
     sleep: (ms: number) => Promise<void>,
 ): Promise<void> {
     for (let attempt = 0; attempt < MAX_STATUS_POLLS; attempt++) {
         await sleep(statusPollDelayMs(attempt));
-        const probe = await probeStatus(fetchImpl, url);
+        const probe = await probeStatus(api, opaqueId, uploadId);
         if (probe.kind === 'gone') throw new DropUploadError('unavailable');
         if (probe.kind === 'unknown') continue;
         if (probe.status.status === 'completed') return;
         if (probe.status.status === 'failed_processing') {
             throw new DropUploadError(
-                classifyFailure(0, probe.status.errorCode),
+                classifyFailure(0, probe.status.error_code ?? null),
             );
         }
     }
     throw new DropUploadError('generic');
 }
 
-/** Options for {@link uploadDrop}. `fetchImpl` is injectable for tests. */
+/** Options for {@link uploadDrop}. */
 export interface UploadDropOptions {
-    /** Base origin for the drop endpoints (empty = same-origin). */
-    base: string;
+    /** The client for the server that issued the link. */
+    api: CapsuleApi;
     /** The link's `{opaque-id}` URL path component. */
     opaqueId: string;
     /** The sealed drop (from `drop-seal`'s `sealAsset`). */
@@ -294,8 +259,6 @@ export interface UploadDropOptions {
     passphraseProof?: string | null;
     /** Progress callback, `fraction` in `[0, 1]`, invoked after each acknowledged chunk. */
     onProgress?: (fraction: number) => void;
-    /** Fetch implementation (defaults to the global `fetch`); injectable for tests. */
-    fetchImpl?: typeof fetch;
     /** Waits out a `503`/`507` before a chunk is resent (defaults to a timer); injectable. */
     sleep?: (ms: number) => Promise<void>;
     /** The wall clock in milliseconds, for an HTTP-date `Retry-After`; injectable for tests. */
@@ -317,24 +280,19 @@ export interface UploadDropOptions {
  */
 export async function uploadDrop(opts: UploadDropOptions): Promise<void> {
     const {
-        base,
+        api,
         opaqueId,
         sealed,
         passphraseProof,
         onProgress,
-        fetchImpl = fetch,
         sleep = realSleep,
         now = Date.now,
     } = opts;
 
     // 1. Open the drop session. The descriptor + declared size are validated server-side here.
-    const createRes = await fetchImpl(`${base}/d/${opaqueId}`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-        },
-        body: JSON.stringify({
+    let uploadId: string;
+    try {
+        const created = await api.createDrop(opaqueId, {
             content_type: sealed.descriptor.content_type,
             size: sealed.size,
             ciphertext_hash: sealed.descriptor.ciphertext_hash,
@@ -345,15 +303,13 @@ export async function uploadDrop(opts: UploadDropOptions): Promise<void> {
             ...(sealed.descriptor.suggested_filename
                 ? { suggested_filename: sealed.descriptor.suggested_filename }
                 : {}),
-        }),
-    });
-    if (!createRes.ok) throw await toUploadError(createRes);
-    const { upload_id: uploadId } = (await createRes.json()) as {
-        upload_id: string;
-    };
+        });
+        uploadId = created.upload_id;
+    } catch (error) {
+        throw toUploadError(error);
+    }
 
     // 2. Stream the ciphertext in sequential, aligned chunks until the server has all of it.
-    const sessionUrl = `${base}/d/${opaqueId}/${uploadId}`;
     const ciphertext = sealed.ciphertext;
     const total = ciphertext.length;
     let offset = 0;
@@ -367,39 +323,37 @@ export async function uploadDrop(opts: UploadDropOptions): Promise<void> {
         const chunk = ciphertext.subarray(offset, end);
         const checksum = await sha256Hex(chunk);
 
-        const chunkRes = await fetchImpl(sessionUrl, {
-            method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/octet-stream',
-                'X-Capsule-Offset': String(offset),
-                'X-Capsule-Checksum': checksum,
-            },
-            body: chunk as BodyInit,
-        });
-        if (!chunkRes.ok) {
+        let receipt: ChunkReceipt;
+        try {
+            receipt = await api.appendDropChunk(
+                opaqueId,
+                uploadId,
+                offset,
+                checksum,
+                chunk,
+            );
+        } catch (error) {
+            const refusal = refusalOf(error);
+            if (refusal === null) throw error;
             if (
-                GATEWAY_STATUSES.has(chunkRes.status) &&
+                GATEWAY_STATUSES.has(refusal.status) &&
                 waits < MAX_CHUNK_WAITS
             ) {
                 // The chunk may have landed, and may have completed the drop: wait, then ask the
                 // session rather than spend a guest's file on a drop the server is filing.
                 waits += 1;
                 await sleep(
-                    retryDelayMs(
-                        chunkRes.headers.get('Retry-After'),
-                        null,
-                        now(),
-                    ),
+                    retryDelayMs(refusal.retryAfter ?? null, null, now()),
                 );
-                const probe = await probeStatus(fetchImpl, sessionUrl);
+                const probe = await probeStatus(api, opaqueId, uploadId);
                 if (probe.kind === 'gone') {
                     throw new DropUploadError('unavailable');
                 }
                 if (probe.kind === 'status') {
-                    const { status, errorCode } = probe.status;
+                    const { status } = probe.status;
                     if (status === 'failed_processing') {
                         throw new DropUploadError(
-                            classifyFailure(0, errorCode),
+                            classifyFailure(0, probe.status.error_code ?? null),
                         );
                     }
                     if (depositStarted(status)) {
@@ -408,8 +362,8 @@ export async function uploadDrop(opts: UploadDropOptions): Promise<void> {
                         uploadStatus = status;
                         break;
                     }
-                    const resumed = probe.status.receivedBytes;
-                    if (Number.isFinite(resumed) && resumed > offset) {
+                    const resumed = probe.status.received_bytes;
+                    if (resumed > offset) {
                         offset = Math.min(resumed, total);
                         // The session may hold every byte yet still be `uploading`: the deposit
                         // outcome is then read after the loop, never assumed filed.
@@ -423,33 +377,32 @@ export async function uploadDrop(opts: UploadDropOptions): Promise<void> {
                 // answered as the replay it is.
                 continue;
             }
-            if (WAIT_STATUSES.has(chunkRes.status) && waits < MAX_CHUNK_WAITS) {
+            if (WAIT_STATUSES.has(refusal.status) && waits < MAX_CHUNK_WAITS) {
                 // Nothing of this chunk was kept: wait, then resend it at the same offset.
                 waits += 1;
-                const problem = await readProblem(chunkRes);
+                const wait = refusal.body?.retry_after;
                 await sleep(
                     retryDelayMs(
-                        chunkRes.headers.get('Retry-After'),
-                        problem.retryAfter,
+                        refusal.retryAfter ?? null,
+                        typeof wait === 'number' ? wait : null,
                         now(),
                     ),
                 );
                 continue;
             }
-            throw await toUploadError(chunkRes);
+            throw toUploadError(refusal);
         }
         waits = 0;
 
         // The server echoes the authoritative new offset; fall back to our own bookkeeping.
-        const nextHeader = chunkRes.headers.get('X-Capsule-Offset');
-        const next = nextHeader === null ? end : Number(nextHeader);
-        offset = Number.isFinite(next) && next > offset ? next : end;
-        uploadStatus = chunkRes.headers.get('X-Capsule-Upload-Status');
+        const next = receipt.offset ?? end;
+        offset = next > offset ? next : end;
+        uploadStatus = receipt.status ?? null;
         onProgress?.(total === 0 ? 1 : Math.min(offset / total, 1));
     }
 
     // 3. Every byte is with the server. Its deposit re-hashes and files the drop after the
     //    completing chunk was answered, so the outcome is read from the session's status.
     if (uploadStatus === null || uploadStatus === 'completed') return;
-    await awaitDeposit(fetchImpl, sessionUrl, sleep);
+    await awaitDeposit(api, opaqueId, uploadId, sleep);
 }

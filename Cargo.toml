@@ -234,6 +234,12 @@ placewise-world-admin = "=2026.12.0-rc.1"
 lto = "thin"
 codegen-units = 1
 
+# A guest downloads this crate to open a share link, and most of it is the generated API client,
+# which waits on a network and not on a processor. Size over speed saves 5% of the module; the
+# cryptography is in capsule-core and keeps the default.
+[profile.release.package.capsule-wasm]
+opt-level = "z"
+
 # An optimized build a sampling profiler can symbolize (`cargo build --profile profiling`).
 # It keeps release's LTO and codegen units, because loosening them changes inlining and so
 # measures code we do not ship. Line tables carry the file:line and inlined-frame information

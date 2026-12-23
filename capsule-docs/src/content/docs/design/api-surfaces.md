@@ -16,8 +16,6 @@ A server with several transports has several parsers, several sets of errors and
 
 A contract written twice drifts. A client that reads a document the server does not honour fails in the field. A server that could evaluate queries over content would need keys.
 
-Not every call goes through the generated client yet, against :rule[A4]: the web client is hand-written ([#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
-
 ## Design
 
 ```mermaid title="One contract"
@@ -27,7 +25,8 @@ flowchart LR
     D -->|generate| P[API reference]
     C --> CLI
     C --> Apps[Native apps]
-    C -.->|planned| W[Web client]
+    D -->|generate| M[capsule-wasm client]
+    M --> W[Web client]
 ```
 
 ## Key Design Decisions
@@ -90,6 +89,8 @@ Generated from `capsule-docs/scripts/reference-groups.mjs`. The docs build fails
 
 `client/wire/tests.rs::only_the_transport_names_the_http_library` fails when an SDK module builds a request itself.
 
+`api.test.ts` fails when a shipped source of the web client makes a request itself.
+
 ## Gaps
 
-[#1460](https://github.com/Capsulsaurus/Capsule/issues/1460) and [#1273](https://github.com/Capsulsaurus/Capsule/issues/1273).
+None known.

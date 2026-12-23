@@ -108,6 +108,8 @@ jobs:
               # committed digest beside it, so a change to the module's exports, to the
               # digest, or to the step that cuts it must pay the web gate.
               - 'capsule-wasm/**'
+              # The API client in that module is generated from this document.
+              - 'capsule-server/openapi.json'
               - 'xtask/src/wasm_surface.rs'
               - 'xtask/src/wasm_surface/**'
               - 'mise.toml'

@@ -53,16 +53,16 @@ The target is **128-bit security against a classical attacker and [NIST Category
 
 Suppose that Ed25519, X25519 and P-256 are all broken tomorrow, by a quantum computer or by a mathematical advance. This is what happens to each link of the chain.
 
-| Link                              | Rests on after that          | Result                                                                                                                                         |
-| --------------------------------- | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sealed photos, metadata, wraps    | AES-256-GCM, HKDF-SHA512     | **Holds.** Nothing asymmetric is involved                                                                                                      |
-| Escrow under the recovery secret  | Argon2id and 256 random bits | **Holds**                                                                                                                                      |
-| Content addresses, chain links    | SHA-256                      | **Holds**                                                                                                                                      |
-| Signatures on photos and devices  | ML-DSA-65 alone              | **Holds**, on a library nobody has audited                                                                                                     |
-| Keys sent to a device or a drop   | ML-KEM-768 alone             | **Holds**, on a library nobody has audited                                                                                                     |
-| MLS group secrets                 | ML-KEM-768 alone             | **Holds** for traffic already recorded                                                                                                         |
-| MLS membership                    | Ed25519                      | **Falls.** A forged KeyPackage receives the next album keys ([](/design/cryptography/mls/#identity-binding)). No production album uses MLS yet |
-| Sessions, federation capabilities | Ed25519                      | **Falls** while the key is in use. The attacker gets a session or a peer's access, and ciphertext only                                         |
+| Link                              | Rests on after that          | Result                                                                                                                                                                                     |
+| --------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sealed photos, metadata, wraps    | AES-256-GCM, HKDF-SHA512     | **Holds.** Nothing asymmetric is involved                                                                                                                                                  |
+| Escrow under the recovery secret  | Argon2id and 256 random bits | **Holds**                                                                                                                                                                                  |
+| Content addresses, chain links    | SHA-256                      | **Holds**                                                                                                                                                                                  |
+| Signatures on photos and devices  | ML-DSA-65 alone              | **Holds**, on a library nobody has audited                                                                                                                                                 |
+| Keys sent to a device or a drop   | ML-KEM-768 alone             | **Holds**, on a library nobody has audited                                                                                                                                                 |
+| MLS group secrets                 | ML-KEM-768 alone             | **Holds** for traffic already recorded                                                                                                                                                     |
+| MLS membership                    | Ed25519                      | **Falls.** A forged KeyPackage receives the next album keys ([](/design/cryptography/mls/#identity-binding)). No production album uses MLS yet                                             |
+| Sessions, federation capabilities | Ed25519                      | **Falls** while the key is in use. The attacker gets a session or a peer's access, and ciphertext only                                                                                     |
 | TLS from the SDK                  | ML-KEM-768 alone             | **Holds** for traffic already recorded, where the operator's proxy takes the hybrid key exchange. **Falls** where it does not, and for a live connection, whose certificates are classical |
 
 One piece of work follows and is not built: hybrid signatures everywhere (:adr[0051]).

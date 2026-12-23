@@ -6,12 +6,15 @@
 // reach the server (SSoT: the Share Links design doc). The wasm side is byte-identical to the
 // Rust issuer, proven by the cross-language KAT in `share-open.test.ts`.
 
-import init, {
+import {
+    type CapsuleApi,
     openShare,
     openShareMetadata,
+    type SharedMetadataResponse,
     type ShareScope,
     shareIsPassphraseProtected,
 } from '@/generated/wasm/capsule_wasm';
+import { apiFailure } from './wasm';
 
 export type { ShareScope };
 export { openShare, openShareMetadata, shareIsPassphraseProtected };
@@ -53,12 +56,6 @@ export type ShareLoad =
     | { kind: 'passphrase'; meta: ShareMetadata; wrapped: string }
     | { kind: 'open'; meta: ShareMetadata; wrapped: string };
 
-/** The `GET /s/{opaque_id}` body (`SharedMetadataResponse`). */
-interface SharedMetadataResponse {
-    metadata_hash: string;
-    passphrase_protected: boolean;
-}
-
 /** Base64 of raw octets, the encoding {@link openShare} takes its wrapped scope in. */
 function toBase64(bytes: Uint8Array): string {
     let binary = '';
@@ -99,33 +96,22 @@ function readMetadata(
  * the fragment, then — for a passphrase link only — the wrapped secret as octets
  * (`/s/{opaque_id}/wrapped-secret`). A link-only link's scope is inside the record.
  *
- * `fetchFn` is the transport, injected so the sequence is testable without a server. The wasm
- * must be initialized. Throws a stable code (`malformed`) for a record this reader cannot use,
+ * Throws a stable code (`malformed`) for a record this reader cannot use,
  * and lets a network failure propagate; every refusal the server makes is `unavailable`.
  */
 export async function loadShare(
-    fetchFn: typeof fetch,
-    base: string,
+    api: CapsuleApi,
     opaqueId: string,
     fragment: string,
 ): Promise<ShareLoad> {
-    const metaRes = await fetchFn(`${base}/s/${opaqueId}`);
-    // A peer that does not host the share returns a home-server pointer (never content, never a
-    // redirect), which the caller resolves.
-    if (metaRes.status === 421) {
-        const { home_server } = (await metaRes.json()) as {
-            home_server: string;
-        };
-        return { kind: 'redirect', homeServer: home_server };
+    let served: SharedMetadataResponse;
+    let blob: Uint8Array;
+    try {
+        served = await api.shareMetadata(opaqueId);
+        blob = await api.shareBlob(opaqueId, served.metadata_hash);
+    } catch (error) {
+        return refused(error);
     }
-    if (!metaRes.ok) return { kind: 'unavailable' };
-    const served = (await metaRes.json()) as SharedMetadataResponse;
-
-    const blobRes = await fetchFn(
-        `${base}/s/${opaqueId}/blob/${served.metadata_hash}`,
-    );
-    if (!blobRes.ok) return { kind: 'unavailable' };
-    const blob = new Uint8Array(await blobRes.arrayBuffer());
 
     let opened: ReturnType<typeof readMetadata>;
     try {
@@ -143,10 +129,24 @@ export async function loadShare(
         if (linkScope === undefined) throw new Error('malformed');
         return { kind: 'open', meta, wrapped: linkScope };
     }
-    const wrappedRes = await fetchFn(`${base}/s/${opaqueId}/wrapped-secret`);
-    if (!wrappedRes.ok) return { kind: 'unavailable' };
-    const wrapped = toBase64(new Uint8Array(await wrappedRes.arrayBuffer()));
-    return { kind: 'passphrase', meta, wrapped };
+    try {
+        const wrapped = toBase64(await api.shareWrappedSecret(opaqueId));
+        return { kind: 'passphrase', meta, wrapped };
+    } catch (error) {
+        return refused(error);
+    }
+}
+
+/** What a call the server refused says about the link. Anything but a refusal is thrown on. */
+function refused(error: unknown): ShareLoad {
+    const failure = apiFailure(error);
+    if (failure === null || failure.status < 400) throw error;
+    // A peer that does not host the share returns a home-server pointer (never content, never a
+    // redirect), which the caller resolves.
+    const home = failure.status === 421 && failure.body?.home_server;
+    return typeof home === 'string'
+        ? { kind: 'redirect', homeServer: home }
+        : { kind: 'unavailable' };
 }
 
 /** The per-asset crypto-envelope params the serve response carries; exactly what
@@ -222,20 +222,4 @@ export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
         default:
             return 'unknown';
     }
-}
-
-let initialized: Promise<unknown> | null = null;
-
-/**
- * Initialize the wasm module exactly once. In the browser call with no argument — the generated
- * glue fetches its sibling `.wasm`. Tests (and any non-browser host) pass the wasm bytes/module
- * explicitly.
- */
-export function initShareWasm(
-    input?: Parameters<typeof init>[0],
-): Promise<unknown> {
-    if (!initialized) {
-        initialized = init(input);
-    }
-    return initialized;
 }

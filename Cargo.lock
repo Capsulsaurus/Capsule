@@ -1007,10 +1007,23 @@ name = "capsule-wasm"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bytes",
  "capsule-core",
+ "futures-core",
  "hex",
+ "http",
+ "http-body",
+ "http-body-util",
+ "js-sys",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "spargen",
+ "url",
  "uuid",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
