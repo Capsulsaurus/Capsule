@@ -1,5 +1,5 @@
 use super::*;
-use crate::metadata::crdt::AddId;
+use crate::metadata::crdt::{AddId, Stamp};
 
 const DEV_A: Uuid = Uuid::from_u128(0xA);
 const DEV_B: Uuid = Uuid::from_u128(0xB);
@@ -21,9 +21,13 @@ fn labelled(shape: RegionShape, labels: &[(&str, AddId)]) -> Region {
     region
 }
 
-fn register(value: Option<Region>, ts: &str, by: Uuid) -> Lww<Option<Region>> {
+fn register(value: Option<Region>, depth: u64, by: Uuid) -> Lww<Option<Region>> {
     let mut reg = Lww::new();
-    write_region(&mut reg, value, ts.to_string(), by);
+    write_region(
+        &mut reg,
+        value,
+        Stamp::new(depth, "2026-05-31T10:00:00Z", by),
+    );
     reg
 }
 
@@ -103,14 +107,10 @@ fn a_circles_radius_is_a_fraction_of_the_shorter_side() {
 fn concurrent_label_adds_on_one_region_both_survive() {
     let a = register(
         Some(labelled(rect(), &[("Alice", add(DEV_A, 0))])),
-        "2026-05-31T10:00:00Z",
+        1,
         DEV_A,
     );
-    let b = register(
-        Some(labelled(rect(), &[("Bob", add(DEV_B, 0))])),
-        "2026-05-31T10:00:01Z",
-        DEV_B,
-    );
+    let b = register(Some(labelled(rect(), &[("Bob", add(DEV_B, 0))])), 1, DEV_B);
     let ab = merge_region_register(&a, &b);
     let ba = merge_region_register(&b, &a);
     assert_eq!(ab, ba);
@@ -127,8 +127,8 @@ fn concurrent_add_and_remove_converge() {
     let mut added = base;
     added.labels.add("Bob".into(), add(DEV_B, 0));
 
-    let a = register(Some(removed), "2026-05-31T10:00:00Z", DEV_A);
-    let b = register(Some(added), "2026-05-31T09:00:00Z", DEV_B);
+    let a = register(Some(removed), 1, DEV_A);
+    let b = register(Some(added), 1, DEV_B);
     let ab = merge_region_register(&a, &b);
     assert_eq!(ab, merge_region_register(&b, &a));
     let labels = live_region(&ab).unwrap().labels.value();
@@ -139,13 +139,13 @@ fn concurrent_add_and_remove_converge() {
 }
 
 #[test]
-fn a_delete_absorbs_an_edit_stamped_after_it() {
+fn a_delete_absorbs_a_deeper_edit() {
     let edit = register(
         Some(labelled(rect(), &[("Alice", add(DEV_A, 0))])),
-        "2026-05-31T12:00:00Z",
+        2,
         DEV_A,
     );
-    let delete = register(None, "2026-05-31T11:00:00Z", DEV_B);
+    let delete = register(None, 1, DEV_B);
     let merged = merge_region_register(&edit, &delete);
     assert_eq!(merged, merge_region_register(&delete, &edit));
     assert!(live_region(&merged).is_none());
@@ -153,14 +153,14 @@ fn a_delete_absorbs_an_edit_stamped_after_it() {
 }
 
 #[test]
-fn the_later_shape_wins_between_live_writes() {
+fn the_deeper_shape_wins_between_live_writes() {
     let moved = RegionShape::Circle {
         cx: 0.1,
         cy: 0.1,
         r: 0.05,
     };
-    let a = register(Some(Region::new(rect())), "2026-05-31T10:00:00Z", DEV_A);
-    let b = register(Some(Region::new(moved)), "2026-05-31T10:05:00Z", DEV_B);
+    let a = register(Some(Region::new(rect())), 1, DEV_A);
+    let b = register(Some(Region::new(moved)), 2, DEV_B);
     assert_eq!(
         live_region(&merge_region_register(&a, &b)).unwrap().shape,
         moved
@@ -176,15 +176,18 @@ fn map_merge_unions_region_ids() {
     let r1 = Uuid::from_u128(1);
     let r2 = Uuid::from_u128(2);
     let mut local: Regions = BTreeMap::new();
-    local.insert(
-        r1,
-        register(Some(Region::new(rect())), "2026-05-31T10:00:00Z", DEV_A),
-    );
+    local.insert(r1, register(Some(Region::new(rect())), 1, DEV_A));
     let mut remote: Regions = BTreeMap::new();
-    remote.insert(
-        r2,
-        register(Some(Region::new(rect())), "2026-05-31T10:00:00Z", DEV_B),
-    );
+    remote.insert(r2, register(Some(Region::new(rect())), 1, DEV_B));
     merge_regions(&mut local, &remote);
     assert_eq!(local.keys().copied().collect::<Vec<_>>(), vec![r1, r2]);
+}
+
+#[test]
+fn a_region_write_whose_stamp_does_not_parse_changes_nothing() {
+    let good = register(Some(Region::new(rect())), 1, DEV_A);
+    let mut bad = Lww::new();
+    write_region(&mut bad, None, Stamp::new(9, "not-a-date", DEV_B));
+    assert_eq!(merge_region_register(&good, &bad), good);
+    assert_eq!(merge_region_register(&bad, &good), good);
 }

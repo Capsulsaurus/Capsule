@@ -1,6 +1,6 @@
 use super::*;
 use crate::crypto::keys::HybridSigningKey;
-use crate::metadata::crdt::AddId;
+use crate::metadata::crdt::{AddId, Stamp};
 
 const ALBUM: Uuid = Uuid::from_u128(0xA1B);
 const DEV_A: Uuid = Uuid::from_u128(0xA);
@@ -12,7 +12,7 @@ fn ik() -> HybridSigningKey {
 
 fn named(name: &str, ts: &str, by: Uuid) -> AlbumDocV1 {
     let mut doc = AlbumDocV1::new(ALBUM);
-    doc.name.set(name.to_string(), ts, by);
+    doc.name.set(name.to_string(), Stamp::new(1, ts, by));
     doc
 }
 
@@ -77,32 +77,118 @@ fn refuses_a_schema_newer_than_known() {
     ));
 }
 
-#[test]
-fn concurrent_renames_converge_on_the_later_write() {
-    let a = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
-    let b = named("Lisbon 2026", "2026-05-31T11:00:00Z", DEV_B);
-    let mut ab = a.clone();
-    ab.merge(&b).unwrap();
-    let mut ba = b.clone();
-    ba.merge(&a).unwrap();
-    assert_eq!(ab.current_name(), Some("Lisbon 2026"));
-    assert_eq!(ab.current_name(), ba.current_name());
+fn signed(mut doc: AlbumDocV1) -> AlbumDocV1 {
+    doc.sign(Author::TEST, &ik()).unwrap();
+    doc
+}
+
+fn renamed(doc: &AlbumDocV1, name: &str, by: Uuid) -> AlbumDocV1 {
+    let mut doc = doc.clone();
+    doc.revise();
+    doc.name.set(
+        name.to_string(),
+        Stamp::new(doc.version, "2026-05-31T11:00:00Z", by),
+    );
+    signed(doc)
 }
 
 #[test]
-fn merge_drops_the_signature_only_when_something_changed() {
-    let mut a = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
-    a.sign(Author::TEST, &ik()).unwrap();
-    let same = a.clone();
-    a.merge(&same).unwrap();
-    assert!(
-        a.verify(&DeviceDirectory::listing(Author::TEST, &ik())),
-        "a no-op merge keeps the signature"
+fn a_change_makes_the_next_version_on_the_signed_one() {
+    let first = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
+    assert_eq!((first.version, first.replaces), (1, None));
+    let second = renamed(&first, "Lisbon", DEV_A);
+    assert_eq!(second.version, 2);
+    assert_eq!(second.replaces, Some(first.hash()));
+
+    // The place in history is signed: neither field can be changed.
+    let directory = DeviceDirectory::listing(Author::TEST, &ik());
+    assert!(second.verify(&directory));
+    let mut moved = second.clone();
+    moved.version = 3;
+    assert!(!moved.verify(&directory));
+    let mut moved = second;
+    moved.replaces = Some(hash_bytes(b"another"));
+    assert!(!moved.verify(&directory));
+
+    let mut unsigned = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
+    unsigned.revise();
+    assert_eq!(unsigned.version, 1, "never signed is still the first");
+}
+
+#[test]
+fn a_history_that_cannot_be_is_refused() {
+    let first = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
+    let second = renamed(&first, "Lisbon", DEV_A);
+    let refused = |doc: &AlbumDocV1| {
+        matches!(
+            AlbumDocV1::from_canonical_slice(&doc.to_canonical_vec(), ALBUM_DOC_SCHEMA_V1),
+            Err(DocError::History(_))
+        )
+    };
+    assert!(!refused(&first) && !refused(&second));
+    let mut none = first.clone();
+    none.version = 0;
+    assert!(refused(&none));
+    let mut rootless = second.clone();
+    rootless.replaces = None;
+    assert!(refused(&rootless));
+    let mut rooted = first.clone();
+    rooted.replaces = second.replaces;
+    assert!(refused(&rooted));
+    // A write deeper than the version that carries it would win over every later one.
+    let mut deep = first;
+    deep.name.set(
+        "Forever".to_string(),
+        Stamp::new(2, "2026-05-31T11:00:00Z", DEV_B),
     );
+    assert!(refused(&deep));
+}
+
+#[test]
+fn an_older_version_changes_nothing_and_a_newer_one_is_held_as_it_is() {
+    let first = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
+    let second = renamed(&first, "Lisbon", DEV_B);
+    let mut held = second.clone();
+    assert_eq!(held.merge(&first).unwrap(), Merged::Unchanged);
+    assert_eq!(held, second, "a replayed older version rolls nothing back");
+    let mut behind = first;
+    assert_eq!(behind.merge(&second).unwrap(), Merged::Adopted);
+    assert_eq!(behind, second);
+}
+
+/// Two devices that meet with no server between them: one exchange is enough, whichever merges
+/// first, and the name the order places second is kept in the log.
+#[test]
+fn concurrent_renames_converge_in_one_exchange() {
+    let first = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
+    let on_a = renamed(&first, "A's name", DEV_A);
+    let on_b = renamed(&first, "B's name", DEV_B);
+    let (mut a, mut b) = (on_a.clone(), on_b.clone());
+    assert_eq!(a.merge(&on_b).unwrap(), Merged::Combined);
+    assert_eq!(b.merge(&on_a).unwrap(), Merged::Combined);
+    assert_eq!(a.name, b.name);
+    assert_eq!((a.version, b.version), (3, 3));
+    assert_eq!(a.current_name(), Some("B's name"));
+    assert_eq!(a.name.superseded[0].value, "A's name");
+
+    // Each signed its own version 3, with one content. Seeing the other's, both hold the same one.
+    let (a, b) = (signed(a), signed(b));
+    let (mut on_a, mut on_b) = (a.clone(), b.clone());
+    assert_ne!(on_a.merge(&b).unwrap(), Merged::Combined);
+    assert_ne!(on_b.merge(&a).unwrap(), Merged::Combined);
+    assert_eq!(on_a, on_b);
+}
+
+#[test]
+fn a_merge_that_changes_nothing_keeps_the_signature() {
+    let mut a = signed(named("Trip", "2026-05-31T10:00:00Z", DEV_A));
+    let same = a.clone();
+    assert_eq!(a.merge(&same).unwrap(), Merged::Unchanged);
+    assert!(a.verify(&DeviceDirectory::listing(Author::TEST, &ik())));
 
     let b = named("Lisbon", "2026-05-31T11:00:00Z", DEV_B);
-    a.merge(&b).unwrap();
-    assert!(a.signature.is_none(), "a changing merge must be re-signed");
+    assert_eq!(a.merge(&b).unwrap(), Merged::Combined);
+    assert!(a.signature.is_none(), "a combined record must be signed");
 }
 
 #[test]

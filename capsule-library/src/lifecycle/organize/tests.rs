@@ -77,52 +77,6 @@ fn cull_flag_filter_sweep_loop_round_trips() {
     assert!(ws.reject_sweep(30).unwrap().is_empty());
 }
 
-/// Convergence: concurrent flags from two devices converge. Driven
-/// exactly as the CRDT tests — two register writes with distinct actors/timestamps merged
-/// in both orders — and through the engine's sync-apply path.
-#[test]
-fn concurrent_cull_flags_from_two_devices_converge() {
-    use capsule_core::metadata::crdt::Lww;
-    use capsule_core::sidecar::sidecar_v1::CullFlag;
-
-    let dev_a = Uuid::from_u128(0xA);
-    let dev_b = Uuid::from_u128(0xB);
-
-    // Device A flags Pick; device B flags Reject as the strictly later write (a far-future
-    // stamp, so it also outranks the workspace's real-now local flag below).
-    let mut reg_a: Lww<CullFlag> = Lww::new();
-    reg_a.set(CullFlag::Pick, "2026-05-31T10:00:00Z", dev_a);
-    let mut reg_b: Lww<CullFlag> = Lww::new();
-    reg_b.set(CullFlag::Reject, "2099-01-01T00:00:00Z", dev_b);
-
-    // Both merge orders converge on the later reject — order-independent by construction.
-    let mut ab = reg_a.clone();
-    ab.merge(&reg_b);
-    let mut ba = reg_b.clone();
-    ba.merge(&reg_a);
-    assert_eq!(ab.get(), ba.get());
-    assert_eq!(ab.get(), Some(&CullFlag::Reject));
-
-    // Through the engine: a workspace that locally flagged Pick, then applies device B's
-    // register (the sync-apply path), converges on Reject.
-    let lib = TempDir::new().unwrap();
-    let src = TempDir::new().unwrap();
-    let img = src.path().join("photo.jpg");
-    fs::write(&img, b"\xFF\xD8\xFF two-device cull").unwrap();
-    let mut ws = fast_workspace(lib.path());
-    let album = ws.create_album("Shoot").unwrap();
-    let asset = ws.import_asset(album, &img).unwrap();
-
-    ws.set_cull(&asset, CullFlag::Pick).unwrap();
-    ws.apply_remote_cull(&asset, &reg_b).unwrap();
-    assert_eq!(ws.cull_flag(&asset), CullFlag::Reject);
-    // Re-applying the stale Pick register changes nothing (idempotent convergence).
-    ws.apply_remote_cull(&asset, &reg_a).unwrap();
-    assert_eq!(ws.cull_flag(&asset), CullFlag::Reject);
-    // The merged sidecar is still signed and verifies through the chokepoint.
-    assert_eq!(ws.verify(&asset).unwrap(), VerifyOutcome::Accept);
-}
-
 // ── Hidden assets ───────────────────────────────────────────────────
 
 /// A [`LocalAuthGate`] that always grants — the platform adapter's decision is not what is
@@ -243,36 +197,10 @@ fn unhiding_returns_the_asset_to_the_default_views() {
     assert!(!ws.is_hidden(&a));
     // An explicit un-hide is a *written* `false`, not the absent default — it must beat a
     // stale remote `true` on merge, which an absent register could not.
-    assert_eq!(ws.hidden_register(&a).unwrap().get(), Some(&false));
+    assert_eq!(ws.asset(&a).unwrap().sidecar.hidden.get(), Some(&false));
     assert!(ws.db().query_hidden(0, 100).unwrap().is_empty());
     assert_eq!(ws.db().query_timeline(0, 100).unwrap().len(), 3);
     assert_eq!(ws.read_plaintext(&a).unwrap(), bytes, "bytes untouched");
-    assert_eq!(ws.verify(&a).unwrap(), VerifyOutcome::Accept);
-}
-
-/// The sync-apply arm: a peer's `hidden` register merges under the same `(ts, device_id)`
-/// rule as `cull`, so two devices converge regardless of arrival order.
-#[test]
-fn remote_hidden_register_merges_and_converges() {
-    let lib = TempDir::new().unwrap();
-    let src = TempDir::new().unwrap();
-    let mut ws = fast_workspace(lib.path());
-    let album = ws.create_album("Shoot").unwrap();
-    let [a, _, _] = import_trio(&mut ws, album, src.path());
-
-    // A peer hid it at 11:00; the local device un-hid it at 10:00. Later write wins.
-    let mut early: Lww<bool> = Lww::new();
-    early.set(false, "2026-08-29T10:00:00Z", Uuid::from_u128(0xA));
-    let mut late: Lww<bool> = Lww::new();
-    late.set(true, "2026-08-29T11:00:00Z", Uuid::from_u128(0xB));
-
-    ws.apply_remote_hidden(&a, &early).unwrap();
-    ws.apply_remote_hidden(&a, &late).unwrap();
-    assert!(ws.is_hidden(&a));
-    // Re-applying the stale register changes nothing (idempotent convergence).
-    ws.apply_remote_hidden(&a, &early).unwrap();
-    assert!(ws.is_hidden(&a));
-    assert_eq!(ws.db().query_hidden(0, 100).unwrap().len(), 1);
     assert_eq!(ws.verify(&a).unwrap(), VerifyOutcome::Accept);
 }
 
@@ -473,68 +401,6 @@ fn counter_reseed_counts_region_labels() {
     drop(ws);
     let ws = Workspace::open(lib.path(), b"passphrase", super::super::FAST_PARAMS).unwrap();
     assert!(ws.counter.peek() > issued.unwrap());
-}
-
-/// Two replicas of one asset's regions converge whichever merges first: concurrent labels
-/// on one region both survive, and a delete on one side wins over a label on the other.
-#[test]
-fn remote_regions_converge_in_either_order() {
-    let lib = TempDir::new().unwrap();
-    let src = TempDir::new().unwrap();
-    let mut ws = fast_workspace(lib.path());
-    let album = ws.create_album("Faces").unwrap();
-    let [asset, _, _] = import_trio(&mut ws, album, src.path());
-    let kept = ws.add_region(&asset, face()).unwrap();
-    let doomed = ws.add_region(&asset, face()).unwrap();
-    let base = ws.asset(&asset).unwrap().sidecar.regions.clone();
-
-    // Replica A: label both regions. Replica B (built from the same base): label `kept`
-    // differently and delete `doomed`.
-    ws.add_region_label(&asset, &kept, "Alice").unwrap();
-    ws.add_region_label(&asset, &doomed, "Carol").unwrap();
-    let replica_a = ws.asset(&asset).unwrap().sidecar.regions.clone();
-
-    let mut replica_b = base;
-    let device_b = Uuid::from_u128(0xB);
-    let mut kept_b = live_region(&replica_b[&kept]).unwrap().clone();
-    kept_b.labels.add(
-        "Bob".into(),
-        capsule_core::metadata::crdt::AddId {
-            device: device_b,
-            counter: 0,
-        },
-    );
-    write_region(
-        replica_b.get_mut(&kept).unwrap(),
-        Some(kept_b),
-        now_rfc3339(),
-        device_b,
-    );
-    write_region(
-        replica_b.get_mut(&doomed).unwrap(),
-        None,
-        "2000-01-01T00:00:00Z".into(),
-        device_b,
-    );
-
-    let mut ab = replica_a.clone();
-    merge_regions(&mut ab, &replica_b);
-    let mut ba = replica_b.clone();
-    merge_regions(&mut ba, &replica_a);
-    assert_eq!(ab, ba);
-
-    ws.apply_remote_regions(&asset, &replica_b).unwrap();
-    let live = ws.regions(&asset);
-    assert_eq!(
-        live.len(),
-        1,
-        "the delete wins even though it is stamped earlier"
-    );
-    assert_eq!(
-        live[0].1.labels.value(),
-        std::collections::BTreeSet::from(["Alice".to_string(), "Bob".to_string()])
-    );
-    assert_eq!(ws.verify(&asset).unwrap(), VerifyOutcome::Accept);
 }
 
 /// A stack's labels live in its signed record, sealed under its album's AMK; every member

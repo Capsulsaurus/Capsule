@@ -35,7 +35,7 @@ use capsule_core::crypto::storage_attestation::StorageAttestation;
 use capsule_core::enrollment::EnrollmentPayload;
 use capsule_core::lqip::Lqip;
 use capsule_core::media::{Decoder, RawshiftDecoder, StillFormat};
-use capsule_core::metadata::crdt::{AddId, Lww, OrSet};
+use capsule_core::metadata::crdt::{AddId, Lww, OrSet, Stamp};
 use capsule_core::sidecar::{
     ALBUM_DOC_SCHEMA_V1, AlbumDocV1, DocError, Regions, SIDECAR_SCHEMA_V1, STACK_DOC_SCHEMA_V1,
     SidecarV1, StackDocV1,
@@ -209,8 +209,11 @@ fn caption() -> impl Strategy<Value = Lww<String>> {
         for (second, dev, text) in writes {
             reg.set(
                 text,
-                format!("2026-05-31T10:00:{second:02}Z"),
-                Uuid::from_u128(0xD0 + u128::from(dev)),
+                Stamp::new(
+                    1 + u64::from(second),
+                    format!("2026-05-31T10:00:{second:02}Z"),
+                    Uuid::from_u128(0xD0 + u128::from(dev)),
+                ),
             );
         }
         reg
@@ -256,6 +259,8 @@ fn sidecar() -> impl Strategy<Value = SidecarV1> {
 fn album_doc() -> impl Strategy<Value = AlbumDocV1> {
     (tags(), caption(), unknown_fields()).prop_map(|(labels, name, unknown)| {
         let mut doc = AlbumDocV1::new(ALBUM);
+        doc.version = name.deepest().max(1);
+        doc.replaces = (doc.version > 1).then_some(Hash32([7; 32]));
         doc.labels = labels;
         doc.name = name;
         doc.unknown = unknown;

@@ -89,7 +89,7 @@ fn round_fix(gps: &mut Gps) -> bool {
 /// changed.
 fn anonymize_register<T: Clone + PartialEq>(register: &mut Lww<T>) -> bool {
     let mut changed = false;
-    for stamped in register.current.iter_mut().chain(&mut register.superseded) {
+    for stamped in register.writes_mut() {
         if !stamped.by.is_nil() {
             stamped.by = Uuid::nil();
             changed = true;
@@ -116,11 +116,16 @@ fn anonymize_or_set<T: Ord + Clone>(set: &mut OrSet<T>) -> bool {
     changed
 }
 
-/// Empty the superseded log of `register`; the number of entries removed.
+/// Empty the superseded log of `register`, and make its current write the first: how deep it was
+/// says how often the asset was edited. The number of writes removed or changed.
 fn clear_history<T: Clone + PartialEq>(register: &mut Lww<T>) -> usize {
-    let removed = register.superseded.len();
+    let mut changed = register.superseded.len();
     register.superseded.clear();
-    removed
+    if let Some(write) = register.current.as_mut().filter(|write| write.depth > 1) {
+        write.depth = 1;
+        changed += 1;
+    }
+    changed
 }
 
 /// Empty the superseded log of every register `out` carries; the number of entries removed.

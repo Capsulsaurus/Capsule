@@ -6,7 +6,7 @@ use super::*;
 use crate::crypto::hash::Hash32;
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 use crate::domain::StackType;
-use crate::metadata::crdt::{AddId, Lww};
+use crate::metadata::crdt::{AddId, Lww, Stamp};
 use crate::sidecar::region::{Region, RegionShape, Regions, write_region};
 use crate::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, StackMembership, StackRole};
 
@@ -64,8 +64,7 @@ fn join_stack(s: &mut SidecarV1, stack_id: Uuid) {
             role: StackRole::Member,
             member_index: None,
         }),
-        TS,
-        DEV,
+        Stamp::new(1, TS, DEV),
     );
 }
 
@@ -78,9 +77,13 @@ fn with_region(s: &mut SidecarV1, label: &str, deleted: bool) {
     });
     region.labels.add(label.into(), add(7));
     let mut register = Lww::new();
-    write_region(&mut register, Some(region), TS.into(), DEV);
+    write_region(&mut register, Some(region), Stamp::new(1, TS, DEV));
     if deleted {
-        write_region(&mut register, None, "2026-05-31T13:00:00Z".into(), DEV);
+        write_region(
+            &mut register,
+            None,
+            Stamp::new(1, "2026-05-31T13:00:00Z", DEV),
+        );
     }
     s.regions.insert(Uuid::from_u128(0x7E61), register);
 }
@@ -160,7 +163,8 @@ fn ignores_a_stack_the_asset_does_not_belong_to() {
 
     let mut left = sidecar();
     join_stack(&mut left, STACK);
-    left.stack_membership.set(None, "2026-05-31T13:00:00Z", DEV);
+    left.stack_membership
+        .set(None, Stamp::new(1, "2026-05-31T13:00:00Z", DEV));
     let c = LabelContext {
         stack: Some(&stack),
         ..ctx(&left)

@@ -26,9 +26,8 @@ encode the same values differently, and signatures break on one of them. Two peo
 And a share carries more than its sender meant, such as the coordinates of a home. The rules below answer the first two
 here; [](/design/metadata/merge/) answers the third and [](/design/metadata/privacy/) the fourth.
 
-Three limits are open today. Unknown keys nested inside a known value do not survive a re-sign
-([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). Registers order writes by device clocks
-(:rule[design/threat-model/risks#R12]). And no reader compares a sidecar's chain link with the manifest that seals it
+Two limits are open today. Unknown keys nested inside a known value do not survive a re-sign
+([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). No reader compares a sidecar's chain link with the manifest that seals it
 (:rule[P3]).
 
 The code is the source of truth for every shape. The sidecar's fields are Rust types, and
@@ -388,15 +387,15 @@ makes the argument and says where it does not hold yet.
 
 L1. Tags are OR-sets, and each add has an id of its own ([](/design/metadata/merge/#add-ids)).
 
-L2 (planned #1534). Every field typed `Lww` ([](/reference/metadata/#lww)) is a last-writer-wins register, and the last write is the one
-furthest along the asset's signed history ([](/design/metadata/merge/#register-order)). Today it is the one with the
-later `ts`, and the larger device id on a tie.
+L2. Every field typed `Lww` ([](/reference/metadata/#lww)) is a last-writer-wins register, and the last write is the one
+furthest along the asset's signed history ([](/design/metadata/merge/#register-order)).
 
-L3 (planned #1534). A writer extends an asset's chain only at its head, and a write made against an old head is merged and
-re-signed on the new one before it is accepted. The server refuses the stale write; no client re-signs it yet.
+L3. A writer extends an asset's chain only at its head, and a write made against an old head is merged and
+re-signed on the new one before it is accepted. The server refuses the stale write, and the
+device that made it signs it again.
 
-L4 (planned #1534). A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
-compares them. Today the merge does.
+L4. A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
+compares them for order. `by` only breaks a tie of depth.
 
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
 
@@ -407,7 +406,7 @@ L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving a
 :::rules[Displaced captions]{complete}
 
 L6. The losing value of a concurrent caption edit is kept in the `superseded` log of the `caption` register with its
-author and time (16 at most, the earliest to arrive evicted), so a client can offer it back. A client never strips that log
+author and time (the 16 highest by the register order), so a client can offer it back. A client never strips that log
 (:rule[design/threat-model/schema-rules#F5]).
 
 :::
@@ -427,8 +426,8 @@ which is not built. Its envelope, key and merge are [](/design/metadata/settings
 
 :::rules[Grouping]{complete}
 
-F1 (planned #1534). Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
-a semilattice: a delete is final, and live writes keep the later shape and the union of labels. The other structures,
+F1. Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
+a semilattice: a delete is final, and live writes keep the higher shape and the union of labels. The other structures,
 and which of them hold today, are in [](/design/metadata/merge/#grouping).
 
 :::

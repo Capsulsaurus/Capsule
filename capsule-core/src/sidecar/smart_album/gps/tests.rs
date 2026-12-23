@@ -1,5 +1,6 @@
 use super::super::tests::sidecar;
 use super::*;
+use crate::metadata::crdt::Stamp;
 use crate::sidecar::sidecar_v1::GpsSource;
 
 fn gps(lat: f64, lon: f64, datum: GpsDatum) -> Gps {
@@ -49,11 +50,13 @@ fn the_users_edit_is_read_over_the_imported_fix() {
     assert!(paris.matches(&s));
 
     let moved = gps(-33.86, 151.21, GpsDatum::Wgs84);
-    s.gps_user.set(Some(moved), "2026-06-01T00:00:00Z", device);
+    s.gps_user
+        .set(Some(moved), Stamp::new(2, "2026-06-01T00:00:00Z", device));
     assert!(!paris.matches(&s));
     assert!(near(-33.86, 151.21, 1_000.0).matches(&s));
 
-    s.gps_user.set(None, "2026-06-02T00:00:00Z", device);
+    s.gps_user
+        .set(None, Stamp::new(3, "2026-06-02T00:00:00Z", device));
     assert!(
         GpsTerm::Exists(false).matches(&s),
         "a cleared location is none"

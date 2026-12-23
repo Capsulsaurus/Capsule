@@ -6,13 +6,13 @@
     "capsule-core/src/crypto/keys/hybrid_sig.rs": "5283b010a64ba0887b019ea9c1b16dd0c5761c8f486131adaa32da3395dd9e86",
     "capsule-core/src/domain/gps_datum.rs": "a616340cdd2a6e435180bcbbccb20c1549b564db15ad7952fcf950beefd2e0ff",
     "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
-    "capsule-core/src/metadata/crdt/lww.rs": "519b577e2b068afbd38578220847c0c77522c21d6d1c60ba40138a4b78c11903",
-    "capsule-core/src/metadata/crdt/or_set.rs": "b56c1cfce316e1cdedc963f2dc23738c677d1cf72d203b3829379029dcdee090",
+    "capsule-core/src/metadata/crdt/lww.rs": "b0d6823c969b152dbe5f0fdbe586d962242dd4777c759a1bb3a1a1a1c3b26520",
+    "capsule-core/src/metadata/crdt/or_set.rs": "94b666d9b38bccb8e521fe41973a7ab13fef4f4ab3ad1cd5b5d0c151e0023e15",
     "capsule-core/src/sidecar/gps_capture.rs": "692efd70301570fe396f016dbcc9f2c518067af5a64916103c7470f02b7a1438",
     "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
-    "capsule-core/src/sidecar/region.rs": "22214684cddc3faf925dc47112e287c06ff54e72f86366afee08f4620aab066c",
+    "capsule-core/src/sidecar/region.rs": "1c61494932acaa9f84d8fb8415c3b55ce9ba8ca9543ebb65342818f2c938c9d0",
     "capsule-core/src/sidecar/schema.rs": "0f198bdf40fec7dbd3b24d1c921fe2358f2ff407eeb88095b1ac307052e17586",
-    "capsule-core/src/sidecar/sidecar_v1.rs": "8a01a9e8149c8b74e8a80a27dcaea6286532ef56d31ec1ec0e0cdd4f7ba22f72",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "ad7424d761add1bb1a80f4aa19d2142b01af6e434fe3c22b89a653d9708b635f",
     "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
   },
   "types": [
@@ -904,7 +904,7 @@
     },
     {
       "name": "Lww<T>",
-      "doc": "An LWW register that also retains displaced values, newest-superseded first.",
+      "doc": "An LWW register that also retains displaced writes, highest stamp first.",
       "status": "live",
       "kind": "record",
       "fields": [
@@ -919,7 +919,7 @@
           "key": "superseded",
           "type": "Vec<Stamped<T>>",
           "presence": "required",
-          "doc": "Displaced values, most recent first, at most 16.",
+          "doc": "Displaced writes, highest stamp first, without duplicates, at most 16.",
           "status": "live"
         }
       ]
@@ -958,7 +958,7 @@
     },
     {
       "name": "OrSet<T>",
-      "doc": "An observed-remove set of `T`.",
+      "doc": "An observed-remove set of `T`. One whose removes name an add it does not hold does not decode.",
       "status": "live",
       "kind": "record",
       "fields": [
@@ -1216,7 +1216,7 @@
     },
     {
       "name": "Stamped<T>",
-      "doc": "A timestamped, device-attributed value.",
+      "doc": "A value, where in signed history it was written, and by which device.",
       "status": "live",
       "kind": "record",
       "fields": [
@@ -1228,17 +1228,24 @@
           "status": "live"
         },
         {
-          "key": "ts",
-          "type": "RFC3339",
+          "key": "depth",
+          "type": "u64",
           "presence": "required",
-          "doc": "When the writer says it wrote. Audit-only (L4).",
+          "doc": "How deep in the signed history the write is: the position of the record that seals it in the asset's provenance chain, or the version of the document that carries it, both counted from 1. The deeper write wins, and a register deeper than its carrier is refused.",
           "status": "live"
         },
         {
           "key": "by",
           "type": "UUIDv4",
           "presence": "required",
-          "doc": "The writing device. Audit-only (L4).",
+          "doc": "The writing device. Decides between two writes of one depth.",
+          "status": "live"
+        },
+        {
+          "key": "ts",
+          "type": "RFC3339",
+          "presence": "required",
+          "doc": "When the writer says it wrote. Audit-only (L4): it orders nothing.",
           "status": "live"
         }
       ]

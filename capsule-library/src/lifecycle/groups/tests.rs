@@ -101,6 +101,7 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
     let a_other_c = alice.local_constituent(a_other, "alice.tld", true, false); // no assertion.
     let bob_remote = capsule_core::federation::Constituent {
         album_id: b_album,
+        contributor: bob_id,
         home_server: "bob.tld".into(),
         is_member: true, // Alice holds Bob's AMK via the album invite.
         assertion: Some(bob_assertion),
@@ -113,6 +114,7 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
     };
     let view = capsule_core::federation::render_aggregate(
         invite.group_id,
+        invite.creator,
         &[a_c, a_other_c, bob_remote],
         None,
     );
@@ -134,7 +136,7 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
             .unwrap()
             .degraded
     );
-    // Group name converges by LWW across the two assertions.
+    // Alice created the group, so the name is hers.
     assert_eq!(view.group_name.as_deref(), Some("Trip"));
 
     // Leave: Alice removes her assertion → her constituent no longer admits into the group.
@@ -259,10 +261,10 @@ fn a_merge_refuses_an_assertion_its_writer_did_not_sign() {
     assert_eq!(alice.album_group_assertion(&b_album), Some(&signed));
 }
 
-/// An assertion a merge changed is signed again when it is emitted, so it opens elsewhere. Only
-/// one signed for the same album merges.
+/// A merge that makes a new version signs it, so it opens elsewhere. Only an assertion signed for
+/// the same album merges.
 #[test]
-fn an_assertion_merged_into_is_signed_again_when_emitted() {
+fn a_merged_assertion_is_signed_and_opens() {
     let lib = TempDir::new().unwrap();
     let mut ws = fast_workspace(lib.path());
     let album = ws.create_album("A").unwrap();
@@ -270,19 +272,54 @@ fn an_assertion_merged_into_is_signed_again_when_emitted() {
     ws.create_album_group(album, "Trip", "a.tld").unwrap();
     let author = ws.user_id();
 
+    // Another device renames the first version while this one does.
     let mut later = ws.album_group_assertion(&album).unwrap().clone();
-    later.rename("Voyage", "2999-01-01T00:00:00Z", uuid::Uuid::now_v7());
+    later.rename("Voyage", "2026-01-01T00:00:00Z", uuid::Uuid::max());
     later.sign(&other, ws.author(), ws.device_signer()).unwrap();
     assert!(
         ws.merge_album_group_assertion(album, &later, &author)
             .is_err()
     );
     later.sign(&album, ws.author(), ws.device_signer()).unwrap();
+    ws.rename_album_group(album, "Journey").unwrap();
     assert!(
         ws.merge_album_group_assertion(album, &later, &author)
             .unwrap()
     );
     let wire = ws.seal_album_group_op(&album).unwrap();
     let opened = ws.open_album_group_op(&album, &wire, &author).unwrap();
-    assert_eq!(opened.name(), Some("Voyage"));
+    assert_eq!(opened.name(), Some("Voyage"), "the larger device");
+    assert_eq!(opened.group_name.superseded[0].value, "Journey");
+    assert_eq!(opened.version, 3);
+}
+
+/// Only the account that created a group names it.
+#[test]
+fn a_contributor_does_not_rename_the_group() {
+    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut alice = fast_workspace(alice_lib.path());
+    let mut bob = fast_workspace(bob_lib.path());
+    let a_album = alice.create_album("Alice").unwrap();
+    let b_album = bob.create_album("Bob").unwrap();
+    let invite = alice.create_album_group(a_album, "Trip", "a.tld").unwrap();
+    bob.join_album_group(b_album, &invite, "b.tld").unwrap();
+
+    let before = bob.album_group_assertion(&b_album).unwrap().clone();
+    assert!(matches!(
+        bob.rename_album_group(b_album, "Bob's"),
+        Err(LifecycleError::NotGroupCreator(group)) if group == invite.group_id
+    ));
+    assert_eq!(bob.album_group_assertion(&b_album), Some(&before));
+    alice.rename_album_group(a_album, "Lisbon").unwrap();
+
+    let view = capsule_core::federation::render_aggregate(
+        invite.group_id,
+        invite.creator,
+        &[
+            bob.local_constituent(b_album, "b.tld", true, false),
+            alice.local_constituent(a_album, "a.tld", true, false),
+        ],
+        None,
+    );
+    assert_eq!(view.group_name.as_deref(), Some("Lisbon"));
 }

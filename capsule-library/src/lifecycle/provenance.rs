@@ -12,7 +12,7 @@ use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore, Prov
 use capsule_core::crypto::verify_asset::{
     MetadataBinding, RejectReason, VerifyOutcome, verify_asset, verify_metadata_binding,
 };
-use capsule_core::metadata::crdt::AddId;
+use capsule_core::metadata::crdt::{AddId, Stamp};
 use capsule_core::sidecar::SidecarV1;
 use uuid::Uuid;
 
@@ -129,6 +129,22 @@ impl Workspace {
             }
             (_, outcome) => outcome,
         })
+    }
+
+    /// The stamp of a register write that `asset_id`'s next record seals: its depth is that
+    /// record's position in the chain.
+    pub(super) fn next_stamp(&self, asset_id: &Uuid) -> Result<Stamp> {
+        let asset = self
+            .assets
+            .get(asset_id)
+            .ok_or_else(|| LifecycleError::NotFound(format!("asset {asset_id}")))?;
+        Ok(self.document_stamp(asset.chain.records().len() as u64 + 1))
+    }
+
+    /// The stamp of a write by this device, now, at `depth`: the version of the document that
+    /// carries it.
+    pub(super) fn document_stamp(&self, depth: u64) -> Stamp {
+        Stamp::new(depth, now_rfc3339(), self.account.device.device_id)
     }
 
     pub(super) fn append_lifecycle(

@@ -7,13 +7,13 @@ use crate::lifecycle::fast_workspace;
 
 /// The three byte strings a feed entry carries for one asset, exactly as `upload_bundle`
 /// puts them on the wire.
-struct Wire {
+pub(in crate::lifecycle) struct Wire {
     /// The **provenance blob**: the canonical CBOR of the chain head record, taken
     /// straight off `UploadBundle::provenance_blob` so these fixtures cannot drift from
     /// what the push ladder actually uploads.
-    manifest_cbor: Vec<u8>,
-    metadata_blob: Vec<u8>,
-    ciphertext: Vec<u8>,
+    pub(in crate::lifecycle) manifest_cbor: Vec<u8>,
+    pub(in crate::lifecycle) metadata_blob: Vec<u8>,
+    pub(in crate::lifecycle) ciphertext: Vec<u8>,
 }
 
 /// A workspace holding one imported asset, plus that asset's wire bytes.
@@ -33,7 +33,11 @@ fn seeded(lib: &TempDir, src: &TempDir) -> (Workspace, Uuid, Uuid, Wire) {
     (ws, album, asset, wire)
 }
 
-fn entry(album: Uuid, wire: &Wire, head: Option<Hash32>) -> RemoteEntry<'_> {
+pub(in crate::lifecycle) fn entry(
+    album: Uuid,
+    wire: &Wire,
+    head: Option<Hash32>,
+) -> RemoteEntry<'_> {
     RemoteEntry {
         album_id: album,
         manifest_cbor: &wire.manifest_cbor,
@@ -874,15 +878,15 @@ fn a_purged_asset_refuses_every_feed_entry_across_a_reopen() {
 /// Two devices of one account: `a` imported `asset` into `album`, its create carrying the user
 /// tag `harbour`, and `b` holds the album's keys and a device directory listing both devices,
 /// as an enrolled second device does. `b` has never seen the asset.
-struct Pair {
-    a: Workspace,
-    b: Workspace,
-    album: Uuid,
-    asset: Uuid,
-    original: Vec<u8>,
+pub(in crate::lifecycle) struct Pair {
+    pub(in crate::lifecycle) a: Workspace,
+    pub(in crate::lifecycle) b: Workspace,
+    pub(in crate::lifecycle) album: Uuid,
+    pub(in crate::lifecycle) asset: Uuid,
+    pub(in crate::lifecycle) original: Vec<u8>,
     /// Where `b`'s opened plaintexts are staged, outside either library.
-    staging: TempDir,
-    _libs: (TempDir, TempDir),
+    pub(in crate::lifecycle) staging: TempDir,
+    pub(in crate::lifecycle) _libs: (TempDir, TempDir),
 }
 
 fn pair() -> Pair {
@@ -939,7 +943,7 @@ fn pair() -> Pair {
 
 /// The feed entry for `asset`'s latest record on `ws`: the record's canonical CBOR, the sealed
 /// metadata blob it binds (none for an action that binds none), and the original ciphertext.
-fn head_wire(ws: &Workspace, asset: Uuid) -> Wire {
+pub(in crate::lifecycle) fn head_wire(ws: &Workspace, asset: Uuid) -> Wire {
     let state = ws.asset(&asset).unwrap();
     let head = state.chain.records().last().unwrap();
     let metadata_blob = if head.manifest.core.action.binds_metadata_blob() {
@@ -989,7 +993,7 @@ impl Pair {
 }
 
 /// A [`pair`] whose `b` has adopted `a`'s create.
-fn adopted_pair() -> (Pair, Wire) {
+pub(in crate::lifecycle) fn adopted_pair() -> (Pair, Wire) {
     let mut pair = pair();
     let create = pair.adopt_create();
     (pair, create)
@@ -1200,17 +1204,24 @@ fn adoption_refuses_what_would_break_the_held_chain() {
     assert!(outcome.facts().is_none());
     assert_eq!(adoption, None);
 
-    // A fork: this device edits the adopted create while the other device does too.
+    // A fork over a record another device made: this device's own superseded record comes back
+    // from the feed after it was made again on the other's.
     let (mut pair, _) = adopted_pair();
     let (asset, album) = (pair.asset, pair.album);
     let create_head = pair.b.asset(&asset).unwrap().chain.head();
     pair.b.tag_add(&asset, "mine").unwrap();
-    let held_head = pair.b.asset(&asset).unwrap().chain.head();
+    let stale = head_wire(&pair.b, asset);
     pair.a.tag_add(&asset, "theirs").unwrap();
     let theirs = head_wire(&pair.a, asset);
-    let (outcome, adoption) = pair
+    let (_, adoption) = pair
         .b
         .adopt_remote_head(entry(album, &theirs, create_head).head())
+        .unwrap();
+    assert_eq!(adoption, Some(Adoption::Rebased));
+    let held_head = pair.b.asset(&asset).unwrap().chain.head();
+    let (outcome, adoption) = pair
+        .b
+        .adopt_remote_head(entry(album, &stale, create_head).head())
         .unwrap();
     assert!(outcome.facts().is_some());
     assert_eq!(adoption, Some(Adoption::Diverged));
@@ -1319,7 +1330,7 @@ fn an_adopted_original_is_named_for_its_media_type() {
 
 /// Every record of `asset`'s chain on `ws` before its head, oldest first, as the server serves
 /// each superseded one: its canonical CBOR.
-fn history_of(ws: &Workspace, asset: Uuid) -> Vec<Vec<u8>> {
+pub(in crate::lifecycle) fn history_of(ws: &Workspace, asset: Uuid) -> Vec<Vec<u8>> {
     let records = ws.asset(&asset).unwrap().chain.records();
     records[..records.len() - 1]
         .iter()
@@ -1329,7 +1340,7 @@ fn history_of(ws: &Workspace, asset: Uuid) -> Vec<Vec<u8>> {
 
 /// The feed entry for `asset`'s head on `ws`, carrying the asset's **live** metadata blob
 /// whatever the head binds, as the server's metadata role names it.
-fn live_wire(ws: &Workspace, asset: Uuid) -> Wire {
+pub(in crate::lifecycle) fn live_wire(ws: &Workspace, asset: Uuid) -> Wire {
     let state = ws.asset(&asset).unwrap();
     Wire {
         manifest_cbor: cbor::to_canonical_vec(state.chain.records().last().unwrap()).unwrap(),
@@ -1578,7 +1589,7 @@ fn a_history_of_another_asset_is_refused() {
 
 /// An asset held already adopts its entry as `adopt_remote_original` would, with the handed-over
 /// history unread: a history that would not verify does not refuse an advance, an entry already
-/// held is held, and a fork is diverged however good the history is.
+/// held is held, and a fork from a held record is made again on the entry.
 #[test]
 fn a_held_asset_adopts_with_the_history_unread() {
     let (mut pair, _) = adopted_pair();
@@ -1615,23 +1626,25 @@ fn a_held_asset_adopts_with_the_history_unread() {
         .unwrap();
     assert_eq!(adoption, Some(Adoption::AlreadyHeld));
 
-    // A fork: both devices edit onto the edit. The other device's history verifies from its
-    // create, and the held chain stands all the same.
+    // A fork: both devices edit onto the edit.
     pair.b.tag_add(&asset, "mine").unwrap();
-    let held_head = pair.b.asset(&asset).unwrap().chain.head();
     pair.a.tag_add(&asset, "theirs").unwrap();
     let theirs = live_wire(&pair.a, asset);
-    let history = history_of(&pair.a, asset);
     let plaintext = pair.open_on_b(&theirs, edit_head);
     let (outcome, adoption) = pair
         .b
         .adopt_remote_history(
             entry(album, &theirs, edit_head).head(),
-            &history,
+            &unreadable,
             &plaintext,
         )
         .unwrap();
     assert!(outcome.facts().is_some(), "{outcome:?}");
-    assert_eq!(adoption, Some(Adoption::Diverged));
-    assert_eq!(pair.b.asset(&asset).unwrap().chain.head(), held_head);
+    assert_eq!(adoption, Some(Adoption::Rebased));
+    let held = pair.b.asset(&asset).unwrap();
+    assert_eq!(held.chain.records().len(), 4);
+    assert_eq!(
+        held.chain.records()[2].record_hash(),
+        pair.a.asset(&asset).unwrap().chain.head().unwrap()
+    );
 }

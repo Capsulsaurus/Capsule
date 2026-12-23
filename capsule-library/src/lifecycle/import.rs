@@ -21,7 +21,7 @@ use capsule_core::crypto::verify_asset::{
     MetadataBinding, VerifyOutcome, verify_asset_hashed, verify_metadata_binding,
 };
 use capsule_core::media::{MAX_DECODE_PIXELS, StillFormat};
-use capsule_core::metadata::crdt::{Lww, OrSet};
+use capsule_core::metadata::crdt::{Lww, OrSet, Stamp};
 use capsule_core::sidecar::normalize_label;
 use capsule_core::sidecar::sidecar_v1::{
     Gps, GpsSource, SIDECAR_SCHEMA_V1, SidecarV1, StackMembership, StackRole,
@@ -285,7 +285,7 @@ fn stack_membership_register(
 ) -> Lww<Option<StackMembership>> {
     let mut register = Lww::new();
     if membership.is_some() {
-        register.set(membership, now_rfc3339(), device_id);
+        register.set(membership, Stamp::new(1, now_rfc3339(), device_id));
     }
     register
 }
@@ -926,14 +926,14 @@ impl Workspace {
         // removable. Nothing folded ⇒ every register stays at its default, and the sidecar
         // encodes byte-identically to a plain filesystem import's.
         let device_id = self.account.device.device_id;
-        let stamp = now_rfc3339();
+        let stamp = Stamp::new(1, now_rfc3339(), device_id);
         let mut caption = Lww::new();
         if let Some(text) = enrichment.and_then(|e| e.caption.as_deref()) {
-            caption.set(text.to_string(), stamp.clone(), device_id);
+            caption.set(text.to_string(), stamp.clone());
         }
         let mut rating = Lww::new();
         if let Some(stars) = enrichment.and_then(|e| e.rating) {
-            rating.set(stars, stamp.clone(), device_id);
+            rating.set(stars, stamp.clone());
         }
         // Each exporter tag becomes an asset label, so it passes through the one label rule
         // (`normalize_label`: NFC, trimmed, 1–256 bytes) exactly as `tag_add` does. A title the

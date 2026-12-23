@@ -21,6 +21,7 @@ use uuid::Uuid;
 use crate::cbor;
 use crate::crypto::CryptoError;
 use crate::crypto::encryption::{open_document, seal_document};
+use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Amk, Author, DocKind};
 
 /// Why a signed organization document could not be decoded or opened.
@@ -46,6 +47,11 @@ pub enum DocError {
         /// The id the document carries.
         found: Uuid,
     },
+    /// The document's place in its own history cannot be: it has no version, or names what it
+    /// replaces when it is the first, or does not when it is not, or holds a register write
+    /// deeper than its version.
+    #[error("document history: {0}")]
+    History(String),
     /// Sealing or opening failed.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
@@ -133,6 +139,94 @@ pub(crate) fn take_author(
         _ => Err(DocError::Decode(
             "an author is a user and a device; one is missing".into(),
         )),
+    }
+}
+
+/// The version number of a document, from 1.
+pub(crate) const VERSION_KEY: &str = "version";
+/// The hash of the version a document replaces, absent on the first.
+pub(crate) const REPLACES_KEY: &str = "replaces";
+
+/// Add the entries that place a document in its history.
+pub(crate) fn push_history(
+    entries: &mut Vec<(Value, Value)>,
+    version: u64,
+    replaces: Option<&Hash32>,
+) {
+    entries.push((VERSION_KEY.into(), to_value(&version)));
+    if let Some(replaces) = replaces {
+        entries.push((REPLACES_KEY.into(), to_value(replaces)));
+    }
+}
+
+/// Remove and decode a document's place in its history.
+pub(crate) fn take_history(
+    fields: &mut BTreeMap<String, Value>,
+) -> Result<(u64, Option<Hash32>), DocError> {
+    Ok((take(fields, VERSION_KEY)?, take_opt(fields, REPLACES_KEY)?))
+}
+
+/// Refuse a history that cannot be: see [`DocError::History`]. `deepest` is the depth of the
+/// deepest register write the document holds.
+pub(crate) fn check_history(
+    version: u64,
+    replaces: Option<&Hash32>,
+    deepest: u64,
+) -> Result<(), DocError> {
+    let refused = if version == 0 {
+        "a version is counted from 1".to_owned()
+    } else if (version == 1) != replaces.is_none() {
+        format!("version {version} must name what it replaces, and the first nothing")
+    } else if deepest > version {
+        format!("version {version} holds a write of version {deepest}")
+    } else {
+        return Ok(());
+    };
+    Err(DocError::History(refused))
+}
+
+/// What merging another version of a document into the held one did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Merged {
+    /// The other version holds nothing the held one does not. The held one stands.
+    Unchanged,
+    /// The other version holds everything the held one does. It is held now, with its signature.
+    Adopted,
+    /// Each held something the other had not seen. The result is a new version on the newer of
+    /// the two, unsigned until the device that holds it signs it.
+    Combined,
+}
+
+/// A signed document with a history of versions.
+pub(crate) trait Versioned: Clone {
+    /// The version number.
+    fn version(&self) -> u64;
+    /// The hash of the version, over its whole encoding.
+    fn hash(&self) -> Hash32;
+    /// Make this the unsigned version `version`, replacing the one `replaces` hashes to.
+    fn place(&mut self, version: u64, replaces: Hash32);
+    /// Whether the two say the same, whoever signed them and whatever their versions.
+    fn same_content(&self, other: &Self) -> bool;
+}
+
+/// What a device that held `held` holds once it has seen `other`, given `joined`, the merge of
+/// what the two say.
+pub(crate) fn settle<D: Versioned>(held: &D, other: &D, joined: D) -> (D, Merged) {
+    let rank = |doc: &D| (doc.version(), doc.hash());
+    let newer = if rank(other) > rank(held) {
+        other
+    } else {
+        held
+    };
+    match (joined.same_content(held), joined.same_content(other)) {
+        (true, true) if rank(other) > rank(held) => (other.clone(), Merged::Adopted),
+        (true, _) => (held.clone(), Merged::Unchanged),
+        (false, true) if other.version() >= held.version() => (other.clone(), Merged::Adopted),
+        _ => {
+            let mut joined = joined;
+            joined.place(newer.version() + 1, newer.hash());
+            (joined, Merged::Combined)
+        }
     }
 }
 

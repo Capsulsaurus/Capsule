@@ -6,16 +6,15 @@ use std::collections::BTreeSet;
 use capsule_core::crypto::keys::Amk;
 use capsule_core::crypto::provenance::Action;
 use capsule_core::culling::GroupCullState;
-use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership};
 use capsule_core::sidecar::{
-    Region, RegionShape, Regions, STACK_DOC_SCHEMA_V1, StackDocV1, live_region, merge_regions,
-    normalize_label, write_region,
+    Merged, Region, RegionShape, STACK_DOC_SCHEMA_V1, StackDocV1, live_region, normalize_label,
+    write_region,
 };
 use uuid::Uuid;
 
 use super::album::{read_doc_file, remove_label, stack_doc_path, write_doc_file};
-use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted, now_rfc3339};
+use super::{AssetState, LifecycleError, Result, Workspace, asset_is_deleted};
 
 mod trash;
 
@@ -34,13 +33,11 @@ impl Workspace {
 
     /// Flag an asset for culling: write the trinary [`CullFlag`] LWW register and emit a
     /// `metadata-update`. `Neutral` clears a prior flag — flagging is fully reversible and
-    /// never touches asset bytes. Stamped with this device id + now, so concurrent flags from
-    /// two devices converge under the LWW `(ts, device_id)` rule.
+    /// never touches asset bytes. Concurrent flags from two devices converge by the register order.
     pub fn set_cull(&mut self, asset_id: &Uuid, flag: CullFlag) -> Result<()> {
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            s.cull.set(flag, ts, device);
+            s.cull.set(flag, stamp);
         })
     }
 
@@ -51,21 +48,6 @@ impl Workspace {
             .get(asset_id)
             .and_then(|a| a.sidecar.cull.get().copied())
             .unwrap_or_default()
-    }
-
-    /// Apply a peer device's `cull` register into the local one (the CRDT sync-apply path) and
-    /// emit a `metadata-update`. The merge is the [`Lww`] merge, so the flag converges to the
-    /// same value regardless of which device's write arrives first.
-    pub fn apply_remote_cull(&mut self, asset_id: &Uuid, remote: &Lww<CullFlag>) -> Result<()> {
-        let remote = remote.clone();
-        self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            s.cull.merge(&remote);
-        })
-    }
-
-    /// The current `cull` register for an asset (for driving a sync/merge with a peer replica).
-    pub fn cull_register(&self, asset_id: &Uuid) -> Option<&Lww<CullFlag>> {
-        self.assets.get(asset_id).map(|a| &a.sidecar.cull)
     }
 
     /// The cull-**filtered** view: managed, non-trashed assets currently carrying `flag`
@@ -95,17 +77,15 @@ impl Workspace {
     // [Organization — Hidden Assets]: https://docs/design/organization/#hidden-assets
 
     /// Hide (`true`) or unhide (`false`) an asset: write the `hidden` LWW register and emit a
-    /// `metadata-update`. Stamped with this device id + now, so concurrent writes from two
-    /// devices converge under the LWW `(ts, device_id)` rule.
+    /// `metadata-update`. Concurrent writes from two devices converge by the register order.
     ///
     /// The index row is refreshed by the same `append_lifecycle` write, so the asset leaves the
     /// default projections and enters the gated Hidden view immediately — no rebuild required.
     #[tracing::instrument(skip(self), fields(asset_id = %asset_id))]
     pub fn set_hidden(&mut self, asset_id: &Uuid, hidden: bool) -> Result<()> {
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            s.hidden.set(hidden, ts, device);
+            s.hidden.set(hidden, stamp);
         })
     }
 
@@ -118,25 +98,10 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    /// Apply a peer device's `hidden` register into the local one (the CRDT sync-apply path) and
-    /// emit a `metadata-update`. The merge is the [`Lww`] merge, so the flag converges to the
-    /// same value regardless of which device's write arrives first.
-    pub fn apply_remote_hidden(&mut self, asset_id: &Uuid, remote: &Lww<bool>) -> Result<()> {
-        let remote = remote.clone();
-        self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            s.hidden.merge(&remote);
-        })
-    }
-
-    /// The current `hidden` register for an asset (for driving a sync/merge with a peer replica).
-    pub fn hidden_register(&self, asset_id: &Uuid) -> Option<&Lww<bool>> {
-        self.assets.get(asset_id).map(|a| &a.sidecar.hidden)
-    }
-
     /// Set (or clear, with `None`) this asset's stack membership (LWW register) and emit a
     /// `metadata-update`. The companion write to [`group_cull_state`](Self::group_cull_state):
-    /// a stack is the set of assets sharing a `stack_id`, and grouping converges under the same
-    /// `(ts, device_id)` rule as every LWW field.
+    /// a stack is the set of assets sharing a `stack_id`, and grouping converges by the same order as
+    /// every register.
     pub fn set_stack_membership(
         &mut self,
         asset_id: &Uuid,
@@ -145,10 +110,9 @@ impl Workspace {
         if let Some(m) = &membership {
             self.check_stack_album(asset_id, m.stack_id)?;
         }
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            s.stack_membership.set(membership, ts, device);
+            s.stack_membership.set(membership, stamp);
         })
     }
 
@@ -269,11 +233,10 @@ impl Workspace {
     pub fn add_region(&mut self, asset_id: &Uuid, shape: RegionShape) -> Result<Uuid> {
         shape.validate()?;
         let region_id = Uuid::now_v7();
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
             let register = s.regions.entry(region_id).or_default();
-            write_region(register, Some(Region::new(shape)), ts, device);
+            write_region(register, Some(Region::new(shape)), stamp);
         })?;
         tracing::info!(region_id = %region_id, "region added");
         Ok(region_id)
@@ -285,11 +248,10 @@ impl Workspace {
     pub fn delete_region(&mut self, asset_id: &Uuid, region_id: &Uuid) -> Result<()> {
         self.live_region_of(asset_id, region_id)?;
         let region_id = *region_id;
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
             let register = s.regions.entry(region_id).or_default();
-            write_region(register, None, ts, device);
+            write_region(register, None, stamp);
         })
     }
 
@@ -304,12 +266,11 @@ impl Workspace {
         let label = normalize_label(label)?;
         let mut region = self.live_region_of(asset_id, region_id)?;
         let region_id = *region_id;
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, add_id| {
             region.labels.add(label, add_id);
             let register = s.regions.entry(region_id).or_default();
-            write_region(register, Some(region), ts, device);
+            write_region(register, Some(region), stamp);
         })
     }
 
@@ -329,11 +290,10 @@ impl Workspace {
             return Ok(0);
         }
         let region_id = *region_id;
-        let device = self.account.device.device_id;
-        let ts = now_rfc3339();
+        let stamp = self.next_stamp(asset_id)?;
         self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
             let register = s.regions.entry(region_id).or_default();
-            write_region(register, Some(region), ts, device);
+            write_region(register, Some(region), stamp);
         })?;
         Ok(removed)
     }
@@ -348,17 +308,6 @@ impl Workspace {
                 .collect()
         })
     }
-
-    /// Merge a peer device's region map into the asset's (the CRDT sync-apply path) and emit a
-    /// `metadata-update`.
-    pub fn apply_remote_regions(&mut self, asset_id: &Uuid, remote: &Regions) -> Result<()> {
-        let remote = remote.clone();
-        self.append_lifecycle(asset_id, Action::MetadataUpdate, None, move |s, _| {
-            merge_regions(&mut s.regions, &remote);
-        })
-    }
-
-    // ── Stack labels: the stack's `StackDocV1` (owner: Organization — Labels) ─────────────
 
     /// The container album of `stack_id`: the album its members share, else the one its label
     /// record names.
@@ -427,9 +376,9 @@ impl Workspace {
     pub fn add_stack_label(&mut self, stack_id: Uuid, label: &str) -> Result<()> {
         let label = normalize_label(label)?;
         let mut doc = self.stack_doc(stack_id)?;
+        doc.revise();
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
-        doc.unsign();
         self.store_stack_doc(doc)
     }
 
@@ -439,9 +388,9 @@ impl Workspace {
     pub fn remove_stack_label(&mut self, stack_id: Uuid, label: &str) -> Result<usize> {
         let label = normalize_label(label)?;
         let mut doc = self.stack_doc(stack_id)?;
+        doc.revise();
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
-            doc.unsign();
             self.store_stack_doc(doc)?;
         }
         Ok(removed)
@@ -505,9 +454,11 @@ impl Workspace {
             Err(LifecycleError::NotFound(_)) => StackDocV1::new(remote.stack_id, remote.album_id),
             Err(e) => return Err(e),
         };
-        doc.merge(remote)?;
-        self.store_stack_doc(doc)?;
-        tracing::info!(stack_id = %remote.stack_id, "stack label record merged");
+        let merged = doc.merge(remote)?;
+        if merged != Merged::Unchanged {
+            self.store_stack_doc(doc)?;
+        }
+        tracing::info!(stack_id = %remote.stack_id, version = remote.version, ?merged, "stack label record merged");
         Ok(())
     }
 }

@@ -7,7 +7,7 @@ use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{Author, DeviceDirectory, HybridSigningKey};
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
 use crate::domain::GpsDatum;
-use crate::metadata::crdt::{AddId, Lww, OrSet};
+use crate::metadata::crdt::{AddId, Lww, OrSet, Stamp};
 use crate::sidecar::region::{Region, RegionShape, Regions, write_region};
 use crate::sidecar::{GpsSource, SIDECAR_SCHEMA_V1};
 
@@ -29,8 +29,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
     write_region(
         &mut register,
         Some(region),
-        "2026-05-31T12:00:00Z".into(),
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-05-31T12:00:00Z", Uuid::from_u128(0xD1)),
     );
     let mut regions = Regions::new();
     regions.insert(Uuid::from_u128(0x7E61), register);
@@ -145,13 +144,11 @@ fn sidecar_with_two_locations() -> SidecarV1 {
     s.gps = Some(fix(40.712_776, -74.005_974, GpsSource::Exif));
     s.gps_user.set(
         Some(fix(48.858_370, 2.294_481, GpsSource::Manual)),
-        "2026-06-01T10:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-06-01T10:00:00Z", Uuid::from_u128(0xD1)),
     );
     s.gps_user.set(
         Some(fix(51.500_729, -0.124_625, GpsSource::Manual)),
-        "2026-06-02T10:00:00Z",
-        Uuid::from_u128(0xD2),
+        Stamp::new(1, "2026-06-02T10:00:00Z", Uuid::from_u128(0xD2)),
     );
     s.sign(
         Author::TEST,
@@ -280,9 +277,10 @@ fn an_already_coarse_location_leaves_the_signature_in_place() {
     let mut library = sidecar_with_a_named_face();
     library.regions.clear();
     library.gps = Some(fix(40.5, -74.25, GpsSource::Exif));
-    library
-        .gps_user
-        .set(None, "2026-06-01T10:00:00Z", Uuid::from_u128(0xD1));
+    library.gps_user.set(
+        None,
+        Stamp::new(1, "2026-06-01T10:00:00Z", Uuid::from_u128(0xD1)),
+    );
     library
         .sign(
             Author::TEST,
@@ -342,11 +340,16 @@ fn sidecar_with_every_stripped_field() -> SidecarV1 {
             counter: 1,
         },
     );
-    s.caption
-        .set(REWRITTEN_CAPTION.into(), "2026-06-01T10:00:00Z", DEVICE);
-    s.caption
-        .set("second".into(), "2026-06-02T10:00:00Z", OTHER_DEVICE);
-    s.rating.set(4, "2026-06-01T10:00:00Z", DEVICE);
+    s.caption.set(
+        REWRITTEN_CAPTION.into(),
+        Stamp::new(1, "2026-06-01T10:00:00Z", DEVICE),
+    );
+    s.caption.set(
+        "second".into(),
+        Stamp::new(1, "2026-06-02T10:00:00Z", OTHER_DEVICE),
+    );
+    s.rating
+        .set(4, Stamp::new(1, "2026-06-01T10:00:00Z", DEVICE));
     s.unknown.insert(
         "future_field".into(),
         ciborium::value::Value::Text("unknown-to-this-reader".into()),

@@ -6,6 +6,7 @@ pub(crate) mod library_config;
 pub mod library_version;
 #[cfg(feature = "schema")]
 pub mod planned;
+pub(crate) mod rebase;
 pub(crate) mod region;
 #[cfg(feature = "schema")]
 pub mod schema;
@@ -21,6 +22,7 @@ pub use gps_capture::GpsCapture;
 pub use label::{LabelError, MAX_LABEL_BYTES, normalize_label};
 pub use library_config::LibraryConfigCbor;
 pub use library_version::LibraryVersionCbor;
+pub use rebase::Fork;
 pub use region::{
     Region, RegionError, RegionShape, Regions, live_region, merge_region_register, merge_regions,
     write_region,
@@ -29,6 +31,6 @@ pub use sidecar_v1::{
     AiTag, CameraId, CullFlag, Dimensions, Gps, GpsSource, Lqip, SIDECAR_SCHEMA_V1, SidecarV1,
     StackMembership, StackRole,
 };
-pub use signed_doc::DocError;
+pub use signed_doc::{DocError, Merged};
 pub use smart_album::{GpsTerm, LabelContext, LabelLevel};
 pub use stack_doc::{STACK_DOC_SCHEMA_V1, StackDocV1};

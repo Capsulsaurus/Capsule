@@ -11,13 +11,13 @@ use capsule_core::crypto::keys::albumstore::{
     AlbumStore, AlbumStoreError, EscrowCoverage, PersistedAlbum, PersistedAuthority,
 };
 use capsule_core::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
-use capsule_core::metadata::crdt::{AddId, OrSet};
-use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, normalize_label};
+use capsule_core::metadata::crdt::{AddId, OrSet, Stamp};
+use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, Merged, normalize_label};
 use serde_bytes::ByteBuf;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{AlbumKeys, LifecycleError, Result, Workspace, now_rfc3339};
+use super::{AlbumKeys, LifecycleError, Result, Workspace};
 use crate::album_store::AlbumStoreFile;
 use crate::utils::paths::write_durable;
 
@@ -166,11 +166,8 @@ impl Workspace {
         // The album's label record, carrying the name so a restored or newly joined device sees
         // it rather than `Recovered album`.
         let mut doc = AlbumDocV1::new(album_id);
-        doc.name.set(
-            name.to_string(),
-            now_rfc3339(),
-            self.account.device.device_id,
-        );
+        doc.name
+            .set(name.to_string(), self.document_stamp(doc.version));
         self.store_album_doc(doc)?;
         tracing::info!("album created: AMK_v1 minted, authority attested, keystore persisted");
         Ok(album_id)
@@ -658,8 +655,8 @@ impl Workspace {
 //
 // The record is persisted beside the album keystore as signed canonical CBOR — local plaintext,
 // like every sidecar — and sealed under the album's current AMK whenever it leaves the device.
-// An album that predates the record reads as one whose name was written at the Unix epoch by
-// this device, so any real rename on any device wins the LWW merge over it.
+// An album that predates the record reads as one whose name no device wrote (the nil id, in the
+// record's first version), so a name any device did write wins over it.
 
 /// The stamp of a name an album held before it had an [`AlbumDocV1`].
 const LEGACY_NAME_TS: &str = "1970-01-01T00:00:00Z";
@@ -755,8 +752,7 @@ impl Workspace {
         let mut doc = AlbumDocV1::new(*album_id);
         doc.name.set(
             album.name.clone(),
-            LEGACY_NAME_TS,
-            self.account.device.device_id,
+            Stamp::new(doc.version, LEGACY_NAME_TS, Uuid::nil()),
         );
         doc.sign(self.author(), self.device_signer.as_ref())?;
         Ok(doc)
@@ -790,13 +786,13 @@ impl Workspace {
     }
 
     /// Rename an album: a stamped write to its record's name register, so concurrent renames
-    /// on two devices converge on the later one. The name follows the label rule.
+    /// on two devices converge by the register order. The name follows the label rule.
     #[tracing::instrument(skip(self, name), fields(album_id = %album_id))]
     pub fn rename_album(&mut self, album_id: Uuid, name: &str) -> Result<()> {
         let name = normalize_label(name)?;
         let mut doc = self.album_doc(&album_id)?;
-        doc.name
-            .set(name, now_rfc3339(), self.account.device.device_id);
+        doc.revise();
+        doc.name.set(name, self.document_stamp(doc.version));
         doc.unsign();
         self.store_album_doc(doc)?;
         tracing::info!("album renamed");
@@ -808,9 +804,9 @@ impl Workspace {
     pub fn add_album_label(&mut self, album_id: Uuid, label: &str) -> Result<()> {
         let label = normalize_label(label)?;
         let mut doc = self.album_doc(&album_id)?;
+        doc.revise();
         let add_id = self.issue_add_id_for(&doc.labels);
         doc.labels.add(label, add_id);
-        doc.unsign();
         self.store_album_doc(doc)
     }
 
@@ -820,9 +816,9 @@ impl Workspace {
     pub fn remove_album_label(&mut self, album_id: Uuid, label: &str) -> Result<usize> {
         let label = normalize_label(label)?;
         let mut doc = self.album_doc(&album_id)?;
+        doc.revise();
         let removed = remove_label(&mut doc.labels, &label);
         if removed > 0 {
-            doc.unsign();
             self.store_album_doc(doc)?;
         }
         Ok(removed)
@@ -883,9 +879,16 @@ impl Workspace {
     /// Merge an already-trusted record into the local one and persist the result.
     pub(super) fn merge_album_doc(&mut self, remote: &AlbumDocV1) -> Result<()> {
         let mut doc = self.album_doc(&remote.album_id)?;
-        doc.merge(remote)?;
-        self.store_album_doc(doc)?;
-        tracing::info!(album_id = %remote.album_id, "album label record merged");
+        let merged = doc.merge(remote)?;
+        if merged != Merged::Unchanged {
+            self.store_album_doc(doc)?;
+        }
+        tracing::info!(
+            album_id = %remote.album_id,
+            version = remote.version,
+            ?merged,
+            "album label record merged"
+        );
         Ok(())
     }
 }

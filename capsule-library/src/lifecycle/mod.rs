@@ -46,6 +46,7 @@ mod open;
 mod organize;
 mod places;
 mod provenance;
+mod rebase;
 mod reseal;
 mod sharing;
 mod sync_apply;
@@ -259,6 +260,9 @@ pub enum LifecycleError {
     /// ([`trust_author`](Workspace::trust_author)).
     #[error("this device does not know the devices of account {0}")]
     UnknownAuthor(Uuid),
+    /// A rename of an aggregated album that another account created.
+    #[error("group {0} was created by another account, which names it")]
+    NotGroupCreator(Uuid),
     /// Joining the asset to the stack would split the stack across container albums: every
     /// member of a stack belongs to the same album.
     #[error("stack {stack_id} lives in album {stack_album}; asset is in album {asset_album}")]
@@ -336,6 +340,7 @@ impl AlbumKeys {
 }
 
 /// In-memory state for one managed asset.
+#[derive(Clone)]
 pub struct AssetState {
     /// Asset id (== file_id).
     pub asset_id: Uuid,

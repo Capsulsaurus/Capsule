@@ -74,6 +74,25 @@ fn concurrent_add_and_remove_converge() {
 }
 
 #[test]
+fn an_older_version_changes_nothing_and_a_newer_one_is_held_as_it_is() {
+    let mut first = StackDocV1::new(STACK, ALBUM);
+    first.labels.add("a".into(), add(DEV_A, 0));
+    first.sign(Author::TEST, &ik()).unwrap();
+    let mut second = first.clone();
+    second.revise();
+    second.labels.remove(add(DEV_A, 0)).unwrap();
+    second.sign(Author::TEST, &ik()).unwrap();
+    assert_eq!((second.version, second.replaces), (2, Some(first.hash())));
+
+    let mut held = second.clone();
+    assert_eq!(held.merge(&first).unwrap(), Merged::Unchanged);
+    assert_eq!(held, second, "a replayed older version rolls nothing back");
+    let mut behind = first;
+    assert_eq!(behind.merge(&second).unwrap(), Merged::Adopted);
+    assert_eq!(behind, second);
+}
+
+#[test]
 fn merge_refuses_another_stack_or_album() {
     let mut doc = StackDocV1::new(STACK, ALBUM);
     assert!(

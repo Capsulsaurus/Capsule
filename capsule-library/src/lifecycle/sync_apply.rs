@@ -384,7 +384,34 @@ pub(super) fn signed_with_its_record(
     sidecar.verify(directory)
 }
 
+/// The refusal of a sidecar that holds a register write deeper than the record that seals it, at
+/// `depth`. Such a write would win over every later one, so nothing of its carrier is used.
+pub(super) fn too_deep(sidecar: &SidecarV1, depth: u64) -> Option<SyncApplyOutcome> {
+    let deepest = sidecar.deepest_write();
+    if deepest <= depth {
+        return None;
+    }
+    tracing::warn!(asset_id = %sidecar.uuid, deepest, depth, "sync-apply: a register write is deeper than its record");
+    Some(SyncApplyOutcome::Quarantined(
+        QuarantineReason::MalformedSidecar(format!(
+            "a write of depth {deepest} in the record of depth {depth}"
+        )),
+    ))
+}
+
 impl Workspace {
+    /// The position from 1 of the record with `core` in its asset's chain, as far as this
+    /// workspace can tell: a create is the first, and any other follows a record held here.
+    /// `None` when neither holds, as for the head of an asset this workspace does not hold.
+    fn record_depth(&self, core: &ManifestCore) -> Option<u64> {
+        let Some(prior) = core.prior_provenance_hash else {
+            return Some(1);
+        };
+        let held = self.assets.get(&core.file_id)?.chain.records();
+        let position = held.iter().position(|r| r.record_hash() == prior)?;
+        Some(position as u64 + 2)
+    }
+
     /// Apply one remote feed entry: verify it through the
     /// [`verify_asset`](capsule_core::crypto::verify_asset::verify_asset) chokepoint, bind and
     /// open its metadata blob, and project the result into [`RemoteAssetFacts`].
@@ -439,7 +466,13 @@ impl Workspace {
         // absence would drop every deletion the feed delivers.
         let sidecar = if core.action.binds_metadata_blob() {
             match self.open_sidecar(&entry.album_id, &core, entry.metadata_blob)? {
-                Ok(sidecar) => Some(sidecar),
+                Ok(sidecar) => {
+                    let depth = self.record_depth(&core);
+                    if let Some(refused) = depth.and_then(|depth| too_deep(&sidecar, depth)) {
+                        return Ok(refused);
+                    }
+                    Some(sidecar)
+                }
                 Err(refused) => return Ok(refused),
             }
         } else {
@@ -483,7 +516,7 @@ impl Workspace {
     /// since, and the held original is the head's, which the head's own check binds.
     ///
     /// `Ok(Err(verdict))` is a refused record; `Err` only a failure of this workspace.
-    fn check_record(
+    pub(super) fn check_record(
         &self,
         album_id: Uuid,
         manifest_cbor: &[u8],
@@ -632,7 +665,7 @@ impl Workspace {
     ///
     /// `Ok(Err(verdict))` is a blob that does not bind or open, or a sidecar that does not
     /// decode or verify; `Err` only a failure of this workspace.
-    fn open_sidecar(
+    pub(super) fn open_sidecar(
         &self,
         album_id: &Uuid,
         core: &ManifestCore,
@@ -880,8 +913,15 @@ pub enum Adoption {
     /// that replaces a held original — applied without it. Nothing was written; adopt it
     /// through [`Workspace::adopt_remote_original`].
     NeedsOriginal,
-    /// A record of a held asset that does not chain onto its head: a fork, or a gap of records
-    /// this workspace has not seen. Nothing was written; the held chain stands.
+    /// A record of a held asset that replaced records this device made and no other accepted.
+    /// The chain continues from the accepted record, with this device's edits made again on it
+    /// and signed: one record more at its head where the accepted sidecar lacked any of them.
+    /// Send what follows the accepted record.
+    Rebased,
+    /// A record of a held asset that this workspace cannot place: there is a gap of records it
+    /// has not seen, which [`Workspace::adopt_remote_history`] fills, or the held records it
+    /// would replace are not all this device's own edits, deletes and restores, or the original
+    /// was replaced. Nothing was written; the held chain stands.
     Diverged,
 }
 
@@ -890,7 +930,10 @@ impl Adoption {
     /// row and user tags describe the asset and a catalog writer has nothing to add.
     #[must_use]
     pub fn holds(self) -> bool {
-        matches!(self, Self::Adopted | Self::Advanced | Self::AlreadyHeld)
+        matches!(
+            self,
+            Self::Adopted | Self::Advanced | Self::AlreadyHeld | Self::Rebased
+        )
     }
 }
 
@@ -969,10 +1012,13 @@ impl Workspace {
     /// The verdict returned is the first one that is not `Applied`, in chain order: a record of
     /// `history` that does not verify, a record naming another asset, or a live metadata blob
     /// that does not bind, refuses the whole adoption and writes nothing. An empty `history`
-    /// adopts as [`adopt_remote_original`](Self::adopt_remote_original) would, and so does an
-    /// entry of an asset this workspace already holds: the history is not read, so none of its
-    /// records can refuse the entry, and the entry is checked against
-    /// [`RemoteHead::local_chain_head`].
+    /// adopts as [`adopt_remote_original`](Self::adopt_remote_original) would.
+    ///
+    /// So does an entry of an asset this workspace already holds, checked against
+    /// [`RemoteHead::local_chain_head`]. Only where that answers [`Adoption::Diverged`] is the
+    /// history read, for the records between the newest one held here and the entry's: they
+    /// advance the held chain, and this device's own records past that point are made again on
+    /// the entry's ([`Adoption::Rebased`]).
     ///
     /// # Errors
     ///
@@ -987,20 +1033,24 @@ impl Workspace {
         if history.is_empty() {
             return self.adopt_remote(entry, Some(plaintext));
         }
-        // An asset held here already extends its own chain, so the history is not read at all:
-        // the entry is adopted exactly as `adopt_remote_original` adopts it, against the
-        // caller's `local_chain_head`, and a history record that would not verify cannot
-        // refuse an advance that verb applies. Bytes that do not decode fall through to the
-        // checks below, which refuse them.
+        // An asset held here already has a chain, so the entry is adopted onto it as
+        // `adopt_remote_original` adopts it, against the caller's `local_chain_head`. A history
+        // record that would not verify cannot refuse an advance that verb applies. Bytes that do
+        // not decode fall through to the checks below, which refuse them.
         if let Ok(record) = ProvenanceRecord::decode(entry.manifest_cbor)
             && self.assets.contains_key(&record.manifest.core.file_id)
         {
             tracing::info!(
                 asset_id = %record.manifest.core.file_id,
                 records = history.len(),
-                "sync-adopt: the asset is held already; adopting the entry with the history unread"
+                "sync-adopt: the asset is held already; adopting the entry onto the held chain"
             );
-            return self.adopt_remote(entry, Some(plaintext));
+            return match self.adopt_remote(entry, Some(plaintext))? {
+                (SyncApplyOutcome::Applied(facts), Some(Adoption::Diverged)) => {
+                    self.adopt_remote_gap(entry, facts, record, history)
+                }
+                answered => Ok(answered),
+            };
         }
         // The superseded records, in order, each against the one before it.
         let mut records = Vec::with_capacity(history.len() + 1);
@@ -1047,14 +1097,15 @@ impl Workspace {
                 None,
             ));
         }
-        let sidecar = if let Some(sidecar) = facts.sidecar.clone() {
-            sidecar
+        let (depth, sidecar) = if let Some(sidecar) = facts.sidecar.clone() {
+            (records.len() + 1, sidecar)
         } else {
             // A create binds a metadata blob, so a verified history always holds one.
-            let Some(binding) = records
+            let Some((position, binding)) = records
                 .iter()
+                .enumerate()
                 .rev()
-                .find(|r| r.manifest.core.action.binds_metadata_blob())
+                .find(|(_, r)| r.manifest.core.action.binds_metadata_blob())
             else {
                 return Err(LifecycleError::RestoredMetadata(format!(
                     "asset {}: a verified history binds no metadata blob",
@@ -1062,7 +1113,7 @@ impl Workspace {
                 )));
             };
             match self.open_sidecar(&entry.album_id, &binding.manifest.core, entry.metadata_blob)? {
-                Ok(sidecar) => sidecar,
+                Ok(sidecar) => (position + 1, sidecar),
                 Err(refused) => {
                     tracing::warn!(
                         asset_id = %facts.asset_id,
@@ -1073,6 +1124,9 @@ impl Workspace {
                 }
             }
         };
+        if let Some(refused) = too_deep(&sidecar, depth as u64) {
+            return Ok((refused, None));
+        }
         let mut chain = ProvenanceChain::new();
         for held in records.into_iter().chain(std::iter::once(record)) {
             chain
@@ -1235,12 +1289,7 @@ impl Workspace {
             return Ok(Adoption::AlreadyHeld);
         }
         if record.prior_provenance_hash != held.chain.head() {
-            tracing::warn!(
-                %asset_id,
-                action = ?facts.action,
-                "sync-adopt: the record does not chain onto the held head; the held chain stands"
-            );
-            return Ok(Adoption::Diverged);
+            return self.rebase_held(vec![record], facts, metadata_blob);
         }
         let mut chain = held.chain.clone();
         chain
@@ -1365,4 +1414,4 @@ pub enum RemoteOriginal<P = Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

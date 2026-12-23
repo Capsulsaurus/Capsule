@@ -507,9 +507,7 @@ impl SidecarV1 {
     pub fn max_add_counter_for(&self, device: &Uuid) -> Option<u64> {
         let regions = self.regions.values().flat_map(|register| {
             register
-                .current
-                .iter()
-                .chain(register.superseded.iter())
+                .writes()
                 .filter_map(|stamped| stamped.value.as_ref())
                 .filter_map(|region| region.labels.max_add_counter_for(device))
         });
@@ -559,4 +557,4 @@ impl SidecarV1 {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

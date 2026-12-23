@@ -558,9 +558,11 @@ pub struct FfiAssetFacts {
     /// entry, writing the asset's chain, sidecar, sealed metadata and original under `media/`
     /// and its index row and user tags into the library catalog, so the trash verbs and tag
     /// edits work on it. When `true` the catalog already describes the asset and an app writes
-    /// nothing of its own for it; when `false` (an asset first seen past its create, a fork, or
-    /// a verb that applies without adopting) the facts are the app's to upsert. An asset first
-    /// seen past its create is adopted from its earlier records:
+    /// nothing of its own for it. Edits this device made on an older record, which the server
+    /// refused, are then made again on this one, and the asset is ready to send. When `false` (an
+    /// asset first seen past its create, one several records behind, or a verb that applies
+    /// without adopting) the facts are the app's to upsert. Either asset is adopted from its
+    /// earlier records:
     /// [`FfiSession::fetch_provenance_history`](crate::ffi::FfiSession::fetch_provenance_history),
     /// then [`FfiWorkspace::open_synced_history`].
     #[uniffi(default = false)]
@@ -1060,6 +1062,66 @@ pub struct FfiWorkspace {
 }
 
 impl FfiWorkspace {
+    /// Open `entry`'s original to `destination_path` and adopt the entry, with `history` for an
+    /// asset held several records behind it.
+    fn open_and_adopt(
+        &self,
+        entry: &FfiSyncHead,
+        history: &[Vec<u8>],
+        ciphertext_path: String,
+        destination_path: String,
+    ) -> Result<FfiOpenedOriginal, FfiError> {
+        let source = PathBuf::from(ciphertext_path);
+        let destination = PathBuf::from(destination_path);
+        // The claim the chokepoint checks first is the manifest's own content address, because
+        // nothing has read the file yet. It is a claim only: `open_remote_original_from` hashes
+        // every byte it decrypts and refuses the original unless that hash is this address. A
+        // record that does not decode is quarantined by the apply before the claim is looked at.
+        let committed = ProvenanceRecord::decode(&entry.manifest_cbor)
+            .map_or(Hash32::from_bytes([0; 32]), |record| {
+                record.manifest.core.ciphertext_hash
+            });
+        let head = entry.remote(committed)?;
+        let ciphertext = std::fs::File::open(&source)
+            .map_err(|e| local_io("opening the ciphertext file", &source, &e))?;
+        let staged = staging_path(&destination)?;
+        let sink = std::fs::File::create_new(&staged)
+            .map(std::io::BufWriter::new)
+            .map_err(|e| local_io("creating the staging file", &staged, &e))?;
+        self.with(|ws| {
+            let (facts, sink) = match ws.open_remote_original_from(head, ciphertext, sink) {
+                Ok(RemoteOriginal::Opened { facts, plaintext }) => (facts, plaintext),
+                Ok(refused) => {
+                    discard_staged(&staged);
+                    tracing::warn!(source = %source.display(), "ffi: synced original not opened; nothing placed");
+                    return Ok(refused.into());
+                }
+                Err(error) => {
+                    discard_staged(&staged);
+                    return Err(error.into());
+                }
+            };
+            if let Err(e) = commit_staged(sink, &staged, &destination) {
+                discard_staged(&staged);
+                return Err(local_io(
+                    "moving the original into place at",
+                    &destination,
+                    &e,
+                ));
+            }
+            tracing::info!(
+                asset_id = %facts.asset_id,
+                destination = %destination.display(),
+                "ffi: synced original verified and opened to disk"
+            );
+            // Still under the lock the open took, so the workspace is the one that verified it.
+            let (_, adoption) = ws.adopt_remote_history(head, history, &destination)?;
+            let mut facts = FfiAssetFacts::from(*facts);
+            facts.adopted = adoption.is_some_and(Adoption::holds);
+            Ok(FfiOpenedOriginal::Opened { facts })
+        })
+    }
+
     /// Run `f` under the workspace lock, surfacing a poisoned lock as a typed error rather
     /// than a panic across the boundary.
     pub(super) fn with<T>(
@@ -1775,55 +1837,7 @@ impl FfiWorkspace {
         ciphertext_path: String,
         destination_path: String,
     ) -> Result<FfiOpenedOriginal, FfiError> {
-        let source = PathBuf::from(ciphertext_path);
-        let destination = PathBuf::from(destination_path);
-        // The claim the chokepoint checks first is the manifest's own content address, because
-        // nothing has read the file yet. It is a claim only: `open_remote_original_from` hashes
-        // every byte it decrypts and refuses the original unless that hash is this address. A
-        // record that does not decode is quarantined by the apply before the claim is looked at.
-        let committed = ProvenanceRecord::decode(&entry.manifest_cbor)
-            .map_or(Hash32::from_bytes([0; 32]), |record| {
-                record.manifest.core.ciphertext_hash
-            });
-        let head = entry.remote(committed)?;
-        let ciphertext = std::fs::File::open(&source)
-            .map_err(|e| local_io("opening the ciphertext file", &source, &e))?;
-        let staged = staging_path(&destination)?;
-        let sink = std::fs::File::create_new(&staged)
-            .map(std::io::BufWriter::new)
-            .map_err(|e| local_io("creating the staging file", &staged, &e))?;
-        self.with(|ws| {
-            let (facts, sink) = match ws.open_remote_original_from(head, ciphertext, sink) {
-                Ok(RemoteOriginal::Opened { facts, plaintext }) => (facts, plaintext),
-                Ok(refused) => {
-                    discard_staged(&staged);
-                    tracing::warn!(source = %source.display(), "ffi: synced original not opened; nothing placed");
-                    return Ok(refused.into());
-                }
-                Err(error) => {
-                    discard_staged(&staged);
-                    return Err(error.into());
-                }
-            };
-            if let Err(e) = commit_staged(sink, &staged, &destination) {
-                discard_staged(&staged);
-                return Err(local_io(
-                    "moving the original into place at",
-                    &destination,
-                    &e,
-                ));
-            }
-            tracing::info!(
-                asset_id = %facts.asset_id,
-                destination = %destination.display(),
-                "ffi: synced original verified and opened to disk"
-            );
-            // Still under the lock the open took, so the workspace is the one that verified it.
-            let (_, adoption) = ws.adopt_remote_original(head, &destination)?;
-            let mut facts = FfiAssetFacts::from(*facts);
-            facts.adopted = adoption.is_some_and(Adoption::holds);
-            Ok(FfiOpenedOriginal::Opened { facts })
-        })
+        self.open_and_adopt(&entry, &[], ciphertext_path, destination_path)
     }
 
     /// [`open_synced_original`](Self::open_synced_original) for an asset this workspace does not
@@ -1853,9 +1867,10 @@ impl FfiWorkspace {
     /// [`FfiOpenedOriginal::Refused`] with the verdict that refused it, and
     /// `destination_path` is untouched: the original is placed there only once the asset it
     /// belongs to verifies from its create. An empty `history` is `open_synced_original`, and so
-    /// is an entry of an asset this workspace already holds: its history is not read, so none of
-    /// its records can refuse the entry, and the entry is applied against its own
-    /// `local_chain_head`.
+    /// is an entry of an asset this workspace already holds, applied against its own
+    /// `local_chain_head` or the last record of `history`: the history is read only where the entry does not follow a record held
+    /// here, to fill the gap. Edits this device made that the server never accepted are then made
+    /// again on the entry's record.
     ///
     /// # Errors
     ///
@@ -1863,20 +1878,27 @@ impl FfiWorkspace {
     /// leaves nothing at `destination_path`.
     pub fn open_synced_history(
         &self,
-        entry: FfiSyncHead,
+        mut entry: FfiSyncHead,
         history: Vec<Vec<u8>>,
         ciphertext_path: String,
         destination_path: String,
     ) -> Result<FfiOpenedOriginal, FfiError> {
-        // An asset held here already extends its own chain, so its history is not read:
-        // `adopt_remote_history` adopts it as `adopt_remote_original` does, and the entry is
-        // opened against its own `local_chain_head`, as `open_synced_original` opens it.
-        let held = ProvenanceRecord::decode(&entry.manifest_cbor).is_ok_and(|record| {
+        // An asset held here already has a chain, so the entry is opened against its own
+        // `local_chain_head`, as `open_synced_original` opens it, or against the history where
+        // that is what it follows.
+        let record = ProvenanceRecord::decode(&entry.manifest_cbor).ok();
+        let held = record.as_ref().is_some_and(|record| {
             self.with(|ws| Ok(ws.asset(&record.manifest.core.file_id).is_some()))
                 .unwrap_or(false)
         });
+        if let Some(prior) = record.and_then(|record| record.prior_provenance_hash)
+            && held
+            && history.last().map(|bytes| hash_bytes(bytes)) == Some(prior)
+        {
+            entry.local_chain_head = Some(prior.as_bytes().to_vec());
+        }
         if history.is_empty() || held {
-            return self.open_synced_original(entry, ciphertext_path, destination_path);
+            return self.open_and_adopt(&entry, &history, ciphertext_path, destination_path);
         }
         // The head chains onto the last record handed over; the adoption verifies that record,
         // and every one before it, from the create.

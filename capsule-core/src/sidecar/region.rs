@@ -15,11 +15,11 @@
 //! join-semilattice:
 //!
 //! - **Delete is final.** A tombstone absorbs every live write, whatever its stamp; between two
-//!   tombstones the later stamp wins. A region id is minted fresh per create, so no create ever
+//!   tombstones the higher stamp wins. A region id is minted fresh per create, so no create ever
 //!   races an earlier delete of the same id — the only write a tombstone overrides is an edit
 //!   concurrent with or after the delete.
-//! - **Live ⊔ live** takes the shape of the later `(ts, device_id)` stamp (ties broken on the
-//!   shape's canonical bytes) and the **union** of the two label OR-sets.
+//! - **Live ⊔ live** takes the shape of the higher stamp (depth in signed history, then device,
+//!   then the hash of the shape) and the **union** of the two label OR-sets.
 //!
 //! Each component is a semilattice, so [`merge_regions`] is commutative, associative and
 //! idempotent. A merged register keeps no superseded log: every displaced label survives in the
@@ -36,7 +36,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::cbor;
-use crate::metadata::crdt::{Lww, OrSet, Stamped};
+use crate::crypto::hash::{Hash32, hash_bytes};
+use crate::metadata::crdt::{Lww, OrSet, Stamp, Stamped};
 
 /// The sidecar's region map: region id (UUIDv7) to its register.
 pub type Regions = BTreeMap<Uuid, Lww<Option<Region>>>;
@@ -122,8 +123,8 @@ impl RegionShape {
         Ok(())
     }
 
-    fn canonical_bytes(&self) -> Vec<u8> {
-        cbor::to_canonical_vec(self).expect("a region shape serializes")
+    fn hash(&self) -> Hash32 {
+        hash_bytes(&cbor::to_canonical_vec(self).expect("a region shape serializes"))
     }
 }
 
@@ -147,50 +148,32 @@ impl Region {
     }
 }
 
-/// The total order on stamps: parsed time, then the writing device, then the raw string (so an
-/// unparseable time still orders deterministically, below every parseable one).
-fn stamp_key<T>(s: &Stamped<T>) -> (Option<jiff::Timestamp>, Uuid, &str) {
-    (s.ts.parse().ok(), s.by, s.ts.as_str())
-}
-
-fn later<'a, T>(a: &'a Stamped<T>, b: &'a Stamped<T>) -> Ordering {
-    stamp_key(a).cmp(&stamp_key(b))
+/// The order between two writes that both delete or both keep a region: depth, then device, then
+/// the hash of the shape, not of the labels, which merge. The time comes last, so that one write with two times has one
+/// winner; it decides nothing between two writes.
+fn later(a: &Stamped<Option<Region>>, b: &Stamped<Option<Region>>) -> Ordering {
+    fn key(write: &Stamped<Option<Region>>) -> (u64, Uuid, Option<Hash32>, &str) {
+        let shape = write.value.as_ref().map(|r| r.shape.hash());
+        (write.depth, write.by, shape, write.ts.as_str())
+    }
+    key(a).cmp(&key(b))
 }
 
 /// Merge two writes to one region register into their join (see the module docs).
 fn join(a: &Stamped<Option<Region>>, b: &Stamped<Option<Region>>) -> Stamped<Option<Region>> {
-    match (&a.value, &b.value) {
+    let winner = match (&a.value, &b.value) {
         // A tombstone absorbs a live write.
-        (None, Some(_)) => a.clone(),
-        (Some(_), None) => b.clone(),
-        // Two tombstones: the later stamp.
-        (None, None) => {
-            if later(a, b) == Ordering::Less {
-                b.clone()
-            } else {
-                a.clone()
-            }
-        }
-        (Some(ra), Some(rb)) => {
-            let order = later(a, b)
-                .then_with(|| ra.shape.canonical_bytes().cmp(&rb.shape.canonical_bytes()));
-            let (winner, winner_region) = if order == Ordering::Less {
-                (b, rb)
-            } else {
-                (a, ra)
-            };
-            let mut labels = ra.labels.clone();
-            labels.merge(&rb.labels);
-            Stamped {
-                value: Some(Region {
-                    shape: winner_region.shape,
-                    labels,
-                }),
-                ts: winner.ts.clone(),
-                by: winner.by,
-            }
-        }
+        (None, Some(_)) => a,
+        (Some(_), None) => b,
+        _ if later(a, b) == Ordering::Less => b,
+        _ => a,
+    };
+    let mut joined = winner.clone();
+    if let (Some(region), Some(ra), Some(rb)) = (&mut joined.value, &a.value, &b.value) {
+        region.labels = ra.labels.clone();
+        region.labels.merge(&rb.labels);
     }
+    joined
 }
 
 /// Merge two registers for one region id. A never-written register is the identity.
@@ -198,10 +181,11 @@ pub fn merge_region_register(
     a: &Lww<Option<Region>>,
     b: &Lww<Option<Region>>,
 ) -> Lww<Option<Region>> {
-    let current = match (&a.current, &b.current) {
+    let written = |register: &Lww<Option<Region>>| register.current.clone().filter(Stamped::parses);
+    let current = match (written(a), written(b)) {
         (None, None) => None,
-        (Some(x), None) | (None, Some(x)) => Some(x.clone()),
-        (Some(x), Some(y)) => Some(join(x, y)),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (Some(x), Some(y)) => Some(join(&x, &y)),
     };
     Lww {
         current,
@@ -222,16 +206,48 @@ pub fn merge_regions(local: &mut Regions, other: &Regions) {
 }
 
 /// Write `value` into a region register as a new local write: the register's current value
-/// becomes `value` stamped `(ts, by)`, and nothing is logged as superseded — a local edit
-/// already folded the prior state into `value`.
-pub fn write_region(
-    register: &mut Lww<Option<Region>>,
-    value: Option<Region>,
-    ts: String,
-    by: Uuid,
-) {
-    register.current = Some(Stamped { value, ts, by });
+/// becomes `value` at `stamp`, and nothing is logged as superseded — a local edit already folded
+/// the prior state into `value`.
+pub fn write_region(register: &mut Lww<Option<Region>>, value: Option<Region>, stamp: Stamp) {
+    register.current = Some(stamp.on(value));
     register.superseded.clear();
+}
+
+/// After [`merge_regions`] joined `mine` into `merged`: write `device`'s own shape of a region
+/// again at `depth`, where it was made after `fork` and the merge displaced it. A delete stands.
+pub(crate) fn write_regions_again(
+    merged: &mut Regions,
+    mine: &Regions,
+    device: Uuid,
+    fork: u64,
+    depth: u64,
+) {
+    for (id, ours) in mine {
+        let Some(Stamped {
+            value: Some(region),
+            depth: at,
+            by,
+            ts,
+        }) = &ours.current
+        else {
+            continue;
+        };
+        if *by != device || *at <= fork {
+            continue;
+        }
+        let Some(register) = merged.get_mut(id) else {
+            continue;
+        };
+        if let Some(current) = live_region(register)
+            && current.shape != region.shape
+        {
+            let again = Region {
+                shape: region.shape,
+                labels: current.labels.clone(),
+            };
+            write_region(register, Some(again), Stamp::new(depth, ts.clone(), device));
+        }
+    }
 }
 
 /// The live region a register holds, if it is neither unwritten nor deleted.

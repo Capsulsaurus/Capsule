@@ -1,8 +1,9 @@
 use super::*;
 use crate::crypto::keys::HybridSigningKey;
 use crate::crypto::primitives::CRYPTO_SUITE_ID;
+use crate::metadata::crdt::Stamp;
 
-fn minimal() -> SidecarV1 {
+pub(in crate::sidecar) fn minimal() -> SidecarV1 {
     SidecarV1 {
         sidecar_schema: SIDECAR_SCHEMA_V1,
         crypto_suite_id: CRYPTO_SUITE_ID,
@@ -199,8 +200,7 @@ fn stack_membership_round_trips_and_survives_signing() {
             role: StackRole::Primary,
             member_index: Some(0),
         }),
-        "2026-05-31T12:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-05-31T12:00:00Z", Uuid::from_u128(0xD1)),
     );
     s.sign(Author::TEST, &ik).unwrap();
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
@@ -223,11 +223,13 @@ fn concurrent_stack_edits_converge_order_independently() {
     let mut a: Lww<Option<StackMembership>> = Lww::new();
     a.set(
         membership.clone(),
-        "2026-05-31T10:00:00Z",
-        Uuid::from_u128(0xA),
+        Stamp::new(1, "2026-05-31T10:00:00Z", Uuid::from_u128(0xA)),
     );
     let mut b: Lww<Option<StackMembership>> = Lww::new();
-    b.set(None, "2026-05-31T11:00:00Z", Uuid::from_u128(0xB));
+    b.set(
+        None,
+        Stamp::new(1, "2026-05-31T11:00:00Z", Uuid::from_u128(0xB)),
+    );
 
     let mut ab = a.clone();
     ab.merge(&b);
@@ -264,8 +266,7 @@ fn with_region() -> (SidecarV1, Uuid) {
     write_region(
         &mut register,
         Some(region),
-        "2026-05-31T12:00:00Z".into(),
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-05-31T12:00:00Z", Uuid::from_u128(0xD1)),
     );
     s.regions.insert(region_id, register);
     (s, region_id)
@@ -319,8 +320,7 @@ fn an_old_client_preserves_regions_as_an_unknown_key_through_a_re_sign() {
     // The old client edits a field it knows and re-signs.
     old.caption.set(
         "seen by an old client".into(),
-        "2026-06-01T00:00:00Z",
-        Uuid::from_u128(0xD2),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2)),
     );
     old.sign(Author::TEST, &ik).unwrap();
 
@@ -364,11 +364,12 @@ fn cull_and_hidden_round_trip_and_survive_signing() {
     let mut s = minimal();
     s.cull.set(
         CullFlag::Reject,
-        "2026-05-31T12:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-05-31T12:00:00Z", Uuid::from_u128(0xD1)),
     );
-    s.hidden
-        .set(true, "2026-05-31T12:00:01Z", Uuid::from_u128(0xD1));
+    s.hidden.set(
+        true,
+        Stamp::new(1, "2026-05-31T12:00:01Z", Uuid::from_u128(0xD1)),
+    );
     s.sign(Author::TEST, &ik).unwrap();
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back, s);
@@ -382,12 +383,14 @@ fn concurrent_cull_flags_converge() {
     // Two devices flag the same asset concurrently: pick at 10:00, reject at
     // 11:00 — both merge orders converge on the later reject.
     let mut a: Lww<CullFlag> = Lww::new();
-    a.set(CullFlag::Pick, "2026-05-31T10:00:00Z", Uuid::from_u128(0xA));
+    a.set(
+        CullFlag::Pick,
+        Stamp::new(1, "2026-05-31T10:00:00Z", Uuid::from_u128(0xA)),
+    );
     let mut b: Lww<CullFlag> = Lww::new();
     b.set(
         CullFlag::Reject,
-        "2026-05-31T11:00:00Z",
-        Uuid::from_u128(0xB),
+        Stamp::new(1, "2026-05-31T11:00:00Z", Uuid::from_u128(0xB)),
     );
     let mut ab = a.clone();
     ab.merge(&b);
@@ -425,8 +428,7 @@ fn user_capture_and_location_round_trip_beside_the_imported_values() {
     let mut s = minimal();
     s.capture_timestamp_user.set(
         "2019-03-04T05:06:07Z".to_string(),
-        "2026-06-01T00:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
     let manual = Gps {
         lat: 51.5,
@@ -436,8 +438,7 @@ fn user_capture_and_location_round_trip_beside_the_imported_values() {
     };
     s.gps_user.set(
         Some(manual.clone()),
-        "2026-06-01T00:00:00Z",
-        Uuid::from_u128(0xD1),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD1)),
     );
     s.sign(Author::TEST, &ik).unwrap();
 
@@ -456,9 +457,10 @@ fn user_capture_and_location_round_trip_beside_the_imported_values() {
 
     // A stamped `None` is "no location" — distinct from never having edited it.
     let mut cleared = back;
-    cleared
-        .gps_user
-        .set(None, "2026-06-02T00:00:00Z", Uuid::from_u128(0xD1));
+    cleared.gps_user.set(
+        None,
+        Stamp::new(1, "2026-06-02T00:00:00Z", Uuid::from_u128(0xD1)),
+    );
     assert_eq!(cleared.effective_gps(), None);
     assert!(cleared.gps.is_some(), "the import's fix is kept");
 }
@@ -480,20 +482,22 @@ fn concurrent_capture_and_location_edits_converge_by_lww() {
     let mut a = base.clone();
     a.capture_timestamp_user.set(
         "2019-01-01T00:00:00Z".to_string(),
-        "2026-06-01T10:00:00Z",
-        Uuid::from_u128(0xA),
+        Stamp::new(1, "2026-06-01T10:00:00Z", Uuid::from_u128(0xA)),
     );
-    a.gps_user
-        .set(manual(1.0), "2026-06-01T12:00:00Z", Uuid::from_u128(0xA));
+    a.gps_user.set(
+        manual(1.0),
+        Stamp::new(1, "2026-06-01T12:00:00Z", Uuid::from_u128(0xA)),
+    );
     let mut b = base.clone();
     b.capture_timestamp_user.set(
         "2020-01-01T00:00:00Z".to_string(),
-        "2026-06-01T11:00:00Z",
-        Uuid::from_u128(0xB),
+        Stamp::new(1, "2026-06-01T11:00:00Z", Uuid::from_u128(0xB)),
     );
     // Same instant as A's location write: the larger device id breaks the tie.
-    b.gps_user
-        .set(manual(2.0), "2026-06-01T12:00:00Z", Uuid::from_u128(0xB));
+    b.gps_user.set(
+        manual(2.0),
+        Stamp::new(1, "2026-06-01T12:00:00Z", Uuid::from_u128(0xB)),
+    );
 
     let merge = |into: &mut SidecarV1, from: &SidecarV1| {
         into.capture_timestamp_user
@@ -766,8 +770,7 @@ fn an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign() {
 
     old.caption.set(
         "seen by an old client".into(),
-        "2026-06-01T00:00:00Z",
-        Uuid::from_u128(0xD2),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2)),
     );
     old.sign(Author::TEST, &ik).unwrap();
 
@@ -789,8 +792,7 @@ fn a_location_edit_leaves_the_capture_metadata_untouched() {
             source: GpsSource::Manual,
             datum: GpsDatum::Wgs84,
         }),
-        "2026-06-01T00:00:00Z",
-        Uuid::from_u128(0xD2),
+        Stamp::new(1, "2026-06-01T00:00:00Z", Uuid::from_u128(0xD2)),
     );
     let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
     assert_eq!(back.gps_capture, with_capture().gps_capture);
@@ -838,15 +840,15 @@ pub(super) fn populated() -> SidecarV1 {
         },
         add(3),
     );
-    assert!(
-        s.caption
-            .set("before".into(), "2026-05-30T12:00:00Z", device)
-    );
-    assert!(s.caption.set("after".into(), ts, device));
-    assert!(s.rating.set(4, ts, device));
+    assert!(s.caption.set(
+        "before".into(),
+        Stamp::new(1, "2026-05-30T12:00:00Z", device)
+    ));
+    assert!(s.caption.set("after".into(), Stamp::new(2, ts, device)));
+    assert!(s.rating.set(4, Stamp::new(1, ts, device)));
     assert!(
         s.capture_timestamp_user
-            .set("2026-05-31T09:00:00Z".into(), ts, device)
+            .set("2026-05-31T09:00:00Z".into(), Stamp::new(1, ts, device))
     );
     assert!(s.gps_user.set(
         Some(Gps {
@@ -855,8 +857,7 @@ pub(super) fn populated() -> SidecarV1 {
             source: GpsSource::Manual,
             datum: GpsDatum::Gcj02,
         }),
-        ts,
-        device,
+        Stamp::new(1, ts, device)
     ));
     assert!(s.stack_membership.set(
         Some(StackMembership {
@@ -865,11 +866,10 @@ pub(super) fn populated() -> SidecarV1 {
             role: StackRole::Primary,
             member_index: Some(2),
         }),
-        ts,
-        device,
+        Stamp::new(1, ts, device)
     ));
-    assert!(s.cull.set(CullFlag::Pick, ts, device));
-    assert!(s.hidden.set(true, ts, device));
+    assert!(s.cull.set(CullFlag::Pick, Stamp::new(1, ts, device)));
+    assert!(s.hidden.set(true, Stamp::new(1, ts, device)));
     s.unknown.insert("zz_future".into(), Value::Bool(true));
     s.sign(
         Author::TEST,

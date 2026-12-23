@@ -1005,12 +1005,13 @@ impl Workspace {
                 None => self.stand_in_sidecar(restored, head)?,
             });
         }
-        let Some(binding) = restored
+        let Some((position, binding)) = restored
             .provenance
             .iter()
+            .enumerate()
             .rev()
-            .map(|rec| &rec.manifest.core)
-            .find(|core| core.action.binds_metadata_blob())
+            .map(|(position, rec)| (position, &rec.manifest.core))
+            .find(|(_, core)| core.action.binds_metadata_blob())
         else {
             return Err(refuse(
                 "no manifest in its chain commits to a metadata blob",
@@ -1037,6 +1038,11 @@ impl Workspace {
             .map_err(|_| refuse("the sealed sidecar does not decode"))?;
         if !signed_with_its_record(&sidecar, binding, directory) {
             return Err(refuse("the sealed sidecar's signature does not verify"));
+        }
+        if sidecar.deepest_write() > position as u64 + 1 {
+            return Err(refuse(
+                "the sealed sidecar holds a write deeper than its record",
+            ));
         }
         if sidecar.uuid != restored.asset_id || sidecar.hash != restored.plaintext_hash {
             return Err(refuse("the sealed sidecar describes another original"));

@@ -118,23 +118,32 @@ fn concurrent_album_edits_converge_through_sealed_records() {
     a.add_album_label(album, "beach").unwrap();
     b.add_album_label(album, "family").unwrap();
     a.rename_album(album, "From A").unwrap();
-    b.rename_album(album, "From B").unwrap(); // stamped later
+    b.rename_album(album, "From B").unwrap();
 
     let from_a = a.seal_album_doc(&album).unwrap();
     let from_b = b.seal_album_doc(&album).unwrap();
     a.apply_remote_album_doc(album, &from_b).unwrap();
     b.apply_remote_album_doc(album, &from_a).unwrap();
 
+    // Both renamed their second version, so the device id decides.
+    let device = |ws: &Workspace| ws.account.device.device_id;
+    let name = if device(&a) > device(&b) {
+        "From A"
+    } else {
+        "From B"
+    };
     for ws in [&a, &b] {
-        assert_eq!(ws.albums(), vec![(album, "From B".to_string())]);
+        assert_eq!(ws.albums(), vec![(album, name.to_string())]);
         assert_eq!(
             ws.album_labels(&album).unwrap(),
             BTreeSet::from(["beach".to_string(), "family".to_string()])
         );
     }
     // Replaying a stale record changes nothing.
+    let version = a.album_doc(&album).unwrap().version;
     a.apply_remote_album_doc(album, &from_a).unwrap();
-    assert_eq!(a.albums(), vec![(album, "From B".to_string())]);
+    assert_eq!(a.albums(), vec![(album, name.to_string())]);
+    assert_eq!(a.album_doc(&album).unwrap().version, version);
 }
 
 /// A record signed by another account is refused, and a record sealed for another album
@@ -172,11 +181,7 @@ fn a_tampered_persisted_album_record_is_refused() {
     let path = album_doc_path(lib.path(), &album);
 
     let mut doc = ws.album_doc(&album).unwrap();
-    doc.name.set(
-        "Hijacked".into(),
-        now_rfc3339(),
-        ws.account.device.device_id,
-    );
+    doc.name.set("Hijacked".into(), ws.document_stamp(1));
     fs::write(&path, doc.to_canonical_vec()).unwrap();
     assert!(matches!(
         ws.album_doc(&album),

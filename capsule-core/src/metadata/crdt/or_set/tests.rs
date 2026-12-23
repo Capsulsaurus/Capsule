@@ -124,3 +124,16 @@ fn add_remove_concurrent_on_different_add_ids() {
     s.remove(id(2, 0)).unwrap();
     assert!(!s.value().contains("shared"));
 }
+
+#[test]
+fn a_set_with_a_remove_of_an_add_it_never_held_does_not_decode() {
+    let mut set = OrSet::new();
+    set.add("a".to_string(), id(1, 0));
+    set.remove(id(1, 0)).unwrap();
+    let read = |set: &OrSet<String>| {
+        crate::cbor::from_slice::<OrSet<String>>(&crate::cbor::to_canonical_vec(set).unwrap())
+    };
+    assert_eq!(read(&set).unwrap(), set);
+    set.removes.insert(id(2, 7));
+    assert!(read(&set).is_err());
+}

@@ -259,7 +259,7 @@ proptest! {
             });
             if hidden {
                 let device = sidecar.device_id;
-                sidecar.hidden.set(true, "2026-08-01T00:00:00Z", device);
+                sidecar.hidden.set(true, capsule_core::metadata::crdt::Stamp::new(1, "2026-08-01T00:00:00Z", device));
             }
             let row = LocationRow::project(&sidecar, trashed);
             db.replace_location(&sidecar.uuid, row.as_ref()).unwrap();

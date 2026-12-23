@@ -262,17 +262,17 @@ R11. A lock per address orders the sweep and the commit (:rule[design/filesystem
 
 ### Registers ordered by self-asserted time
 
-**High.** Registers order writes by `(ts, device)`. A device whose clock reads 2099 wins every later edit to the register it touched, and nobody can override it. That is a silent overwrite of what a user meant.
+**High.** If registers ordered writes by `(ts, device)`, a device whose clock reads 2099 would win every later edit to the register it touched, and nobody could override it. That would be a silent overwrite of what a user meant.
 
 **Why the checks miss it.** Merge tests use honest timestamps. **What would show it:** a register whose winner is not the write at the head of the chain.
 
 :::rules[Mitigation]{complete}
 
-R12 (planned #1534). A far-future `ts` wins nothing (:rule[T4]). Writes are ordered by their position in signed history instead ([](/design/metadata/merge/#register-order)).
+R12. A far-future `ts` wins nothing. Writes are ordered by their position in signed history instead, and a write that claims a deeper position than its carrier is refused ([](/design/metadata/merge/#register-order)).
 
 :::
 
-**Status.** Open. **Owner:** [](/design/metadata/merge/#register-order).
+**Status.** Mitigated. **Owner:** [](/design/metadata/merge/#register-order).
 
 ### Metadata sealing order
 
