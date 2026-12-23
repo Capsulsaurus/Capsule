@@ -104,6 +104,29 @@ impl AnchoredLedger {
             .insert(owner.clone());
         Ok(())
     }
+
+    /// Raise `owner`'s anchor to `entry`, best effort.
+    async fn anchor(&self, owner: &OwnerId, entry: &LedgerEntry, recorded_at: Timestamp) {
+        let head = LedgerHead {
+            seq: entry.core.seq,
+            hash: entry.chain_hash(),
+        };
+        match self
+            .index
+            .record_ledger_head(owner, head, recorded_at)
+            .await
+        {
+            Ok(()) => {
+                tracing::trace!(%owner, ledger_seq = head.seq, "anchored an owner ledger's head");
+            }
+            Err(error) => tracing::warn!(
+                %owner,
+                ledger_seq = head.seq,
+                %error,
+                "could not anchor an owner ledger's head; the anchor stays behind the ledger"
+            ),
+        }
+    }
 }
 
 impl OwnerLedger for AnchoredLedger {
@@ -125,27 +148,30 @@ impl OwnerLedger for AnchoredLedger {
         Box::pin(async move {
             self.check_once(owner).await?;
             let entry = self.inner.append(owner, event, recorded_at, signer).await?;
-            let head = LedgerHead {
-                seq: entry.core.seq,
-                hash: entry.chain_hash(),
-            };
-            match self
-                .index
-                .record_ledger_head(owner, head, recorded_at)
-                .await
-            {
-                Ok(()) => {
-                    tracing::trace!(%owner, ledger_seq = head.seq, "anchored an owner ledger's head");
-                }
-                Err(error) => tracing::warn!(
-                    %owner,
-                    ledger_seq = head.seq,
-                    %error,
-                    "could not anchor an owner ledger's head; the anchor stays behind the ledger"
-                ),
+            self.anchor(owner, &entry, recorded_at).await;
+            Ok(entry)
+        })
+    }
+
+    /// As [`Self::append`]: checked once, then anchored.
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn ReceiptSigner,
+    ) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        Box::pin(async move {
+            self.check_once(owner).await?;
+            let entry = self.inner.checkpoint(owner, recorded_at, signer).await?;
+            if let Some(entry) = &entry {
+                self.anchor(owner, entry, recorded_at).await;
             }
             Ok(entry)
         })
+    }
+
+    fn unsigned(&self) -> Vec<super::Unsigned> {
+        self.inner.unsigned()
     }
 
     fn scan<'a>(&'a self, owner: &'a OwnerId) -> LedgerFuture<'a, LedgerScan> {

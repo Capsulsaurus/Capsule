@@ -13,8 +13,8 @@ use jiff::Timestamp;
 
 use super::{
     ChainFault, LedgerEntry, LedgerError, LedgerEvent, LedgerFuture, LedgerHead, LedgerScan,
-    OwnerLedger, check_attachment_size, check_owner_id, decode_frames, encode_frame, link_check,
-    sign_entry,
+    OwnerLedger, Unsigned, UnsignedLedgers, check_attachment_size, check_owner_id, decode_frames,
+    encode_frame, link_check, next_entry, trailing_unsigned,
 };
 use crate::attestation::ReceiptSigner;
 use crate::store::OwnerId;
@@ -24,6 +24,7 @@ use crate::store::OwnerId;
 pub struct InMemoryLedger {
     owners: Mutex<BTreeMap<OwnerId, Log>>,
     attachments: Mutex<BTreeMap<(OwnerId, Hash32), Vec<u8>>>,
+    unsigned: UnsignedLedgers,
 }
 
 /// One owner's bytes, and the head an append extends.
@@ -32,6 +33,8 @@ struct Log {
     bytes: Vec<u8>,
     /// `None` until an append has checked the bytes; reset whenever a test rewrites them.
     head: Option<Option<LedgerHead>>,
+    /// How many of the last entries no signature covers. Read with `head`.
+    unsigned: u64,
 }
 
 impl InMemoryLedger {
@@ -52,7 +55,13 @@ impl InMemoryLedger {
     /// The cached head is dropped, so the next append re-reads what is there, exactly as a
     /// restarted filesystem adapter would.
     pub fn replace_raw(&self, owner: &OwnerId, bytes: Vec<u8>) {
-        lock(&self.owners).insert(owner.clone(), Log { bytes, head: None });
+        lock(&self.owners).insert(
+            owner.clone(),
+            Log {
+                bytes,
+                ..Log::default()
+            },
+        );
     }
 }
 
@@ -83,10 +92,55 @@ fn load_head(owner: &OwnerId, log: &mut Log) -> Result<Option<LedgerHead>, Ledge
             });
         }
     }
+    log.unsigned = trailing_unsigned(&decoded.entries);
     link_check(owner, &decoded.entries).map_err(|fault| LedgerError::Damaged {
         owner: owner.clone(),
         fault,
     })
+}
+
+impl InMemoryLedger {
+    /// Write one entry at the end of `owner`'s ledger. `None` only for a checkpoint with nothing to
+    /// cover.
+    fn write(
+        &self,
+        owner: &OwnerId,
+        event: LedgerEvent,
+        recorded_at: Timestamp,
+        signer: &dyn ReceiptSigner,
+    ) -> Result<Option<LedgerEntry>, LedgerError> {
+        check_owner_id(owner)?;
+        let mut owners = lock(&self.owners);
+        let log = owners.entry(owner.clone()).or_default();
+        let head = if let Some(head) = log.head {
+            head
+        } else {
+            load_head(owner, log)?
+        };
+        if event == LedgerEvent::Checkpoint && log.unsigned == 0 {
+            return Ok(None);
+        }
+
+        let entry = next_entry(owner, head, log.unsigned, event, recorded_at, signer);
+        log.bytes.extend_from_slice(&encode_frame(&entry));
+        log.head = Some(Some(LedgerHead {
+            seq: entry.core.seq,
+            hash: entry.chain_hash(),
+        }));
+        log.unsigned = if entry.server_sig.is_some() {
+            0
+        } else {
+            log.unsigned + 1
+        };
+        self.unsigned.set(owner, log.unsigned);
+        tracing::debug!(
+            %owner,
+            seq = entry.core.seq,
+            kind = entry.core.event.kind(),
+            "appended to an in-memory owner ledger"
+        );
+        Ok(Some(entry))
+    }
 }
 
 impl OwnerLedger for InMemoryLedger {
@@ -98,30 +152,25 @@ impl OwnerLedger for InMemoryLedger {
         signer: &'a dyn ReceiptSigner,
     ) -> LedgerFuture<'a, LedgerEntry> {
         Box::pin(async move {
-            check_owner_id(owner)?;
-            let mut owners = lock(&self.owners);
-            let log = owners.entry(owner.clone()).or_default();
-
-            let head = if let Some(head) = log.head {
-                head
-            } else {
-                load_head(owner, log)?
-            };
-
-            let entry = sign_entry(owner, head, event, recorded_at, signer);
-            log.bytes.extend_from_slice(&encode_frame(&entry));
-            log.head = Some(Some(LedgerHead {
-                seq: entry.core.seq,
-                hash: entry.chain_hash(),
-            }));
-            tracing::debug!(
-                %owner,
-                seq = entry.core.seq,
-                kind = entry.core.event.kind(),
-                "appended to an in-memory owner ledger"
-            );
-            Ok(entry)
+            self.write(owner, event, recorded_at, signer)?
+                .ok_or_else(|| LedgerError::Backend {
+                    operation: "append",
+                    detail: "the entry was not written".to_owned(),
+                })
         })
+    }
+
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn ReceiptSigner,
+    ) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        Box::pin(async move { self.write(owner, LedgerEvent::Checkpoint, recorded_at, signer) })
+    }
+
+    fn unsigned(&self) -> Vec<Unsigned> {
+        self.unsigned.list()
     }
 
     fn scan<'a>(&'a self, owner: &'a OwnerId) -> LedgerFuture<'a, LedgerScan> {

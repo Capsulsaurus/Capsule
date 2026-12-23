@@ -1407,6 +1407,19 @@ impl OwnerLedger for RefusingLedger {
         })
     }
 
+    fn checkpoint<'a>(
+        &'a self,
+        _owner: &'a OwnerId,
+        _recorded_at: Timestamp,
+        _signer: &'a dyn crate::attestation::ReceiptSigner,
+    ) -> crate::ledger::LedgerFuture<'a, Option<crate::ledger::LedgerEntry>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn unsigned(&self) -> Vec<crate::ledger::Unsigned> {
+        Vec::new()
+    }
+
     fn scan<'a>(
         &'a self,
         _owner: &'a OwnerId,

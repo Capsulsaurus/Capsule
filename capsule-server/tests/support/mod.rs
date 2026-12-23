@@ -3554,6 +3554,19 @@ impl OwnerLedger for SwitchableLedger {
         self.inner.append(owner, event, recorded_at, signer)
     }
 
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn capsule_server::attestation::ReceiptSigner,
+    ) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        self.inner.checkpoint(owner, recorded_at, signer)
+    }
+
+    fn unsigned(&self) -> Vec<capsule_server::ledger::Unsigned> {
+        self.inner.unsigned()
+    }
+
     fn scan<'a>(&'a self, owner: &'a OwnerId) -> LedgerFuture<'a, LedgerScan> {
         self.inner.scan(owner)
     }

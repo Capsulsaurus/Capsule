@@ -5558,6 +5558,14 @@ async fn drops_block(
         .send()
         .await
         .assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    fixture.blobs.set_below_reserve(true);
+    client
+        .post(&format!("/d/{drop_link}"))
+        .json(&drop_declaration)
+        .send()
+        .await
+        .assert_status(StatusCode::INSUFFICIENT_STORAGE);
+    fixture.blobs.set_below_reserve(false);
     client
         .post("/d/not-an-opaque-id")
         .json(&drop_declaration)

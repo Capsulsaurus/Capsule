@@ -66,8 +66,8 @@ use tokio::io::AsyncWriteExt;
 
 use super::{
     ChainFault, LedgerEntry, LedgerError, LedgerEvent, LedgerFuture, LedgerHead, LedgerScan,
-    OwnerLedger, check_attachment_size, check_owner_id, decode_frames, encode_frame, link_check,
-    sign_entry,
+    OwnerLedger, Unsigned, UnsignedLedgers, check_attachment_size, check_owner_id, decode_frames,
+    encode_frame, link_check, next_entry, trailing_unsigned,
 };
 use crate::attestation::ReceiptSigner;
 use crate::blob::RootFaults;
@@ -111,6 +111,8 @@ struct Tail {
     head: Option<LedgerHead>,
     /// The segment the next append lands in, and its length, or `None` when there is none.
     segment: Option<(PathBuf, u64)>,
+    /// How many of the last entries no signature covers.
+    unsigned: u64,
 }
 
 /// The filesystem ledger.
@@ -124,6 +126,8 @@ pub struct FilesystemLedger {
     owners: std::sync::Mutex<BTreeMap<OwnerId, Arc<tokio::sync::Mutex<Option<Tail>>>>>,
     /// The owners whose ledger a failed flush sealed.
     sealed: std::sync::Mutex<BTreeSet<OwnerId>>,
+    /// The ledgers that end in unsigned entries.
+    unsigned: UnsignedLedgers,
     /// Shared with the blob store over the same root.
     faults: RootFaults,
     /// The next append's flush fails.
@@ -160,6 +164,7 @@ impl FilesystemLedger {
             segment_bytes: segment_bytes.max(1),
             owners: std::sync::Mutex::new(BTreeMap::new()),
             sealed: std::sync::Mutex::default(),
+            unsigned: UnsignedLedgers::default(),
             faults: RootFaults::default(),
             #[cfg(test)]
             fail_flush: std::sync::atomic::AtomicBool::new(false),
@@ -353,11 +358,101 @@ impl FilesystemLedger {
             owner: owner.clone(),
             fault,
         })?;
-        tracing::debug!(%owner, head = ?head.map(|head| head.seq), "read an owner ledger's tail");
+        let unsigned = trailing_unsigned(&entries);
+        tracing::debug!(%owner, head = ?head.map(|head| head.seq), unsigned, "read an owner ledger's tail");
+        self.unsigned.set(owner, unsigned);
         Ok(Tail {
+            unsigned,
             head,
             segment: last,
         })
+    }
+
+    /// Write one entry at the end of `owner`'s ledger, whose directory exists.
+    ///
+    /// `None` only for a checkpoint with nothing to cover.
+    async fn write(
+        &self,
+        owner: &OwnerId,
+        event: LedgerEvent,
+        recorded_at: Timestamp,
+        signer: &dyn ReceiptSigner,
+    ) -> Result<Option<LedgerEntry>, LedgerError> {
+        let lock = self.lock_for(owner);
+        let mut cached = lock.lock().await;
+        if self.is_sealed(owner) {
+            return Err(LedgerError::Sealed {
+                owner: owner.clone(),
+            });
+        }
+        let dir = self.owner_dir(owner);
+        let _across_processes =
+            lock_owner(dir.clone(), true)
+                .await?
+                .ok_or_else(|| LedgerError::Backend {
+                    operation: "lock an owner's ledger",
+                    detail: format!("{} vanished while appending", dir.display()),
+                })?;
+        let tail = match cached.take() {
+            Some(tail) if self.still_current(owner, &tail).await? => tail,
+            Some(_) => {
+                tracing::debug!(%owner, "another process appended to this ledger; re-reading its tail");
+                self.load_tail(owner)
+                    .await
+                    .map_err(|error| self.seal_on_failed_flush(owner, error))?
+            }
+            None => self
+                .load_tail(owner)
+                .await
+                .map_err(|error| self.seal_on_failed_flush(owner, error))?,
+        };
+
+        if event == LedgerEvent::Checkpoint && tail.unsigned == 0 {
+            *cached = Some(tail);
+            return Ok(None);
+        }
+        let entry = next_entry(owner, tail.head, tail.unsigned, event, recorded_at, signer);
+        let frame = encode_frame(&entry);
+
+        let (path, len, created) = match &tail.segment {
+            Some((path, len)) if *len < self.segment_bytes => (path.clone(), *len, false),
+            _ => (
+                dir.join(format!("{}{SEGMENT_SUFFIX}", entry.core.seq)),
+                0,
+                true,
+            ),
+        };
+
+        if let Err(error) = self.write_frame(&path, len, &frame).await {
+            // The tail is unchanged on disk (or torn, which the next load cuts), so forget
+            // it rather than trust it.
+            tracing::error!(%owner, %error, "an owner ledger append failed");
+            return Err(self.seal_on_failed_flush(owner, error));
+        }
+        if created {
+            self.sync_dir(&self.owner_dir(owner))
+                .await
+                .map_err(|error| self.seal_on_failed_flush(owner, error))?;
+        }
+
+        let unsigned = entry.server_sig.is_none().then_some(tail.unsigned + 1);
+        self.unsigned.set(owner, unsigned.unwrap_or(0));
+        *cached = Some(Tail {
+            unsigned: unsigned.unwrap_or(0),
+            head: Some(LedgerHead {
+                seq: entry.core.seq,
+                hash: entry.chain_hash(),
+            }),
+            segment: Some((path, len + frame.len() as u64)),
+        });
+        tracing::debug!(
+            %owner,
+            seq = entry.core.seq,
+            kind = entry.core.event.kind(),
+            new_segment = created,
+            "appended to an owner ledger"
+        );
+        Ok(Some(entry))
     }
 
     /// Whether the cached `tail` still ends where `owner`'s ledger ends on disk.
@@ -517,76 +612,35 @@ impl OwnerLedger for FilesystemLedger {
     ) -> LedgerFuture<'a, LedgerEntry> {
         Box::pin(async move {
             check_owner_id(owner)?;
-            let lock = self.lock_for(owner);
-            let mut cached = lock.lock().await;
-            if self.is_sealed(owner) {
-                return Err(LedgerError::Sealed {
-                    owner: owner.clone(),
-                });
-            }
             // The directory first, because the cross-process lock file lives in it.
-            let dir = self.ensure_owner_dir(owner).await?;
-            let _across_processes =
-                lock_owner(dir.clone(), true)
-                    .await?
-                    .ok_or_else(|| LedgerError::Backend {
-                        operation: "lock an owner's ledger",
-                        detail: format!("{} vanished while appending", dir.display()),
-                    })?;
-            let tail = match cached.take() {
-                Some(tail) if self.still_current(owner, &tail).await? => tail,
-                Some(_) => {
-                    tracing::debug!(%owner, "another process appended to this ledger; re-reading its tail");
-                    self.load_tail(owner)
-                        .await
-                        .map_err(|error| self.seal_on_failed_flush(owner, error))?
-                }
-                None => self
-                    .load_tail(owner)
-                    .await
-                    .map_err(|error| self.seal_on_failed_flush(owner, error))?,
-            };
-
-            let entry = sign_entry(owner, tail.head, event, recorded_at, signer);
-            let frame = encode_frame(&entry);
-
-            let (path, len, created) = match &tail.segment {
-                Some((path, len)) if *len < self.segment_bytes => (path.clone(), *len, false),
-                _ => (
-                    dir.join(format!("{}{SEGMENT_SUFFIX}", entry.core.seq)),
-                    0,
-                    true,
-                ),
-            };
-
-            if let Err(error) = self.write_frame(&path, len, &frame).await {
-                // The tail is unchanged on disk (or torn, which the next load cuts), so forget
-                // it rather than trust it.
-                tracing::error!(%owner, %error, "an owner ledger append failed");
-                return Err(self.seal_on_failed_flush(owner, error));
-            }
-            if created {
-                self.sync_dir(&self.owner_dir(owner))
-                    .await
-                    .map_err(|error| self.seal_on_failed_flush(owner, error))?;
-            }
-
-            *cached = Some(Tail {
-                head: Some(LedgerHead {
-                    seq: entry.core.seq,
-                    hash: entry.chain_hash(),
-                }),
-                segment: Some((path, len + frame.len() as u64)),
-            });
-            tracing::debug!(
-                %owner,
-                seq = entry.core.seq,
-                kind = entry.core.event.kind(),
-                new_segment = created,
-                "appended to an owner ledger"
-            );
-            Ok(entry)
+            self.ensure_owner_dir(owner).await?;
+            self.write(owner, event, recorded_at, signer)
+                .await?
+                .ok_or_else(|| LedgerError::Backend {
+                    operation: "append",
+                    detail: "the entry was not written".to_owned(),
+                })
         })
+    }
+
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn ReceiptSigner,
+    ) -> LedgerFuture<'a, Option<LedgerEntry>> {
+        Box::pin(async move {
+            check_owner_id(owner)?;
+            if segments(&self.owner_dir(owner)).await?.is_empty() {
+                return Ok(None);
+            }
+            self.write(owner, LedgerEvent::Checkpoint, recorded_at, signer)
+                .await
+        })
+    }
+
+    fn unsigned(&self) -> Vec<Unsigned> {
+        self.unsigned.list()
     }
 
     fn scan<'a>(&'a self, owner: &'a OwnerId) -> LedgerFuture<'a, LedgerScan> {

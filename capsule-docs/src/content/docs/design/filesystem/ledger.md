@@ -45,9 +45,9 @@ The sequence numbers and the receipt are minted inside the index transaction, so
 
 :::rules[Entries]{complete}
 
-L1. Every entry carries its owner, its position from 1 without gaps and its predecessor's hash, and is signed by the attestation key. An edited, removed, reordered or moved entry, a dropped head and a torn tail are all detected from the chain alone.
+L1. Every entry carries its owner, its position from 1 without gaps and its predecessor's hash, so a signature by the attestation key covers every entry before it. An edited, removed, reordered or moved entry, a dropped head and a torn tail are all detected from the chain alone, up to the last signature.
 
-L2 (planned #1695). A signed checkpoint entry covers the entries before it and replaces a signature on each. One is written within 64 unsigned entries or 5 seconds, whichever comes first, so a crash loses at most that much unsigned history. No checkpoint exists today.
+L2. One entry in 64 is signed, and a ledger that goes quiet gets a signed checkpoint entry within 5 seconds, so a crash leaves at most that much history unsigned. A server that stops writes its checkpoints first. An entry of an `owner-ledger/v1` ledger carries its own signature, and one without it is a fault.
 
 L3. An entry is appended and fsynced after the blobs it names are committed and before the index row commits. A crash leaves an entry without a row, never a row without an entry. A failed append fails the write.
 
@@ -62,6 +62,36 @@ L7. An `fsync` error seals the owner's ledger until a restart re-checks the tail
 L8. A directory version's signed document and its identity key are attached beside the ledger before the entry that names them, so a rebuild needs nothing else to verify manifests against it.
 
 :::
+
+### What an unsigned entry can do
+
+A crash can leave a ledger whose last entries no signature covers. They are linked, so nothing before them was changed, but anyone who can write the disk could have added them. Dropping them would lose photos the server had accepted, and believing them all would let a forged one delete. So a rebuild takes from them what adds and refuses what removes.
+
+:::rules[Unsigned entries]{complete}
+
+U1. An unsigned entry can restore and never remove. A rebuild does with each kind what the table below says, and lists every such entry in its report.
+
+U2. A purge always carries its own signature. One without it is ignored wherever it stands, also when a later signature covers it.
+
+U3. A host that holds no attestation key cannot check a signature. It believes a purge only at or before the entry the database's anchor confirms, and ignores one past it.
+
+U4. When a `delete` was ignored, the owner moves to a new sync epoch. The client that holds the signed delete then announces it again (:rule[E6]).
+
+:::
+
+The table is closed: it names every kind of entry. "Covered" means that a signature on the entry itself or on a later one was verified.
+
+| Entry                              | Covered                  | Not covered                                                                                           |
+| ---------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------- |
+| `custody`                          | Applied                  | Applied and reported. The manifest it names must still verify (:rule[R4])                             |
+| `indexed`                          | Applied                  | Applied and reported                                                                                  |
+| `directory`                        | Applied                  | Applied and reported. The document must still verify                                                  |
+| `lifecycle`, a metadata edit       | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
+| `lifecycle`, a restore from trash  | Applied                  | Applied and reported, unless the asset's `delete` was ignored: then ignored and reported              |
+| `refused`                          | Applied                  | Ignored and reported. The write it refused is replayed through the checks that decided it (:rule[R6]) |
+| `lifecycle`, a `delete`            | Applied                  | Ignored and reported (:rule[U4])                                                                      |
+| `lifecycle`, a `purge` or `purged` | Applied if itself signed | Ignored and reported (:rule[U2], :rule[U3])                                                           |
+| `checkpoint`                       | Nothing to apply         | A fault. Replay stops before it                                                                       |
 
 ### Anchor
 
@@ -156,6 +186,7 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 ## Validation
 
 - Chain: `capsule-server/src/ledger/tests.rs::a_torn_frame_in_an_earlier_segment_is_a_hole_not_a_tail`, `capsule-server/src/ledger/replay/tests.rs::an_anchor_exposes_a_boundary_cut_with_or_without_keys`, `capsule-server/src/ledger/tests.rs::two_adapters_on_one_root_appending_concurrently_keep_one_chain`.
+- Signatures: `capsule-server/src/ledger/checkpoint/tests.rs::a_quiet_ledger_is_checkpointed_once_its_entries_are_old_enough`, `capsule-server/src/ledger/replay/tests.rs::an_unvouched_entry_restores_and_never_removes`, `capsule-server/src/ledger/rebuild/tests.rs::an_unsigned_delete_is_reported_and_its_asset_comes_back`.
 - Anchor: `capsule-server/src/ledger/anchored/tests.rs::a_ledger_behind_or_against_its_anchor_takes_no_appends_until_reanchored`, `capsule-server/src/ledger/rebuild/tests.rs::an_anchor_mismatch_is_not_reanchored`.
 - Rebuild: `capsule-server/src/ledger/rebuild/tests.rs::dropping_the_index_and_rebuilding_matches_the_original_and_a_rerun_changes_nothing`, `capsule-server/src/ledger/rebuild/tests.rs::a_tampered_ledger_stops_only_its_own_owner`, `capsule-server/src/ledger/rebuild/tests.rs::a_lost_ledger_tail_bumps_the_epoch_and_numbers_the_row_above_the_head`.
 - Purges: `capsule-server/src/ledger/rebuild/tests.rs::a_confirmation_never_confirms_a_concurrent_pass_s_refused_purge`.
@@ -164,4 +195,4 @@ E8. A restore appends the ledger entries a finalization would, so a later rebuil
 
 ## Gaps
 
-Checkpoints [#1695](https://github.com/Capsulsaurus/Capsule/issues/1695).
+Client re-announcement outside the CLI [#1604](https://github.com/Capsulsaurus/Capsule/issues/1604).

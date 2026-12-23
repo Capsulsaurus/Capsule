@@ -616,9 +616,10 @@ async fn a_torn_frame_in_an_earlier_segment_is_a_hole_not_a_tail() {
 #[test]
 fn an_oversized_or_non_canonical_frame_is_not_an_entry() {
     let signer = key();
-    let valid = encode_frame(&sign_entry(
+    let valid = encode_frame(&next_entry(
         &OwnerId::new("frame"),
         None,
+        0,
         event(1),
         Timestamp::UNIX_EPOCH,
         &signer,
@@ -715,9 +716,10 @@ fn unknown_kind_frame(owner: &OwnerId, signer: &LocalAttestationKey) -> Vec<u8> 
 fn an_intact_frame_this_server_cannot_read_is_unrecognised_not_torn() {
     let signer = key();
     let owner = OwnerId::new("frame");
-    let valid = encode_frame(&sign_entry(
+    let valid = encode_frame(&next_entry(
         &owner,
         None,
+        0,
         event(1),
         Timestamp::UNIX_EPOCH,
         &signer,
@@ -812,7 +814,7 @@ async fn an_unrecognised_frame_in_an_earlier_segment_keeps_its_fault() {
 fn an_entry_round_trips_through_its_frame() {
     let signer = key();
     let owner = OwnerId::new("frame");
-    let entry = sign_entry(&owner, None, event(1), Timestamp::UNIX_EPOCH, &signer);
+    let entry = next_entry(&owner, None, 0, event(1), Timestamp::UNIX_EPOCH, &signer);
     let decoded = decode_frames(&encode_frame(&entry));
     assert_eq!(decoded.entries, [entry]);
     assert_eq!(decoded.damage, None);

@@ -1932,13 +1932,14 @@ async fn below_the_reserve_a_session_and_a_range_wait_and_then_land() {
     let refused = fixture.chunk(&id, 4096, &second, &bearer).send().await;
     refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);
     assert_waits(&refused, &fixture, "error.upload.storage_full");
-    let (_, _, other) = blob();
+    // Other bytes: a create for the same ones answers the session already open.
+    let other = whole.iter().rev().copied().collect::<Vec<_>>();
     let refused = fixture
         .client
         .post("/v1/upload")
         .header("authorization", &bearer)
         .header("x-capsule-protocol", PROTOCOL_VERSION)
-        .json(&create_request(&fixture.clock, &other, "thumbnail"))
+        .json(&create_request(&fixture.clock, &other, "metadata"))
         .send()
         .await;
     refused.assert_status(StatusCode::INSUFFICIENT_STORAGE);

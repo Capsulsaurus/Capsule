@@ -83,7 +83,7 @@ use jiff::Timestamp;
 
 use super::directory::{DirectoryFault, DirectoryHistory, Position, Refusal};
 use super::manifest::{self, ManifestFault};
-use super::replay::{self, Custody, LedgerKeys, Resolution};
+use super::replay::{self, Custody, LedgerKeys, PurgeProof, Resolution};
 use super::{ChainFault, LedgerError, OwnerLedger};
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
@@ -214,6 +214,8 @@ pub struct OwnerReport {
     /// rewrite, under `--apply`: `Some(0)` when nothing of the ledger is left. `None` when the
     /// anchor was only raised, or left alone.
     pub reanchored: Option<u64>,
+    /// The entries no signature vouches for, and whether each was replayed ([`replay::admit`]).
+    pub unvouched: Vec<replay::Unvouched>,
 }
 
 impl OwnerReport {
@@ -468,18 +470,36 @@ async fn rebuild_owner(
         unusable_directories: directories.faults(owner).to_vec(),
         epoch: None,
         reanchored: None,
+        unvouched: Vec::new(),
     };
 
     // Ledger order, uploads and lifecycle ops interleaved as the server accepted them, and
     // assets in the order they first appear, so unprovable rows are numbered in the order the
     // server took custody of them.
     let verified = &scan.entries[..chain.verified];
-    let mut replayed: Vec<Replayed> = replay::custody(verified)
+    let purges = if context.keys.checks_signatures() {
+        PurgeProof::Signature
+    } else {
+        // The anchor confirms what is before it only when the walk reached it.
+        PurgeProof::AnchoredThrough(
+            anchor
+                .filter(|anchor| verified_head.is_some_and(|head| head.seq >= anchor.seq))
+                .map_or(0, |anchor| anchor.seq),
+        )
+    };
+    let (admitted, unvouched) = replay::admit(verified, chain.signed, purges);
+    // A delete that was not replayed is one a client still holds and announces again, which it
+    // does only for a new epoch.
+    report.epoch_bump_needed |= unvouched
+        .iter()
+        .any(|entry| !entry.applied && entry.what == OpAction::Delete.as_str());
+    report.unvouched = unvouched;
+    let mut replayed: Vec<Replayed> = replay::custody(admitted.iter().copied())
         .into_iter()
         .filter(|record| record.resolution != Resolution::Refused)
         .map(Replayed::Custody)
         .chain(
-            replay::lifecycle(verified)
+            replay::lifecycle(admitted.iter().copied())
                 .into_iter()
                 .map(Replayed::Lifecycle),
         )

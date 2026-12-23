@@ -288,6 +288,16 @@ impl Server {
 
     /// Rebuild an empty index from this server's ledger and blobs.
     async fn rebuilt(&self) -> Arc<InMemoryAssetIndex> {
+        for unsigned in self.ledger.unsigned() {
+            self.ledger
+                .checkpoint(
+                    &unsigned.owner,
+                    crate::store::Clock::now(self.clock.as_ref()),
+                    self.signer.as_ref(),
+                )
+                .await
+                .expect("a checkpoint lands");
+        }
         let index = Arc::new(InMemoryAssetIndex::new());
         let context = RebuildContext::new(
             index.clone(),

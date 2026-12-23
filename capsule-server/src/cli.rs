@@ -641,6 +641,8 @@ async fn maintenance(config: &Config) -> Result<Maintenance> {
 /// leaves is what a crash there leaves, which the next boot already recovers. Once serving, the
 /// first drains and a second stops without waiting.
 async fn serve(config: &Config) -> Result<ExitCode> {
+    use kynos::di::Provides as _;
+
     let stop = stop::Stop::listen().context("listening for termination signals")?;
     // Before anything reads a session: recovery takes over every claim it finds, so it must be
     // certain that no other process holds one.
@@ -672,6 +674,13 @@ async fn serve(config: &Config) -> Result<ExitCode> {
     // Whatever the drain came to: the requests it did finish took their activity writes off the
     // response path, and a chunk that outlived the drain is no reason to lose them.
     drain_activity(&assembled.app).await;
+    let attestation: crate::attestation::AttestationContext = assembled.app.provide();
+    crate::ledger::checkpoint::cover(
+        &attestation,
+        &crate::store::SystemClock,
+        std::time::Duration::ZERO,
+    )
+    .await;
     served?;
     tracing::info!("drained and stopped");
     Ok(ExitCode::SUCCESS)
@@ -682,6 +691,8 @@ async fn prepare(
     config: &Config,
     stop: stop::Stop,
 ) -> Result<(Assembled, BoundServer<crate::App>)> {
+    use kynos::di::Provides as _;
+
     if config.quota_limits.hard_limit == crate::quota::QuotaLimits::unlimited().hard_limit {
         tracing::warn!(
             "accounts have no storage limit (QUOTA_HARD_LIMIT): anyone who can register can fill \
@@ -697,6 +708,10 @@ async fn prepare(
     )
     .await?;
     let _clock_watch = crate::clock::spawn_watch(std::sync::Arc::new(crate::store::SystemClock));
+    let _checkpoints = crate::ledger::checkpoint::spawn(
+        assembled.app.provide(),
+        std::sync::Arc::new(crate::store::SystemClock),
+    );
     // Awaited, and before the recovery: the recovery reads the sessions this pairs with stages.
     scrub_staged_uploads(&assembled.app).await;
     // Before the listener binds, so every claim listed belongs to a process that is gone.
@@ -1510,6 +1525,21 @@ impl std::fmt::Display for Rendered<'_, RebuildReport> {
                     "    the server refuses this owner's writes until an operator accepts the \
                      ledger as it stands: rebuild --apply --accept-rewrites"
                 )?;
+            }
+            if !owner.unvouched.is_empty() {
+                writeln!(
+                    f,
+                    "    entries no signature vouches for ({})",
+                    owner.unvouched.len()
+                )?;
+                for entry in &owner.unvouched {
+                    let done = if entry.applied { "applied" } else { "ignored" };
+                    writeln!(
+                        f,
+                        "      entry {} ({}): {done}",
+                        entry.ledger_seq, entry.what
+                    )?;
+                }
             }
             let restored = match mode {
                 Mode::Apply => "restored",

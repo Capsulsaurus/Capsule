@@ -90,6 +90,17 @@
 //! cut and moved the owner to a new sync epoch: it re-anchors at the head it verified, so the
 //! loss is reported once and appends after it are not judged against entries that are gone.
 //!
+//! # Not every entry carries a signature
+//!
+//! Each entry names its predecessor's hash, so a signature vouches for the whole chain before it.
+//! An adapter therefore signs one entry in [`CHECKPOINT_ENTRIES`], and [`checkpoint`] signs what a
+//! quiet ledger leaves, within [`checkpoint::CHECKPOINT_AGE`]. The entries after the last signature
+//! are [`ChainReport::signed`]'s remainder: linked, and vouched for by nothing.
+//!
+//! An unsigned entry can restore and never remove. A purge is therefore always signed itself, and
+//! one that is not is ignored wherever it stands ([`replay::admit`]). Version 1 entries are all
+//! signed, and one that is not is a fault.
+//!
 //! # The byte format
 //!
 //! A ledger is a sequence of frames, each a 4-byte big-endian length followed by that many bytes
@@ -123,6 +134,7 @@
 //! [Server Filesystem § The Owner Ledger]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#the-owner-ledger
 
 pub mod anchored;
+pub mod checkpoint;
 pub mod conformance;
 pub mod directory;
 pub mod fs;
@@ -150,7 +162,13 @@ use crate::attestation::ReceiptSigner;
 use crate::store::OwnerId;
 
 /// The schema version every entry this server writes carries.
-pub const LEDGER_VERSION: &str = "owner-ledger/v1";
+pub const LEDGER_VERSION: &str = "owner-ledger/v2";
+
+/// The version whose entries were each signed. Still read, and never written.
+pub const LEDGER_VERSION_V1: &str = "owner-ledger/v1";
+
+/// The most entries one signature covers, its own included.
+pub const CHECKPOINT_ENTRIES: u64 = 64;
 
 /// The largest frame a ledger may hold.
 ///
@@ -326,6 +344,10 @@ pub enum LedgerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         album_seq: Option<u64>,
     },
+
+    /// Nothing happened: the signature over this entry covers the ones before it
+    /// ([`checkpoint`]).
+    Checkpoint,
 }
 
 impl LedgerEvent {
@@ -337,7 +359,20 @@ impl LedgerEvent {
             Self::Refused { .. } => "refused",
             Self::Directory { .. } => "directory",
             Self::Lifecycle { .. } => "lifecycle",
+            Self::Checkpoint => "checkpoint",
         }
+    }
+
+    /// Whether this is one of a retention purge's two entries.
+    pub fn is_purge(&self) -> bool {
+        matches!(self, Self::Lifecycle { action, .. }
+            if action == rebuild::PURGE || action == rebuild::PURGED)
+    }
+
+    /// Whether an entry of this kind is signed wherever it falls: a checkpoint, which is its
+    /// signature, and a purge, which removes references.
+    pub fn always_signed(&self) -> bool {
+        matches!(self, Self::Checkpoint) || self.is_purge()
     }
 }
 
@@ -375,8 +410,13 @@ impl LedgerEntryCore {
 pub struct LedgerEntry {
     /// The signed facts.
     pub core: LedgerEntryCore,
-    /// The attestation key's signature over [`LedgerEntryCore::signing_bytes`].
-    pub server_sig: HybridSignature,
+    /// Hybrid signature over [`LedgerEntryCore::signing_bytes`], or `None` when a later entry's
+    /// signature covers this one.
+    ///
+    /// Written as `null` rather than left out: a server that predates unsigned entries looks for
+    /// the key to tell an entry it cannot read, which it refuses, from a torn tail, which it cuts.
+    #[serde(default)]
+    pub server_sig: Option<HybridSignature>,
 }
 
 impl LedgerEntry {
@@ -392,7 +432,16 @@ impl LedgerEntry {
 
     /// Whether `key` signed this entry.
     pub fn verify_under(&self, key: &HybridVerifyingKey) -> bool {
-        key.verify(&self.core.signing_bytes(), &self.server_sig)
+        self.server_sig
+            .as_ref()
+            .is_some_and(|signature| key.verify(&self.core.signing_bytes(), signature))
+    }
+
+    /// Whether this entry must carry a signature of its own to be believed at all.
+    ///
+    /// A purge is not among them: an unsigned one is ignored, not a break in the chain.
+    fn must_be_signed(&self) -> bool {
+        self.core.version == LEDGER_VERSION_V1 || self.core.event == LedgerEvent::Checkpoint
     }
 }
 
@@ -492,12 +541,70 @@ pub enum ChainFault {
 /// What [`verify_chain`] established.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainReport {
+    /// How many of the verified entries a signature covers. The rest are linked, and vouched for by
+    /// nothing. On a host that holds no key the signature was seen and not checked.
+    pub signed: usize,
     /// How many entries, from the first, verify. Replay stops after them.
     pub verified: usize,
     /// The last of those entries, or `None` when none verify.
     pub head: Option<LedgerHead>,
     /// Why verification stopped short of the end, or `None` when the whole ledger verifies.
     pub fault: Option<ChainFault>,
+}
+
+/// A ledger whose last entries no signature covers yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsigned {
+    /// Whose ledger it is.
+    pub owner: OwnerId,
+    /// How many entries wait.
+    pub entries: u64,
+    /// When this process first saw one of them.
+    pub since: std::time::Instant,
+}
+
+/// What an adapter keeps of its [`Unsigned`] ledgers.
+#[derive(Debug, Default)]
+pub(crate) struct UnsignedLedgers(std::sync::Mutex<BTreeMap<OwnerId, (u64, std::time::Instant)>>);
+
+impl UnsignedLedgers {
+    /// `owner`'s ledger now ends in `entries` unsigned entries.
+    pub(crate) fn set(&self, owner: &OwnerId, entries: u64) {
+        let mut held = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if entries == 0 {
+            held.remove(owner);
+        } else {
+            held.entry(owner.clone())
+                .or_insert_with(|| (0, std::time::Instant::now()))
+                .0 = entries;
+        }
+    }
+
+    /// Every ledger recorded.
+    pub(crate) fn list(&self) -> Vec<Unsigned> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|(owner, (entries, since))| Unsigned {
+                owner: owner.clone(),
+                entries: *entries,
+                since: *since,
+            })
+            .collect()
+    }
+}
+
+/// How many entries at the end of `entries` carry no signature.
+pub(crate) fn trailing_unsigned(entries: &[LedgerEntry]) -> u64 {
+    entries
+        .iter()
+        .rev()
+        .take_while(|entry| entry.server_sig.is_none())
+        .count() as u64
 }
 
 /// An owner ledger: append, read back, list.
@@ -518,6 +625,22 @@ pub trait OwnerLedger: fmt::Debug + Send + Sync {
         recorded_at: Timestamp,
         signer: &'a dyn ReceiptSigner,
     ) -> LedgerFuture<'a, LedgerEntry>;
+
+    /// Sign what `owner`'s last entries leave uncovered, as an entry of its own, and answer it, or
+    /// `None` when the last entry is signed already.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::append`].
+    fn checkpoint<'a>(
+        &'a self,
+        owner: &'a OwnerId,
+        recorded_at: Timestamp,
+        signer: &'a dyn ReceiptSigner,
+    ) -> LedgerFuture<'a, Option<LedgerEntry>>;
+
+    /// The ledgers this process knows to end in unsigned entries.
+    fn unsigned(&self) -> Vec<Unsigned>;
 
     /// Every entry of `owner`'s ledger that decodes, and the damage that stopped the read.
     ///
@@ -623,9 +746,13 @@ pub fn check_owner_id(owner: &OwnerId) -> Result<(), LedgerError> {
 ///
 /// The one place an entry is assembled, shared by every adapter, so two adapters cannot sign two
 /// shapes of the same fact. The position is the adapter's to allocate under its own lock.
-pub(crate) fn sign_entry(
+///
+/// `unsigned` is how many entries before it wait for a signature: the entry is signed when it would
+/// be the last one the bound allows, and when its kind is always signed.
+pub(crate) fn next_entry(
     owner: &OwnerId,
     head: Option<LedgerHead>,
+    unsigned: u64,
     event: LedgerEvent,
     recorded_at: Timestamp,
     signer: &dyn ReceiptSigner,
@@ -641,7 +768,8 @@ pub(crate) fn sign_entry(
         event,
     };
     LedgerEntry {
-        server_sig: signer.sign(&core.signing_bytes()),
+        server_sig: (core.event.always_signed() || unsigned + 1 >= CHECKPOINT_ENTRIES)
+            .then(|| signer.sign(&core.signing_bytes())),
         core,
     }
 }
@@ -839,6 +967,11 @@ fn link_one(
             seq: entry.core.seq,
         });
     }
+    if entry.must_be_signed() && entry.server_sig.is_none() {
+        return Err(ChainFault::BadSignature {
+            seq: entry.core.seq,
+        });
+    }
     Ok(())
 }
 
@@ -870,6 +1003,7 @@ pub fn verify_chain(
     anchor: Option<LedgerHead>,
 ) -> ChainReport {
     walk(owner, scan, anchor, |entry| {
+        entry.server_sig.as_ref()?;
         let Some(key) = resolve(&entry.core.server_key_id) else {
             return Some(ChainFault::UnknownKey {
                 seq: entry.core.seq,
@@ -893,11 +1027,20 @@ fn walk(
     check: impl Fn(&LedgerEntry) -> Option<ChainFault>,
 ) -> ChainReport {
     let mut head: Option<LedgerHead> = None;
+    let mut before: Option<LedgerHead> = None;
     let mut verified = 0;
+    let mut signed = 0;
     let mut fault = None;
 
     for entry in &scan.entries {
         if let Err(found) = link_one(owner, head, entry) {
+            // One of the two entries at a broken link was altered. Nothing vouches for the
+            // earlier one when it carries no signature and is not the anchored one.
+            if matches!(found, ChainFault::BrokenLink { .. }) && verified > signed && head != anchor
+            {
+                verified -= 1;
+                head = before;
+            }
             fault = Some(found);
             break;
         }
@@ -916,8 +1059,12 @@ fn walk(
             fault = Some(ChainFault::AnchorMismatch { seq: here.seq });
             break;
         }
+        before = head;
         head = Some(here);
         verified += 1;
+        if entry.server_sig.is_some() {
+            signed = verified;
+        }
     }
 
     let fault = fault.or_else(|| scan.damage.clone()).or_else(|| {
@@ -937,6 +1084,7 @@ fn walk(
     }
 
     ChainReport {
+        signed,
         verified,
         head,
         fault,

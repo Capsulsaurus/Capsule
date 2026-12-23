@@ -525,6 +525,7 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
     use crate::ledger::ChainFault;
     use crate::ledger::directory::{DirectoryFault, Refusal};
     use crate::ledger::rebuild::{OwnerReport, RowDifference};
+    use crate::ledger::replay::Unvouched;
     use crate::store::{AssetId, OwnerId};
 
     let owner = OwnerReport {
@@ -552,6 +553,18 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         epoch_bump_needed: true,
         epoch: None,
         reanchored: None,
+        unvouched: vec![
+            Unvouched {
+                ledger_seq: 7,
+                what: "custody".to_owned(),
+                applied: true,
+            },
+            Unvouched {
+                ledger_seq: 8,
+                what: "delete".to_owned(),
+                applied: false,
+            },
+        ],
     };
     let report = RebuildReport {
         applied: false,
@@ -589,6 +602,8 @@ fn a_rebuild_report_names_what_it_restored_and_what_it_found() {
         "no device directory in force",
         "device directory with no usable copy (1)",
         "ledger entry 3 (the directory copy is missing)",
+        "entry 7 (custody): applied",
+        "entry 8 (delete): ignored",
         "needs a new sync epoch",
         "orphans, left to gc (1)",
         "pulled quota totals that drifted, would rebuild (2)",
@@ -631,6 +646,7 @@ fn a_rebuild_report_names_the_way_out_of_a_caught_rewrite() {
         epoch_bump_needed: true,
         epoch: Some(1),
         reanchored,
+        unvouched: Vec::new(),
     };
     let report = RebuildReport {
         applied: true,

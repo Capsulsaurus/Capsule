@@ -118,7 +118,15 @@ async fn a_broken_ledger_is_reported_and_nothing_after_the_break_is_trusted() {
     // The second entry is signed by a key this server never published: a forgery.
     let ledger = Arc::new(InMemoryLedger::new());
     append(&ledger, &signer, custody("u1", &first)).await;
-    append(&ledger, &self::signer(3), custody("u2", &after)).await;
+    let forged = LedgerEvent::Lifecycle {
+        asset_id: first.as_str().to_owned(),
+        action: crate::gc::PURGE_ACTION.to_owned(),
+        manifest_hash: None,
+        sync_seq: None,
+        album_seq: None,
+    };
+    append(&ledger, &self::signer(3), forged).await;
+    append(&ledger, &signer, custody("u2", &after)).await;
 
     let context = h.context.clone().with_ledger(ledger.clone(), keys(&signer));
     let report = scrub(&context, Depth::Structural).await.expect("a pass");
