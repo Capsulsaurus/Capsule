@@ -254,20 +254,20 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 
 ### Sharing, guests and moderation
 
-| Element                      | Id              | Kind   | Backed by                       | Purpose                                              | Platforms | Milestone | Status  |
-| ---------------------------- | --------------- | ------ | ------------------------------- | ---------------------------------------------------- | --------- | --------- | ------- |
-| Create share link            | `share-create`  | flow   | `capsule-sdk::share`            | Scope, expiry and passphrase for a view-only link    | `FFFF--`  | mvp       | built   |
-| Share links and revocation   | `share-list`    | page   | planned                         | List links and stop one opening                      | `FFFF--`  | v1        | partial |
-| Shared-link viewer           | `share-view`    | page   | `capsule-wasm::open_share`      | Open a link, unlocking a passphrase locally          | `SFFFFF`  | v1        | partial |
-| System share sheet           | `share-out`     | flow   | `capsule-core::sidecar::export` | Share or copy a stripped rendering through the OS    | `-FFFS-`  | macos     | partial |
-| Export privacy review        | `privacy-strip` | panel  | `capsule-core::sidecar::export` | List what is removed and opt in per export           | `FFFF--`  | macos     | partial |
-| Create upload link           | `drop-link`     | flow   | planned                         | Set guest caps, expiry and album                     | `FFFF--`  | v1        | partial |
-| Guest upload                 | `drop-upload`   | page   | `capsule-wasm::seal_drop_wasm`  | Seal and send files without an account               | `----F-`  | v1        | partial |
-| Drop inbox                   | `drop-inbox`    | page   | planned                         | List drops, sensitive ones blurred; adopt or discard | `SFFF--`  | v1        | partial |
-| Invite member                | `member-invite` | flow   | planned                         | Add a person to an album with a role                 | `FFFF--`  | v1        | planned |
-| Redeem invitation            | `link-redeem`   | flow   | planned                         | Open an incoming link and show its effect first      | `SFFFS-`  | v1        | partial |
-| Report, decisions and appeal | `report`        | flow   | planned                         | Report, read decisions and appeal                    | `SFFFS-`  | v1        | partial |
-| Block user or server         | `block`         | button | planned                         | Stop contact from a party                            | `FFFF--`  | v1        | partial |
+| Element                      | Id              | Kind   | Backed by                         | Purpose                                              | Platforms | Milestone | Status  |
+| ---------------------------- | --------------- | ------ | --------------------------------- | ---------------------------------------------------- | --------- | --------- | ------- |
+| Create share link            | `share-create`  | flow   | `capsule-sdk::share`              | Scope, expiry and passphrase for a view-only link    | `FFFF--`  | mvp       | built   |
+| Share links and revocation   | `share-list`    | page   | planned                           | List links and stop one opening                      | `FFFF--`  | v1        | partial |
+| Shared-link viewer           | `share-view`    | page   | `capsule-wasm::ShareMetadataView` | Open a link, unlocking a passphrase locally          | `SFFFFF`  | v1        | partial |
+| System share sheet           | `share-out`     | flow   | `capsule-core::sidecar::export`   | Share or copy a stripped rendering through the OS    | `-FFFS-`  | macos     | partial |
+| Export privacy review        | `privacy-strip` | panel  | `capsule-core::sidecar::export`   | List what is removed and opt in per export           | `FFFF--`  | macos     | partial |
+| Create upload link           | `drop-link`     | flow   | planned                           | Set guest caps, expiry and album                     | `FFFF--`  | v1        | partial |
+| Guest upload                 | `drop-upload`   | page   | `capsule-wasm::seal_drop_wasm`    | Seal and send files without an account               | `----F-`  | v1        | partial |
+| Drop inbox                   | `drop-inbox`    | page   | planned                           | List drops, sensitive ones blurred; adopt or discard | `SFFF--`  | v1        | partial |
+| Invite member                | `member-invite` | flow   | planned                           | Add a person to an album with a role                 | `FFFF--`  | v1        | planned |
+| Redeem invitation            | `link-redeem`   | flow   | planned                           | Open an incoming link and show its effect first      | `SFFFS-`  | v1        | partial |
+| Report, decisions and appeal | `report`        | flow   | planned                           | Report, read decisions and appeal                    | `SFFFS-`  | v1        | partial |
+| Block user or server         | `block`         | button | planned                           | Stop contact from a party                            | `FFFF--`  | v1        | partial |
 
 ### Federation and peers
 

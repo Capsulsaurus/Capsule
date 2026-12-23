@@ -79,9 +79,10 @@ use crate::store::{StoreFuture, UserId};
 /// The opaque id as it travels in a URL: lowercase hex over 128 bits.
 pub const OPAQUE_ID_HEX_LEN: usize = OPAQUE_ID_LEN * 2;
 
-/// The largest sealed metadata record `POST /v1/shares` accepts inline, decoded (#653).
+/// The largest sealed metadata record `POST /v1/shares` accepts inline, decoded (#653), and the
+/// largest wrapped secret.
 ///
-/// A `share-metadata/v1` record carries a few hundred bytes of key-free parameters per covered
+/// A share metadata record carries a few hundred bytes of key-free parameters per covered
 /// asset, so 8 MiB holds an album link over tens of thousands of assets. Its base64 is under
 /// 11 MiB, inside the 32 MiB backstop the issue route's group carries
 /// ([`crate::limits::MAX_REQUEST_BODY_BYTES`]), so the cap is this check's and not a `413`.
@@ -193,17 +194,19 @@ pub trait ShareStore: std::fmt::Debug + Send + Sync {
         at: Timestamp,
     ) -> StoreFuture<'a, bool>;
 
-    /// Whether a link that is live at `now` names `address` in its serve set (#653).
+    /// Whether a link that is live at `now` names `address` as its own metadata record (#653).
     ///
     /// The collector's question. A share's sealed metadata record has no asset row, so
     /// [`crate::index::AssetIndex::reference_count`] answers zero for it, and without this the
     /// collector would sweep the one blob every viewer starts from. A revoked or expired link
-    /// holds nothing, so once the last live link naming a blob is gone the blob is collectable
+    /// holds nothing, so once the last live link naming a record is gone the blob is collectable
     /// on the collector's ordinary mark-then-sweep terms.
     ///
-    /// Asked about the whole serve set, not only the metadata address: a link may serve a blob
-    /// its issuer prepared for the boundary crossing that no asset row names either.
-    fn names_live<'a>(
+    /// The rest of the serve set is not asked about. Those blobs are served only through an asset
+    /// that references them ([`crate::serve::shareable`]), so the asset is what keeps them, and a
+    /// link outlives no purge (#1372). Neither does a record that was an asset's blob: the
+    /// collector asks [`crate::index::AssetIndex::let_go`] beside this.
+    fn holds_record<'a>(
         &'a self,
         address: &'a ContentAddress,
         now: Timestamp,
@@ -277,7 +280,7 @@ impl ShareStore for InMemoryShares {
         })
     }
 
-    fn names_live<'a>(
+    fn holds_record<'a>(
         &'a self,
         address: &'a ContentAddress,
         now: Timestamp,
@@ -285,7 +288,7 @@ impl ShareStore for InMemoryShares {
         Box::pin(async move {
             Ok(lock(&self.links)
                 .values()
-                .any(|record| record.is_live_at(now) && record.serves(address)))
+                .any(|record| record.is_live_at(now) && &record.metadata == address))
         })
     }
 }

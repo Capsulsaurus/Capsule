@@ -2480,7 +2480,7 @@ export const UI_ELEMENTS = [
         name: 'Shared-link viewer',
         kind: 'page',
         area: 'sharing',
-        backedBy: 'capsule-wasm::open_share',
+        backedBy: 'capsule-wasm::ShareMetadataView',
         purpose: 'Open a link, unlocking a passphrase locally',
         platforms: {
             cli: 'subset',

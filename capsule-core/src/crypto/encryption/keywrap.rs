@@ -85,7 +85,7 @@ pub fn unseal_file_key(amk: &Amk, file_id: &Uuid, wrapped: &[u8]) -> Result<[u8;
 ///
 /// `amk` is the AMK of the epoch the manifest was written under (`core.amk_version`); the
 /// caller resolves it, because where the epoch keys live differs per reader (a workspace's
-/// album, a backup artifact's ledger, a share link's album grant). A `derived` original
+/// album, a backup artifact's ledger). A `derived` original
 /// re-derives `HKDF(AMK, file_id ‖ nonce_prefix)`; a `wrapped` one — an adopted web-upload
 /// drop, whose key a guest chose and nobody can derive — unwraps `wrapped_file_key` under the
 /// AMK. Every reader that recovers an original's key goes through here, so no reader can
@@ -97,34 +97,17 @@ pub fn recover_file_key(
     amk: &Amk,
     core: &crate::crypto::provenance::ManifestCore,
 ) -> Result<[u8; 32], CryptoError> {
-    recover_file_key_parts(
-        amk,
-        &core.file_id,
-        &core.nonce_prefix,
-        core.key_mode,
-        core.wrapped_file_key.as_ref(),
-    )
-}
-
-/// [`recover_file_key`] over the manifest fields it reads, for a reader that holds those
-/// fields but not the manifest: the share viewer, which is served an asset's key-free crypto
-/// parameters and never its signed manifest (that would carry the device and account ids the
-/// export strip removes). Same dispatch and the same fail-closed errors.
-pub fn recover_file_key_parts(
-    amk: &Amk,
-    file_id: &Uuid,
-    nonce_prefix: &[u8],
-    key_mode: crate::crypto::provenance::KeyMode,
-    wrapped_file_key: Option<&crate::crypto::provenance::WrappedFileKey>,
-) -> Result<[u8; 32], CryptoError> {
     use crate::crypto::provenance::KeyMode;
-    match key_mode {
-        KeyMode::Derived => Ok(amk.derive_file_key(file_id, nonce_prefix)),
+    match core.key_mode {
+        KeyMode::Derived => Ok(amk.derive_file_key(&core.file_id, &core.nonce_prefix)),
         KeyMode::Wrapped => {
-            let wrapped = wrapped_file_key.ok_or(CryptoError::Malformed(
-                "wrapped key mode without a wrapped_file_key",
-            ))?;
-            unseal_file_key(amk, file_id, &wrapped.0)
+            let wrapped = core
+                .wrapped_file_key
+                .as_ref()
+                .ok_or(CryptoError::Malformed(
+                    "wrapped key mode without a wrapped_file_key",
+                ))?;
+            unseal_file_key(amk, &core.file_id, &wrapped.0)
         }
     }
 }

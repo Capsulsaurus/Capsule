@@ -11,10 +11,11 @@
 //! of a derivable fact, and the failure mode of a counter that drifts low is deleting a live
 //! blob — which is the one outcome this module exists to prevent.
 //!
-//! A **live share link** is the other kind of reference (#653). Its sealed metadata record —
-//! and any blob its issuer prepared for the boundary crossing — has no asset row, so the index
-//! answers zero for it, and [`crate::share::ShareStore::names_live`] is asked instead. A link that is revoked
-//! or past its expiry holds nothing, so its blobs fall back to the ordinary mark-then-sweep.
+//! A **live share link** is the other kind of reference (#653). Its sealed metadata record has no
+//! asset row, so the index answers zero for it, and [`crate::share::ShareStore::holds_record`] is
+//! asked instead. Nothing else a link names is kept by it, and neither is a record that an asset
+//! once referenced: a link keeps no purged bytes (#1372). A link that is revoked or past its expiry
+//! holds nothing, so its record falls back to the ordinary mark-then-sweep.
 //!
 //! A **pulled album's metadata blob** is the third (#1141). The egress pull worker writes each
 //! pulled page's metadata blobs into the same blob store and records each job's claim on them

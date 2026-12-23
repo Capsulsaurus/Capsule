@@ -97,7 +97,7 @@ to 255 bytes, keeping the extension. An empty result is absent.
 
 N4. It is as imported and never edited. A user names an asset with its caption.
 
-N5. It is stripped by default when sharing, through a link or to a federated peer ([](/design/metadata/privacy/)). A
+N5. It is stripped by default when sharing through a link ([](/design/metadata/privacy/)). A
 plaintext export for oneself keeps it, because its file names come from it.
 
 :::
@@ -365,9 +365,10 @@ leave:
 
 :::rules[Crossing a boundary]{complete}
 
-X1 (planned #1608, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
-federated peer outside the owner's home server), the fields the privacy table lists are stripped unless the user opts in
-for that one export. A share link does this today. A federated pull does not, and plaintext export is not built.
+X1 (planned #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed
+off), the fields the privacy table lists are stripped from its sidecar unless the user opts in for that one export. A
+member of the album is inside the boundary on whatever server (:rule[design/metadata/privacy#E7]). A share link does this
+today, and plaintext export is not built.
 
 X2. Stripping applies to the copy that leaves. The library's sidecar is untouched, and syncing the same user's devices
 is not a crossing.

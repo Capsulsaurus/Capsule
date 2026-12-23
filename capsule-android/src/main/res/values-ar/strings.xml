@@ -2245,6 +2245,8 @@
     <string name="share_scope_asset">عنصر مشترك</string>
     <string name="share_unavailable_body">ربما انتهت صلاحيته أو أُلغي أو لم يكن موجودًا قط.</string>
     <string name="share_unavailable_title">هذا الرابط غير متاح</string>
+    <string name="share_unusable_body">جزء منه مفقود، أو أُنشئ بإصدار أقدم من Capsule. اطلب رابطًا جديدًا ممن أرسله إليك.</string>
+    <string name="share_unusable_title">لا يمكن فتح هذا الرابط</string>
     <string name="share_viewer_opening">جارٍ فتح الرابط المشترك…</string>
     <string name="share_viewer_readonly_badge">مشاركة للقراءة فقط</string>
     <string name="sharing_album_title">عنوان الألبوم</string>

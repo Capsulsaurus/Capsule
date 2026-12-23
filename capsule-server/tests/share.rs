@@ -20,7 +20,9 @@ use capsule_core::crypto::encryption::StreamId;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::client_addr::ProxyTrust;
 use capsule_server::counter::{CounterKey, budgets};
-use jiff::SignedDuration;
+use capsule_server::index::{AssetIndex as _, BlobRecord, PendingAsset};
+use capsule_server::store::{AssetId, BlobRole};
+use jiff::{SignedDuration, Timestamp};
 use kynos::http::StatusCode;
 use kynos::test::TestClient;
 use serde_json::{Value, json};
@@ -45,6 +47,46 @@ async fn store(fixture: &Fixture, bytes: &[u8]) -> ContentAddress {
     address
 }
 
+/// Put `bytes` in the store as the original of the published asset `asset` of the fixture's owner,
+/// and return their address. A link serves no blob that no asset holds.
+async fn original_of(fixture: &Fixture, asset: &str, bytes: &[u8]) -> ContentAddress {
+    let asset_id = AssetId::new(asset);
+    fixture
+        .index
+        .reserve(PendingAsset {
+            asset_id: asset_id.clone(),
+            owner_id: support::owner(),
+            album_id: support::album(),
+            protocol_version: support::PROTOCOL_VERSION.to_owned(),
+            crypto_suite_id: 1,
+            created_at: Timestamp::UNIX_EPOCH,
+        })
+        .await
+        .expect("the index reserves");
+    let (provenance, metadata) = (format!("{asset}-provenance"), format!("{asset}-metadata"));
+    for (role, held) in [
+        (BlobRole::Provenance, provenance.as_bytes()),
+        (BlobRole::Metadata, metadata.as_bytes()),
+        (BlobRole::Original, bytes),
+    ] {
+        let record = BlobRecord {
+            role,
+            address: store(fixture, held).await,
+            size: held.len() as u64,
+            manifest_sha256: None,
+            named: None,
+            amk_version: None,
+            finalized_at: Timestamp::UNIX_EPOCH,
+        };
+        fixture
+            .index
+            .record_blob(&asset_id, record)
+            .await
+            .expect("the index records");
+    }
+    address_of(bytes)
+}
+
 /// Issue a link over the wire.
 async fn issue(fixture: &Fixture, bearer: &str, body: &Value, expect: StatusCode) -> Value {
     fixture
@@ -66,7 +108,7 @@ fn address_of(bytes: &[u8]) -> ContentAddress {
 
 /// A link over one metadata record and one original.
 ///
-/// The original is put straight into the store, standing in for an asset upload. The record
+/// The original is put straight into the store and the index, standing in for an upload. The record
 /// travels in the issue request, as a client sends it (#653).
 async fn live_link(
     fixture: &Fixture,
@@ -75,7 +117,7 @@ async fn live_link(
 ) -> (String, ContentAddress, ContentAddress) {
     let record = payload(b'm', 64);
     let metadata = address_of(&record);
-    let original = store(fixture, &payload(b'o', 512)).await;
+    let original = original_of(fixture, &format!("shared-{tag}"), &payload(b'o', 512)).await;
     let id = opaque(tag);
     issue(
         fixture,
@@ -218,15 +260,11 @@ fn hex(bytes: &[u8]) -> String {
 /// sequence could not complete for any link.
 #[tokio::test]
 async fn a_published_link_opens_through_the_browser_surface_from_what_the_server_serves() {
-    use capsule_core::crypto::encryption::{
-        NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, seal_file_key,
-    };
+    use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix};
     use capsule_core::crypto::hash::hash_bytes;
-    use capsule_core::crypto::keys::Amk;
     use capsule_core::crypto::primitives::Argon2Params;
-    use capsule_core::crypto::provenance::{KeyMode, WrappedFileKey};
     use capsule_core::sharing::{
-        LINK_SECRET_LEN, ScopeMaterial, SharedAsset, encapsulate_scope, generate_opaque_id,
+        LinkKeys, ScopeKind, ScopeMaterial, SharedAsset, encapsulate_scope, generate_opaque_id,
         publish_share,
     };
 
@@ -239,89 +277,52 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
     };
     let plaintext = payload(b'p', 5000);
 
-    // An album holding a derived asset and an adopted drop, shared without a passphrase; and a
-    // single asset shared behind one. Between them: both scope kinds, both key modes, and both
-    // places a scope can travel.
-    let amk_bytes = [0x3C; 32];
-    let amk = Amk::from_bytes(amk_bytes);
-    let derived_id = uuid::Uuid::now_v7();
-    let derived_prefix = [0x0D; NONCE_PREFIX_LEN];
-    let derived_key = amk.derive_file_key(&derived_id, &derived_prefix);
-    let dropped_id = uuid::Uuid::now_v7();
-    let dropped_prefix = [0x0F; NONCE_PREFIX_LEN];
-    let guest_key = [0x6B; 32];
-    let single_id = uuid::Uuid::now_v7();
-    let single_prefix = [0x07; NONCE_PREFIX_LEN];
-    let single_key = [0x42; 32];
-
+    // An album of two shared without a passphrase, and a single asset shared behind one. Between
+    // them: both scope kinds, and both places a scope can travel.
     let cases = [
+        (ScopeKind::Album, None, vec![0x3C_u8, 0x6B]),
         (
-            ScopeMaterial::Album {
-                album_id: uuid::Uuid::now_v7(),
-                amks: std::collections::BTreeMap::from([(3, amk_bytes)]),
-            },
-            None,
-            vec![
-                (derived_id, derived_prefix, derived_key, 3, None),
-                (
-                    dropped_id,
-                    dropped_prefix,
-                    guest_key,
-                    3,
-                    Some(seal_file_key(&amk, &dropped_id, &guest_key)),
-                ),
-            ],
-        ),
-        (
-            ScopeMaterial::Asset {
-                file_id: single_id,
-                file_key: single_key,
-            },
+            ScopeKind::Asset,
             Some("correct horse battery staple"),
-            vec![(single_id, single_prefix, single_key, 0, None)],
+            vec![0x42],
         ),
     ];
 
-    for (material, passphrase, assets) in cases {
+    for (kind, passphrase, assets) in cases {
         let mut shared = Vec::new();
-        for (asset_id, nonce_prefix, key, amk_version, wrapped_file_key) in assets {
+        let mut material = ScopeMaterial {
+            kind,
+            file_keys: std::collections::BTreeMap::new(),
+        };
+        for tag in assets {
+            let asset_id = uuid::Uuid::now_v7();
+            let (key, nonce_prefix) = ([tag; 32], [tag; NONCE_PREFIX_LEN]);
             let (_, ciphertext) = encrypt_asset_vec_with_prefix(
                 &key,
-                StreamId {
-                    key_epoch: if wrapped_file_key.is_some() {
-                        0
-                    } else {
-                        amk_version
-                    },
-                    nonce_prefix,
-                },
+                StreamId::without_epoch(nonce_prefix),
                 &plaintext,
             );
-            store(&fixture, &ciphertext).await;
+            original_of(&fixture, &asset_id.to_string(), &ciphertext).await;
+            material.file_keys.insert(asset_id, key.into());
             shared.push(SharedAsset {
                 asset_id,
                 content_hash: hash_bytes(&ciphertext),
                 content_type: "image/png".to_owned(),
                 size: plaintext.len() as u64,
-                amk_version,
+                key_epoch: 0,
                 nonce_prefix,
-                key_mode: if wrapped_file_key.is_some() {
-                    KeyMode::Wrapped
-                } else {
-                    KeyMode::Derived
-                },
-                wrapped_file_key: wrapped_file_key.map(WrappedFileKey),
                 sidecar: None,
             });
         }
 
         // The issuer's side: encapsulate, publish, upload the record, register the link.
         let opaque_id = generate_opaque_id();
-        let fragment = capsule_core::crypto::rng::random_array::<LINK_SECRET_LEN>();
-        let wrapped = encapsulate_scope(&material, &fragment, &opaque_id, passphrase, fast)
+        let keys = LinkKeys::generate();
+        let fragment = keys.fragment().to_hex();
+        let wrapped = encapsulate_scope(&material, &keys.secret, &opaque_id, passphrase, fast)
             .expect("encapsulate");
         let publication =
-            publish_share(&wrapped, &fragment, &opaque_id, None, shared.clone()).expect("publish");
+            publish_share(&wrapped, &keys, &opaque_id, None, shared.clone()).expect("publish");
         let id = hex(&opaque_id);
         // The record crosses the wire in the issue request; nothing puts it in the store but
         // the server (#653).
@@ -348,31 +349,22 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
             StatusCode::OK,
         )
         .await;
-        let view = capsule_wasm::open_share_metadata_wasm(record.bytes(), &id, &hex(&fragment))
+        let view = capsule_wasm::open_share_metadata_wasm(record.bytes(), &id, &fragment)
             .expect("the served record opens with the URL alone");
 
-        let scope = if passphrase.is_some() {
-            assert_eq!(
-                view.link_scope_b64().expect("projects"),
-                None,
-                "a passphrase link's scope must not be in the fragment-sealed record"
-            );
-            let secret = fetch(&fixture, &format!("/s/{id}/wrapped-secret"), StatusCode::OK).await;
-            BASE64.encode(secret.bytes())
+        assert_eq!(view.needs_passphrase(), passphrase.is_some());
+        let expected = if passphrase.is_some() {
+            StatusCode::OK
         } else {
-            fetch(
-                &fixture,
-                &format!("/s/{id}/wrapped-secret"),
-                StatusCode::NOT_FOUND,
-            )
-            .await;
-            view.link_scope_b64()
-                .expect("projects")
-                .expect("a link-only record carries its scope")
+            StatusCode::NOT_FOUND
         };
-        let scope =
-            capsule_wasm::open_share(&scope, &id, &hex(&fragment), passphrase.map(str::to_owned))
-                .expect("the scope opens");
+        let secret = fetch(&fixture, &format!("/s/{id}/wrapped-secret"), expected).await;
+        let scope = view
+            .unlock(
+                passphrase.map(|_| secret.bytes().to_vec()),
+                passphrase.map(str::to_owned),
+            )
+            .expect("the scope opens");
 
         let listed = view.assets();
         assert_eq!(listed.len(), shared.len());
@@ -384,16 +376,9 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
             )
             .await;
             let opened = scope
-                .decrypt_blob(
-                    &asset.asset_id(),
-                    asset.amk_version(),
-                    &asset.nonce_prefix_hex(),
-                    &asset.content_hash(),
-                    ciphertext.bytes(),
-                    asset.wrapped_file_key_hex(),
-                )
+                .decrypt_blob(&asset.asset_id(), ciphertext.bytes())
                 .expect("every covered asset decrypts");
-            assert_eq!(opened, plaintext, "{} asset", asset.key_mode());
+            assert_eq!(opened, plaintext);
         }
     }
 }
@@ -437,7 +422,8 @@ async fn every_refusal_on_the_public_path_is_one_answer() {
     let bearer = fixture.bearer().await;
 
     // Expired.
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
     let expired = opaque(2);
     issue(
         &fixture,
@@ -446,6 +432,7 @@ async fn every_refusal_on_the_public_path_is_one_answer() {
             "opaque_id": expired,
             "metadata_hash": metadata.as_str(),
             "serves": [metadata.as_str()],
+            "metadata_blob": BASE64.encode(&record),
             "expires_at": "1970-01-01T00:00:01Z",
         }),
         StatusCode::CREATED,
@@ -499,7 +486,8 @@ async fn a_passphrase_protected_link_serves_the_wrapped_material_and_never_the_p
     // what makes that structural rather than a promise.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
     let wrapped = payload(b'w', 96);
     let id = opaque(5);
 
@@ -510,6 +498,7 @@ async fn a_passphrase_protected_link_serves_the_wrapped_material_and_never_the_p
             "opaque_id": id,
             "metadata_hash": metadata.as_str(),
             "serves": [metadata.as_str()],
+            "metadata_blob": BASE64.encode(&record),
             "wrapped_secret": BASE64.encode(&wrapped),
         }),
         StatusCode::CREATED,
@@ -612,11 +601,13 @@ async fn a_held_opaque_id_cannot_be_reissued_and_the_refusal_is_one_answer() {
     let stranger = fixture
         .other_bearer("01937b7c-0000-7000-8000-0000000000ff")
         .await;
-    let hostile = store(&fixture, &payload(b'h', 64)).await;
+    let record = payload(b'h', 64);
+    let hostile = address_of(&record);
     let takeover = json!({
         "opaque_id": id,
         "metadata_hash": hostile.as_str(),
         "serves": [hostile.as_str()],
+        "metadata_blob": BASE64.encode(&record),
     });
 
     let from_stranger = support::without_request_id(
@@ -674,7 +665,8 @@ async fn a_link_that_cannot_serve_its_own_metadata_is_refused_at_issue() {
     // Otherwise every viewer's first request is a 404 the owner has no way to diagnose.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
     let other = store(&fixture, &payload(b'o', 64)).await;
 
     let problem = issue(
@@ -684,6 +676,7 @@ async fn a_link_that_cannot_serve_its_own_metadata_is_refused_at_issue() {
             "opaque_id": opaque(1),
             "metadata_hash": metadata.as_str(),
             "serves": [other.as_str()],
+            "metadata_blob": BASE64.encode(&record),
         }),
         StatusCode::BAD_REQUEST,
     )
@@ -735,6 +728,66 @@ async fn a_metadata_record_that_is_not_the_named_one_is_refused_and_nothing_is_s
     }
 }
 
+/// #1372: a link's record is its own. One that names bytes the store holds for somebody else, or that
+/// sends an asset's blob as its record, is refused, and nothing is charged or issued.
+#[tokio::test]
+async fn a_record_that_is_not_the_links_own_is_refused_at_issue() {
+    use capsule_server::quota::QuotaStore as _;
+
+    let fixture = Fixture::working();
+    let owners = fixture.bearer().await;
+    let strangers = fixture
+        .other_bearer("01937b7c-0000-7000-8000-0000000000ff")
+        .await;
+    let photo = payload(b'p', 64);
+    let address = original_of(&fixture, "a-photo", &photo).await;
+    let loose = store(&fixture, &payload(b'l', 64)).await;
+
+    // Naming alone is no longer a request, whatever holds the bytes.
+    for named in [&address, &loose] {
+        issue(
+            &fixture,
+            &owners,
+            &json!({
+                "opaque_id": opaque(1),
+                "metadata_hash": named.as_str(),
+                "serves": [named.as_str()],
+            }),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await;
+    }
+    // The owner and a stranger who came by the bytes get one answer.
+    for bearer in [&owners, &strangers] {
+        let problem = issue(
+            &fixture,
+            bearer,
+            &json!({
+                "opaque_id": opaque(1),
+                "metadata_hash": address.as_str(),
+                "serves": [address.as_str()],
+                "metadata_blob": BASE64.encode(&photo),
+            }),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+        assert_eq!(problem["code"], "error.share.malformed", "{problem}");
+    }
+    for user in [
+        support::user().as_str(),
+        "01937b7c-0000-7000-8000-0000000000ff",
+    ] {
+        let user = capsule_server::store::UserId::new(user);
+        assert_eq!(fixture.quotas.usage(&user).await.expect("usage").used, 0);
+    }
+    fetch(
+        &fixture,
+        &format!("/s/{}", opaque(1)),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
 /// #653: the record is metadata growth, refused past the quota grace window like any other.
 #[tokio::test]
 async fn a_metadata_record_from_an_account_past_its_grace_window_is_refused() {
@@ -778,28 +831,6 @@ async fn a_metadata_record_from_an_account_past_its_grace_window_is_refused() {
     fetch(
         &fixture,
         &format!("/s/{}", opaque(1)),
-        StatusCode::NOT_FOUND,
-    )
-    .await;
-
-    // A link that carries no record is refused too: past the grace window every new share
-    // link is (quota.md, "Grace expired"), not only one that brings its bytes along.
-    let held = store(&fixture, &payload(b'h', 64)).await;
-    let problem = issue(
-        &fixture,
-        &bearer,
-        &json!({
-            "opaque_id": opaque(2),
-            "metadata_hash": held.as_str(),
-            "serves": [held.as_str()],
-        }),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    assert_eq!(problem["code"], "error.quota.grace_locked");
-    fetch(
-        &fixture,
-        &format!("/s/{}", opaque(2)),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -1152,7 +1183,8 @@ async fn a_structured_or_short_opaque_id_is_refused_at_issue() {
     // port does not have. A UUIDv7 would cut real entropy to about 62 bits.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let metadata = store(&fixture, &payload(b'm', 64)).await;
+    let record = payload(b'm', 64);
+    let metadata = address_of(&record);
 
     for bad in [
         "0123456789abcdef",
@@ -1166,6 +1198,7 @@ async fn a_structured_or_short_opaque_id_is_refused_at_issue() {
                 "opaque_id": bad,
                 "metadata_hash": metadata.as_str(),
                 "serves": [metadata.as_str()],
+                "metadata_blob": BASE64.encode(&record),
             }),
             StatusCode::BAD_REQUEST,
         )

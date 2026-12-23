@@ -28,6 +28,7 @@ fn subscription(subscriber: &str, album: &str, expires_at: Timestamp) -> Subscri
         min_protocol_version: "2026-06-01".to_owned(),
         subscribed_at: Timestamp::UNIX_EPOCH,
         updated_at: Timestamp::UNIX_EPOCH,
+        failing_since: None,
     }
 }
 

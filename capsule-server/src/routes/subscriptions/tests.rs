@@ -45,6 +45,7 @@ fn a_view_never_carries_the_token_and_reads_liveness_at_now() {
         min_protocol_version: "2026-06-01".to_owned(),
         subscribed_at: jiff::Timestamp::UNIX_EPOCH,
         updated_at: jiff::Timestamp::UNIX_EPOCH,
+        failing_since: None,
     };
     let live = SubscriptionView::of(&subscription, jiff::Timestamp::UNIX_EPOCH);
     assert!(live.live);

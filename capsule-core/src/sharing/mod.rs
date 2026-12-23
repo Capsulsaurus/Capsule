@@ -1,61 +1,63 @@
 //! Share links — link generation and capability validation (SSoT: [Share Links]).
 //!
 //! A share link grants **view-only** access to an asset or album to a recipient with no
-//! Capsule account: `https://server.tld/s/{opaque-id}#{secret}`. The fragment secret
-//! carries the decryption material and never reaches the server; an optional passphrase
-//! wraps it a second time via the password-based KDF, unwrapped **client-side** (the
-//! server stores and returns only the wrapped material). The serving endpoints live in
-//! the server's share module; this module owns link generation, the encapsulation
-//! crypto, and the recipient-side [`open_scope`](crate::sharing::open_scope) path.
+//! Capsule account: `https://server.tld/s/{opaque-id}#{fragment}`. The fragment carries what opens
+//! the link and never reaches the server; an optional passphrase wraps the keys a second time via
+//! the password-based KDF, unwrapped **client-side** (the server stores and returns only the
+//! wrapped material). The serving endpoints live in the server's share module; this module owns
+//! link generation, the encapsulation crypto, and the recipient's side ([`ShareReader`](crate::sharing::ShareReader)).
 //!
 //! ## Cryptographic shape
 //!
-//! [Cryptography — Keys § Non-registered accounts] owns the shape: *"we encapsulate the
-//! decryption keys around the secret stored in the link ... the password-based KDF adds a
-//! second encapsulation layer on top of the link secret."* Concretely, per link:
+//! Per link:
 //!
-//! 1. A fresh random **link secret** (`fragment_secret`,
-//!    [`LINK_SECRET_LEN`](crate::sharing::LINK_SECRET_LEN) bytes) is drawn from the CSPRNG. It
-//!    is the URL fragment `#{secret}` and never reaches the server.
-//! 2. The scope's [`ScopeMaterial`](crate::sharing::ScopeMaterial) (a single file key, or an
-//!    album's AMK ledger) is serialized to canonical CBOR and sealed under
-//!    `HKDF(link_secret, salt=opaque_id)` — the *link-secret encapsulation*. The sealed bytes
-//!    are opaque to the server.
+//! 1. A fresh [`LinkKeys`](crate::sharing::LinkKeys): a random **link secret** and a hybrid signing key that signs for this
+//!    link and nothing else. The [`LinkFragment`](crate::sharing::LinkFragment) is the secret and the SHA-256 of the signing
+//!    key's public half.
+//! 2. The scope's [`ScopeMaterial`](crate::sharing::ScopeMaterial) (one file key per covered asset, never an album key) is
+//!    serialized to canonical CBOR and sealed in a key envelope under
+//!    `HKDF(link_secret, salt=opaque_id)`. The sealed bytes are opaque to the server.
 //! 3. **If** a passphrase is supplied, that sealed blob is wrapped a **second** time under
 //!    an [Argon2id][pw] key ([`crate::crypto::pwkdf`]) — the passphrase never leaves the
 //!    client, and the server stores only this wrapped form (served from
 //!    `/s/{opaque-id}/wrapped-secret`). See [`WrappedScope`](crate::sharing::WrappedScope).
+//! 4. What the viewer needs besides the keys is a [`ShareMetadata`](crate::sharing::ShareMetadata) record: each covered asset's
+//!    content address and key-free parameters, and the sealed scope or the hash of the wrapped one.
+//!    The link's key signs it, and it is sealed under another key derived from the link secret.
+//!    [`publish_share`](crate::sharing::publish_share) builds it, and it is uploaded as the blob at the link's `metadata_hash`.
 //!
-//! The recipient reverses the layers with [`open_scope`](crate::sharing::open_scope):
-//! Argon2id-unwrap (client-side, iff passphrase-protected), then link-secret-unwrap with the
-//! fragment secret.
+//! A recipient opens the record with [`ShareReader::open`](crate::sharing::ShareReader::open), which refuses one the fragment's key
+//! did not sign, and the keys with [`ShareReader::unlock`](crate::sharing::ShareReader::unlock). A link-only scope travels inside the
+//! record; a passphrase scope is served only from `/s/{opaque-id}/wrapped-secret`, so the fragment
+//! alone never opens what the passphrase guards.
 //!
-//! ## The record a viewer starts from
+//! ## What the signature says
 //!
-//! What the viewer needs besides the keys — each covered asset's content address and key-free
-//! crypto parameters — is a [`ShareMetadata`](crate::sharing::ShareMetadata) record, canonical
-//! CBOR sealed under `HKDF(link_secret, salt=opaque_id, info=share-metadata/v1)` and uploaded as
-//! the blob at the link's `metadata_hash`. [`publish_share`](crate::sharing::publish_share)
-//! builds it and [`open_share_metadata`](crate::sharing::open_share_metadata) opens it. A
-//! link-only scope travels inside the record; a passphrase scope is served only from
-//! `/s/{opaque-id}/wrapped-secret`, so the fragment alone never opens what the passphrase guards.
+//! That the record is the one the issuer published. Someone who has the link secret, which a
+//! viewer does, can seal another record under it, and a server that got the address could serve
+//! that one. It names no account and no device: a viewer learns nothing of who issued the link.
 //!
 //! [Share Links]: https://docs/design/share-links/
-//! [Cryptography — Keys § Non-registered accounts]: https://docs/design/cryptography/keys/#non-registered-accounts
 //! [pw]: https://docs/design/cryptography/primitives/#password-based-kdf
+
+mod record;
 
 use std::collections::BTreeMap;
 
+pub use record::{
+    OpenShare, SHARE_METADATA_VERSION, ScopeSource, ShareMetadata, SharePublication, ShareReader,
+    SharedAsset, publish_share,
+};
 use serde::{Deserialize, Serialize};
+use serde_bytes::ByteArray;
 use thiserror::Error;
 use uuid::Uuid;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::cbor;
-use crate::crypto::encryption::{
-    NO_EPOCH, StreamId, open_blob, open_key_envelope, seal_blob, seal_key_envelope,
-};
-use crate::crypto::keys::Amk;
+use crate::crypto::encryption::{open_key_envelope, seal_key_envelope};
+use crate::crypto::hash::{Hash32, hash_bytes};
+use crate::crypto::keys::HybridSigningKey;
 use crate::crypto::label::Label;
 use crate::crypto::primitives::Argon2Params;
 use crate::crypto::pwkdf::{self, WrapPurpose, WrappedSecret};
@@ -88,135 +90,130 @@ pub enum ShareScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShareLinkId(pub Uuid);
 
-/// The scope's decryption material — the "decryption keys" that get encapsulated into the
-/// link. Serialized to canonical CBOR before sealing, so two implementations encapsulate
+/// The keys the issuing client makes for one link: the secret everything of the link is sealed
+/// under, and the key that signs its record. Never sent to the server.
+#[derive(Clone)]
+pub struct LinkKeys {
+    /// The random link secret.
+    pub secret: [u8; LINK_SECRET_LEN],
+    /// Signs this link's record, and nothing else ever.
+    pub signing: HybridSigningKey,
+}
+
+impl LinkKeys {
+    /// Draw a link's keys.
+    #[must_use]
+    pub fn generate() -> Self {
+        Self {
+            secret: rng::random_array(),
+            signing: HybridSigningKey::generate(),
+        }
+    }
+
+    /// What the URL carries of them.
+    #[must_use]
+    pub fn fragment(&self) -> LinkFragment {
+        LinkFragment {
+            secret: self.secret,
+            signer: hash_bytes(&self.signing.verifying_key().to_bytes()),
+        }
+    }
+}
+
+impl std::fmt::Debug for LinkKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkKeys(<redacted>)")
+    }
+}
+
+/// What a share link's URL carries after the `#`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct LinkFragment {
+    /// The random link secret.
+    pub secret: [u8; LINK_SECRET_LEN],
+    /// SHA-256 of the public key that signed the link's record.
+    pub signer: Hash32,
+}
+
+impl LinkFragment {
+    /// The fragment as a URL spells it: the secret, then the signer's hash, in lowercase hex.
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        hex::encode(self.secret) + &self.signer.to_hex()
+    }
+
+    /// Read a fragment. `None` when it is not one: a link cut short in a message, or one issued
+    /// before records were signed.
+    #[must_use]
+    pub fn from_hex(text: &str) -> Option<Self> {
+        let mut bytes = Zeroizing::new([0; LINK_SECRET_LEN + 32]);
+        hex::decode_to_slice(text, bytes.as_mut_slice()).ok()?;
+        let (secret, signer) = bytes.split_first_chunk()?;
+        Some(Self {
+            secret: *secret,
+            signer: Hash32(signer.try_into().ok()?),
+        })
+    }
+}
+
+impl std::fmt::Debug for LinkFragment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LinkFragment(<redacted>)")
+    }
+}
+
+/// What a link was issued over, as its viewer is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScopeKind {
+    /// One asset.
+    Asset,
+    /// The assets an album held when the link was issued.
+    Album,
+}
+
+/// The scope's decryption material — the keys that get encapsulated into the link: one file key
+/// for each asset it covers, whatever that key came from. Never an album key, which would open
+/// every other asset of its epoch, those added later included.
+///
+/// Serialized to canonical CBOR before sealing, so two implementations encapsulate
 /// byte-identically.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ScopeMaterial {
-    /// A single asset: its per-file AES-256 key (already derived under the asset's epoch
-    /// AMK, so the recipient needs no album key).
-    Asset {
-        /// The asset / file id the key belongs to.
-        file_id: Uuid,
-        /// The asset's per-file key.
-        file_key: [u8; 32],
-    },
-    /// A whole album: the AMK for every epoch, so the recipient can derive any managed
-    /// asset's file key regardless of the epoch it was written under.
-    Album {
-        /// The album id.
-        album_id: Uuid,
-        /// AMK bytes keyed by epoch.
-        amks: BTreeMap<u32, [u8; 32]>,
-    },
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeMaterial {
+    /// What the link was issued over.
+    pub kind: ScopeKind,
+    /// Each covered asset's file key, by asset id.
+    pub file_keys: BTreeMap<Uuid, ByteArray<32>>,
 }
 
 impl ScopeMaterial {
-    /// Derive the per-file AES-256 key for `file_id`, written under epoch `amk_version` with
-    /// the manifest's `nonce_prefix`.
+    /// The file key of `asset_id`.
     ///
-    /// For an [`Asset`](ScopeMaterial::Asset) scope the key is returned directly (and the
-    /// `file_id` must match) — the grant was minted with the asset's own `nonce_prefix`
-    /// already folded in, so the argument is unused. For an [`Album`](ScopeMaterial::Album)
-    /// scope it is derived from the requested epoch's AMK with `nonce_prefix` folded into the
-    /// salt (the fold is what re-rolls the key per write). A file/epoch this material does not
-    /// cover is [`SharingError::ScopeUnavailable`].
+    /// # Errors
     ///
-    /// The album arm assumes `key_mode = derived`: the triple carries no `wrapped_file_key`,
-    /// so it cannot recover an adopted web-upload drop's key. A caller holding the asset's
-    /// manifest uses [`file_key_for_manifest`](Self::file_key_for_manifest), which honours
-    /// `key_mode`.
-    pub fn file_key_for(
-        &self,
-        file_id: &Uuid,
-        amk_version: u32,
-        nonce_prefix: &[u8],
-    ) -> Result<[u8; 32], SharingError> {
-        match self {
-            ScopeMaterial::Asset {
-                file_id: owned,
-                file_key,
-            } => (owned == file_id)
-                .then_some(*file_key)
-                .ok_or(SharingError::ScopeUnavailable),
-            ScopeMaterial::Album { amks, .. } => amks
-                .get(&amk_version)
-                .map(|amk| Amk::from_bytes(*amk).derive_file_key(file_id, nonce_prefix))
-                .ok_or(SharingError::ScopeUnavailable),
-        }
+    /// [`SharingError::ScopeUnavailable`] when the link does not cover it.
+    pub fn file_key(&self, asset_id: &Uuid) -> Result<Zeroizing<[u8; 32]>, SharingError> {
+        self.file_keys
+            .get(asset_id)
+            .map(|key| Zeroizing::new(**key))
+            .ok_or(SharingError::ScopeUnavailable)
     }
+}
 
-    /// Recover the per-file key of the original `core` describes, honouring its `key_mode`.
-    ///
-    /// For an [`Asset`](ScopeMaterial::Asset) scope the carried key is returned (the issuer
-    /// already resolved the key mode when it minted the grant) and `core.file_id` must match.
-    /// For an [`Album`](ScopeMaterial::Album) scope the AMK of `core.amk_version` recovers it
-    /// through [`recover_file_key`](crate::crypto::encryption::recover_file_key): a `derived`
-    /// original re-derives, a `wrapped` one (an adopted web-upload drop) unwraps
-    /// `wrapped_file_key`. A file, album, or epoch this material does not cover is
-    /// [`SharingError::ScopeUnavailable`]; a wrapped key that does not open, or is missing, is
-    /// [`SharingError::Crypto`].
-    pub fn file_key_for_manifest(
-        &self,
-        core: &crate::crypto::provenance::ManifestCore,
-    ) -> Result<[u8; 32], SharingError> {
-        match self {
-            ScopeMaterial::Asset { .. } => {
-                self.file_key_for(&core.file_id, core.amk_version.0, &core.nonce_prefix)
-            }
-            ScopeMaterial::Album { album_id, amks } => {
-                // Epoch numbers are per album, so another album's manifest at the same epoch
-                // would otherwise be handed a key this grant does not cover.
-                if core.album_id != *album_id {
-                    return Err(SharingError::ScopeUnavailable);
-                }
-                let amk = amks
-                    .get(&core.amk_version.0)
-                    .ok_or(SharingError::ScopeUnavailable)?;
-                crate::crypto::encryption::recover_file_key(&Amk::from_bytes(*amk), core)
-                    .map_err(|_| SharingError::Crypto("asset file key recovery failed"))
-            }
-        }
+impl std::fmt::Debug for ScopeMaterial {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScopeMaterial")
+            .field("kind", &self.kind)
+            .field("assets", &self.file_keys.keys())
+            .finish_non_exhaustive()
     }
+}
 
-    /// [`file_key_for_manifest`](Self::file_key_for_manifest) over the four manifest fields it
-    /// reads, for a recipient that is served those fields rather than the signed manifest: the
-    /// browser share viewer, through `capsule-wasm`.
-    ///
-    /// An [`Asset`](ScopeMaterial::Asset) scope carries its key directly, as in
-    /// [`file_key_for`](Self::file_key_for). For an [`Album`](ScopeMaterial::Album) scope the
-    /// AMK of `amk_version` recovers it through
-    /// [`recover_file_key_parts`](crate::crypto::encryption::recover_file_key_parts), which
-    /// follows `key_mode`. There is no album id to check: the caller names no album, and a
-    /// grant's material covers only its own. A wrapped key from another album does not open
-    /// under this grant's AMK, and fails closed here.
-    ///
-    /// Errors are those of `file_key_for_manifest`: an epoch the grant does not hold is
-    /// [`SharingError::ScopeUnavailable`], and a wrapped key that is missing or does not open is
-    /// [`SharingError::Crypto`].
-    pub fn file_key_for_key_mode(
-        &self,
-        file_id: &Uuid,
-        amk_version: u32,
-        nonce_prefix: &[u8],
-        key_mode: crate::crypto::provenance::KeyMode,
-        wrapped_file_key: Option<&crate::crypto::provenance::WrappedFileKey>,
-    ) -> Result<[u8; 32], SharingError> {
-        match self {
-            ScopeMaterial::Asset { .. } => self.file_key_for(file_id, amk_version, nonce_prefix),
-            ScopeMaterial::Album { amks, .. } => {
-                let amk = amks
-                    .get(&amk_version)
-                    .ok_or(SharingError::ScopeUnavailable)?;
-                crate::crypto::encryption::recover_file_key_parts(
-                    &Amk::from_bytes(*amk),
-                    file_id,
-                    nonce_prefix,
-                    key_mode,
-                    wrapped_file_key,
-                )
-                .map_err(|_| SharingError::Crypto("asset file key recovery failed"))
-            }
+impl Drop for ScopeMaterial {
+    fn drop(&mut self) {
+        for key in self.file_keys.values_mut() {
+            key.zeroize();
         }
     }
 }
@@ -293,8 +290,8 @@ impl ShareLinkRecord {
     }
 }
 
-/// An issued share link: the server-held record fields plus the fragment secret the
-/// issuing client places in the URL. The fragment secret **never** leaves the client.
+/// An issued share link: the server-held record fields plus the link's own keys, which **never**
+/// leave the client except as the URL's fragment.
 #[derive(Debug, Clone)]
 pub struct ShareLink {
     /// Revocation handle.
@@ -303,9 +300,9 @@ pub struct ShareLink {
     pub opaque_id: [u8; OPAQUE_ID_LEN],
     /// What the link grants access to.
     pub scope: ShareScope,
-    /// The URL fragment `#{secret}` — the random link secret. **Never** sent to the
-    /// server; the server holds only [`wrapped_scope`](ShareLink::wrapped_scope).
-    pub fragment_secret: [u8; LINK_SECRET_LEN],
+    /// The link's secret and signing key. **Never** sent to the server; the server holds only
+    /// [`wrapped_scope`](ShareLink::wrapped_scope) and what [`publish_share`] returns.
+    pub keys: LinkKeys,
     /// The server-held, opaque encapsulation of the scope material.
     pub wrapped_scope: WrappedScope,
     /// RFC 3339 expiry, if any.
@@ -318,9 +315,9 @@ impl ShareLink {
         hex::encode(self.opaque_id)
     }
 
-    /// Lowercase-hex of the URL fragment secret (the `#{secret}` component).
+    /// The URL's fragment, without the `#`.
     pub fn fragment_hex(&self) -> String {
-        hex::encode(self.fragment_secret)
+        self.keys.fragment().to_hex()
     }
 
     /// Whether the link is passphrase-protected (an Argon2id layer wraps the material).
@@ -351,6 +348,12 @@ pub enum SharingError {
     /// Key material could not be prepared or opened for the link secret.
     #[error("share crypto failure: {0}")]
     Crypto(&'static str),
+    /// The record is not the one the link's issuer signed.
+    #[error("the share record was not signed by the link's issuer")]
+    NotAuthentic,
+    /// A shared file is of a format, kind or suite newer than this build reads.
+    #[error("the shared file needs a newer version of Capsule")]
+    Unsupported,
     /// Material opened but is not a structure this reader understands (an unknown share
     /// metadata version, or a record that breaks one of its rules).
     #[error("malformed share material: {0}")]
@@ -366,13 +369,10 @@ pub fn generate_opaque_id() -> [u8; OPAQUE_ID_LEN] {
 }
 
 /// Derive the link-secret wrapping key: `HKDF(ikm=link_secret, salt=opaque_id,
-/// info=share-scope-wrap/v1)`. Salting with the opaque id binds the encapsulation to its
+/// info=share-scope-wrap/v2)`. Salting with the opaque id binds the encapsulation to its
 /// one link, so a wrapped blob only opens under the id it was issued for.
-fn link_wrap_key(
-    fragment_secret: &[u8; LINK_SECRET_LEN],
-    opaque_id: &[u8; OPAQUE_ID_LEN],
-) -> [u8; 32] {
-    kdf::derive_key32(fragment_secret, opaque_id, Label::ShareScopeWrap)
+fn link_wrap_key(link_secret: &[u8; LINK_SECRET_LEN], opaque_id: &[u8; OPAQUE_ID_LEN]) -> [u8; 32] {
+    kdf::derive_key32(link_secret, opaque_id, Label::ShareScopeWrap)
 }
 
 /// Encapsulate `material` around a fresh link secret, optionally adding the Argon2id
@@ -384,14 +384,15 @@ fn link_wrap_key(
 /// the browser (`capsule-wasm`) reopen them.
 pub fn encapsulate_scope(
     material: &ScopeMaterial,
-    fragment_secret: &[u8; LINK_SECRET_LEN],
+    link_secret: &[u8; LINK_SECRET_LEN],
     opaque_id: &[u8; OPAQUE_ID_LEN],
     passphrase: Option<&str>,
     argon2: Argon2Params,
 ) -> Result<WrappedScope, SharingError> {
     let plaintext = cbor::to_canonical_vec(material)
+        .map(Zeroizing::new)
         .map_err(|_| SharingError::Crypto("scope serialization failed"))?;
-    let blob = seal_key_envelope(&link_wrap_key(fragment_secret, opaque_id), &plaintext);
+    let blob = seal_key_envelope(&link_wrap_key(link_secret, opaque_id), &plaintext);
     match passphrase {
         None => Ok(WrappedScope::LinkOnly { blob }),
         Some(pw) => {
@@ -404,16 +405,18 @@ pub fn encapsulate_scope(
 
 /// Open a link's encapsulated [`ScopeMaterial`] **client-side** — the recipient path.
 ///
-/// The recipient holds only the URL: the `opaque_id` (path) and `fragment_secret`
-/// (fragment). When the link is passphrase-protected the caller must supply the
+/// When the link is passphrase-protected the caller must supply the
 /// passphrase; the Argon2id unwrap runs **here, on the client**, and the passphrase is
 /// never transmitted (SSoT: [Share Links] — Passphrase unwrap is client-side).
+///
+/// A recipient goes through [`ShareReader::unlock`], which first checks that `wrapped` is the one
+/// the issuer signed.
 ///
 /// [Share Links]: https://docs/design/share-links/
 pub fn open_scope(
     wrapped: &WrappedScope,
     opaque_id: &[u8; OPAQUE_ID_LEN],
-    fragment_secret: &[u8; LINK_SECRET_LEN],
+    link_secret: &[u8; LINK_SECRET_LEN],
     passphrase: Option<&str>,
 ) -> Result<ScopeMaterial, SharingError> {
     let blob = match wrapped {
@@ -428,274 +431,9 @@ pub fn open_scope(
             })?
         }
     };
-    let plaintext = open_key_envelope(&link_wrap_key(fragment_secret, opaque_id), &blob)
-        .map(Zeroizing::new)
+    let plaintext = open_key_envelope(&link_wrap_key(link_secret, opaque_id), &blob)
         .map_err(|_| SharingError::Crypto("scope decapsulation failed"))?;
     cbor::from_slice(&plaintext).map_err(|_| SharingError::Crypto("scope deserialization failed"))
-}
-
-// ───────────────────────── The share metadata record (issue #614) ─────────────────────────
-
-/// Schema string of the share metadata record. A reader refuses any other value rather than
-/// guessing at a shape it does not know.
-pub const SHARE_METADATA_VERSION: &str = "share-metadata/v1";
-
-/// One covered asset as a share viewer is served it: every **key-free** parameter it needs to
-/// fetch the asset's ciphertext and decrypt it under the opened [`ScopeMaterial`].
-///
-/// The field names and wire rules mirror the signed manifest's
-/// ([`ManifestCore`](crate::crypto::provenance::ManifestCore)): `key_mode` is wire-absent when
-/// `derived`, and `wrapped_file_key` is present iff `key_mode = wrapped`. Nothing here is a key:
-/// the nonce prefix is public by construction and the wrapped key is AMK-sealed ciphertext.
-///
-/// The asset's capture metadata travels only in [`sidecar`](Self::sidecar), the copy the issuing
-/// client already passed through the [Privacy on Export] strip (`sidecar_for_export`, a
-/// `native` item) before sealing. Every other field
-/// is key-free crypto plumbing; a field that adds capture metadata is a boundary-crossing field
-/// and must be added already stripped.
-///
-/// [Privacy on Export]: https://docs/design/metadata/#privacy-on-export
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SharedAsset {
-    /// The asset's file id — the id its per-file key is derived or unwrapped for.
-    pub asset_id: Uuid,
-    /// The ciphertext's content address: the `{hash}` of `/s/{opaque-id}/blob/{hash}`.
-    pub content_hash: crate::crypto::hash::Hash32,
-    /// The plaintext media type, which the viewer wraps the decrypted bytes in.
-    pub content_type: String,
-    /// The plaintext byte length.
-    pub size: u64,
-    /// The epoch the asset's file names: the AMK epoch its key is derived from. `0` for an
-    /// asset-scoped grant of a file whose key no album key gives.
-    pub amk_version: u32,
-    /// The STREAM nonce prefix the ciphertext was written with.
-    pub nonce_prefix: [u8; crate::crypto::encryption::NONCE_PREFIX_LEN],
-    /// How the file key is obtained; wire-absent when `derived`.
-    #[serde(
-        default,
-        skip_serializing_if = "crate::crypto::provenance::KeyMode::is_derived"
-    )]
-    pub key_mode: crate::crypto::provenance::KeyMode,
-    /// The AMK-sealed file key; present iff `key_mode = wrapped`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub wrapped_file_key: Option<crate::crypto::provenance::WrappedFileKey>,
-    /// Canonical CBOR of the asset's **export** sidecar: the library sidecar after the
-    /// [Privacy on Export] strip, unsigned once anything was stripped. Wire-absent when the
-    /// issuer sent none, so a record without it encodes byte-identically to one written before
-    /// the field existed, and a reader that predates it ignores it. A `native` reader decodes
-    /// it with `SharedAsset::exported_sidecar`; the browser viewer carries it unread.
-    ///
-    /// [Privacy on Export]: https://docs/design/metadata/#privacy-on-export
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
-    pub sidecar: Option<Vec<u8>>,
-}
-
-impl SharedAsset {
-    /// Which sealing the served file is: a wrapped key comes from no album key, so its file names
-    /// no epoch.
-    #[must_use]
-    pub fn stream_id(&self) -> StreamId {
-        StreamId {
-            key_epoch: if self.key_mode.is_derived() {
-                self.amk_version
-            } else {
-                NO_EPOCH
-            },
-            nonce_prefix: self.nonce_prefix,
-        }
-    }
-}
-
-#[cfg(feature = "native")]
-impl SharedAsset {
-    /// Decode the [`sidecar`](Self::sidecar) the issuer sealed for this asset, if any.
-    ///
-    /// # Errors
-    ///
-    /// [`SharingError::Malformed`] when the bytes are not a sidecar this reader understands, or
-    /// are the sidecar of another asset.
-    pub fn exported_sidecar(&self) -> Result<Option<crate::sidecar::SidecarV1>, SharingError> {
-        let Some(bytes) = self.sidecar.as_deref() else {
-            return Ok(None);
-        };
-        let sidecar = crate::sidecar::SidecarV1::from_canonical_slice(
-            bytes,
-            crate::sidecar::SIDECAR_SCHEMA_V1,
-        )
-        .map_err(|_| SharingError::Malformed("a shared asset's sidecar does not decode"))?;
-        if sidecar.uuid != self.asset_id {
-            return Err(SharingError::Malformed(
-                "a shared asset's sidecar names another asset",
-            ));
-        }
-        Ok(Some(sidecar))
-    }
-}
-
-/// The record a share viewer starts from, sealed into the blob at the link's `metadata_hash`
-/// (`GET /s/{opaque-id}` names the hash; `/s/{opaque-id}/blob/{hash}` serves the bytes).
-///
-/// Sealed under `HKDF(link_secret, salt=opaque_id, info=share-metadata/v1)`, so the server, which
-/// never sees the fragment, cannot read it. Built by [`publish_share`] and read by
-/// [`open_share_metadata`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShareMetadata {
-    /// Always [`SHARE_METADATA_VERSION`].
-    pub version: String,
-    /// RFC 3339 expiry the issuer set, shown to the viewer. The server enforces expiry on its own
-    /// record and never discloses it; this copy is for display only.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<String>,
-    /// The link-only [`WrappedScope`], present **iff** the link has no passphrase.
-    ///
-    /// A link with no passphrase has no wrapped secret on the server, so its scope travels here.
-    /// A passphrase link's scope never does: placing it here would let the fragment alone open
-    /// what the passphrase is meant to guard, so it is served only from
-    /// `/s/{opaque-id}/wrapped-secret`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link_scope: Option<WrappedScope>,
-    /// Every asset the link covers.
-    pub assets: Vec<SharedAsset>,
-}
-
-impl ShareMetadata {
-    /// Check the structural rules a reader relies on: the schema string, a link scope that is
-    /// the link-only form when present, and the manifest's `wrapped_file_key`-iff-`wrapped` rule.
-    fn validate(&self) -> Result<(), SharingError> {
-        if self.version != SHARE_METADATA_VERSION {
-            return Err(SharingError::Malformed("unknown share metadata version"));
-        }
-        if self
-            .link_scope
-            .as_ref()
-            .is_some_and(WrappedScope::is_passphrase_protected)
-        {
-            return Err(SharingError::Malformed(
-                "share metadata carries a passphrase-wrapped scope",
-            ));
-        }
-        let wrapped = crate::crypto::provenance::KeyMode::Wrapped;
-        if self
-            .assets
-            .iter()
-            .any(|asset| asset.wrapped_file_key.is_some() != (asset.key_mode == wrapped))
-        {
-            return Err(SharingError::Malformed(
-                "a shared asset's wrapped_file_key disagrees with its key_mode",
-            ));
-        }
-        Ok(())
-    }
-}
-
-/// What an issuing client hands the server for one link: the sealed metadata blob to upload, and
-/// the fields of `POST /v1/shares`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SharePublication {
-    /// The sealed [`ShareMetadata`] blob, uploaded at [`metadata_hash`](Self::metadata_hash).
-    pub metadata_blob: Vec<u8>,
-    /// The metadata blob's content address — the request's `metadata_hash`.
-    pub metadata_hash: crate::crypto::hash::Hash32,
-    /// Every address the link may serve: the metadata blob first, then each covered asset's
-    /// ciphertext, without repeats — the request's `serves`.
-    pub serves: Vec<crate::crypto::hash::Hash32>,
-    /// Canonical CBOR of the passphrase [`WrappedScope`], present iff the link is
-    /// passphrase-protected — the request's `wrapped_secret` (base64 on the wire), served back
-    /// byte for byte from `/s/{opaque-id}/wrapped-secret`.
-    pub wrapped_secret: Option<Vec<u8>>,
-}
-
-/// Derive the metadata-record key: `HKDF(ikm=link_secret, salt=opaque_id,
-/// info=share-metadata/v1)`.
-fn metadata_key(
-    fragment_secret: &[u8; LINK_SECRET_LEN],
-    opaque_id: &[u8; OPAQUE_ID_LEN],
-) -> [u8; 32] {
-    kdf::derive_key32(fragment_secret, opaque_id, Label::ShareMetadata)
-}
-
-/// Prepare everything the server needs to serve a link whose scope is already encapsulated
-/// (`wrapped`, from [`encapsulate_scope`] under the same `fragment_secret` and `opaque_id`).
-///
-/// Decides where the scope travels: a link-only scope goes inside the sealed record, a passphrase
-/// scope goes to [`SharePublication::wrapped_secret`] and nowhere else. The record is sealed under
-/// the fragment-derived metadata key, so it opens with the URL alone.
-///
-/// # Errors
-///
-/// [`SharingError::Malformed`] when `assets` breaks the `wrapped_file_key`-iff-`wrapped` rule,
-/// and [`SharingError::Crypto`] when a record cannot be serialized.
-pub fn publish_share(
-    wrapped: &WrappedScope,
-    fragment_secret: &[u8; LINK_SECRET_LEN],
-    opaque_id: &[u8; OPAQUE_ID_LEN],
-    expires_at: Option<String>,
-    assets: Vec<SharedAsset>,
-) -> Result<SharePublication, SharingError> {
-    let (link_scope, wrapped_secret) = match wrapped {
-        WrappedScope::LinkOnly { .. } => (Some(wrapped.clone()), None),
-        WrappedScope::Passphrase { .. } => {
-            let bytes = cbor::to_canonical_vec(wrapped)
-                .map_err(|_| SharingError::Crypto("wrapped scope serialization failed"))?;
-            (None, Some(bytes))
-        }
-    };
-    let record = ShareMetadata {
-        version: SHARE_METADATA_VERSION.to_owned(),
-        expires_at,
-        link_scope,
-        assets,
-    };
-    record.validate()?;
-    let plaintext = cbor::to_canonical_vec(&record)
-        .map_err(|_| SharingError::Crypto("share metadata serialization failed"))?;
-    let metadata_blob = seal_blob(
-        &metadata_key(fragment_secret, opaque_id),
-        NO_EPOCH,
-        &plaintext,
-    )
-    .map_err(|_| SharingError::Crypto("the sealed share record does not open"))?;
-    let metadata_hash = crate::crypto::hash::hash_bytes(&metadata_blob);
-
-    let mut serves = vec![metadata_hash];
-    for asset in &record.assets {
-        if !serves.contains(&asset.content_hash) {
-            serves.push(asset.content_hash);
-        }
-    }
-    tracing::debug!(
-        assets = record.assets.len(),
-        passphrase = wrapped_secret.is_some(),
-        blob_len = metadata_blob.len(),
-        "share metadata sealed"
-    );
-    Ok(SharePublication {
-        metadata_blob,
-        metadata_hash,
-        serves,
-        wrapped_secret,
-    })
-}
-
-/// Open the sealed metadata record a viewer fetched from the link's `metadata_hash` — the
-/// recipient half of [`publish_share`], run client-side with the URL's opaque id and fragment.
-///
-/// # Errors
-///
-/// [`SharingError::Crypto`] when the blob does not open under this URL's fragment (a wrong
-/// fragment, a wrong opaque id, or a tampered blob, which are indistinguishable), and
-/// [`SharingError::Malformed`] when it opens but is not a record this reader understands.
-pub fn open_share_metadata(
-    blob: &[u8],
-    opaque_id: &[u8; OPAQUE_ID_LEN],
-    fragment_secret: &[u8; LINK_SECRET_LEN],
-) -> Result<ShareMetadata, SharingError> {
-    let plaintext = open_blob(&metadata_key(fragment_secret, opaque_id), blob)
-        .map_err(|_| SharingError::Crypto("share metadata decapsulation failed"))?;
-    let record: ShareMetadata = cbor::from_slice(&plaintext)
-        .map_err(|_| SharingError::Malformed("share metadata is not a record"))?;
-    record.validate()?;
-    Ok(record)
 }
 
 /// Issues and revokes view-only share links on a trusted client — the seam

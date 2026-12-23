@@ -405,6 +405,14 @@ impl AssetRow {
             .filter(|blob| blob.role == BlobRole::Derivative)
     }
 
+    /// Every address the row references: its blobs, and the manifests its chain moved past.
+    pub(crate) fn references(&self) -> impl Iterator<Item = &ContentAddress> {
+        self.blobs
+            .iter()
+            .map(|blob| &blob.address)
+            .chain(&self.superseded)
+    }
+
     /// Whether the original blob has landed — the `original_held` completeness fact, derived
     /// here rather than stored so it cannot disagree with the blob rows it summarises.
     pub fn original_held(&self) -> bool {
@@ -1182,6 +1190,17 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// Tombstoned rows count. Deleting is not purging — a deleted asset's bytes stay until the
     /// retention window it signed has passed, which is what makes trash recoverable.
     fn reference_count<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, u64>;
+
+    /// Whether an asset row referenced `address` and let it go (#1372).
+    ///
+    /// Written by every operation that drops a reference, in the operation itself, and never
+    /// cleared: a purge, and a write that replaces a blob. So a caller that finds no reference and
+    /// then asks this learns whether there ever was one, whatever was purged in between. A share
+    /// link's own record is served and kept without an asset behind it, and an address answered
+    /// `true` here is no link's record.
+    ///
+    /// It says nothing of an address still referenced: another asset may hold what one let go.
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool>;
 
     /// Up to `limit` rows in asset-id order, after `after`.
     ///

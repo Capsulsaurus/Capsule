@@ -28,6 +28,7 @@ macro_rules! conformance_cases {
 conformance_cases! {
     an_unknown_link_resolves_to_none_and_is_not_live,
     a_provisioned_link_resolves_to_its_whole_record,
+    an_owner_lists_its_links_whatever_their_state,
     provisioning_a_held_id_is_refused_and_the_link_is_unchanged,
     the_owner_cannot_reprovision_a_spent_or_revoked_link,
     an_admission_reserves_one_file_and_its_bytes,

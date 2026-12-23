@@ -2266,6 +2266,8 @@
   "share.scope.asset": "共享的项目",
   "share.unavailable.body": "它可能已过期、已被撤销或从未存在。",
   "share.unavailable.title": "此链接不可用",
+  "share.unusable.body": "链接缺少一部分，或是由旧版 Capsule 创建的。请向发送者索取新链接。",
+  "share.unusable.title": "此链接无法打开",
   "share.viewer.opening": "正在打开共享链接…",
   "share.viewer.readonly_badge": "只读共享",
   "sharing.album_title": "相册标题",

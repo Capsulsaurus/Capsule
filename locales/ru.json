@@ -11334,6 +11334,16 @@
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
   },
+  "share.unusable.body": {
+    "message": "Часть ссылки отсутствует, или она создана в более старой версии Capsule. Попросите новую ссылку у того, кто её отправил.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "Эту ссылку нельзя открыть",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
+  },
   "share.viewer.opening": {
     "message": "Открытие общей ссылки…",
     "origin": "machine",

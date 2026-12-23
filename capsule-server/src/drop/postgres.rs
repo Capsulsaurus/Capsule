@@ -45,8 +45,8 @@ use sea_orm::{
 };
 
 use super::{
-    Admission, DropStore, InboxEntry, LinkCaps, LinkProvisionOutcome, PendingDeposit,
-    UploadLinkRecord, admit,
+    Admission, DropDeclaration, DropStore, InboxEntry, LinkCaps, LinkProvisionOutcome,
+    PendingDeposit, UploadLinkRecord, admit,
 };
 use crate::blob::ContentAddress;
 use crate::postgres::error::Port;
@@ -60,13 +60,16 @@ const PORT: Port = Port {
 };
 
 /// The columns a link is read from, in one place so every `SELECT` agrees.
-const LINK_COLUMNS: &str = "opaque_id, owner_id, drop_pubkey, crypto_suite_id, \
+const LINK_COLUMNS: &str = "opaque_id, owner_id, crypto_suite_id, \
      protocol_version, expires_at, max_total_bytes, max_file_count, max_file_size, single_use, \
-     passphrase_verifier, used_bytes, used_files, revoked_at";
+     passphrase_verifier, used_bytes, used_files, revoked_at, sealed_drop_key, created_at";
+
+/// The columns a [`DropDeclaration`] is, in both tables.
+const DECLARED_COLUMNS: &str = "content_type, plaintext_size, chunk_size, nonce_prefix, kem_ct";
 
 /// The columns an inbox entry is read from.
-const INBOX_COLUMNS: &str = "drop_id, owner_id, opaque_id, address, size, content_type, kem_ct, \
-     suggested_filename, received_at, adopting";
+const INBOX_COLUMNS: &str = "drop_id, owner_id, opaque_id, address, size, content_type, \
+     plaintext_size, chunk_size, nonce_prefix, kem_ct, received_at, adopting";
 
 /// The durable guest-drop store.
 #[derive(Debug, Clone)]
@@ -136,7 +139,6 @@ fn link_from(row: &QueryResult, doing: &'static str) -> Result<UploadLinkRecord,
     let failed = PORT.failing(doing);
     let opaque_id: String = row.try_get("", "opaque_id").map_err(&failed)?;
     let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
-    let drop_pubkey: Vec<u8> = row.try_get("", "drop_pubkey").map_err(&failed)?;
     let crypto_suite_id: i32 = row.try_get("", "crypto_suite_id").map_err(&failed)?;
     let protocol_version: String = row.try_get("", "protocol_version").map_err(&failed)?;
     let expires_at: Option<i64> = row.try_get("", "expires_at").map_err(&failed)?;
@@ -146,13 +148,18 @@ fn link_from(row: &QueryResult, doing: &'static str) -> Result<UploadLinkRecord,
     let single_use: bool = row.try_get("", "single_use").map_err(&failed)?;
     let passphrase_verifier: Option<Vec<u8>> =
         row.try_get("", "passphrase_verifier").map_err(&failed)?;
+    let passphrase_verifier = passphrase_verifier
+        .map(<[u8; 32]>::try_from)
+        .transpose()
+        .map_err(|_| PORT.undecodable("a passphrase verifier is not 32 bytes".to_owned()))?;
+    let sealed_drop_key: Option<Vec<u8>> = row.try_get("", "sealed_drop_key").map_err(&failed)?;
+    let created_at: i64 = row.try_get("", "created_at").map_err(&failed)?;
     let used_bytes: i64 = row.try_get("", "used_bytes").map_err(&failed)?;
     let used_files: i64 = row.try_get("", "used_files").map_err(&failed)?;
     let revoked_at: Option<i64> = row.try_get("", "revoked_at").map_err(&failed)?;
     Ok(UploadLinkRecord {
         opaque_id,
         owner_id: UserId::new(owner_id),
-        drop_pubkey,
         crypto_suite_id: u16::try_from(crypto_suite_id)
             .map_err(|_| PORT.undecodable(format!("{crypto_suite_id} is not a crypto suite id")))?,
         protocol_version,
@@ -164,10 +171,42 @@ fn link_from(row: &QueryResult, doing: &'static str) -> Result<UploadLinkRecord,
             single_use,
         },
         passphrase_verifier,
+        sealed_drop_key,
+        created_at: instant(created_at)?,
         used_bytes: count_from(used_bytes, "byte total")?,
         used_files: count_from(used_files, "file total")?,
         revoked_at: optional_instant(revoked_at)?,
     })
+}
+
+/// The [`DECLARED_COLUMNS`] of a `drop_pending` or `drop_inbox` row.
+fn declaration_from(row: &QueryResult, doing: &'static str) -> Result<DropDeclaration, StoreError> {
+    let failed = PORT.failing(doing);
+    let content_type: String = row.try_get("", "content_type").map_err(&failed)?;
+    let plaintext_size: i64 = row.try_get("", "plaintext_size").map_err(&failed)?;
+    let chunk_size: i64 = row.try_get("", "chunk_size").map_err(&failed)?;
+    let nonce_prefix: Vec<u8> = row.try_get("", "nonce_prefix").map_err(&failed)?;
+    let kem_ct: Vec<u8> = row.try_get("", "kem_ct").map_err(&failed)?;
+    Ok(DropDeclaration {
+        content_type,
+        plaintext_size: count_from(plaintext_size, "plaintext size")?,
+        chunk_size: count_from(chunk_size, "chunk size")?,
+        nonce_prefix: nonce_prefix
+            .try_into()
+            .map_err(|_| PORT.undecodable("a nonce prefix has the wrong length".to_owned()))?,
+        kem_ct,
+    })
+}
+
+/// A declaration as its [`DECLARED_COLUMNS`], in their order.
+fn declaration_values(declared: DropDeclaration) -> Result<[Value; 5], StoreError> {
+    Ok([
+        Value::from(declared.content_type),
+        Value::from(count_to_column(declared.plaintext_size)?),
+        Value::from(i64::from(declared.chunk_size)),
+        Value::from(declared.nonce_prefix.to_vec()),
+        Value::from(declared.kem_ct),
+    ])
 }
 
 /// A `drop_inbox` row as the entry it holds.
@@ -178,10 +217,6 @@ fn entry_from(row: &QueryResult, doing: &'static str) -> Result<InboxEntry, Stor
     let opaque_id: String = row.try_get("", "opaque_id").map_err(&failed)?;
     let address: ContentAddress = row.try_get("", "address").map_err(&failed)?;
     let size: i64 = row.try_get("", "size").map_err(&failed)?;
-    let content_type: String = row.try_get("", "content_type").map_err(&failed)?;
-    let kem_ct: Vec<u8> = row.try_get("", "kem_ct").map_err(&failed)?;
-    let suggested_filename: Option<String> =
-        row.try_get("", "suggested_filename").map_err(&failed)?;
     let received_at: i64 = row.try_get("", "received_at").map_err(&failed)?;
     let adopting: bool = row.try_get("", "adopting").map_err(&failed)?;
     Ok(InboxEntry {
@@ -190,9 +225,7 @@ fn entry_from(row: &QueryResult, doing: &'static str) -> Result<InboxEntry, Stor
         opaque_id,
         address,
         size: count_from(size, "size")?,
-        content_type,
-        kem_ct,
-        suggested_filename,
+        declared: declaration_from(row, doing)?,
         received_at: instant(received_at)?,
         adopting,
     })
@@ -208,13 +241,13 @@ impl DropStore for PostgresDrops {
                     DbBackend::Postgres,
                     format!(
                         "INSERT INTO drop_links ({LINK_COLUMNS}) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, \
+                                 $15) \
                          ON CONFLICT (opaque_id) DO NOTHING"
                     ),
                     [
                         Value::from(record.opaque_id.clone()),
                         Value::from(record.owner_id.as_str().to_owned()),
-                        Value::from(record.drop_pubkey),
                         Value::from(i32::from(record.crypto_suite_id)),
                         Value::from(record.protocol_version),
                         optional_micros(record.caps.expires_at),
@@ -222,10 +255,12 @@ impl DropStore for PostgresDrops {
                         Value::BigInt(record.caps.max_file_count.map(i64::from)),
                         cap_to_column(record.caps.max_file_size),
                         Value::from(record.caps.single_use),
-                        Value::Bytes(record.passphrase_verifier),
+                        Value::Bytes(record.passphrase_verifier.map(|v| v.to_vec())),
                         Value::from(used_bytes),
                         Value::from(i64::from(record.used_files)),
                         optional_micros(record.revoked_at),
+                        Value::Bytes(record.sealed_drop_key),
+                        Value::from(to_micros(record.created_at)),
                     ],
                 ))
                 .await
@@ -255,6 +290,26 @@ impl DropStore for PostgresDrops {
                 .map_err(PORT.failing("resolving an upload link"))?;
             row.map(|row| link_from(&row, "resolving an upload link"))
                 .transpose()
+        })
+    }
+
+    fn links<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<UploadLinkRecord>> {
+        Box::pin(async move {
+            let rows = self
+                .connection
+                .query_all_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    format!(
+                        "SELECT {LINK_COLUMNS} FROM drop_links WHERE owner_id = $1 \
+                         ORDER BY created_at ASC, opaque_id COLLATE \"C\" ASC"
+                    ),
+                    [Value::from(owner.as_str().to_owned())],
+                ))
+                .await
+                .map_err(PORT.failing("listing an account's upload links"))?;
+            rows.iter()
+                .map(|row| link_from(row, "listing an account's upload links"))
+                .collect()
         })
     }
 
@@ -337,32 +392,33 @@ impl DropStore for PostgresDrops {
     fn reserve(&self, pending: PendingDeposit, upload: &UploadId) -> StoreFuture<'_, ()> {
         let upload = upload.clone();
         Box::pin(async move {
-            let size = count_to_column(pending.size)?;
+            let mut values = vec![
+                Value::from(upload.as_str().to_owned()),
+                Value::from(pending.drop_id),
+                Value::from(pending.opaque_id),
+                Value::from(pending.owner_id.as_str().to_owned()),
+                Value::from(count_to_column(pending.size)?),
+            ];
+            values.extend(declaration_values(pending.declared)?);
             self.connection
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "INSERT INTO drop_pending \
-                       (upload_id, drop_id, opaque_id, owner_id, kem_ct, content_type, \
-                        suggested_filename, size) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-                     ON CONFLICT (upload_id) DO UPDATE SET \
-                       drop_id = EXCLUDED.drop_id, \
-                       opaque_id = EXCLUDED.opaque_id, \
-                       owner_id = EXCLUDED.owner_id, \
-                       kem_ct = EXCLUDED.kem_ct, \
-                       content_type = EXCLUDED.content_type, \
-                       suggested_filename = EXCLUDED.suggested_filename, \
-                       size = EXCLUDED.size",
-                    [
-                        Value::from(upload.as_str().to_owned()),
-                        Value::from(pending.drop_id),
-                        Value::from(pending.opaque_id),
-                        Value::from(pending.owner_id.as_str().to_owned()),
-                        Value::from(pending.kem_ct),
-                        Value::from(pending.content_type),
-                        Value::String(pending.suggested_filename),
-                        Value::from(size),
-                    ],
+                    format!(
+                        "INSERT INTO drop_pending \
+                           (upload_id, drop_id, opaque_id, owner_id, size, {DECLARED_COLUMNS}) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                         ON CONFLICT (upload_id) DO UPDATE SET \
+                           drop_id = EXCLUDED.drop_id, \
+                           opaque_id = EXCLUDED.opaque_id, \
+                           owner_id = EXCLUDED.owner_id, \
+                           size = EXCLUDED.size, \
+                           content_type = EXCLUDED.content_type, \
+                           plaintext_size = EXCLUDED.plaintext_size, \
+                           chunk_size = EXCLUDED.chunk_size, \
+                           nonce_prefix = EXCLUDED.nonce_prefix, \
+                           kem_ct = EXCLUDED.kem_ct"
+                    ),
+                    values,
                 ))
                 .await
                 .map_err(PORT.failing("holding a drop declaration"))?;
@@ -380,9 +436,10 @@ impl DropStore for PostgresDrops {
                 .connection
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "DELETE FROM drop_pending WHERE upload_id = $1 \
-                     RETURNING drop_id, opaque_id, owner_id, kem_ct, content_type, \
-                               suggested_filename, size",
+                    format!(
+                        "DELETE FROM drop_pending WHERE upload_id = $1 \
+                         RETURNING drop_id, opaque_id, owner_id, size, {DECLARED_COLUMNS}"
+                    ),
                     [Value::from(upload.as_str().to_owned())],
                 ))
                 .await
@@ -394,18 +451,12 @@ impl DropStore for PostgresDrops {
             let drop_id: String = row.try_get("", "drop_id").map_err(&failed)?;
             let opaque_id: String = row.try_get("", "opaque_id").map_err(&failed)?;
             let owner_id: String = row.try_get("", "owner_id").map_err(&failed)?;
-            let kem_ct: Vec<u8> = row.try_get("", "kem_ct").map_err(&failed)?;
-            let content_type: String = row.try_get("", "content_type").map_err(&failed)?;
-            let suggested_filename: Option<String> =
-                row.try_get("", "suggested_filename").map_err(&failed)?;
             let size: i64 = row.try_get("", "size").map_err(&failed)?;
             Ok(Some(PendingDeposit {
                 drop_id,
                 opaque_id,
                 owner_id: UserId::new(owner_id),
-                kem_ct,
-                content_type,
-                suggested_filename,
+                declared: declaration_from(&row, "taking a drop declaration")?,
                 size: count_from(size, "size")?,
             }))
         })
@@ -437,36 +488,38 @@ impl DropStore for PostgresDrops {
 
     fn deposit(&self, entry: InboxEntry) -> StoreFuture<'_, ()> {
         Box::pin(async move {
-            let size = count_to_column(entry.size)?;
+            let mut values = vec![
+                Value::from(entry.drop_id.clone()),
+                Value::from(entry.owner_id.as_str().to_owned()),
+                Value::from(entry.opaque_id),
+                Value::from(&entry.address),
+                Value::from(count_to_column(entry.size)?),
+            ];
+            values.extend(declaration_values(entry.declared)?);
+            values.extend([
+                Value::from(to_micros(entry.received_at)),
+                Value::from(entry.adopting),
+            ]);
             self.connection
                 .execute_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     format!(
                         "INSERT INTO drop_inbox ({INBOX_COLUMNS}) \
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
                          ON CONFLICT (drop_id) DO UPDATE SET \
                            owner_id = EXCLUDED.owner_id, \
                            opaque_id = EXCLUDED.opaque_id, \
                            address = EXCLUDED.address, \
                            size = EXCLUDED.size, \
                            content_type = EXCLUDED.content_type, \
+                           plaintext_size = EXCLUDED.plaintext_size, \
+                           chunk_size = EXCLUDED.chunk_size, \
+                           nonce_prefix = EXCLUDED.nonce_prefix, \
                            kem_ct = EXCLUDED.kem_ct, \
-                           suggested_filename = EXCLUDED.suggested_filename, \
                            received_at = EXCLUDED.received_at, \
                            adopting = EXCLUDED.adopting"
                     ),
-                    [
-                        Value::from(entry.drop_id.clone()),
-                        Value::from(entry.owner_id.as_str().to_owned()),
-                        Value::from(entry.opaque_id),
-                        Value::from(&entry.address),
-                        Value::from(size),
-                        Value::from(entry.content_type),
-                        Value::from(entry.kem_ct),
-                        Value::String(entry.suggested_filename),
-                        Value::from(to_micros(entry.received_at)),
-                        Value::from(entry.adopting),
-                    ],
+                    values,
                 ))
                 .await
                 .map_err(PORT.failing("filing a drop in an inbox"))?;
@@ -496,12 +549,11 @@ impl DropStore for PostgresDrops {
                     format!(
                         "WITH taken AS ( \
                            DELETE FROM drop_pending WHERE upload_id = $1 \
-                           RETURNING drop_id, opaque_id, owner_id, kem_ct, content_type, \
-                                     suggested_filename, size \
+                           RETURNING drop_id, opaque_id, owner_id, size, {DECLARED_COLUMNS} \
                          ) \
                          INSERT INTO drop_inbox ({INBOX_COLUMNS}) \
-                         SELECT drop_id, owner_id, opaque_id, $2, size, content_type, kem_ct, \
-                                suggested_filename, $3, FALSE \
+                         SELECT drop_id, owner_id, opaque_id, $2, size, {DECLARED_COLUMNS}, \
+                                $3, FALSE \
                          FROM taken \
                          ON CONFLICT (drop_id) DO NOTHING \
                          RETURNING {INBOX_COLUMNS}"

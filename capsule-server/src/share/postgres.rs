@@ -245,14 +245,15 @@ impl ShareStore for PostgresShares {
         })
     }
 
-    fn names_live<'a>(
+    fn holds_record<'a>(
         &'a self,
         address: &'a ContentAddress,
         now: jiff::Timestamp,
     ) -> StoreFuture<'a, bool> {
         Box::pin(async move {
             // The liveness rule is `ShareRecord::is_live_at`'s, spelled in SQL: not revoked, and
-            // either no expiry or one strictly after `now`.
+            // either no expiry or one strictly after `now`. A record is always in its link's serve
+            // set, which is indexed by address.
             let row = self
                 .connection
                 .query_one_raw(Statement::from_sql_and_values(
@@ -260,17 +261,17 @@ impl ShareStore for PostgresShares {
                     "SELECT EXISTS ( \
                        SELECT 1 FROM share_serves v \
                        JOIN shares s ON s.opaque_id = v.opaque_id \
-                       WHERE v.address = $1 \
+                       WHERE v.address = $1 AND s.metadata = $1 \
                          AND s.revoked_at IS NULL \
                          AND (s.expires_at IS NULL OR s.expires_at > $2) \
                      ) AS named",
                     [Value::from(address), Value::from(to_micros(now))],
                 ))
                 .await
-                .map_err(PORT.failing("asking whether a live link names an address"))?
+                .map_err(PORT.failing("asking whether an address is a live link's record"))?
                 .ok_or_else(|| PORT.undecodable("an EXISTS query returned no row".to_owned()))?;
             row.try_get("", "named")
-                .map_err(PORT.failing("asking whether a live link names an address"))
+                .map_err(PORT.failing("asking whether an address is a live link's record"))
         })
     }
 }

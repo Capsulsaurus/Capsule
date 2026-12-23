@@ -255,6 +255,10 @@ impl AssetIndex for CrashBeforeCommit {
         self.inner.reference_count(address)
     }
 
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        self.inner.let_go(address)
+    }
+
     fn rows<'a>(
         &'a self,
         after: Option<&'a AssetId>,

@@ -11334,6 +11334,16 @@
     "origin": "machine",
     "source": "d71dc23f63c7dbea"
   },
+  "share.unusable.body": {
+    "message": "Falta una parte o se creó con una versión anterior de Capsule. Pide un enlace nuevo a quien te lo envió.",
+    "origin": "machine",
+    "source": "69c7eafebaed3175"
+  },
+  "share.unusable.title": {
+    "message": "Este enlace no se puede abrir",
+    "origin": "machine",
+    "source": "1140bee368e9fbd7"
+  },
   "share.viewer.opening": {
     "message": "Abriendo enlace compartido…",
     "origin": "machine",

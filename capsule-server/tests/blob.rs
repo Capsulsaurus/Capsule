@@ -1807,6 +1807,250 @@ async fn a_held_asset_in_trash_is_gone_inside_its_window() {
 }
 
 // ===========================================================================================
+// Share links reach a blob through their issuer (#1372)
+// ===========================================================================================
+
+/// A share link `bearer` issues over a sealed record and `address`, as its opaque id.
+async fn shared_link(fixture: &Fixture, bearer: &str, tag: u8, address: &ContentAddress) -> String {
+    use base64::Engine as _;
+    let id = format!("{tag:02x}").repeat(16);
+    let record = payload(tag, 64);
+    let metadata = support::checksum(&record);
+    fixture
+        .client
+        .post("/v1/shares")
+        .header("authorization", bearer)
+        .json(&serde_json::json!({
+            "opaque_id": id,
+            "metadata_hash": metadata,
+            "serves": [metadata, address.as_str()],
+            "metadata_blob": base64::engine::general_purpose::STANDARD.encode(&record),
+        }))
+        .send()
+        .await
+        .assert_status(StatusCode::CREATED);
+    // The record is no asset's, and is served whatever happens to the assets.
+    fixture
+        .client
+        .get(&format!("/s/{id}/blob/{metadata}"))
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    id
+}
+
+/// The status and the body an anonymous viewer of link `id` gets for `address`.
+async fn viewed(fixture: &Fixture, id: &str, address: &str) -> (StatusCode, Vec<u8>) {
+    let response = fixture
+        .client
+        .get(&format!("/s/{id}/blob/{address}"))
+        .send()
+        .await;
+    let body = if response.status() == StatusCode::OK {
+        response.bytes().to_vec()
+    } else {
+        support::without_request_id(response.json())
+            .to_string()
+            .into_bytes()
+    };
+    (response.status(), body)
+}
+
+#[tokio::test]
+async fn a_share_link_serves_no_held_blob_and_answers_as_if_it_never_existed() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let bytes = ciphertext();
+    let address = published_original(&fixture, "shared-then-held", &bytes).await;
+    let id = shared_link(&fixture, &bearer, 0xa1, &address).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes.clone())
+    );
+
+    let asset = AssetId::new("shared-then-held");
+    fixture
+        .index
+        .set_hold(&asset, Some(ServingHold::Takedown))
+        .await
+        .expect("the hold is placed");
+    let held = viewed(&fixture, &id, address.as_str()).await;
+    assert_eq!(held.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        held,
+        viewed(&fixture, &id, &support::checksum(b"never served")).await,
+        "a takedown must not be legible to a viewer"
+    );
+
+    fixture
+        .index
+        .set_hold(&asset, None)
+        .await
+        .expect("the hold is lifted");
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes)
+    );
+}
+
+#[tokio::test]
+async fn a_share_link_stops_when_its_asset_leaves_the_trash() {
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let address = published_original(&fixture, "shared-then-deleted", &ciphertext()).await;
+    let id = shared_link(&fixture, &bearer, 0xa2, &address).await;
+    let until = capsule_server::store::Clock::now(&*fixture.clock) + WINDOW;
+    trash(&fixture, &AssetId::new("shared-then-deleted"), Some(until)).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::OK
+    );
+    fixture.clock.advance(WINDOW);
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+/// A purge drops an asset's references before the collector drops its bytes, so for a while the
+/// address is one nothing references with bytes behind it. It stays refused: what a takedown or
+/// a delete closed does not open again, and the link's own record still serves.
+#[tokio::test]
+async fn a_share_link_does_not_serve_a_purged_asset_again() {
+    let fixture = Fixture::working();
+    for (asset, tag, held) in [("deleted", 0xa5, false), ("taken-down", 0xa6, true)] {
+        // The clock moves past the access token's life in each turn.
+        let bearer = bearer(&fixture).await;
+        let bytes = [&ciphertext()[..], asset.as_bytes()].concat();
+        let address = published_original(&fixture, asset, &bytes).await;
+        let id = shared_link(&fixture, &bearer, tag, &address).await;
+        assert_eq!(
+            viewed(&fixture, &id, address.as_str()).await,
+            (StatusCode::OK, bytes)
+        );
+        let asset = AssetId::new(asset);
+        if held {
+            fixture
+                .index
+                .set_hold(&asset, Some(ServingHold::Takedown))
+                .await
+                .expect("the hold is placed");
+        }
+        let now = capsule_server::store::Clock::now(&*fixture.clock);
+        trash(&fixture, &asset, Some(now + WINDOW)).await;
+        close_the_window(&fixture);
+        let now = capsule_server::store::Clock::now(&*fixture.clock);
+        let outcome = fixture
+            .index
+            .purge(&asset, now)
+            .await
+            .expect("the index purges");
+        assert!(matches!(outcome, PurgeOutcome::Purged(_)), "{outcome:?}");
+
+        assert!(
+            fixture.blobs.stat(&address).await.expect("stat").is_some(),
+            "the bytes are still there, so the refusal is not about them"
+        );
+        let purged = viewed(&fixture, &id, address.as_str()).await;
+        assert_eq!(purged.0, StatusCode::NOT_FOUND, "{asset} after its purge");
+        assert_eq!(
+            purged,
+            viewed(&fixture, &id, &support::checksum(b"never served")).await,
+            "a purge must not be legible to a viewer"
+        );
+        let record = support::checksum(&payload(tag, 64));
+        assert_eq!(
+            viewed(&fixture, &id, &record).await.0,
+            StatusCode::OK,
+            "the link's own record is no asset's to purge"
+        );
+    }
+}
+
+/// A link whose own record is an asset's bytes, as a modified client can make one, ends with the
+/// asset. The bytes were no asset's when the link was issued, so the refusal at issue does not see
+/// it, and once the asset is purged no link can be issued over them either (#1372).
+#[tokio::test]
+async fn a_photo_named_as_a_links_own_record_ends_with_the_photo() {
+    use base64::Engine as _;
+    let fixture = Fixture::working();
+    let token = bearer(&fixture).await;
+    // `shared_link` seals `payload(0xa7, 64)` as the record. The same bytes are then uploaded.
+    let elsewhere = published_original(&fixture, "beside", &ciphertext()).await;
+    let id = shared_link(&fixture, &token, 0xa7, &elsewhere).await;
+    let bytes = payload(0xa7, 64);
+    let address = published_original(&fixture, "the-photo", &bytes).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes.clone())
+    );
+
+    let asset = AssetId::new("the-photo");
+    let now = capsule_server::store::Clock::now(&*fixture.clock);
+    trash(&fixture, &asset, Some(now + WINDOW)).await;
+    close_the_window(&fixture);
+    let never = viewed(&fixture, &id, &support::checksum(b"never served")).await;
+    assert_eq!(viewed(&fixture, &id, address.as_str()).await, never);
+
+    let now = capsule_server::store::Clock::now(&*fixture.clock);
+    let outcome = fixture
+        .index
+        .purge(&asset, now)
+        .await
+        .expect("the index purges");
+    assert!(matches!(outcome, PurgeOutcome::Purged(_)), "{outcome:?}");
+    assert!(
+        fixture.blobs.stat(&address).await.expect("stat").is_some(),
+        "the bytes are still there, so the refusal is not about them"
+    );
+    assert_eq!(viewed(&fixture, &id, address.as_str()).await, never);
+
+    let token = bearer(&fixture).await;
+    fixture
+        .client
+        .post("/v1/shares")
+        .header("authorization", &token)
+        .json(&serde_json::json!({
+            "opaque_id": "a8".repeat(16),
+            "metadata_hash": address.as_str(),
+            "serves": [address.as_str()],
+            "metadata_blob": base64::engine::general_purpose::STANDARD.encode(&bytes),
+        }))
+        .send()
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_share_link_reaches_no_further_than_its_issuer() {
+    // The address of somebody else's asset is not a secret forever, and naming one in `serves`
+    // must not publish it. The issuer's own hold does not hide another holder's copy either.
+    let fixture = Fixture::working();
+    let bytes = ciphertext();
+    let address = published_original(&fixture, "not-mallorys", &bytes).await;
+    let mallory = fixture.other_bearer(MALLORY).await;
+    let id = shared_link(&fixture, &mallory, 0xa3, &address).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    // Bob may lend what the roster lets him read, for as long as it does.
+    roster(&fixture, 1, &[(BOB, MemberRole::Reader)]).await;
+    let bob = fixture.other_bearer(BOB).await;
+    let id = shared_link(&fixture, &bob, 0xa4, &address).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await,
+        (StatusCode::OK, bytes)
+    );
+    roster(&fixture, 2, &[]).await;
+    assert_eq!(
+        viewed(&fixture, &id, address.as_str()).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+// ===========================================================================================
 // The hashes of a file's chunks
 // ===========================================================================================
 

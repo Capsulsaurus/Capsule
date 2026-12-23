@@ -27,18 +27,18 @@ The server serves a truncated, swapped or old blob. A member seals a hostile fil
 
 The list is closed. Formulas and labels are [](/design/cryptography/encryption/#asset-key-derivation) and [](/design/cryptography/encryption/#metadata-blob-wire-format).
 
-| Payload                              | Construction | Input key                                                                   | Scope id        | Signed by                                                              |
-| ------------------------------------ | ------------ | --------------------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------- |
-| Original                             | STREAM       | AMK                                                                         | Asset id        | Its manifest, through the address                                      |
-| Derivative                           | STREAM       | AMK, under the original's label                                             | Source asset id | Its manifest, through the address                                      |
-| Guest drop                           | STREAM       | The guest's random key                                                      | None            | Nothing, until adopted                                                 |
-| Adopted drop                         | STREAM       | The same key, wrapped ([](/design/core/crypto/envelopes/#inventory), row 1) | None            | The adopter's manifest                                                 |
-| Sidecar                              | Single-shot  | AMK                                                                         | Asset id        | DSK inside, manifest outside                                           |
-| Album document                       | Single-shot  | AMK                                                                         | Album id        | DSK                                                                    |
-| Stack document                       | Single-shot  | AMK                                                                         | Stack id        | DSK                                                                    |
-| Group assertion                      | Single-shot  | AMK                                                                         | Album id        | DSK, for that album                                                    |
-| Share record                         | Single-shot  | Link secret, `share-metadata/v1`                                            | Opaque id       | Nothing ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)) |
-| Library-settings operation (planned) | Single-shot  | A master-key subkey ([](/design/metadata/#the-library-settings-document))   | Document id     | Device                                                                 |
+| Payload                              | Construction | Input key                                                                   | Scope id        | Signed by                                         |
+| ------------------------------------ | ------------ | --------------------------------------------------------------------------- | --------------- | ------------------------------------------------- |
+| Original                             | STREAM       | AMK                                                                         | Asset id        | Its manifest, through the address                 |
+| Derivative                           | STREAM       | AMK, under the original's label                                             | Source asset id | Its manifest, through the address                 |
+| Guest drop                           | STREAM       | The guest's random key                                                      | None            | Nothing, until adopted                            |
+| Adopted drop                         | STREAM       | The same key, wrapped ([](/design/core/crypto/envelopes/#inventory), row 1) | None            | The adopter's manifest                            |
+| Sidecar                              | Single-shot  | AMK                                                                         | Asset id        | DSK inside, manifest outside                      |
+| Album document                       | Single-shot  | AMK                                                                         | Album id        | DSK                                               |
+| Stack document                       | Single-shot  | AMK                                                                         | Stack id        | DSK                                               |
+| Group assertion                      | Single-shot  | AMK                                                                         | Album id        | DSK, for that album                               |
+| Share record                         | Single-shot  | Link secret, `share-metadata/v2`                                            | Opaque id       | The link's own key (:rule[design/share-links#K6]) |
+| Library-settings operation (planned) | Single-shot  | A master-key subkey ([](/design/metadata/#the-library-settings-document))   | Document id     | Device                                            |
 
 :::rules[Keys and draws]{complete}
 
@@ -148,7 +148,7 @@ Authorship comes from the inner signature and the manifest. Order comes from the
 - `capsule-core/src/crypto/encryption/stream/tests.rs::stream_decryptor_stays_failed`.
 - Draws: `capsule-core/src/crypto/encryption/rekey/tests.rs::a_spent_prefix_is_drawn_again_and_never_used`, `capsule-library/src/lifecycle/derivatives/sealer_tests.rs::each_sealed_derivative_is_spent_for_the_next`.
 - Documents: `capsule-library/src/lifecycle/groups/tests.rs::a_group_assertion_opens_only_as_a_group_assertion`, `a_merge_refuses_an_assertion_its_writer_did_not_sign`.
-- Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`. The browser holds a shared file to its address: `capsule-web/src/lib/share-open.test.ts`.
+- Share records: `capsule-core/src/sharing/record/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`. A viewer holds a shared file to its address: `a_file_is_held_to_its_address_before_it_is_opened`, `capsule-sdk/src/share/open/tests.rs::a_file_that_is_not_the_listed_one_is_refused`, and in the browser `capsule-web/src/lib/share-open.test.ts`.
 - Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
 
 Not tested: that bytes which fail the address reach no sink but the spool, and that a late failure leaves neither a spool nor a final name.
@@ -157,4 +157,3 @@ Not tested: that bytes which fail the address reach no sink but the spool, and t
 
 - [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508): release only after the check.
 - [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption, and the check against the chunk root, in production fetches.
-- [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364): unsigned share records.

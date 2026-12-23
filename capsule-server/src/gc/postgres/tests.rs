@@ -43,6 +43,11 @@ mod postgres_conformance {
             Some("a replay's key; the manifest itself is a provenance blob"),
         ),
         ("asset_blobs", "address", None),
+        (
+            "asset_let_go",
+            "address",
+            Some("what an asset let go of, which holds nothing"),
+        ),
         ("asset_superseded", "address", None),
         (
             "assets",
@@ -114,7 +119,11 @@ mod postgres_conformance {
             "blob",
             Some("sealed bytes, not an address"),
         ),
-        ("share_serves", "address", None),
+        (
+            "share_serves",
+            "address",
+            Some("an asset's blobs, which the asset holds, and the record in shares.metadata"),
+        ),
         ("shares", "metadata", None),
         ("upload_sessions", "blob_role", Some("not an address")),
         ("upload_sessions", "expected_hash", None),

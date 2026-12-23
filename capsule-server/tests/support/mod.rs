@@ -1454,6 +1454,13 @@ impl DropStore for SwitchableDrops {
         self.inner.resolve(opaque_id)
     }
 
+    fn links<'a>(&'a self, owner: &'a UserId) -> StoreFuture<'a, Vec<UploadLinkRecord>> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.links(owner)
+    }
+
     fn revoke<'a>(
         &'a self,
         owner: &'a UserId,
@@ -1644,7 +1651,7 @@ impl ShareStore for SwitchableShares {
         self.inner.revoke(owner, opaque_id, at)
     }
 
-    fn names_live<'a>(
+    fn holds_record<'a>(
         &'a self,
         address: &'a ContentAddress,
         now: Timestamp,
@@ -1652,7 +1659,7 @@ impl ShareStore for SwitchableShares {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
         }
-        self.inner.names_live(address, now)
+        self.inner.holds_record(address, now)
     }
 }
 
@@ -2033,6 +2040,13 @@ impl SubscriptionStore for SwitchableSubscriptions {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.of_job(job)
+    }
+
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.settle(job, failed_at)
     }
 
     fn live_jobs(&self, now: Timestamp) -> StoreFuture<'_, Vec<JobKey>> {
@@ -4628,6 +4642,13 @@ impl AssetIndex for SwitchableIndex {
         self.inner.reference_count(address)
     }
 
+    fn let_go<'a>(&'a self, address: &'a ContentAddress) -> IndexFuture<'a, bool> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.let_go(address)
+    }
+
     fn tombstoned(&self, limit: usize) -> IndexFuture<'_, Vec<AssetRow>> {
         if self.is_down() {
             return Box::pin(async { Self::refuse() });
@@ -5916,6 +5937,36 @@ pub(crate) fn payload(marker: u8, len: usize) -> Vec<u8> {
 /// The SHA-256 of `bytes`, spelled as the wire spells it.
 pub(crate) fn checksum(bytes: &[u8]) -> String {
     capsule_core::crypto::hash::hash_bytes(bytes).to_hex()
+}
+
+/// The request that provisions an upload link under `opaque_id`, with no caps.
+pub(crate) fn drop_link_request(opaque_id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "opaque_id": opaque_id,
+        "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+        "sealed_drop_key": base64::engine::general_purpose::STANDARD.encode([5_u8; 120]),
+    })
+}
+
+/// What a guest declares of a ciphertext of `size` bytes at `ciphertext_hash`: every field a
+/// drop has, with a `plaintext_size` that encrypts to `size`.
+pub(crate) fn drop_request(size: u64, ciphertext_hash: &str) -> serde_json::Value {
+    use capsule_core::crypto::encryption::{
+        CIPHERTEXT_CHUNK, HEADER_LEN, PLAINTEXT_CHUNK, TAG_LEN,
+    };
+
+    let base64 = base64::engine::general_purpose::STANDARD;
+    let chunks = size.saturating_sub(HEADER_LEN as u64);
+    let tags = chunks.div_ceil(CIPHERTEXT_CHUNK as u64) * TAG_LEN as u64;
+    serde_json::json!({
+        "content_type": "image/jpeg",
+        "size": size,
+        "plaintext_size": chunks.saturating_sub(tags),
+        "chunk_size": PLAINTEXT_CHUNK,
+        "nonce_prefix": base64.encode([7_u8; 7]),
+        "ciphertext_hash": ciphertext_hash,
+        "kem_ct": base64.encode([9_u8; capsule_core::drop::DROP_KEM_CT_LEN]),
+    })
 }
 
 // ===========================================================================================

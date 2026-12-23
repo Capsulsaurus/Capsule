@@ -63,6 +63,10 @@ pub const PULL_DEADLINE: Duration = Duration::from_mins(5);
 pub trait JobSource: std::fmt::Debug + Send + Sync {
     /// Every job this server should be pulling.
     fn jobs(&self) -> StoreFuture<'_, Vec<JobKey>>;
+
+    /// Record how `job`'s last pull ended: `Some(at)` when it failed at `at`, `None` when it
+    /// succeeded. A pull that was deferred records nothing, because the peer did not fail.
+    fn settle<'a>(&'a self, job: &'a JobKey, failed_at: Option<Timestamp>) -> StoreFuture<'a, ()>;
 }
 
 /// Why a pull failed.
@@ -376,6 +380,7 @@ impl PullWorker {
                     next = next.max(until);
                 }
                 tracing::info!(%next, validation_ms = report.validation.as_millis(), "pulled");
+                self.settle(job, None).await;
                 self.finish(
                     job,
                     JobState {
@@ -515,6 +520,7 @@ impl PullWorker {
             circuit = ?circuit,
             "a pull failed"
         );
+        self.settle(job, Some(ended)).await;
         self.finish(
             job,
             JobState {
@@ -563,6 +569,14 @@ impl PullWorker {
                 tracing::error!(%error, "the circuit could not be opened");
                 None
             }
+        }
+    }
+
+    /// Tell the source how the pull ended. A source that cannot answer costs the album's
+    /// degraded mark this one report and the schedule nothing.
+    async fn settle(&self, job: &JobKey, failed_at: Option<Timestamp>) {
+        if let Err(error) = self.source.settle(job, failed_at).await {
+            tracing::error!(%error, "how the pull ended could not be recorded on its subscriptions");
         }
     }
 

@@ -47,9 +47,9 @@ function b64urlToBytes(value: string): Uint8Array | null {
     }
 }
 
-/** True if `s` is a non-empty lowercase-hex string of even length. */
-function isLowerHex(s: string): boolean {
-    return s.length > 0 && s.length % 2 === 0 && /^[0-9a-f]+$/.test(s);
+/** True if `s` is a salt: 32 bytes of lowercase hex — SSoT: `PASSPHRASE_SALT_LEN`. */
+function isSaltHex(s: string): boolean {
+    return /^[0-9a-f]{64}$/.test(s);
 }
 
 /**
@@ -79,7 +79,7 @@ export function parseDropFragment(fragment: string): DropLink | null {
         !posInt(memKib) ||
         !posInt(tCost) ||
         !posInt(pCost) ||
-        !isLowerHex(saltHex)
+        !isSaltHex(saltHex)
     ) {
         return null;
     }

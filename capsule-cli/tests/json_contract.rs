@@ -10,7 +10,9 @@
 //! part of the contract.
 //!
 //! The `--json` subcommands today are `import`, `push`, `restore`, `verify`, `cache budget`,
-//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
+//! `cache sweep`, `cache fetch`, `sync`, `sync reannounce`, `share create`, `share open`,
+//! `share revoke`,
+//! `drop link create`, `drop link list`, `drop link revoke`, `auth login`,
 //! `auth logout`, `auth reauth`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `places names`,
 //! `places fetch`, `places credits`, `library list`, `library check`, `library quarantine`,
@@ -95,8 +97,14 @@
 //!   false`), and with no server the login itself fails.
 //! - `share_create_json_over_an_empty_scope_prints_nothing_on_stdout` — a local refusal before
 //!   any request: non-zero exit, empty stdout, the reason on stderr.
+//! - `share_open_json_of_a_cut_link_prints_nothing_on_stdout` — a URL without its fragment: a local
+//!   refusal, no folder made.
 //! - `share_revoke_json_with_a_malformed_id_prints_nothing_on_stdout` — a local refusal before
 //!   any request, as for create.
+//! - `drop_link_create_json_with_a_past_expiry_prints_nothing_on_stdout` and
+//!   `drop_link_revoke_json_with_a_malformed_id_prints_nothing_on_stdout` — local refusals before
+//!   any request, as for share.
+//! - `drop_link_list_json_without_a_session_prints_nothing_on_stdout` — a run-level failure.
 //! - `label_add_json_reports_the_assets_labels` — exit 0, one JSON document: the asset and its
 //!   labels after the add, the new one trimmed by the label rule.
 //! - `label_remove_json_of_a_label_not_carried_changes_nothing` — exit 0, `changed: false`.
@@ -989,9 +997,56 @@ fn share_create_json_over_an_empty_scope_prints_nothing_on_stdout() {
 }
 
 #[test]
+fn share_open_json_of_a_cut_link_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    let out = scratch.library();
+    let url = "https://capsule.example/s/0192f1a0000070008000000000000000";
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["share", "open", url, "--out", path(&out), "--json"]
+    ));
+    assert!(!out.exists());
+}
+
+#[test]
 fn share_revoke_json_with_a_malformed_id_prints_nothing_on_stdout() {
     let scratch = Scratch::new();
     insta::assert_snapshot!(run(&scratch, &["share", "revoke", "not-an-id", "--json"]));
+}
+
+#[test]
+fn drop_link_create_json_with_a_past_expiry_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    library(&scratch, 0);
+    insta::assert_snapshot!(run(
+        &scratch,
+        &[
+            "drop",
+            "link",
+            "create",
+            "--library",
+            path(&scratch.library()),
+            "--expires-at",
+            "2020-01-01T00:00:00Z",
+            "--passphrase-stdin",
+            "--json",
+        ],
+    ));
+}
+
+#[test]
+fn drop_link_list_json_without_a_session_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(&scratch, &["drop", "link", "list", "--json"]));
+}
+
+#[test]
+fn drop_link_revoke_json_with_a_malformed_id_prints_nothing_on_stdout() {
+    let scratch = Scratch::new();
+    insta::assert_snapshot!(run(
+        &scratch,
+        &["drop", "link", "revoke", "not-an-id", "--json"]
+    ));
 }
 
 #[test]

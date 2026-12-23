@@ -25,8 +25,8 @@ The peer chooses every byte it returns. It may send malformed or huge input, old
 Three limits apply:
 
 - The server cannot verify signatures of writers on a pull (invariant 7), because a capability does not reach their directories. Each receiving client does.
-- Nothing sends hints. The receiving side is built, and without hints an album is at most one interval behind.
-- The degraded mark (:rule[F5]) and the consent gate for untrusted servers (:rule[V6]) do not exist.
+- A hint is best effort. One that is lost, or an album that changed while its home server was restarting, is at most one interval behind.
+- The consent gate for untrusted servers (:rule[V6]) does not exist. The command line shows the degraded mark (:rule[F5]), and no app does.
 
 ## Design
 
@@ -67,7 +67,7 @@ V5. An asset's epoch never regresses along its chain. A record that binds no met
 
 :::rules[Capsule policy — Untrusted media]{complete}
 
-V6 (planned #1611). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
+V6 (planned #1614). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
 
 V7. The server never decodes media.
 
@@ -137,7 +137,7 @@ H3. A hint brings a pull no closer than 1 minute after the last, never shortens 
 
 H4. A verified and admitted hint gets one answer whether it moved a job, found it due, named a job this server does not hold or came from a peer on probation, and the store does the same work for each.
 
-H5 (planned #1611). A home server sends a hint when an album with remote subscribers changes.
+H5. When an album changes, its home server sends one hint to each peer that holds a live grant over it. It finds a change by comparing the album's sequence with the one it last saw, once every half minute, so a burst is one hint and no write waits on a peer. A hint that fails is not repeated, and that peer gets no other in the same round.
 
 :::
 
@@ -161,7 +161,7 @@ F3. Every refusal is also logged with the peer, album and hash, and counted agai
 
 F4. An unreachable peer never removes an index entry. The job stays and is retried.
 
-F5 (planned #1611). The asset is shown as unavailable, and after 30 days of failed pulls, by default, the album is marked degraded. Recovery validates everything again and clears it.
+F5. A subscription says since when its pulls have failed, and after 30 days it is marked degraded. The time is kept with the subscription and not with the schedule, because a peer that is gone also stops renewing the capability, and the job then stops running. A fresh capability does not clear the mark. The next pull that succeeds does, and it validates everything as any pull does.
 
 :::
 
@@ -185,7 +185,7 @@ A peer store that cannot answer runs nothing for that peer. An error budget the 
 
 ## Validation
 
-Screening: `validate/tests.rs::a_refused_page_leaves_the_state_it_was_given`, `validate/tests.rs::a_successor_is_accepted_and_the_head_it_replaced_cannot_return`, `validate/tests.rs::a_second_create_for_a_held_asset_is_refused`, `validate/tests.rs::a_non_canonical_encoding_is_refused` and `validate/tests.rs::a_record_binding_none_that_skips_the_held_head_cannot_roll_back_its_metadata_blob`. Pull: `puller/tests.rs::a_page_that_fails_validation_writes_nothing_and_spends_the_error_budget`, `puller/tests.rs::every_request_goes_to_the_pinned_origin_presenting_a_signed_capability`, `puller/tests.rs::an_unsubscribe_during_the_refresh_stays_removed` and `puller/tests.rs::a_stale_revival_is_refused_and_its_hash_remembered`. Worker: `worker/tests.rs::validation_failures_spend_the_error_budget_and_open_the_circuit`, `worker/tests.rs::a_spent_cpu_budget_queues_the_job_without_failing_it` and `worker/tests.rs::the_deadline_is_half_the_lease`. Storage: `pulled/conformance.rs::a_page_past_a_subscribers_budget_writes_nothing`. Hints: `federation_hints.rs::a_verified_hint_is_answered_the_same_whatever_became_of_it` and `hints/tests.rs::a_report_signature_never_verifies_as_a_hint`. Refusals: `rejected_hashes/conformance.rs::the_table_evicts_at_its_cap`. Reads: `subscriptions.rs::a_pulled_album_reads_only_for_its_live_subscribers_and_says_nothing_to_anyone_else`.
+Screening: `validate/tests.rs::a_refused_page_leaves_the_state_it_was_given`, `validate/tests.rs::a_successor_is_accepted_and_the_head_it_replaced_cannot_return`, `validate/tests.rs::a_second_create_for_a_held_asset_is_refused`, `validate/tests.rs::a_non_canonical_encoding_is_refused` and `validate/tests.rs::a_record_binding_none_that_skips_the_held_head_cannot_roll_back_its_metadata_blob`. Pull: `puller/tests.rs::a_page_that_fails_validation_writes_nothing_and_spends_the_error_budget`, `puller/tests.rs::every_request_goes_to_the_pinned_origin_presenting_a_signed_capability`, `puller/tests.rs::an_unsubscribe_during_the_refresh_stays_removed` and `puller/tests.rs::a_stale_revival_is_refused_and_its_hash_remembered`. Worker: `worker/tests.rs::validation_failures_spend_the_error_budget_and_open_the_circuit`, `worker/tests.rs::a_spent_cpu_budget_queues_the_job_without_failing_it` and `worker/tests.rs::the_deadline_is_half_the_lease`. Storage: `pulled/conformance.rs::a_page_past_a_subscribers_budget_writes_nothing`. Hints: `federation_hints.rs::a_verified_hint_is_answered_the_same_whatever_became_of_it` and `hints/tests.rs::a_report_signature_never_verifies_as_a_hint`; sending them: `sender/tests.rs::a_changed_album_is_hinted_once_to_each_peer_holding_a_grant` and `sender/tests.rs::what_is_sent_verifies_as_the_receiving_side_verifies_it`. Degraded albums: `subscriptions.rs::an_album_whose_pulls_fail_for_thirty_days_is_degraded_until_one_succeeds`. Refusals: `rejected_hashes/conformance.rs::the_table_evicts_at_its_cap`. Reads: `subscriptions.rs::a_pulled_album_reads_only_for_its_live_subscribers_and_says_nothing_to_anyone_else`.
 
 The CBOR decoders a pull reaches have fuzz targets in `capsule-core/fuzz`. No fuzz target drives a whole page.
 

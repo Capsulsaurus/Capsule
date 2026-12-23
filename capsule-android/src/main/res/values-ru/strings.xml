@@ -2245,6 +2245,8 @@
     <string name="share_scope_asset">Общий объект</string>
     <string name="share_unavailable_body">Возможно, срок её действия истёк, она отозвана или никогда не существовала.</string>
     <string name="share_unavailable_title">Ссылка недоступна</string>
+    <string name="share_unusable_body">Часть ссылки отсутствует, или она создана в более старой версии Capsule. Попросите новую ссылку у того, кто её отправил.</string>
+    <string name="share_unusable_title">Эту ссылку нельзя открыть</string>
     <string name="share_viewer_opening">Открытие общей ссылки…</string>
     <string name="share_viewer_readonly_badge">Только просмотр</string>
     <string name="sharing_album_title">Название альбома</string>

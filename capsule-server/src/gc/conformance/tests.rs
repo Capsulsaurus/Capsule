@@ -55,6 +55,18 @@ async fn a_shared_blob_survives_purging_one_holder() {
     .await;
 }
 
+/// #1372 over the in-memory index, share store and mark store. The Postgres stores run in
+/// `index::postgres`'s container case.
+#[tokio::test]
+async fn a_link_neither_serves_nor_keeps_purged_bytes() {
+    super::a_link_neither_serves_nor_keeps_purged_bytes(
+        std::sync::Arc::new(crate::index::memory::InMemoryAssetIndex::new()),
+        std::sync::Arc::new(crate::share::InMemoryShares::new()),
+        std::sync::Arc::new(InMemoryCollection::default()),
+    )
+    .await;
+}
+
 /// Declares one test per collector case, on a fresh mark store each.
 macro_rules! collector_cases {
     ($($case:ident),+ $(,)?) => {

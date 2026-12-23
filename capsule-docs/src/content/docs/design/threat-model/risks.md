@@ -197,11 +197,11 @@ R6 (planned #1746). Swift takes the dedup digest from the core. Until it does, :
 
 :::rules[Mitigation]{complete}
 
-R7 (planned #1371). :rule[T1] covers the canonical encoding every signed record uses, the peering channel has golden fixtures (:rule[design/peering#W8]), and a contract test sends the wasm-produced drop request to the real server route.
+R7. :rule[T1] covers the canonical encoding every signed record uses, the peering channel has golden fixtures (:rule[design/peering#W8]), and one committed vector pins the drop passphrase proof the browser makes and the real server route admits.
 
 :::
 
-**Status.** Open: the encoding has its vectors (`capsule-core/src/cbor/tests.rs::canonical_bytes_match_the_independent_vectors`) and the peering channel its fixtures, and the drop passphrase proof is broken ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). **Owner:** [](/design/metadata/#canonical-cbor-encoding).
+**Status.** Mitigated. The encoding has its vectors (`capsule-core/src/cbor/tests.rs::canonical_bytes_match_the_independent_vectors`). **Owner:** [](/design/metadata/#canonical-cbor-encoding).
 
 ### The protocol date is restated
 

@@ -344,6 +344,12 @@ pub const FEDERATED_HINTS: Budget = Budget::new(600, SignedDuration::from_hours(
 pub const FEDERATED_HINT_NONCE: Budget =
     Budget::new(1, crate::federation::hints::HINT_NONCE_WINDOW);
 
+/// One use of one passphrase proof's nonce, per upload link (#1473).
+///
+/// A limit of one over [`PROOF_NONCE_WINDOW`](crate::drop::PROOF_NONCE_WINDOW): the second proof
+/// carrying a nonce inside the span its first could still be fresh in is a replay.
+pub const DROP_PROOF_NONCE: Budget = Budget::new(1, crate::drop::PROOF_NONCE_WINDOW);
+
 /// Capability mints per account (#529).
 ///
 /// Sixty an hour. An owner sharing an album mints one grant per peer; sixty is an owner sharing

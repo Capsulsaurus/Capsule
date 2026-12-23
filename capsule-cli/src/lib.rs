@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use capitalize::Capitalize;
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::domain::ImportMode;
+use capsule_core::drop::LinkCaps;
 use capsule_library::file_metadata::FileMetadata;
 use capsule_library::import::{
     CancellationToken, DefaultAlbumContext, ImportConfig, ImportOutcome, ImportProgressEvent,
@@ -24,10 +25,10 @@ use capsule_library::places::Languages;
 use capsule_library::places::datasets::{Catalogue, DatasetStore, Selection};
 use capsule_sdk::cache_budget::DesktopConnectionClass;
 use cli::{
-    AuthCommands, CacheCommands, CameraCommands, Cli, Commands, EditCommands, EditLibraryArgs,
-    FederationCommands, ImportProviderArg, LabelArgs, LabelCommands, LibraryCommands, PathArgs,
-    PeerCommands, PlacesCommands, RegionCommands, RepairCommands, ShareCommands, SyncCommands,
-    TrashCommands,
+    AuthCommands, CacheCommands, CameraCommands, Cli, Commands, DropCommands, DropLinkCommands,
+    EditCommands, EditLibraryArgs, FederationCommands, ImportProviderArg, LabelArgs, LabelCommands,
+    LibraryCommands, PathArgs, PeerCommands, PlacesCommands, RegionCommands, RepairCommands,
+    ShareCommands, SyncCommands, TrashCommands,
 };
 use colored::*;
 use dialoguer::{Confirm, Input, Password};
@@ -47,6 +48,7 @@ pub mod cull;
 pub mod db;
 pub mod demo;
 mod docs;
+pub mod drop_links;
 pub mod edit;
 pub mod federation;
 pub mod i18n;
@@ -998,7 +1000,46 @@ async fn dispatch(command: Commands) -> Result<()> {
                 })
                 .await?;
             }
+            ShareCommands::Open {
+                url,
+                out,
+                link_passphrase_stdin,
+                json,
+            } => share_open(&url, &out, link_passphrase_stdin, json).await?,
             ShareCommands::Revoke { opaque_id, json } => share_revoke(&opaque_id, json).await?,
+        },
+
+        // ── Drop ──────────────────────────────────────────────────────────
+        Commands::Drop {
+            command: DropCommands::Link { command },
+        } => match command {
+            DropLinkCommands::Create {
+                library,
+                expires_at,
+                max_total_bytes,
+                max_file_count,
+                max_file_size,
+                single_use,
+                passphrase_stdin,
+                protect,
+                link_passphrase_stdin,
+                json,
+            } => {
+                let caps = LinkCaps {
+                    expires_at,
+                    max_total_bytes,
+                    max_file_count,
+                    max_file_size,
+                    single_use,
+                };
+                let mut ws = open_workspace(&library, passphrase_stdin)?;
+                let passphrase = link_passphrase(protect, link_passphrase_stdin)?;
+                drop_link_create(&mut ws, caps, passphrase.as_deref(), json).await?;
+            }
+            DropLinkCommands::List { json } => drop_link_list(json).await?,
+            DropLinkCommands::Revoke { opaque_id, json } => {
+                drop_link_revoke(&opaque_id, json).await?;
+            }
         },
 
         // ── Federation ────────────────────────────────────────────────────
@@ -1576,7 +1617,7 @@ struct ActivityReport {
     events: Vec<remote::ActivityEntry>,
 }
 
-/// What `capsule share revoke --json` prints.
+/// What `capsule share revoke --json` and `capsule drop link revoke --json` print.
 #[derive(Debug, serde::Serialize)]
 struct RevokeReport {
     /// The opaque id of the link that no longer opens.
@@ -3100,6 +3141,105 @@ async fn trash_workspace(
     Ok(())
 }
 
+/// The passphrase of a share or upload link: none without `--protect`, else read from stdin or
+/// asked for twice.
+fn link_passphrase(protect: bool, stdin: bool) -> Result<Option<String>> {
+    Ok(if !protect {
+        None
+    } else if stdin {
+        Some(read_password(
+            Some("--link-passphrase-stdin"),
+            String::new(),
+        )?)
+    } else {
+        Some(
+            Password::new()
+                .with_prompt("Link passphrase (the recipient types it to open the link)")
+                .with_confirmation(
+                    "Repeat the link passphrase",
+                    "The two link passphrases do not match.",
+                )
+                .interact()
+                .map_err(|e| eyre!("Failed to read password: {e}"))?,
+        )
+    })
+}
+
+/// `capsule drop link create`: issue an upload link with the limits `caps` and print its URL.
+async fn drop_link_create(
+    ws: &mut Workspace,
+    caps: LinkCaps,
+    passphrase: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    progress(
+        json,
+        format!("Issuing an upload link on {}…", remote.sync_endpoint).green(),
+    );
+    let now = jiff::Timestamp::now();
+    let issued = drop_links::create(&remote, &store, ws, caps, passphrase, now)
+        .await
+        .map_err(|error| {
+            eyre!(
+                "Upload link not issued: {}",
+                drop_links::describe_error(&error)
+            )
+        })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&issued)?);
+    } else {
+        drop_links::render_issued(&issued);
+    }
+    Ok(())
+}
+
+/// `capsule drop link list`: the account's upload links, oldest first.
+async fn drop_link_list(json: bool) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let links = drop_links::list(&remote, &store).await.map_err(|error| {
+        eyre!(
+            "Upload links not listed: {}",
+            drop_links::describe_error(&error)
+        )
+    })?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&links)?);
+    } else {
+        drop_links::render_list(&links, jiff::Timestamp::now());
+    }
+    Ok(())
+}
+
+/// `capsule drop link revoke`: stop the link `opaque_id` from taking files.
+async fn drop_link_revoke(opaque_id: &str, json: bool) -> Result<()> {
+    let remote = remote::RemoteConfig::from_env();
+    let store = session_store()?;
+    let opaque_id = drop_links::revoke(&remote, &store, opaque_id)
+        .await
+        .map_err(|error| {
+            eyre!(
+                "Upload link not revoked: {}",
+                drop_links::describe_error(&error)
+            )
+        })?;
+    if json {
+        let report = RevokeReport {
+            opaque_id,
+            revoked: true,
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        println!(
+            "{}",
+            format!("Upload link {opaque_id} takes no more files.").green()
+        );
+    }
+    Ok(())
+}
+
 /// The flags of one `capsule share create` run.
 #[derive(Debug)]
 struct ShareCreateRun<'a> {
@@ -3135,25 +3275,7 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
     let remote = remote::RemoteConfig::from_env();
     let store = session_store()?;
     let mut ws = open_workspace(library, passphrase_stdin)?;
-    let passphrase = if !protect {
-        None
-    } else if link_passphrase_stdin {
-        Some(read_password(
-            Some("--link-passphrase-stdin"),
-            String::new(),
-        )?)
-    } else {
-        Some(
-            Password::new()
-                .with_prompt("Link passphrase (the recipient types it to open the link)")
-                .with_confirmation(
-                    "Repeat the link passphrase",
-                    "The two link passphrases do not match.",
-                )
-                .interact()
-                .map_err(|e| eyre!("Failed to read password: {e}"))?,
-        )
-    };
+    let passphrase = link_passphrase(protect, link_passphrase_stdin)?;
     let request = share::CreateRequest {
         scope,
         expires_at,
@@ -3175,6 +3297,36 @@ async fn share_create(run: ShareCreateRun<'_>) -> Result<()> {
         }
         Err(error) => Err(eyre!(
             "Share link not issued: {}",
+            share::describe_error(&error)
+        )),
+    }
+}
+
+/// `capsule share open`: save the files the link at `url` shows to the folder `out`.
+///
+/// With `json`, stdout carries exactly one document, the [`share::OpenedShare`].
+async fn share_open(url: &str, out: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
+    let passphrase = || {
+        if passphrase_stdin {
+            read_password(Some("--link-passphrase-stdin"), String::new())
+        } else {
+            Password::new()
+                .with_prompt("Link passphrase (whoever sent you the link has it)")
+                .interact()
+                .map_err(|e| eyre!("Failed to read password: {e}"))
+        }
+    };
+    match share::open(url, out, passphrase).await {
+        Ok(opened) if json => {
+            println!("{}", serde_json::to_string_pretty(&opened)?);
+            Ok(())
+        }
+        Ok(opened) => {
+            share::render_opened(&opened, out);
+            Ok(())
+        }
+        Err(error) => Err(eyre!(
+            "Share link not opened: {}",
             share::describe_error(&error)
         )),
     }
@@ -3296,7 +3448,18 @@ async fn federation_list(json: bool) -> Result<()> {
         } else {
             "lapsed: post a fresh invite to resume".yellow()
         };
-        println!("{}  {}  {state}", entry.peer, entry.album_id.bold());
+        let failing = match &entry.failing_since {
+            Some(since) if entry.degraded => {
+                format!("  degraded: every pull has failed since {since}").red()
+            }
+            Some(since) => format!("  every pull has failed since {since}").yellow(),
+            None => "".normal(),
+        };
+        println!(
+            "{}  {}  {state}{failing}",
+            entry.peer,
+            entry.album_id.bold()
+        );
     }
     Ok(())
 }
