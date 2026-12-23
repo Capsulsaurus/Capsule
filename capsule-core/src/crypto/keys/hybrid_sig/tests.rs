@@ -131,3 +131,21 @@ fn verifying_key_serde_round_trips() {
     let back: HybridVerifyingKey = crate::cbor::from_slice(&bytes).unwrap();
     assert_eq!(back, vk);
 }
+
+/// Ed25519 is deterministic, so a release of its crate that changed one byte here would change
+/// every signature Capsule writes. Produced by `ed25519-dalek` 2.
+#[test]
+fn ed25519_half_is_pinned() {
+    let sk = fixed_key();
+    assert_eq!(
+        hex::encode(sk.verifying_key().classical_bytes()),
+        "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+    );
+    let ClassicalSignature::Ed25519(ed) = sk.sign(b"asset manifest bytes").classical else {
+        unreachable!("software key is Ed25519");
+    };
+    assert_eq!(
+        hex::encode(ed),
+        "00eb5cd1f2b9d506f9ba6f267c9a3cc14026e87f4ca6dc97861e661a8e2d0db1a14faa1d2ab9ee451601253ad83cfd4558060b89e48b5b45c2e268a52449ac00"
+    );
+}

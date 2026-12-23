@@ -26,7 +26,7 @@ use ed25519_dalek::{
 };
 use ml_dsa::{
     B32, EncodedSignature, EncodedVerifyingKey, Keypair as _, MlDsa65, Signature as MlSignature,
-    Signer as _, SigningKey as MlSigningKey, Verifier as _, VerifyingKey as MlVerifyingKey,
+    SigningKey as MlSigningKey, VerifyingKey as MlVerifyingKey,
 };
 use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -245,7 +245,7 @@ impl HybridVerifyingKey {
     fn classical_bytes(&self) -> Vec<u8> {
         match &self.classical {
             ClassicalVerifyingKey::Ed25519(vk) => vk.to_bytes().to_vec(),
-            ClassicalVerifyingKey::EcdsaP256(vk) => vk.to_encoded_point(true).as_bytes().to_vec(),
+            ClassicalVerifyingKey::EcdsaP256(vk) => vk.to_sec1_point(true).as_bytes().to_vec(),
         }
     }
 
@@ -311,7 +311,7 @@ impl std::fmt::Debug for HybridVerifyingKey {
             ClassicalVerifyingKey::EcdsaP256(vk) => write!(
                 f,
                 "HybridVerifyingKey(p256={})",
-                hex::encode(vk.to_encoded_point(true).as_bytes())
+                hex::encode(vk.to_sec1_point(true).as_bytes())
             ),
         }
     }

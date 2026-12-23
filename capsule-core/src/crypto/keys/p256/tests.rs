@@ -105,3 +105,36 @@ fn p256_hybrid_round_trip_and_directory_dispatch() {
     let ed_sig = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]).sign(msg);
     assert!(!entry.dsk_public.verify(msg, &ed_sig));
 }
+
+/// What a P-256 key wrote stays readable: these bytes were produced by `p256` 0.13, and a release
+/// that encodes a key, signs or verifies differently would strand every enrolled device.
+#[test]
+fn p256_encodings_and_signatures_are_pinned() {
+    const MSG: &[u8] = b"asset manifest bytes";
+    let element = MockP256Element::new([7u8; 32], false);
+    let point = element.classical_public_key("k".into()).unwrap();
+    assert_eq!(
+        hex::encode(&point),
+        "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3"
+    );
+
+    // RFC 6979 makes the nonce a function of the key and the message, so the signature is fixed.
+    let der = element.sign_classical("k".into(), MSG.to_vec()).unwrap();
+    assert_eq!(
+        hex::encode(&der),
+        "30460221009e67631b669abd71a647f88327c0b8183ccdb7c400dfedf51f3aa5204cec0f7d022100d9930402962087abf60910ddca01a7b112d80ae73865d7d42cf4b78be45d8e00"
+    );
+
+    let signer = P256HybridSigningKey::enroll(Arc::new(element), "k".into(), &[3u8; 32]).unwrap();
+    let vk = signer.verifying_key();
+    assert_eq!(
+        hex::encode(&vk.to_bytes()[..33]),
+        "031e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896e"
+    );
+    let ml = signer.ml.sign(MSG).encode().to_vec();
+    assert!(vk.verify(MSG, &HybridSignature::from_p256_halves(der, ml.clone())));
+
+    // The same signature with `n - s`: a secure element emits either form, and both verify.
+    let twin = hex::decode("30450221009e67631b669abd71a647f88327c0b8183ccdb7c400dfedf51f3aa5204cec0f7d0220266cfbfc69df785509f6ef2235fe584eaa0eefc66eb1c6b0c6c5133718059751").unwrap();
+    assert!(vk.verify(MSG, &HybridSignature::from_p256_halves(twin, ml)));
+}

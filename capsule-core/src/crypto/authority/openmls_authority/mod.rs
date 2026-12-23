@@ -61,8 +61,8 @@ use openmls::group::{
     CommitMessageBundle, GroupId, MlsGroup, MlsGroupJoinConfig, StagedCommit, StagedWelcome,
 };
 use openmls::prelude::{
-    Capabilities, Ciphersuite, LeafNodeIndex, LeafNodeParameters, MlsMessageBodyIn, MlsMessageIn,
-    MlsMessageOut, ProcessedMessageContent,
+    Capabilities, Ciphersuite, CredentialType, LeafNodeIndex, LeafNodeParameters, MlsMessageBodyIn,
+    MlsMessageIn, MlsMessageOut, ProcessedMessageContent,
 };
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider;
@@ -96,17 +96,17 @@ pub(crate) const PINNED_CIPHERSUITE: Ciphersuite =
 pub const PINNED_CIPHERSUITE_ID: u16 = 0x004D;
 
 /// The leaf-node capabilities every Capsule key package and founding leaf advertises: exactly
-/// [`PINNED_CIPHERSUITE`], with OpenMLS's defaults for versions, extensions, proposals and
-/// credentials.
+/// [`PINNED_CIPHERSUITE`] and the basic credential that carries the leaf binding, with no
+/// extension and no proposal beyond what RFC 9420 requires of everyone.
 ///
-/// Set explicitly because OpenMLS 0.9 lists the X-Wing suite in its *default* capabilities only
-/// under its own `draft-ietf-mls-pq-ciphersuites` feature, which Capsule enables on the leaf
-/// crates instead (see `capsule-core/Cargo.toml`). Without this a leaf would not claim the suite
-/// its group runs, and every add would fail `CiphersuiteNotInCapabilities`. Member commits keep
-/// the leaf's existing capabilities, so the key package and the founder are the only two sites.
+/// Set explicitly so that OpenMLS checks the leaf against this list and refuses to build one that
+/// uses anything else. Capabilities left unset are widened to whatever the leaf happens to use.
+/// Member commits keep the leaf's existing capabilities, so the key package and the founder are
+/// the only two sites.
 pub(crate) fn pinned_capabilities() -> Capabilities {
     Capabilities::builder()
         .ciphersuites(vec![PINNED_CIPHERSUITE])
+        .credentials(vec![CredentialType::Basic])
         .build()
 }
 
@@ -1013,7 +1013,7 @@ impl OpenMlsAuthority {
     /// Deterministic for a fixed epoch; the album id is the exporter context so two albums never
     /// collide at the same epoch.
     pub fn export_current_amk(&self) -> Result<[u8; AMK_LEN]> {
-        let bytes = self
+        let secret = self
             .group
             .export_secret(
                 self.identity.provider.crypto(),
@@ -1022,9 +1022,10 @@ impl OpenMlsAuthority {
                 AMK_LEN,
             )
             .map_err(|e| OpenMlsAuthorityError::Export(format!("{e:?}")))?;
+        let bytes = secret.as_slice();
         bytes
             .try_into()
-            .map_err(|v: Vec<u8>| OpenMlsAuthorityError::AmkLength(v.len()))
+            .map_err(|_| OpenMlsAuthorityError::AmkLength(bytes.len()))
     }
 
     // ── Key-delivery construction + application ──────────────────────────────

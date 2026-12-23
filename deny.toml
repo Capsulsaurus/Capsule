@@ -86,30 +86,6 @@ allow = ["CC-BY-4.0", "OGDL-Taiwan-1.0"]
 # blocker clears is how the gate proves the advisory gone.
 unmaintained = "all"
 ignore = [
-    # curve25519-dalek 4.2.0 is required (`^4`) by ed25519-dalek 2 and x25519-dalek 2, and
-    # openmls_basic_credential 0.6.0, the latest release, holds that line; the fix is 5.1.0,
-    # which the graph's 5.x copy is on. 4.2.0 selects the faulty AVX-512 backend only when
-    # compiled with `--cfg curve25519_dalek_backend="unstable_avx512"` on nightly, which nothing
-    # here sets. Do not set it while this entry stands. Remove in #1417.
-    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.2.0 via ed25519-dalek 2 and x25519-dalek 2, held by openmls_basic_credential 0.6.0 (latest); needs an explicit avx512 cfg that nothing sets; tracked in #1417" },
-
-    # openmls_libcrux_crypto 0.4.0, the latest release, pins libcrux-hmac-drbg to 0.0.1
-    # (`"0.0.1"`) and hpke-rs-libcrux to 0.7, which pins libcrux-kem to `=0.0.9`. The fixes
-    # (0.0.2, 0.0.10) are unreachable until a provider release admits them; all three are
-    # panics on the client MLS path. Remove these entries in #646.
-    { id = "RUSTSEC-2026-0329", reason = "libcrux-hmac-drbg 0.0.1: pinned by openmls_libcrux_crypto 0.4.0 (latest); tracked in #646" },
-    { id = "RUSTSEC-2026-0330", reason = "libcrux-kem 0.0.9: pinned by hpke-rs-libcrux 0.7 via openmls_libcrux_crypto 0.4.0 (latest); tracked in #646" },
-    { id = "RUSTSEC-2026-0331", reason = "libcrux-kem 0.0.9: pinned by hpke-rs-libcrux 0.7 via openmls_libcrux_crypto 0.4.0 (latest); tracked in #646" },
-
-    # crypto-bigint 0.5.5 is pinned through elliptic-curve 0.13 by p256 0.13 and p384 0.13.
-    # It is a timing side channel in constant-time arithmetic, and Capsule's own key code
-    # runs on it: capsule-core and capsule-library depend on p256 0.13 directly (the hybrid
-    # DSK's ECDSA half and the hybrid DEK's ECDH half), and capsule-sdk as a dev-dependency,
-    # although p256 0.14 is released. openmls_basic_credential 0.6.0, the latest release,
-    # also requires p256/p384 0.13, so bumping those three crates alone does not clear the
-    # advisory. Remove this entry in #881, which bumps them and waits on openmls.
-    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 via p256 0.13 (direct in capsule-core, capsule-library, capsule-sdk dev) and p256/p384 0.13 pinned by openmls_basic_credential 0.6.0 (latest); tracked in #881" },
-
     # quick-xml 0.40.1 is required (`0.40`) by gamut-xmp 1.0.0, which the pinned rawshift
     # revision reaches through gamut-metadata on capsule-core's `media` metadata path. Both
     # advisories are denial of service on a crafted document; the key-free server decodes

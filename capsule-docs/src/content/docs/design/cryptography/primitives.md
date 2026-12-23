@@ -287,6 +287,8 @@ The suite is `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, codepoint `0x004D`
 
 M1. Every group runs `0x004D`, and every leaf advertises that suite and no other. A test pins the codepoint, so an upgrade of OpenMLS cannot change it silently.
 
+M2. The suite's key pairs are derived as [draft-ietf-hpke-pq](https://datatracker.ietf.org/doc/draft-ietf-hpke-pq/) says. OpenMLS 0.9 and earlier derived others under the same codepoint, and the option that brings those back stays off: a group whose members derive differently refuses the next commit that carries new keys.
+
 :::
 
 ### Randomness
@@ -304,11 +306,11 @@ R1. Keys, salts and nonces that Capsule draws come from the operating system's g
 - Hash: `capsule-core/src/crypto/hash/tests.rs::kat_abc`, `kat_empty` and `kat_million_a`.
 - HKDF wiring: `kdf/tests.rs::golden_vector_pins_the_wiring`.
 - STREAM, against an independent AES-GCM: `encryption/stream/tests.rs::known_answer_vectors`.
-- X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. The P-256 variant has no independent vector.
+- X-Wing, against the draft's first vector: `keys/kem/tests.rs::xwing_known_answer_vector`. The P-256 variant has no independent vector, so `keys/kem_p256/tests.rs::p256_hybrid_encapsulation_is_pinned` holds it to its own earlier output.
 - Hybrid signatures: `keys/hybrid_sig/tests.rs::corrupting_only_the_ed25519_half_is_rejected` and `corrupting_only_the_mldsa_half_is_rejected`.
 - Suites: `primitives/tests.rs::suite_id_round_trip_dispatches_to_exactly_one_row` and `unknown_suite_ids_fail_closed`.
 - Seals: `keys/master/tests.rs::a_seal_opens_only_for_its_own_purpose_and_context`.
-- MLS suite: `authority/openmls_authority/tests.rs::ciphersuite_is_pinned_xwing_0x004d`.
+- MLS suite: `authority/openmls_authority/tests.rs::ciphersuite_is_pinned_xwing_0x004d` and `hpke_keys_are_derived_as_the_hpke_pq_draft_says`.
 
 Not tested: the Argon2id bounds (unbuilt), and the compiled-in ML-DSA against published vectors.
 
