@@ -298,7 +298,7 @@ fn seals_under_the_amk_and_opens_only_for_its_album() {
     let amk = Amk::from_bytes([7; 32]);
     let mut doc = named("Trip", "2026-05-31T10:00:00Z", DEV_A);
     doc.sign(Author::TEST, &ik()).unwrap();
-    let wire = doc.seal(&amk).unwrap();
+    let wire = doc.seal(&amk, crate::crypto::keys::AmkVersion(1)).unwrap();
     // The plaintext name never appears in the sealed bytes.
     assert!(!wire.windows(4).any(|w| w == b"Trip"));
     let opened = AlbumDocV1::open_sealed(&wire, &amk, &ALBUM, ALBUM_DOC_SCHEMA_V1).unwrap();

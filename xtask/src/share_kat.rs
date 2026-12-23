@@ -20,10 +20,10 @@ use std::path::Path;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix};
+use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, StreamId, encrypt_asset_vec_with_prefix};
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridSigningKey;
-use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::sharing::{
     LINK_SECRET_LEN, LinkKeys, OPAQUE_ID_LEN, ScopeKind, ScopeMaterial, SharedAsset,
     encapsulate_scope, publish_share,
@@ -34,14 +34,6 @@ use uuid::Uuid;
 
 /// The passphrase the passphrase-protected link is sealed under.
 const PASSPHRASE: &str = "correct horse battery staple";
-
-/// Small Argon2id params keep the fixture generation and the bun unwrap quick; the cost is
-/// self-describing in the wrapped material, so the recipient uses these same params.
-const ARGON: Argon2Params = Argon2Params {
-    mem_kib: 64,
-    t_cost: 1,
-    p_cost: 1,
-};
 
 const OPAQUE_ID: [u8; OPAQUE_ID_LEN] = [0x5E; OPAQUE_ID_LEN];
 
@@ -56,7 +48,11 @@ impl Asset {
     fn new(asset_id: Uuid, tag: u8, plaintext: &[u8]) -> Self {
         let file_key = [tag; 32];
         let nonce_prefix = [tag; NONCE_PREFIX_LEN];
-        let (_, ciphertext) = encrypt_asset_vec_with_prefix(&file_key, nonce_prefix, plaintext);
+        let (_, ciphertext) = encrypt_asset_vec_with_prefix(
+            &file_key,
+            StreamId::without_epoch(nonce_prefix),
+            plaintext,
+        );
         Self {
             record: SharedAsset {
                 asset_id,
@@ -93,7 +89,9 @@ fn served_link(
             .map(|asset| (asset.record.asset_id, asset.file_key.into()))
             .collect(),
     };
-    let wrapped = encapsulate_scope(&material, &keys.secret, &OPAQUE_ID, passphrase, ARGON)
+    // The cheapest cost a shipping build accepts, since the browser opens this with one.
+    let argon = DeviceTier::LowRam.params();
+    let wrapped = encapsulate_scope(&material, &keys.secret, &OPAQUE_ID, passphrase, argon)
         .context("seal the scope")?;
     let publication = publish_share(
         &wrapped,

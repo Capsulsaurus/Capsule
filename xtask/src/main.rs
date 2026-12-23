@@ -48,6 +48,7 @@ mod architecture;
 mod bench_apps;
 mod bindings_surface;
 mod doc_tables;
+#[cfg(any(test, feature = "kat"))]
 mod drop_kat;
 mod i18n;
 mod i18n_guard;
@@ -56,6 +57,7 @@ mod place_datasets;
 mod rust_sources;
 mod screenshot;
 mod screenshot_tui;
+#[cfg(any(test, feature = "kat"))]
 mod share_kat;
 mod signature_coverage;
 mod test_layout;
@@ -74,9 +76,11 @@ use toml_edit::Item;
 const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | doc-tables [--check] | place-datasets <index-v3.json> | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png> | screenshot-tui>";
 
 /// Default output path (repo-relative) for the share-link KAT fixture the bun test consumes.
+#[cfg(any(test, feature = "kat"))]
 const SHARE_KAT_OUT: &str = "capsule-web/src/generated/share-kat.json";
 
 /// Default output path (repo-relative) for the guest-drop KAT fixture the bun test consumes.
+#[cfg(any(test, feature = "kat"))]
 const DROP_KAT_OUT: &str = "capsule-web/src/generated/drop-kat.json";
 
 fn main() -> Result<()> {
@@ -111,10 +115,16 @@ fn main() -> Result<()> {
             };
             translate_readme::run(&repo_root(), mode)
         }
+        #[cfg(not(any(test, feature = "kat")))]
+        Some(kat @ ("share-kat" | "drop-kat")) => {
+            bail!("`{kat}` is built only with `--features kat`; run `mise run {kat}`")
+        }
+        #[cfg(any(test, feature = "kat"))]
         Some("share-kat") => {
             let out = args.next().unwrap_or_else(|| SHARE_KAT_OUT.to_string());
             share_kat::run(&repo_root(), &out)
         }
+        #[cfg(any(test, feature = "kat"))]
         Some("drop-kat") => {
             let out = args.next().unwrap_or_else(|| DROP_KAT_OUT.to_string());
             drop_kat::run(&repo_root(), &out)

@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -175,8 +175,42 @@ const STEP_1_TO_2: Step = Step {
     ddl: &[Ddl::Always(SYNC_CONTINUITY)],
 };
 
+/// Whether each asset was verified ([`crate::syncverify`]), the wrapped file key its head binds,
+/// which the record after it has to keep, and the entries that were not verified.
+///
+/// An asset synced before this step was listed unverified, and the store did not keep its record. So
+/// it starts as not verified, and the feed is drained again from its start, as a resync is: the next
+/// sync is served every asset's head and judges it. `synced_held` keeps such an entry as it was
+/// served: its record, what else the row needs once it verifies, and why it does not yet.
+const SYNC_VERDICT: &str = "
+ALTER TABLE synced_assets ADD COLUMN verified BOOLEAN NOT NULL DEFAULT 0;
+ALTER TABLE synced_assets ADD COLUMN wrapped_key BLOB;
+CREATE TABLE IF NOT EXISTS synced_held (
+    asset_id TEXT NOT NULL PRIMARY KEY,
+    album_id TEXT NOT NULL,
+    sync_seq BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    original_held BOOLEAN NOT NULL,
+    original BLOB,
+    record BLOB NOT NULL,
+    state TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+UPDATE synced_assets SET sync_seq = 0;
+UPDATE sync_cursor SET cursor = x'', resyncing = 1;
+";
+
+/// v2 → v3: only a verified asset is listed.
+const STEP_2_TO_3: Step = Step {
+    from: 2,
+    to: 3,
+    name: "v2_to_v3_sync_verdict",
+    ddl: &[Ddl::Always(SYNC_VERDICT)],
+};
+
 /// Every shipped step, in ascending order. Append only.
-pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1, STEP_1_TO_2];
+pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1, STEP_1_TO_2, STEP_2_TO_3];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that
 /// must still be there. The first created only the dormant tables adoption drops; the last added

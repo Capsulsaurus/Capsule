@@ -78,6 +78,6 @@ fn the_message_of_a_kind_is_pinned() {
     let contexts: Vec<_> = SignedKind::ALL.iter().map(|kind| kind.context()).collect();
     assert_eq!(
         crate::crypto::hash::hash_bytes(contexts.join("\n").as_bytes()).to_hex(),
-        "63b5e8e5ed9744a7e7bd78ac6d335ea90ef34479c44de03369fa568216650dfe"
+        "e61f1c439f46ad815251853168df18c6375694ec08b051279efb7ea773a9ec7a"
     );
 }

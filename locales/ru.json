@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "Это значение шифрования уже использовалось для этого элемента, поэтому файл не принят. Его нужно зашифровать заново.",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "Загрузка рассинхронизировалась и повторно выравнивается.",
     "origin": "machine",

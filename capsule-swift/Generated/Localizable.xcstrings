@@ -176477,6 +176477,88 @@
         }
       }
     },
+    "error.upload.nonce_reused": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استخدم هذا العنصر قيمة التشفير هذه من قبل، لذا لم يُحفظ الملف. يجب تشفيره من جديد."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Für dieses Element wurde dieser Verschlüsselungswert schon verwendet, daher wurde die Datei nicht angenommen. Sie muss neu verschlüsselt werden."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item has already used this encryption value, so the file was not accepted. It must be encrypted again."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este elemento ya usó este valor de cifrado, así que no se aceptó el archivo. Hay que cifrarlo de nuevo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cet élément a déjà utilisé cette valeur de chiffrement, le fichier n'a donc pas été accepté. Il doit être chiffré à nouveau."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस आइटम के लिए यह एन्क्रिप्शन मान पहले ही इस्तेमाल हो चुका है, इसलिए फ़ाइल स्वीकार नहीं की गई। इसे फिर से एन्क्रिप्ट करना होगा।"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Questo elemento ha già usato questo valore di cifratura, quindi il file non è stato accettato. Deve essere cifrato di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目ではこの暗号化の値がすでに使われているため、ファイルは受け付けられませんでした。もう一度暗号化する必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 항목에 이미 사용된 암호화 값이어서 파일을 받지 않았습니다. 다시 암호화해야 합니다."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Este item já usou este valor de criptografia, então o arquivo não foi aceito. Ele precisa ser criptografado novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Это значение шифрования уже использовалось для этого элемента, поэтому файл не принят. Его нужно зашифровать заново."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该项目已使用过此加密值，因此未接受该文件。需要重新加密。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該項目已使用過此加密值，因此未接受該檔案。需要重新加密。"
+          }
+        }
+      }
+    },
     "error.upload.offset_mismatch": {
       "localizations": {
         "ar": {

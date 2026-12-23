@@ -320,6 +320,9 @@ naming every missing variable at once, without:
   cannot be rotated. It protects second factors from whoever copies the database or a dump of it, so keep it apart
   from both.
 
+- **Never lose `ATTESTATION_KEY_SEED`.** Clients trust the key it makes, and follow you to another
+  only when this one signs it in.
+
 Two more have defaults that suit only a server on your own machine, and `serve` does not warn about them:
 
 | Variable        | Set it to                                                                                                                     |
@@ -489,6 +492,22 @@ it recorded their blobs' sizes holds those references at size 0. Run
 each size in from the blob store.
 It is safe beside a running `serve`, and each repaired asset is sent to clients again. It exits
 non-zero when a blob is missing or empty and leaves that reference as it was.
+
+### Rotating the attestation key
+
+Clients trust the first key they see and accept a new one only when the old one signed it in. To
+replace the key without breaking that:
+
+1. Make a new seed: `openssl rand -base64 64 | tr -d '\n'`.
+2. With the server's environment and the new seed in `ATTESTATION_KEY_NEXT_SEED`, run
+   `capsule-server rotate-attestation-key > attestation-keys.json`. It changes nothing.
+3. Set `ATTESTATION_KEY_HISTORY` to that file's path, and `ATTESTATION_KEY_SEED` to the new seed, for
+   `serve` and for the maintenance commands, and restart. The file holds public keys only. Keep it: a
+   server that stops publishing a key its clients trust is refused.
+
+Once every host runs on the new seed, destroy the old one. If you lost the seed, no key can sign the
+next one in. Add an entry for the new key to the history without a `succession`, and give each user its
+`key_id`. They run `capsule server-keys --library PATH --trust KEY_ID`.
 
 ## Backups
 

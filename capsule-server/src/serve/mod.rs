@@ -133,6 +133,10 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
+use capsule_core::crypto::encryption::{
+    BlobHeader, BlobKind, CIPHERTEXT_CHUNK, HEADER_LEN, chunk_hash,
+};
+use kynos::response::range::source::ByteSource;
 
 pub mod authority;
 
@@ -597,7 +601,7 @@ async fn decide_over_holders(
 
 /// One blob, as a source Kynos can range over.
 ///
-/// A [`ByteSource`](kynos::response::range::source::ByteSource) rather than a path, which is
+/// A [`ByteSource`] rather than a path, which is
 /// what keeps ranged serving on the blob **port** instead of on the filesystem: an object-store
 /// adapter serves resumable ranges with nothing above it changing, and a test serves them out
 /// of a `BTreeMap`. Nothing here reads a whole blob into memory — the span asked for is the
@@ -632,7 +636,7 @@ impl BlobSource {
     }
 }
 
-impl kynos::response::range::source::ByteSource for BlobSource {
+impl ByteSource for BlobSource {
     type Error = BlobError;
 
     async fn complete_length(&self) -> Result<u64, Self::Error> {
@@ -659,5 +663,58 @@ impl kynos::response::range::source::ByteSource for BlobSource {
                 detail: format!("{} is no longer present", self.address),
             })?;
         Ok(Bytes::from(bytes))
+    }
+}
+
+/// The leaf hashes of a STREAM file's ciphertext chunks as a ranged source, derived from the
+/// stored bytes as they are asked for. Answering a range reads only the chunks it covers.
+pub struct ChunkHashSource {
+    blob: BlobSource,
+    chunks: u64,
+}
+
+impl ChunkHashSource {
+    /// The bytes of one leaf.
+    const LEAF: u64 = 32;
+
+    /// The hashes of the file `blob` serves, or `None` when it is no file of chunks: a metadata
+    /// blob, a manifest, or bytes this build cannot read the header of.
+    ///
+    /// # Errors
+    ///
+    /// The store's own failure to read the header.
+    pub async fn open(blob: BlobSource) -> Result<Option<Self>, BlobError> {
+        let body = blob.size.saturating_sub(HEADER_LEN as u64);
+        if body == 0 {
+            return Ok(None);
+        }
+        let first = blob.read_span(0, HEADER_LEN as u64 - 1).await?;
+        let is_file = BlobHeader::parse(&first).is_ok_and(|header| header.kind == BlobKind::Stream);
+        Ok(is_file.then(|| Self {
+            blob,
+            chunks: body.div_ceil(CIPHERTEXT_CHUNK as u64),
+        }))
+    }
+}
+
+impl ByteSource for ChunkHashSource {
+    type Error = BlobError;
+
+    async fn complete_length(&self) -> Result<u64, Self::Error> {
+        Ok(self.chunks * Self::LEAF)
+    }
+
+    async fn read_span(&self, first: u64, last: u64) -> Result<Bytes, Self::Error> {
+        let (from, to) = (first / Self::LEAF, last / Self::LEAF);
+        let mut leaves = Vec::new();
+        for index in from..=to {
+            let start = HEADER_LEN as u64 + index * CIPHERTEXT_CHUNK as u64;
+            let end = (start + CIPHERTEXT_CHUNK as u64).min(self.blob.size) - 1;
+            let chunk = self.blob.read_span(start, end).await?;
+            leaves.extend_from_slice(&chunk_hash(&chunk).0);
+        }
+        let skip = usize::try_from(first - from * Self::LEAF).unwrap_or(usize::MAX);
+        let len = usize::try_from(last - first + 1).unwrap_or(usize::MAX);
+        Ok(Bytes::from(leaves).slice(skip..skip + len))
     }
 }

@@ -145,7 +145,7 @@ fn seals_under_the_amk_and_opens_only_for_its_stack() {
     let mut doc = StackDocV1::new(STACK, ALBUM);
     doc.labels.add("burst".into(), add(DEV_A, 0));
     doc.sign(Author::TEST, &ik()).unwrap();
-    let wire = doc.seal(&amk).unwrap();
+    let wire = doc.seal(&amk, crate::crypto::keys::AmkVersion(1)).unwrap();
     let opened = StackDocV1::open_sealed(&wire, &amk, &STACK, STACK_DOC_SCHEMA_V1).unwrap();
     assert_eq!(opened, doc);
     assert!(StackDocV1::open_sealed(&wire, &amk, &ALBUM, STACK_DOC_SCHEMA_V1).is_err());

@@ -18,9 +18,13 @@ fn a_still_passed_by_its_head_alone_is_not_decoded() {
     let amk = Amk::from_bytes(keys.amks[&keys.current_epoch]);
     let asset_id = Uuid::from_u128(0xB16);
     let bytes = jpeg(32, 24, None);
-    let (original, _, _) =
-        capsule_core::crypto::encryption::encrypt_asset_rekey(&amk, &asset_id, &bytes, None)
-            .unwrap();
+    let (original, _, _) = capsule_core::crypto::encryption::encrypt_asset_rekey(
+        &amk,
+        &asset_id,
+        &bytes,
+        &mut capsule_core::crypto::encryption::Spent::new(AmkVersion(1)),
+    )
+    .unwrap();
     let exif = ExifExtract {
         width: Some(32),
         height: Some(24),

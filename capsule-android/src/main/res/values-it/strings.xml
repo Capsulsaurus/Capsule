@@ -2094,6 +2094,7 @@
     <string name="error_upload_malformed_request">La richiesta di caricamento è malformata.</string>
     <string name="error_upload_missing_checksum">Alla richiesta di caricamento mancava il checksum di integrità.</string>
     <string name="error_upload_missing_offset">Alla richiesta di caricamento mancava il marcatore di posizione.</string>
+    <string name="error_upload_nonce_reused">Questo elemento ha già usato questo valore di cifratura, quindi il file non è stato accettato. Deve essere cifrato di nuovo.</string>
     <string name="error_upload_offset_mismatch">Il caricamento si è desincronizzato e si sta riallineando.</string>
     <string name="error_upload_owner_not_permitted">Non puoi caricare per conto di questo utente.</string>
     <string name="error_upload_range_conflict">Parte di questo caricamento è già in corso. Ripresa in corso…</string>

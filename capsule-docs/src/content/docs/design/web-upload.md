@@ -121,7 +121,7 @@ The guest signs nothing, so nothing proves who sent a drop. What can be proved i
 
 U1. The sealed bytes a browser produces equal those the Rust implementation produces for the same inputs.
 
-U2 (planned #1357). The ciphertext carries a blob header whose epoch is 0, because the key is not derived from an album key.
+U2. The ciphertext carries a blob header whose epoch is 0, because the key is not derived from an album key.
 
 U4. The wrap key is `HKDF-SHA512` of the encapsulated secret, salted with the SHA-256 of the canonical CBOR of the opaque id, the suite, the media type, the plaintext and chunk sizes, the nonce prefix and the ciphertext hash. The server keeps and returns every one of these fields, so the owner needs nothing else to open a drop.
 

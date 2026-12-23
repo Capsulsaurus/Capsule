@@ -541,8 +541,8 @@ async fn a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused()
 
     // A refusal that happens *after* the charge — the quota — must refund.
     let fixture_full = Fixture::with_quota(capsule_server::quota::QuotaLimits::new(
-        20,
-        40,
+        100,
+        200,
         SignedDuration::from_hours(24),
     ));
     let full_bearer = fixture_full.bearer().await;
@@ -559,7 +559,7 @@ async fn a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused()
     assert_eq!(problem["code"], "error.quota.exceeded");
 
     // The link's one slot is still there, which is what the refund buys.
-    let small = payload(b'g', 20);
+    let small = payload(b'g', 100);
     create_drop(&fixture_full, &full_id, &small, StatusCode::CREATED).await;
 
     // And on the ordinary link, the second drop is refused for the cap rather than vanishing.
@@ -646,7 +646,7 @@ async fn an_unknown_expired_revoked_or_spent_link_is_one_answer() {
     // enumeration oracle exactly as on the share path.
     let fixture = Fixture::working();
     let bearer = fixture.bearer().await;
-    let bytes = payload(b'g', 64);
+    let bytes = payload(b'g', 128);
 
     let expired = opaque(2);
     provision(
@@ -873,7 +873,7 @@ async fn a_provision_that_carries_the_drop_key_is_refused() {
         .send()
         .await;
     assert!(refused.status().is_client_error(), "{}", refused.status());
-    create_drop(&fixture, &id, &payload(b'g', 64), StatusCode::NOT_FOUND).await;
+    create_drop(&fixture, &id, &payload(b'g', 128), StatusCode::NOT_FOUND).await;
 }
 
 #[tokio::test]
@@ -1721,7 +1721,7 @@ async fn the_owner_operations_need_a_credential_and_the_guest_path_does_not() {
     create_drop(
         &fixture,
         &opaque(9),
-        &payload(b'g', 64),
+        &payload(b'g', 128),
         StatusCode::NOT_FOUND,
     )
     .await;
@@ -1743,7 +1743,7 @@ async fn drop_session_creation_is_rate_limited_per_link() {
     )
     .await;
 
-    let bytes = payload(b'g', 64);
+    let bytes = payload(b'g', 128);
     for _ in 0..30 {
         fixture
             .client
@@ -1776,7 +1776,7 @@ async fn probing_a_link_that_does_not_exist_still_costs_the_prober() {
     // Charged before the link is resolved, so a caller walking the id space pays for it — the
     // same discipline the share path applies, and for the same reason.
     let fixture = Fixture::working();
-    let bytes = payload(b'g', 64);
+    let bytes = payload(b'g', 128);
     let unknown = opaque(9);
 
     for _ in 0..30 {
@@ -1953,7 +1953,7 @@ async fn the_pinned_proof_the_browser_makes_is_admitted() {
     create_drop_with(
         &fixture,
         id,
-        &payload(b'v', 64),
+        &payload(b'v', 128),
         Some(proof),
         StatusCode::CREATED,
     )
@@ -2040,7 +2040,7 @@ async fn a_gated_link_that_does_not_exist_is_still_indistinguishable() {
 async fn a_saturated_limiter_partition_is_a_429_and_not_an_outage() {
     let fixture = Fixture::with_counter_ceiling(1);
     let bearer = fixture.bearer().await;
-    let bytes = payload(b'h', 64);
+    let bytes = payload(b'h', 128);
 
     let id = opaque(1);
     provision(
@@ -2121,7 +2121,7 @@ async fn drop_session_creation_is_rate_limited_per_source_independently_of_the_l
         StatusCode::CREATED,
     )
     .await;
-    let bytes = payload(b'h', 64);
+    let bytes = payload(b'h', 128);
 
     // `DROP_SOURCE` is sixty an hour, each against a different unknown link.
     for tag in 0..60_u8 {

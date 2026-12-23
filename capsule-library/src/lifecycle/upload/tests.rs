@@ -315,15 +315,11 @@ fn export_backup_still_round_trips_through_the_accessor() {
     let out = TempDir::new().unwrap();
     let archive = out.path().join("backup.capsule");
 
-    let (exporter_pub, directory, bundle) = {
+    let (directory, bundle) = {
         let ws = Workspace::open(lib.path(), b"passphrase", FAST).unwrap();
         ws.export_backup_with_params(&archive, b"backup-pass", FAST)
             .unwrap();
-        (
-            ws.exporter_verifying_key(),
-            ws.directory.clone(),
-            ws.upload_bundle(&asset_id).unwrap(),
-        )
+        (ws.directory.clone(), ws.upload_bundle(&asset_id).unwrap())
     };
     assert!(archive.exists());
 
@@ -331,10 +327,7 @@ fn export_backup_still_round_trips_through_the_accessor() {
     let mut fresh = Workspace::create_with_params(peer.path(), b"peer-passphrase", FAST).unwrap();
     // Verified against the directory that lists the device that signed them.
     fresh.directory = directory;
-    let added = fresh
-        .import_backup(&archive, b"backup-pass", &exporter_pub)
-        .unwrap()
-        .added;
+    let added = fresh.import_backup(&archive, b"backup-pass").unwrap().added;
     assert_eq!(added, 1, "the exported asset restores into a fresh library");
     let restored = fresh.upload_bundle(&asset_id).expect("restored bundle");
     assert_eq!(
@@ -484,7 +477,7 @@ fn derivative_blobs_ship_ciphertext_that_decrypts_to_the_bytes_on_disk() {
     );
     let recovered = capsule_core::crypto::encryption::decrypt_asset_vec(
         &file_key,
-        &core.nonce_prefix,
+        &core.stream_id(),
         &blob.bytes,
     )
     .expect("it opens");
@@ -594,6 +587,9 @@ fn signed_derivative_at_epoch(
         format: format.into(),
         ciphertext_hash,
         nonce_prefix: [7, 6, 5, 4, 3, 2, 1],
+        plaintext_size: 1,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         generated_by_device: Uuid::from_u128(0xD1),
         generated_by_client: "capsule-core/test".into(),
         model_id: None,
@@ -627,7 +623,10 @@ fn a_still_role_derivative_outside_the_closed_set_is_skipped() {
     let file_key = ws.file_key(album_keys, 1, &asset_id, &[7, 6, 5, 4, 3, 2, 1]);
     let (_, ciphertext) = capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix(
         &file_key,
-        [7, 6, 5, 4, 3, 2, 1],
+        StreamId {
+            key_epoch: 1,
+            nonce_prefix: [7, 6, 5, 4, 3, 2, 1],
+        },
         &plaintext,
     );
     let address = hash::hash_bytes(&ciphertext);
@@ -800,7 +799,10 @@ fn two_formats_for_one_role_are_addressed_by_format_not_by_filename_order() {
         let key = ws.file_key(album_keys, 1, &asset_id, &[7, 6, 5, 4, 3, 2, 1]);
         let (_, ct) = capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix(
             &key,
-            [7, 6, 5, 4, 3, 2, 1],
+            StreamId {
+                key_epoch: 1,
+                nonce_prefix: [7, 6, 5, 4, 3, 2, 1],
+            },
             bytes,
         );
         hash::hash_bytes(&ct)
@@ -970,7 +972,7 @@ fn every_shipped_derivative_carries_the_signed_manifest_that_opens_it() {
     );
     capsule_core::crypto::encryption::decrypt_asset_vec(
         &file_key,
-        &core.nonce_prefix,
+        &core.stream_id(),
         &bundle.derivatives[0].bytes,
     )
     .expect("the shipped manifest opens the shipped derivative");
@@ -1119,7 +1121,7 @@ fn original_windows_reassemble_to_the_signed_ciphertext() {
     // And the ciphertext opens to the plaintext on disk.
     let opened = capsule_core::crypto::encryption::decrypt_asset_vec(
         &original.file_key,
-        &original.nonce_prefix,
+        &original.id,
         &whole,
     )
     .unwrap();
@@ -1213,8 +1215,7 @@ fn push_and_restore_peak(size: u64, window: usize) -> usize {
 
     let ((pushed_hash, restored), peak) = crate::test_heap::peak_during(|| {
         let mut sent = Sha256Hasher::new();
-        let mut restore =
-            StreamDecryptor::new(&original.file_key, &original.nonce_prefix, ZeroSink(0));
+        let mut restore = StreamDecryptor::new(&original.file_key, &original.id, ZeroSink(0));
         let mut offset = 0u64;
         while offset < original.size() {
             // What the upload client does per chunk, and what a ranged fetch hands the
@@ -1380,7 +1381,7 @@ fn tmp_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 /// from disk) and for one that is a still by its header (streamed from the decoder's buffer).
 #[test]
 fn a_streamed_import_signs_what_the_buffered_writer_would() {
-    use capsule_core::crypto::encryption::encrypt_asset_rekey_with_prefix;
+    use capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix;
     use capsule_core::crypto::keys::Amk;
 
     let mut still = b"\xFF\xD8\xFF a still by its header, not a decodable frame".to_vec();
@@ -1396,9 +1397,8 @@ fn a_streamed_import_signs_what_the_buffered_writer_would() {
         let asset = ws.asset(&asset_id).unwrap();
         let head = &asset.chain.records().last().unwrap().manifest.core;
         let amk = Amk::from_bytes(ws.album(&album).unwrap().amks[&head.amk_version.0]);
-        let (buffered, _, _) =
-            encrypt_asset_rekey_with_prefix(&amk, &asset_id, &bytes, head.nonce_prefix, None)
-                .unwrap();
+        let file_key = amk.derive_file_key(&asset_id, &head.nonce_prefix);
+        let (buffered, _) = encrypt_asset_vec_with_prefix(&file_key, head.stream_id(), &bytes);
         assert_eq!(head.ciphertext_hash, buffered.ciphertext_hash, "{name}");
         assert_eq!(head.plaintext_size, buffered.plaintext_size, "{name}");
         assert_eq!(head.chunk_size, buffered.chunk_size, "{name}");
@@ -1429,11 +1429,12 @@ fn original_over(dir: &TempDir, len: usize) -> (std::path::PathBuf, OriginalCiph
 
 /// The original over the plaintext at `path`, after the hashing pass that records its guards.
 fn sealed_original(path: std::path::PathBuf, size: u64) -> OriginalCiphertext {
-    use capsule_core::crypto::encryption::NONCE_PREFIX_LEN;
+    use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix};
 
-    OriginalCiphertext::seal(path, [0x42; 32], [7; NONCE_PREFIX_LEN], size)
-        .unwrap()
-        .0
+    let id = StreamId::without_epoch([7; NONCE_PREFIX_LEN]);
+    let key = [0x42; 32];
+    let (sealed, _) = encrypt_asset_vec_with_prefix(&key, id, &fs::read(&path).unwrap());
+    OriginalCiphertext::seal(path, key, id, size, sealed.ciphertext_hash).unwrap()
 }
 
 /// The plaintext an original whose chunks are told apart is sealed from: byte `i` is `i % 251`,
@@ -1481,7 +1482,7 @@ fn the_hashing_pass_records_one_tag_per_stream_chunk() {
         );
         let ciphertext = original.to_vec().unwrap();
         for (index, tag) in original.tags.iter().enumerate() {
-            let end = ((index + 1) * CIPHERTEXT_CHUNK).min(ciphertext.len());
+            let end = (HEADER_LEN + (index + 1) * CIPHERTEXT_CHUNK).min(ciphertext.len());
             assert_eq!(
                 &ciphertext[end - TAG_LEN..end],
                 tag,
@@ -1542,7 +1543,8 @@ fn an_edit_inside_one_chunk_refuses_exactly_the_ranges_touching_it() {
         let mut offset = 0;
         while offset < total {
             let end = (offset + span).min(total);
-            let touches = offset / chunk <= edited && edited <= (end - 1) / chunk;
+            let start = HEADER_LEN as u64 + edited * chunk;
+            let touches = offset < start + chunk && start < end;
             match original.read_at(offset, span as usize) {
                 Ok(window) => {
                     assert!(
@@ -1598,7 +1600,7 @@ fn a_bundles_guard_is_persisted_and_survives_a_library_restart() {
                 .copied()
                 .collect::<Vec<_>>()
         );
-        assert_eq!(row.nonce_prefix, bundle.original.nonce_prefix.to_vec());
+        assert_eq!(row.nonce_prefix, bundle.original.id.nonce_prefix.to_vec());
         assert_eq!(FileIdentity::of_row(&row), bundle.original.identity);
         row
     };

@@ -14,20 +14,13 @@ import {
     type DropPassphraseProof,
     dropPassphraseVerifier,
     proveDropPassphrase,
-    proveDropPassphraseDerand,
     sealDrop,
-    sealDropDerand,
     type WasmPassphraseProof,
     type WasmSealedDrop,
 } from '@/generated/wasm/capsule_wasm';
 import type { DropPassphraseParams } from './drop-fragment';
 
-export {
-    dropPassphraseVerifier,
-    proveDropPassphraseDerand,
-    sealDrop,
-    sealDropDerand,
-};
+export { dropPassphraseVerifier, sealDrop };
 
 /**
  * A sealed drop, projected into exactly the wire shapes the drop endpoints expect. `size` is the

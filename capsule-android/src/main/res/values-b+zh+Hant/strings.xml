@@ -2094,6 +2094,7 @@
     <string name="error_upload_malformed_request">上傳請求格式不正確。</string>
     <string name="error_upload_missing_checksum">上傳請求缺少完整性總和檢查碼。</string>
     <string name="error_upload_missing_offset">上傳請求缺少位置標記。</string>
+    <string name="error_upload_nonce_reused">該項目已使用過此加密值，因此未接受該檔案。需要重新加密。</string>
     <string name="error_upload_offset_mismatch">上傳失去同步，正在重新對齊。</string>
     <string name="error_upload_owner_not_permitted">您無法代表此使用者上傳。</string>
     <string name="error_upload_range_conflict">此上傳的一部分已在傳送中。正在繼續…</string>

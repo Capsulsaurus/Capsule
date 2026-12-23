@@ -1633,3 +1633,61 @@ fn empty_account_stores() -> super::AccountStores {
         second_factors: std::sync::Arc::new(crate::auth::InMemoryTotp::new()),
     }
 }
+
+/// A server that rotated publishes both keys, the first one's signature on the second included,
+/// and does not boot on a history that ends in another key.
+#[tokio::test]
+async fn a_rotated_server_publishes_the_history_it_was_given() {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let (old, new) = (BASE64.encode([1u8; 64]), BASE64.encode([2u8; 64]));
+    let before = memory_config_with(
+        root.path(),
+        &[
+            ("SERVER_DOMAIN", "capsule.example"),
+            ("ATTESTATION_KEY_SEED", &old),
+            ("ATTESTATION_KEY_NEXT_SEED", &new),
+        ],
+    );
+    let history = root.path().join("keys.json");
+    std::fs::write(
+        &history,
+        super::rotate_attestation_key(&before, None).expect("the key rotates"),
+    )
+    .expect("the history is written");
+    let rotated = |seed: &str| {
+        memory_config_with(
+            root.path(),
+            &[
+                ("SERVER_DOMAIN", "capsule.example"),
+                ("ATTESTATION_KEY_SEED", seed),
+                ("ATTESTATION_KEY_HISTORY", &history.display().to_string()),
+            ],
+        )
+    };
+
+    let assembled = assemble(&rotated(&new)).await.expect("it assembles");
+    let client = kynos::test::TestClient::new(assembled.service().expect("it builds"));
+    let published: serde_json::Value = client
+        .get("/.well-known/capsule/attestation-keys")
+        .send()
+        .await
+        .json();
+    let on_file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&history).expect("readable")).expect("JSON");
+    for (served, stored) in ["key_id", "public", "succession"]
+        .into_iter()
+        .flat_map(|field| (0..2).map(move |i| (field, i)))
+        .map(|(field, i)| (&published["keys"][i][field], &on_file["keys"][i][field]))
+    {
+        assert_eq!(served, stored);
+    }
+    assert!(published["keys"][1]["succession"].is_string());
+
+    assert!(matches!(
+        assemble(&rotated(&old)).await,
+        Err(BootError::AttestationKeyHistory { .. })
+    ));
+}

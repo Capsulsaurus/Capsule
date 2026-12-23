@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "[Ţĥé ûþļöåð ŕéǫûéšţ ŵåš ɱåļƒöŕɱéð. one two three]",
   "error.upload.missing_checksum": "[Ţĥé ûþļöåð ŕéǫûéšţ ŵåš ɱîššîñĝ îţš îñţéĝŕîţý çĥéçķšûɱ. one two three four five]",
   "error.upload.missing_offset": "[Ţĥé ûþļöåð ŕéǫûéšţ ŵåš ɱîššîñĝ îţš þöšîţîöñ ɱåŕķéŕ. one two three four]",
+  "error.upload.nonce_reused": "[Ţĥîš îţéɱ ĥåš åļŕéåðý ûšéð ţĥîš éñçŕýþţîöñ ṽåļûé, šö ţĥé ƒîļé ŵåš ñöţ åççéþţéð. Îţ ɱûšţ ƀé éñçŕýþţéð åĝåîñ. one two three four five six seven eight]",
   "error.upload.offset_mismatch": "[Ţĥé ûþļöåð ĝöţ öûţ öƒ šýñç åñð îš ŕéåļîĝñîñĝ. one two three four]",
   "error.upload.owner_not_permitted": "[Ýöû çåñ'ţ ûþļöåð öñ ƀéĥåļƒ öƒ ţĥîš ûšéŕ. one two three]",
   "error.upload.range_conflict": "[Þåŕţ öƒ ţĥîš ûþļöåð îš åļŕéåðý öñ îţš ŵåý. Ŕéšûɱîñĝ… one two three four]",

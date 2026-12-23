@@ -185,4 +185,4 @@ Core: `sharing/tests.rs::opaque_id_entropy`, `sharing/tests.rs::a_fragment_reads
 
 ## Gaps
 
-The planned rules above, [#1780](https://github.com/Capsulsaurus/Capsule/issues/1780) for the apps, and [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512) on the password wrap a link uses.
+The planned rules above, and [#1780](https://github.com/Capsulsaurus/Capsule/issues/1780) for the apps.

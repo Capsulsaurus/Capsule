@@ -73,7 +73,7 @@ B3. A bundle that fails verification never becomes a held copy, and a held copy 
 
 B4 (planned #1481). The header carries the hand-off id and the file's own address is the one registered. A quick check reads only headers and lengths. No step holds a whole member in memory.
 
-B5 (planned #1357). Every member begins with its blob header, which the full check compares with the manifest.
+B5. Every member begins with its blob header, which the full check compares with the manifest.
 
 :::
 
@@ -153,4 +153,4 @@ Registration has no tests because it is not built.
 
 ## Gaps
 
-[#1481](https://github.com/Capsulsaurus/Capsule/issues/1481) and [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357).
+[#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

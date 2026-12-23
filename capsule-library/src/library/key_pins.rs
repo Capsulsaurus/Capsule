@@ -8,16 +8,19 @@
 //! record — the server itself, or anything on the path to it. So the first fetch is pinned
 //! (trust on first use) and every later fetch is checked against the pin:
 //!
-//! - **First contact** — nothing is pinned for the origin: the published history is pinned.
+//! - **First contact** — nothing is pinned for the origin: the first published key is pinned, and
+//!   every later one its predecessor signed in.
 //! - **Unchanged** — every published key is already pinned: nothing is written.
-//! - **Extended** — every pinned key is still published, and new ones were added: the new keys
-//!   are appended to the pin, in the order the server published them.
+//! - **Extended** — every pinned key is still published, and a pinned key signed the next one in:
+//!   the new keys are appended to the pin, one verified link at a time.
+//! - **Unverified** — a published key no pinned key vouches for: it is reported and not pinned, and
+//!   nothing signed under it verifies until the user pins it ([`trust_attestation_key`]).
 //! - **Rewritten** — a pinned key is no longer published (dropped, or replaced by another):
 //!   [`KeyPinError::HistoryRewritten`], and the pin is left exactly as it was. There is no
 //!   silent re-pin; a server that rotates *out* a key breaks the append-only contract.
 //!
-//! The comparison is by key, not by position: a server that republishes the same history in
-//! another order has dropped nothing, and the pin keeps its own order.
+//! Which keys are pinned is compared by key, not by position: a server that republishes the same
+//! history in another order has dropped nothing, and the pin keeps its own order.
 //!
 //! # The file
 //!
@@ -40,6 +43,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use capsule_core::cbor::{self, CanonicalError};
+use capsule_core::crypto::attestation_keys::{AttestationKeyHistory, attestation_key_id};
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::keys::HybridVerifyingKey;
 use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
@@ -66,12 +71,12 @@ struct PinFile {
 /// What pinning a fetched history did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyPinOutcome {
-    /// Nothing was pinned for the origin; the published history now is.
+    /// Nothing was pinned for the origin; the first published key now is, and what follows it.
     FirstContact {
         /// How many keys were pinned.
         keys: usize,
     },
-    /// The published history holds exactly the pinned keys; nothing was written.
+    /// No published key joined the pin; nothing was written.
     Unchanged,
     /// The published history extends the pin; the new keys were appended to it.
     Extended {
@@ -87,6 +92,9 @@ pub struct PinnedKeys {
     pub outcome: KeyPinOutcome,
     /// Every pinned key for the origin, in pinned order, after this call.
     pub keys: Vec<HybridVerifyingKey>,
+    /// The ids of the published keys that no pinned key signed in. They are not pinned, so a
+    /// receipt under one of them is unverified.
+    pub unverified: Vec<Hash32>,
 }
 
 /// Errors pinning or reading a server's attestation-key history.
@@ -245,91 +253,132 @@ pub fn load_pinned_attestation_keys(
         .transpose()
 }
 
-/// Check the history `origin` just `published` against the pin, pin or extend it, and return
-/// the pinned history every receipt from that server is verified under.
+/// Check the history `origin` just `published` against the pin, extend the pin by what its own
+/// keys vouch for, and return the pinned history every receipt from that server is verified
+/// under.
 ///
-/// Nothing pinned for `origin` pins `published` ([`KeyPinOutcome::FirstContact`]); a history
-/// holding exactly the pinned keys writes nothing ([`KeyPinOutcome::Unchanged`]); one holding
-/// every pinned key and more appends the new keys in published order
-/// ([`KeyPinOutcome::Extended`]). Keys are compared by value, not position. A history missing a
-/// pinned key is [`KeyPinError::HistoryRewritten`], and an empty one
-/// [`KeyPinError::EmptyHistory`]; a refusal writes nothing.
-#[tracing::instrument(skip(root, published), fields(published = published.len()))]
+/// Nothing pinned for `origin` pins the first key published ([`KeyPinOutcome::FirstContact`]). A
+/// key that is not pinned is appended when the key published before it is pinned and signed it
+/// in ([`AttestationKeyHistory::follows`]), one link at a time, so a chain of rotations is
+/// followed in one fetch. Any other key is left out of the pin and listed in
+/// [`PinnedKeys::unverified`]: receipts under it do not verify until the user pins it with
+/// [`trust_attestation_key`].
+///
+/// Keys are compared by value, not position. A history missing a pinned key is
+/// [`KeyPinError::HistoryRewritten`], and an empty one [`KeyPinError::EmptyHistory`]; a refusal
+/// writes nothing.
+#[tracing::instrument(skip(root, published), fields(published = published.keys.len()))]
 pub fn pin_attestation_keys(
     root: &Path,
     origin: &str,
-    published: &[HybridVerifyingKey],
+    published: &AttestationKeyHistory,
 ) -> Result<PinnedKeys, KeyPinError> {
-    if published.is_empty() {
+    let Some(first) = published.keys.first() else {
         tracing::warn!("attestation-key pin: the server publishes no key");
         return Err(KeyPinError::EmptyHistory {
             origin: origin.to_owned(),
         });
-    }
-    let published_bytes: Vec<Vec<u8>> =
-        published.iter().map(HybridVerifyingKey::to_bytes).collect();
-
-    let mut file = load_pin_file(root)?;
-    let Some(pinned) = file.servers.get(origin) else {
-        let keys = published.len();
-        file.servers.insert(
-            origin.to_owned(),
-            published_bytes.into_iter().map(ByteBuf::from).collect(),
-        );
-        store_pin_file(root, &file)?;
-        tracing::info!(keys, "attestation-key pin: first contact, history pinned");
-        return Ok(PinnedKeys {
-            outcome: KeyPinOutcome::FirstContact { keys },
-            keys: published.to_vec(),
-        });
     };
 
-    let missing = pinned
+    let mut file = load_pin_file(root)?;
+    let before = file
+        .servers
+        .get(origin)
+        .map(|pinned| decode_pin(origin, pinned))
+        .transpose()?;
+    let mut keys = before.clone().unwrap_or_default();
+
+    let missing = keys
         .iter()
-        .filter(|key| !published_bytes.iter().any(|p| p == key.as_slice()))
+        .filter(|key| !published.keys.iter().any(|entry| entry.key == **key))
         .count();
     if missing > 0 {
         tracing::warn!(
             missing,
-            pinned = pinned.len(),
+            pinned = keys.len(),
             "attestation-key pin: a pinned key is no longer published; refusing"
         );
         return Err(KeyPinError::HistoryRewritten {
             origin: origin.to_owned(),
             missing,
-            pinned: pinned.len(),
+            pinned: keys.len(),
         });
     }
 
-    let added: Vec<ByteBuf> = published_bytes
-        .into_iter()
-        .filter(|key| !pinned.iter().any(|p| p.as_slice() == key.as_slice()))
-        .map(ByteBuf::from)
-        .collect();
-    if added.is_empty() {
-        tracing::debug!(keys = pinned.len(), "attestation-key pin: unchanged");
-        let keys = decode_pin(origin, pinned)?;
-        return Ok(PinnedKeys {
-            outcome: KeyPinOutcome::Unchanged,
-            keys,
-        });
+    if before.is_none() {
+        keys.push(first.key.clone());
+    }
+    let mut unverified = Vec::new();
+    for (index, entry) in published.keys.iter().enumerate() {
+        if keys.contains(&entry.key) {
+            continue;
+        }
+        let vouched =
+            index > 0 && keys.contains(&published.keys[index - 1].key) && published.follows(index);
+        if vouched {
+            keys.push(entry.key.clone());
+        } else {
+            let key_id = attestation_key_id(&entry.key);
+            tracing::warn!(
+                %key_id,
+                active_from = %entry.active_from,
+                "attestation-key pin: no pinned key signed this one in; not pinned"
+            );
+            unverified.push(key_id);
+        }
     }
 
-    let added_count = added.len();
-    let mut extended = pinned.clone();
-    extended.extend(added);
-    let keys = decode_pin(origin, &extended)?;
-    file.servers.insert(origin.to_owned(), extended);
-    store_pin_file(root, &file)?;
-    tracing::info!(
-        added = added_count,
-        keys = keys.len(),
-        "attestation-key pin: history extended and re-pinned"
-    );
+    let outcome = match &before {
+        None => KeyPinOutcome::FirstContact { keys: keys.len() },
+        Some(pinned) if pinned.len() == keys.len() => KeyPinOutcome::Unchanged,
+        Some(pinned) => KeyPinOutcome::Extended {
+            added: keys.len() - pinned.len(),
+        },
+    };
+    if outcome == KeyPinOutcome::Unchanged {
+        tracing::debug!(keys = keys.len(), "attestation-key pin: unchanged");
+    } else {
+        file.servers.insert(origin.to_owned(), encode_pin(&keys));
+        store_pin_file(root, &file)?;
+        tracing::info!(?outcome, keys = keys.len(), "attestation-key pin written");
+    }
     Ok(PinnedKeys {
-        outcome: KeyPinOutcome::Extended { added: added_count },
+        outcome,
         keys,
+        unverified,
     })
+}
+
+/// Pin `key` for `origin` because the user says to, without a succession: the way on when a
+/// server lost its key and could not sign the next one in. The caller has shown the user the
+/// key's id, and they compared it with one the operator gave them.
+///
+/// Answers whether the key was new to the pin.
+#[tracing::instrument(skip(root, key), fields(key_id = %attestation_key_id(key)))]
+pub fn trust_attestation_key(
+    root: &Path,
+    origin: &str,
+    key: &HybridVerifyingKey,
+) -> Result<bool, KeyPinError> {
+    let mut file = load_pin_file(root)?;
+    let pinned = file.servers.entry(origin.to_owned()).or_default();
+    let bytes = ByteBuf::from(key.to_bytes());
+    if pinned.contains(&bytes) {
+        tracing::debug!("attestation-key pin: the key is already pinned");
+        return Ok(false);
+    }
+    pinned.push(bytes);
+    store_pin_file(root, &file)?;
+    tracing::warn!(
+        "attestation-key pin: a key was pinned on the user's word, without a succession"
+    );
+    Ok(true)
+}
+
+fn encode_pin(keys: &[HybridVerifyingKey]) -> Vec<ByteBuf> {
+    keys.iter()
+        .map(|key| ByteBuf::from(key.to_bytes()))
+        .collect()
 }
 
 /// What folding a backup's pinned histories into this library did.

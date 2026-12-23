@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "इस आइटम के लिए यह एन्क्रिप्शन मान पहले ही इस्तेमाल हो चुका है, इसलिए फ़ाइल स्वीकार नहीं की गई। इसे फिर से एन्क्रिप्ट करना होगा।",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "अपलोड सिंक से बाहर हो गया और फिर से संरेखित हो रहा है।",
     "origin": "machine",

@@ -60,8 +60,8 @@ use crate::crypto::hash::{Hash32, hash_bytes};
 use crate::crypto::keys::HybridSigningKey;
 use crate::crypto::label::Label;
 use crate::crypto::primitives::Argon2Params;
-use crate::crypto::pwkdf::{self, WrappedSecret};
-use crate::crypto::{kdf, rng};
+use crate::crypto::pwkdf::{self, WrapPurpose, WrappedSecret};
+use crate::crypto::{CryptoError, kdf, rng};
 
 /// Length of the random link secret carried in the URL fragment. 32 bytes = 256 bits,
 /// comfortably above the design's ≥128-bit floor for the link secret.
@@ -341,12 +341,19 @@ pub enum SharingError {
     /// The supplied passphrase was wrong (or the wrapped secret was tampered with).
     #[error("wrong passphrase or corrupt wrapped secret")]
     WrongPassphrase,
+    /// The wrapped secret declares a derivation cost outside the accepted bounds, so the
+    /// passphrase was not tried.
+    #[error("the share link's passphrase cost is out of bounds")]
+    PassphraseCost,
     /// Key material could not be prepared or opened for the link secret.
     #[error("share crypto failure: {0}")]
     Crypto(&'static str),
     /// The record is not the one the link's issuer signed.
     #[error("the share record was not signed by the link's issuer")]
     NotAuthentic,
+    /// A shared file is of a format, kind or suite newer than this build reads.
+    #[error("the shared file needs a newer version of Capsule")]
+    Unsupported,
     /// Material opened but is not a structure this reader understands (an unknown share
     /// metadata version, or a record that breaks one of its rules).
     #[error("malformed share material: {0}")]
@@ -389,7 +396,7 @@ pub fn encapsulate_scope(
     match passphrase {
         None => Ok(WrappedScope::LinkOnly { blob }),
         Some(pw) => {
-            let wrapped = pwkdf::wrap_with(&blob, pw.as_bytes(), argon2)
+            let wrapped = pwkdf::wrap_with(WrapPurpose::ShareScope, &blob, pw.as_bytes(), argon2)
                 .map_err(|_| SharingError::Crypto("passphrase wrap failed"))?;
             Ok(WrappedScope::Passphrase { wrapped })
         }
@@ -416,7 +423,12 @@ pub fn open_scope(
         WrappedScope::LinkOnly { blob } => Zeroizing::new(blob.clone()),
         WrappedScope::Passphrase { wrapped } => {
             let pw = passphrase.ok_or(SharingError::PassphraseRequired)?;
-            pwkdf::unwrap(wrapped, pw.as_bytes()).map_err(|_| SharingError::WrongPassphrase)?
+            pwkdf::unwrap(WrapPurpose::ShareScope, wrapped, pw.as_bytes()).map_err(|error| {
+                match error {
+                    CryptoError::PasswordCost { .. } => SharingError::PassphraseCost,
+                    _ => SharingError::WrongPassphrase,
+                }
+            })?
         }
     };
     let plaintext = open_key_envelope(&link_wrap_key(link_secret, opaque_id), &blob)

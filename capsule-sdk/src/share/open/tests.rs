@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix};
+use capsule_core::crypto::encryption::{NONCE_PREFIX_LEN, StreamId, encrypt_asset_vec_with_prefix};
 use capsule_core::crypto::hash::hash_bytes;
 use capsule_core::crypto::keys::HybridSigningKey;
 use capsule_core::crypto::primitives::Argon2Params;
@@ -16,6 +16,8 @@ use crate::testmock::{MockRequest, MockResponse, MockServer};
 
 const OPAQUE_ID: [u8; OPAQUE_ID_LEN] = [0x5E; OPAQUE_ID_LEN];
 const PLAINTEXT: &[u8] = b"a shared photo";
+const FILE_KEY: [u8; 32] = [7; 32];
+const SEALING: StreamId = StreamId::without_epoch([7; NONCE_PREFIX_LEN]);
 const FAST: Argon2Params = Argon2Params {
     mem_kib: 64,
     t_cost: 1,
@@ -31,11 +33,10 @@ struct Link {
 
 fn link(keys: LinkKeys, passphrase: Option<&str>) -> Link {
     let asset_id = Uuid::now_v7();
-    let (key, nonce_prefix) = ([7; 32], [7; NONCE_PREFIX_LEN]);
-    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&key, nonce_prefix, PLAINTEXT);
+    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&FILE_KEY, SEALING, PLAINTEXT);
     let material = ScopeMaterial {
         kind: ScopeKind::Asset,
-        file_keys: std::collections::BTreeMap::from([(asset_id, key.into())]),
+        file_keys: std::collections::BTreeMap::from([(asset_id, FILE_KEY.into())]),
     };
     let wrapped = encapsulate_scope(&material, &keys.secret, &OPAQUE_ID, passphrase, FAST).unwrap();
     let asset = SharedAsset {
@@ -44,7 +45,7 @@ fn link(keys: LinkKeys, passphrase: Option<&str>) -> Link {
         content_type: "image/jpeg".to_owned(),
         size: PLAINTEXT.len() as u64,
         key_epoch: 0,
-        nonce_prefix,
+        nonce_prefix: SEALING.nonce_prefix,
         sidecar: None,
     };
     let publication = publish_share(&wrapped, &keys, &OPAQUE_ID, None, vec![asset]).unwrap();
@@ -143,7 +144,8 @@ async fn a_link_opens_and_no_request_carries_its_secrets() {
     }
 }
 
-/// A file that is not the one listed, cut short, or with more after it, is refused.
+/// A file that is not the one listed, cut short, or with more after it, is refused: also one that
+/// someone else with the link sealed under its key, whose every tag verifies.
 #[tokio::test]
 async fn a_file_that_is_not_the_listed_one_is_refused() {
     let link = link(LinkKeys::generate(), None);
@@ -152,7 +154,9 @@ async fn a_file_that_is_not_the_listed_one_is_refused() {
     let cut = link.ciphertext[..link.ciphertext.len() - 1].to_vec();
     let mut longer = link.ciphertext.clone();
     longer.push(0);
-    for file in [altered, cut, longer] {
+    let (_, forged) = encrypt_asset_vec_with_prefix(&FILE_KEY, SEALING, b"another photo!");
+    assert_eq!(forged.len(), link.ciphertext.len());
+    for file in [altered, cut, longer, forged] {
         let (server, _) = serve(&link, file).await;
         let shared = SharedLink::fetch(&url(&server, &link.keys.fragment().to_hex()))
             .await

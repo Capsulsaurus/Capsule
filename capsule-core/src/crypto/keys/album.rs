@@ -1,10 +1,11 @@
 //! Album Master Keys (AMKs) and per-file/blob key derivation.
 //!
-//! Each album is an MLS group; its content key is a **random 32-byte AMK minted per
-//! epoch** (`AMK_v{n}`) — never derived from MLS ratchet state. Per-file and per-blob
-//! keys are derived from the AMK via HKDF-SHA512 with a scope-unique salt (the file/blob
-//! UUID with the write's fresh nonce folded in, so a same-id rewrite re-rolls the key) and
-//! a versioned label (SSoT: [Cryptography — Album Keys § Album Master Keys] and
+//! An album has one 32-byte content key per epoch (`AMK_v{n}`). Where the album is an MLS group,
+//! that key is the epoch's MLS exporter output, exported once and stored before it seals anything
+//! (ADR-0027). Where it has no group, which is every album a client makes today, its owner draws
+//! the key at random ([`Amk::generate`]). Per-file and per-blob keys are derived from the AMK via
+//! HKDF-SHA512 with a scope-unique salt (the file/blob UUID with the write's fresh nonce folded
+//! in, so a same-id rewrite re-rolls the key) and a versioned label (SSoT: [Cryptography — Album Keys § Album Master Keys] and
 //! [Encryption § Asset Key Derivation]).
 //!
 //! [Cryptography — Album Keys § Album Master Keys]: https://docs/design/cryptography/album-keys/#album-master-keys-amks
@@ -53,7 +54,7 @@ impl DocKind {
     }
 }
 
-/// A random 32-byte album content key for one epoch. Holding it lets you decrypt; not
+/// The 32-byte album content key of one epoch. Holding it lets you decrypt; not
 /// holding it means you cannot (secrecy is enforced by encryption, authorization by
 /// signatures — see [`HybridSigningKey`](super::HybridSigningKey) write-tier keys).
 /// Zeroed on drop.
@@ -61,12 +62,12 @@ impl DocKind {
 pub struct Amk([u8; 32]);
 
 impl Amk {
-    /// Mint a fresh random AMK for a new epoch.
+    /// Draw a random AMK for a new epoch of an album that has no MLS group.
     pub fn generate() -> Self {
         Self(rng::random_array::<32>())
     }
 
-    /// Wrap raw AMK bytes (e.g. from the escrowed ledger).
+    /// Wrap raw AMK bytes: an epoch's exporter output, or a key from the escrowed ledger.
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }

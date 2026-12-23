@@ -34,12 +34,12 @@ const CHUNK_SIZE = 1 << 20; // must match drop-upload.ts
 
 const LINK = 'a5'.repeat(16);
 
-/** A prover for `LINK` on the clock `now`, with a cost a test can pay. */
+/** A prover for `LINK` on the clock `now`, at the lowest cost the shipping module takes. */
 const prover = (now: () => number) =>
     new PassphraseProver(
         LINK,
         'open sesame',
-        { saltHex: '9a'.repeat(32), memKib: 64, tCost: 1, pCost: 1 },
+        { saltHex: '9a'.repeat(32), memKib: 128 * 1024, tCost: 3, pCost: 1 },
         now,
     );
 

@@ -1,4 +1,4 @@
-//! Web-upload guest drops — **contract skeleton** (SSoT: [Web Upload]).
+//! Web-upload guest drops (SSoT: [Web Upload]).
 //!
 //! A guest with an upload link seals each asset under a fresh random key `K`,
 //! encapsulates `K` to the link's Drop Key, and uploads the sealed bytes to the
@@ -21,8 +21,8 @@ use zeroize::Zeroizing;
 
 use crate::cbor;
 use crate::crypto::encryption::{
-    KEY_ENVELOPE_OVERHEAD, NONCE_PREFIX_LEN, encrypt_asset_vec_with_prefix, open_key_envelope,
-    seal_key_envelope_with_nonce,
+    KEY_ENVELOPE_OVERHEAD, NONCE_PREFIX_LEN, StreamId, open_key_envelope,
+    seal_key_envelope_with_nonce, seal_stream,
 };
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{
@@ -230,6 +230,14 @@ impl std::fmt::Debug for OpenedDropKey {
     }
 }
 
+impl DropDescriptor {
+    /// Which sealing the drop's blob is. The guest chose the key, so it has no epoch.
+    #[must_use]
+    pub fn stream_id(&self) -> StreamId {
+        StreamId::without_epoch(self.nonce_prefix)
+    }
+}
+
 /// A sealed drop ready for upload: the descriptor plus the STREAM ciphertext.
 #[derive(Debug, Clone)]
 pub struct SealedDrop {
@@ -377,8 +385,8 @@ impl PassphraseVerifier {
 }
 
 /// Issues and revokes upload links on a trusted (native) client — the seam
-/// `lifecycle::Workspace` will implement. Provisioning mints the Drop Key, wraps its
-/// private half under the master key + OGK escrow, and registers the link record.
+/// `capsule-library`'s `Workspace` implements. Provisioning mints the Drop Key, seals its
+/// private half under the master key for this link, and registers the link record.
 pub trait UploadLinkIssuer {
     /// Provision an upload link with `caps`; `passphrase` adds the server-verified
     /// Argon2id abuse gate (never transmitted — the record stores a verifier).
@@ -457,9 +465,9 @@ pub fn seal_drop(
     content_type: &str,
     filename: Option<&str>,
 ) -> Result<SealedDrop, DropError> {
-    // The production path draws every value the seal randomizes from the OS CSPRNG, then
-    // delegates to the deterministic core so the two share one implementation.
-    seal_drop_derand(
+    // Every value the seal randomizes comes from the OS CSPRNG here, and nowhere else in a shipping
+    // build can a caller supply one.
+    seal_drop_with(
         plaintext,
         drop_pubkey,
         link,
@@ -486,18 +494,14 @@ pub struct DropRandomness {
     pub envelope_nonce: [u8; 12],
 }
 
-/// The deterministic core of [`seal_drop`]: every randomized value is supplied explicitly.
-///
-/// **Exposed for known-answer testing only** — the public path is [`seal_drop`], which draws all
-/// four values from the CSPRNG. Fixed values make the sealed bytes reproducible, so the browser
-/// (WASM) seal can be proven byte-identical to this Rust implementation across the language
-/// boundary, and the fixture that a Rust adopter consumes is a pure function of its inputs.
-/// **Never** reuse a `(k, nonce_prefix)` pair for two distinct plaintexts (STREAM nonce reuse)
-/// outside a KAT.
+/// [`seal_drop`] with every randomized value supplied, so the browser's seal can be compared byte
+/// for byte with this one, and a fixture is a function of its inputs. Reusing a
+/// `(k, nonce_prefix)` pair breaks both files, so no shipping build has this.
 ///
 /// # Errors
 ///
 /// As [`seal_drop`].
+#[cfg(any(test, feature = "test-support"))]
 pub fn seal_drop_derand(
     plaintext: &[u8],
     drop_pubkey: &[u8],
@@ -506,8 +510,28 @@ pub fn seal_drop_derand(
     filename: Option<&str>,
     randomness: &DropRandomness,
 ) -> Result<SealedDrop, DropError> {
-    let (enc, ciphertext) =
-        encrypt_asset_vec_with_prefix(&randomness.k, randomness.nonce_prefix, plaintext);
+    seal_drop_with(
+        plaintext,
+        drop_pubkey,
+        link,
+        content_type,
+        filename,
+        randomness,
+    )
+}
+
+fn seal_drop_with(
+    plaintext: &[u8],
+    drop_pubkey: &[u8],
+    link: UploadLinkId,
+    content_type: &str,
+    filename: Option<&str>,
+    randomness: &DropRandomness,
+) -> Result<SealedDrop, DropError> {
+    let id = StreamId::without_epoch(randomness.nonce_prefix);
+    let mut ciphertext = Vec::new();
+    let (enc, _) = seal_stream(&randomness.k, id, plaintext, &mut ciphertext)
+        .map_err(|_| DropError::Crypto("the sealed file does not open"))?;
     let mut descriptor = DropDescriptor {
         content_type: content_type.to_owned(),
         plaintext_size: enc.plaintext_size,
@@ -517,21 +541,33 @@ pub fn seal_drop_derand(
         kem_ct: Vec::new(),
     };
 
-    seal_drop_key(&mut descriptor, drop_pubkey, link, filename, randomness)?;
+    write_drop_key(&mut descriptor, drop_pubkey, link, filename, randomness)?;
     Ok(SealedDrop {
         descriptor,
         ciphertext,
     })
 }
 
-/// Write a descriptor's `kem_ct`: encapsulate a shared secret to the Drop Key, and wrap `K` and
-/// the name under a key derived from it, the link and the descriptor as it stands. The last step
-/// of a seal, because it binds everything before it.
+/// The last step of [`seal_drop_derand`] on its own, over a descriptor a test altered.
 ///
 /// # Errors
 ///
 /// As [`seal_drop`].
+#[cfg(any(test, feature = "test-support"))]
 pub fn seal_drop_key(
+    descriptor: &mut DropDescriptor,
+    drop_pubkey: &[u8],
+    link: UploadLinkId,
+    filename: Option<&str>,
+    randomness: &DropRandomness,
+) -> Result<(), DropError> {
+    write_drop_key(descriptor, drop_pubkey, link, filename, randomness)
+}
+
+/// Write a descriptor's `kem_ct`: encapsulate a shared secret to the Drop Key, and wrap `K` and
+/// the name under a key derived from it, the link and the descriptor as it stands. The last step
+/// of a seal, because it binds everything before it.
+fn write_drop_key(
     descriptor: &mut DropDescriptor,
     drop_pubkey: &[u8],
     link: UploadLinkId,

@@ -131,8 +131,9 @@ function refused(error: unknown): ShareLoad {
 /**
  * Decrypt one covered asset's ciphertext blob to plaintext, entirely in the browser.
  *
- * `ciphertext` is the bytes of `/s/{opaque-id}/blob/{contentHash}`. Throws a stable machine code
- * (`scope_unavailable`, `tampered`, `malformed`) mapped by {@link shareOpenCode}.
+ * `ciphertext` is the bytes of `/s/{opaque-id}/blob/{contentHash}`, held to that address first: an
+ * AEAD tag alone does not say which file it is. Throws a stable machine code (`scope_unavailable`,
+ * `tampered`, `unsupported`, `malformed`) mapped by {@link shareOpenCode}.
  */
 export function decryptShareBlob(
     scope: ShareScope,
@@ -154,7 +155,8 @@ export type ShareOpenCode =
     | 'passphrase_required'
     | 'wrong_secret'
     | 'scope_unavailable'
-    | 'tampered';
+    | 'tampered'
+    | 'unsupported';
 
 /** Extract the stable code from a thrown wasm error (its `Error.message`). */
 export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
@@ -165,6 +167,7 @@ export function shareOpenCode(error: unknown): ShareOpenCode | 'unknown' {
         case 'wrong_secret':
         case 'scope_unavailable':
         case 'tampered':
+        case 'unsupported':
             return message;
         default:
             return 'unknown';

@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "طلب الرفع مُشوَّه.",
   "error.upload.missing_checksum": "كان طلب الرفع يفتقر إلى مجموع التحقق من السلامة.",
   "error.upload.missing_offset": "كان طلب الرفع يفتقر إلى علامة الموضع.",
+  "error.upload.nonce_reused": "استخدم هذا العنصر قيمة التشفير هذه من قبل، لذا لم يُحفظ الملف. يجب تشفيره من جديد.",
   "error.upload.offset_mismatch": "فقد الرفع تزامنه وتجري إعادة محاذاته.",
   "error.upload.owner_not_permitted": "لا يمكنك الرفع نيابةً عن هذا المستخدم.",
   "error.upload.range_conflict": "جزء من هذا الرفع قيد الإرسال بالفعل. جارٍ الاستئناف…",

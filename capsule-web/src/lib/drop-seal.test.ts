@@ -7,11 +7,14 @@
 //   • the browser's derandomized seal == Rust's `seal_drop_derand` (descriptor + ciphertext),
 //   • the browser's passphrase proof == the committed vector the server's tests also admit,
 //   • the production (random) seal is structurally well-formed and hash-bound,
+//   • the shipped module cannot be told which nonce to use,
 //   • the surface is contribute-only — no drop open/decrypt export exists.
 //
 // The very bytes proven here are what `capsule-core/tests/drop_adopt_kat.rs` adopts (same fixed
 // inputs), closing E2E case 13's browser half at the level the repo runs locally (a live-browser
 // run is still owed).
+//
+// The derandomized seal exists only in the `kat` build of the module (`mise run build-wasm-kat`).
 //
 // The fixture + wasm are build-time generated (`mise run drop-kat` / `build-wasm`), so this test is
 // a pure function of the Rust source — no committed binaries.
@@ -20,12 +23,14 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
 import * as wasm from '@/generated/wasm/capsule_wasm';
+import initKat, {
+    proveDropPassphraseDerand,
+    sealDropDerand,
+} from '@/generated/wasm-kat/capsule_wasm';
 import {
     dropPassphraseVerifier,
     PassphraseProver,
-    proveDropPassphraseDerand,
     sealDrop,
-    sealDropDerand,
     toWireProof,
 } from './drop-seal';
 import { sha256Hex } from './drop-upload';
@@ -82,7 +87,17 @@ const vector: {
 const bytes = (b64: string): Uint8Array<ArrayBuffer> =>
     new Uint8Array(Buffer.from(b64, 'base64'));
 
-beforeAll(loadWasm);
+beforeAll(async () => {
+    await loadWasm();
+    await initKat({
+        module_or_path: readFileSync(
+            new URL(
+                '../generated/wasm-kat/capsule_wasm_bg.wasm',
+                import.meta.url,
+            ),
+        ),
+    });
+});
 
 describe('guest-drop cross-language KAT', () => {
     test('the browser derand seal reproduces the Rust seal byte-for-byte', () => {
@@ -114,6 +129,12 @@ describe('guest-drop cross-language KAT', () => {
         } finally {
             sealed.free();
         }
+    });
+
+    test('the shipped module draws every random value itself', () => {
+        expect(
+            Object.keys(wasm).filter((name) => name.endsWith('Derand')),
+        ).toEqual([]);
     });
 
     test('the production (random) seal is well-formed and hash-bound', async () => {

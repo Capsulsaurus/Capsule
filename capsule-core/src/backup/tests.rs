@@ -5,6 +5,7 @@ fn recovery_verification_tag_compare() {
     let master = [0x42u8; 32];
     // Fast params for the test.
     let blob = pwkdf::wrap_with(
+        pwkdf::WrapPurpose::RecoveryEscrow,
         &master,
         b"correct horse battery staple",
         crate::crypto::primitives::Argon2Params {
@@ -36,6 +37,7 @@ fn master_key_escrow_round_trip() {
     let master = [0x42u8; 32];
     // Fast params for the test.
     let blob = pwkdf::wrap_with(
+        pwkdf::WrapPurpose::RecoveryEscrow,
         &master,
         b"recovery passphrase",
         crate::crypto::primitives::Argon2Params {
@@ -50,6 +52,28 @@ fn master_key_escrow_round_trip() {
         master
     );
     assert!(recover_master_key(&blob, b"wrong").is_err());
+}
+
+/// Whoever serves the escrow chooses its declared cost. A cost no writer uses is reported as that,
+/// so that a hostile blob never tells an owner their right secret is wrong.
+#[test]
+fn an_escrow_of_a_refused_cost_is_not_reported_as_a_wrong_secret() {
+    let blob = WrappedSecret {
+        mem_kib: u32::MAX,
+        t_cost: 3,
+        p_cost: 1,
+        salt: [0; 32],
+        nonce: [0; 12],
+        ciphertext: vec![0; 48],
+    };
+    assert_eq!(
+        verify_recovery_secret(&blob, b"the right secret", &[0x42; 32]),
+        VerifyOutcome::CostRefused
+    );
+    assert!(matches!(
+        recover_master_key(&blob, b"the right secret"),
+        Err(BackupError::Crypto(CryptoError::PasswordCost { .. }))
+    ));
 }
 
 #[test]

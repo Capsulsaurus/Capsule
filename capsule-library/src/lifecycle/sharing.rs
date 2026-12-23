@@ -1,7 +1,7 @@
 //! View-only share links — the [`ShareLinkIssuer`] half of the workspace and the scope
 //! material it encapsulates.
 
-use capsule_core::crypto::provenance::{KeyMode, ManifestCore};
+use capsule_core::crypto::provenance::ManifestCore;
 use capsule_core::sharing::{
     LinkKeys, RevocationRecord, ScopeKind, ScopeMaterial, ShareLink, ShareLinkId, ShareLinkIssuer,
     ShareLinkRecord, SharePublication, ShareScope, SharedAsset, SharingError, encapsulate_scope,
@@ -119,11 +119,7 @@ impl Workspace {
                     content_hash: head.ciphertext_hash,
                     content_type: asset.sidecar.content_type.clone(),
                     size: head.plaintext_size,
-                    key_epoch: match head.key_mode {
-                        KeyMode::Derived => head.amk_version.0,
-                        // A guest sealed it, under a key of no album.
-                        KeyMode::Wrapped => 0,
-                    },
+                    key_epoch: head.stream_id().key_epoch,
                     nonce_prefix: head.nonce_prefix,
                     sidecar: Some(sidecar_for_export(&asset.sidecar, privacy).to_canonical_vec()),
                 }

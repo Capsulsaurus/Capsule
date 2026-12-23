@@ -311,16 +311,17 @@ pub(crate) enum Commands {
         /// Perform a dry run without making changes
         #[arg(long)]
         dry_run: bool,
-        /// The library to re-announce from when the server has rebuilt this library's index:
-        /// with it, a sync that meets a stale cursor runs `capsule sync reannounce` itself
+        /// The library that verifies what the server sends. Without it nothing can be verified, so
+        /// new entries are kept and not listed. When the server has rebuilt this library's index,
+        /// the sync also runs `capsule sync reannounce` with it
         #[arg(long, value_name = "PATH")]
         library: Option<PathBuf>,
         /// Read the library passphrase from stdin instead of prompting (with `--library`)
         #[arg(long, requires = "library")]
         passphrase_stdin: bool,
         /// Print the run as one JSON document on stdout: how many changes were applied across
-        /// how many albums and pages, whether the server had rebuilt the index, and the
-        /// re-announce report when `--library` ran one
+        /// how many albums and pages, which assets did not verify and why, whether the server
+        /// had rebuilt the index, and the re-announce report when `--library` ran one
         #[arg(long)]
         json: bool,
     },
@@ -331,6 +332,20 @@ pub(crate) enum Commands {
     ServerInfo {
         /// Print the record as one JSON document on stdout: the server's id, whether it has an
         /// identity provider (`oidc`) and whether it refuses passwords (`password_disabled`)
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the keys the server signs its receipts with, and which of them a library trusts. A
+    /// new key is trusted by itself when the one before it signed it in
+    ServerKeys {
+        /// Path to the Capsule library whose trust is shown
+        #[arg(long, value_name = "PATH")]
+        library: PathBuf,
+        /// Trust this published key although no trusted key signed it in. Compare the id with the
+        /// one the server's operator gives you first
+        #[arg(long, value_name = "KEY_ID")]
+        trust: Option<String>,
+        /// Print the keys as one JSON document on stdout
         #[arg(long)]
         json: bool,
     },

@@ -3374,11 +3374,19 @@ struct TestSealer {
 
 impl DerivativeSealer for TestSealer {
     fn seal(&self, plaintext: &[u8]) -> Result<SealedDerivative, MediaError> {
-        let (enc, _ciphertext, _key) =
-            encrypt_asset_rekey(&self.amk, &self.asset_id, plaintext, None).expect("sealing");
+        let (enc, _ciphertext, _key) = encrypt_asset_rekey(
+            &self.amk,
+            &self.asset_id,
+            plaintext,
+            &mut crate::crypto::encryption::Spent::new(AmkVersion(1)),
+        )
+        .expect("sealing");
         Ok(SealedDerivative {
             ciphertext_hash: enc.ciphertext_hash,
             nonce_prefix: enc.nonce_prefix,
+            plaintext_size: enc.plaintext_size,
+            key_commitment: enc.key_commitment,
+            chunk_root: enc.chunk_root,
         })
     }
 }
@@ -3394,6 +3402,9 @@ fn sealer(asset_id: Uuid) -> TestSealer {
 const ORIGINAL_SEAL: SealedDerivative = SealedDerivative {
     ciphertext_hash: Hash32([0xC1; 32]),
     nonce_prefix: [1, 2, 3, 4, 5, 6, 7],
+    plaintext_size: 1,
+    key_commitment: Hash32([0; 32]),
+    chunk_root: Hash32([0; 32]),
 };
 
 /// No prior chain: every test that does not say otherwise generates for a fresh asset.
@@ -3490,7 +3501,7 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
         .derive_file_key(&Uuid::from_u128(0xB1), &thumb.manifest.core.nonce_prefix);
     let (_, ciphertext) = crate::crypto::encryption::encrypt_asset_vec_with_prefix(
         &file_key,
-        thumb.manifest.core.nonce_prefix,
+        thumb.manifest.core.stream_id(),
         &thumb.bytes,
     );
     assert_eq!(
@@ -3507,7 +3518,7 @@ fn the_thumbnail_tier_encodes_what_the_build_links_and_defers_the_rest() {
     assert_eq!(
         crate::crypto::encryption::decrypt_asset_vec(
             &file_key,
-            &thumb.manifest.core.nonce_prefix,
+            &thumb.manifest.core.stream_id(),
             &ciphertext
         )
         .expect("the ciphertext authenticates"),
@@ -4190,6 +4201,9 @@ fn verification_rejects_an_unrecognised_still_format() {
             format: format.into(),
             ciphertext_hash: crate::crypto::hash::hash_bytes(b"bytes"),
             nonce_prefix: [9, 8, 7, 6, 5, 4, 3],
+            plaintext_size: 1,
+            key_commitment: Hash32([0; 32]),
+            chunk_root: Hash32([0; 32]),
             generated_by_device: Uuid::from_u128(0xD1),
             generated_by_client: "capsule-core/test".into(),
             model_id: None,

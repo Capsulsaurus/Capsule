@@ -14,9 +14,12 @@ fn core(action: Action, prior: Option<Hash32>) -> ManifestCore {
         plaintext_size: 1024,
         chunk_size: 65_520,
         nonce_prefix: [1, 2, 3, 4, 5, 6, 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: None,
+        metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
         created_by_device: Uuid::from_u128(0xD1),
         client_version: "capsule-cli/0.1.0".into(),
@@ -69,6 +72,7 @@ fn valid_core(action: Action) -> ManifestCore {
     let prior = (!action.is_create()).then_some(Hash32([1; 32]));
     let mut c = core(action, prior);
     c.metadata_blob_hash = action.binds_metadata_blob().then_some(Hash32([0x4D; 32]));
+    c.metadata_key_commitment = c.metadata_blob_hash;
     c
 }
 
@@ -132,6 +136,28 @@ fn structural_rule_wrapped_file_key_present_iff_wrapped() {
     assert!(!c.sign(&dev(), &wt()).unwrap().structural_ok());
 }
 
+/// A replacement is the client's own content, so its key is derived however consistent the two
+/// wrapped-key fields are.
+#[test]
+fn a_replace_never_carries_a_wrapped_file_key() {
+    for action in [
+        Action::Create,
+        Action::MetadataUpdate,
+        Action::Delete,
+        Action::TrashRestore,
+        Action::Replace,
+    ] {
+        let mut c = valid_core(action);
+        c.key_mode = KeyMode::Wrapped;
+        c.wrapped_file_key = Some(WrappedFileKey(vec![0xAB; WRAPPED_LEN]));
+        assert_eq!(
+            c.sign(&dev(), &wt()).unwrap().structural_ok(),
+            action != Action::Replace,
+            "{action:?}"
+        );
+    }
+}
+
 /// The `metadata_blob_hash` presence-by-action rule: present exactly on
 /// `create | replace | metadata-update`, absent on the other four.
 #[test]
@@ -162,9 +188,17 @@ fn structural_rule_metadata_blob_hash_present_iff_action_binds() {
         } else {
             Some(Hash32([0x4D; 32]))
         };
+        c.metadata_key_commitment = c.metadata_blob_hash;
+        assert!(
+            !c.clone().sign(&dev(), &wt()).unwrap().structural_ok(),
+            "{action:?} with flipped metadata_blob_hash presence must be rejected"
+        );
+        // The hash and the commitment come together or not at all.
+        let mut c = valid_core(action);
+        c.metadata_key_commitment = (!binds).then_some(Hash32([0x4D; 32]));
         assert!(
             !c.sign(&dev(), &wt()).unwrap().structural_ok(),
-            "{action:?} with flipped metadata_blob_hash presence must be rejected"
+            "{action:?} with one of the two must be rejected"
         );
     }
 }
@@ -183,6 +217,9 @@ fn derivative_chain_is_independent() {
         format: "image/avif".into(),
         ciphertext_hash: Hash32([0xAB; 32]),
         nonce_prefix: [9, 8, 7, 6, 5, 4, 3],
+        plaintext_size: 1,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         generated_by_device: Uuid::from_u128(0xD1),
         generated_by_client: "capsule-cli/0.1.0".into(),
         model_id: None,

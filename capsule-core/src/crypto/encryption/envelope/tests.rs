@@ -5,6 +5,8 @@ const KEY: [u8; 32] = [7; 32];
 #[test]
 fn an_envelope_opens_under_its_key_and_is_fresh_each_time() {
     let envelope = seal_key_envelope(&KEY, b"abc");
+    assert_eq!(envelope[..2], [0x00, 0x01]);
+    assert_eq!(envelope.len(), 2 + 12 + 3 + 16);
     assert_eq!(envelope.len(), KEY_ENVELOPE_OVERHEAD + 3);
     assert_eq!(*open_key_envelope(&KEY, &envelope).unwrap(), b"abc");
     assert_ne!(envelope, seal_key_envelope(&KEY, b"abc"), "a fresh nonce");

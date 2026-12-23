@@ -12,6 +12,12 @@ description = "Browser (wasm-bindgen) surface for the Capsule guest web client â
 # (wasm-bindgen compiles inertly off-wasm), so it rides the standard Rust CI gate too.
 crate-type = ["cdylib", "rlib"]
 
+[features]
+# `kat` adds `sealDropDerand` and `proveDropPassphraseDerand`, a drop seal and a passphrase proof with
+# every random value supplied, for the bun known-answer test (`mise run build-wasm-kat`). Never in the
+# module the web app ships: a page that could choose a nonce could repeat one.
+kat = ["capsule-core/test-support"]
+
 [dependencies]
 # The recipient-open crypto lives in capsule-core::sharing (always-on) over `crypto`
 # + `cbor`. `default-features = false` drops the native SQLite/lifecycle stack that cannot target

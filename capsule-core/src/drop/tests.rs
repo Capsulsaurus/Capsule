@@ -61,7 +61,7 @@ fn drop_seal_round_trip() {
     assert_eq!(opened.filename.as_deref(), Some("beach.jpg"));
     let back = decrypt_asset_vec(
         &opened.file_key,
-        &sealed.descriptor.nonce_prefix,
+        &sealed.descriptor.stream_id(),
         &sealed.ciphertext,
     )
     .unwrap();
@@ -276,9 +276,12 @@ fn adoption_rewrap_verifies_and_decrypts() {
         plaintext_size: sealed.descriptor.plaintext_size,
         chunk_size: sealed.descriptor.chunk_size,
         nonce_prefix: sealed.descriptor.nonce_prefix,
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Wrapped,
         wrapped_file_key: Some(WrappedFileKey(wrapped_file_key)),
         metadata_blob_hash: Some(hash::hash_bytes(b"the adopter's freshly authored sidecar")),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: f.user_id,
         created_by_device: f.device_id,
         client_version: "capsule-core/0.1.0".into(),
@@ -314,7 +317,7 @@ fn adoption_rewrap_verifies_and_decrypts() {
     assert_eq!(
         decrypt_asset_vec(
             &recovered,
-            &sealed.descriptor.nonce_prefix,
+            &sealed.descriptor.stream_id(),
             &sealed.ciphertext
         )
         .unwrap(),
@@ -356,7 +359,7 @@ fn seal_drop_derand_is_reproducible_and_adoptable() {
         .unwrap()
         .file_key;
     assert_eq!(*recovered, RANDOMNESS.k);
-    let back = decrypt_asset_vec(&recovered, &a.descriptor.nonce_prefix, &a.ciphertext).unwrap();
+    let back = decrypt_asset_vec(&recovered, &a.descriptor.stream_id(), &a.ciphertext).unwrap();
     assert_eq!(back, plaintext);
 }
 

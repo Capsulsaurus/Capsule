@@ -3,14 +3,16 @@ use std::collections::HashSet;
 use super::*;
 
 /// The full variant set, written out so the exhaustive match below is meaningful.
-fn every_sharing_error() -> [SharingError; 7] {
+fn every_sharing_error() -> [SharingError; 9] {
     [
         SharingError::ScopeUnavailable,
         SharingError::NotFound,
         SharingError::PassphraseRequired,
         SharingError::WrongPassphrase,
+        SharingError::PassphraseCost,
         SharingError::Crypto("kem"),
         SharingError::NotAuthentic,
+        SharingError::Unsupported,
         SharingError::Malformed("record"),
     ]
 }
@@ -31,6 +33,7 @@ fn sharing_code_maps_each_variant() {
     );
     assert_eq!(sharing_code(&SharingError::NotFound), err::MALFORMED);
     assert_eq!(sharing_code(&SharingError::NotAuthentic), err::TAMPERED);
+    assert_eq!(sharing_code(&SharingError::Unsupported), err::UNSUPPORTED);
     assert_eq!(
         sharing_code(&SharingError::Malformed("record")),
         err::MALFORMED
@@ -55,6 +58,8 @@ fn sharing_code_cannot_distinguish_a_wrong_passphrase_from_a_wrong_fragment() {
         err::PASSPHRASE_REQUIRED
     );
     assert_eq!(sharing_code(&SharingError::NotFound), err::MALFORMED);
+    // No passphrase was tried, so none was wrong.
+    assert_eq!(sharing_code(&SharingError::PassphraseCost), err::MALFORMED);
     // A record that opened but is not understood is not a wrong secret: telling the guest
     // their link is wrong would send them to re-check a link that is fine.
     assert_eq!(
@@ -65,12 +70,13 @@ fn sharing_code_cannot_distinguish_a_wrong_passphrase_from_a_wrong_fragment() {
 
 /// Every code the boundary can emit. The viewer maps exactly this set to catalog keys, so
 /// a code outside it reaches the UI as an unmapped string.
-const DECLARED_CODES: [&str; 6] = [
+const DECLARED_CODES: [&str; 7] = [
     err::MALFORMED,
     err::PASSPHRASE_REQUIRED,
     err::WRONG_SECRET,
     err::SCOPE_UNAVAILABLE,
     err::TAMPERED,
+    err::UNSUPPORTED,
     err::SEAL_FAILED,
 ];
 
@@ -87,8 +93,10 @@ fn every_sharing_error_variant_maps_to_a_declared_code() {
             | SharingError::NotFound
             | SharingError::PassphraseRequired
             | SharingError::WrongPassphrase
+            | SharingError::PassphraseCost
             | SharingError::Crypto(_)
             | SharingError::NotAuthentic
+            | SharingError::Unsupported
             | SharingError::Malformed(_) => {}
         }
         assert!(
@@ -215,14 +223,15 @@ fn decode_lqip_paints_the_fallback_fill_for_a_malformed_dominant_colour() {
 /// opens the link they belong to.
 #[test]
 fn the_metadata_view_projects_the_record_and_unlocks_it() {
-    use capsule_core::crypto::encryption::encrypt_asset_vec_with_prefix;
+    use capsule_core::crypto::encryption::{StreamId, encrypt_asset_vec_with_prefix};
     use capsule_core::crypto::hash::hash_bytes;
     use capsule_core::sharing::{LinkKeys, ScopeMaterial, encapsulate_scope, publish_share};
 
     let keys = LinkKeys::generate();
     let opaque_id = [0x5Eu8; 16];
     let asset_id = Uuid::from_u128(7);
-    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&[0x42; 32], [7; 7], b"a photo");
+    let id = StreamId::without_epoch([7; 7]);
+    let (_, ciphertext) = encrypt_asset_vec_with_prefix(&[0x42; 32], id, b"a photo");
     let material = ScopeMaterial {
         kind: ScopeKind::Asset,
         file_keys: std::collections::BTreeMap::from([(asset_id, [0x42; 32].into())]),

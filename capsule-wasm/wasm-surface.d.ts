@@ -1034,7 +1034,8 @@ export class ShareScope {
      * covered asset `asset_id`.
      *
      * Throws: `scope_unavailable` (the link does not cover this asset), `tampered` (the bytes
-     * are not the file the issuer listed), or `malformed` (`asset_id` is not a UUID).
+     * are not the file the issuer listed), `unsupported` (a file of a newer format than this
+     * viewer reads), or `malformed` (`asset_id` is not a UUID).
      */
     decryptBlob(asset_id: string, ciphertext: Uint8Array | number[]): Uint8Array;
     /**
@@ -1230,11 +1231,6 @@ export function protocolVersion(): string;
 export function proveDropPassphrase(verifier_hex: string, opaque_id: string, sent_at: number): WasmPassphraseProof;
 
 /**
- * [`drop_passphrase_proof`] with a fixed nonce — **exposed for the pinned vector only** (W4).
- */
-export function proveDropPassphraseDerand(verifier_hex: string, opaque_id: string, sent_at: number, nonce_hex: string): WasmPassphraseProof;
-
-/**
  * Seal one selected asset for a guest drop, entirely in the browser.
  *
  * - `plaintext` — the asset bytes read from the file picker.
@@ -1251,15 +1247,3 @@ export function proveDropPassphraseDerand(verifier_hex: string, opaque_id: strin
  * if the Drop Key is malformed.
  */
 export function sealDrop(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], opaque_id: string, content_type: string, filename?: string | null): WasmSealedDrop;
-
-/**
- * Derandomized [`seal_drop_wasm`] — **exposed for the cross-language known-answer test only**.
- *
- * Every value the production seal draws from the CSPRNG is supplied explicitly in
- * `randomness_hex` (`k` 32 bytes, `nonce_prefix` 7, `eseed` 64, `envelope_nonce` 12, one after
- * the other) so the browser seal is byte-for-byte reproducible and can be proven identical to
- * `capsule_core::drop::seal_drop_derand` — the Rust adopter then consumes those exact bytes (the
- * cross-language KAT). Web app code uses [`seal_drop_wasm`], never this. Throws `malformed` on a
- * bad-length hex field or opaque id, `seal_failed` on a malformed Drop Key.
- */
-export function sealDropDerand(plaintext: Uint8Array | number[], drop_pubkey: Uint8Array | number[], opaque_id: string, content_type: string, filename: string | null | undefined, randomness_hex: string): WasmSealedDrop;

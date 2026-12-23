@@ -26,6 +26,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::sidecar::library_version::CURRENT_LIBRARY_VERSION;
 use capsule_library::lifecycle::Workspace;
 use capsule_sdk::fetch::{FetchScope, partial_path};
 use capsule_sdk::peering::delta::cut_to_missing;
@@ -46,9 +47,6 @@ use crate::db::LocalDb;
 use crate::peering_state::{DbDirectoryVersions, load_tombstones};
 use crate::remote::{self, RemoteConfig};
 use crate::session::SessionStore;
-
-/// The library version a peer's delta artifact names as its source.
-const SOURCE_LIBRARY_VERSION: &str = "1";
 
 // ─── peer offer ──────────────────────────────────────────────────────────────
 
@@ -230,7 +228,7 @@ pub(crate) async fn offer_over_peer<T: TrustSource>(
             scope: FetchScope::MetadataThumbnailsOriginal,
             amks: &export.amks,
             exporter_device: local.device_id,
-            source_library_version: SOURCE_LIBRARY_VERSION.to_owned(),
+            source_library_version: CURRENT_LIBRARY_VERSION.to_string(),
             export_timestamp: jiff::Timestamp::now().to_string(),
         };
         let built = build_delta_artifact(&input, &channel.peer().artifact_secret, local.signer)

@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "この項目ではこの暗号化の値がすでに使われているため、ファイルは受け付けられませんでした。もう一度暗号化する必要があります。",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "アップロードの同期がずれたため、再調整しています。",
     "origin": "machine",

@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "アップロードリクエストの形式が正しくありません。",
   "error.upload.missing_checksum": "アップロードリクエストに整合性チェックサムがありません。",
   "error.upload.missing_offset": "アップロードリクエストに位置マーカーがありません。",
+  "error.upload.nonce_reused": "この項目ではこの暗号化の値がすでに使われているため、ファイルは受け付けられませんでした。もう一度暗号化する必要があります。",
   "error.upload.offset_mismatch": "アップロードの同期がずれたため、再調整しています。",
   "error.upload.owner_not_permitted": "このユーザーの代わりにアップロードすることはできません。",
   "error.upload.range_conflict": "このアップロードの一部はすでに送信中です。再開しています…",

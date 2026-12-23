@@ -18,6 +18,7 @@
 //! (no network, no global state), so the whole data plane is unit-testable offline
 //! against RFC / FIPS known-answer vectors and exhaustive negative cases.
 
+pub mod attestation_keys;
 pub mod authority;
 pub mod encryption;
 pub mod hash;
@@ -58,6 +59,10 @@ pub enum CryptoError {
     #[error("unknown crypto suite id: {0:#06x}")]
     UnknownSuite(u16),
 
+    /// A blob's header is not one the key in hand opens. Nothing was decrypted.
+    #[error(transparent)]
+    Header(#[from] encryption::HeaderError),
+
     /// A wire/on-disk structure was malformed (wrong length, bad framing, ...).
     #[error("malformed input: {0}")]
     Malformed(&'static str),
@@ -66,10 +71,43 @@ pub enum CryptoError {
     #[error("key error: {0}")]
     Key(&'static str),
 
-    /// A re-keying writer drew a fresh nonce equal to the one it supersedes — refused as
-    /// defense in depth on top of the CSPRNG draw (SSoT: [Encryption § Re-keying on Rewrite]).
+    /// A password derivation was asked for a cost outside the accepted bounds, which the server or
+    /// the author of a wrapped secret can cause. It is refused before Argon2id runs, and says
+    /// nothing about the passphrase.
+    #[error(
+        "password derivation cost out of bounds: {mem_kib} KiB, {t_cost} iterations, \
+         parallelism {p_cost}"
+    )]
+    PasswordCost {
+        /// The declared memory cost in KiB.
+        mem_kib: u32,
+        /// The declared iteration count.
+        t_cost: u32,
+        /// The declared parallelism.
+        p_cost: u32,
+    },
+
+    /// A writer kept drawing keys and nonces its id has already used. By chance that does not
+    /// happen, so the random source is broken (SSoT: [Encryption § Re-keying on Rewrite]).
     ///
     /// [Encryption § Re-keying on Rewrite]: https://docs/design/cryptography/encryption/#re-keying-on-rewrite
-    #[error("refusing to reuse the nonce of the record being replaced")]
+    #[error("refusing to reuse a key and nonce: the random source keeps repeating itself")]
     NonceReuse,
+
+    /// One id was sealed under one album key as often as the design allows ([Primitives § Bulk
+    /// AEAD]). A new album epoch, or a new id, starts the count again.
+    ///
+    /// [Primitives § Bulk AEAD]: https://docs/design/cryptography/primitives/#bulk-aead
+    #[error(
+        "this item was sealed {seals} times under one album key, which is the most allowed; \
+         rotate the album's key, or import the file again"
+    )]
+    SealBound {
+        /// How often it was sealed.
+        seals: usize,
+    },
+
+    /// What was just sealed does not open to what was given. Nothing of it was kept.
+    #[error("the sealed bytes do not open to their plaintext")]
+    SealedBad,
 }

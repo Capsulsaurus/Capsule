@@ -156,7 +156,7 @@ fn share_link_asset_scope_grants_an_adopted_drop() {
     let head = head_core(&ws, &asset_id);
     let key = material.file_key(&asset_id).unwrap();
     assert_eq!(
-        decrypt_asset_vec(&key, &head.nonce_prefix, &ciphertext).unwrap(),
+        decrypt_asset_vec(&key, &head.stream_id(), &ciphertext).unwrap(),
         plaintext
     );
 }

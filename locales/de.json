@@ -10559,6 +10559,11 @@
     "origin": "machine",
     "source": "2712446a27ff5b35"
   },
+  "error.upload.nonce_reused": {
+    "message": "Für dieses Element wurde dieser Verschlüsselungswert schon verwendet, daher wurde die Datei nicht angenommen. Sie muss neu verschlüsselt werden.",
+    "origin": "machine",
+    "source": "434f95bc9d6b40ab"
+  },
   "error.upload.offset_mismatch": {
     "message": "Der Upload ist aus dem Takt geraten und richtet sich neu aus.",
     "origin": "machine",

@@ -10,7 +10,8 @@
 
 use std::io::Write;
 
-use capsule_core::crypto::encryption::{StreamError, ciphertext_len};
+use capsule_core::crypto::encryption::{AddressCheck, StreamError, ciphertext_len};
+use capsule_core::crypto::hash::Sha256Hasher;
 use capsule_core::sharing::{
     LinkFragment, OPAQUE_ID_LEN, OpenShare, ShareMetadata, ShareReader, SharedAsset, SharingError,
 };
@@ -188,13 +189,14 @@ impl SharedLink {
 
     /// Fetch and decrypt `asset` of this link into `out`, as it arrives.
     ///
-    /// `out` holds only authentic chunks, but is the whole file only once this returns `Ok`: discard
-    /// it otherwise.
+    /// `out` is the listed file only once this returns `Ok`, which is when the bytes hashed to the
+    /// address the record names: discard it otherwise. Everyone with the link holds the file's key,
+    /// so a chunk that decrypts may still be another file's.
     ///
     /// # Errors
     ///
     /// The refusals [`OpenShareError`] names; [`SharingError::NotAuthentic`] when the bytes are not
-    /// the file the issuer listed.
+    /// the file the issuer listed, and [`SharingError::Unsupported`] when it is of a newer format.
     #[instrument(skip_all, fields(asset_id = %asset.asset_id))]
     pub async fn download<W: Write>(
         &self,
@@ -205,6 +207,7 @@ impl SharedLink {
         let mut decryptor = share.decryptor(&asset.asset_id, out)?;
         let expected = ciphertext_len(asset.size);
         let mut received = 0_u64;
+        let mut address = Sha256Hasher::new();
         let mut body = stream(&self.client, &self.opaque_id, &asset.content_hash.to_hex()).await?;
         while let Some(piece) = body.next().await {
             let piece = piece.map_err(|error| OpenShareError::Transport(describe_error(&error)))?;
@@ -212,6 +215,7 @@ impl SharedLink {
             if received > expected {
                 break;
             }
+            address.update(&piece);
             decryptor.update(&piece).map_err(decryption)?;
         }
         if received != expected {
@@ -222,6 +226,10 @@ impl SharedLink {
             );
             return Err(SharingError::NotAuthentic.into());
         }
+        if address.finalize() != asset.content_hash {
+            tracing::warn!("a shared file is not the one at its address");
+            return Err(SharingError::NotAuthentic.into());
+        }
         decryptor.finish().map_err(decryption)
     }
 }
@@ -229,7 +237,7 @@ impl SharedLink {
 fn decryption(error: StreamError) -> OpenShareError {
     match error {
         StreamError::Io(error) => OpenShareError::Write(error),
-        StreamError::Auth(_) => SharingError::NotAuthentic.into(),
+        error => SharingError::of_stream(&error, AddressCheck::NotChecked).into(),
     }
 }
 

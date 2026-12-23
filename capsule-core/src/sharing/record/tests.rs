@@ -16,10 +16,11 @@ const FAST: Argon2Params = Argon2Params {
 };
 const PLAINTEXT: &[u8] = b"a shared photo";
 
+/// The asset whose file is [`ciphertext`] of the same `tag`.
 fn shared_asset(tag: u8) -> SharedAsset {
     SharedAsset {
         asset_id: Uuid::from_u128(u128::from(tag)),
-        content_hash: Hash32([tag; 32]),
+        content_hash: hash_bytes(&ciphertext(tag)),
         content_type: "image/png".to_owned(),
         size: PLAINTEXT.len() as u64,
         key_epoch: 0,
@@ -88,7 +89,8 @@ impl Link {
 
 /// The file of the asset `tag`, as the server serves it.
 fn ciphertext(tag: u8) -> Vec<u8> {
-    encrypt_asset_vec_with_prefix(&[tag; 32], [tag; NONCE_PREFIX_LEN], PLAINTEXT).1
+    let id = StreamId::without_epoch([tag; NONCE_PREFIX_LEN]);
+    encrypt_asset_vec_with_prefix(&[tag; 32], id, PLAINTEXT).1
 }
 
 /// #614: a link-only link carries its scope inside the sealed record, which opens with the
@@ -131,6 +133,35 @@ fn a_link_only_publication_opens_with_the_url_alone() {
     assert_eq!(
         open.decrypt(&Uuid::from_u128(3), &ciphertext(3)),
         Err(SharingError::ScopeUnavailable)
+    );
+}
+
+/// Everyone with the link holds the file's key, so a file sealed under it is not the listed one
+/// unless it is at the listed address. One that is, of a format this build does not read, says so.
+#[test]
+fn a_file_is_held_to_its_address_before_it_is_opened() {
+    let mut link = Link::over(&[1], None);
+    let id = StreamId::without_epoch([1; NONCE_PREFIX_LEN]);
+    let (_, other) = encrypt_asset_vec_with_prefix(&[1; 32], id, b"another photo..");
+    let mut newer = ciphertext(1);
+    newer[4] = 0xFF;
+    let asset_id = Uuid::from_u128(1);
+    let open = |link: &Link| {
+        link.open(&link.publish().metadata_blob)
+            .unwrap()
+            .unlock(None, None)
+            .unwrap()
+    };
+    for forged in [&other, &newer] {
+        assert_eq!(
+            open(&link).decrypt(&asset_id, forged),
+            Err(SharingError::NotAuthentic)
+        );
+    }
+    link.assets[0].content_hash = hash_bytes(&newer);
+    assert_eq!(
+        open(&link).decrypt(&asset_id, &newer),
+        Err(SharingError::Unsupported)
     );
 }
 
@@ -188,8 +219,10 @@ fn a_record_or_scope_the_links_key_did_not_sign_is_refused() {
     let reseal = |signed: &SignedRecord| {
         seal_blob(
             &metadata_key(&link.keys.secret, &link.opaque_id),
+            NO_EPOCH,
             &cbor::to_canonical_vec(signed).unwrap(),
         )
+        .unwrap()
     };
     let good = std::mem::replace(
         &mut signed.signature,
@@ -271,7 +304,8 @@ fn a_record_that_breaks_a_rule_is_malformed() {
             Err(SharingError::Malformed(_))
         ));
     }
-    let not_a_record = seal_blob(&metadata_key(&link.keys.secret, &link.opaque_id), b"\x01");
+    let key = metadata_key(&link.keys.secret, &link.opaque_id);
+    let not_a_record = seal_blob(&key, NO_EPOCH, b"\x01").unwrap();
     assert!(matches!(
         link.open(&not_a_record),
         Err(SharingError::Malformed(_))

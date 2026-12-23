@@ -1,5 +1,5 @@
 use super::*;
-use crate::crypto::encryption::{decrypt_asset_vec, encrypt_asset_vec_with_prefix};
+use crate::crypto::encryption::{StreamId, decrypt_asset_vec, encrypt_asset_vec_with_prefix};
 
 const K: [u8; 32] = [0x77; 32];
 
@@ -88,13 +88,17 @@ fn member_unwrap_then_stream_decrypt_round_trip() {
     let file_id = Uuid::from_u128(0xF11E);
     // A guest chose a random K and STREAM-encrypted the asset under it.
     let plaintext = b"adopted web-upload drop bytes, sealed under a guest-chosen key";
-    let (enc, ct) = encrypt_asset_vec_with_prefix(&K, [1, 2, 3, 4, 5, 6, 7], plaintext);
+    let (enc, ct) = encrypt_asset_vec_with_prefix(
+        &K,
+        StreamId::without_epoch([1, 2, 3, 4, 5, 6, 7]),
+        plaintext,
+    );
     let wrapped = seal_file_key(&amk, &file_id, &K);
 
     // The adopting member recovers K and decrypts the unchanged ciphertext.
     let recovered = unseal_file_key(&amk, &file_id, &wrapped).unwrap();
     assert_eq!(recovered, K);
-    let back = decrypt_asset_vec(&recovered, &enc.nonce_prefix, &ct).unwrap();
+    let back = decrypt_asset_vec(&recovered, &enc.id(), &ct).unwrap();
     assert_eq!(back, plaintext);
 }
 
@@ -118,9 +122,12 @@ fn manifest_core(
         plaintext_size: 1,
         chunk_size: 65_520,
         nonce_prefix: [1, 2, 3, 4, 5, 6, 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode,
         wrapped_file_key: wrapped.map(WrappedFileKey),
         metadata_blob_hash: None,
+        metadata_key_commitment: None,
         created_by_user: Uuid::from_u128(0x05E2),
         created_by_device: Uuid::from_u128(0xD1),
         client_version: "t".into(),

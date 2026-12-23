@@ -16,6 +16,7 @@ use super::*;
 use crate::ambient::testing::TestIds;
 use crate::crypto::authority::{AlbumAuthority, ReferenceAuthority};
 use crate::crypto::hash;
+use crate::crypto::hash::Hash32;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::{DeviceDirectory, HybridSigningKey};
 use crate::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
@@ -126,9 +127,12 @@ fn create_manifest_core(album: Uuid, epoch: AmkVersion, user: Uuid, device: Uuid
         plaintext_size: 12,
         chunk_size: 65_520,
         nonce_prefix: [1, 2, 3, 4, 5, 6, 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: Some(hash::Hash32([0x4D; 32])),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: user,
         created_by_device: device,
         client_version: "capsule-cli/0.1.0".into(),

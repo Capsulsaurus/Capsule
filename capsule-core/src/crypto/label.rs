@@ -57,6 +57,12 @@ labels! {
         /// The AES key of an album-group assertion, salted with `album_id || nonce`.
         GroupAssertion = "group-assertion/v1",
 
+        // HKDF-SHA512, under a blob's content key and salted with the start of its header.
+        /// The AES key of one blob.
+        BlobAead = "blob-aead/v1",
+        /// The commitment to the content key that a blob's header carries.
+        BlobCommit = "blob-commit/v1",
+
         // HKDF-SHA512, under the account master key.
         /// The default album's id. An identifier and not a key.
         DefaultAlbumId = "default-album-id/v1",
@@ -121,6 +127,14 @@ labels! {
         ServerAddressHash = "capsule/account/address-hash/v1",
         /// Authenticates a sign-in device token.
         ServerDeviceToken = "capsule/account/device-token/v1",
+
+        // The associated data of a password wrap, under Argon2id of the password.
+        /// Wraps the account master key under the recovery secret, for the server to keep.
+        PasswordWrapEscrow = "password-wrap/recovery-escrow/v1",
+        /// Wraps the account master key under the library passphrase, in the account file.
+        PasswordWrapLibrary = "password-wrap/library-passphrase/v1",
+        /// Wraps a share link's sealed scope under the link's passphrase.
+        PasswordWrapShare = "password-wrap/share-scope/v1",
 
         // KEM combiners.
         /// The X-Wing combiner. The draft fixes these six characters, which carry no version.

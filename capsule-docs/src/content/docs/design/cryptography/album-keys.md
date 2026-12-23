@@ -99,7 +99,7 @@ M1 (planned #1360). A receiver checks each delivery's sender leaf against the ta
 
 M2 (planned #1360). The first valid delivery wins. A second one for an epoch already held, with other bytes, is refused and shown as a key divergence, and never overwrites.
 
-M3 (planned #1357). A delivered AMK of an earlier epoch is also checked by the key commitment of the first blob opened under it. A forged one shows as a wrong key and not as a misread.
+M3. A delivered AMK of an earlier epoch is also checked by the key commitment of the first blob opened under it. A forged one shows as a wrong key and not as a misread.
 
 M4 (planned #1360). A write-tier private half never travels where a member who is not a writer can read it. The committer seals it to each writer device's leaf encryption key.
 

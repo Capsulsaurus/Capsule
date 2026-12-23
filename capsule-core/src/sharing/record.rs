@@ -16,7 +16,10 @@ use super::{
     WrappedScope, open_scope,
 };
 use crate::cbor;
-use crate::crypto::encryption::{NONCE_PREFIX_LEN, StreamDecryptor, open_blob, seal_blob};
+use crate::crypto::encryption::{
+    AddressCheck, NO_EPOCH, NONCE_PREFIX_LEN, StreamDecryptor, StreamError, StreamId, Unreadable,
+    open_blob, seal_blob,
+};
 use crate::crypto::hash::{Hash32, hash_bytes};
 use crate::crypto::kdf;
 use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
@@ -60,6 +63,17 @@ pub struct SharedAsset {
     /// [Privacy on Export]: https://docs/design/metadata/#privacy-on-export
     #[serde(default, skip_serializing_if = "Option::is_none", with = "serde_bytes")]
     pub sidecar: Option<Vec<u8>>,
+}
+
+impl SharedAsset {
+    /// Which sealing the served file is, as its own header names it.
+    #[must_use]
+    pub fn stream_id(&self) -> StreamId {
+        StreamId {
+            key_epoch: self.key_epoch,
+            nonce_prefix: self.nonce_prefix,
+        }
+    }
 }
 
 #[cfg(feature = "native")]
@@ -242,10 +256,8 @@ fn seal_record(
     };
     let plaintext = cbor::to_canonical_vec(&signed)
         .map_err(|_| SharingError::Crypto("share metadata serialization failed"))?;
-    Ok(seal_blob(
-        &metadata_key(&keys.secret, opaque_id),
-        &plaintext,
-    ))
+    seal_blob(&metadata_key(&keys.secret, opaque_id), NO_EPOCH, &plaintext)
+        .map_err(|_| SharingError::Crypto("the sealed share metadata does not open"))
 }
 
 /// A share link's record, opened by its viewer with nothing but the URL. The browser viewer and
@@ -361,19 +373,28 @@ impl OpenShare {
 
     /// Decrypt `ciphertext`, the octets served at `asset_id`'s content address.
     ///
+    /// An AEAD tag proves only that a holder of the key sealed a chunk, and everyone who has the
+    /// link holds it, so nothing is decrypted before the whole file hashes to that address.
+    ///
     /// # Errors
     ///
-    /// [`SharingError::ScopeUnavailable`] for an asset the link does not cover, and
-    /// [`SharingError::NotAuthentic`] for bytes that are not the file the issuer listed.
+    /// [`SharingError::ScopeUnavailable`] for an asset the link does not cover,
+    /// [`SharingError::NotAuthentic`] for bytes that are not the file the issuer listed, and
+    /// [`SharingError::Unsupported`] for a file of a newer format.
     pub fn decrypt(&self, asset_id: &Uuid, ciphertext: &[u8]) -> Result<Vec<u8>, SharingError> {
+        if hash_bytes(ciphertext) != self.asset(asset_id)?.content_hash {
+            tracing::warn!(%asset_id, "a shared file is not the one at its address");
+            return Err(SharingError::NotAuthentic);
+        }
         let mut decryptor = self.decryptor(asset_id, Vec::new())?;
         decryptor
             .update(ciphertext)
             .and_then(|()| decryptor.finish())
-            .map_err(|_| SharingError::NotAuthentic)
+            .map_err(|error| SharingError::of_stream(&error, AddressCheck::Matches))
     }
 
-    /// Decrypt the same octets into `out` as they arrive, for a file too large to hold.
+    /// Decrypt the same octets into `out` as they arrive, for a file too large to hold. The caller
+    /// owes the check of the whole file against its address, and discards `out` when it fails.
     ///
     /// # Errors
     ///
@@ -383,13 +404,28 @@ impl OpenShare {
         asset_id: &Uuid,
         out: W,
     ) -> Result<StreamDecryptor<W>, SharingError> {
-        let asset = self
-            .assets
+        let id = self.asset(asset_id)?.stream_id();
+        let key = self.keys.file_key(asset_id)?;
+        Ok(StreamDecryptor::new(&key, &id, out))
+    }
+
+    fn asset(&self, asset_id: &Uuid) -> Result<&SharedAsset, SharingError> {
+        self.assets
             .iter()
             .find(|asset| asset.asset_id == *asset_id)
-            .ok_or(SharingError::ScopeUnavailable)?;
-        let key = self.keys.file_key(asset_id)?;
-        Ok(StreamDecryptor::new(&key, &asset.nonce_prefix, out))
+            .ok_or(SharingError::ScopeUnavailable)
+    }
+}
+
+impl SharingError {
+    /// Why a shared file did not decrypt. `address` says whether its bytes were held to the
+    /// address the record lists.
+    #[must_use]
+    pub fn of_stream(error: &StreamError, address: AddressCheck) -> Self {
+        match Unreadable::of_stream(error, address) {
+            Some(Unreadable::Unsupported) => Self::Unsupported,
+            _ => Self::NotAuthentic,
+        }
     }
 }
 

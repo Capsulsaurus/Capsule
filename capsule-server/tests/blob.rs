@@ -1995,3 +1995,75 @@ async fn a_share_link_reaches_no_further_than_its_issuer() {
         StatusCode::NOT_FOUND
     );
 }
+
+// ===========================================================================================
+// The hashes of a file's chunks
+// ===========================================================================================
+
+async fn chunk_hashes(
+    fixture: &Fixture,
+    bearer: &str,
+    address: &str,
+    range: Option<&str>,
+) -> kynos::test::TestResponse {
+    let mut request = fixture
+        .client
+        .get(&format!("/v1/blob/{address}/chunk-hashes"))
+        .header("authorization", bearer);
+    if let Some(range) = range {
+        request = request.header("range", range);
+    }
+    request.send().await
+}
+
+#[tokio::test]
+async fn a_files_chunk_hashes_make_its_signed_root_whole_or_in_part() {
+    use capsule_core::crypto::encryption::{ChunkHashes, PLAINTEXT_CHUNK, encrypt_asset_vec_full};
+
+    let fixture = Fixture::working();
+    let bearer = bearer(&fixture).await;
+    let plaintext = vec![7; 2 * PLAINTEXT_CHUNK + 9];
+    let (sealed, file) = encrypt_asset_vec_full(&[3; 32], 1, &plaintext);
+    let address = published_original(&fixture, "chunked", &file).await;
+
+    let whole = chunk_hashes(&fixture, &bearer, address.as_str(), None).await;
+    whole.assert_status(StatusCode::OK);
+    let wire = whole.bytes().to_vec();
+    let hashes = ChunkHashes::verified(&wire, plaintext.len() as u64, &sealed.chunk_root)
+        .expect("the served list makes the signed root");
+    assert_eq!(hashes.count(), 3);
+
+    // A span that starts and ends inside a hash.
+    let part = chunk_hashes(&fixture, &bearer, address.as_str(), Some("bytes=40-70")).await;
+    part.assert_status(StatusCode::PARTIAL_CONTENT);
+    part.assert_part(40, 70, 96);
+    assert_eq!(part.bytes().as_ref(), &wire[40..=70]);
+}
+
+#[tokio::test]
+async fn chunk_hashes_are_refused_as_their_file_is_and_for_a_blob_that_is_no_file() {
+    use capsule_core::crypto::encryption::{encrypt_asset_vec_full, seal_blob};
+
+    let fixture = Fixture::working();
+    let owner = bearer(&fixture).await;
+    let (_, file) = encrypt_asset_vec_full(&[3; 32], 1, b"private");
+    let address = published_original(&fixture, "private", &file).await;
+    let unknown = "0".repeat(64);
+    chunk_hashes(&fixture, &owner, &unknown, None)
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+    let anonymous = fixture
+        .client
+        .get(&format!("/v1/blob/{address}/chunk-hashes"))
+        .send()
+        .await;
+    anonymous.assert_status(StatusCode::UNAUTHORIZED);
+
+    let record = seal_blob(&[3; 32], 1, b"a sidecar").unwrap();
+    for (asset, bytes) in [("record", record), ("headerless", b"no header".to_vec())] {
+        let address = published_original(&fixture, asset, &bytes).await;
+        chunk_hashes(&fixture, &owner, address.as_str(), None)
+            .await
+            .assert_status(StatusCode::NOT_FOUND);
+    }
+}

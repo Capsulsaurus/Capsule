@@ -545,7 +545,8 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
 
     // ── The SDK writes; the contract's route is where it landed ───────────────────────────
     let master = [0x5Au8; 32];
-    let blob = pwkdf::wrap_with(&master, SECRET, params).expect("the master key wraps");
+    let blob = pwkdf::wrap_with(pwkdf::WrapPurpose::RecoveryEscrow, &master, SECRET, params)
+        .expect("the master key wraps");
     client.store_escrow(&blob).await.expect("the escrow stores");
 
     let response = fixture
@@ -579,8 +580,13 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
 
     // A rotation seeded at the contract's route is the one the SDK sees next — the read half
     // pinned to the same path, without relying on a refusal to prove it.
-    let rotated = pwkdf::wrap_with(&master, b"a different secret entirely", params)
-        .expect("the master key re-wraps");
+    let rotated = pwkdf::wrap_with(
+        pwkdf::WrapPurpose::RecoveryEscrow,
+        &master,
+        b"a different secret entirely",
+        params,
+    )
+    .expect("the master key re-wraps");
     fixture
         .client
         .put("/v1/auth/escrow")
@@ -1079,6 +1085,7 @@ async fn an_escrow_write_outside_the_servers_window_is_a_426_the_sdk_reports_wit
     let client = RecoveryClient::new(session.clone(), &refusing).expect("an API root parses");
 
     let blob = pwkdf::wrap_with(
+        pwkdf::WrapPurpose::RecoveryEscrow,
         &[0x5Au8; 32],
         b"correct horse battery staple",
         Argon2Params {
@@ -1362,6 +1369,7 @@ async fn rebuild_matches(fixture: &Fixture, owner: &capsule_server::store::UserI
         public: fixture.attestation_key.verifying_key(),
         active_from: Timestamp::UNIX_EPOCH,
         active_to: None,
+        succession: None,
     }]);
     let context = RebuildContext::new(
         empty.clone(),
@@ -1668,7 +1676,11 @@ async fn the_sdk_fetches_a_custody_receipt_and_verifies_it_under_the_attestation
     let pinned = client
         .fetch_attestation_keys()
         .await
-        .expect("the SDK fetches the attestation keys from the origin");
+        .expect("the SDK fetches the attestation keys from the origin")
+        .keys
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect::<Vec<_>>();
     let signing = fixture.attestation_key.verifying_key().to_bytes();
     assert!(
         pinned.iter().any(|key| key.to_bytes() == signing),

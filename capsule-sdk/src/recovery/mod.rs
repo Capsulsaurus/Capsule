@@ -59,7 +59,7 @@ pub use cadence::{
 };
 use capsule_core::backup::{VerifyOutcome, split_seed_2of3, verify_recovery_secret};
 use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
-use capsule_core::crypto::pwkdf::{self, WrappedSecret};
+use capsule_core::crypto::pwkdf::{self, WrapPurpose, WrappedSecret};
 use capsule_core::crypto::rng;
 use capsule_i18n::error_codes;
 use jiff::Timestamp;
@@ -731,11 +731,10 @@ impl RecoveryClient {
             return Ok(outcome);
         }
 
-        if verify_recovery_secret(cache.blob(), passphrase, device_master)
-            == VerifyOutcome::Verified
-        {
+        let cached = verify_recovery_secret(cache.blob(), passphrase, device_master);
+        if cached == VerifyOutcome::Verified {
             tracing::debug!("recovery secret verified against the cached escrow");
-            return Ok(VerifyOutcome::Verified);
+            return Ok(cached);
         }
 
         // Stale-cache rule: the cached blob may be stale after a rotation elsewhere.
@@ -752,8 +751,11 @@ impl RecoveryClient {
             Ok(outcome)
         } else {
             // The blob is genuinely current — this is a real failure.
-            tracing::debug!("escrow unchanged on refresh; recording a genuine failure");
-            Ok(VerifyOutcome::NotVerified)
+            tracing::debug!(
+                ?cached,
+                "escrow unchanged on refresh; recording a genuine failure"
+            );
+            Ok(cached)
         }
     }
 
@@ -809,8 +811,13 @@ impl RecoveryClient {
 
         // Re-wrap the SAME master key under the fresh secret. `device_master` is an
         // input, never rotated — the escrow is the only thing that changes.
-        let new_blob = pwkdf::wrap_with(device_master, secret.as_bytes(), params)
-            .map_err(|e| RecoveryError::Wrap(e.to_string()))?;
+        let new_blob = pwkdf::wrap_with(
+            WrapPurpose::RecoveryEscrow,
+            device_master,
+            secret.as_bytes(),
+            params,
+        )
+        .map_err(|e| RecoveryError::Wrap(e.to_string()))?;
 
         // Replace the server escrow (single active escrow — the old ciphertext is gone).
         let stored = self.store_escrow(&new_blob).await?;

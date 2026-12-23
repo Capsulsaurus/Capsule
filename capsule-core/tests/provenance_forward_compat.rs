@@ -40,9 +40,12 @@ fn core() -> ManifestCore {
         plaintext_size: 1024,
         chunk_size: 65_520,
         nonce_prefix: [1, 2, 3, 4, 5, 6, 7],
+        key_commitment: Hash32([0; 32]),
+        chunk_root: Hash32([0; 32]),
         key_mode: KeyMode::Derived,
         wrapped_file_key: None,
         metadata_blob_hash: Some(Hash32([0x4D; 32])),
+        metadata_key_commitment: Some(Hash32([0; 32])),
         created_by_user: Uuid::from_u128(0x05E2),
         created_by_device: Uuid::from_u128(0xD1),
         client_version: "capsule-cli/0.1.0+0123456789ab".into(),
@@ -138,8 +141,8 @@ fn an_empty_unknown_map_is_wire_absent() {
     assert!(!keys.contains(&"unknown"));
     assert_eq!(
         keys.len(),
-        18,
-        "the eighteen fields a create core always carries: {keys:?}"
+        21,
+        "the twenty-one fields a create core always carries: {keys:?}"
     );
 }
 

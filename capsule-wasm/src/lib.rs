@@ -15,8 +15,8 @@
 //!    secret and the passphrase, whose Argon2id unwrap runs here. A wrong passphrase
 //!    or a wrong fragment fails here, client-side (SSoT: [Share Links] — Passphrase unwrap
 //!    is client-side; scenario #42).
-//! 3. [`ShareScope::decrypt_blob`] — STREAM-decrypt a served ciphertext blob to plaintext under
-//!    its asset's file key, authenticated (a tampered blob is rejected by the AEAD tag).
+//! 3. [`ShareScope::decrypt_blob`] — hold a served ciphertext blob to the content address the
+//!    share's record names, and STREAM-decrypt it to plaintext under its asset's file key.
 //!
 //! All three are [`capsule_core::sharing::ShareReader`], which the native client opens a link
 //! with too.
@@ -67,11 +67,13 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+#[cfg(feature = "kat")]
 use capsule_core::crypto::encryption::NONCE_PREFIX_LEN;
 use capsule_core::crypto::primitives::Argon2Params;
+#[cfg(feature = "kat")]
+use capsule_core::drop::{DropRandomness, seal_drop_derand};
 use capsule_core::drop::{
-    DropRandomness, PassphraseProof, PassphraseVerifier, SealedDrop, UploadLinkId, seal_drop,
-    seal_drop_derand,
+    PassphraseProof, PassphraseVerifier, SealedDrop, UploadLinkId, seal_drop,
 };
 use capsule_core::lqip::{RgbaImage, render as lqip_render};
 use capsule_core::sharing::{
@@ -98,8 +100,10 @@ mod err {
     /// The link does not cover the requested asset.
     pub(crate) const SCOPE_UNAVAILABLE: &str = "scope_unavailable";
     /// The server served something the link's issuer did not publish: a record or a wrapped scope
-    /// its key did not sign, or a ciphertext that fails authentication.
+    /// its key did not sign, or a ciphertext that is not the file at its content address.
     pub(crate) const TAMPERED: &str = "tampered";
+    /// The served file is of a format, kind or suite newer than this module reads.
+    pub(crate) const UNSUPPORTED: &str = "unsupported";
     /// Sealing a guest drop failed — the Drop Key (URL fragment) is malformed, so encapsulation
     /// could not run. Distinct from [`MALFORMED`] only in provenance; the viewer maps both to the
     /// same "this link is broken" surface.
@@ -115,7 +119,10 @@ fn sharing_code(e: &SharingError) -> &'static str {
         SharingError::WrongPassphrase | SharingError::Crypto(_) => err::WRONG_SECRET,
         SharingError::ScopeUnavailable => err::SCOPE_UNAVAILABLE,
         SharingError::NotAuthentic => err::TAMPERED,
-        SharingError::NotFound | SharingError::Malformed(_) => err::MALFORMED,
+        SharingError::Unsupported => err::UNSUPPORTED,
+        SharingError::NotFound | SharingError::PassphraseCost | SharingError::Malformed(_) => {
+            err::MALFORMED
+        }
     }
 }
 
@@ -154,7 +161,8 @@ impl ShareScope {
     /// covered asset `asset_id`.
     ///
     /// Throws: `scope_unavailable` (the link does not cover this asset), `tampered` (the bytes
-    /// are not the file the issuer listed), or `malformed` (`asset_id` is not a UUID).
+    /// are not the file the issuer listed), `unsupported` (a file of a newer format than this
+    /// viewer reads), or `malformed` (`asset_id` is not a UUID).
     #[wasm_bindgen(js_name = decryptBlob)]
     pub fn decrypt_blob(&self, asset_id: &str, ciphertext: &[u8]) -> Result<Vec<u8>, JsError> {
         let asset_id = Uuid::parse_str(asset_id).map_err(|_| JsError::new(err::MALFORMED))?;
@@ -397,14 +405,16 @@ fn upload_link_id(opaque_id: &str) -> Result<UploadLinkId, JsError> {
     UploadLinkId::from_hex(opaque_id).ok_or_else(|| JsError::new(err::MALFORMED))
 }
 
-/// Derandomized [`seal_drop_wasm`] — **exposed for the cross-language known-answer test only**.
+/// Derandomized [`seal_drop_wasm`], built for the cross-language known-answer test only (the `kat`
+/// feature). The module the web app ships does not have it.
 ///
 /// Every value the production seal draws from the CSPRNG is supplied explicitly in
 /// `randomness_hex` (`k` 32 bytes, `nonce_prefix` 7, `eseed` 64, `envelope_nonce` 12, one after
 /// the other) so the browser seal is byte-for-byte reproducible and can be proven identical to
 /// `capsule_core::drop::seal_drop_derand` — the Rust adopter then consumes those exact bytes (the
-/// cross-language KAT). Web app code uses [`seal_drop_wasm`], never this. Throws `malformed` on a
+/// cross-language KAT). Throws `malformed` on a
 /// bad-length hex field or opaque id, `seal_failed` on a malformed Drop Key.
+#[cfg(feature = "kat")]
 #[wasm_bindgen(js_name = sealDropDerand)]
 pub fn seal_drop_derand_wasm(
     plaintext: &[u8],
@@ -511,7 +521,9 @@ pub fn drop_passphrase_proof(
     Ok(WasmPassphraseProof { proof })
 }
 
-/// [`drop_passphrase_proof`] with a fixed nonce — **exposed for the pinned vector only** (W4).
+/// [`drop_passphrase_proof`] with a fixed nonce, built for the pinned vector only (W4, the `kat`
+/// feature).
+#[cfg(feature = "kat")]
 #[wasm_bindgen(js_name = proveDropPassphraseDerand)]
 pub fn drop_passphrase_proof_derand(
     verifier_hex: &str,

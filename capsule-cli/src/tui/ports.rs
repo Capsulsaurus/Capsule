@@ -853,6 +853,7 @@ impl Ports for LocalPorts {
                 &remote,
                 &store,
                 &db,
+                None,
                 remote::DEFAULT_SYNC_PAGE_SIZE,
                 false,
                 from_start,

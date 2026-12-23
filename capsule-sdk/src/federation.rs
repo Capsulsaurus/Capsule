@@ -564,6 +564,18 @@ impl CapabilityBlobSource {
             signer,
         })
     }
+
+    /// The signature of one `GET` of `path`. Signed per range: the fetcher's next range is a new
+    /// request, and the home server accepts each signature once.
+    fn sign(&self, path: &str) -> Result<String, StreamedRange> {
+        request_signature(self.signer.as_ref(), "GET", path, &self.token).map_err(|error| {
+            tracing::error!(%error, "a federated blob request could not be signed");
+            StreamedRange::Status {
+                status: 0,
+                code: None,
+            }
+        })
+    }
 }
 
 impl std::fmt::Debug for CapabilityBlobSource {
@@ -584,22 +596,9 @@ impl BlobSource for CapabilityBlobSource {
         max_len: Option<u64>,
         sink: &mut RangeSink<'_>,
     ) -> StreamedRange {
-        // Signed per range: the fetcher's next range is a new request, and the home server
-        // accepts each signature once.
-        let signature = match request_signature(
-            self.signer.as_ref(),
-            "GET",
-            &format!("/v1/blob/{hash}"),
-            &self.token,
-        ) {
+        let signature = match self.sign(&format!("/v1/blob/{hash}")) {
             Ok(signature) => signature,
-            Err(error) => {
-                tracing::error!(%error, "a federated blob request could not be signed");
-                return StreamedRange::Status {
-                    status: 0,
-                    code: None,
-                };
-            }
+            Err(unsigned) => return unsigned,
         };
         let params = rest::GetBlobParams {
             range: Some(range_header(start, max_len)),
@@ -609,6 +608,31 @@ impl BlobSource for CapabilityBlobSource {
             })
         };
         let answer = self.client.get_blob_stream(hash.to_owned(), params).await;
+        stream_blob_answer(answer, start, sink).await
+    }
+
+    async fn stream_chunk_hashes(
+        &self,
+        hash: &str,
+        start: u64,
+        max_len: Option<u64>,
+        sink: &mut RangeSink<'_>,
+    ) -> StreamedRange {
+        let signature = match self.sign(&format!("/v1/blob/{hash}/chunk-hashes")) {
+            Ok(signature) => signature,
+            Err(unsigned) => return unsigned,
+        };
+        let params = rest::GetBlobChunkHashesParams {
+            range: Some(range_header(start, max_len)),
+            x_capsule_request_signature: Some(signature),
+            ..rest::GetBlobChunkHashesParams::from(rest::GetBlobChunkHashesParamsRequired {
+                x_capsule_protocol: capsule_core::crypto::primitives::PROTOCOL_VERSION.into(),
+            })
+        };
+        let answer = self
+            .client
+            .get_blob_chunk_hashes_stream(hash.to_owned(), params)
+            .await;
         stream_blob_answer(answer, start, sink).await
     }
 }

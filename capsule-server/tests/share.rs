@@ -16,6 +16,7 @@ use std::net::SocketAddr;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::encryption::StreamId;
 use capsule_server::blob::{BlobStore, ContentAddress};
 use capsule_server::client_addr::ProxyTrust;
 use capsule_server::counter::{CounterKey, budgets};
@@ -296,7 +297,11 @@ async fn a_published_link_opens_through_the_browser_surface_from_what_the_server
         for tag in assets {
             let asset_id = uuid::Uuid::now_v7();
             let (key, nonce_prefix) = ([tag; 32], [tag; NONCE_PREFIX_LEN]);
-            let (_, ciphertext) = encrypt_asset_vec_with_prefix(&key, nonce_prefix, &plaintext);
+            let (_, ciphertext) = encrypt_asset_vec_with_prefix(
+                &key,
+                StreamId::without_epoch(nonce_prefix),
+                &plaintext,
+            );
             original_of(&fixture, &asset_id.to_string(), &ciphertext).await;
             material.file_keys.insert(asset_id, key.into());
             shared.push(SharedAsset {

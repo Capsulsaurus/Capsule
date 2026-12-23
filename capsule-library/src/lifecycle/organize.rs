@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use capsule_core::crypto::keys::Amk;
+use capsule_core::crypto::keys::{Amk, AmkVersion};
 use capsule_core::crypto::provenance::Action;
 use capsule_core::culling::GroupCullState;
 use capsule_core::sidecar::sidecar_v1::{CullFlag, StackMembership};
@@ -415,7 +415,7 @@ impl Workspace {
         let doc = self.stack_doc(stack_id)?;
         let album = self.album(&doc.album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
-        Ok(doc.seal(&amk)?)
+        Ok(doc.seal(&amk, AmkVersion(album.current_epoch))?)
     }
 
     /// Open a sealed stack record another device of this account sent, verify it under the device

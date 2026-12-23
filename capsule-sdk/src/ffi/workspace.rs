@@ -37,6 +37,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use capsule_core::backup::VerifyOutcome as RecoveryVerdict;
+use capsule_core::crypto::encryption::Unreadable;
 use capsule_core::crypto::hash::{Hash32, hash_bytes};
 use capsule_core::crypto::keys::{
     HardwareBackedSigner, HardwareKeyAgreement, HardwareSigner, HardwareSignerError, P256HybridDek,
@@ -44,7 +46,7 @@ use capsule_core::crypto::keys::{
 };
 use capsule_core::crypto::primitives::DeviceTier;
 use capsule_core::crypto::provenance::ProvenanceRecord;
-use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::crypto::verify_asset::{BindingReject, VerifyOutcome};
 use capsule_core::sidecar::{
     LabelError, Region, RegionError, RegionShape, SidecarV1, normalize_label,
 };
@@ -471,17 +473,56 @@ pub enum FfiOpenedOriginal {
         /// The verdict, never `Applied`.
         outcome: FfiSyncApplyOutcome,
     },
-    /// The entry applied, but its file key could not be recovered or its ciphertext failed
-    /// authentication under it.
+    /// The entry applied and the file is the one it names, but it does not open.
     Undecryptable {
         /// The verified facts of the entry.
         facts: FfiAssetFacts,
+        /// Why, which decides what the app offers.
+        state: FfiUnreadable,
+    },
+    /// The file is not the one the entry names, and a custody receipt this library holds says the
+    /// server did hold that one. Keep the file and report it.
+    AddressDisagreement {
+        /// The asset, as a UUID string.
+        asset_id: String,
+        /// The content address the entry and the receipt name.
+        expected: String,
     },
     /// The ciphertext opened, but the plaintext does not hash to the signed sidecar's digest.
     DigestMismatch {
         /// The verified facts of the entry.
         facts: FfiAssetFacts,
     },
+}
+
+/// What a sealed blob that will not open is: exactly one of these, each with its own action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum FfiUnreadable {
+    /// The copy is damaged: fetch it again.
+    Corrupt,
+    /// It needs a newer version of Capsule: keep it and offer the update.
+    Unsupported,
+    /// It is not the blob its record describes: only its author can repair it.
+    BadStructure,
+    /// Its key is not on this device yet: wait for it.
+    KeyNotHeld,
+    /// The key held for it is another one: fetch the album key again.
+    WrongKey,
+    /// Its author sealed it badly: only its author can repair it.
+    SealedBad,
+}
+
+impl From<Unreadable> for FfiUnreadable {
+    fn from(state: Unreadable) -> Self {
+        match state {
+            Unreadable::Corrupt => Self::Corrupt,
+            Unreadable::Unsupported => Self::Unsupported,
+            Unreadable::BadStructure => Self::BadStructure,
+            Unreadable::KeyNotHeld => Self::KeyNotHeld,
+            Unreadable::WrongKey => Self::WrongKey,
+            Unreadable::SealedBad => Self::SealedBad,
+        }
+    }
 }
 
 impl<W> From<RemoteOriginal<W>> for FfiOpenedOriginal {
@@ -493,9 +534,16 @@ impl<W> From<RemoteOriginal<W>> for FfiOpenedOriginal {
             RemoteOriginal::Refused(outcome) => Self::Refused {
                 outcome: outcome.into(),
             },
-            RemoteOriginal::Undecryptable { facts } => Self::Undecryptable {
+            RemoteOriginal::Undecryptable { facts, state } => Self::Undecryptable {
                 facts: (*facts).into(),
+                state: state.into(),
             },
+            RemoteOriginal::AddressDisagreement { asset_id, expected } => {
+                Self::AddressDisagreement {
+                    asset_id: asset_id.to_string(),
+                    expected: expected.to_hex(),
+                }
+            }
             RemoteOriginal::DigestMismatch { facts } => Self::DigestMismatch {
                 facts: (*facts).into(),
             },
@@ -668,7 +716,8 @@ pub enum FfiSyncApplyOutcome {
     /// Refused. `reason` is a stable, switchable code; `detail` is English developer text.
     Quarantined {
         /// A stable code, dotted where a sub-reason applies — e.g. `Rejected.ForgedChain`,
-        /// `Binding.BlobHashMismatch`, `SidecarSignature`, `LegacyInheritedDevice` (a pre-fix
+        /// `Binding.BlobHashMismatch`, `Binding.Unreadable.WrongKey` (the last part is an
+        /// `FfiUnreadable`), `SidecarSignature`, `LegacyInheritedDevice` (a pre-fix
         /// continuation attributed to the wrong device of the same account; not a forgery),
         /// `Purged` (this device purged the asset; its tombstone refuses every later entry).
         reason: String,
@@ -712,6 +761,9 @@ impl From<SyncApplyOutcome> for FfiSyncApplyOutcome {
                              device {signing_device}; the chain stalls at this record"
                         )),
                     ),
+                    QuarantineReason::Binding(BindingReject::Unreadable(state)) => {
+                        (format!("Binding.Unreadable.{state:?}"), None)
+                    }
                     QuarantineReason::Binding(binding) => (format!("Binding.{binding:?}"), None),
                     QuarantineReason::MalformedSidecar(detail) => {
                         ("MalformedSidecar".to_string(), Some(detail))
@@ -2015,7 +2067,8 @@ impl FfiWorkspace {
     ///
     /// A `false` is not necessarily a wrong secret: the cached blob may be stale after a
     /// rotation on another device, so refresh it and re-check once before telling the user
-    /// anything.
+    /// anything. A blob that declares a cost no writer uses is refused as an invalid argument, and
+    /// never as a wrong secret.
     pub fn verify_escrow_blob(
         &self,
         blob: Vec<u8>,
@@ -2025,9 +2078,12 @@ impl FfiWorkspace {
             capsule_core::cbor::from_slice(&blob).map_err(|e| FfiError::InvalidArgument {
                 detail: format!("escrow blob is not a canonical WrappedSecret: {e}"),
             })?;
-        self.with(|ws| {
-            Ok(ws.verify_escrow(&blob, &recovery_secret)
-                == capsule_core::backup::VerifyOutcome::Verified)
+        self.with(|ws| match ws.verify_escrow(&blob, &recovery_secret) {
+            RecoveryVerdict::Verified => Ok(true),
+            RecoveryVerdict::NotVerified => Ok(false),
+            RecoveryVerdict::CostRefused => Err(FfiError::InvalidArgument {
+                detail: "the escrow blob declares a derivation cost out of bounds".to_owned(),
+            }),
         })
     }
 

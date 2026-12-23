@@ -1,13 +1,13 @@
 {
-  "about": "An upload link's passphrase proof (design/web-upload W2 and W4). The verifier was computed with OpenSSL's ARGON2ID and the MAC with Python's hmac, not with this code. Read by capsule-core, the server's tests and the web client's tests.",
+  "about": "An upload link's passphrase proof (design/web-upload W2 and W4). Its cost is the cheapest a shipping build accepts. The verifier was computed with OpenSSL's ARGON2ID and the MAC with Python's hmac, not with this code. Read by capsule-core, the server's tests and the web client's tests.",
   "passphrase": "open sesame",
-  "mem_kib": 64,
-  "t_cost": 1,
+  "mem_kib": 131072,
+  "t_cost": 3,
   "p_cost": 1,
   "salt_hex": "9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a9a",
-  "verifier_hex": "20178975166a9cc68abaa2d25741e24a3dcf991d0f1947bf479813787cb7f7c5",
+  "verifier_hex": "5b56bbf78f41020ae7d63613527292e97307eff2cddacbc63984587baa04f3d2",
   "opaque_id": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
   "sent_at": 1800000000,
   "nonce_hex": "33333333333333333333333333333333",
-  "mac_hex": "3f7d80b51b81b3e80ddad335a0d5c8ef8e8867e5866e1e5768c4d2779d7791f4"
+  "mac_hex": "163a03854d148f873316bb37855bc2dc0ca66041c001c682ffe692507191dc42"
 }

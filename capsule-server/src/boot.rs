@@ -60,7 +60,10 @@ use crate::album::postgres::PostgresAlbums;
 use crate::album::{AlbumContext, AlbumStore};
 use crate::app::{App, Modules};
 use crate::attestation::postgres::PostgresReceipts;
-use crate::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey, ReceiptLog};
+use crate::attestation::rotation::{self, KeyHistory};
+use crate::attestation::{
+    AttestationContext, InMemoryReceipts, LocalAttestationKey, PublishedKey, ReceiptLog,
+};
 use crate::auth::administration::AdministrationCollaborators;
 use crate::auth::oidc::{
     FederatedAccounts, HttpIdentityProvider, IdentityProvider, OidcCollaborators, OidcContext,
@@ -175,6 +178,12 @@ pub enum BootError {
         /// The path that was tried.
         root: String,
         /// The filesystem's own description.
+        detail: String,
+    },
+    /// `ATTESTATION_KEY_HISTORY` names a history this server cannot publish.
+    #[error("ATTESTATION_KEY_HISTORY is not usable: {detail}")]
+    AttestationKeyHistory {
+        /// What is wrong with it.
         detail: String,
     },
     /// The token-signing key could not be read.
@@ -611,8 +620,9 @@ async fn open_durable_database(config: &Config) -> Result<sea_orm::DatabaseConne
 /// # Errors
 ///
 /// Returns [`BootError`] for the blob root or a durable backend that cannot be opened. It cannot
-/// fail on key material, because it demands none: an `ATTESTATION_KEY_SEED` the host holds is
-/// used, and one it lacks only leaves `purge --apply` and the collection of blobs refusing.
+/// fail for want of key material, because it demands none: an `ATTESTATION_KEY_SEED` the host holds
+/// is used, and one it lacks only leaves `purge --apply` and the collection of blobs refusing. An
+/// `ATTESTATION_KEY_HISTORY` it is given does have to verify.
 pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootError> {
     let base = base(config, Arc::new(SystemClock)).await?;
     let (stores, account_stores, adapters) = match config.backends {
@@ -646,7 +656,7 @@ pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootEr
     let ledgers_purges = purge_signer.is_some();
     let maintenance = stores.maintenance(
         config.grace_window,
-        ledger_keys(config),
+        ledger_keys(config)?,
         purge_signer,
         account_stores,
     );
@@ -859,27 +869,91 @@ impl Stores {
     }
 }
 
-/// The published attestation key the operator workers verify owner ledgers under.
+/// The attestation key the host was given, if it was given one.
+fn attestation_key(config: &Config) -> Option<LocalAttestationKey> {
+    config.attestation_key_seed.map(|seed| {
+        LocalAttestationKey::new(
+            config.server_domain.clone(),
+            capsule_core::crypto::keys::HybridSigningKey::from_seed64(&seed),
+        )
+    })
+}
+
+/// Every attestation key this server has signed with: what `ATTESTATION_KEY_HISTORY` holds, or
+/// else the one key the host was given.
 ///
-/// Derived from `ATTESTATION_KEY_SEED` when the host was given one, and only the **public** half
-/// leaves this function: the signing key is built to compute it and dropped, so the maintenance
-/// assembly still holds nothing that signs. A host given no seed verifies ledger links and
-/// positions only, and its scrub report says so.
-fn ledger_keys(config: &Config) -> LedgerKeys {
-    config
-        .attestation_key_seed
-        .map_or_else(LedgerKeys::default, |seed| {
-            let key = LocalAttestationKey::new(
-                config.server_domain.clone(),
-                capsule_core::crypto::keys::HybridSigningKey::from_seed64(&seed),
-            );
-            LedgerKeys::new(vec![crate::attestation::PublishedKey {
-                key_id: crate::attestation::ReceiptSigner::key_id(&key),
-                public: key.verifying_key(),
-                active_from: jiff::Timestamp::UNIX_EPOCH,
-                active_to: None,
-            }])
-        })
+/// A deployment that has never rotated publishes one key, active since the epoch: the seed has
+/// never *not* been its key. A history is refused unless it ends in the key the seed makes.
+///
+/// # Errors
+///
+/// [`BootError::AttestationKeyHistory`] for a history that cannot be published.
+fn key_history(config: &Config) -> Result<Option<KeyHistory>, BootError> {
+    let key = attestation_key(config);
+    let active = key.as_ref().map(LocalAttestationKey::verifying_key);
+    let history = match (&config.attestation_key_history, &key) {
+        (Some(path), _) => KeyHistory::read(path, &config.server_domain, active.as_ref()).map(Some),
+        (None, Some(key)) => KeyHistory::checked(
+            &config.server_domain,
+            vec![PublishedKey::first(key, Timestamp::UNIX_EPOCH)],
+            active.as_ref(),
+        )
+        .map(Some),
+        (None, None) => Ok(None),
+    };
+    history.map_err(|error| BootError::AttestationKeyHistory {
+        detail: error.to_string(),
+    })
+}
+
+/// The history `rotate-attestation-key` prints: this server's, with the key
+/// `ATTESTATION_KEY_NEXT_SEED` makes signed in by the current one from `active_from`, or now.
+///
+/// # Errors
+///
+/// [`BootError::Missing`] without both seeds, and [`BootError::AttestationKeyHistory`] when the
+/// present history cannot be extended.
+pub fn rotate_attestation_key(
+    config: &Config,
+    active_from: Option<Timestamp>,
+) -> Result<String, BootError> {
+    use capsule_core::crypto::keys::HybridSigningKey;
+
+    let seed = config.attestation_key_seed.ok_or(BootError::Missing {
+        key: "ATTESTATION_KEY_SEED",
+    })?;
+    let next = config.attestation_key_next_seed.ok_or(BootError::Missing {
+        key: "ATTESTATION_KEY_NEXT_SEED",
+    })?;
+    let history = key_history(config)?
+        .ok_or(BootError::Missing {
+            key: "ATTESTATION_KEY_SEED",
+        })?
+        .succeeded_by(
+            &config.server_domain,
+            &HybridSigningKey::from_seed64(&seed),
+            &HybridSigningKey::from_seed64(&next).verifying_key(),
+            active_from.unwrap_or_else(|| SystemClock.now()),
+        )
+        .map_err(|error| BootError::AttestationKeyHistory {
+            detail: error.to_string(),
+        })?;
+    Ok(serde_json::to_string_pretty(&rotation::document(
+        &config.server_domain,
+        &history.into_keys(),
+    ))
+    .expect("a key history serializes"))
+}
+
+/// The published attestation keys the operator workers verify owner ledgers under.
+///
+/// Public halves only: a signing key is built to compute one and dropped, so the maintenance
+/// assembly still holds nothing that signs. A host given neither a seed nor a history verifies
+/// ledger links and positions only, and its scrub report says so.
+fn ledger_keys(config: &Config) -> Result<LedgerKeys, BootError> {
+    Ok(key_history(config)?
+        .map(KeyHistory::into_keys)
+        .map_or_else(LedgerKeys::default, LedgerKeys::new))
 }
 
 /// The attestation context an applied retention purge signs its owner-ledger entries with
@@ -891,11 +965,7 @@ fn ledger_keys(config: &Config) -> LedgerKeys {
 /// gets `None`, and its `purge --apply` refuses rather than purging what no ledger records;
 /// `rebuild` and a dry-run purge sign nothing.
 fn purge_attestation(config: &Config, stores: &Stores) -> Option<AttestationContext> {
-    let seed = config.attestation_key_seed?;
-    let key = LocalAttestationKey::new(
-        config.server_domain.clone(),
-        capsule_core::crypto::keys::HybridSigningKey::from_seed64(&seed),
-    );
+    let key = attestation_key(config)?;
     Some(
         AttestationContext::new(
             stores.receipts.clone(),
@@ -1488,17 +1558,14 @@ fn compose(
 
     // One context for the application and the purge worker, so a purge signs under the key the
     // server's receipts name and appends to the ledgers the server's writes append to (#767).
-    let attestation = AttestationContext::new(
-        receipts.clone(),
-        attestation_key,
-        // The published key has been active since the epoch, because the seed is derived
-        // deterministically and has therefore never *not* been this deployment's key.
-        // Publishing a rotation history is `ATTESTATION_KEY_HISTORY`'s job and nobody's yet.
-        Timestamp::UNIX_EPOCH,
-    )
-    // Every producer appends through the anchor, so each owner's head is recorded in the
-    // index the rebuild and the scrub verify the ledger against (#757).
-    .with_ledger(Arc::new(AnchoredLedger::new(ledger, index.clone())));
+    let attestation =
+        AttestationContext::new(receipts.clone(), attestation_key, Timestamp::UNIX_EPOCH)
+            .with_history(key_history(config)?.ok_or(BootError::Missing {
+                key: "ATTESTATION_KEY_SEED",
+            })?)
+            // Every producer appends through the anchor, so each owner's head is recorded in the
+            // index the rebuild and the scrub verify the ledger against (#757).
+            .with_ledger(Arc::new(AnchoredLedger::new(ledger, index.clone())));
 
     let upload = UploadContext::new(
         uploads.clone(),
@@ -1602,7 +1669,7 @@ fn compose(
         // server rather than of two disconnected assemblies.
         maintenance: stores.maintenance(
             config.grace_window,
-            ledger_keys(config),
+            ledger_keys(config)?,
             Some(attestation),
             account_stores,
         ),

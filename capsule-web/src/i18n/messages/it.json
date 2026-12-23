@@ -2111,6 +2111,7 @@
   "error.upload.malformed_request": "La richiesta di caricamento è malformata.",
   "error.upload.missing_checksum": "Alla richiesta di caricamento mancava il checksum di integrità.",
   "error.upload.missing_offset": "Alla richiesta di caricamento mancava il marcatore di posizione.",
+  "error.upload.nonce_reused": "Questo elemento ha già usato questo valore di cifratura, quindi il file non è stato accettato. Deve essere cifrato di nuovo.",
   "error.upload.offset_mismatch": "Il caricamento si è desincronizzato e si sta riallineando.",
   "error.upload.owner_not_permitted": "Non puoi caricare per conto di questo utente.",
   "error.upload.range_conflict": "Parte di questo caricamento è già in corso. Ripresa in corso…",
