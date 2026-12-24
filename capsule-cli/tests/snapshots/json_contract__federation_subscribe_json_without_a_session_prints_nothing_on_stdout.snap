@@ -2,9 +2,8 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch, &[\"federation\", \"subscribe\", \"--issuer\", \"home.test\", \"--json\"])"
 ---
-status: 1
+status: 5
 --- stdout ---
 
 --- stderr ---
-Error: 
-   0: Subscription not recorded: not authenticated
+{"error":{"code":null,"exit_status":5,"kind":"not_authenticated","message":"Subscription not recorded: not authenticated"},"schema":1}

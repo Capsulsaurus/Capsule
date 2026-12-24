@@ -44,6 +44,7 @@
 //! `--json`.
 
 pub mod auth;
+pub mod diagnostics;
 pub mod driver;
 pub mod form;
 pub mod hook;

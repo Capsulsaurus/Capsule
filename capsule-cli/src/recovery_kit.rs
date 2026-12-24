@@ -8,10 +8,13 @@ use colored::*;
 use eyre::{Result, eyre};
 use zeroize::Zeroizing;
 
+use crate::failure::failed;
+use crate::output::print_json;
 use crate::remote::recovery_kit::{self, KitStanding};
 use crate::remote::{RemoteConfig, RemoteError};
 use crate::{
-    NOT_AUTHENTICATED, describe_remote_error, open_workspace, read_password, session_store,
+    NOT_AUTHENTICATED, RecoverReport, describe_remote_error, open_workspace, read_password,
+    session_store,
 };
 
 /// What `capsule auth escrow` says once recovery is set up.
@@ -34,10 +37,14 @@ pub(crate) async fn write(
         out,
     )
     .await
-    .map_err(|error| eyre!("No recovery kit was written: {}", reason(&error)))?;
+    .map_err(|error| {
+        failed(
+            &error,
+            format!("No recovery kit was written: {}", reason(&error)),
+        )
+    })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&written)?);
-        return Ok(());
+        return print_json(&written);
     }
     println!(
         "{}",
@@ -93,16 +100,19 @@ pub(crate) async fn check(library: &Path, stdin: (bool, bool), json: bool) -> Re
         &secret,
     )
     .await
-    .map_err(|error| match error {
-        RemoteError::WrongRecoverySecret => eyre!(
+    .map_err(|error| match &error {
+        RemoteError::WrongRecoverySecret => failed(
+            &error,
             "That recovery secret does not open your backup. Try again. If you lost it, store a \
-             new one with 'capsule auth escrow --replace'."
+             new one with 'capsule auth escrow --replace'.",
         ),
-        other => eyre!("The check could not be made: {}", reason(&other)),
+        other => failed(
+            other,
+            format!("The check could not be made: {}", reason(other)),
+        ),
     })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-        return Ok(());
+        return print_json(&report);
     }
     println!("{}", "Your recovery secret works.".green());
     println!("{}", kit_line(report.kit));
@@ -115,9 +125,14 @@ pub(crate) async fn restore(library: &Path, passphrase_stdin: bool, json: bool) 
     let restored =
         recovery_kit::restore(&RemoteConfig::from_env(), &session_store()?, &mut workspace)
             .await
-            .map_err(|error| eyre!("The backup was not stored: {}", reason(&error)))?;
+            .map_err(|error| {
+                failed(
+                    &error,
+                    format!("The backup was not stored: {}", reason(&error)),
+                )
+            })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&restored)?);
+        print_json(&restored)?;
     } else if restored.backup || restored.albums > 0 {
         println!(
             "{}",
@@ -145,10 +160,20 @@ pub(crate) fn recover(
     secret: &str,
     passphrase: &[u8],
     params: Argon2Params,
+    json: bool,
 ) -> Result<()> {
     let (workspace, contents) =
         recovery_kit::recover_from_kit(kit, library, secret, passphrase, params)
-            .map_err(|error| eyre!("Recovery failed: {}", reason(&error)))?;
+            .map_err(|error| failed(&error, format!("Recovery failed: {}", reason(&error))))?;
+    if json {
+        return print_json(&RecoverReport {
+            library,
+            user_id: workspace.user_id(),
+            device_id: workspace.device_id(),
+            album_keys: contents.albums.is_some(),
+            key_replacement_unfinished: workspace.key_replacement_unfinished(),
+        });
+    }
     println!(
         "{}",
         format!(

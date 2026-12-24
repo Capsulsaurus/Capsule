@@ -64,6 +64,7 @@ use capsule_core::crypto::provenance::{DerivativeManifest, DerivativeRole};
 use capsule_core::crypto::verify_asset::{RejectReason, VerifyOutcome};
 use capsule_core::crypto::verify_derivative::verify_derivative;
 use capsule_core::derivative_format::{DerivativeFormat, verify_still_format};
+use capsule_core::doctor::Code;
 use capsule_i18n::error_codes;
 use tracing::instrument;
 
@@ -699,6 +700,33 @@ impl FetchError {
             | Self::Rejected { code, .. }
             | Self::Unauthenticated { code, .. } => code.as_deref(),
             _ => None,
+        }
+    }
+
+    /// Its row in the table of findings, which says who acts on it and how.
+    ///
+    /// Without a fallback: a new variant does not compile until it has a row.
+    #[must_use]
+    pub fn finding(&self) -> Code {
+        match self {
+            Self::Gone => Code::BlobGone,
+            Self::AuthorizationChanged { .. } => Code::AccessRevoked,
+            Self::PendingUpload => Code::OriginalPending,
+            Self::Transient(_) | Self::Exhausted(_) => Code::TransferStalled,
+            Self::ServerFailed { .. } => Code::ServerFailed,
+            Self::Rejected { .. } => Code::RequestRefused,
+            Self::IntegrityFailed { .. } | Self::ChunkHashesRefused { .. } => Code::HashMismatch,
+            Self::Unauthenticated { .. } => Code::SignedOut,
+            Self::TooLarge { .. } => Code::BlobTooLarge,
+            Self::Sink(error) if error.kind() == std::io::ErrorKind::StorageFull => Code::DiskFull,
+            Self::Sink(_) | Self::LocalStorage(_) => Code::DeviceStorageFailed,
+            Self::Unreadable { state, .. } => match state {
+                Unreadable::Corrupt => Code::HashMismatch,
+                Unreadable::Unsupported => Code::BlobUnsupported,
+                Unreadable::BadStructure | Unreadable::SealedBad => Code::SealedBadAtSource,
+                Unreadable::KeyNotHeld => Code::KeyPending,
+                Unreadable::WrongKey => Code::KeyWrong,
+            },
         }
     }
 
@@ -1849,12 +1877,12 @@ pub(crate) trait RangeAnswer {
     fn refusal(error: Self::Refusal) -> (u16, Option<String>);
 }
 
-/// [`RangeAnswer`] for an operation with the blob route's statuses.
+/// [`RangeAnswer`] for an operation that serves ranges, with the statuses it has beside theirs.
 ///
 /// Exhaustive over the generated enum on purpose: a status the contract adds later is a compile
 /// error here rather than a silent `0` the fetcher would read as a transport failure.
 macro_rules! range_answer {
-    ($answer:ident, $refusal:ident) => {
+    ($answer:ident, $refusal:ident $(, $status:ident = $code:literal)*) => {
         impl RangeAnswer for rest::$answer {
             type Refusal = rest::$refusal;
 
@@ -1872,21 +1900,32 @@ macro_rules! range_answer {
                     rest::$refusal::Status401(problem) => coded(401, problem),
                     rest::$refusal::Status403(problem) => coded(403, problem),
                     rest::$refusal::Status404(problem) => coded(404, problem),
-                    rest::$refusal::Status409(problem) => coded(409, problem),
-                    rest::$refusal::Status410(problem) => coded(410, problem),
                     rest::$refusal::Status412 => (412, None),
                     rest::$refusal::Status413(problem) => coded(413, problem),
                     rest::$refusal::Status416(problem) => coded(416, problem),
-                    rest::$refusal::Status429(problem) => coded(429, problem),
                     rest::$refusal::Status503(problem) => coded(503, problem),
+                    $(rest::$refusal::$status(problem) => coded($code, problem),)*
                 }
             }
         }
     };
 }
 
-range_answer!(GetBlobStreamResponse, GetBlobError);
-range_answer!(GetBlobChunkHashesStreamResponse, GetBlobChunkHashesError);
+range_answer!(
+    GetBlobStreamResponse,
+    GetBlobError,
+    Status409 = 409,
+    Status410 = 410,
+    Status429 = 429
+);
+range_answer!(
+    GetBlobChunkHashesStreamResponse,
+    GetBlobChunkHashesError,
+    Status409 = 409,
+    Status410 = 410,
+    Status429 = 429
+);
+range_answer!(GetDropContentStreamResponse, GetDropContentError);
 
 impl BlobSource for HttpBlobSource {
     async fn get_range(&self, hash: &str, start: u64, max_len: Option<u64>) -> RangeOutcome {
@@ -1965,7 +2004,7 @@ impl BlobSource for HttpBlobSource {
 /// in again. Everything else (a transport drop, an unreachable or rate-limited refresh, a
 /// refresh `5xx`, a malformed refresh body) is temporary: it reads as a transient status, so a
 /// blip never costs the user their session.
-fn session_failure(error: &crate::auth::AuthError) -> StreamedRange {
+pub(crate) fn session_failure(error: &crate::auth::AuthError) -> StreamedRange {
     use crate::auth::AuthError;
     match error {
         AuthError::SessionExpired

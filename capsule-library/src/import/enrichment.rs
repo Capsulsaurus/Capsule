@@ -63,10 +63,10 @@ use capsule_core::sidecar::MAX_CAPTION_BYTES;
 use capsule_core::sidecar::sidecar_v1::{Gps, GpsSource};
 
 use crate::import::importers::{ExtractedImport, ExtractedMetadata};
-use crate::lifecycle::SidecarEnrichment;
+use crate::lifecycle::{MAX_RATING, SidecarEnrichment};
 
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
-pub const FAVORITE_RATING: u8 = 5;
+pub const FAVORITE_RATING: u8 = MAX_RATING;
 
 /// The folded exporter metadata of a whole export, keyed by **every** source path it covers.
 ///

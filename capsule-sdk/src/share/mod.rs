@@ -247,7 +247,7 @@ impl ShareClient {
     /// # Errors
     ///
     /// The refusals [`ShareError`] names.
-    #[instrument(skip(self))]
+    #[instrument(skip_all)]
     pub async fn revoke(&self, opaque_id: &str) -> Result<(), ShareError> {
         self.client
             .revoke_share(

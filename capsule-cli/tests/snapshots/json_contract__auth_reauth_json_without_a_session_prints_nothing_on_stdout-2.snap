@@ -2,9 +2,8 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch, &[\"auth\", \"reauth\", \"--oidc\", \"--no-browser\", \"--json\"])"
 ---
-status: 1
+status: 5
 --- stdout ---
 
 --- stderr ---
-Error: 
-   0: Could not confirm it is you: not authenticated
+{"error":{"code":null,"exit_status":5,"kind":"not_authenticated","message":"Could not confirm it is you: not authenticated"},"schema":1}

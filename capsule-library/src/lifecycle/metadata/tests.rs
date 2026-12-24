@@ -799,3 +799,28 @@ fn promote_ai_tag_applies_the_label_rule() {
         "the AI entries stay intact"
     );
 }
+
+/// A rating is one signed record, reads back after a reopen, and stays on the scale.
+#[test]
+fn a_rating_is_signed_and_stays_on_the_scale() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF rating bytes");
+    let before = chain_len(&ws, &id);
+    ws.set_rating(&id, 4).unwrap();
+    assert_eq!(chain_len(&ws, &id), before + 1);
+    assert!(matches!(
+        ws.set_rating(&id, 6),
+        Err(LifecycleError::InvalidRating(6))
+    ));
+    assert_eq!(chain_len(&ws, &id), before + 1);
+    assert_eq!(
+        ws.asset(&id).unwrap().sidecar.rating.get().copied(),
+        Some(4)
+    );
+    ws.set_rating(&id, 0).unwrap();
+    assert_eq!(
+        ws.asset(&id).unwrap().sidecar.rating.get().copied(),
+        Some(0)
+    );
+}

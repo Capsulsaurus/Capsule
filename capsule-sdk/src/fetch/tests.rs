@@ -2252,3 +2252,34 @@ async fn chunk_hashes_are_believed_only_under_the_signed_root() {
         .await;
     assert!(matches!(refused, Err(FetchError::TooLarge { .. })));
 }
+
+#[test]
+fn a_failure_says_whose_it_is() {
+    use capsule_core::doctor::Class;
+
+    let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+    let locked = FetchError::Unreadable {
+        hash: "ab".to_owned(),
+        state: Unreadable::KeyNotHeld,
+    };
+    for (error, code, class) in [
+        (FetchError::Gone, Code::BlobGone, Class::Unrecoverable),
+        (
+            FetchError::Transient("reset".to_owned()),
+            Code::TransferStalled,
+            Class::SelfHeals,
+        ),
+        (
+            FetchError::ServerFailed {
+                status: 500,
+                code: None,
+            },
+            Code::ServerFailed,
+            Class::AdminAction,
+        ),
+        (FetchError::Sink(full), Code::DiskFull, Class::UserAction),
+        (locked, Code::KeyPending, Class::SelfHeals),
+    ] {
+        assert_eq!((error.finding(), error.finding().class()), (code, class));
+    }
+}

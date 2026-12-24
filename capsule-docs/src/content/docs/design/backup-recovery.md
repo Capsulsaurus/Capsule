@@ -17,6 +17,7 @@ governs:
   - capsule-library/src/album_store.rs
   - capsule-library/src/lifecycle/recovery_copy.rs
   - capsule-cli/src/remote/recovery_kit.rs
+  - capsule-cli/src/backup.rs
 ---
 
 End-to-end encryption moves the risk of loss onto the user: no one can reset a key nobody else holds. Recovery therefore has one shape. **A single secret, held by the user, opens everything, and nothing else does.** Holding it restores every asset the server holds and every asset in a backup artifact, even after every device is lost.
@@ -47,7 +48,7 @@ I3. The server never holds an asset whose album key it does not also hold in esc
 
 I4. An artifact stays bound to the secret in force when it was exported, so rotating the secret ends with guidance to re-export or destroy old artifacts.
 
-I5 (planned #1445). An export takes only the recovery secret in force, and proves it by opening the account's escrow with it before it writes anything. Today the library call takes any bytes, so a weak passphrase would expose every album key in the file to offline guessing. Only the demo calls it.
+I5. An export takes only the recovery secret in force, and proves it by opening the account's escrow with it before it writes anything. Under any other passphrase every album key in the file could be guessed offline. The client asks the server which escrow is in force. When the server cannot be asked, this device's copy decides (:rule[V1]) and the client says so, because a lost server is when an export matters most.
 
 :::
 
@@ -139,17 +140,17 @@ V6. A server that has no escrow for an account takes one of any generation up to
 
 ## Recovery Paths
 
-| #   | Path                                                                  | Survives                            | Status                                                                                  |
-| --- | --------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------- |
-| 1   | Recovery secret → master key → album escrows ([](#master-key-escrow)) | Loss of every device                | Built                                                                                   |
-| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices                | Built in the command line                                                               |
-| 3   | Another owner of the album                                            | Lost membership                     | Not in v1                                                                               |
-| 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account   | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
-| 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index             | Built                                                                                   |
-| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                  | Built: `capsule push` sends again what the server lost                                  |
-| 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                   | Built                                                                                   |
-| 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act         | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
-| 9   | Recovery kit ([](#recovery-kit))                                      | Loss of the server and every device | Built in the command line                                                               |
+| #   | Path                                                                  | Survives                            | Status                                                                   |
+| --- | --------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------ |
+| 1   | Recovery secret → master key → album escrows ([](#master-key-escrow)) | Loss of every device                | Built                                                                    |
+| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices                | Built in the command line                                                |
+| 3   | Another owner of the album                                            | Lost membership                     | Not in v1                                                                |
+| 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account   | Built in the command line                                                |
+| 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index             | Built                                                                    |
+| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                  | Built: `capsule push` sends again what the server lost                   |
+| 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                   | Built                                                                    |
+| 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act         | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296)) |
+| 9   | Recovery kit ([](#recovery-kit))                                      | Loss of the server and every device | Built in the command line                                                |
 
 Every failure must recover through at least one. A share-link guest has no library to recover.
 
@@ -203,9 +204,11 @@ C11. An export is written under a temporary name and renamed once its last entry
 
 ### Command Line
 
-:::rules[Commands]{complete planned="#1445"}
+:::rules[Commands]{complete}
 
-L1. `capsule backup export` and `capsule backup restore` read the secret from a prompt or standard input, never from an argument. Restore is a dry run unless given `--commit`.
+L1. `capsule backup export`, `verify` and `restore` read the secret from a prompt or standard input, never from an argument. Restore is a dry run unless given `--commit`.
+
+L2. An export checks first and fails before it writes anything. It names each photo whose original is not on the device.
 
 :::
 
@@ -347,6 +350,7 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 - Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-library/src/lifecycle/backup/tests.rs::an_exporter_outside_the_directory_is_refused_and_a_revoked_one_reported`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::an_unknown_crypto_suite_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
 - Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
 - Streaming restore: `capsule-core/src/backup/artifact/tests.rs::an_original_is_streamed_once_to_verify_and_once_to_commit`, `capsule-core/src/backup/artifact/tests.rs::an_artifact_that_changes_between_the_passes_is_caught`, `capsule-library/src/lifecycle/backup/tests.rs::import_backup_holds_a_chunk_not_the_original`, `capsule-library/src/lifecycle/backup/tests.rs::an_archive_altered_between_the_passes_writes_nothing`.
+- Commands: `capsule-cli/tests/with_server/backup.rs::a_backup_is_written_checked_and_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_export_takes_only_the_recovery_secret_in_force`, `capsule-library/src/lifecycle/backup/tests.rs::a_check_counts_what_a_restore_would_add_and_adds_nothing`.
 - Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
 - Check and re-wrap: `capsule-sdk/src/recovery/tests.rs::verify_refreshes_stale_cache_then_passes`, `capsule-sdk/src/recovery/tests.rs::guided_rewrap_keeps_master_key_and_blob_hashes`, `capsule-sdk/src/recovery/tests.rs::a_mistyped_new_secret_leaves_the_old_escrow_alone`, `capsule-sdk/src/recovery/cadence/tests.rs::no_state_ever_blocks`.
 - Recovery kit and copies: `capsule-core/src/backup/kit/tests.rs`, `capsule-library/src/lifecycle/recovery_copy/tests.rs`, `capsule-server/src/escrow/authority/tests.rs::a_lost_escrow_is_taken_back_from_a_copy_and_only_moves_forward`, `capsule-server/tests/escrow.rs::a_server_that_lost_the_account_takes_its_directory_and_then_its_escrow`, `capsule-e2e/tests/case_21_recovery_kit.rs`.
@@ -355,4 +359,4 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Gaps
 
-Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).
+Root keys leaving the devices [#1710](https://github.com/Capsulsaurus/Capsule/issues/1710), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

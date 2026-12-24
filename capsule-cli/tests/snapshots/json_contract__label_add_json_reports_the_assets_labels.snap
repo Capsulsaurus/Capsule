@@ -5,12 +5,13 @@ expression: "run_redacted(&scratch,\n&[\"label\", \"add\", \" Sunset \", \"--ass
 status: 0
 --- stdout ---
 {
-  "edit": "label-add",
   "asset_id": "[ASSET]",
   "changed": true,
+  "edit": "label-add",
   "labels": [
     "Sunset",
     "beach"
-  ]
+  ],
+  "schema": 1
 }
 --- stderr ---

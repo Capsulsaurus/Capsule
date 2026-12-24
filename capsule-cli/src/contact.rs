@@ -5,11 +5,12 @@ use std::path::Path;
 
 use capsule_library::lifecycle::{ContactStanding, LifecycleError};
 use colored::*;
-use dialoguer::Confirm;
-use eyre::{Result, eyre};
+use eyre::Result;
 use uuid::Uuid;
 
 use crate::cli::commands::ContactCommands;
+use crate::failure::failed;
+use crate::output::{Done, print_json};
 use crate::remote::contacts::{self, Contact};
 use crate::remote::{RemoteConfig, RemoteError};
 use crate::{NOT_AUTHENTICATED, describe_remote_error, open_workspace, session_store};
@@ -49,10 +50,9 @@ async fn look(
         number,
     )
     .await
-    .map_err(|error| eyre!("{}", reason(&error)))?;
+    .map_err(|error| failed(&error, reason(&error)))?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&contact)?);
-        return Ok(());
+        return print_json(&contact);
     }
     println!("{}\n", lay_out(&contact).bold());
     let line = standing_line(contact.standing);
@@ -72,28 +72,24 @@ pub(crate) async fn end_account(
     json: bool,
 ) -> Result<()> {
     let workspace = open_workspace(library, passphrase_stdin)?;
-    let confirmed = yes
-        || Confirm::new()
-            .with_prompt(
-                "Nothing can be added to this account any more, by you or anybody else, and nobody \
-                 can take that back. End it?",
-            )
-            .default(false)
-            .interact()?;
-    if !confirmed {
-        println!("Nothing changed.");
-        return Ok(());
-    }
+    crate::ask::confirm(
+        yes,
+        "Nothing can be added to this account any more, by you or anybody else, and nobody can \
+         take that back. End it?",
+    )?;
     contacts::end_account(&RemoteConfig::from_env(), &session_store()?, &workspace)
         .await
-        .map_err(|error| eyre!("The account was not ended: {}", reason(&error)))?;
+        .map_err(|error| {
+            failed(
+                &error,
+                format!("The account was not ended: {}", reason(&error)),
+            )
+        })?;
     if json {
         let user_id = workspace.user_id();
-        println!(
-            "{}",
-            serde_json::json!({ "user_id": user_id, "ended": true })
-        );
-        return Ok(());
+        return print_json(&Done(
+            serde_json::json!({ "user_id": user_id, "ended": true }),
+        ));
     }
     println!("{}", "The account is ended.".green());
     println!("{AFTER_THE_END}");

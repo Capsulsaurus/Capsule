@@ -310,6 +310,7 @@ async fn walk_every_declared_response() {
         ("PATCH", "/d/anything/anything"),
         ("GET", "/d/anything/anything"),
         ("GET", "/v1/drops"),
+        ("GET", "/v1/drops/anything/content"),
         ("POST", "/v1/drops/anything/adopt"),
         ("DELETE", "/v1/drops/anything"),
         ("POST", "/v1/auth/oidc/authorize"),
@@ -5784,6 +5785,7 @@ async fn drops_block(
         ("POST", "/v1/drops/links"),
         ("GET", "/v1/drops/links"),
         ("GET", "/v1/drops"),
+        ("GET", "/v1/drops/anything/content"),
         ("POST", "/v1/drops/anything/adopt"),
         ("DELETE", "/v1/drops/anything"),
         ("DELETE", "/v1/drops/links/anything"),
@@ -6011,6 +6013,40 @@ async fn drops_block(
         .expect("a drop id")
         .to_owned();
 
+    // Its content: every answer one `Delivery` gives, then the one 404.
+    let content = format!("/v1/drops/{pending}/content");
+    let whole = client
+        .get(&content)
+        .header("authorization", bearer)
+        .send()
+        .await;
+    whole.assert_status(StatusCode::OK);
+    let etag = whole.header("etag").expect("an etag").to_owned();
+    for (header, value, status) in [
+        ("range", "bytes=0-15", StatusCode::PARTIAL_CONTENT),
+        ("if-none-match", etag.as_str(), StatusCode::NOT_MODIFIED),
+        ("if-match", "\"another\"", StatusCode::PRECONDITION_FAILED),
+        (
+            "range",
+            "bytes=1000000000-",
+            StatusCode::RANGE_NOT_SATISFIABLE,
+        ),
+    ] {
+        client
+            .get(&content)
+            .header("authorization", bearer)
+            .header(header, value)
+            .send()
+            .await
+            .assert_status(status);
+    }
+    client
+        .get("/v1/drops/no-such-drop/content")
+        .header("authorization", bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
+
     // An adoption's `asset_id` restates the signed `file_id`. A fresh id, since the suite's
     // shared fixture already holds `create_request`'s default under another original.
     let adopted = "018f3f1e-4b7a-7c9d-8e2f-0000000ad0be";
@@ -6085,8 +6121,10 @@ async fn drops_block(
         ("PATCH", "/d/%FF/anything"),
         ("POST", "/v1/drops/%FF/adopt"),
         ("DELETE", "/v1/drops/%FF"),
+        ("GET", "/v1/drops/%FF/content"),
     ] {
         let request = match method {
+            "GET" => client.get(path),
             "DELETE" => client.delete(path),
             "PATCH" => client.patch(path),
             _ => client.post(path),
@@ -6275,6 +6313,12 @@ async fn drops_block(
         .header("x-capsule-offset", "0")
         .header("x-capsule-checksum", &checksum(&dropped))
         .body("application/octet-stream", dropped.clone())
+        .send()
+        .await
+        .assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    client
+        .get("/v1/drops/anything/content")
+        .header("authorization", bearer)
         .send()
         .await
         .assert_status(StatusCode::SERVICE_UNAVAILABLE);

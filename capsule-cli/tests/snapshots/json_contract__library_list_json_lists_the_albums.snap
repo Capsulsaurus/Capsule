@@ -17,6 +17,7 @@ status: 0
       "name": "Imports"
     }
   ],
+  "schema": 1,
   "view": "albums"
 }
 --- stderr ---

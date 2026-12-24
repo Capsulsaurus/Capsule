@@ -96,6 +96,7 @@ restating the choice ("we use SHA-256") is not.
 | Principles                                                                        | [](/design/principles/)                        |
 | System invariants, Album protocol version pinning                                 | [](/design/versioning/)                        |
 | Outbound licence, Dependency-licence policy                                       | [](/design/licensing/)                         |
+| Version schemes                                                                   | [](/design/foundations/version-registry/)      |
 | Component dependencies                                                            | [](/development/components/)                   |
 | Cryptographic primitives, Constructions, Version identifiers                      | [](/design/cryptography/primitives/)           |
 | Key hierarchy, Account roots and recovery                                         | [](/design/cryptography/keys/)                 |

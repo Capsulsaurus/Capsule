@@ -19,6 +19,7 @@ use ratatui::backend::Backend;
 use tokio::sync::mpsc;
 use tokio::time::MissedTickBehavior;
 
+use super::diagnostics::{DiagnosticsAction, READ_INTERVAL};
 use super::keymap::action_for_event;
 use super::library::{LibraryAction, LibraryEffect, PreviewCanvas};
 use super::ports::{Ports, perform};
@@ -52,6 +53,9 @@ where
     let mut frames = tokio::time::interval(FRAME_INTERVAL);
     frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
 
+    let mut reads = tokio::time::interval(READ_INTERVAL);
+    reads.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
     while state.is_running() {
         let (action, redraw) = tokio::select! {
             // Input first: a key press is never queued behind an effect's outcome.
@@ -70,6 +74,10 @@ where
             // starves it; other screens never tick.
             _ = frames.tick(), if state.screen() == Screen::Transfers => {
                 (Some(Action::Tick(feed.now_ms())), true)
+            },
+            // The developer page is read again while it is on top, and never otherwise.
+            _ = reads.tick(), if state.screen() == Screen::Diagnostics => {
+                (Some(Action::Diagnostics(DiagnosticsAction::Read)), true)
             },
             // Folded at once, drawn by the next frame tick.
             action = feed.next() => (Some(action), false),

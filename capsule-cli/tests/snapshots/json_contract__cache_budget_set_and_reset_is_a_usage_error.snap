@@ -6,8 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-error: the argument '--set <BYTES>' cannot be used with '--reset'
-
-Usage: capsule cache budget --set <BYTES> --json
-
-For more information, try '--help'.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: the argument '--set <BYTES>' cannot be used with '--reset'\n\nUsage: capsule cache budget --set <BYTES> --json\n\nFor more information, try '--help'."},"schema":1}

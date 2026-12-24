@@ -147,6 +147,13 @@ impl StillFormat {
         SUPPORTED_STILL_FORMATS.contains(&self)
     }
 
+    /// Whether its pixels are read by the platform's own decoder and not by Rust code. A file from
+    /// somebody outside the account is not given to one: a hostile file is what such decoders
+    /// break on.
+    pub const fn needs_platform_decoder(self) -> bool {
+        matches!(self, Self::Avif)
+    }
+
     /// Whether the format is one of the RAW families, which decode through `rawshift-image`'s RAW
     /// pipeline rather than its standard-image one. Their container is TIFF or ISO-BMFF, so the
     /// extension is what names the family. Only ARW and DNG are also

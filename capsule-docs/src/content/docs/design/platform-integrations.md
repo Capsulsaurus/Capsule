@@ -64,7 +64,7 @@ An integration is a thin adapter. It resolves to a screen the app already has, o
 
 G1. An integration adds no logic. It resolves to an existing route or an existing core call.
 
-G2 (planned #1554). A core call behind an integration is reachable as a `--json` subcommand first.
+G2. A core call behind an integration is reachable as a `--json` subcommand first.
 
 :::
 

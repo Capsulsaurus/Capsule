@@ -1,0 +1,13 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"library\", \"rebuild\", at, \"--json\"])"
+---
+status: 0
+--- stdout ---
+{
+  "path": "[SCRATCH]/library",
+  "rebuilt": true,
+  "schema": 1
+}
+--- stderr ---
+Rebuilding index for [SCRATCH]/library...

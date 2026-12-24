@@ -6,5 +6,4 @@ status: 1
 --- stdout ---
 
 --- stderr ---
-Error: 
-   0: Forget failed: nothing is held for asset 01234567-89ab-7def-8123-456789abcdef; what verified is never dropped
+{"error":{"code":null,"exit_status":1,"kind":"failed","message":"Forget failed: nothing is held for asset 01234567-89ab-7def-8123-456789abcdef; what verified is never dropped"},"schema":1}

@@ -75,15 +75,12 @@ async fn server_status_reports_an_unreachable_endpoint() {
     let status = ServerStatus::check(&remote).await.expect("check");
     assert!(
         matches!(
-            status.connection_status,
-            ConnectionStatus::Error(_) | ConnectionStatus::Disconnected
+            status.connection,
+            ConnectionStatus::Error | ConnectionStatus::Disconnected
         ),
         "expected a failure status, got {:?}",
-        status.connection_status
+        status.connection
     );
     assert!(status.api_version.is_none());
-    assert!(
-        status.server_health.as_deref() != Some("Backend not implemented"),
-        "the mocked health string must be gone"
-    );
+    assert!(status.error.is_some(), "the reason is named");
 }

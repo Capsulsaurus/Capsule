@@ -702,7 +702,7 @@ fn a_sidecar_that_reaches_no_photo_is_named_in_the_json_report() {
     write(&year.join("torn.jpg"), b"the photo beside a torn sidecar");
 
     let run = || -> serde_json::Value {
-        let out = capsule(
+        let out = spawn(
             &fx.home,
             &[
                 "import",
@@ -716,7 +716,9 @@ fn a_sidecar_that_reaches_no_photo_is_named_in_the_json_report() {
                 "--json",
             ],
         );
-        serde_json::from_str(&out).expect("one JSON document")
+        // The rest was imported, and a script is told that one file was not.
+        assert_eq!(out.status.code(), Some(8));
+        serde_json::from_slice(&out.stdout).expect("one JSON document")
     };
     for (pass, imported) in [("first", 8), ("second", 0)] {
         let report = run();

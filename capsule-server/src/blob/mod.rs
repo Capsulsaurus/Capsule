@@ -291,14 +291,14 @@ pub enum Recheck {
         /// How many there are.
         size: u64,
     },
-    /// They hash to something else, and are in quarantine.
+    /// They hash to something else. A recheck has put them in quarantine.
     Corrupt {
         /// What they hash to.
         found: String,
         /// How many there are.
         size: u64,
     },
-    /// The device could not read them, and they are in quarantine.
+    /// The device could not read them. A recheck has put them in quarantine.
     Unreadable {
         /// What it said.
         detail: String,
@@ -485,6 +485,9 @@ pub trait BlobStore: fmt::Debug + Send + Sync {
     /// its own, and the answer is then about those.
     fn recheck<'a>(&'a self, address: &'a ContentAddress, at: Timestamp)
     -> BlobFuture<'a, Recheck>;
+
+    /// What [`recheck`](Self::recheck) would answer, moving nothing: for a check that only reads.
+    fn examine<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, Recheck>;
 
     /// Delete `address` from the hold, and its reason. `true` if it was held.
     fn discard_quarantined<'a>(&'a self, address: &'a ContentAddress) -> BlobFuture<'a, bool>;

@@ -2,29 +2,31 @@
 source: capsule-cli/tests/json_contract.rs
 expression: "run(&scratch,\n&[\"import\", path(&missing), \"--library\", path(&scratch.library()),\n\"--passphrase-stdin\", \"--json\",],)"
 ---
-status: 0
+status: 8
 --- stdout ---
 {
   "candidates": 1,
-  "files": 1,
-  "planned": 0,
-  "planned_bytes": 0,
-  "imported": 0,
+  "derivatives_decode_failed": 0,
+  "derivatives_deferred": 0,
   "duplicates": 0,
   "errors": 1,
-  "sidecars_without_pair": 0,
-  "derivatives_deferred": 0,
-  "derivatives_decode_failed": 0,
+  "files": 1,
   "formats_deferred": 0,
+  "imported": 0,
   "outcomes": [
     {
-      "path": "[SCRATCH]/not-there",
-      "status": "failed",
       "asset_id": null,
-      "derivatives": null,
       "deferred_formats": 0,
-      "error": "failed to hash [SCRATCH]/not-there: No such file or directory (os error 2)"
+      "derivatives": null,
+      "error": "failed to hash [SCRATCH]/not-there: No such file or directory (os error 2)",
+      "path": "[SCRATCH]/not-there",
+      "status": "failed"
     }
-  ]
+  ],
+  "planned": 0,
+  "planned_bytes": 0,
+  "schema": 1,
+  "sidecars_without_pair": 0
 }
 --- stderr ---
+{"error":{"code":null,"exit_status":8,"kind":"partial","message":"1 file(s) could not be imported."},"schema":1}

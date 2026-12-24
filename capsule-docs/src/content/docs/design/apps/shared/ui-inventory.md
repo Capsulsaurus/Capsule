@@ -332,7 +332,7 @@ P4. The web never carries library writes, device keys or an offline mode ([](/de
 | Appearance                        | `settings-appearance`    | page   | planned                                  | Choose theme                                         | `SFFFF-`  | macos     | partial |
 | Notifications and local alerts    | `settings-notifications` | page   | `capsule-core::notify`                   | Choose alert classes; show and pre-arm deadlines     | `SFFF--`  | v1        | partial |
 | Maintenance                       | `maintenance`            | page   | planned                                  | Run or schedule library tasks                        | `SFFF--`  | v1        | partial |
-| Developer live metrics            | `live-metrics`           | page   | planned                                  | Show the snapshot and share a local text report      | `FFFF--`  | macos     | partial |
+| Developer live metrics            | `live-metrics`           | page   | `capsule-sdk::diagnostics`               | Show the snapshot and share a local text report      | `FFFF--`  | macos     | partial |
 | About                             | `about`                  | page   | `capsule-core::client_build`             | Show build, schema, protocol, suite and licences     | `FFFFFF`  | mvp       | partial |
 | Deep links                        | `deep-links`             | flow   | planned                                  | Open a valid capsule route                           | `-FFF--`  | macos     | partial |
 | Menu and command map              | `menu-bar`               | widget | planned                                  | Expose every command by menu and keyboard            | `SFS---`  | macos     | partial |

@@ -6,8 +6,4 @@ status: 2
 --- stdout ---
 
 --- stderr ---
-error: --near and --bbox filter the timeline view only
-
-Usage: capsule [COMMAND]
-
-For more information, try '--help'.
+{"error":{"code":null,"exit_status":2,"kind":"usage","message":"error: --near and --bbox filter the timeline view only\n\nUsage: capsule [COMMAND]\n\nFor more information, try '--help'."},"schema":1}

@@ -6,9 +6,10 @@ status: 0
 --- stdout ---
 {
   "asset": "01234567-89ab-7def-8123-456789abcdef",
-  "entry": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
-  "reason": "newer_version",
   "detail": "protocol 2999-01-01",
-  "left": 1
+  "entry": "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3",
+  "left": 1,
+  "reason": "newer_version",
+  "schema": 1
 }
 --- stderr ---

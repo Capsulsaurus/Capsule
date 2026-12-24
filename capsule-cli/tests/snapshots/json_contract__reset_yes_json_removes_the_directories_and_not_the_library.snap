@@ -1,0 +1,30 @@
+---
+source: capsule-cli/tests/json_contract.rs
+expression: "run(&scratch, &[\"reset\", \"--all\", \"--yes\", \"--json\"])"
+---
+status: 0
+--- stdout ---
+{
+  "directories": [
+    {
+      "error": null,
+      "name": "config",
+      "outcome": "removed",
+      "path": "[SCRATCH]/home/config/capsulecli"
+    },
+    {
+      "error": null,
+      "name": "data",
+      "outcome": "removed",
+      "path": "[SCRATCH]/home/data/capsulecli"
+    },
+    {
+      "error": null,
+      "name": "cache",
+      "outcome": "removed",
+      "path": "[SCRATCH]/home/cache/capsulecli"
+    }
+  ],
+  "schema": 1
+}
+--- stderr ---

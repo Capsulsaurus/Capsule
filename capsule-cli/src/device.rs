@@ -1,21 +1,22 @@
 //! `capsule device`: the account's devices. What a command does is in [`crate::remote::devices`]; this
 //! module asks, prints and words the refusals.
 
-use std::io::BufRead;
 use std::path::Path;
 
 use capsule_core::crypto::primitives::DeviceTier;
 use colored::*;
 use dialoguer::{Confirm, Password};
-use eyre::{Result, eyre};
+use eyre::Result;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::cli::commands::DeviceCommands;
+use crate::failure::failed;
+use crate::output::{self, print_json, print_json_list};
 use crate::remote::devices::{self, Comparison, DeviceAdded, JoinCode, ListedDevice};
 use crate::remote::{RemoteConfig, RemoteError};
 use crate::{
-    NOT_AUTHENTICATED, as_capsule_cli, describe_remote_error, open_workspace, read_password,
+    NOT_AUTHENTICATED, as_capsule_cli, ask, describe_remote_error, open_workspace, read_password,
     session_store,
 };
 
@@ -65,21 +66,12 @@ pub(crate) async fn run(command: DeviceCommands) -> Result<()> {
     }
 }
 
-fn print_event(event: &Event<'_>) {
-    match serde_json::to_string(event) {
-        Ok(line) => println!("{line}"),
-        Err(error) => tracing::error!(%error, "an event could not be printed"),
-    }
-}
-
 /// Have the user compare the safety code. With `json` the caller types what the other device
 /// shows, so a script that does not know it cannot agree.
 fn compare(comparison: &Comparison, json: bool) -> bool {
     if json {
-        print_event(&Event::Compare(comparison));
-        let mut line = String::new();
-        return std::io::stdin().lock().read_line(&mut line).is_ok()
-            && same_code(&line, &comparison.safety_code);
+        return output::heard(output::print_event(&Event::Compare(comparison)))
+            && ask::answer().is_ok_and(|line| same_code(&line, &comparison.safety_code));
     }
     println!(
         "Both devices now show a code. This one shows:\n\n    {}\n",
@@ -103,7 +95,8 @@ async fn add(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
     let mut workspace = open_workspace(library, passphrase_stdin)?;
     let show = |code: &JoinCode| {
         if json {
-            print_event(&Event::Code(code));
+            // Nobody can join by a code nobody saw: the wait then ends as a failure.
+            output::heard(output::print_event(&Event::Code(code)));
         } else {
             println!(
                 "Sign in on the other device, then run there:\n\n    capsule device join {} \
@@ -122,10 +115,9 @@ async fn add(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> {
         |comparison| compare(comparison, json),
     )
     .await
-    .map_err(|error| eyre!("No device was added: {}", reason(&error)))?;
+    .map_err(|error| failed(&error, format!("No device was added: {}", reason(&error))))?;
     if json {
-        print_event(&Event::Added(added));
-        return Ok(());
+        return output::print_event(&Event::Added(added));
     }
     if added.joined {
         println!(
@@ -173,12 +165,17 @@ async fn join(code: &str, library: &Path, passphrase_stdin: bool, json: bool) ->
         |comparison| compare(comparison, json),
     )
     .await
-    .map_err(|error| eyre!("This device did not join: {}", reason(&error)))?;
+    .map_err(|error| {
+        failed(
+            &error,
+            format!("This device did not join: {}", reason(&error)),
+        )
+    })?;
     let workspace = as_capsule_cli(workspace);
     if json {
-        print_event(&Event::Joined {
+        output::print_event(&Event::Joined {
             device_id: workspace.device_id(),
-        });
+        })?;
     } else {
         println!(
             "{}",
@@ -197,10 +194,14 @@ async fn list(library: &Path, passphrase_stdin: bool, json: bool) -> Result<()> 
     let workspace = open_workspace(library, passphrase_stdin)?;
     let listed = devices::device_list(&RemoteConfig::from_env(), &session_store()?, &workspace)
         .await
-        .map_err(|error| eyre!("The devices could not be listed: {}", reason(&error)))?;
+        .map_err(|error| {
+            failed(
+                &error,
+                format!("The devices could not be listed: {}", reason(&error)),
+            )
+        })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&listed)?);
-        return Ok(());
+        return print_json_list("devices", &listed);
     }
     for device in &listed {
         println!("{}", device_line(device));
@@ -226,15 +227,10 @@ async fn remove(
     json: bool,
 ) -> Result<()> {
     let mut workspace = open_workspace(library, passphrase_stdin)?;
-    let confirmed = yes
-        || Confirm::new()
-            .with_prompt("What that device has not pushed stays only there. Remove it?")
-            .default(false)
-            .interact()?;
-    if !confirmed {
-        println!("Nothing changed.");
-        return Ok(());
-    }
+    ask::confirm(
+        yes,
+        "What that device has not pushed stays only there. Remove it?",
+    )?;
     let done = devices::device_remove(
         &RemoteConfig::from_env(),
         &session_store()?,
@@ -242,10 +238,14 @@ async fn remove(
         device_id,
     )
     .await
-    .map_err(|error| eyre!("The device was not removed: {}", reason(&error)))?;
+    .map_err(|error| {
+        failed(
+            &error,
+            format!("The device was not removed: {}", reason(&error)),
+        )
+    })?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&done)?);
-        return Ok(());
+        return print_json(&done);
     }
     if done.removed {
         println!("{}", "The device is removed from your account.".green());

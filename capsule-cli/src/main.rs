@@ -3,13 +3,17 @@
 //! directly). This binary only installs error reporting + tracing and dispatches. Logs go to
 //! stderr: stdout carries only what a command prints, which for `--json` is one document.
 
-use eyre::Result;
+use std::process::ExitCode;
+
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::prelude::*;
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    color_eyre::install()?;
+fn main() -> ExitCode {
+    // A failure prints a sentence (`capsule_cli::run`); this is for a panic.
+    if let Err(error) = color_eyre::install() {
+        eprintln!("Error: {error}");
+        return ExitCode::FAILURE;
+    }
 
     let filter_layer = EnvFilter::try_from_default_env()
         .or_else(|_| {
@@ -29,6 +33,15 @@ async fn main() -> Result<()> {
         .with(capsule_cli::tui::log::layers())
         .init();
 
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("Error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
     // Every subcommand's state is in this one future, too large for the stack.
-    Box::pin(capsule_cli::run()).await
+    let ending = runtime.block_on(Box::pin(capsule_cli::run()));
+    drop(runtime);
+    ending.report()
 }

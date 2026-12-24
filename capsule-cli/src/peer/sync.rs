@@ -309,11 +309,11 @@ pub struct PullSummary {
 }
 
 impl PullSummary {
-    /// Whether anything failed, so the run exits non-zero. A quarantined, tombstoned or
-    /// incomplete asset is the ingest refusing what a peer sent, and is reported, not failed.
+    /// Whether anything did not arrive whole, so the run exits non-zero. A quarantined or
+    /// tombstoned asset is the ingest refusing what a peer sent, and is reported, not failed.
     #[must_use]
     pub fn has_failures(&self) -> bool {
-        !self.failed.is_empty()
+        !self.failed.is_empty() || !self.incomplete.is_empty()
     }
 
     fn absorb(&mut self, outcome: &PeerRestore) {

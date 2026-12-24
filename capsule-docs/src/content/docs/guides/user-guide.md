@@ -26,12 +26,17 @@ CLI reference ([](/reference/cli/)) lists them all.
    proves it is yours is in there, and nowhere else until step 4. For single sign-on, `capsule auth
    login --oidc` opens a browser, and `capsule auth login --oidc --device` shows a code to enter on
    another machine.
-4. Set up recovery: `capsule auth escrow --library ./photos`, in a
-   terminal. This step also ties the library to your account where step 3 has not, so `capsule push`
+4. Set up recovery: `capsule auth escrow --library ./photos`. It shows a secret once and asks you
+   to type it back. This step also ties the library to your account where step 3 has not, so `capsule push`
    needs it. A library that already holds photos can be tied to an account that nothing uses yet, so
    register one for it in step 3. Store the printed recovery secret offline. Without it
    and your passphrase, a lost machine means a lost library, because the server cannot decrypt
    anything.
+5. If you like, `capsule auth two-factor enable` adds an authenticator app: every password sign-in
+   then asks for a code from it, and so does single sign-on. `capsule auth two-factor disable` takes
+   it away again, with a code.
+
+To run any of this from a script, see [](/reference/cli/#in-a-script).
 
 ## Import and back up
 
@@ -72,10 +77,22 @@ CLI reference ([](/reference/cli/)) lists them all.
   `--path-cost metered`, or `--path-cost constrained` to save data. It then asks first, or refuses in a script
   without `--spend-data`. `capsule push` keeps previews and originals back there, and sends them with
   `--spend-data`. `capsule network policy` shows what may be sent on such a connection, and
-  `capsule network set` changes it. A backup needs every original in the library, so fetch them first.
+  `capsule network set` changes it.
+- `capsule backup export --library ./photos backup.tar` writes the whole library to one encrypted file.
+  It opens with your recovery secret and nothing else, so set recovery up first. It needs every original
+  on this device: it names the ones that are not, and writes nothing until you fetch them.
+- `capsule backup verify --library ./photos backup.tar` reads the file through and tells you whether every
+  original in it opens.
+- `capsule backup restore --library ./photos backup.tar` says what the file would add, and with `--commit`
+  adds it. It never changes a photo you already have. On a new machine run `capsule auth recover` first.
 
 ## Organize
 
+- `capsule album create "Norway" --library ./photos` makes an album and prints its id.
+  `capsule import --album <id>` puts files straight into it, and
+  `capsule library list --library ./photos --view albums` lists the albums you have.
+- `capsule edit caption "Low tide" --asset <id> --library ./photos` sets a caption, `--clear` in place
+  of the text takes it away, and `capsule edit rating 4 --asset <id>` gives 0 to 5 stars.
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
   album or a region of an image (`capsule label add`, `capsule region add`).
 - `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
@@ -154,8 +171,14 @@ link's URL. If you no longer have the URL, `capsule auth activity --limit 1000` 
   Copy the URL when it is printed: it cannot be shown again.
 - `capsule drop link list` lists your links and what each has taken, and
   `capsule drop link revoke <id>` closes one.
-- No client can open what arrives yet
-  ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
+- `capsule drop list --library ./photos` lists what arrived. The sender chose the name and the
+  type, so read them as a stranger's words.
+- `capsule drop adopt --library ./photos <id>` adds a file to your library and pushes it. `--all`
+  takes everything, and `--album <id>` puts it in an album, where every member can open it. If it
+  is cut short, run it again.
+- `capsule drop reject <id>` deletes a file for good.
+- `capsule drop send <url> <file>...` sends files through a link somebody gave you, without a
+  browser or an account.
 
 ## Check who you share with
 

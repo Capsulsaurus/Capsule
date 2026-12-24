@@ -5,15 +5,16 @@ expression: "run(&scratch,\n&[\"cache\", \"sweep\", \"--library\", path(&scratch
 status: 0
 --- stdout ---
 {
+  "bytes_reclaimed": 0,
+  "evicted": [],
+  "evicted_count": 0,
   "plan": {
-    "connection_class": "unmetered",
     "base_budget_bytes": 2147483648,
     "base_budget_source": "default",
     "budget_bytes": 2147483648,
+    "connection_class": "unmetered",
     "defer_bulk": false
   },
-  "evicted_count": 0,
-  "bytes_reclaimed": 0,
-  "evicted": []
+  "schema": 1
 }
 --- stderr ---

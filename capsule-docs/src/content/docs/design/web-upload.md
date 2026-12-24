@@ -12,7 +12,10 @@ governs:
   - capsule-server/src/routes/drop.rs
   - capsule-library/src/lifecycle/drops.rs
   - capsule-sdk/src/drop_links.rs
+  - capsule-sdk/src/drop_inbox.rs
+  - capsule-sdk/src/drop_guest.rs
   - capsule-cli/src/drop_links.rs
+  - capsule-cli/src/drop_inbox.rs
   - capsule-web/src/lib/drop-seal.ts
   - capsule-web/src/lib/drop-upload.ts
   - capsule-web/src/lib/drop-fragment.ts
@@ -26,7 +29,7 @@ The server must not read what guests send. A guest must not read the library or 
 
 **The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for share links ([](/design/share-links/)).
 
-The feature has one further limit today: no client offers review and adoption. The command line issues, lists and revokes links, and only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
+The command line has the whole feature. `capsule drop link` issues, lists and revokes links, `capsule drop list`, `adopt` and `reject` deal with what arrived, and `capsule drop send` is the guest's side without a browser. The apps have none of it yet.
 
 ## Two Confidentiality Properties
 
@@ -69,11 +72,11 @@ C7. A suspended account provisions no link and adopts no drop.
 
 :::rules[The boundary]{complete}
 
-B1. A drop lives only in its owner's inbox and is served only to that account. It is on no sync feed, carries no manifest and never reaches `verify_asset`. Library state is reachable only through adoption.
+B1. A drop lives only in its owner's inbox and is served only to that account, through a route of its own: the route that serves library blobs answers `404` for it. It is on no sync feed, carries no manifest and never reaches `verify_asset`. Library state is reachable only through adoption.
 
 B2. A descriptor has no signature, album or provenance, and an attempt to name an album is refused. It is untrusted until a trusted client has decapsulated the key and checked every chunk.
 
-B3 (planned #1475). A drop's bytes are external-origin input. Until a platform has the sandboxed decoder ([](/design/clients/#sandboxed-decoder)), they are decoded only by the memory-safe default codecs, at review and at adoption, and never by a platform decoder. A drop those codecs cannot decode is reviewed from its descriptor and adopted without derivatives.
+B3. A drop's bytes are external-origin input. Until a platform has the sandboxed decoder ([](/design/clients/#sandboxed-decoder)), they are decoded only by the memory-safe default codecs, at adoption, and never by a platform decoder. A drop is reviewed from its descriptor and its name. One the codecs cannot decode, or whose format needs a platform decoder, is adopted without derivatives.
 
 :::
 
@@ -151,23 +154,25 @@ G6. An inbox row is a reference source for the garbage collector.
 
 ### 4. Review and adopt-in-place (native client, provisioning user)
 
-The owner's client decapsulates the key and lets the owner review. On approval it signs values a guest chose, among them the hash and the nonce prefix, so it has to establish them first. The argument is canonical form: if encrypting the decrypted plaintext again gives exactly the staged bytes, the guest chose nothing but the plaintext and the key.
+The owner's client decapsulates the key and shows the owner the file's name, its stated type and its size. On approval it signs values a guest chose, among them the hash and the nonce prefix, so it has to establish them first. The argument is canonical form: if encrypting the decrypted plaintext again gives exactly the staged bytes, the guest chose nothing but the plaintext and the key.
 
 :::rules[Adoption]{complete}
 
-A1 (planned #1475). Before signing anything, the client decrypts every chunk, encrypts the plaintext again with the descriptor's key and nonce prefix, and requires byte-identical ciphertext, the stated size and the suite's chunk size. Any mismatch refuses the drop, which stays in the inbox.
+A1. Before signing anything, the client decrypts every chunk, encrypts the plaintext again with the descriptor's key and nonce prefix, and requires byte-identical ciphertext, the stated size and the suite's chunk size. Any mismatch refuses the drop, which stays in the inbox.
 
 A2. That check runs in one streaming pass with bounded memory. The pass also stages the plaintext, which is removed if anything fails before the asset is registered. Only a still the client can decode is then held whole, as an import holds one.
 
-A3 (planned #1475). The adopter is the author of the create manifest and its signer. The sidecar is signed by the adopter and notes an unverified guest origin. The guest is never a signer.
+A3. The adopter is the author and the signer of the create manifest and of the sidecar. The guest is never a signer.
 
 A4. The key is wrapped under the destination album's key and carried in the manifest with `key_mode` wrapped. Both fields are under the device and the write signature, so a forged one fails `verify_asset`.
 
 A5. The server runs the create checks again and requires the blob to be a drop in the caller's own inbox and the asset id to be the signed file id. An adoption for another account, onto another owner's asset, or onto an asset with another original is refused and keeps the drop.
 
-A6. Adoption is claim, write the asset, settle. A crash leaves the row in the inbox marked as adopting, never lost and never duplicated. A retry returns the same receipt.
+A6. Adoption is claim, write the asset, settle. A crash leaves the row in the inbox marked as adopting, never lost and never duplicated. A retry returns the same receipt. A client that was cut short after its library made the asset finishes with that asset and makes no second one.
 
 A7. Afterwards the asset is ordinary. Only this create sets the wrapped mode.
+
+A8. A waiting drop opens for its owner alone. Once adopted into an album, it opens for every member of that album.
 
 :::
 
@@ -190,16 +195,20 @@ Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead
 | Captured passphrase proof          | It is worth one session, and that one is already spent               |
 | Lost link URL                      | The link is revoked and another issued; the server cannot restore it |
 | Full disk under a guest's chunk    | A distinct refusal, and a retry lands                                |
+| A sender loses the network         | Retried as bulk transfer from the offset the server holds            |
+| No answer says the drop is filed   | The sender is told it is unconfirmed, never that it arrived          |
 | Stage lost acknowledged bytes      | The session fails and the link gets its reservation back             |
 
 ## Validation
 
 Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::a_descriptor_changed_in_any_field_does_not_open`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox`, `drops/tests.rs::adoption_holds_a_chunk_not_the_drop`, `drops/tests.rs::a_failed_adoption_leaves_no_plaintext`, `drops/tests.rs::a_later_session_adopts_through_a_link_it_restored` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_provision_that_carries_the_drop_key_is_refused`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_captured_proof_opens_no_second_session`, `drops.rs::a_links_sealed_key_is_served_to_its_owner_only`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
 
+The sender in `capsule-sdk`: `drop_guest/tests.rs::a_chunk_is_given_up_after_the_classs_retries`, `drop_guest/tests.rs::a_chunk_waits_as_long_as_the_server_asks`, `drop_guest/tests.rs::opening_waits_a_moment_and_never_long` and `drop_guest/tests.rs::a_drop_nobody_confirms_is_unconfirmed`. The owner's client: `capsule-cli/tests/with_server/drops.rs::an_adoption_cut_short_at_any_step_ends_as_one_asset` cuts an adoption at each request, and `capsule-cli/tests/with_server/drops.rs::no_log_has_the_secret_of_a_link` reads the logs of both sides at the lowest level.
+
 The passphrase proof is pinned by `capsule-core/tests/vectors/drop-proof.json`, computed outside the project's own code. The browser must produce it (`drop-seal.test.ts`) and the server must admit it (`drops.rs::the_pinned_proof_the_browser_makes_is_admitted`). `drop-upload.test.ts` covers a browser whose clock is wrong.
 
-`capsule-e2e/tests/case_13_web_drop_adopt.rs` provisions a protected link, deposits through it and adopts from the inbox's answer alone. Its last step, publishing the adopted asset, is not run ([#409](https://github.com/Capsulsaurus/Capsule/issues/409)).
+`capsule-e2e/tests/case_13_web_drop_adopt.rs` provisions a protected link, deposits through it and adopts from the inbox's answer alone. Its last step publishes the adopted asset and finds it on the feed. `capsule-cli/tests/with_server/drops.rs::files_sent_through_a_link_are_listed_adopted_and_rejected` does the same with the real binary, and `drops.rs::a_waiting_drops_bytes_are_served_to_its_owner_only` holds the route to the owner.
 
 ## Gaps
 
-The planned rules above and [#1475](https://github.com/Capsulsaurus/Capsule/issues/1475).
+No app reviews or adopts a drop. An adopted asset does not say that a guest sent it ([#1834](https://github.com/Capsulsaurus/Capsule/issues/1834)).

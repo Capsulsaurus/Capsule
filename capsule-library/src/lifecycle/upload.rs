@@ -12,7 +12,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use capsule_core::cbor;
@@ -68,6 +68,22 @@ pub fn wire_content_type(content_type: &str) -> &str {
     } else {
         OPAQUE_CONTENT_TYPE
     }
+}
+
+/// The media type a sender states for a file that begins with `head` and is called `name`: what its
+/// header says, else what its suffix does, as an import types one.
+#[must_use]
+pub fn guess_content_type(head: &[u8], name: &str) -> String {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let guessed = capsule_core::media::StillFormat::detect(head, &ext).map_or_else(
+        || super::import::content_type_for(&ext),
+        |still| still.mime().to_owned(),
+    );
+    wire_content_type(&guessed).to_owned()
 }
 
 /// One derivative blob of an asset bundle: the **ciphertext** plus the content address its
@@ -798,6 +814,16 @@ impl Workspace {
             })?;
         tracing::debug!(%asset_id, released, "upload guard released");
         Ok(released)
+    }
+
+    /// Whether the server proved that it holds this asset as it was created: a custody receipt of
+    /// it is on file and nothing was signed since. An edit reaches the server without a receipt, so
+    /// for an edited asset the answer is no.
+    #[must_use]
+    pub fn create_is_receipted(&self, asset_id: &Uuid) -> bool {
+        self.assets
+            .get(asset_id)
+            .is_some_and(|asset| asset.chain.records().len() == 1 && self.has_receipt(asset))
     }
 
     /// Whether `asset_id` has an upload source guard recorded: a bundle of it was built and

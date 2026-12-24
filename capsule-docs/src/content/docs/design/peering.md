@@ -142,7 +142,7 @@ Sync adds no engine and no format. It moves a backup artifact ([](/design/backup
 
 1. The receiver opens with its offer: the head record hash of every asset it holds, and its cursor. The offer is padded, so record sizes reveal only a coarse bucket.
 2. The sender cuts the artifact to the rest, within the receiver's synchronization scope, seals it and lists it.
-3. The receiver pulls it in ranges and checks it against its address. A severed transfer resumes on the next channel.
+3. The receiver pulls it in ranges and checks it against its address. A severed transfer resumes on the next channel. A session dials again at most three times, spaced as bulk transfer is ([](/design/networking-adverse/#retry-policy-classes)), so two devices cut off by one fault do not return in step.
 4. The receiver ingests it, and later reconciles with the server, which deduplicates ([](/design/transfer/upload/)).
 
 :::rules[Ingest]{complete}

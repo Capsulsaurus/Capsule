@@ -9,11 +9,13 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use capsule_sdk::diagnostics::{self, DiagnosticsSnapshot};
 use capsule_sdk::events::{TransferEvent, TransferEvents};
 use ratatui_image::picker::Picker;
 use tokio::sync::{Mutex, broadcast, mpsc, oneshot};
 
 use super::auth::{AuthAction, AuthEffect, LoginResult, ProviderFlow, ProviderPrompt};
+use super::diagnostics::{DiagnosticsAction, DiagnosticsEffect};
 use super::form::Secret;
 use super::import::{ImportAction, ImportEffect, ImportRequest};
 use super::label_editor::{EditRequest, Edited, LabelAction, LabelEffect, REGION_PREVIEW_EDGE};
@@ -55,6 +57,11 @@ pub trait Ports: Send + Sync + 'static {
     /// publishes nothing.
     fn transfer_events(&self) -> TransferEvents {
         TransferEvents::disabled()
+    }
+
+    /// What this process is doing, as `capsule diagnostics` reports it: never a network call.
+    fn diagnostics(&self) -> impl Future<Output = Result<Box<DiagnosticsSnapshot>, String>> + Send {
+        async { Err(NOT_OFFERED.to_owned()) }
     }
 
     /// Sign in with a password, storing the session on success, as `capsule auth login` does.
@@ -248,6 +255,9 @@ pub async fn perform<P: Ports>(ports: &P, effect: Effect) -> Action {
     tracing::debug!(target: "capsule_cli::tui", ?effect, "performing effect");
     let action = match effect.clone() {
         Effect::LoadSession => Action::SessionLoaded(ports.session_summary().await),
+        Effect::Diagnostics(DiagnosticsEffect::Read) => {
+            Action::Diagnostics(DiagnosticsAction::Loaded(ports.diagnostics().await))
+        }
         Effect::Auth(AuthEffect::Login { email, password }) => Action::Auth(
             AuthAction::LoginFinished(ports.login(email, password).await),
         ),
@@ -741,6 +751,15 @@ where
 impl Ports for LocalPorts {
     fn transfer_events(&self) -> TransferEvents {
         self.transfer_events.clone()
+    }
+
+    async fn diagnostics(&self) -> Result<Box<DiagnosticsSnapshot>, String> {
+        let admission = crate::report_path(crate::cli::PathArgs::default())
+            .map_err(|error| error.to_string())?;
+        Ok(Box::new(diagnostics::snapshot(
+            admission,
+            self.transfer_events.tally(),
+        )))
     }
 
     async fn session_summary(&self) -> Result<SessionSummary, String> {
