@@ -52,7 +52,7 @@ impl Workspace {
     ///
     /// [`LifecycleError::Io`] when it cannot be written.
     pub fn keep_chosen_default_album(&self, album: Option<Uuid>) -> Result<()> {
-        let kept = album.map(|album| album.to_string()).unwrap_or_default();
+        let kept = album.map_or_else(String::new, |album| album.to_string());
         write_durable(&self.pointer_path(), kept.as_bytes())
             .map_err(|error| LifecycleError::Io(format!("keeping the default album: {error}")))?;
         tracing::debug!(?album, "the owner's default album is kept");

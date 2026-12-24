@@ -583,17 +583,8 @@ pub async fn apply_op(
         _ => None,
     };
     if let Some(position) = position {
-        ledger_committed(
-            &attestation,
-            &owner,
-            &asset_id,
-            op_action,
-            manifest_hash,
-            position,
-            &terms,
-            now,
-        )
-        .await;
+        let event = lifecycle_event(&asset_id, op_action, manifest_hash, Some(position), &terms);
+        ledger_committed(&attestation, &owner, event, now).await;
     }
 
     let asset_id = request.manifest_envelope.file_id.clone();
@@ -685,17 +676,15 @@ fn lifecycle_event(
 async fn ledger_committed(
     attestation: &AttestationContext,
     owner: &OwnerId,
-    asset_id: &AssetId,
-    action: OpAction,
-    manifest_hash: Hash32,
-    position: FeedPosition,
-    terms: &DeleteTerms,
+    event: LedgerEvent,
     now: jiff::Timestamp,
 ) {
-    let event = lifecycle_event(asset_id, action, manifest_hash, Some(position), terms);
-    if let Err(error) = attestation.append_to_ledger(owner, event, now).await {
+    if let Err(error) = attestation
+        .append_to_ledger(owner, event.clone(), now)
+        .await
+    {
         tracing::error!(
-            %error, %owner, asset = %asset_id, sync_seq = position.owner,
+            %error, %owner, ?event,
             "the owner ledger could not record a lifecycle write that committed; \
              a rebuild will not be able to prove this owner's sequence"
         );

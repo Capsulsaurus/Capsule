@@ -1224,7 +1224,7 @@ async fn refused_restore(server: &Server, owner: &OwnerId, asset: &AssetId, late
     let outcome = server
         .index
         .apply_op(crate::index::LifecycleOp {
-            terms: crate::index::DeleteTerms::by_owner(&owner),
+            terms: crate::index::DeleteTerms::by_owner(owner),
             asset_id: asset.clone(),
             owner_id: owner.clone(),
             album_id: row.album_id.clone(),
